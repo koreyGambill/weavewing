@@ -25,7 +25,7 @@ import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 const MORE_GROUPS = SidebarGroupBy.literals.filter(
   (id): id is Exclude<SidebarGroupBy, "none" | "named"> => id !== "none" && id !== "named",
 );
-const PARTS = ["Row", "Details", "Arcs"] as const;
+const PARTS = ["Row", "Details", "When closed"] as const;
 
 /**
  * How the thread list looks, beside the list it changes. It stays open while the list is used, so
@@ -211,7 +211,7 @@ export function SidebarCustomize(props: {
               </Button>
             ) : null}
           </div>
-          {PARTS.filter((part) => part !== "Arcs" || list.group === "arcs").map((part) => (
+          {PARTS.filter((part) => part !== "When closed" || list.group === "arcs").map((part) => (
             <section key={part} aria-label={part} className="flex flex-wrap gap-1">
               <h3 className="w-full text-xs text-muted-foreground">{part}</h3>
               {SIDEBAR_FIELDS.filter((field) => field.part === part).map(({ id, label }) => (

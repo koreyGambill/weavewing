@@ -24,6 +24,7 @@ import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { SidebarArcMark } from "../sidebar/SidebarHeadingMarks";
 import { useOpenGoals } from "../sidebar/useOpenGoals";
+import { useThreadActivity } from "../../state/threadStandings";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -135,15 +136,19 @@ export function ArcSummary({
     <article aria-label={initiative.name} className="min-w-0 space-y-6">
       <header>
         <div className="flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1">
-          <span className="flex h-7 items-center">
-            <SidebarArcMark goals={progress} onClick={() => {}} />
-          </span>
-          <h2 className="min-w-0 flex-1 text-xl leading-7 font-semibold tracking-tight wrap-anywhere">
+          <h2 className="min-w-0 flex-1 text-xl leading-7 font-semibold tracking-tight wrap-anywhere text-sidebar-arc-name">
             {initiative.name}
           </h2>
+          <span className="flex h-7 items-center">
+            <SidebarArcMark
+              goals={progress}
+              status={progress.total > 0 ? [progress.text] : []}
+              onClick={() => {}}
+            />
+          </span>
           <ArcControls {...{ environmentId, initiative, canEdit }} />
         </div>
-        <div className="ps-6.5">
+        <div>
           <Objective {...{ environmentId, initiative, canEdit }} />
           <p className="pt-1 text-sm text-muted-foreground">
             <span className="inline-block first-letter:uppercase">{progress.text}</span>
@@ -631,15 +636,15 @@ function ArcThreads({
   );
 }
 
-function ThreadItem({ row: { member, shell, activity } }: { row: ThreadRow }) {
-  const goalsOf = useOpenGoals();
-  const pill = shell ? resolveThreadStatusPill({ thread: shell }) : null;
+function ThreadItem({ row: { member, shell, activity: activeAt } }: { row: ThreadRow }) {
+  const goals = useOpenGoals(shell);
+  const activity = useThreadActivity(shell);
+  const pill = shell ? resolveThreadStatusPill({ thread: shell, activity }) : null;
   const status = threadWorkStatus({
     needsYou: pill?.status === "needs you",
-    working: pill?.status === "working",
-    waiting: pill?.status === "waiting",
-    finished: pill?.status === "done",
-    goals: shell ? goalsOf(shell) : [],
+    activity,
+    finished: pill?.status === "new reply",
+    goals,
   });
   const settled = !shell || shell.archivedAt !== null || shell.settledOverride === "settled";
   // A held-up goal says more than what its thread last did.
@@ -663,15 +668,15 @@ function ThreadItem({ row: { member, shell, activity } }: { row: ThreadRow }) {
           render={<span className="shrink-0 text-xs tabular-nums text-muted-foreground" />}
         >
           {word}
-          {activity && (
+          {activeAt && (
             <>
               {" · "}
-              <RelativeTime timestamp={activity} />
+              <RelativeTime timestamp={activeAt} />
             </>
           )}
         </TooltipTrigger>
         <TooltipPopup>
-          {activity ? new Date(activity).toLocaleString() : "Not loaded here"}
+          {activeAt ? new Date(activeAt).toLocaleString() : "Not loaded here"}
         </TooltipPopup>
       </Tooltip>
     </li>

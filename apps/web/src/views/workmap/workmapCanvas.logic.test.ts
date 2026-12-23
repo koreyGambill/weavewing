@@ -36,6 +36,7 @@ const items = (count: number) =>
     key: `goal:${index}`,
     title: `Goal ${index}`,
     done: false,
+    status: "open" as const,
   }));
 
 function model(lanes: WorkmapModel["lanes"]): WorkmapModel {

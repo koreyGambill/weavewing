@@ -1,0 +1,143 @@
+import type { EnvironmentId, Group, GroupProjection, ScopedThreadRef } from "@weave/contracts";
+import { Atom } from "effect/reactivity";
+
+import { scopedThreadKey } from "../environment/index.ts";
+import { initiativesByThread, openGoalsByThread } from "../goals/goals.ts";
+import {
+  arcAttention,
+  NO_ATTENTION,
+  threadActivities,
+  type ArcAttention,
+  type ThreadActivity,
+} from "../goals/threadActivity.ts";
+import { arrayElementsEqual } from "./entities.ts";
+import type { EnvironmentThreadShell } from "./models.ts";
+
+/** What a row reads of a goal its thread works on. */
+export type ThreadGoal = Pick<Group, "id" | "status" | "statusReason">;
+/** What a row reads of an arc its thread is in. */
+export type ThreadArc = Pick<Group, "id" | "name" | "status">;
+
+const NO_GOALS: readonly ThreadGoal[] = [];
+const NO_ARCS: readonly ThreadArc[] = [];
+
+/** Keeps the previous map, or its entries, wherever the next one says the same. */
+function steadyMap<V>(
+  previous: ReadonlyMap<string, V>,
+  next: ReadonlyMap<string, V>,
+  same: (left: V, right: V) => boolean,
+): ReadonlyMap<string, V> {
+  let changed = previous.size !== next.size;
+  const steady = new Map<string, V>();
+  for (const [key, value] of next) {
+    const before = previous.get(key);
+    if (before !== undefined && same(before, value)) steady.set(key, before);
+    else {
+      steady.set(key, value);
+      changed = true;
+    }
+  }
+  return changed ? steady : previous;
+}
+
+const sameList =
+  <T>(same: (left: T, right: T) => boolean) =>
+  (left: readonly T[], right: readonly T[]) =>
+    left.length === right.length && left.every((item, index) => same(item, right[index]!));
+
+const sameGoal = (left: ThreadGoal, right: ThreadGoal) =>
+  left.id === right.id && left.status === right.status && left.statusReason === right.statusReason;
+const sameArc = (left: ThreadArc, right: ThreadArc) =>
+  left.id === right.id && left.status === right.status && left.name === right.name;
+
+/**
+ * What rows and headings read about threads and arcs. Each result stays the same object until what
+ * it says changes, so editing one goal's note, or a turn streaming, wakes no row.
+ */
+export function createThreadStandingAtoms(input: {
+  /** Every thread, held through streaming ticks. */
+  readonly threadShellsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
+  readonly liveEnvironmentIdsAtom: Atom.Atom<ReadonlySet<EnvironmentId>>;
+  readonly projectionsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, GroupProjection>>;
+  readonly waitingCardsEnvironmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
+}) {
+  const steady = <V>(
+    label: string,
+    read: (get: Atom.AtomContext) => ReadonlyMap<string, V>,
+    same: (left: V, right: V) => boolean,
+  ) => {
+    let previous: ReadonlyMap<string, V> = new Map();
+    return Atom.make((get) => (previous = steadyMap(previous, read(get), same))).pipe(
+      Atom.withLabel(label),
+    );
+  };
+  const byThread = <V>(
+    select: (projection: GroupProjection) => ReadonlyMap<string, readonly V[]>,
+  ) => {
+    return (get: Atom.AtomContext) => {
+      const merged = new Map<string, readonly V[]>();
+      for (const projection of get(input.projectionsAtom).values())
+        for (const [key, values] of select(projection))
+          merged.set(key, [...(merged.get(key) ?? []), ...values]);
+      return merged;
+    };
+  };
+
+  const activitiesAtom = steady<ThreadActivity>(
+    "thread-activities",
+    (get) => threadActivities(get(input.threadShellsAtom), get(input.liveEnvironmentIdsAtom)),
+    Object.is,
+  );
+  const goalsAtom = steady<readonly ThreadGoal[]>(
+    "thread-open-goals",
+    byThread(openGoalsByThread),
+    sameList(sameGoal),
+  );
+  const arcsAtom = steady<readonly ThreadArc[]>(
+    "thread-arcs",
+    byThread(initiativesByThread),
+    sameList(sameArc),
+  );
+  const attentionAtom = steady<ArcAttention>(
+    "arc-attention",
+    (get) => {
+      const threads = get(input.threadShellsAtom);
+      const scope = {
+        live: get(input.liveEnvironmentIdsAtom),
+        questionsOn: get(input.waitingCardsEnvironmentIdsAtom),
+      };
+      const attention = new Map<string, ArcAttention>();
+      for (const [environmentId, projection] of get(input.projectionsAtom))
+        for (const arc of projection.groups) {
+          if (arc.kind !== "initiative") continue;
+          const asks = arcAttention(projection, environmentId, arc, threads, scope);
+          if (asks !== NO_ATTENTION) attention.set(arcKey(environmentId, arc.id), asks);
+        }
+      return attention;
+    },
+    (left, right) =>
+      arrayElementsEqual(left.needsYou, right.needsYou) &&
+      arrayElementsEqual(left.blocked, right.blocked),
+  );
+
+  const point = <V, D>(source: Atom.Atom<ReadonlyMap<string, V>>, absent: D) =>
+    Atom.family((key: string) => Atom.make((get): V | D => get(source).get(key) ?? absent));
+  const activity = point(activitiesAtom, undefined);
+  const goals = point(goalsAtom, NO_GOALS);
+  const arcs = point(arcsAtom, NO_ARCS);
+  const attention = point(attentionAtom, NO_ATTENTION);
+  return {
+    /** By thread key, for a heading that reads many threads. */
+    activitiesAtom,
+    goalsAtom,
+    attentionAtom,
+    activityAtom: (thread: ScopedThreadRef) => activity(scopedThreadKey(thread)),
+    openGoalsAtom: (thread: ScopedThreadRef) => goals(scopedThreadKey(thread)),
+    arcsAtom: (thread: ScopedThreadRef) => arcs(scopedThreadKey(thread)),
+    arcAttentionAtom: (environmentId: EnvironmentId, arcId: string) =>
+      attention(arcKey(environmentId, arcId)),
+  };
+}
+
+/** The key of an arc in the attention map. */
+export const arcKey = (environmentId: EnvironmentId, arcId: string) => `${environmentId}:${arcId}`;

@@ -166,7 +166,7 @@ interface ThreadIndex {
 const threadIndexes = new WeakMap<ReadonlyArray<GoalBriefThread>, ThreadIndex>();
 
 /** Threads by key, and under each the subagents, side chats and linked tasks it started. */
-function threadIndex(threads: ReadonlyArray<GoalBriefThread>): ThreadIndex {
+export function threadIndex(threads: ReadonlyArray<GoalBriefThread>): ThreadIndex {
   const cached = threadIndexes.get(threads);
   if (cached) return cached;
   const shells = new Map<string, GoalBriefThread>();
@@ -191,7 +191,7 @@ function threadIndex(threads: ReadonlyArray<GoalBriefThread>): ThreadIndex {
 }
 
 /** A thread with every helper under it, by thread key. */
-function threadFamily(root: ScopedThreadRef, { helpers }: ThreadIndex) {
+export function threadFamily(root: ScopedThreadRef, { helpers }: ThreadIndex) {
   const family = new Map([[scopedThreadKey(root), root]]);
   for (const key of family.keys())
     for (const helper of helpers.get(key) ?? []) family.set(scopedThreadKey(helper), helper);

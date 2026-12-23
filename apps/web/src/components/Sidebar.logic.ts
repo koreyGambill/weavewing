@@ -6,7 +6,6 @@ import {
   presentThreadWait,
   type ThreadWaitTitleLookup,
 } from "@weave/client-runtime/state/thread-execution";
-import { threadBackgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@weave/shared/threadPullRequests";
 import * as React from "react";
 import {
@@ -44,6 +43,7 @@ import {
   type ThreadSortInput,
 } from "@weave/client-runtime/state/thread-sort";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
+import { ownThreadActivity, type ThreadActivity } from "@weave/client-runtime/thread-activity";
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
@@ -723,7 +723,9 @@ export interface ThreadStatusPill {
   label:
     | "Working"
     | "Connecting"
-    | "Completed"
+    | "New reply"
+    | "Queued"
+    | "State unknown"
     | "Failed"
     | "Pending Approval"
     | "Awaiting Input"
@@ -1022,31 +1024,17 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   }
   if (
     thread.runtime !== null &&
-    ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)
+    (thread.runtime.status === "starting" || thread.runtime.status === "running")
   ) {
     return "working";
   }
-  if (thread.runtime?.status === "idle") {
+  if (thread.runtime !== null && ["queued", "waiting", "idle"].includes(thread.runtime.status)) {
     return "waiting";
   }
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
   }
   return "ready";
-}
-
-export function isThreadGlyphWorking(
-  thread: SidebarThreadStatusInput &
-    Pick<SidebarThreadSummary, "pendingBackgroundTasks"> &
-    Partial<Pick<SidebarThreadSummary, "lineage">>,
-): boolean {
-  const status = resolveSidebarThreadStatus(thread);
-  return (
-    status === "preparing" ||
-    status === "working" ||
-    (status === "waiting" &&
-      (thread.runtime?.status === "running" || threadBackgroundWorkHoldsCompletion(thread)))
-  );
 }
 
 /** Sidebar row status: a failure the user has already opened settles to ready, like Done. */
@@ -1071,7 +1059,7 @@ export function resolveWindowTitleThreadStatus(thread: SidebarThreadStatusInput)
       return THREAD_STATUS_TEXT.working;
     case "waiting":
       // Waiting on a child thread is still this turn, so it must not read as finished.
-      return thread.runtime?.status === "running" ? THREAD_STATUS_TEXT.working : null;
+      return thread.runtime?.status === "idle" ? null : THREAD_STATUS_TEXT.working;
     default:
       return null;
   }
@@ -1242,6 +1230,8 @@ export function sidebarRowNeedsDecision(input: {
 
 export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
+  /** What it and its helpers do, where the caller knows them; else its own runtime says. */
+  activity?: ThreadActivity | undefined;
   /** Names the threads a waiting thread waits on. */
   threadTitle?: ThreadWaitTitleLookup | undefined;
 }): ThreadStatusPill | null {
@@ -1255,20 +1245,13 @@ export function resolveThreadStatusPill(input: {
     return { label: "Awaiting Input", status: "needs you" };
   }
 
-  if (
-    (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
-    thread.runtime?.status === "waiting"
-  ) {
-    return { label: "Working", status: "working" };
+  const activity = input.activity ?? ownThreadActivity(thread);
+  if (activity === "working") {
+    const connecting =
+      thread.runtime?.status === "preparing" || thread.runtime?.status === "starting";
+    return { label: connecting ? "Connecting" : "Working", status: "working" };
   }
-
-  if (
-    thread.runtime?.status === "preparing" ||
-    thread.runtime?.status === "starting" ||
-    thread.runtime?.status === "queued"
-  ) {
-    return { label: "Connecting", status: "working" };
-  }
+  if (activity === "unknown") return { label: "State unknown", status: "open" };
 
   const wait = presentThreadWait(
     { ...thread, pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [] },
@@ -1281,6 +1264,7 @@ export function resolveThreadStatusPill(input: {
       status: "waiting",
     };
   }
+  if (activity === "waiting") return { label: "Queued", status: "waiting" };
 
   if (hasUnseenRunFailure(thread)) {
     return { label: "Failed", status: "needs you" };
@@ -1302,7 +1286,7 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (hasUnseenCompletion(thread)) {
-    return { label: "Completed", status: "done" };
+    return { label: "New reply", status: "new reply" };
   }
 
   return null;

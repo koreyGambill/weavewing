@@ -3,7 +3,7 @@ import { FolderIcon, FolderOpenIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-interface Goals {
+interface ArcGoals {
   readonly done: number;
   readonly total: number;
 }
@@ -12,29 +12,38 @@ const RADIUS = 6;
 const LENGTH = 2 * Math.PI * RADIUS;
 const DOT = LENGTH / 20;
 
-export const arcGoalsText = ({ done, total }: Goals) =>
-  total > 0 ? `${done} of ${total} goals done` : "no goals yet";
-
-/** An arc's mark: a ring that closes as its goals get done, dotted while it has none. */
-export function SidebarArcMark({ goals, onClick }: { goals: Goals; onClick: () => void }) {
+/** An arc's ring, which closes as its goals get done and is dotted while it has none. */
+export function SidebarArcMark({
+  goals,
+  status,
+  onClick,
+}: {
+  goals: ArcGoals;
+  /** How the arc is going, in words. */
+  status: readonly string[];
+  onClick: () => void;
+}) {
   const counted = goals.total > 0;
   const complete = counted && goals.done >= goals.total;
+  const text = `Arc: ${[...status, ...(goals.total > 0 ? [] : ["no goals yet"])].join(", ")}`;
   const ring = { cx: 8, cy: 8, r: RADIUS };
   return (
     <Tooltip>
       {/* It sits above the heading's own click target, so it passes clicks on. */}
-      <TooltipTrigger render={<span className="relative z-10 flex" onClick={onClick} />}>
+      <TooltipTrigger render={<span className="relative z-10 flex shrink-0" onClick={onClick} />}>
         <svg
-          aria-hidden
+          role="img"
+          aria-label={text}
           viewBox="0 0 16 16"
           fill="none"
           stroke="currentColor"
           strokeWidth="2"
-          className={cn("size-4 shrink-0", complete ? "text-success" : "text-primary")}
+          className={cn("size-4 shrink-0", complete ? "text-success" : "text-sidebar-arc-name")}
         >
           <circle
             {...ring}
-            opacity={counted ? 0.25 : 0.6}
+            data-ring-track
+            className={complete ? undefined : "text-sidebar-arc-track"}
             strokeDasharray={counted ? undefined : `${DOT} ${DOT}`}
           />
           {goals.done > 0 ? (
@@ -47,7 +56,7 @@ export function SidebarArcMark({ goals, onClick }: { goals: Goals; onClick: () =
           ) : null}
         </svg>
       </TooltipTrigger>
-      <TooltipPopup side="top">Arc: {arcGoalsText(goals)}</TooltipPopup>
+      <TooltipPopup side="top">{text}</TooltipPopup>
     </Tooltip>
   );
 }

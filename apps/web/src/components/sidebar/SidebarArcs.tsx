@@ -1,5 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { arcKey } from "@weave/client-runtime/state/thread-standings";
+import { withThreadActivity } from "@weave/client-runtime/thread-activity";
 import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import {
@@ -16,6 +19,7 @@ import {
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useUiStateStore } from "../../uiStateStore";
+import { useClientSettings } from "../../hooks/useSettings";
 import {
   hasUnseenCompletion,
   resolveSidebarRowStatus,
@@ -26,22 +30,25 @@ import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  folderMarkNeeded,
   mostUrgentNeed,
   sidebarArcsOf,
+  sidebarArcDetails,
   sidebarArcSummary,
   type SidebarArc,
   type SidebarArcArea,
   type SidebarArcSummaryPart,
   type SidebarNeed,
   orderArcSymbols,
-  PAUSED,
   sidebarEntryThreads,
+  SYMBOLS_SHOWN_FOLDER,
+  SYMBOLS_SHOWN_NARROW,
   type SidebarArcSymbol,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
-import { useOpenGoals } from "./useOpenGoals";
+import { threadStandings, useArcAttention } from "../../state/threadStandings";
 import type { SidebarFields } from "./sidebarFields";
-import { arcGoalsText, SidebarArcMark, SidebarFolderMark } from "./SidebarHeadingMarks";
+import { SidebarArcMark, SidebarFolderMark } from "./SidebarHeadingMarks";
 import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
 import {
   activeThreadBorder,
@@ -90,42 +97,62 @@ export function SidebarNeedLine({
   );
 }
 
-/** Marks a heading where no symbol or row does. Words can wrap out of sight. */
-function HeadingMark({ status, text }: { status: "needs you" | "blocked"; text?: string }) {
+/**
+ * Marks a closed folder whose symbols leave a status out, which a narrow list does sooner. Its words
+ * can wrap out of sight.
+ */
+function FolderMark({
+  status,
+  count,
+  text,
+  symbols,
+}: {
+  status: "needs you" | "blocked";
+  count: number;
+  text: string;
+  symbols: ReadonlyArray<SidebarArcSymbol<Thread>>;
+}) {
+  const needed = count === 0 ? null : folderMarkNeeded(symbols, status);
+  if (needed === null) return null;
   return (
-    <span className="relative z-10 ms-1.5 flex h-5 shrink-0 items-center">
+    <span
+      className={cn(
+        "ms-1.5 h-5 shrink-0 items-center",
+        needed === "narrow" ? "hidden @max-[13rem]/thread-list:flex" : "flex",
+      )}
+    >
       <WorkStatusMark status={status} text={text} size="xs" />
     </span>
   );
 }
 
-/** Whether some blocked goal has no thread among these that shows it. */
-const hidesBlocked = (blocked: number, symbols: ReadonlyArray<SidebarArcSymbol<Thread>>) =>
-  blocked > 0 && !symbols.some(({ state }) => state === "blocked");
-
-const blockedText = (blocked: number) => `${blocked} blocked ${blocked === 1 ? "goal" : "goals"}`;
+const needsText = (count: number) => `${count} ${count === 1 ? "needs" : "need"} you`;
 
 export function useThreadStates(threads: readonly Thread[], waitingCards: ReadonlySet<string>) {
   const visitedLocally = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const goalsOf = useOpenGoals();
+  const goals = useAtomValue(threadStandings.goalsAtom);
+  const activities = useAtomValue(threadStandings.activitiesAtom);
+  const arcsOn = useClientSettings((settings) => settings.initiativesEnabled);
   return threads.map((thread) => {
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     const seen = {
       ...thread,
       lastVisitedAt: resolveThreadLastVisitedAt(thread.lastVisitedAt, visitedLocally[key]),
     };
-    const status = resolveSidebarRowStatus(seen);
+    const activity = activities.get(key);
+    const status = withThreadActivity(resolveSidebarRowStatus(seen), activity);
+    const running = status === "working" || status === "preparing";
     const need = sidebarThreadNeed(thread, status, waitingCards.has(thread.environmentId));
     return {
       of: thread,
       need,
       state: threadWorkStatus({
         needsYou: need !== null,
-        working: status === "working" || status === "preparing",
-        waiting: status === "waiting",
+        activity: running ? "working" : activity,
         finished: status === "ready" && hasUnseenCompletion(seen),
-        goals: goalsOf(thread),
+        goals: (arcsOn ? goals.get(key) : undefined) ?? [],
       }),
+      running,
     };
   });
 }
@@ -135,52 +162,56 @@ export function useNeeds(threads: readonly Thread[], waitingCards: ReadonlySet<s
   const states = useThreadStates(threads, waitingCards);
   const needs = states.flatMap(({ of, need }) => (need === null ? [] : [{ of, need }]));
   return {
-    symbols: states.map(({ of, state }) => ({ thread: of, state })),
+    symbols: states.map(({ of, state, running }) => ({ thread: of, state, running })),
+    needs,
     urgent: mostUrgentNeed(needs),
     needKeys: needs.map(({ of }) => scopedThreadKey(scopeThreadRef(of.environmentId, of.id))),
     needsYou: needs.length,
     working: states.filter(({ state }) => state === "working").length,
-    finished: states.filter(({ state }) => state === "done").length,
+    finished: states.filter(({ state }) => state === "new reply").length,
   };
 }
 
-function SymbolGlyph({ thread, state }: SidebarArcSymbol<Thread>) {
+function SymbolGlyph({ symbol, quiet }: { symbol: SidebarArcSymbol<Thread>; quiet: boolean }) {
+  const { thread, state, running } = symbol;
+  const mark = quiet && state !== "new reply" ? null : state;
   return (
     <span className="flex h-5 shrink-0 items-center gap-0.75 px-0.5">
       <ThreadGlyph
         threadId={thread.id}
         seed={thread.glyphSeed}
-        working={state === "working"}
+        working={running}
         decorative
         tight
         className={cn("size-3.5", state === null && "opacity-60")}
       />
-      {state === null ? null : <WorkStatusMark status={state} size="xs" decorative />}
+      {mark === null ? null : <WorkStatusMark status={mark} size="xs" decorative />}
     </span>
   );
 }
 
-const SYMBOLS_SHOWN = 4;
-const SYMBOLS_SHOWN_NARROW = 3;
-/** Beside the name, which matters more. */
-const SYMBOLS_SHOWN_COMPACT = 2;
-const SYMBOLS_SHOWN_FOLDER = 6;
+/** The most an arc's line draws; how many fit is up to its width. */
+const SYMBOLS_SHOWN_ARC = 8;
 
 function SymbolButton({
-  symbol: { thread, state },
+  symbol,
   onOpenThread,
+  inHeading = false,
   className,
   place,
   row,
 }: {
   symbol: SidebarArcSymbol<Thread>;
   onOpenThread: (thread: Thread) => void;
+  /** On an arc's line, whose own marks say what needs attention, and where some may not fit. */
+  inHeading?: boolean | undefined;
   className?: string | undefined;
   /** Where the thread's full row is. */
   place?: string | undefined;
   /** Makes it a row of its own for the arrow keys. */
   row?: { readonly id: string; readonly parent: string } | undefined;
 }) {
+  const { thread, state } = symbol;
   const label = state === null ? null : WORK_STATUS[state].word;
   return (
     <Tooltip>
@@ -188,6 +219,8 @@ function SymbolButton({
         render={
           <button
             type="button"
+            // One that does not fit is out of sight, so the arc's rows are how the keyboard gets there.
+            tabIndex={inHeading ? -1 : undefined}
             data-sidebar-row={row?.id}
             data-sidebar-parent={row?.parent}
             aria-label={[`Open ${thread.title}`, label?.toLowerCase(), place && `shown in ${place}`]
@@ -201,7 +234,7 @@ function SymbolButton({
           />
         }
       >
-        <SymbolGlyph thread={thread} state={state} />
+        <SymbolGlyph symbol={symbol} quiet={inHeading} />
       </TooltipTrigger>
       <TooltipPopup side="top">
         {thread.title}
@@ -211,8 +244,8 @@ function SymbolButton({
   );
 }
 
-/** The threads of an arc whose rows are not showing: who is in it, and who is busy. */
-function ArcSymbols({
+/** The threads of a closed folder: who is in it, and who is busy. */
+function FolderSymbols({
   symbols,
   shown,
   onOpenThread,
@@ -244,22 +277,6 @@ function ArcSymbols({
   );
 }
 
-/** Most pressing first on one line. A part that does not fit wraps out of sight whole. */
-function Summary({ parts }: { parts: readonly SidebarArcSummaryPart[] }) {
-  return (
-    <span className="flex h-4 min-w-18 flex-1 basis-18 flex-wrap overflow-hidden text-xs leading-4">
-      {parts.map((part, index) => (
-        <span key={part.tone + part.text} className="max-w-full truncate">
-          {index > 0 ? (
-            <span className="whitespace-pre text-sidebar-muted-foreground"> · </span>
-          ) : null}
-          <span className={SUMMARY_CLASS_NAME[part.tone]}>{part.text}</span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
 /** Lets a heading be picked up. The list decides where it lands. */
 export interface SidebarHeadingDrag {
   readonly onDragStart: (id: string, event: DragEvent) => void;
@@ -286,70 +303,145 @@ interface HeadingProps {
   dropGroup?: string | undefined;
 }
 
+/** A mark with how many there are of it. The number goes before the arc's name loses a letter. */
+function ArcCount({
+  status,
+  count,
+  atLeast = false,
+  text,
+  onClick,
+}: {
+  status: "needs you" | "blocked";
+  count: number;
+  /** There may be more, which cannot be read. */
+  atLeast?: boolean | undefined;
+  text: string;
+  onClick: () => void;
+}) {
+  if (count === 0) return null;
+  return (
+    <>
+      <span className="relative z-10 flex shrink-0" onClick={onClick}>
+        <WorkStatusMark status={status} text={text} />
+      </span>
+      {count > 1 || atLeast ? (
+        <span
+          aria-hidden
+          data-arc-count={status}
+          className={cn(
+            // The first item of a line never wraps, so an empty one lets the number wrap out of sight.
+            "-ms-1 flex h-5 min-w-0 shrink-[9999] flex-wrap overflow-hidden text-xs leading-5 font-medium tabular-nums",
+            workStatusTextClass(status),
+          )}
+        >
+          <span className="h-5 w-0" />
+          <span>
+            {count}
+            {atLeast && "+"}
+          </span>
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** An arc's name as every list of arcs writes it: on one line, in the color of its line. */
+export function ArcName({ children }: { children: string }) {
+  return (
+    <span className="min-w-0 truncate text-sm leading-6 font-semibold tracking-tight text-sidebar-arc-name">
+      {children}
+    </span>
+  );
+}
+
+/** What ends an arc's line in every list of arcs: what asks for attention, then its goals' ring. */
+export function ArcMarks({
+  needsYou,
+  atLeast,
+  needsYouText,
+  blocked,
+  goals,
+  status,
+  onClick,
+}: {
+  needsYou: number;
+  atLeast?: boolean | undefined;
+  needsYouText: string;
+  blocked: number;
+  goals: { readonly done: number; readonly total: number };
+  /** How the arc is going, in words. */
+  status: readonly string[];
+  /** The marks sit above the heading's own click target, so they pass clicks on. */
+  onClick: () => void;
+}) {
+  return (
+    <>
+      <ArcCount
+        status="needs you"
+        count={needsYou}
+        atLeast={atLeast}
+        text={needsYouText}
+        onClick={onClick}
+      />
+      <ArcCount status="blocked" count={blocked} text={`${blocked} blocked`} onClick={onClick} />
+      <SidebarArcMark goals={goals} status={status} onClick={onClick} />
+    </>
+  );
+}
+
 /**
- * An arc's name over one line saying how its work is going. A closed arc also says what its most
- * urgent thread needs. Its symbols show who is in it and who is busy.
+ * An arc on one line, as slim as a folder: its name in the color of its line, and at the end what
+ * asks for attention and the ring of its goals. No symbol stands before the name, so one there is
+ * always a thread. Closed, its threads' symbols take whatever room the name leaves.
  */
 export const SidebarArcHeading = memo(function SidebarArcHeading(
   props: HeadingProps & {
     arc: SidebarArc<Thread>;
-    compact: boolean;
     /** The tree row of the open folder it is in. */
     parentRow: string | undefined;
     depth: SidebarFolderDepth;
     fields: SidebarFields;
     onOpenThread: (thread: Thread) => void;
-    /** Opens a thread at what it asks. */
-    onOpenNeed: (thread: Thread) => void;
     onContextMenu: (arc: SidebarArc<Thread>, position: { x: number; y: number }) => void;
   },
 ) {
-  const { arc, collapsed, compact, fields, onOpenThread } = props;
+  const { arc, collapsed, fields, onOpenThread } = props;
+  const { group } = arc;
   // An arc speaks for all its threads, wherever their full rows are.
   const facts = useNeeds([...arc.threads, ...arc.elsewhere], props.waitingCards);
-  // A need is told once, by the arc that lists its thread. The others only mark its symbol.
   const own = useNeeds(arc.threads, props.waitingCards);
-  const everyPart = sidebarArcSummary({
+  const asks = useArcAttention(group.homeProject.environmentId, group.id);
+  const [needsYou, blocked] = [asks.needsYou.length, asks.blocked.length];
+  const summary = sidebarArcSummary({
     ...facts,
-    needsYou: own.needsYou,
+    needsYou,
+    blocked,
     goals: arc.goals,
-    paused: arc.group.status === "paused",
+    paused: group.status === "paused",
+  }).map(({ text }) => text);
+  const details = sidebarArcDetails({
+    needs: facts.needs.map(({ of, need }) => ({ title: of.title, need })),
+    goals: arc.goals.open,
   });
-  const parts = fields.summary ? everyPart : [];
-  // Beside symbols, which show who works and who finished, the words say the rest.
-  const words = parts.filter(({ tone }) => tone !== "working" && tone !== "finished");
-  const shownSymbols = compact ? SYMBOLS_SHOWN_COMPACT : SYMBOLS_SHOWN;
-  // On the name's own line, words about rows that are in sight would only cut the name short.
-  const [beside] = collapsed ? parts : parts.filter(({ text }) => text === PAUSED);
   const holdsOpenThread = props.openThreadOutline !== undefined;
-  const urgent = collapsed ? own.urgent : null;
-  // Open, the rows below carry the same symbols, and the words have the line to themselves.
   const symbols = collapsed && fields.symbols ? orderArcSymbols(facts.symbols) : [];
-  // Open, a goal's thread carries the mark on its row, wherever that is.
-  const marksBlocked = hidesBlocked(
-    arc.goals.blocked,
-    collapsed ? symbols.slice(0, shownSymbols) : own.symbols,
-  );
+  const toggle = () => props.onToggle(arc.id);
   return (
     <li
       data-testid="sidebar-arc-heading"
       data-sidebar-group-header={props.dropGroup}
-      data-sidebar-needs={urgent ? JSON.stringify(own.needKeys) : undefined}
+      data-sidebar-needs={collapsed && own.needsYou > 0 ? JSON.stringify(own.needKeys) : undefined}
       className={cn(
-        "relative list-none first:mt-0",
-        // Nothing indents its rows, so space above sets a heading apart.
-        compact ? "mt-2" : "mt-3",
-        sidebarFolderEdge(props.depth, compact ? "before:-top-3.5" : "before:-top-4.5"),
+        "relative mt-3 list-none first:mt-0",
+        sidebarFolderEdge(props.depth, "before:-top-4.5"),
         // Open, its line starts at the arc itself, as a folder's edge does.
-        !collapsed && cn(SIDEBAR_ARC_LINE, "after:top-1 after:rounded-t-sm"),
+        !collapsed && cn(SIDEBAR_ARC_LINE, "after:top-0.5 after:rounded-t-sm"),
       )}
       {...dragProps(arc.id, props.drag)}
     >
       <div
         className={cn(
-          "group/arc relative flex items-start gap-x-1.5 rounded-md py-1 ps-3 pe-2 hover:bg-sidebar-row-hover",
-          // In a narrow list the status takes its own line, so the name keeps the width.
-          compact && "@max-[15rem]/thread-list:flex-wrap",
+          "relative flex h-6 items-center gap-1.5 rounded-md ps-3 pe-2 hover:bg-sidebar-row-hover",
           holdsOpenThread && "bg-sidebar-row-active",
           activeThreadBorder(props.openThreadOutline),
         )}
@@ -358,81 +450,61 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           props.onContextMenu(arc, { x: event.clientX, y: event.clientY });
         }}
       >
-        <span className="flex h-5 w-4.5 shrink-0 items-center justify-center">
-          <SidebarArcMark goals={arc.goals} onClick={() => props.onToggle(arc.id)} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
-                  data-sidebar-row={`group:${arc.id}`}
-                  data-sidebar-parent={props.parentRow}
-                  aria-expanded={!collapsed}
-                  aria-current={holdsOpenThread || undefined}
-                  aria-description={arcGoalsText(arc.goals)}
-                  onClick={() => props.onToggle(arc.id)}
-                  // The whole heading is the target; its symbols sit above it.
-                  className="flex w-full scroll-my-12 cursor-pointer text-start outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
-                />
-              }
-            >
-              <span className="min-w-0 truncate text-sm leading-5 font-semibold tracking-tight text-sidebar-foreground">
-                {arc.group.name}
-              </span>
-              {urgent && symbols.length === 0 ? <HeadingMark status="needs you" /> : null}
-              {marksBlocked ? (
-                <HeadingMark status="blocked" text={blockedText(arc.goals.blocked)} />
-              ) : null}
-              <ChevronDownIcon
-                aria-hidden
-                className={cn(
-                  // The ring and the line already show what is open, so the name keeps this room.
-                  "ms-1 mt-1 hidden size-3 shrink-0 text-sidebar-foreground transition-transform motion-reduce:transition-none group-focus-within/arc:block group-hover/arc:block pointer-coarse:block",
-                  collapsed && "-rotate-90",
-                )}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
+                data-sidebar-row={`group:${arc.id}`}
+                data-sidebar-parent={props.parentRow}
+                aria-expanded={!collapsed}
+                aria-current={holdsOpenThread || undefined}
+                aria-description={["Arc", ...summary, ...details].join(". ")}
+                onClick={toggle}
+                // The whole heading is the target; its symbols and marks sit above it.
+                className="flex min-w-0 scroll-my-12 cursor-pointer text-start outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
               />
-            </TooltipTrigger>
-            <TooltipPopup side="right" align="start" className="max-w-72">
-              <p className="font-medium">{arc.group.name}</p>
-              {parts.length > 0 ? <p>{parts.map(({ text }) => text).join(" · ")}</p> : null}
-              <p className="text-muted-foreground">
-                Arc: an outcome, and the threads working towards it.
+            }
+          >
+            <ArcName>{group.name}</ArcName>
+          </TooltipTrigger>
+          <TooltipPopup side="right" align="start" className="max-w-80">
+            <p className="font-medium">{group.name}</p>
+            {summary.length > 0 ? <p>{summary.join(" · ")}</p> : null}
+            {details.map((line) => (
+              <p key={line} className="wrap-anywhere">
+                {line}
               </p>
-            </TooltipPopup>
-          </Tooltip>
-          {compact ? null : symbols.length > 0 ? (
-            // In a narrow list the words take their own line, so symbols never push them out.
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-              <ArcSymbols symbols={symbols} shown={shownSymbols} onOpenThread={onOpenThread} />
-              {parts.length > 0 ? (
-                <Summary parts={words.length > 0 ? words : parts.slice(0, 1)} />
-              ) : null}
-            </div>
-          ) : parts.length > 0 ? (
-            <Summary parts={parts} />
-          ) : null}
-          {urgent && fields.closedNeed ? (
-            <SidebarNeedLine
-              need={urgent.need}
-              onOpen={() => props.onOpenNeed(urgent.of)}
-              className="mt-0.5"
+            ))}
+            <p className="text-muted-foreground">
+              Arc: an outcome, and the threads working towards it.
+            </p>
+          </TooltipPopup>
+        </Tooltip>
+        {/* Only what the name leaves free. A symbol that does not fit wraps out of sight whole. */}
+        <span
+          data-arc-symbols
+          className="pointer-events-none relative z-10 flex h-5 min-w-0 flex-1 basis-0 flex-wrap justify-end gap-x-1 overflow-hidden"
+        >
+          <span className="h-5 w-0" />
+          {symbols.slice(0, SYMBOLS_SHOWN_ARC).map((symbol) => (
+            <SymbolButton
+              key={`${symbol.thread.environmentId}:${symbol.thread.id}`}
+              symbol={symbol}
+              onOpenThread={onOpenThread}
+              inHeading
             />
-          ) : null}
-        </div>
-        {compact && (symbols.length > 0 || beside) ? (
-          <span className="flex shrink-0 @max-[15rem]/thread-list:basis-full @max-[15rem]/thread-list:ps-6">
-            {symbols.length > 0 ? (
-              <ArcSymbols symbols={symbols} shown={shownSymbols} onOpenThread={onOpenThread} />
-            ) : beside ? (
-              <span className={cn("text-xs leading-5", SUMMARY_CLASS_NAME[beside.tone])}>
-                {beside.text}
-              </span>
-            ) : null}
-          </span>
-        ) : null}
+          ))}
+        </span>
+        <ArcMarks
+          needsYou={needsYou}
+          needsYouText={needsText(needsYou)}
+          blocked={blocked}
+          goals={arc.goals}
+          status={summary}
+          onClick={toggle}
+        />
       </div>
     </li>
   );
@@ -571,15 +643,28 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
   );
   const threads = [...sidebarEntryThreads(area.entries), ...area.threads];
   const facts = useNeeds(threads, props.waitingCards);
-  const blocked = sidebarArcsOf(area.entries).reduce((sum, { goals }) => sum + goals.blocked, 0);
+  const attention = useAtomValue(threadStandings.attentionAtom);
+  const asks = sidebarArcsOf(area.entries).flatMap(
+    ({ group }) => attention.get(arcKey(group.homeProject.environmentId, group.id)) ?? [],
+  );
+  // Two arcs can share a thread, and a thread outside every arc speaks for itself.
+  const inArcs = new Set(sidebarArcsOf(area.entries).flatMap(({ threads }) => threads));
+  const needsYou = new Set([
+    ...asks.flatMap((arc) => arc.needsYou),
+    ...facts.needs.flatMap(({ of }) =>
+      inArcs.has(of) ? [] : [scopedThreadKey(scopeThreadRef(of.environmentId, of.id))],
+    ),
+  ]).size;
+  const blocked = new Set(asks.flatMap((arc) => arc.blocked)).size;
   const [part] = sidebarArcSummary({
     ...facts,
-    goals: { done: 0, total: 0, blocked },
+    needsYou,
+    blocked,
+    goals: { done: 0, total: 0 },
     paused: false,
   });
   const urgent = collapsed ? facts.urgent : null;
   const symbols = collapsed && fields.symbols ? orderArcSymbols(facts.symbols) : [];
-  const marksBlocked = collapsed && hidesBlocked(blocked, symbols.slice(0, SYMBOLS_SHOWN_FOLDER));
   const status =
     collapsed && fields.summary && part ? (
       <span className={cn("shrink-0 text-xs leading-5", SUMMARY_CLASS_NAME[part.tone])}>
@@ -620,7 +705,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
           aria-expanded={!collapsed}
           aria-current={props.openThreadOutline !== undefined || undefined}
           aria-label={name}
-          aria-description={urgent ? "Needs you" : undefined}
+          aria-description={collapsed && needsYou > 0 ? "Needs you" : undefined}
           onClick={() => props.onToggle(area.id)}
           onContextMenu={(event: MouseEvent) => {
             if (!onContextMenu) return;
@@ -639,8 +724,21 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
             <span className="flex max-w-full min-w-0 items-center gap-1.5 px-1">
               <SidebarFolderMark open={!collapsed} />
               <span className="min-w-0 truncate">{name}</span>
-              {urgent && symbols.length === 0 ? <HeadingMark status="needs you" /> : null}
-              {marksBlocked ? <HeadingMark status="blocked" text={blockedText(blocked)} /> : null}
+              {collapsed ? (
+                <>
+                  <FolderMark
+                    {...{
+                      symbols,
+                      status: "needs you",
+                      count: needsYou,
+                      text: needsText(needsYou),
+                    }}
+                  />
+                  <FolderMark
+                    {...{ symbols, status: "blocked", count: blocked, text: `${blocked} blocked` }}
+                  />
+                </>
+              ) : null}
               <ChevronDownIcon
                 aria-hidden
                 className={cn("size-3 shrink-0", collapsed && "-rotate-90")}
@@ -669,7 +767,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
       ) : null}
       {symbols.length > 0 ? (
         <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-2 px-2 pb-1">
-          <ArcSymbols
+          <FolderSymbols
             symbols={symbols}
             shown={SYMBOLS_SHOWN_FOLDER}
             onOpenThread={props.onOpenThread}

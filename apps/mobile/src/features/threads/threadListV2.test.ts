@@ -44,7 +44,6 @@ import {
   resolveThreadListV2WokeAt,
   threadListV2ListItemsAreEqual,
   threadListV2RowAccessibilityLabel,
-  resolveThreadListV2GlyphWorking,
   threadHasUnseenCompletion,
   type ThreadListV2ListItem,
 } from "./threadListV2";
@@ -233,22 +232,16 @@ describe("resolveThreadListV2Status", () => {
 });
 
 describe("working thread glyph", () => {
-  it("shows activity when a thread waits while its runtime still runs", () => {
-    const runtime = presentThreadShell(
-      environmentId,
-      makeRawThreadShell({
-        status: "running",
-        activeRunId: RunId.make("run-active"),
-        latestRunId: RunId.make("run-active"),
-      }),
-    ).runtime;
-    expect(runtime?.status).toBe("running");
-    expect(
-      resolveThreadListV2GlyphWorking({ runtime, pendingBackgroundTasks: [] }, "waiting"),
-    ).toBe(true);
-    expect(
-      resolveThreadListV2GlyphWorking({ runtime: null, pendingBackgroundTasks: [] }, "waiting"),
-    ).toBe(false);
+  it("keeps a queued or waiting turn apart from one that runs", () => {
+    const status = (next: "running" | "queued" | "waiting" | "idle") =>
+      resolveThreadListV2Status({
+        ...makeThread({ id: ThreadId.make("turn"), title: "Turn" }),
+        runtime: { status: next } as never,
+      });
+    expect(status("running")).toBe("working");
+    expect(status("queued")).toBe("waiting");
+    expect(status("waiting")).toBe("waiting");
+    expect(status("idle")).toBe("ready");
   });
 });
 
@@ -281,6 +274,20 @@ describe("threadListV2RowAccessibilityLabel", () => {
         snoozeWakeLabel: "in 2h",
       }),
     ).toBe("Fix login, in 2h, Codex");
+    expect(threadListV2RowAccessibilityLabel({ ...row, woke: true, markLabel: "Blocked" })).toBe(
+      "Fix login, Woke, Blocked, Codex",
+    );
+    expect(
+      threadListV2RowAccessibilityLabel({
+        ...row,
+        variant: "slim",
+        markLabel: "Blocked",
+        snoozeWakeLabel: "in 2h",
+      }),
+    ).toBe("Fix login, in 2h, Blocked, Codex");
+    expect(
+      threadListV2RowAccessibilityLabel({ ...row, statusLabel: "Blocked", markLabel: "Blocked" }),
+    ).toBe("Fix login, Blocked, Codex");
     expect(
       threadListV2RowAccessibilityLabel({ ...row, waitingLabel: "1 waiting on you: 1 task" }),
     ).toBe("Fix login, 5m, 1 waiting on you: 1 task, Codex");

@@ -510,7 +510,8 @@ interface FakeGroups {
 let fakeGroups: FakeGroups | undefined;
 const groupSubscribers = new Set<Queue.Queue<GroupProjection>>();
 
-function publishGroups(snapshot: GroupProjection) {
+/** Sends every open client these groups, as after another client changed them. */
+export function publishGroups(snapshot: GroupProjection) {
   if (fakeGroups) fakeGroups.snapshot = snapshot;
   for (const queue of groupSubscribers) Effect.runSync(Queue.offer(queue, snapshot));
   return { sequence: snapshot.sequence };

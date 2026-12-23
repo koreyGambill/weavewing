@@ -17,7 +17,9 @@ import {
   placeShownEntries,
   resolveSidebarEntryDrop,
   type SidebarDropBlock,
+  folderMarkNeeded,
   orderArcSymbols,
+  sidebarArcDetails,
   sidebarArcSummary,
   sidebarFolderStatus,
   type SidebarArcThread,
@@ -601,9 +603,10 @@ describe("the order of arcs and loose threads", () => {
 describe("what an arc's heading says", () => {
   const none = {
     needsYou: 0,
+    blocked: 0,
     working: 0,
     finished: 0,
-    goals: { done: 0, total: 0, blocked: 0 },
+    goals: { done: 0, total: 0 },
     paused: false,
   };
 
@@ -613,21 +616,22 @@ describe("what an arc's heading says", () => {
       sidebarArcSummary({
         ...none,
         needsYou: 1,
+        blocked: 1,
         working: 2,
         finished: 3,
-        goals: { done: 3, total: 7, blocked: 1 },
+        goals: { done: 3, total: 7 },
       }).map(({ text }) => text),
-    ).toEqual(["1 needs you", "1 blocked", "2 working", "3 finished", "3 of 7 done"]);
+    ).toEqual(["1 needs you", "1 blocked", "2 working", "3 new replies", "3 of 7 goals done"]);
   });
 
   it("orders symbols by what to look at first, and marks a closed folder with that", () => {
     const symbols = [
-      { thread: "lead", state: null },
-      { thread: "halted", state: "paused" },
-      { thread: "busy", state: "working" },
-      { thread: "stuck", state: "blocked" },
-      { thread: "asks", state: "needs you" },
-      { thread: "ended", state: "done" },
+      { thread: "lead", state: null, running: false },
+      { thread: "halted", state: "paused", running: false },
+      { thread: "busy", state: "working", running: true },
+      { thread: "stuck", state: "blocked", running: true },
+      { thread: "asks", state: "needs you", running: false },
+      { thread: "ended", state: "new reply", running: false },
     ] as const;
     const ordered = orderArcSymbols(symbols);
     expect(ordered.map(({ thread }) => thread)).toEqual([
@@ -641,6 +645,37 @@ describe("what an arc's heading says", () => {
     expect(sidebarFolderStatus(symbols)).toBe("needs you");
     expect(sidebarFolderStatus(ordered.slice(1))).toBe("blocked");
     expect(sidebarFolderStatus(ordered.slice(4))).toBeNull();
+  });
+
+  it("marks a closed folder itself where a narrow list hides its only blocked symbol", () => {
+    const behind = (count: number) => [
+      ...Array.from({ length: count }, () => ({ state: "needs you" as const })),
+      { state: "blocked" as const },
+    ];
+    expect(folderMarkNeeded(behind(2), "blocked")).toBeNull();
+    expect(folderMarkNeeded(behind(3), "blocked")).toBe("narrow");
+    expect(folderMarkNeeded(behind(5), "blocked")).toBe("narrow");
+    expect(folderMarkNeeded(behind(6), "blocked")).toBe("always");
+    expect(folderMarkNeeded([], "blocked")).toBe("always");
+  });
+
+  it("says why it asks for attention, and counts what the list leaves out", () => {
+    const need = { tone: "ask", text: "Which cache?", more: 0 } as const;
+    const goal = (id: string, status: "needs_you" | "blocked" | "active", statusReason?: string) =>
+      ({ id, name: id, status, statusReason }) as never;
+    const goals = [
+      goal("Fee", "needs_you"),
+      goal("Store", "blocked", "Waits for review"),
+      goal("Rest", "active"),
+    ];
+    expect(sidebarArcDetails({ needs: [{ title: "Cache", need }], goals })).toEqual([
+      "Cache: Which cache?",
+      "Fee: needs you",
+      "Store: Waits for review",
+    ]);
+    const many = Array.from({ length: 8 }, (_, index) => goal(`G${index}`, "needs_you"));
+    expect(sidebarArcDetails({ needs: [], goals: many })).toHaveLength(6);
+    expect(sidebarArcDetails({ needs: [], goals: many }).at(-1)).toBe("and 3 more");
   });
 });
 

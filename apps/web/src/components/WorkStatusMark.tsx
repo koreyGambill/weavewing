@@ -1,6 +1,5 @@
 import {
   WORK_STATUS,
-  WORK_STATUS_CIRCLE,
   type WorkStatus,
   type WorkStatusTone,
 } from "@weave/client-runtime/work-status";
@@ -60,7 +59,16 @@ export function WorkStatusMark({
         status === "working" && "motion-safe:visible-animate-spin",
       )}
     >
-      {disc ? <path d={WORK_STATUS_CIRCLE} fill="currentColor" /> : null}
+      {disc ? (
+        <path
+          d={disc}
+          fill="currentColor"
+          // Amber alone is too pale to make out on a light list.
+          className={
+            tone === "warning" ? "stroke-warning-foreground dark:stroke-current" : undefined
+          }
+        />
+      ) : null}
       {paths.map((path) => (
         <path key={path} d={path} className={disc && "stroke-black"} strokeWidth={disc && 3} />
       ))}

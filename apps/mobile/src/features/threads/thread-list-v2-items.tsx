@@ -99,8 +99,6 @@ import {
   resolveThreadListV2SnoozePresets,
   threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
-  resolveThreadListV2GlyphWorking,
-  resolveThreadListV2Status,
   resolveThreadListV2ProviderDrivers,
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
@@ -122,7 +120,9 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
 import { threadRowStatusPresentation } from "./thread-row-status";
-import { useOpenGoals } from "../../state/groups";
+import { withThreadActivity } from "@weave/client-runtime/thread-activity";
+import { useOpenGoals, useThreadActivity } from "../../state/thread-standings";
+import type { WorkStatus } from "@weave/client-runtime/work-status";
 import { WorkStatusMark } from "./WorkStatusMark";
 
 // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
@@ -631,6 +631,16 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+function HeldUpMark(props: { readonly status: WorkStatus; readonly selected: boolean }) {
+  return (
+    <WorkStatusMark
+      status={props.status}
+      size={13}
+      tintClassName={props.selected ? selectedThreadRowColors.iconTintClassName : undefined}
+    />
+  );
+}
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
@@ -761,8 +771,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const selected = props.selected === true;
   const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
 
-  const rawStatus = resolveThreadListV2Status(thread);
-  const status = resolveThreadListV2RowStatus(thread);
+  const activity = useThreadActivity(thread);
+  const status = withThreadActivity(resolveThreadListV2RowStatus(thread), activity);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const waitDetail = useThreadWaitDetail(thread, status);
@@ -772,8 +782,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     isUnread,
     waitDetail,
     useOpenGoals(thread),
+    activity,
   );
-  const glyphWorking = resolveThreadListV2GlyphWorking(thread, rawStatus);
+  const glyphWorking = status === "working";
+  // What outlives a snooze, a settle or the Woke bell: it still holds the work up.
+  const heldUp =
+    statusLabel?.status === "blocked" || statusLabel?.status === "needs you" ? statusLabel : null;
   const recede = shouldRecedeThreadRow({ status, selected, working: glyphWorking });
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const timeLabel = props.timeLabel;
@@ -782,6 +796,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     variant,
     woke: showsWoke,
     statusLabel: statusLabel?.accessibilityLabel,
+    markLabel: heldUp?.accessibilityLabel,
     timeLabel,
     snoozeWakeLabel: snoozedRow ? props.snoozeWakeLabelText : undefined,
     environmentLabel: props.environmentLabel,
@@ -1348,7 +1363,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ) : null;
   const familyInset = Math.min(props.familyDepth ?? 0, 3) * 12;
   const failureText =
-    (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
+    (status === "failed" || status === "limited") && thread.runtime?.lastError ? (
       <Text
         className={cn(
           "mt-1 text-xs",
@@ -1453,6 +1468,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 type="monochrome"
               />
             ) : null}
+            {showsWoke && heldUp ? <HeldUpMark status={heldUp.status} selected={selected} /> : null}
             {showsWoke ? (
               <Pressable
                 className="-m-2.5 flex-row items-center gap-1 p-2.5"
@@ -1634,6 +1650,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                       }
                     : {})}
                 />
+                {heldUp ? <HeldUpMark status={heldUp.status} selected={selected} /> : null}
                 {snoozedRow || placements.activityTime !== "hidden" ? (
                   <Text
                     className={cn(
@@ -1741,9 +1758,10 @@ export function RecentThreadRow(
   const { fontScale } = useWindowDimensions();
   const machineIconSize = useScaledTextRole("label").fontSize * fontScale;
   const appearance = getThreadListV2RowAppearance(useUniwindTheme(), false, false);
-  const status = resolveThreadListV2RowStatus(thread);
+  const activity = useThreadActivity(thread);
+  const status = withThreadActivity(resolveThreadListV2RowStatus(thread), activity);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
-  const working = resolveThreadListV2GlyphWorking(thread, resolveThreadListV2Status(thread));
+  const working = status === "working";
   const waitDetail = useThreadWaitDetail(thread, status);
   const statusLabel = threadRowStatusPresentation(
     status,
@@ -1751,6 +1769,7 @@ export function RecentThreadRow(
     isUnread,
     waitDetail,
     useOpenGoals(thread),
+    activity,
   );
   const timeLabel = relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;

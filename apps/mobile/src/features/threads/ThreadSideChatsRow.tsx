@@ -8,7 +8,7 @@ import { cn } from "../../lib/cn";
 import { isNonArchiveSideChat, resolveSideChatAttention } from "./inlineSideChat.logic";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { ThreadGlyph } from "./ThreadGlyph";
-import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
+import { resolveThreadListV2Status } from "./threadListV2";
 
 /**
  * Standalone entry point for rewind `contextArchive` branches ("Earlier conversation"),
@@ -81,10 +81,7 @@ export function ThreadSideChatsRow(props: {
         <View className="flex-row gap-1 pr-4">
           {sideChats.map((sideChat) => {
             const needs = resolveSideChatAttention(sideChat);
-            const working = resolveThreadListV2GlyphWorking(
-              sideChat,
-              resolveThreadListV2Status(sideChat),
-            );
+            const working = resolveThreadListV2Status(sideChat) === "working";
             return (
               <Pressable
                 key={sideChat.id}

@@ -41,7 +41,8 @@ export interface SidebarArc<T> {
 export interface SidebarArcGoals {
   readonly done: number;
   readonly total: number;
-  readonly blocked: number;
+  /** Its unfinished goals, for the words a heading keeps in its tooltip. */
+  readonly open: ReadonlyArray<Pick<Group, "id" | "name" | "status" | "statusReason">>;
 }
 
 /** A thread the user placed among the arcs, rather than below them. */
@@ -378,7 +379,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         goals: {
           done: goals.filter(({ goal }) => goal.status === "done").length,
           total: goals.length,
-          blocked: goals.filter(({ goal }) => goal.status === "blocked").length,
+          open: goals.flatMap(({ goal }) => (goal.status === "done" ? [] : [goal])),
         },
       },
     ];
@@ -705,10 +706,11 @@ function holdSidebarOrder<E extends { readonly id: string }>(
 
 export interface SidebarArcFacts {
   readonly needsYou: number;
+  readonly blocked: number;
   readonly working: number;
   /** Runs that ended since the user last looked. */
   readonly finished: number;
-  readonly goals: SidebarArcGoals;
+  readonly goals: Pick<SidebarArcGoals, "done" | "total">;
   readonly paused: boolean;
 }
 
@@ -717,23 +719,26 @@ export interface SidebarArcSummaryPart {
   readonly text: string;
 }
 
-export const PAUSED = "Paused";
-
 /** How an arc's work is going, most pressing first; empty when there is nothing to say. */
 export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart[] {
-  const { needsYou, working, finished, goals, paused } = facts;
+  const { needsYou, blocked, working, finished, goals, paused } = facts;
   const parts: SidebarArcSummaryPart[] = [];
   if (needsYou > 0) {
     parts.push({ tone: "need", text: `${needsYou} ${needsYou === 1 ? "needs" : "need"} you` });
   }
-  if (goals.blocked > 0) parts.push({ tone: "blocked", text: `${goals.blocked} blocked` });
+  if (blocked > 0) parts.push({ tone: "blocked", text: `${blocked} blocked` });
   if (working > 0) parts.push({ tone: "working", text: `${working} working` });
-  if (finished > 0) parts.push({ tone: "finished", text: `${finished} finished` });
-  if (paused) parts.push({ tone: "quiet", text: PAUSED });
+  if (finished > 0) {
+    parts.push({
+      tone: "finished",
+      text: `${finished} new ${finished === 1 ? "reply" : "replies"}`,
+    });
+  }
+  if (paused) parts.push({ tone: "quiet", text: "Paused" });
   if (goals.total > 0) {
     parts.push({
       tone: "quiet",
-      text: `${goals.done} of ${goals.total} done`,
+      text: `${goals.done} of ${goals.total} goals done`,
     });
   }
   return parts;
@@ -804,6 +809,8 @@ export function mostUrgentNeed<K>(
 export interface SidebarArcSymbol<T> {
   readonly thread: T;
   readonly state: WorkStatus | null;
+  /** Runs now, also while its mark says something more pressing. */
+  readonly running: boolean;
 }
 
 /** Orders an arc's symbols so the few that fit are the ones to look at. */
@@ -820,5 +827,43 @@ export function sidebarFolderStatus(
   const [first] = symbols
     .map(({ state }) => state)
     .toSorted((a, b) => workStatusRank(a) - workStatusRank(b));
-  return first === "waiting" || first === "paused" ? null : (first ?? null);
+  return first === "waiting" || first === "paused" || first === "open" ? null : (first ?? null);
+}
+
+/** What an arc's tooltip lists under its counts before it only says how many more there are. */
+const DETAILS_SHOWN = 5;
+
+/**
+ * Why an arc asks for attention, one line each: the thread that waits and its question, then goals
+ * nobody else speaks for, then what blocks the rest.
+ */
+export function sidebarArcDetails(input: {
+  readonly needs: ReadonlyArray<{ readonly title: string; readonly need: SidebarNeed }>;
+  readonly goals: SidebarArcGoals["open"];
+}): string[] {
+  const lines = [
+    ...input.needs.map(({ title, need }) => `${title}: ${need.text}`),
+    ...input.goals.flatMap(({ name, status }) =>
+      status === "needs_you" ? [`${name}: needs you`] : [],
+    ),
+    ...input.goals.flatMap((goal) =>
+      goal.status === "blocked" ? [`${goal.name}: ${goal.statusReason ?? "blocked"}`] : [],
+    ),
+  ];
+  const more = lines.length - DETAILS_SHOWN;
+  return more > 1 ? [...lines.slice(0, DETAILS_SHOWN), `and ${more} more`] : lines;
+}
+
+/** Symbols under a closed folder, and how many of them a narrow list still shows. */
+export const SYMBOLS_SHOWN_FOLDER = 6;
+export const SYMBOLS_SHOWN_NARROW = 3;
+
+/** Where a closed folder must mark a status itself, as no symbol in sight does: at any width, or narrow. */
+export function folderMarkNeeded(
+  symbols: ReadonlyArray<Pick<SidebarArcSymbol<unknown>, "state">>,
+  status: WorkStatus,
+): "always" | "narrow" | null {
+  const at = symbols.findIndex(({ state }) => state === status);
+  if (at === -1 || at >= SYMBOLS_SHOWN_FOLDER) return "always";
+  return at >= SYMBOLS_SHOWN_NARROW ? "narrow" : null;
 }

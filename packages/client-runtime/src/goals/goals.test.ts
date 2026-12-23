@@ -161,7 +161,9 @@ describe("goal runtime", () => {
   it("keeps a helper awaiting delegated work under Now, including a child approval", () => {
     const parked = {
       ...withRuntime("idle"),
-      pendingBackgroundTasks: [{ taskId: "child", kind: "subagent" as const }],
+      pendingBackgroundTasks: [
+        { taskId: "child", kind: "subagent" as const, childThreadId: ThreadId.make("child") },
+      ],
     };
     expect(assignmentState(parked)).toBe("waiting");
     expect(assignmentState({ ...parked, pendingSubagentRequest: "approval" })).toBe(

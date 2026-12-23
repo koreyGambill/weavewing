@@ -274,7 +274,8 @@ export function resolveThreadListV2Status(
     | "pendingSubagentRequest"
     | "runtime"
     | "blockedOnThreadWait"
-  >,
+  > &
+    Partial<Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "lineage">>,
 ): ThreadListV2Status {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
@@ -287,11 +288,15 @@ export function resolveThreadListV2Status(
   }
   if (
     thread.runtime !== null &&
-    ["preparing", "queued", "starting", "running", "waiting"].includes(thread.runtime.status)
+    ["preparing", "starting", "running"].includes(thread.runtime.status)
   ) {
     return "working";
   }
-  if (thread.runtime?.status === "idle") {
+  if (
+    thread.runtime?.status === "queued" ||
+    thread.runtime?.status === "waiting" ||
+    (thread.runtime?.status === "idle" && threadBackgroundWorkHoldsCompletion(thread))
+  ) {
     return "waiting";
   }
   if (thread.runtime?.status === "failed") {
@@ -300,22 +305,13 @@ export function resolveThreadListV2Status(
   return "ready";
 }
 
-export function resolveThreadListV2GlyphWorking(
-  thread: Pick<EnvironmentThreadShell, "runtime" | "pendingBackgroundTasks">,
-  status: ThreadListV2Status,
-): boolean {
-  return (
-    status === "working" ||
-    (status === "waiting" &&
-      (thread.runtime?.status === "running" || threadBackgroundWorkHoldsCompletion(thread)))
-  );
-}
-
 export function threadListV2RowAccessibilityLabel(input: {
   readonly title: string;
   readonly variant: "card" | "slim";
   readonly woke: boolean;
   readonly statusLabel: string | undefined;
+  /** A mark shown beside the wake time, the time or the Woke bell. */
+  readonly markLabel?: string | undefined;
   readonly timeLabel: string;
   readonly snoozeWakeLabel: string | undefined;
   readonly environmentLabel?: string | null;
@@ -339,6 +335,7 @@ export function threadListV2RowAccessibilityLabel(input: {
   return [
     input.title,
     meta,
+    input.markLabel === meta ? null : (input.markLabel ?? null),
     input.waitingLabel ?? null,
     input.environmentLabel ?? null,
     input.hasWorktree ? "worktree" : null,

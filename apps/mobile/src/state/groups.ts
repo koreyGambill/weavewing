@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { openGoalsOfThread } from "@weave/client-runtime/goals";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
 import {
   createEnvironmentGuardedRpcQueryAtomFamily,
@@ -9,16 +8,17 @@ import {
   AuthOrchestrationReadScope,
   WS_METHODS,
   type EnvironmentId,
-  type Group,
   type GroupId,
-  type ThreadId,
+  type GroupProjection,
 } from "@weave/contracts";
-import { Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
-import { useEnvironmentScope } from "./session";
+import { connectedEnvironmentIdsAtom } from "./presentation";
+import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
 import { environmentShell } from "./shell";
 
 // One subscription per environment, shared by every thread screen that reads it.
@@ -35,15 +35,19 @@ export function useGroupProjection(environmentId: EnvironmentId) {
     .data;
 }
 
-const NO_GOALS: readonly Group[] = [];
-
-/** The open goals a thread works on, which say whether it is blocked or paused. */
-export function useOpenGoals(thread: { environmentId: EnvironmentId; id: ThreadId }) {
-  const projection = useGroupProjection(thread.environmentId);
-  return projection
-    ? openGoalsOfThread(projection, { environmentId: thread.environmentId, threadId: thread.id })
-    : NO_GOALS;
-}
+/** Every readable environment's groups, for what a list says about its threads. */
+export const groupProjectionsAtom = Atom.make((get) => {
+  const projections = new Map<EnvironmentId, GroupProjection>();
+  for (const environmentId of get(connectedEnvironmentIdsAtom)) {
+    const session = get(environmentSession.sessionStateAtom(environmentId));
+    if (!sessionHasScope(session, AuthOrchestrationReadScope)) continue;
+    const projection = Option.getOrNull(
+      AsyncResult.value(get(groupProjectionLive({ environmentId, input: {} }))),
+    );
+    if (projection !== null) projections.set(environmentId, projection);
+  }
+  return projections;
+}).pipe(Atom.withLabel("mobile:group-projections"));
 
 const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "mobile:groups:history",
@@ -63,7 +67,7 @@ export function useGroupHistory(environmentId: EnvironmentId, initiativeId: Grou
 }
 
 /** Enabled environments whose thread shells reflect the server now; goal state trusts only these. */
-const liveShellEnvironmentIdsAtom = Atom.make((get) => {
+export const liveShellEnvironmentIdsAtom = Atom.make((get) => {
   const next = new Set<EnvironmentId>();
   for (const environmentId of enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))) {
     if (get(environmentShell.statusAtom(environmentId)) === "live") next.add(environmentId);

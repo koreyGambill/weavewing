@@ -1,14 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
 import { goalFinished } from "@weave/client-runtime/goals";
-import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
+import { WORK_STATUS } from "@weave/client-runtime/work-status";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { memo, useId, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
-import { SidebarNeedLine } from "../sidebar/SidebarArcs";
-import { SidebarArcMark } from "../sidebar/SidebarHeadingMarks";
+import { ArcMarks, ArcName, SidebarNeedLine } from "../sidebar/SidebarArcs";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { latestArcChanges } from "./arcChanges.logic";
@@ -27,27 +26,12 @@ import { groupTimeline } from "./state";
 /** Names a row in the list, for focus: an arc's own, or a line under it. */
 export const arcRowId = (arc: string, line = "") => `${arc}${line && ` ${line}`}`;
 
-/** Marks a folded arc counts goals by, most pressing first. Questions are counted apart. */
-const FOLDED_MARKS: readonly WorkStatus[] = ["blocked", "working", "waiting", "paused"];
-
 const INDENT_REM = 1.625;
 /** Deeper goals keep this indent, so names stay readable in a narrow panel. */
 const MAX_INDENT_DEPTH = 3;
 
-interface Mark {
-  readonly status: WorkStatus;
-  readonly count: string;
-  readonly text: string;
-}
-
-function askMark(count: number, unsure: boolean): Mark {
-  const number = `${count}${unsure ? "+" : ""}`;
-  return {
-    status: "needs you",
-    count: count > 1 || unsure ? number : "",
-    text: `${unsure ? "at least " : ""}${count} waiting for you`,
-  };
-}
+/** A row's own press reaches it through its marks. */
+const passOn = () => {};
 
 /** One arc and, while it is open, its goals in the order they are recorded in. */
 export const ArcBranch = memo(function ArcBranch({
@@ -84,20 +68,18 @@ export const ArcBranch = memo(function ArcBranch({
   onFocusRow: (row: string) => void;
 }) {
   const { section, lines, own, unsure } = view;
-  const { key, initiative, rows, closed, environmentLabel } = section;
+  const { key, initiative, rows, environmentLabel } = section;
   const progress = arcProgress(rows);
   const finished = rows.filter(({ goal }) => goalFinished(goal.status)).length;
   const listed = listedGoals(view, { matching, finishedShown, selected });
   const asks = arcAskCount(view);
-  const hidesAsk = lines.some(({ row, note }) => note?.kind === "ask" && !listed.has(row.goal.id));
-  const marks: Mark[] = [
-    ...(asks > 0 && (!open || hidesAsk) ? [askMark(asks, unsure)] : []),
-    ...(open ? [] : FOLDED_MARKS).flatMap((status): Mark[] => {
-      const total = lines.filter((line) => line.status === status).length;
-      const text = `${total} ${WORK_STATUS[status].word.toLowerCase()}`;
-      return total > 0 ? [{ status, count: total > 1 ? String(total) : "", text }] : [];
-    }),
-  ];
+  const asksText = `${unsure ? "at least " : ""}${asks} waiting for you`;
+  const blocked = lines.filter(({ status }) => status === "blocked").length;
+  const standing = [
+    asks > 0 && asksText,
+    blocked > 0 && `${blocked} blocked`,
+    progress.text,
+  ].filter((text) => text !== false);
   // With nothing known to wait, an arc must not look clear when that cannot be known.
   const doubt = asks === 0 && unsure && !open;
   const rowProps = (line = "") => {
@@ -114,8 +96,7 @@ export const ArcBranch = memo(function ArcBranch({
         label={[
           initiative.name,
           environmentLabel && `on ${environmentLabel}`,
-          progress.text,
-          ...marks.map(({ text }) => text),
+          ...standing,
           doubt && "questions may be missing",
         ]
           .filter(Boolean)
@@ -123,24 +104,23 @@ export const ArcBranch = memo(function ArcBranch({
         onPress={() => onArc(section)}
         note={open && own.length > 0 && <NoteLine note={{ kind: "ask", asks: own }} />}
       >
-        <span className="flex h-5 items-center">
-          <SidebarArcMark goals={progress} onClick={() => {}} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <Clip
-            text={initiative.name}
-            className={cn("line-clamp-2 font-semibold", closed && "text-muted-foreground")}
-          />
-          {environmentLabel && (
-            <span className="block truncate text-2xs text-muted-foreground">
-              {environmentLabel}
-            </span>
-          )}
+        <Tooltip>
+          <TooltipTrigger render={<span className="flex min-w-0" />}>
+            <ArcName>{initiative.name}</ArcName>
+          </TooltipTrigger>
+          <TooltipPopup side="bottom" className="max-w-80 break-words">
+            <p className="font-medium">{initiative.name}</p>
+            {environmentLabel && <p>On {environmentLabel}</p>}
+          </TooltipPopup>
+        </Tooltip>
+        {/* Only what the name leaves free. */}
+        <span className="min-w-0 flex-1 basis-0 truncate text-2xs leading-6 text-muted-foreground">
+          {environmentLabel}
         </span>
         {doubt && (
           <Tooltip>
             <TooltipTrigger
-              render={<span className="shrink-0 text-2xs leading-5 text-muted-foreground" />}
+              render={<span className="shrink-0 text-2xs leading-6 text-muted-foreground" />}
             >
               can't check all
             </TooltipTrigger>
@@ -149,21 +129,23 @@ export const ArcBranch = memo(function ArcBranch({
             </TooltipPopup>
           </Tooltip>
         )}
-        {marks.length > 0 && (
-          <span className="flex h-5 shrink-0 items-center gap-2 text-xs tabular-nums text-muted-foreground">
-            {marks.map(({ status, count, text }) => (
-              <span key={status} className="flex items-center gap-1">
-                <WorkStatusMark status={status} text={text} />
-                {count}
-              </span>
-            ))}
-          </span>
-        )}
+        <span className="flex h-6 min-w-0 shrink-0 items-center gap-1.5">
+          <ArcMarks
+            needsYou={asks}
+            atLeast={unsure && asks > 0}
+            needsYouText={asksText}
+            blocked={blocked}
+            goals={progress}
+            // The ring itself says that there are no goals yet.
+            status={progress.total > 0 ? standing : standing.slice(0, -1)}
+            onClick={passOn}
+          />
+        </span>
         {/* For the pointer; the row itself folds with the keyboard. */}
         <span
           aria-hidden
           data-fold
-          className="flex h-5 w-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
+          className="flex h-6 w-4 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
           onClick={(event) => {
             event.stopPropagation();
             onFold(section, !open);
@@ -412,7 +394,7 @@ function Row({
     >
       <div className="flex items-start gap-2.5">{children}</div>
       {note && (
-        <div id={noteId} className={cn("min-w-0", level > 1 ? "ps-6" : "ps-6.5")}>
+        <div id={noteId} className={cn("min-w-0", level > 1 && "ps-6")}>
           {note}
         </div>
       )}

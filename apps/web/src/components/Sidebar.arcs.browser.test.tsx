@@ -22,6 +22,7 @@ import "~/index.css";
 import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
   dispatchedCommands,
   ENVIRONMENT_ID,
@@ -29,6 +30,7 @@ import {
   type FakeThread,
   installFakeEnvironment,
   PROJECT_ID,
+  publishGroups,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
@@ -48,6 +50,19 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+// Every thread row asks what its thread waits on, once per render.
+const rowRenders = new Map<string, number>();
+vi.mock(import("~/components/sidebar/useThreadWait"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useThreadWait: (thread) => {
+      rowRenders.set(thread.id, (rowRenders.get(thread.id) ?? 0) + 1);
+      return actual.useThreadWait(thread);
+    },
+  };
+});
+
 async function mountArcs(
   stack: AsyncDisposableStack,
   options: {
@@ -58,6 +73,8 @@ async function mountArcs(
     pinnedLead?: boolean;
     /** Gives the first arc a blocked goal, with or without the open thread on it. */
     blockedGoal?: "with thread" | "alone";
+    /** How many goals of the first arc are marked for the user with no thread on them. */
+    markedGoals?: number;
   } = {},
 ) {
   await page.viewport(1440, 900);
@@ -108,6 +125,11 @@ async function mountArcs(
     status: "blocked" as const,
     statusReason: "Waits for the app store",
   };
+  const marked = Array.from({ length: options.markedGoals ?? 0 }, (_, index) => ({
+    ...arc(`Decide ${index}`, index + 1, false, arcs[0]!.id),
+    kind: "goal" as const,
+    status: "needs_you" as const,
+  }));
   const groupCommands = vi.fn();
   const member = (group: { readonly id: GroupId }, thread: FakeThread) => ({
     id: GroupMembershipId.make(randomUUID()),
@@ -126,6 +148,7 @@ async function mountArcs(
       folder,
       ...(options.nested ? [outer] : []),
       ...(options.blockedGoal ? [stuck] : []),
+      ...marked,
     ],
     memberships: options.pinnedLead
       ? [member(arcs[0]!, loose), member(arcs[1]!, lead), member(arcs[1]!, loose)]
@@ -163,7 +186,7 @@ async function mountArcs(
   );
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
-  return { lead, loose, router, arcs, folder, groupCommands };
+  return { lead, loose, router, arcs, folder, groupCommands, snapshot, stuck };
 }
 
 it("lists a thread under one of its arcs, names the others, and opens it from what it needs", async () => {
@@ -212,17 +235,238 @@ it("lists a thread under one of its arcs, names the others, and opens it from wh
     .element(page.getByRole("button", { name: "Second led arc", exact: true }))
     .toHaveFocus();
 
-  // Closed, the arc says what its thread needs, and choosing that opens the thread.
-  const need = page.getByRole("button", { name: "Waiting for your answer", exact: true });
-  await expect.element(need).not.toBeInTheDocument();
+  // Closed, the arc keeps to its one line whatever a saved setting asks for, and says the question
+  // in its description. Its thread opens from its symbol.
+  const heading = page.getByRole("button", { name: "Second led arc", exact: true });
+  await act(() => (heading.element() as HTMLElement).click());
+  await expect.element(heading).toHaveAccessibleDescription(/Thread lead: Waiting for your answer/);
+  await expect
+    .element(page.getByRole("button", { name: "Waiting for your answer", exact: true }))
+    .not.toBeInTheDocument();
   await act(() =>
     (
-      page.getByRole("button", { name: "Second led arc", exact: true }).element() as HTMLElement
+      headings
+        .filter({ hasText: "Second led arc" })
+        .getByRole("button", { name: /^Open Thread lead, needs you/ })
+        .element() as HTMLElement
     ).click(),
   );
-  await expect.element(need).toBeVisible();
-  await act(() => (need.element() as HTMLElement).click());
   await expect.poll(() => router.state.location.pathname).toContain(lead.id);
+});
+
+/** The first arc's line and what it draws at the width the list has now. */
+function readArcLine() {
+  const heading = [
+    ...document.querySelectorAll<HTMLElement>('[data-testid="sidebar-arc-heading"]'),
+  ].find((item) => item.querySelector("button")?.textContent === "Led arc")!;
+  const line = heading.firstElementChild as HTMLElement;
+  const box = line.getBoundingClientRect();
+  const inside = (element: Element | null | undefined) => {
+    if (!element) return false;
+    const { top, bottom, left, right } = element.getBoundingClientRect();
+    const clip = (element.closest("[data-arc-symbols], [data-arc-count]") ??
+      line)!.getBoundingClientRect();
+    return (
+      right > left &&
+      top >= box.top - 0.5 &&
+      bottom <= box.bottom + 0.5 &&
+      left >= clip.left - 0.5 &&
+      right <= clip.right + 0.5
+    );
+  };
+  const name = line.querySelector<HTMLElement>("button span")!;
+  const symbols = [...line.querySelectorAll("[data-arc-symbols] > button")];
+  return {
+    height: heading.getBoundingClientRect().height,
+    first: line.firstElementChild!.textContent,
+    nameStart: name.getBoundingClientRect().left - box.left,
+    symbols: symbols.filter(inside).length,
+    number: inside(line.querySelector("[data-arc-count] > :last-child")),
+    nameCut: name.scrollWidth > name.clientWidth,
+    ringLast: line.lastElementChild!.querySelector("svg")?.getAttribute("aria-label") ?? "",
+    marks: [...line.querySelectorAll("[data-work-status]")]
+      .filter((mark) => mark.closest("[data-arc-symbols]") === null && inside(mark))
+      .map((mark) => mark.getAttribute("data-work-status")),
+  };
+}
+
+it("keeps an arc on one line as slim as a folder, and lets go of symbols, numbers, then the name", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 2 });
+  const arc = page
+    .getByTestId("sidebar-arc-heading")
+    .getByRole("button", { name: "Led arc", exact: true });
+  await expect.element(arc).toBeVisible();
+  const folder = page.getByTestId("sidebar-area-heading").getByRole("button").first();
+  const slim = folder.element().getBoundingClientRect().height;
+  const list = arc.element().closest<HTMLElement>(".\\@container\\/thread-list")!;
+  const seen: string[] = [];
+  for (const state of ["open", "closed"]) {
+    if (state === "closed") await act(() => (arc.element() as HTMLElement).click());
+    for (let width = 420; width >= 130; width -= 10) {
+      list.style.width = `${width}px`;
+      const line = readArcLine();
+      expect(line).toMatchObject({ height: slim, first: "Led arc", nameStart: 12 });
+      expect(line.marks).toEqual(["needs you", "blocked"]);
+      expect(line.ringLast).toBe("Arc: 3 need you, 1 blocked, 0 of 3 goals done");
+      if (state === "open") expect(line.symbols).toBe(0);
+      if (line.nameCut) expect(line.number).toBe(false);
+      if (!line.number) expect(line.symbols).toBe(0);
+      const stage =
+        line.symbols > 0 ? "symbols" : line.number ? "number" : line.nameCut ? "cut" : "name";
+      if (seen.at(-1) !== `${state} ${stage}`) seen.push(`${state} ${stage}`);
+    }
+    list.style.width = "";
+  }
+  expect(seen.filter((stage) => !stage.endsWith(" name"))).toEqual([
+    "open number",
+    "open cut",
+    "closed symbols",
+    "closed number",
+    "closed cut",
+  ]);
+});
+
+/** WCAG contrast of two CSS colors, the second one opaque. */
+function contrast(front: string, back: string) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext("2d", { willReadFrequently: true })!;
+  const luminance = (...colors: string[]) => {
+    for (const color of colors) {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+    }
+    const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => {
+      const channel = value / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const [one, two] = [luminance(back, front), luminance(back)];
+  return (Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05);
+}
+
+it.each(["light", "dark"])(
+  "keeps an arc's name, ring and marks readable in %s mode",
+  async (theme) => {
+    await using stack = new AsyncDisposableStack();
+    stack.defer(() => document.documentElement.classList.remove("dark"));
+    await mountArcs(stack, { markedGoals: 2 });
+    await expect.element(page.getByTestId("sidebar-arc-heading").first()).toBeVisible();
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    const heading = page.getByTestId("sidebar-arc-heading").first().element();
+    const token = (name: string) => {
+      const probe = heading.appendChild(document.createElement("i"));
+      probe.style.color = `var(${name})`;
+      const { color } = getComputedStyle(probe);
+      probe.remove();
+      return color;
+    };
+    const sidebar = token("--sidebar");
+    const name = getComputedStyle(heading.querySelector("button span")!).color;
+    expect(contrast(name, sidebar)).toBeGreaterThanOrEqual(4.5);
+    const track = getComputedStyle(heading.querySelector("[data-ring-track]")!).stroke;
+    expect(contrast(track, sidebar)).toBeGreaterThanOrEqual(3);
+    const disc = heading.querySelector('[data-work-status="needs you"] path')!;
+    expect(contrast(getComputedStyle(disc).stroke, sidebar)).toBeGreaterThanOrEqual(3);
+  },
+);
+
+it("keeps a row's mark in reach under the pointer, away from snooze and settle", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { loose, lead, router } = await mountArcs(stack, { blockedGoal: "with thread" });
+  await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${lead.id}` as never }));
+  const row = page.getByTestId("sidebar-row-quiet").filter({ hasText: "Waits for the app store" });
+  const mark = row.getByRole("img", { name: "Blocked: Waits for the app store" });
+  await expect.element(mark).toBeVisible();
+  const before = mark.element().getBoundingClientRect();
+  await userEvent.hover(mark);
+  const settle = row.getByRole("button", { name: "Settle thread" });
+  await expect.poll(() => getComputedStyle(settle.element().parentElement!).opacity).toBe("1");
+  const box = mark.element().getBoundingClientRect();
+  expect([box.left, box.top]).toEqual([before.left, before.top]);
+  expect(settle.element().getBoundingClientRect().right).toBeLessThanOrEqual(box.left);
+  const under = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  expect(mark.element().contains(under)).toBe(true);
+  await expect
+    .element(page.getByText("Blocked: Waits for the app store", { exact: true }))
+    .toBeVisible();
+  await userEvent.click(mark);
+  await expect.poll(() => router.state.location.pathname).toContain(loose.id);
+  expect(dispatchedCommands().filter(({ type }) => type === "thread.settle")).toEqual([]);
+});
+
+it("renders no row when a goal's note changes, and only its own when a goal is unblocked", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { snapshot, stuck, loose } = await mountArcs(stack, { blockedGoal: "with thread" });
+  await expect
+    .element(page.getByRole("img", { name: "Blocked: Waits for the app store" }).first())
+    .toBeVisible();
+  const change = (over: object) => ({
+    ...snapshot,
+    groups: snapshot.groups.map((group) => (group.id === stuck.id ? { ...group, ...over } : group)),
+  });
+  // Rows still draw while the app starts, so the count begins once they rest.
+  let drawn = "";
+  await expect
+    .poll(
+      () => {
+        const before = drawn;
+        drawn = JSON.stringify([...rowRenders]);
+        return drawn === before;
+      },
+      { interval: 500, timeout: 8000 },
+    )
+    .toBe(true);
+  rowRenders.clear();
+  await act(() => publishGroups(change({ notes: "Sent it in." })));
+  console.info(`row renders after a note: ${JSON.stringify([...rowRenders])}`);
+  expect([...rowRenders]).toEqual([]);
+  await act(() => publishGroups(change({ status: "active", statusReason: undefined })));
+  await expect
+    .element(page.getByRole("img", { name: "Blocked: Waits for the app store" }))
+    .not.toBeInTheDocument();
+  expect([...rowRenders.keys()]).toEqual([loose.id]);
+});
+
+it("counts what an arc needs the same in the sidebar, the goal list and Workmap", async () => {
+  await using stack = new AsyncDisposableStack();
+  localStorage.setItem("weave:workmap:mode:v1", '"canvas"');
+  localStorage.setItem("weave:workmap:panel-scope:v1", '"all"');
+  stack.defer(() => localStorage.clear());
+  await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 2 });
+  await expect
+    .element(
+      page.getByTestId("sidebar-arc-heading").getByRole("img", { name: "3 need you", exact: true }),
+    )
+    .toBeVisible();
+  const { dispatch } = useToolSidebarStore.getState();
+  await act(() => dispatch({ type: "show", view: "work-map", section: "work-map:initiative" }));
+  const closedArc = page
+    .getByRole("list", { name: "Arcs" })
+    .getByRole("region", { name: "Led arc", exact: true });
+  await expect.element(closedArc.getByText("3 need you", { exact: true })).toBeVisible();
+  await expect.element(closedArc.getByText("1 blocked", { exact: true })).toBeVisible();
+  expect(closedArc.element().textContent).not.toContain("Idle");
+  await act(() => dispatch({ type: "show", view: "work-map", section: "work-map:workmap" }));
+  const map = page
+    .getByRole("group", { name: "Workmap canvas" })
+    .getByRole("region", { name: "Led arc", exact: true });
+  await expect.element(map.getByText("3 need you", { exact: true })).toBeVisible();
+  await expect.element(map.getByText("1 blocked", { exact: true })).toBeVisible();
+
+  // The list names each goal's status on its mark too.
+  // The views are tabs in a wide panel and a menu in a narrow one.
+  await act(() => dispatch({ type: "resize", width: 640 }));
+  await userEvent.click(page.getByRole("tab", { name: "List", exact: true }));
+  await expect
+    .element(
+      page
+        .getByRole("list", { name: "Thread loose work items" })
+        .getByRole("img", { name: "Blocked: Waits for the app store" }),
+    )
+    .toBeVisible();
 });
 
 it("shows a blocked goal on its thread's row, and on the arc once no row or symbol does", async () => {
@@ -249,7 +493,7 @@ it("marks an arc whose blocked goal has no thread", async () => {
   await using stack = new AsyncDisposableStack();
   await mountArcs(stack, { blockedGoal: "alone" });
   await expect
-    .element(page.getByTestId("sidebar-arc-heading").getByRole("img", { name: "1 blocked goal" }))
+    .element(page.getByTestId("sidebar-arc-heading").getByRole("img", { name: "1 blocked" }))
     .toBeVisible();
 });
 

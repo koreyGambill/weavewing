@@ -10,7 +10,6 @@ import type {
   GroupTicketStates,
   ScopedProjectRef,
 } from "@weave/contracts";
-import { arcGoalsText } from "../sidebar/SidebarHeadingMarks";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { connectedGroupReadStatesAtom } from "../../state/groups";
 import type { ArcPlace } from "./arcSection";
@@ -92,7 +91,8 @@ export function arcProgress(rows: ReadonlyArray<Pick<InitiativeGoalRow, "goal">>
     done: counted.filter(({ goal }) => goal.status === "done").length,
     total: counted.length,
   };
-  return { ...progress, text: arcGoalsText(progress) };
+  const { done, total } = progress;
+  return { ...progress, text: total > 0 ? `${done} of ${total} goals done` : "no goals yet" };
 }
 
 /** The home project first, then each other project an initiative thread belongs to. */

@@ -1,5 +1,7 @@
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@weave/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import { threadActivities } from "@weave/client-runtime/thread-activity";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -7,10 +9,21 @@ import { page, userEvent } from "vite-plus/test/browser";
 const persisted = vi.hoisted(() => ({
   title: "",
   activeThread: null as EnvironmentThreadShell | null,
+  helper: null as EnvironmentThreadShell | null,
 }));
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadShell: () => persisted.activeThread,
+}));
+vi.mock(import("../../state/threadStandings"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useThreadActivity: (thread) => {
+    if (!thread) return undefined;
+    const threads = [persisted.activeThread, persisted.helper].filter((shell) => shell !== null);
+    return threadActivities(threads, new Set([thread.environmentId])).get(
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+    );
+  },
 }));
 const openMenu = vi.hoisted(() => vi.fn());
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -282,8 +295,24 @@ it("keeps the parent glyph working during a delegated thread wait", async () => 
     },
   };
   persisted.activeThread = waitingThread;
+  const helper: EnvironmentThreadShell = {
+    ...waitingThread,
+    id: ThreadId.make("helper"),
+    blockedOnThreadWait: false,
+    lineage: {
+      ...thread.lineage,
+      parentThreadId: thread.id,
+      relationshipToParent: "subagent",
+    },
+  };
+  persisted.helper = helper;
   await using screen = await render(header(persisted.title));
   await expect.element(screen.getByRole("img", { name: /, working$/ })).toBeInTheDocument();
+
+  persisted.helper = { ...helper, runtime: { ...helper.runtime!, status: "queued" } };
+  await screen.rerender(header(persisted.title));
+  await expect.element(screen.getByRole("img", { name: /, working$/ })).not.toBeInTheDocument();
+  persisted.helper = null;
 
   const backgroundWait = {
     ...waitingThread,

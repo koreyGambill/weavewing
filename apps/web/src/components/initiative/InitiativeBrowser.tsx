@@ -12,6 +12,9 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { useId, useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { RelativeTime } from "../RelativeTime";
+import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
+import type { WorkStatus } from "@weave/client-runtime/work-status";
+import { useArcAttention } from "../../state/threadStandings";
 import { GoalFlagList } from "../flags/GoalFlagList";
 import { SideToolEmpty } from "../SideToolFrame";
 import { Button } from "../ui/button";
@@ -239,6 +242,15 @@ export function InitiativeBrowser({
   );
 }
 
+function ArcCount({ status, text }: { status: WorkStatus; text: string }) {
+  return (
+    <span className={cn("flex items-center gap-1 font-medium", workStatusTextClass(status))}>
+      <WorkStatusMark status={status} size="xs" decorative />
+      {text}
+    </span>
+  );
+}
+
 function InitiativeSummary({
   section,
   expanded,
@@ -253,6 +265,8 @@ function InitiativeSummary({
   const { initiative, rows, counts, done, dropped, relation, working, activity, environmentLabel } =
     section;
   const description = useId();
+  const asks = useArcAttention(section.environmentId, initiative.id);
+  const [needsYou, blocked] = [asks.needsYou.length, asks.blocked.length];
   return (
     <div className="flex items-start gap-1 px-2 py-1">
       <button
@@ -291,7 +305,17 @@ function InitiativeSummary({
             {working > 0 && (
               <span className="font-medium text-info-foreground">{working} working</span>
             )}
-            {activity && <span>{activity}</span>}
+            {needsYou > 0 && (
+              <ArcCount
+                status="needs you"
+                text={`${needsYou} ${needsYou === 1 ? "needs" : "need"} you`}
+              />
+            )}
+            {blocked > 0 && <ArcCount status="blocked" text={`${blocked} blocked`} />}
+            {/* At rest because it waits is not idle. */}
+            {activity && !(activity === "Idle" && needsYou + blocked > 0) && (
+              <span>{activity}</span>
+            )}
           </span>
         </span>
       </button>
