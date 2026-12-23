@@ -16,6 +16,7 @@ const WORKSPACE: Record<string, string> = {
   "packages/lib/src/leaf.ts": "export const leaf = 1;\n",
   "packages/lib/src/user.ts": 'import { leaf } from "./leaf";\nexport const user = leaf;\n',
   "packages/lib/src/user.test.ts": 'import { user } from "./user.ts";\n',
+  "packages/lib/src/screens.test.ts": 'import { user } from "./user";\n',
   "packages/lib/src/direct.test.ts": 'import { leaf } from "./leaf.js";\n',
   "packages/lib/src/mocked.test.ts": 'vi.mock("./leaf.ts", () => ({ leaf: 2 }));\n',
   "packages/lib/src/naïve.test.ts": 'import { leaf } from "./leaf";\n',
@@ -34,6 +35,7 @@ const WORKSPACE: Record<string, string> = {
   "apps/app/src/subpath.test.ts": 'import { leaf } from "@x/lib/leaf";\n',
   "apps/app/src/consumer.ts": 'import { leaf } from "@x/lib";\nexport const consumer = leaf;\n',
   "apps/app/src/consumer.test.ts": 'import { consumer } from "./consumer";\n',
+  "apps/app/src/screens.test.ts": 'vi.mock("./consumer");\n',
   "apps/web/package.json": JSON.stringify({ name: "@x/web" }),
   "apps/web/src/store.ts": "export const store = 1;\n",
   "apps/web/src/components/Panel.browser.test.tsx": 'import { store } from "~/store";\n',
@@ -63,16 +65,18 @@ const select = (root: string, changed: Array<string>, limit = 10) =>
   importingTests({ root, packageDirs: PACKAGES, changed, limit });
 
 describe("importingTests", () => {
-  it("selects importing and mocking tests, tests beside importers, and the same through entries", () =>
+  it("selects tests that import a module or its importer, tests beside importers, and the same through entries", () =>
     withWorkspace((root) => {
       expect(select(root, ["packages/lib/src/leaf.ts"])).toEqual({
         tests: [
           "apps/app/src/consumer.test.ts",
           "apps/app/src/entry.test.ts",
+          "apps/app/src/screens.test.ts",
           "apps/app/src/subpath.test.ts",
           "packages/lib/src/direct.test.ts",
           "packages/lib/src/mocked.test.ts",
           "packages/lib/src/naïve.test.ts",
+          "packages/lib/src/screens.test.ts",
           "packages/lib/src/user.test.ts",
         ],
         skipped: [],
@@ -88,6 +92,16 @@ describe("importingTests", () => {
           { module: "packages/lib/src/index.ts", specifier: "@x/lib", tests: 2 },
         ],
       });
+    }));
+
+  it("keeps the direct tests and names the module when tests of its importers pass the limit", () =>
+    withWorkspace((root) => {
+      const { tests, skipped } = select(root, ["packages/lib/src/leaf.ts"], 4);
+      expect(tests).toContain("packages/lib/src/direct.test.ts");
+      expect(tests).not.toContain("packages/lib/src/screens.test.ts");
+      expect(skipped).toEqual([
+        { module: "packages/lib/src/leaf.ts", tests: 1, throughImporters: true },
+      ]);
     }));
 
   it("finds an index imported as '.', '..', './index', with a trailing slash or by extension", () =>

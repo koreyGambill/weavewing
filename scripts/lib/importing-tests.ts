@@ -4,10 +4,12 @@
 // so this follows only the edges that most often break a test elsewhere:
 //   - a test that imports or mocks the changed module,
 //   - the tests beside a module that imports it (resolver.ts imports
-//     compatibility.ts, so resolver.test.ts runs), and
-//   - the same two for a package entry that re-exports it, such as `@weave/contracts`.
+//     compatibility.ts, so resolver.test.ts runs),
+//   - a test that imports or mocks a module that imports it, and
+//   - the same three for a package entry that re-exports it, such as `@weave/contracts`.
 // A module or entry that would select more than `limit` tests is skipped and
-// reported, because CI's full suites cover it. Known limits: docs/operations/development.md.
+// reported, because CI's full suites cover it. When only the third edge passes the
+// limit, the first two still count. Known limits: docs/operations/development.md.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -123,9 +125,12 @@ export const importingTests = (input: {
   );
   // Each target mapped to the files that import it. Imports by package specifier
   // count only with `viaPackage`, so they fall under the entry's own limit.
-  const importersOf = (targets: ReadonlyArray<string>, viaPackage: boolean) => {
+  const importersOf = (
+    targets: ReadonlyArray<string>,
+    viaPackage: boolean,
+    sources = EXTENSIONS.map((extension) => `*${extension}`),
+  ) => {
     const files = new Set<string>();
-    const sources = EXTENSIONS.map((extension) => `*${extension}`);
     const add = (needles: ReadonlyArray<string>, pathspecs = sources) => {
       for (const file of grep(root, needles, pathspecs)) files.add(file);
     };
@@ -168,24 +173,48 @@ export const importingTests = (input: {
   };
 
   const tests = new Set<string>();
-  const skipped: Array<{ module: string; specifier?: string; tests: number }> = [];
-  const select = (module: string, importers: Iterable<string>, specifier?: string) => {
-    const found = new Set<string>();
-    for (const file of importers) {
-      for (const test of TEST.test(file) ? [file] : testsBeside(file)) found.add(test);
+  const skipped: Array<{
+    module: string;
+    specifier?: string;
+    tests: number;
+    throughImporters?: true;
+  }> = [];
+  const select = (
+    modules: ReadonlyMap<string, ReadonlySet<string>>,
+    specifierOf: (module: string) => string | undefined,
+  ) => {
+    const between = new Set([...modules.values()].flatMap((files) => [...files]));
+    const further = importersOf(
+      [...between].filter((file) => !TEST.test(file)),
+      false,
+      EXTENSIONS.map((extension) => `*.test${extension}`),
+    );
+    for (const [module, importers] of modules) {
+      const near = new Set<string>();
+      for (const file of importers) {
+        for (const test of TEST.test(file) ? [file] : testsBeside(file)) near.add(test);
+      }
+      const all = new Set(near);
+      for (const file of importers) {
+        for (const test of further.get(file) ?? []) all.add(test);
+      }
+      const specifier = specifierOf(module);
+      const named = { module, ...(specifier ? { specifier } : {}) };
+      if (near.size > input.limit) skipped.push({ ...named, tests: near.size });
+      else if (all.size > input.limit) {
+        skipped.push({ ...named, tests: all.size - near.size, throughImporters: true });
+      }
+      const chosen = all.size <= input.limit ? all : near.size <= input.limit ? near : [];
+      for (const test of chosen) tests.add(test);
     }
-    if (found.size > input.limit) {
-      skipped.push({ module, ...(specifier ? { specifier } : {}), tests: found.size });
-    } else for (const test of found) tests.add(test);
   };
   const changed = input.changed.filter((file) => SOURCE.test(file) && !TEST.test(file));
   const entries = new Set(changed.filter((file) => exported.has(file)));
-  for (const [module, importers] of importersOf(changed, false)) {
-    select(module, importers);
+  const direct = importersOf(changed, false);
+  select(direct, () => undefined);
+  for (const importers of direct.values()) {
     for (const file of importers) if (exported.has(file)) entries.add(file);
   }
-  for (const [entry, importers] of importersOf([...entries], true)) {
-    select(entry, importers, exported.get(entry)![0]);
-  }
+  select(importersOf([...entries], true), (entry) => exported.get(entry)![0]);
   return { tests: [...tests].sort(), skipped };
 };

@@ -35,6 +35,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
+import * as GoalPictures from "../orchestration-v2/groups/GoalPictures.ts";
 import * as DesignChoices from "../threadWorkspace/DesignChoices.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1707,4 +1708,4 @@ const layerToolCatalog = Layer.effectDiscard(
 
 export const layer = layerMcpTransport(
   Layer.mergeAll(layerTools, layerToolSearch, layerToolCatalog),
-).pipe(Layer.provide(McpToolCatalog.layer));
+).pipe(Layer.provide(McpToolCatalog.layer), Layer.provide(GoalPictures.layer));

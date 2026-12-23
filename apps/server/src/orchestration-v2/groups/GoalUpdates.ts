@@ -142,6 +142,8 @@ function reportedChange({ after, evidence }: CommittedChange): ReadonlyArray<Cha
   const group = after.groups.find(({ id }) => id === evidence.goalId);
   if (group === undefined || result === "skipped") return [];
   if (kind !== "landing" && kind !== "release" && kind !== "install") return [];
+  // Reports on a finished goal have always meant success without saying so; a turn's must say it.
+  if (evidence.completionSequence === undefined && result === undefined) return [];
   return [
     {
       ...PLAIN,

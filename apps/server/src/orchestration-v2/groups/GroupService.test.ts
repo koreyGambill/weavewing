@@ -21,6 +21,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type GoalEvidenceReport,
   type GroupCommand,
   type GroupMembershipActor,
   type GroupProjection,
@@ -40,12 +41,16 @@ import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.t
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import { OrchestrationEffectWorkerV2 } from "../EffectWorker.ts";
+import { createAttachmentId } from "../../attachmentStore.ts";
 import { EventSinkV2 } from "../EventSink.ts";
+import { ProjectionStoreV2 } from "../ProjectionStore.ts";
 import { OrchestratorV2 } from "../Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Notifications from "../../notifications/NotificationService.ts";
 import { eligibleGroups } from "../../threadWorkspace/documentSelection.ts";
+import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
+import * as GoalPhases from "./GoalPhases.ts";
 import * as Groups from "./GroupService.ts";
 import * as QuestionTargets from "./QuestionTargets.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
@@ -1065,7 +1070,12 @@ it.effect(
       const rejected = corrections.find((result) => result._tag === "Failure");
       assert.equal(rejected?.failure.reason, "evidence-conflict");
       assert.deepEqual(yield* groups.history({ initiativeId: first }), baseline);
-      assert.deepEqual((yield* groups.list()).groups, projection.groups);
+      const reported = (yield* groups.list()).groups;
+      assert.notEqual(reported.find(({ id }) => id === goalId)?.reportedSequence, undefined);
+      assert.deepEqual(
+        reported.map(({ reportedSequence: _reported, ...group }) => group),
+        [...projection.groups],
+      );
       const latest = yield* groups.history({ initiativeId: first, evidenceFor, limit: 1 });
       assert.equal(latest.entries[0]?.evidence?.report.correctsSequence, report.sequence);
       assert.equal(latest.nextBeforeSequence, latest.entries[0]?.sequence);
@@ -1084,6 +1094,7 @@ it.effect(
         commandId: CommandId.make("complete-again"),
         commands: [
           { type: "group.move", groupId: goalId, parentId: second, order: 0 },
+          { type: "membership.add", groupId: goalId, threadId: owner.threadId },
           { type: "group.set-status", groupId: goalId, status: "done" },
         ],
       });
@@ -2925,7 +2936,11 @@ it.effect("moves a goal and its subgoals to another initiative with everything t
     ]);
     const before = yield* groups.list();
     const record = (projection: GroupProjection, id: GroupId) => {
-      const { updatedAt: _updatedAt, ...group } = projection.groups.find((g) => g.id === id)!;
+      const {
+        updatedAt: _updatedAt,
+        reportedSequence: _reported,
+        ...group
+      } = projection.groups.find((g) => g.id === id)!;
       return group;
     };
 
@@ -3120,6 +3135,9 @@ it.effect(
         completionSequence: done.sequence,
         report: { kind: "test" as const, summary: "Focused checks passed" },
       };
+      yield* run("lead-joins-goal", [
+        { type: "membership.add", groupId: goalId, threadId: lead.threadId },
+      ]);
       const report = yield* run("turn-evidence", [evidence], lead, turn.runId);
       assert.deepEqual(yield* run("turn-evidence", [evidence], lead, laterTurn.runId), report);
       const correction = yield* run(
@@ -3137,6 +3155,56 @@ it.effect(
         ],
       );
       assert.equal(reports.entries[1]?.correctedBySequence, correction.sequence);
+
+      // Apps from before phases know only these kinds, and one unknown kind fails a whole page.
+      const design = { kind: "design" as const, summary: "Two sketches" };
+      const refused = yield* Effect.flip(
+        run("new-kind-on-completion", [{ ...evidence, report: design }], lead, turn.runId),
+      );
+      assert.equal(refused.reason, "evidence-conflict");
+      yield* run("phase-result", [{ type: evidence.type, groupId: goalId, report: design }], lead);
+      yield* run(
+        "completion-with-points",
+        [
+          {
+            ...evidence,
+            report: {
+              ...evidence.report,
+              findings: [{ text: "Slow query", state: "fixed" }],
+              files: [{ name: "a.png", path: "/tmp/a.png" }],
+            },
+          },
+        ],
+        lead,
+      );
+      const older = Schema.decodeUnknownEffect(
+        Schema.Struct({
+          entries: Schema.Array(
+            Schema.Struct({
+              evidence: Schema.Struct({
+                completionSequence: Schema.Number,
+                report: Schema.Struct({
+                  kind: Schema.Literals([
+                    "implementation",
+                    "review",
+                    "test",
+                    "landing",
+                    "release",
+                    "install",
+                    "other",
+                  ]),
+                  summary: Schema.String,
+                }),
+              }),
+            }),
+          ),
+        }),
+      );
+      const page = yield* groups.history({ initiativeId: first, evidenceFor });
+      assert.deepEqual(
+        (yield* older(page)).entries.map((entry) => entry.evidence.report.kind),
+        ["test", "test", "test"],
+      );
 
       const checkId = GoalCheckId.make("e1000000-0000-4000-8000-000000000001");
       yield* run("nest-reviewed-goal", [
@@ -3313,4 +3381,356 @@ it.effect(
       assert.isUndefined(latest.entries[0]?.check?.attemptReason);
       assert.deepEqual((yield* groups.history({ initiativeId: third, checkFor })).entries, []);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("reads a goal's phases from the turns that were for it", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
+    const groups = yield* Groups.GroupService;
+    const sql = yield* SqlClient.SqlClient;
+    const dispatch = (
+      id: string,
+      commands: ReadonlyArray<GroupCommand>,
+      actor?: GroupMembershipActor,
+      runId?: RunId,
+      keepFiles?: Groups.KeepFiles,
+    ) =>
+      groups.dispatch(
+        { commandId: CommandId.make(id), commands },
+        actor,
+        undefined,
+        runId,
+        keepFiles,
+      );
+    const at = (minutes: number) =>
+      DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
+    const turn = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      ordinal: number,
+      from: number,
+      text: string,
+      status = "completed",
+    ) {
+      const id = RunId.make(`${threadId}:${ordinal}`);
+      const start = yield* at(from);
+      const end = yield* at(from + 5);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
+        VALUES (${id}, ${threadId}, ${ordinal}, 'codex', NULL, ${status}, ${start},
+          ${status === "queued" || status === "running" ? null : end}, ${JSON.stringify({ startedAt: start, userMessageId: `${id}:user`, modelSelection })})
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES (${`${id}:final`}, ${threadId}, ${id}, NULL, 'assistant', 0, ${end}, ${end}, ${JSON.stringify({ text })})
+      `;
+      return id;
+    });
+    yield* turn(memberThread, 1, -20, "Before it joined");
+    yield* dispatch("phases-setup", [
+      {
+        type: "group.create",
+        groupId: first,
+        kind: "initiative",
+        homeProjectId: projectId,
+        name: "Arc",
+      },
+      { type: "membership.add", groupId: first, threadId: parentThread },
+      { type: "group.set-lead", groupId: first, threadId: parentThread },
+      { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Goal" },
+      { type: "group.create", groupId: second, parentId: first, kind: "goal", name: "Other goal" },
+      { type: "membership.add", groupId: goalId, threadId: memberThread },
+      { type: "membership.add", groupId: goalId, threadId: thirdThread },
+      { type: "membership.add", groupId: second, threadId: thirdThread },
+    ]);
+    const own = yield* turn(memberThread, 2, 10, "For this goal");
+    const past = yield* turn(memberThread, 4, 60, "While it was still linked");
+    yield* turn(memberThread, 3, 30, "Waits", "queued");
+    yield* turn(thirdThread, 1, 40, "For the other goal");
+    const shared = yield* turn(thirdThread, 2, 50, "For this goal too");
+    const actor = { kind: "thread", threadId: thirdThread, environmentId } as const;
+    yield* dispatch(
+      "phase-result",
+      [
+        {
+          type: "group.add-evidence",
+          groupId: goalId,
+          report: {
+            kind: "review",
+            result: "failed",
+            summary: "Not yet",
+            findings: [{ text: "Empty exports fail", state: "not_fixed" }],
+          },
+        },
+      ],
+      actor,
+      shared,
+    );
+    const phases = yield* GoalPhases.GoalPhases;
+    const page = yield* phases.read({ goalId });
+    const newest = yield* phases.read({ goalId, limit: 1 });
+    assert.deepEqual(newest, {
+      phases: page.phases.slice(0, 1),
+      earlier: page.phases.length - 1,
+      more: false,
+    });
+    assert.deepEqual(
+      page.phases.map(({ id, kind, results, contributors }) => [
+        id,
+        kind,
+        results.map(({ report }) => report.summary),
+        contributors.map(({ report }) => report?.text),
+      ]),
+      [
+        ["answer:environment:replay:group-parent-thread:Q1", "you", [], []],
+        [past, "other", [], ["While it was still linked"]],
+        [shared, "review", ["Not yet"], ["For this goal too"]],
+        [own, "other", [], ["For this goal"]],
+      ],
+    );
+    const missing = yield* Effect.flip(phases.read({ goalId: first }));
+    assert.equal(missing.reason, "group-not-found");
+
+    const helper = yield* groups.phaseReportContext(memberThread);
+    assert.include(helper, `Goal ${goalId} "Goal"`);
+    assert.include(helper, 'Findings not fixed yet:\n1 "Empty exports fail"');
+    assert.include(helper, "leave the goal's notes alone");
+    // With two goals the thread chooses one, and the lead keeps the notes itself.
+    assert.include(yield* groups.phaseReportContext(thirdThread), "one of these goals");
+    assert.equal(yield* groups.phaseReportContext(parentThread), "");
+    yield* dispatch("lead-joins", [
+      { type: "membership.add", groupId: goalId, threadId: parentThread },
+    ]);
+    assert.notInclude(yield* groups.phaseReportContext(parentThread), "leave the goal's notes");
+    const report = (id: string, report: GoalEvidenceReport) =>
+      dispatch(
+        id,
+        [{ type: "group.add-evidence", groupId: goalId, report }],
+        { kind: "thread", threadId: memberThread, environmentId },
+        own,
+      );
+    const built = { kind: "implementation" as const, summary: "Fixed it" };
+    const unknown = yield* Effect.flip(
+      report("unknown-finding", { ...built, fixes: [{ finding: 2, state: "fixed" }] }),
+    );
+    assert.equal(unknown.reason, "finding-not-found");
+    const misplaced = yield* Effect.flip(
+      report("build-findings", { ...built, findings: [{ text: "Slow", state: "not_fixed" }] }),
+    );
+    assert.equal(misplaced.reason, "finding-needs-check");
+    yield* report("fixed-finding", { ...built, fixes: [{ finding: 1, state: "fixed" }] });
+    assert.notInclude(yield* groups.phaseReportContext(memberThread), "Empty exports fail");
+
+    yield* dispatch("purpose", [
+      { type: "group.set-purpose", groupId: goalId, purpose: " Exports should open in Excel. " },
+      { type: "group.set-notes", groupId: goalId, notes: "One finding fixed." },
+    ]);
+    const goal = (yield* groups.goal(goalId))!;
+    assert.equal(goal.purpose, "Exports should open in Excel.");
+    assert.equal(
+      yield* groups.goalStanding(goal),
+      [
+        "Wanted (not necessarily true yet): Exports should open in Excel.",
+        "Status 0m ago: see notes.",
+        "Recorded so far: built. Not recorded: landed, released, installed.",
+      ].join("\n"),
+    );
+    yield* dispatch("no-purpose", [{ type: "group.set-purpose", groupId: goalId, purpose: "" }]);
+    assert.notProperty(yield* groups.goal(goalId), "purpose");
+    const onArc = yield* Effect.flip(
+      dispatch("arc-purpose", [{ type: "group.set-purpose", groupId: first, purpose: "X" }]),
+    );
+    assert.equal(onArc.reason, "goal-required");
+
+    // Two reviewers each get numbers of their own, and a turn that reports again keeps its.
+    const review = (id: string, threadId: ThreadId, runId: RunId, texts: string[]) =>
+      dispatch(
+        id,
+        [
+          {
+            type: "group.add-evidence",
+            groupId: goalId,
+            report: {
+              kind: "review",
+              summary: id,
+              findings: texts.map((text) => ({ number: 1, text, state: "not_fixed" as const })),
+            },
+          },
+        ],
+        { kind: "thread", threadId, environmentId },
+        runId,
+      );
+    yield* review("review-a", memberThread, past, ["A1", "A2"]);
+    yield* review("review-b", thirdThread, shared, ["B1"]);
+    yield* review("review-a-again", memberThread, past, ["A2", "A3"]);
+    const numbers = (yield* phases.read({ goalId })).phases.flatMap(({ findings }) =>
+      findings.map(({ number, text }) => `${number} ${text}`),
+    );
+    assert.sameMembers(numbers, ["1 Empty exports fail", "2 A1", "3 A2", "4 B1", "5 A3"]);
+
+    // Only the goal's own threads and its arc's lead report on it, each with its own files.
+    const plain = { kind: "implementation" as const, summary: "Done" };
+    const reportAs = (
+      id: string,
+      actor: GroupMembershipActor,
+      files?: GoalEvidenceReport["files"],
+      keepFiles?: Groups.KeepFiles,
+    ) =>
+      dispatch(
+        id,
+        [
+          {
+            type: "group.add-evidence",
+            groupId: second,
+            report: { ...plain, ...(files ? { files } : {}) },
+          },
+        ],
+        actor,
+        undefined,
+        keepFiles,
+      );
+    const as = (threadId: ThreadId) => ({ kind: "thread" as const, threadId, environmentId });
+    const outsider = yield* Effect.flip(reportAs("outsider", as(memberThread)));
+    assert.equal(outsider.reason, "evidence-not-member");
+    yield* reportAs("lead", as(parentThread));
+    // A stored copy gets into a report only from the server, once nothing refuses the report.
+    const named = [{ name: "a.png", path: "/tmp/a.png" }];
+    const copy = { ...named[0]!, attachmentId: createAttachmentId(thirdThread, "png")! };
+    const kept: string[] = [];
+    const keep =
+      (id: string): Groups.KeepFiles =>
+      () =>
+        Effect.sync(() => {
+          kept.push(id);
+          return [copy];
+        });
+    const sent = yield* Effect.flip(reportAs("sent-copy", as(thirdThread), [copy], keep("sent")));
+    assert.equal(sent.reason, "evidence-attachment");
+    yield* Effect.flip(reportAs("outsider-copy", as(memberThread), named, keep("outsider")));
+    yield* reportAs("own-picture", as(thirdThread), named, keep("own"));
+    yield* reportAs("own-picture", as(thirdThread), named, keep("retry"));
+    assert.deepEqual(kept, ["own"]);
+
+    // It goes with the thread that reported it, unless another thread's report shows it too.
+    const projections = yield* ProjectionStoreV2;
+    const pictures = (thread: ThreadId) => projections.getThreadAttachmentIds(thread);
+    assert.deepEqual(yield* pictures(thirdThread), [copy.attachmentId]);
+    assert.deepEqual(yield* pictures(memberThread), []);
+    yield* reportAs("shared-picture", as(parentThread), named, keep("shared"));
+    assert.deepEqual(yield* pictures(thirdThread), []);
+    const deletion = (thread: ThreadId, at: string | null) => sql`
+      UPDATE orchestration_v2_projection_threads SET deleted_at = ${at} WHERE thread_id = ${thread}
+    `;
+    yield* deletion(parentThread, yield* at(0));
+    assert.deepEqual(yield* pictures(thirdThread), [copy.attachmentId]);
+    yield* deletion(thirdThread, yield* at(0));
+    assert.deepEqual(yield* pictures(memberThread), []);
+    // The name inside the id is the third thread's, but the report is what counts.
+    assert.deepEqual(yield* pictures(parentThread), [copy.attachmentId]);
+    yield* deletion(parentThread, null);
+    yield* deletion(thirdThread, null);
+
+    // The arc's lead reports without joining, and its turn can stop on the user like any other.
+    const led = yield* turn(parentThread, 9, 70, "", "running");
+    yield* dispatch("lead-leaves", [
+      { type: "membership.remove", groupId: goalId, threadId: parentThread },
+    ]);
+    yield* dispatch(
+      "lead-result",
+      [{ type: "group.add-evidence", groupId: goalId, report: plain }],
+      as(parentThread),
+      led,
+    );
+    const leadState = phases
+      .read({ goalId })
+      .pipe(
+        Effect.map(
+          (page) =>
+            page.phases
+              .flatMap(({ contributors }) => contributors)
+              .find(({ thread }) => thread.threadId === parentThread)?.state,
+        ),
+      );
+    assert.equal(yield* leadState, "running");
+    const request = (status: string) => sql`
+      INSERT OR REPLACE INTO orchestration_v2_projection_runtime_requests
+        (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
+      VALUES ('approval', ${parentThread}, 'node', 'command', ${status}, ${plain.summary}, '{}')
+    `;
+    yield* request("pending");
+    assert.equal(yield* leadState, "waiting");
+    yield* request("resolved");
+    assert.equal(yield* leadState, "running");
+
+    // What a thread did while linked stays when the link goes.
+    const before = (yield* phases.read({ goalId })).phases.map(({ id }) => id);
+    yield* TestClock.adjust("2 hours");
+    yield* dispatch("unlink", [
+      { type: "membership.remove", groupId: goalId, threadId: memberThread },
+    ]);
+    yield* turn(memberThread, 5, 1, "After it left");
+    assert.deepEqual(
+      (yield* phases.read({ goalId })).phases.map(({ id }) => id),
+      before,
+    );
+    const done = yield* dispatch("goal-done", [
+      { type: "group.set-status", groupId: goalId, status: "done" },
+    ]);
+    assert.equal(yield* groups.phaseReportContext(memberThread), "");
+    // A finished goal takes reports from the same threads only.
+    const completed = {
+      type: "group.add-evidence" as const,
+      groupId: goalId,
+      initiativeId: first,
+      completionSequence: done.sequence,
+      report: plain,
+    };
+    const late = yield* Effect.flip(dispatch("late", [completed], as(memberThread)));
+    assert.equal(late.reason, "evidence-not-member");
+    yield* dispatch("late-member", [completed], as(thirdThread));
+  }).pipe(
+    Effect.provide(
+      GoalPhases.layer.pipe(
+        Layer.provide(
+          Layer.mock(ThreadWorkspace)({
+            readSaved: (threadId) =>
+              Effect.succeed({
+                brief: null,
+                more: 0,
+                questions: [
+                  { target: goalId, id: "Q1" },
+                  { target: second, id: "Q2" },
+                ].flatMap(({ target, id }) =>
+                  threadId === parentThread
+                    ? [
+                        {
+                          id,
+                          prompt: "Ship it?",
+                          options: [],
+                          recommendedOptionIds: [],
+                          multiSelect: false,
+                          targetGroupId: target,
+                          state: "answered" as const,
+                          createdAt: "2030-01-01T00:00:00.000Z",
+                          closedAt: "2030-01-01T00:00:00.000Z",
+                          answer: {
+                            chosenOptionIds: [],
+                            notes: "Yes",
+                            submittedAt: "2030-01-01T00:00:00.000Z",
+                          },
+                          answeredBy: "user" as const,
+                          replacedBy: null,
+                        },
+                      ]
+                    : [],
+                ),
+              }),
+          }),
+        ),
+        Layer.provideMerge(layer),
+      ),
+    ),
+  ),
 );

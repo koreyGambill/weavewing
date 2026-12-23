@@ -6,8 +6,6 @@ import {
   goalCheckDetail,
   goalHiddenAsksLabel,
   goalLeadingAsks,
-  goalLeadingChecks,
-  goalProofLabel,
   goalRevisionLabel,
   goalTestedElsewhere,
   type GoalAsk,
@@ -16,9 +14,9 @@ import {
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { assignmentStateLabel } from "@weave/client-runtime/goal-runtime";
 import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
-import { CheckIcon, ChevronDownIcon, CircleIcon, ClockIcon, MinusIcon, XIcon } from "lucide-react";
+import { CheckIcon, CircleIcon, ClockIcon, MinusIcon, XIcon } from "lucide-react";
 import { useRouter } from "@tanstack/react-router";
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { makeRoomBesideSideArea } from "../../toolSidebarStore";
@@ -28,6 +26,7 @@ import { ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { workStatusTextClass } from "../WorkStatusMark";
 import { noteArcPlace } from "./arcHistory";
 import { LiveElapsed } from "./GoalAssignments";
 import { useGoalDoubts, useOpenGoalRequest } from "./GoalRequestList";
@@ -119,7 +118,7 @@ export function useOpenAsk() {
   };
 }
 
-function AskAnswer({ ask }: { ask: GoalAsk }) {
+function AskAnswer({ ask, amber }: { ask: GoalAsk; amber: boolean }) {
   const open = useOpenAsk();
   const question = ask.kind === "question";
   const { workspace } = useThreadQuestionsWorkspace(question ? ask.thread : null, question);
@@ -148,7 +147,12 @@ function AskAnswer({ ask }: { ask: GoalAsk }) {
         </Tooltip>
       }
     >
-      <span className="font-medium whitespace-pre-line text-foreground">
+      <span
+        className={cn(
+          "font-medium whitespace-pre-line",
+          amber ? workStatusTextClass("needs you") : "text-foreground",
+        )}
+      >
         {excerpt === null || whole ? text : excerpt}
       </span>{" "}
       {excerpt !== null && (
@@ -164,7 +168,7 @@ function AskAnswer({ ask }: { ask: GoalAsk }) {
   );
 }
 
-function RunningThreads({ threads }: Pick<GoalBrief, "threads">) {
+export function RunningThreads({ threads }: Pick<GoalBrief, "threads">) {
   const [first] = threads;
   if (!first) return null;
   const rest = threads.length - 1;
@@ -201,7 +205,7 @@ function Answer({ children, end }: { children: ReactNode; end?: ReactNode }) {
   );
 }
 
-function AnswerRow({ label, children }: { label: string; children: ReactNode }) {
+export function AnswerRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 gap-3 text-xs leading-5">
       <dt className="w-10 shrink-0 text-muted-foreground">{label}</dt>
@@ -210,7 +214,7 @@ function AnswerRow({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
-function You({
+export function GoalYou({
   row,
   brief,
   environmentId,
@@ -218,17 +222,20 @@ function You({
   onOpenMore,
   onClearMark,
   everyAsk = false,
-}: Omit<GoalAnswersProps, "proof">) {
+  onlyWaiting = false,
+}: GoalAnswersProps) {
   const { asks, unexplained, unsure } = brief;
   const [all, setAll] = useState(false);
   const doubts = useGoalDoubts({ environmentId, ...row });
   const leading = everyAsk ? asks : goalLeadingAsks(asks);
   const hidden = everyAsk ? null : goalHiddenAsksLabel(asks);
   const [doubt] = doubts;
+  if (onlyWaiting && asks.length === 0 && !unexplained && flagged === 0 && !(unsure && doubt))
+    return null;
   return (
     <AnswerRow label="You">
       {(all ? asks : leading).map((ask) => (
-        <AskAnswer key={ask.id} ask={ask} />
+        <AskAnswer key={ask.id} ask={ask} amber={onlyWaiting} />
       ))}
       {hidden && (
         <dd className="-ms-2">
@@ -288,86 +295,34 @@ function You({
   );
 }
 
-function Proof({ row, brief }: Pick<GoalAnswersProps, "row" | "brief">) {
-  const { checks, passed, failed, required, closed, mixed } = brief;
-  const [all, setAll] = useState(false);
-  const listId = useId();
-  const leading = goalLeadingChecks(brief);
-  const expandable =
-    checks.length > leading.length ||
-    leading.some((check) => goalCheckDetail(check, true) !== goalCheckDetail(check, false));
-  const shown = all ? checks : leading;
-  const words = goalProofLabel(brief, row.goal).split(" ");
-  const width = (count: number) => ({ width: `${(100 * count) / required}%` });
-  const label = (
-    <>
-      {required > 0 && (
-        <span
-          aria-hidden
-          className="mt-2 flex h-1 w-10 shrink-0 overflow-hidden rounded-full bg-muted"
-        >
-          <span className="bg-success" style={width(passed)} />
-          <span className="bg-destructive" style={width(failed)} />
-        </span>
-      )}
-      <span
-        className={closed && required > 0 && !mixed ? "text-foreground" : "text-muted-foreground"}
-      >
-        {words.slice(0, -1).join(" ")} {/* The arrow never wraps apart from the last word. */}
-        <span className="whitespace-nowrap">
-          {words.at(-1)}
-          {expandable && (
-            <ChevronDownIcon
-              aria-hidden
-              className={cn("ms-1 inline size-3", !all && "-rotate-90")}
-            />
-          )}
-        </span>
-      </span>
-    </>
-  );
+/** The goal's recorded checks, most pressing first, each with what it left behind to look at. */
+export function GoalChecks({ brief }: Pick<GoalAnswersProps, "brief">) {
   return (
-    <AnswerRow label="Proof">
-      <dd className="space-y-0.5">
-        {expandable ? (
-          <button
-            type="button"
-            aria-expanded={all}
-            aria-controls={listId}
-            className="-mx-1 flex cursor-pointer items-start gap-2 rounded-sm px-1 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            onClick={() => setAll(!all)}
-          >
-            {label}
-          </button>
-        ) : (
-          <span className="flex items-start gap-2">{label}</span>
-        )}
-        <ul id={listId} aria-label="Checks" className="space-y-0.5 empty:hidden">
-          {shown.map((check) => {
-            const detail = goalCheckDetail(check, all);
-            const tested = goalTestedElsewhere(check);
-            return (
-              <li key={check.id} className="flex min-w-0 items-start gap-1.5">
-                <span className="flex h-5 items-center">
-                  <CheckMark status={check.status} active={brief.active} />
+    <ul aria-label="Checks">
+      {brief.checks.map((check) => {
+        const detail = goalCheckDetail(check, true);
+        const tested = goalTestedElsewhere(check);
+        return (
+          <li key={check.id} className="flex min-w-0 items-start gap-2 py-1">
+            <span className="flex h-5 items-center">
+              <CheckMark status={check.status} active={brief.active} />
+            </span>
+            <span className="min-w-0 flex-1 wrap-anywhere">
+              {check.title}
+              {tested && (
+                <span className="text-muted-foreground">
+                  {" · tested on "}
+                  <code>{goalRevisionLabel(tested)}</code>
                 </span>
-                <span className="min-w-0 flex-1 wrap-anywhere">
-                  {check.title}
-                  {tested && (
-                    <span className="text-muted-foreground">
-                      {" · tested on "}
-                      <code>{goalRevisionLabel(tested)}</code>
-                    </span>
-                  )}
-                  {detail && <span className="text-muted-foreground"> · {detail}</span>}
-                </span>
-                <CheckEvidenceLink check={check} />
-              </li>
-            );
-          })}
-        </ul>
-      </dd>
-    </AnswerRow>
+              )}
+              {detail && <span className="text-muted-foreground"> · {detail}</span>}
+            </span>
+            <CheckEvidenceLink check={check} />
+            <GoalAge at={check.recordedAt} />
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -383,12 +338,12 @@ interface GoalAnswersProps {
   readonly onClearMark?: (() => void) | undefined;
   /** Lists every ask, where there is room for them. */
   readonly everyAsk?: boolean;
-  /** False where the host shows the goal's checks itself. */
-  readonly proof?: boolean;
+  /** Says nothing at all while nothing waits for the user. */
+  readonly onlyWaiting?: boolean;
 }
 
-/** An opened goal in three answers: what is happening, what it needs from you, what proves it. */
-export function GoalAnswers({ proof = true, ...props }: GoalAnswersProps) {
+/** An opened goal in two answers: what is happening and what it needs from you. */
+export function GoalAnswers(props: GoalAnswersProps) {
   const { brief } = props;
   const { now, ran, note, threads } = brief;
   const { onOpenMore } = props;
@@ -405,10 +360,6 @@ export function GoalAnswers({ proof = true, ...props }: GoalAnswersProps) {
       </button>
     </>
   );
-  if (proof && brief.blank && !props.flagged)
-    return (
-      <p className="text-xs leading-5 text-muted-foreground">No note, checks or questions yet</p>
-    );
   return (
     <dl className="m-0 space-y-2">
       <AnswerRow label={brief.closed ? "Result" : "Now"}>
@@ -447,8 +398,7 @@ export function GoalAnswers({ proof = true, ...props }: GoalAnswersProps) {
           )}
         </Answer>
       </AnswerRow>
-      {(!brief.closed || brief.asks.length > 0) && <You {...props} />}
-      {proof && <Proof {...props} />}
+      {(!brief.closed || brief.asks.length > 0) && <GoalYou {...props} />}
     </dl>
   );
 }
