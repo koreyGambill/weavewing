@@ -390,31 +390,128 @@ export const GoalCompletionRef = Schema.Struct({
 });
 export type GoalCompletionRef = typeof GoalCompletionRef.Type;
 
+/** One thing a phase dealt with. `left_out` was dropped on purpose. */
+export const GoalPoint = Schema.Struct({
+  text: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
+  state: Schema.Literals(["open", "done", "left_out"]),
+});
+export type GoalPoint = typeof GoalPoint.Type;
+
+/** A picture or file a report names: the copy Weavewing kept, or its path on the agent's computer. */
+export const GoalResultFile = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  attachmentId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+  path: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
+});
+export type GoalResultFile = typeof GoalResultFile.Type;
+export const MAX_GOAL_RESULT_FILES = 12;
+export const GoalPoints = Schema.Array(GoalPoint).check(Schema.isMaxLength(20));
+
+const COMPLETION_REPORT_KINDS = [
+  "implementation",
+  "review",
+  "test",
+  "landing",
+  "release",
+  "install",
+  "other",
+] as const;
+
 /** A report is an assertion by the event actor. A link or a successful result does not verify it. */
 export const GoalEvidenceReport = Schema.Struct({
-  kind: Schema.Literals([
-    "implementation",
-    "review",
-    "test",
-    "landing",
-    "release",
-    "install",
-    "other",
-  ]),
+  kind: Schema.Literals([...COMPLETION_REPORT_KINDS, "design", "research"]),
   summary: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
   result: Schema.optionalKey(Schema.Literals(["passed", "failed", "skipped", "partial"])),
   revision: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   destination: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   url: Schema.optionalKey(TrackerLinkUrl),
   correctsSequence: Schema.optionalKey(PositiveInt),
+  points: Schema.optionalKey(GoalPoints),
+  files: Schema.optionalKey(
+    Schema.Array(GoalResultFile).check(Schema.isMaxLength(MAX_GOAL_RESULT_FILES)),
+  ),
 });
 export type GoalEvidenceReport = typeof GoalEvidenceReport.Type;
 
+/**
+ * Whether a report can belong to a completion. Clients that predate the other kinds read completion
+ * reports and cannot decode one they do not know, so those kinds stay with a goal's phases.
+ */
+export const isCompletionReportKind = (kind: GoalEvidenceReport["kind"]) =>
+  COMPLETION_REPORT_KINDS.some((known) => known === kind);
+
+/** Without `completionSequence`, what one agent turn reports about its phase of a goal. */
 export const GoalEvidence = Schema.Struct({
-  ...GoalCompletionRef.fields,
+  goalId: GroupId,
+  completionSequence: Schema.optionalKey(PositiveInt),
   report: GoalEvidenceReport,
 });
 export type GoalEvidence = typeof GoalEvidence.Type;
+
+export const GoalPhasesInput = Schema.Struct({ goalId: GroupId });
+export type GoalPhasesInput = typeof GoalPhasesInput.Type;
+
+export const GoalPhaseKind = Schema.Literals([
+  ...GoalEvidenceReport.fields.kind.literals,
+  /** Something the user said: an answer or a decision. */
+  "you",
+]);
+export type GoalPhaseKind = typeof GoalPhaseKind.Type;
+
+/** What an agent reported about its own phase. Nothing here is checked by Weavewing. */
+export const GoalPhaseResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  at: IsoDateTime,
+  thread: Schema.NullOr(ScopedThreadRef),
+  report: GoalEvidenceReport,
+});
+export type GoalPhaseResult = typeof GoalPhaseResult.Type;
+
+export const GoalPhaseContributor = Schema.Struct({
+  thread: ScopedThreadRef,
+  title: Schema.String,
+  /** Started by another thread, rather than by the user. */
+  subagent: Schema.Boolean,
+  /** The thread's chosen symbol; null for the one its id gives. */
+  glyphSeed: Schema.NullOr(NonNegativeInt),
+  model: Schema.NullOr(Schema.String),
+  kind: GoalPhaseKind,
+  state: Schema.Literals(["running", "finished", "stopped"]),
+  turns: PositiveInt,
+  workedMs: NonNegativeInt,
+  /** The start of its last message in the phase, where that ended a turn. */
+  report: Schema.NullOr(Schema.Struct({ text: Schema.String, partial: Schema.Boolean })),
+  /** Pictures shown in its last messages. */
+  files: Schema.Array(GoalResultFile),
+});
+export type GoalPhaseContributor = typeof GoalPhaseContributor.Type;
+
+export const GoalPhaseAnswer = Schema.Struct({
+  question: Schema.NullOr(Schema.String),
+  text: Schema.String,
+  thread: Schema.NullOr(ScopedThreadRef),
+  messageId: Schema.NullOr(MessageId),
+});
+
+/** One stretch of work on a goal, worked out from what is recorded whenever it is read. */
+export const GoalPhase = Schema.Struct({
+  id: Schema.String,
+  kind: GoalPhaseKind,
+  startedAt: IsoDateTime,
+  /** Null while someone still works on it. */
+  endedAt: Schema.NullOr(IsoDateTime),
+  contributors: Schema.Array(GoalPhaseContributor),
+  results: Schema.Array(GoalPhaseResult),
+  answer: Schema.NullOr(GoalPhaseAnswer),
+});
+export type GoalPhase = typeof GoalPhase.Type;
+
+/** Newest first. `more` says older runs were left out. */
+export const GoalPhases = Schema.Struct({
+  phases: Schema.Array(GoalPhase),
+  more: Schema.Boolean,
+});
+export type GoalPhases = typeof GoalPhases.Type;
 
 const GroupTarget = { groupId: GroupId };
 const MembershipTarget = { ...GroupTarget, threadId: ThreadId };
@@ -454,8 +551,9 @@ export const GroupCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("group.add-evidence"),
     ...GroupTarget,
-    initiativeId: GroupId,
-    completionSequence: PositiveInt,
+    /** Both for a finished goal's completion; neither for a turn's result on its phase. */
+    initiativeId: Schema.optionalKey(GroupId),
+    completionSequence: Schema.optionalKey(PositiveInt),
     report: GoalEvidenceReport,
   }),
   Schema.Struct({

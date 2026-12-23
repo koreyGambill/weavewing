@@ -9,6 +9,7 @@ import type {
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
+import { GoalPictures } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
@@ -1521,6 +1522,7 @@ const make = Effect.gen(function* () {
   const runtimePolicy = Option.getOrUndefined(yield* Effect.serviceOption(RuntimePolicyV2));
   const workspaceFiles = Option.getOrUndefined(yield* Effect.serviceOption(WorkspaceFileSystem));
   const hostPath = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
+  const goalPictures = Option.getOrUndefined(yield* Effect.serviceOption(GoalPictures));
   const groupService = yield* Effect.serviceOption(GroupService.GroupService);
   const requireGroups = Effect.fromOption(groupService).pipe(
     Effect.mapError(() =>
@@ -4628,15 +4630,33 @@ const make = Effect.gen(function* () {
             case "set_notes":
               commands.push({ type: "group.set-notes", groupId, notes: input.notes });
               break;
-            case "add_evidence":
+            case "add_evidence": {
+              const { initiativeId, completionSequence } = input;
+              if ((initiativeId === undefined) !== (completionSequence === undefined))
+                return yield* failure(
+                  "invalid_request",
+                  "Pass initiativeId and completionSequence together for a finished goal, or neither for this turn's result.",
+                );
+              const { files: paths, ...report } = input.report;
+              const files =
+                paths === undefined || paths.length === 0
+                  ? []
+                  : goalPictures === undefined
+                    ? paths.map((path) => ({ name: path.slice(-255), path }))
+                    : yield* goalPictures.keep({
+                        threadId: parent.thread.id,
+                        paths,
+                        mayRead: limits.runtimeMode === "full-access",
+                      });
               commands.push({
                 type: "group.add-evidence",
                 groupId,
-                initiativeId: input.initiativeId,
-                completionSequence: input.completionSequence,
-                report: input.report,
+                ...(initiativeId === undefined ? {} : { initiativeId }),
+                ...(completionSequence === undefined ? {} : { completionSequence }),
+                report: { ...report, ...(files.length === 0 ? {} : { files }) },
               });
               break;
+            }
             case "record_check":
             case "withdraw_check": {
               const { checkId, expectedVersion } = input;

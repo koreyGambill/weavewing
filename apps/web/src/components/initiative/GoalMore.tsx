@@ -150,7 +150,7 @@ function Step({ step, last }: { step: GoalStep; last: boolean }) {
   );
 }
 
-/** What has happened on a goal, newest first, each step with what proves it. */
+/** A goal's own changes of state, newest first, each step with what proves it. */
 export function GoalTimeline({
   row,
   environmentId,

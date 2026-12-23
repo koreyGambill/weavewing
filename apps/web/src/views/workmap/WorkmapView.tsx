@@ -919,7 +919,7 @@ function OpenedGoalAnswers({
   const archived = useArchivedGoalThreads(row ?? null);
   if (!row) return null;
   const brief = goalBrief(row, { now, threads, live: scope.live, archived });
-  return <GoalAnswers {...{ row, brief, environmentId }} proof={false} />;
+  return <GoalAnswers {...{ row, brief, environmentId }} />;
 }
 
 function GoalRow({

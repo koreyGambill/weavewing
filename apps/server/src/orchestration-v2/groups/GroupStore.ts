@@ -14,6 +14,7 @@ import {
   GroupProjection,
   GroupTrackerLinkId,
   IsoDateTime,
+  isCompletionReportKind,
   isDelegatedAppThread,
   NonNegativeInt,
   OrchestrationV2AppThread,
@@ -251,6 +252,13 @@ export const validateGoalEvidence = Effect.fn("GroupStore.validateGoalEvidence")
   environmentId: EnvironmentId,
 ) {
   const { goalId, completionSequence, report } = evidence;
+  if (completionSequence === undefined) {
+    if (report.correctsSequence !== undefined)
+      return yield* new GroupError({ reason: "evidence-conflict" });
+    return;
+  }
+  if (!isCompletionReportKind(report.kind))
+    return yield* new GroupError({ reason: "evidence-conflict" });
   const [completion] = yield* sql<{ readonly parentId: GroupId | null }>`
     SELECT json_extract(change.value, '$.after.parentId') AS parentId
     FROM orchestration_initiative_history AS history, json_each(history.changes_json) AS change
@@ -289,7 +297,7 @@ export const validateGoalEvidence = Effect.fn("GroupStore.validateGoalEvidence")
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
     WHERE history.initiative_id = ${initiativeId}
       AND history.sequence = ${correctsSequence}
-      AND ${matchesCompletion(sql, evidence)}
+      AND ${matchesCompletion(sql, { goalId, completionSequence })}
       AND ${correctionSequence(sql)} IS NULL
   `;
   if (prior === undefined) return yield* new GroupError({ reason: "evidence-conflict" });

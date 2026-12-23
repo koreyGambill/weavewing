@@ -584,7 +584,7 @@ const setup = Effect.fnUntraced(function* (
             changes: [],
             evidence: {
               goalId: command.groupId,
-              completionSequence: command.completionSequence,
+              completionSequence: command.completionSequence!,
               report: command.report,
             },
           });

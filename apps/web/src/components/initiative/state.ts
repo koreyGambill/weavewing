@@ -23,8 +23,8 @@ import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { archivedThreadTitles, goalArchiveEnvironments } from "@weave/client-runtime/goal-brief";
 import { initiativeGoalTree, type InitiativeGoalRow } from "@weave/client-runtime/goals";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
-import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
-import { threadFamilies } from "../../state/threads";
+import { goalRequestIndex, type GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import { environmentThreadShells, threadFamilies } from "../../state/threads";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -60,6 +60,53 @@ export const groupTimeline = createEnvironmentGuardedRpcQueryAtomFamily(connecti
   idleTtlMs: 0,
   refreshTrigger: ({ environmentId, input }) =>
     arcVersionAtom(JSON.stringify([environmentId, input.initiativeId])),
+});
+
+/**
+ * Changes when a goal, its links, its open questions or a run of one of its threads does. Updates
+ * within a run leave it alone, so an open goal is not read again while an agent just works.
+ */
+const goalPhasesVersionAtom = Atom.family((key: string) => {
+  const [environmentId, goalId] = JSON.parse(key) as [EnvironmentId, string];
+  return Atom.make((get) => {
+    const projection = AsyncResult.getOrElse(
+      get(groupProjectionQueryAtom(environmentId)),
+      () => null,
+    );
+    const goal = projection?.groups.find(({ id }) => id === goalId);
+    if (!projection || !goal) return "";
+    const links = projection.memberships.filter(({ groupId }) => groupId === goalId);
+    const threadIds = new Set(
+      links
+        .filter(({ thread }) => thread.environmentId === environmentId)
+        .map(({ thread }) => thread.threadId),
+    );
+    const runs = [...threadIds].map((threadId) => {
+      const run = get(
+        environmentThreadShells.threadShellAtom({ environmentId, threadId }),
+      )?.latestRun;
+      return run ? `${run.runId}:${run.completedAt === null ? "open" : "done"}` : "";
+    });
+    const asked = goalRequestIndex(get(environmentThreadShells.threadShellsAtom), {
+      live: get(liveShellEnvironmentIdsAtom),
+      questionsOn: get(waitingCardsEnvironmentIdsAtom),
+    }).byGroup.get(`${environmentId}:${goalId}`);
+    return JSON.stringify([
+      goal.updatedAt,
+      links.map(({ id, updatedAt }) => [id, updatedAt]),
+      runs,
+      asked?.map(({ id }) => id).toSorted() ?? [],
+    ]);
+  });
+});
+
+/** An opened goal's phases, worked out by the server. */
+export const goalPhasesQuery = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "groups:goal-phases",
+  tag: WS_METHODS.groupsGoalPhases,
+  staleTimeMs: 0,
+  refreshTrigger: ({ environmentId, input }) =>
+    goalPhasesVersionAtom(JSON.stringify([environmentId, input.goalId])),
 });
 
 export const groupTicketStates = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {

@@ -55,6 +55,15 @@ import {
 } from "./GroupStore.ts";
 import { renderGoalCurationContext, type GoalCurationContext } from "./goalCurationContext.ts";
 
+/** The arc a goal is in, through any goals above it. */
+function arcOf(groups: ReadonlyArray<Group>, goal: Group) {
+  const byId = new Map(groups.map((group) => [group.id, group]));
+  let group: Group | undefined = goal;
+  while (group?.kind === "goal")
+    group = group.parentId === null ? undefined : byId.get(group.parentId);
+  return group?.kind === "initiative" ? group : undefined;
+}
+
 function completionCheckReporting(
   before: GroupProjection,
   after: Pick<GroupProjection, "groups">,
@@ -299,12 +308,19 @@ const make = Effect.gen(function* () {
               if (input.request.commands.length !== 1) {
                 return yield* new GroupError({ reason: "evidence-conflict" });
               }
-              const { groupId, initiativeId, completionSequence, report } = command;
+              const { groupId, completionSequence, report } = command;
               const goal = before.groups.find(({ id }) => id === groupId);
               if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId) {
                 return yield* new GroupError({ reason: "group-not-found" });
               }
-              const entry = { goalId: groupId, completionSequence, report };
+              const initiativeId = command.initiativeId ?? arcOf(before.groups, goal)?.id;
+              if (initiativeId === undefined)
+                return yield* new GroupError({ reason: "goal-requires-initiative" });
+              const entry = {
+                goalId: groupId,
+                ...(completionSequence === undefined ? {} : { completionSequence }),
+                report,
+              };
               yield* validateGoalEvidence(sql, initiativeId, entry, environmentId);
               const now = DateTime.formatIso(yield* DateTime.now);
               const sequence = yield* recordGroupChange(sql, {

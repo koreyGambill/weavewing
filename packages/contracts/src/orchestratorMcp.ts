@@ -4,6 +4,7 @@ import {
   GoalDecisionId,
   GoalDecisionInput,
   GoalEvidenceReport,
+  MAX_GOAL_RESULT_FILES,
   GoalStatus,
   GoalStatusReason,
   Group,
@@ -763,6 +764,17 @@ const InitiativeLeadThreadId = ThreadId.annotate({
   description: "A top-level thread to lead the arc; it is added as a member.",
 });
 
+const { files: _keptFiles, ...GoalReportFields } = GoalEvidenceReport.fields;
+/** Agents name files by path; Weavewing keeps a copy of each picture. */
+const GoalReportInput = Schema.Struct({
+  ...GoalReportFields,
+  files: Schema.optionalKey(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(1024)))
+      .check(Schema.isMaxLength(MAX_GOAL_RESULT_FILES))
+      .annotate({ description: "Absolute paths of pictures or files to show." }),
+  ),
+});
+
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   Schema.Struct({
     ...ThreadGroupUpdateFields,
@@ -831,9 +843,9 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   Schema.Struct({
     ...GroupUpdateFields,
     action: Schema.Literal("add_evidence"),
-    initiativeId: GroupId,
-    completionSequence: PositiveInt,
-    report: GoalEvidenceReport,
+    initiativeId: Schema.optionalKey(GroupId),
+    completionSequence: Schema.optionalKey(PositiveInt),
+    report: GoalReportInput,
   }),
   Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("set_notes"), notes: GoalNotes }),
   Schema.Struct({
