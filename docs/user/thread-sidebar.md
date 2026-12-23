@@ -457,6 +457,11 @@ lists goals across arcs with the most recently updated first. Choose
 **This thread** to limit the list to arcs this thread leads, belongs to
 or watches. **Working** shows current activity and **Finished** shows closed work.
 
+A helper given a goal joins that goal, and its arc shows it there. A helper without a goal joins
+its parent's arc when the parent is in only one open arc, and otherwise none. A fork does the same,
+except that forking on web or desktop uses the thread's main arc. You can add a thread to an arc
+yourself at any time.
+
 Open a goal to read three answers. **Now** says what is happening: the thread working on it
 and the first sentence of its note, or why it is paused or blocked. Helpers its threads
 started count too. When nothing is running it says so and shows the last note with its age. When

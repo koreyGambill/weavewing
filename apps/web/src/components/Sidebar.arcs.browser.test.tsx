@@ -23,6 +23,7 @@ import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
+  dispatchedCommands,
   ENVIRONMENT_ID,
   type FakeDriver,
   type FakeThread,
@@ -53,12 +54,15 @@ async function mountArcs(
     fields?: Record<string, boolean>;
     /** Puts the first arc in Shelf, and Shelf in another folder. */
     nested?: boolean;
+    /** Pins the lead, which leads only the second arc, and puts the open thread in both arcs. */
+    pinnedLead?: boolean;
   } = {},
 ) {
   await page.viewport(1440, 900);
   const lead: FakeThread = {
     ...threadWithHistory("lead", 1),
     shell: {
+      ...(options.pinnedLead ? { pinnedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z") } : {}),
       pendingRuntimeRequest: {
         id: RuntimeRequestId.make("lead-request"),
         kind: "user_input",
@@ -93,23 +97,26 @@ async function mountArcs(
   const outer = plain("Cupboard");
   const folder = plain("Shelf", options.nested ? outer.id : null);
   const arcs = [
-    arc("Led arc", 0, true, options.nested ? folder.id : null),
+    arc("Led arc", 0, options.pinnedLead !== true, options.nested ? folder.id : null),
     arc("Second led arc", 1, true),
   ];
   const groupCommands = vi.fn();
+  const member = (group: { readonly id: GroupId }, thread: FakeThread) => ({
+    id: GroupMembershipId.make(randomUUID()),
+    groupId: group.id,
+    thread: scopeThreadRef(ENVIRONMENT_ID, thread.id),
+    relation: "member" as const,
+    order: 0,
+    addedBy: { kind: "user" as const },
+    createdAt: now,
+    updatedAt: now,
+  });
   const snapshot: GroupProjection = {
     sequence: 1,
     groups: [...arcs, folder, ...(options.nested ? [outer] : [])],
-    memberships: arcs.map((group) => ({
-      id: GroupMembershipId.make(randomUUID()),
-      groupId: group.id,
-      thread: scopeThreadRef(ENVIRONMENT_ID, lead.id),
-      relation: "member" as const,
-      order: 0,
-      addedBy: { kind: "user" as const },
-      createdAt: now,
-      updatedAt: now,
-    })),
+    memberships: options.pinnedLead
+      ? [member(arcs[0]!, loose), member(arcs[1]!, lead), member(arcs[1]!, loose)]
+      : arcs.map((group) => member(group, lead)),
   };
   stack.use(
     installFakeEnvironment([lead, loose], {
@@ -246,6 +253,25 @@ it("highlights the folder an arc is dragged over in Recency, and moves the arc t
       { type: "group.move", groupId: arcs[1]!.id, parentId: folder.id, order: 0 },
     ]),
   );
+});
+
+it("forks into the arc that lists the thread when another arc's lead is pinned", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { arcs, loose } = await mountArcs(stack, { pinnedLead: true });
+  await expect
+    .element(page.getByTestId("sidebar-arc-heading").filter({ hasText: "Second led arc" }))
+    .toBeVisible();
+  const listing = () =>
+    [...document.querySelectorAll('[data-testid="sidebar-arc-heading"]')].find((heading) =>
+      heading.nextElementSibling?.getAttribute("data-thread-item")?.includes(loose.id),
+    );
+  await expect.poll(() => listing()?.querySelector("button")?.textContent).toBe("Led arc");
+  const fork = page.getByRole("button", { name: "Fork from this response" });
+  await expect.element(fork).toBeInTheDocument();
+  await act(() => (fork.element() as HTMLElement).click());
+  await expect
+    .poll(() => dispatchedCommands().find(({ type }) => type === "thread.fork"))
+    .toMatchObject({ sourceThreadId: loose.id, initiativeId: arcs[0]!.id });
 });
 
 it("lists a folder inside another, and counts it in the outer one while that is closed", async () => {

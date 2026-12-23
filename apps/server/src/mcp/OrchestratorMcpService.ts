@@ -1,7 +1,9 @@
 import type {
+  EnvironmentId,
   Group,
   GroupCommand,
   GroupCommandResult,
+  GroupId,
   OrchestratorMcpGroupListResult,
   OrchestratorMcpGroupListInput,
   OrchestratorMcpThreadGroupUpdateInput,
@@ -2937,6 +2939,61 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * A helper reads the documents of its goal's initiative when the thread that delegated it could.
+   * Changing them still needs the helper's own membership.
+   */
+  const readsDocumentsThroughGoal = Effect.fn("OrchestratorMcpService.readsDocumentsThroughGoal")(
+    function* (
+      caller: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "lineage">,
+      initiativeId: GroupId,
+      environmentId: EnvironmentId,
+    ) {
+      const service = yield* requireGroups;
+      const seen = new Set<ThreadId>();
+      let helper = caller;
+      while (!seen.has(helper.id)) {
+        seen.add(helper.id);
+        const { parentThreadId, relationshipToParent } = helper.lineage;
+        if (relationshipToParent !== "subagent" || parentThreadId === null) return false;
+        const { groups, memberships } = yield* service
+          .list(helper.id, true)
+          .pipe(Effect.mapError(threadManagementFailure));
+        const byId = new Map(groups.map((group) => [group.id, group]));
+        const assigned = memberships.some(({ groupId, relation, addedBy }) => {
+          let group = byId.get(groupId);
+          if (
+            group?.kind !== "goal" ||
+            relation !== "member" ||
+            addedBy.kind !== "thread" ||
+            addedBy.threadId !== parentThreadId ||
+            addedBy.environmentId !== environmentId
+          )
+            return false;
+          while (group?.kind === "goal")
+            group = group.parentId === null ? undefined : byId.get(group.parentId);
+          return group?.id === initiativeId;
+        });
+        if (!assigned) return false;
+        const delegator = yield* service
+          .list(parentThreadId)
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (
+          delegator.memberships.some(
+            ({ groupId, relation }) => groupId === initiativeId && relation === "member",
+          )
+        )
+          return true;
+        const shell = yield* threadManagement
+          .getThreadShell(parentThreadId)
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (shell === null) return false;
+        helper = shell;
+      }
+      return false;
+    },
+  );
+
   const documentScope = Effect.fn("OrchestratorMcpService.documentScope")(function* (
     parent: NonNullable<Effect.Success<ReturnType<typeof loadCaller>>["parent"]>,
   ) {
@@ -4360,7 +4417,7 @@ const make = Effect.gen(function* () {
           "read arc and goal document links",
         );
         const snapshot = yield* service
-          .list(parent.thread.id)
+          .list(parent.thread.id, true)
           .pipe(Effect.mapError(threadManagementFailure));
         const group = snapshot.groups.find(({ id }) => id === input.groupId);
         if (
@@ -4368,8 +4425,12 @@ const make = Effect.gen(function* () {
           group.kind === "group" ||
           group.homeProject.environmentId !== scope.environmentId ||
           group.homeProject.projectId !== parent.thread.projectId ||
-          !snapshot.memberships.some(
-            ({ groupId, relation }) => groupId === group.id && relation === "member",
+          !(
+            snapshot.memberships.some(
+              ({ groupId, relation }) => groupId === group.id && relation === "member",
+            ) ||
+            (group.kind === "initiative" &&
+              (yield* readsDocumentsThroughGoal(parent.thread, group.id, scope.environmentId)))
           )
         )
           return yield* failure(
