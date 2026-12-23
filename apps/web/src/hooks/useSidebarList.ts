@@ -17,6 +17,7 @@ import {
 type SidebarSettingKey =
   | "sidebarList"
   | "sidebarSavedViews"
+  | "sidebarSavedFilters"
   | "sidebarThreadOrder"
   | "sidebarArcOrder"
   | "sidebarClosedArcs"
