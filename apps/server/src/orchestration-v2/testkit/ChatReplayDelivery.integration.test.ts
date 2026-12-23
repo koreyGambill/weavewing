@@ -95,6 +95,7 @@ const runSequence = (
     readonly maxPromptChars?: number;
     readonly replies?: Readonly<Record<number, string>>;
     readonly nativeRetry?: "tight" | "fresh-usage";
+    readonly userFirst?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -236,7 +237,9 @@ const runSequence = (
           {
             serverSettings: {
               chatReplayTokens,
-              ...(options.maxPromptChars === undefined && options.nativeRetry === undefined
+              ...(options.maxPromptChars === undefined &&
+              options.nativeRetry === undefined &&
+              options.userFirst !== true
                 ? {}
                 : { chatReplayPriority: "user_first" }),
             },
@@ -278,9 +281,13 @@ it.effect("replays the chat before a compaction once, on the next turn", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect.each(["agent", "schedule"] as const)(
-  "replays once on the first turn after a compaction when that turn's starter is: %s",
-  (from) =>
+it.effect.each([
+  { from: "agent", userFirst: false },
+  { from: "agent", userFirst: true },
+  { from: "schedule", userFirst: true },
+] as const)(
+  "replays once on the first turn after a compaction, started by: $from (user first: $userFirst)",
+  ({ from, userFirst }) =>
     Effect.gen(function* () {
       const turns = yield* runSequence(
         5_000,
@@ -290,7 +297,8 @@ it.effect.each(["agent", "schedule"] as const)(
           { kind: "send", text: "The helper has more news.", from },
           { kind: "send", text: "What is left?" },
         ],
-        `started-by-${from}`,
+        `started-by-${from}-${userFirst}`,
+        { userFirst },
       );
       assert.lengthOf(turns, 5);
       const first = turns[2]!;
