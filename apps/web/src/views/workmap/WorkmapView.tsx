@@ -575,6 +575,7 @@ function ThreadMark({ thread }: { thread: WorkmapThread }) {
 interface GoalStanding {
   readonly status: WorkStatus;
   readonly text: string;
+  readonly word: string;
   readonly lastKnown: boolean;
 }
 /** By work item key. */
@@ -584,12 +585,14 @@ type GoalStandings = ReadonlyMap<string, GoalStanding>;
 function goalStandings({ projection, environmentId, arc, threads, scope }: ArcInput) {
   return initiativeGoals(projection, environmentId, arc, threads, scope).map((row) => {
     const status = goalWorkStatus(row, { threads, live: scope.live });
+    const live = goalIsLive(row.goal, scope.live);
     return [
       `goal:${row.goal.id}`,
       {
         status,
         text: goalWorkStatusText(row, status, scope.live),
-        lastKnown: isLastKnown(status, goalIsLive(row.goal, scope.live)),
+        word: status === "open" && !live ? STATE_LABELS.unknown : WORK_STATUS[status].word,
+        lastKnown: isLastKnown(status, live),
       },
     ] as const;
   });
@@ -1029,13 +1032,18 @@ function GoalRow({
           <span className="text-destructive">Check failed</span>
         )}
         {standing ? (
-          <span className={cn("flex items-center gap-1.5", workStatusTextClass(standing.status))}>
+          <span
+            className={cn(
+              "flex items-center gap-1.5",
+              workStatusTextClass(standing.lastKnown ? "open" : standing.status),
+            )}
+          >
             <WorkStatusMark
               status={standing.status}
               text={standing.text}
               lastKnown={standing.lastKnown}
             />
-            <span aria-hidden>{WORK_STATUS[standing.status].word}</span>
+            <span aria-hidden>{standing.word}</span>
           </span>
         ) : null}
         {requests.length ? (
@@ -1136,7 +1144,7 @@ function InitiativeRow({
             </Badge>
           ) : null}
           {failing > 0 ? (
-            <Badge variant="error" size="sm">
+            <Badge variant={live ? "error" : "outline"} size="sm">
               {failing} with a failed check
             </Badge>
           ) : null}

@@ -16,6 +16,7 @@ import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { connectedGroupReadStatesAtom, groupProjectionsAtom } from "../../state/groups";
+import { settingsScopeEnvironmentLabel } from "../settings/settingsScopeAxis";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
@@ -50,7 +51,12 @@ export function ArcPage(props: ArcPageProps) {
   const enabled = useInitiativesEnabled();
   const connected = useAtomValue(enabled ? connectedGroupReadStatesAtom : noConnections);
   const known = useAtomValue(enabled ? groupProjectionsAtom : noGroups);
-  const { environments, isReady } = useEnvironments();
+  const { environments: all, isReady } = useEnvironments();
+  // Two servers can share a name, and then each says what tells it apart.
+  const environments = all.map((environment) => ({
+    ...environment,
+    label: settingsScopeEnvironmentLabel(environment, all),
+  }));
   const threads = useThreadShells(enabled);
   const scope = useGoalRequestScope();
   const [readViews] = useState(createArcViews);

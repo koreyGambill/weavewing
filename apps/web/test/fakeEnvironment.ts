@@ -47,7 +47,6 @@ import type {
   EnvironmentConnectionLease,
   RouteCheck,
 } from "@weave/client-runtime/connection";
-import { ConnectionTransientError } from "@weave/client-runtime/connection";
 import type { WsRpcProtocolClient } from "@weave/client-runtime/rpc";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@weave/shared/keybindings";
 import { APP_VERSION } from "~/branding";
@@ -627,6 +626,8 @@ let unreachable: ConnectionAttemptError | null = null;
 
 /** Ends the connection and refuses new ones, as a computer that goes offline, until disposed. */
 export async function goOffline(): Promise<Disposable> {
+  // Loaded here, as it brings the driver that tests replace with the one in this file.
+  const { ConnectionTransientError } = await import("@weave/client-runtime/connection");
   unreachable = new ConnectionTransientError({
     reason: "network",
     detail: "The computer is offline.",

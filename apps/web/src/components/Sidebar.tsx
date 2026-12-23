@@ -1552,7 +1552,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     computerFilterServers.map((server) => [server.environmentId, server.label]),
   );
   const environmentDistinctionById = new Map(
-    computerFilterServers.map((server) => [server.environmentId, server.distinction]),
+    // Threads of this app's own server need no telling apart; those that look like them do.
+    computerFilterServers.map((server) => [
+      server.environmentId,
+      server.environmentId === primaryEnvironmentId ? "" : server.distinction,
+    ]),
   );
   const computerLocalityById = new Map(
     computerFilterServers.map((server) => [server.environmentId, server.onThisComputer]),

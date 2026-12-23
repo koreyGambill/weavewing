@@ -24,6 +24,8 @@ import {
   writableGroupEnvironmentsAtom,
 } from "../../state/groups";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useLiveShellEnvironments } from "../initiative/state";
+import { liveProjectionsLast } from "./sidebarArcs.logic";
 import { reportGroupMutation, useGroupMutation } from "./useGroupMutation";
 import { EMPTY_SIDEBAR_THREAD_GROUPS, SidebarThreadGroups } from "./sidebarThreadGroups.logic";
 
@@ -93,7 +95,10 @@ export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
     EMPTY_SIDEBAR_THREAD_GROUPS,
     SidebarThreadGroups,
   );
-  const projections = useAtomValue(groupProjectionsAtom);
+  const projections = liveProjectionsLast(
+    useAtomValue(groupProjectionsAtom),
+    useLiveShellEnvironments(),
+  );
   const writable = useAtomValue(writableGroupEnvironmentsAtom);
   const importable = useAtomValue(importableGroupEnvironmentsAtom);
   const dispatch = useGroupMutation();

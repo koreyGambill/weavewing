@@ -455,7 +455,7 @@ describe("buildWorkmap thread state", () => {
     const paused = group(2, { kind: "goal", parentId: arc.id, status: "paused" });
     const ended = { status: "completed", completedAt: "2026-01-01T02:00:00.000Z" } as never;
     const threads = [
-      thread("held", { runtime: null, latestRun: ended }),
+      thread("held", { runtime: null, latestRun: ended, lastVisitedAt: time }),
       thread("asks", { runtime: null, waitingCounts: { question: 2, task: 0 } }),
     ];
     const away = {

@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   layoutSidebarArcs,
+  liveProjectionsLast,
   planSidebarFiling,
   projectionsAfter,
   sidebarRowPlaces,
@@ -715,4 +716,15 @@ describe("what a row says it needs", () => {
     expect(need({})).toBeNull();
     expect(need({ runtime: { status: "failed" } }, "failed")).toMatchObject({ tone: "fail" });
   });
+});
+
+it("lets the arcs of a computer in reach stand before those of its stopped copy", () => {
+  const [real, copy] = [EnvironmentId.make("real"), EnvironmentId.make("copy")];
+  const both = new Map([
+    [real, "real arcs"],
+    [copy, "copied arcs"],
+  ]);
+  // The layout shows the last arc with an id.
+  expect([...liveProjectionsLast(both, new Set([real])).values()].at(-1)).toBe("real arcs");
+  expect([...liveProjectionsLast(both, new Set([copy])).values()].at(-1)).toBe("copied arcs");
 });

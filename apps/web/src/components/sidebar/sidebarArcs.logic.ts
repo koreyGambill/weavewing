@@ -169,6 +169,19 @@ function orderSidebarEntries<E extends Sortable>(
  * open one, and in its own folder or else its arc's. Activity decides none of it, so a thread never
  * moves to another heading as it runs.
  */
+/**
+ * The same projections with those of computers in reach last. A copy of a server keeps the ids of its
+ * arcs, and the last one with an id is the one that shows, so a stopped copy never hides the real arc.
+ */
+export function liveProjectionsLast<P>(
+  projections: ReadonlyMap<EnvironmentId, P>,
+  live: ReadonlySet<EnvironmentId>,
+): ReadonlyMap<EnvironmentId, P> {
+  return new Map(
+    [...projections].toSorted(([a], [b]) => Number(live.has(a)) - Number(live.has(b))),
+  );
+}
+
 export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   readonly projections: Iterable<SidebarProjection>;
   readonly threads: readonly T[];

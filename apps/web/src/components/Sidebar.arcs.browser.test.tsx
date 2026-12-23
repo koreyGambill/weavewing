@@ -597,7 +597,7 @@ it("keeps the arcs, folders and marks of a computer that goes offline, and asks 
   await expect.element(arc.getByRole("img", { name: `1 blocked (${lastKnown})` })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Shelf", exact: true })).toBeVisible();
   const mark = `Blocked: Waits for the app store (${lastKnown})`;
-  await expect.element(page.getByRole("img", { name: mark })).toBeVisible();
+  await expect.element(page.getByRole("img", { name: mark }).first()).toBeVisible();
   // The lead asked before it went away, which may be answered by now.
   await expect
     .element(page.getByRole("img", { name: "State unknown, its computer is offline" }).first())

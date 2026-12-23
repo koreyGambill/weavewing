@@ -651,7 +651,7 @@ type SidebarThreadRowProps = {
   onThisComputer: boolean | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
-  /** What tells its server from another with the same name; empty while the name is its own. */
+  /** What tells its server from this app's own of the same name; empty while no name is shared. */
   environmentDistinction: string;
   scratchMachineLabel: string | null;
   /** The thread's environment has agent questions on. */
@@ -1446,7 +1446,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {arcNames}
       {labels ? <span className="min-w-0 flex-1 basis-14 truncate">{labels}</span> : null}
       {props.environmentDistinction ? (
-        <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
+        // Folders differ less towards their start, so that is what a narrow row cuts.
+        <span dir="rtl" className="min-w-0 flex-1 basis-14 truncate text-left">
+          <bdi>{props.environmentDistinction}</bdi>
+        </span>
       ) : null}
       {compact ? null : (
         <>

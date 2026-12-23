@@ -94,6 +94,12 @@ vi.mock(import("../state/threadQuestions"), async (original) => {
     waitingCardsEnvironmentIdsAtom: Atom.make<ReadonlyArray<EnvironmentId>>([]),
   };
 });
+vi.mock(import("../state/shell"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  // Every computer here can be reached.
+  const live = { has: () => true } as unknown as ReadonlySet<EnvironmentId>;
+  return { ...(await original()), liveShellEnvironmentIdsAtom: Atom.make(live) };
+});
 vi.mock("../composerDraftStore", { spy: true });
 vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
