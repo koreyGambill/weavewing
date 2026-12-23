@@ -47,7 +47,6 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
     ref === null || (ref as { threadId: string }).threadId === "thread:gone"
       ? null
       : { id: "thread:x", environmentId: "local", projectId: "project", lineage: {} }) as never,
-  useQuietThreadShells: () => [],
   useThreadTitles: () => new Map(),
 }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
@@ -61,6 +60,13 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
     error: null,
     refresh: () => {},
   })) as never,
+}));
+vi.mock(import("./useAutomations"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useThreadContext: (ref) =>
+    ref === null || ref.threadId === "thread:gone"
+      ? null
+      : { threadId: "thread:x", projectId: "project", lineage: ["thread:x"] },
 }));
 vi.mock(import("./useAutomationInventory"), () => ({
   useAutomationInventory: (() => ({
