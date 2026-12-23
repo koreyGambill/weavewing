@@ -4338,7 +4338,6 @@ export const layer: Layer.Layer<
                 run,
                 fromRunOrdinal: replaySource.fromRunOrdinal,
                 compactedAt: replaySource.compaction.at,
-                receivingEnvironmentId,
                 budgetTokens: chatReplayBudget({
                   settingTokens: replaySettings.tokens ?? 0,
                   prompt: withoutReplay,

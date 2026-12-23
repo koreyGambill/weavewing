@@ -228,7 +228,8 @@ On providers with native goal controls, all `/goal` commands leave replay for th
 
 Set it in Settings → Threads or in a thread's Context → Handoff, which shows about how many turns
 each budget would keep of that thread's chat. The replay holds whole user and assistant messages in
-their original order, keeps a short answer with the question it answers, and is marked as history
+their original order, each with its speaker and time, keeps a short answer with the question it
+answers, and is marked as history
 so the agent treats only the message that started the turn as a request. It leaves out tool activity, attachments,
 reasoning, internal and agent-sent messages, fresh-session scheduled runs, replies that were
 interrupted or never finished, chat the agent still holds after the compaction, chat from before a

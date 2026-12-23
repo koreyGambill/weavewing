@@ -1909,7 +1909,6 @@ export const makeChatReplayContext = (
       run: { ordinal: runs.length + 1 },
       fromRunOrdinal: 1,
       compactedAt: DateTime.toEpochMillis(HANDOFF_TIMESTAMP) + 1,
-      receivingEnvironmentId: null,
       budgetTokens: replay.budgetTokens,
       priority: replay.priority,
     })?.context ?? ""

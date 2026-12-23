@@ -2,7 +2,6 @@ import {
   CHAT_REPLAY_TOKEN_CHOICES,
   type ChatAttachment,
   type ChatReplayPriority,
-  type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -14,9 +13,13 @@ import {
   parseGoalCommand,
   type ThreadChatReplayPreview,
 } from "@weave/contracts";
-import { handoffSizing, renderHistory } from "@weave/provider-core/server/handoffBudget";
+import { handoffSizing } from "@weave/provider-core/server/handoffBudget";
 import * as DateTime from "effect/DateTime";
-import { type ChatReplaySelection, selectChatReplay } from "./chatReplaySelection.ts";
+import {
+  type ChatReplaySelection,
+  renderChatReplayMessages,
+  selectChatReplay,
+} from "./chatReplaySelection.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 
 /**
@@ -35,17 +38,11 @@ const header = (priority: ChatReplayPriority) =>
     priority === "user_first"
       ? "Replay favors user messages. Some replies may be missing."
       : "Replay favors the last two user messages, then recent chat.",
-    "Tool activity, attachments, reasoning and internal messages are not replayed.",
+    "Tool activity, attachments, reasoning and internal messages are not replayed. Each message starts with its speaker and UTC time.",
   ].join(" ");
 
 /** The frame a replay's messages sit in, priced with them so the budget covers it. */
 const frame = (priority: ChatReplayPriority) => `${OPEN}\n${header(priority)}\n${CLOSE}`;
-
-// A message quoting the closing tag must not end the block early.
-const escapeClose = (text: string) => text.replaceAll(CLOSE, "<\\/weave_chat_replay>");
-
-const inlineMessages = (messages: ChatReplaySelection["messages"]) =>
-  messages.map((message) => ({ ...message, text: escapeClose(message.text) }));
 
 /** The block a turn carries for a selection, or "" when it kept nothing. */
 function renderChatReplay(
@@ -53,8 +50,7 @@ function renderChatReplay(
   priority: ChatReplayPriority,
 ): string {
   if (selection.messages.length === 0) return "";
-  const messages = inlineMessages(selection.messages);
-  return `${OPEN}\n${renderHistory(messages, header(priority))}\n${CLOSE}`;
+  return `${OPEN}\n${header(priority)}${renderChatReplayMessages(selection.messages)}\n${CLOSE}`;
 }
 
 // Chat from the thread this one was forked from belongs to another conversation.
@@ -233,7 +229,6 @@ export function chatReplayForTurn(input: {
   readonly fromRunOrdinal: number;
   /** When the target conversation's latest compaction finished, in epoch milliseconds. */
   readonly compactedAt: number;
-  readonly receivingEnvironmentId: EnvironmentId | null;
   readonly budgetTokens: number;
   readonly maxInlineChars?: number;
   readonly priority: ChatReplayPriority;
@@ -245,17 +240,11 @@ export function chatReplayForTurn(input: {
     runs: liveRuns(input.runs),
     fromRunOrdinal: input.fromRunOrdinal,
     beforeRunOrdinal: input.run.ordinal,
-    receivingEnvironmentId: input.receivingEnvironmentId,
     context: contextFrame,
     budgetTokens: input.budgetTokens,
     ...(input.maxInlineChars === undefined
       ? {}
-      : {
-          inlineLimit: {
-            remainingChars: input.maxInlineChars - contextFrame.length,
-            messageChars: (messages) => renderHistory(inlineMessages(messages), "").length,
-          },
-        }),
+      : { maxMessageChars: input.maxInlineChars - contextFrame.length }),
     priority: input.priority,
   });
   const context = renderChatReplay(selection, input.priority);
@@ -279,7 +268,6 @@ export function chatReplayPreview(input: {
       runs,
       fromRunOrdinal: input.fromRunOrdinal,
       beforeRunOrdinal: Number.POSITIVE_INFINITY,
-      receivingEnvironmentId: null,
       context: frame(priority),
       budgetTokens: tokens,
       priority,
