@@ -3,13 +3,19 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
+import { ConnectionTransientError } from "@weave/client-runtime/connection";
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
 import { isLocalLoopbackHost } from "@weave/shared/hostClassification";
 import { promptLinkAppPath } from "@weave/shared/promptLinks";
-import { readPairingAppLink, resolveRemotePairingTarget } from "@weave/shared/remote";
+import {
+  buildTailcatPairingUrl,
+  readPairingAppLink,
+  resolveRemotePairingTarget,
+} from "@weave/shared/remote";
 import { useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { AtomRegistry } from "effect/reactivity";
 import * as Stream from "effect/Stream";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -36,6 +42,11 @@ import { allReachableShellsLiveAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
+/** The direct address failed before the code was sent, leaving only the link's tailcat address. */
+const isTailcatOffer = (error: unknown) =>
+  isConnectionTransientError(error) && error.reason === "endpoint-unavailable";
 
 /** A link handed over by the OS is a plain click: nothing about it asks for the browser. */
 const externalClick = {
@@ -125,25 +136,40 @@ export function DesktopWebLinkCoordinator() {
   const pairFromLink = async (pairingUrl: string) => {
     // A repeated click would only ask again and then fail on the spent one-time token.
     if (pairedUrlsRef.current.has(pairingUrl)) return;
-    // The origin keeps the scheme visible, so a plain HTTP backend is not mistaken for HTTPS.
-    let confirmation: string;
+    let target: ReturnType<typeof resolveRemotePairingTarget>;
     try {
-      const target = resolveRemotePairingTarget({ pairingUrl });
-      const url = new URL(target.httpBaseUrl);
-      confirmation =
-        target.tailcatAddress !== undefined && isLocalLoopbackHost(url.hostname)
-          ? `Connect ${describeThisWindow()} to this computer through Tailcat?`
-          : `Connect ${describeThisWindow()} to ${url.origin}?`;
+      target = resolveRemotePairingTarget({ pairingUrl });
     } catch (error) {
       reportPairingFailure(error);
       return;
     }
-    const confirmed =
+    const { credential, tailcatAddress } = target;
+    // The origin keeps the scheme visible, so a plain HTTP backend is not mistaken for HTTPS.
+    const { origin, hostname } = new URL(target.httpBaseUrl);
+    const confirm = async (address: string, note = "") =>
       (await requestConfirmDialog(
-        `${confirmation}\nThe link's code works once and is used only if you confirm. To connect a different window, cancel and paste the link there, under Settings > Environments.`,
+        `Connect ${describeThisWindow()} to ${address}?\n${note}The link's code works once and is used only if you confirm. To connect a different window, cancel and paste the link there, under Settings > Environments.`,
       )) ?? false;
-    if (!confirmed) return;
-    const result = await connectPairingEnvironment({ pairingUrl });
+    const viaTailcat = (address: string) =>
+      connectPairingEnvironment({ pairingUrl: buildTailcatPairingUrl(credential, address) });
+
+    let result: Awaited<ReturnType<typeof connectPairingEnvironment>>;
+    if (tailcatAddress === undefined) {
+      if (!(await confirm(origin))) return;
+      result = await connectPairingEnvironment({ pairingUrl });
+    } else if (isLocalLoopbackHost(hostname)) {
+      if (!(await confirm(`Tailcat address ${tailcatAddress}`))) return;
+      result = await viaTailcat(tailcatAddress);
+    } else {
+      const note = `The link also holds Tailcat address ${tailcatAddress}. If ${origin} does not answer, you are asked again before that is used. `;
+      if (!(await confirm(origin, note))) return;
+      result = await connectPairingEnvironment({ pairingUrl, askBeforeTailcat: true });
+      if (result._tag === "Failure" && isTailcatOffer(squashAtomCommandFailure(result))) {
+        const offer = `${origin} did not answer as a Weavewing server. The Tailcat address can be a different computer. `;
+        if (!(await confirm(`Tailcat address ${tailcatAddress}`, offer))) return;
+        result = await viaTailcat(tailcatAddress);
+      }
+    }
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) reportPairingFailure(squashAtomCommandFailure(result));
       return;

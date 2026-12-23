@@ -48,6 +48,11 @@ export interface PairingConnectionInput {
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
   readonly knownAddressOnly?: true;
+  /**
+   * Fails with `endpoint-unavailable`, the code unsent, instead of falling back from the link's
+   * direct address to its tailcat address, which can be a different computer.
+   */
+  readonly askBeforeTailcat?: true;
 }
 
 export interface SshConnectionInput {
@@ -212,6 +217,13 @@ export const preparePairingRegistration = Effect.fn(
   if (direct._tag === "Failure") {
     // The link's direct address did not answer, so its tailcat address is the way in.
     if (tailcatAddress !== undefined) {
+      if (input.askBeforeTailcat) {
+        return yield* new ConnectionTransientError({
+          reason: "endpoint-unavailable",
+          detail: direct.failure.message,
+          hop: "server",
+        });
+      }
       return yield* prepareTailcatPairingRegistration(input, tailcatAddress, target.credential);
     }
     return yield* direct.failure;

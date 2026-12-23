@@ -642,6 +642,26 @@ describe("connection onboarding", () => {
       }),
   );
 
+  it.effect("leaves the tailcat address alone when the caller asks before using it", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+      const forwards: Array<string> = [];
+      const error = yield* preparePairingRegistration({
+        pairingUrl: "https://trusted.example/pair#token=pairing-token&tailcat=tcOther",
+        askBeforeTailcat: true,
+      }).pipe(
+        Effect.provide(layerPairingOnboarding({ failDescriptor: true }, calls, forwards)),
+        Effect.flip,
+      );
+
+      expect(error).toMatchObject({ reason: "endpoint-unavailable" });
+      expect(forwards).toEqual([]);
+      expect(calls.map((call) => call.url)).toEqual([
+        "https://trusted.example/.well-known/weave/environment",
+      ]);
+    }),
+  );
+
   it.effect("does not consume a pairing credential when descriptor discovery fails", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];

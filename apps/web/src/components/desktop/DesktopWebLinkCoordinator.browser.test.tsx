@@ -1,3 +1,5 @@
+import { ConnectionTransientError } from "@weave/client-runtime/connection";
+import * as Cause from "effect/Cause";
 import { EnvironmentId, ProjectId, ThreadId } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentProject } from "@weave/client-runtime/state/shell";
@@ -310,6 +312,46 @@ it("does not spend the pairing token when the user declines", async () => {
   await vi.waitFor(() => expect(state.connectPairing).toHaveBeenCalled());
   expect(state.confirm).toHaveBeenCalledTimes(2);
   expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({ pairingUrl: otherPairingUrl });
+});
+
+it.each([
+  {
+    host: "https://trusted.example",
+    asked: ["https://trusted.example", "Tailcat address tcOther"],
+  },
+  { host: "http://127.0.0.1", asked: ["Tailcat address tcOther"] },
+])("asks with the Tailcat address before a link to $host uses it", async ({ host, asked }) => {
+  setup();
+  const direct = host.startsWith("https");
+  if (direct) {
+    state.connectPairing.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new ConnectionTransientError({ reason: "endpoint-unavailable", detail: "No answer." }),
+        ),
+      ) as never,
+    );
+  }
+  // Declining the Tailcat question must leave that address, and the code, unused.
+  for (const _ of asked.slice(1)) state.confirm.mockResolvedValueOnce(true);
+  state.confirm.mockResolvedValueOnce(false);
+  const link = `${host}/pair#token=ABC123&tailcat=tcOther`;
+  await using _coordinator = await mount(
+    `weave://pair?pairingUrl=${encodeURIComponent(link)}`,
+    pairLink,
+  );
+  // The next link is asked about only once this one is settled.
+  await vi.waitFor(() => expect(state.connectPairing).toHaveBeenLastCalledWith({ pairingUrl }));
+
+  const questions = state.confirm.mock.calls.map(([message]) => message);
+  expect(questions).toHaveLength(asked.length + 1);
+  asked.forEach((address, index) => {
+    expect(questions[index]?.split("\n")[0]).toMatch(new RegExp(` to ${address}\\?$`));
+    expect(questions[index]).toContain("tcOther");
+  });
+  expect(state.connectPairing.mock.calls.slice(0, -1)).toEqual(
+    direct ? [[{ pairingUrl: link, askBeforeTailcat: true }]] : [],
+  );
 });
 
 it("skips a repeat of a pairing link that already paired", async () => {

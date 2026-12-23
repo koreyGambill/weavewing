@@ -2,6 +2,7 @@ import { Alert, AlertDescription } from "../ui/alert";
 import type { AuthSessionState } from "@weave/contracts";
 import { ConnectionTransientError } from "@weave/client-runtime/connection";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import { resolveRemotePairingTarget } from "@weave/shared/remote";
 import * as Schema from "effect/Schema";
 import React, { startTransition, useEffect, useRef, useState } from "react";
 
@@ -59,6 +60,7 @@ function ConnectionSummary({
   );
 }
 
+const INCOMPLETE_LINK = "This pairing link has no code, or its address is missing or invalid.";
 const LINK_CODE_EXPLANATION =
   "The link's code works once, and it is used only when you press Connect. If this is the wrong window, close it and open the link in the right one.";
 
@@ -209,24 +211,40 @@ export function PairingRouteSurface({
   );
 }
 
+/**
+ * The hosted link's request with the origin it really reaches. A link's raw text can read as another
+ * host, through look-alike letters or characters that URL parsing treats specially.
+ */
+function readHostedPairingTarget() {
+  const request = readHostedPairingRequest();
+  if (request === null) return null;
+  try {
+    const { httpBaseUrl } = resolveRemotePairingTarget({
+      host: request.host,
+      pairingCode: request.token,
+    });
+    return { ...request, host: new URL(httpBaseUrl).origin };
+  } catch {
+    return null;
+  }
+}
+
 export function HostedPairingRouteSurface() {
   const connectPairingEnvironment = useAtomCommand(connectPairing, {
     reportFailure: false,
   });
-  const [request] = useState(readHostedPairingRequest);
+  const [request] = useState(readHostedPairingTarget);
   const [status, setStatus] = useState<"confirm" | "pairing" | "paired" | "error">(
     request ? "confirm" : "error",
   );
-  const [message, setMessage] = useState(
-    request ? LINK_CODE_EXPLANATION : "This pairing link is missing its backend host or token.",
-  );
+  const [message, setMessage] = useState(request ? LINK_CODE_EXPLANATION : INCOMPLETE_LINK);
   const [canRetry, setCanRetry] = useState(false);
   const tokenSubmittedRef = useRef(false);
 
   const submitHostedPairingRequest = async () => {
     if (!request) {
       setStatus("error");
-      setMessage("This pairing link is missing its backend host or token.");
+      setMessage(INCOMPLETE_LINK);
       setCanRetry(false);
       return;
     }

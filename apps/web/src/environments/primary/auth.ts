@@ -393,11 +393,14 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
 }
 
 /** Never spends a code from the URL; the pairing page does that once the person confirms. */
-export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
+export async function resolveInitialServerAuthGateState(
+  // The router's location: during a redirect the address bar still holds the previous one.
+  location: URL = new URL(window.location.href),
+): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
-  if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
+  if (location.pathname.replace(/\/+$/, "") !== "/pair") {
     explicitPairingRequested = false;
-  } else if (peekPairingTokenFromUrl()) {
+  } else if (getPairingTokenFromUrl(location)) {
     explicitPairingRequested = true;
   }
   if (explicitPairingRequested) {

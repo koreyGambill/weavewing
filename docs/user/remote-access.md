@@ -63,6 +63,10 @@ window and the computer it is about to connect, and the code is used only when y
 press **Connect** or **Confirm**. If a link opens in the wrong window, close or cancel it
 and use the same link in the right one.
 
+A `weave://pair` link can also hold a Tailcat address, which may belong to a different
+computer. The desktop app names it, and asks again before using it if the link's first
+address does not answer.
+
 A development server prints two addresses, because its web address works in a
 browser but refuses the desktop app. Paste the first one, the server's own address,
 into an app window on the same computer. It prints no `weave://` link, because that

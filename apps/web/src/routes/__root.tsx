@@ -49,10 +49,8 @@ import {
 } from "@weave/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
 import { configureClientTracing } from "../observability/clientTracing";
-import {
-  peekPairingTokenFromUrl,
-  resolveInitialServerAuthGateState,
-} from "../environments/primary";
+import { getPairingTokenFromUrl } from "@weave/shared/remote";
+import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { isHostedPairingUrl, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
@@ -84,7 +82,8 @@ const bootstrapConnectionGenerationAtom = Atom.make((get) => {
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
-    if (location.pathname === "/pair" && isHostedPairingUrl(new URL(window.location.href))) {
+    const url = new URL(location.href, window.location.origin);
+    if (location.pathname === "/pair" && isHostedPairingUrl(url)) {
       return {
         authGateState: {
           status: "hosted-pairing",
@@ -92,7 +91,7 @@ export const Route = createRootRoute({
       };
     }
 
-    if (isLocalEnvironmentDisabled() || isHostedStaticApp(new URL(window.location.href))) {
+    if (isLocalEnvironmentDisabled() || isHostedStaticApp(url)) {
       return {
         authGateState: {
           status: "hosted-static",
@@ -101,7 +100,7 @@ export const Route = createRootRoute({
     }
 
     // The pairing page asks before it uses a code, whichever page the link opened.
-    const linkCode = peekPairingTokenFromUrl();
+    const linkCode = getPairingTokenFromUrl(url);
     if (linkCode !== null && location.pathname.replace(/\/+$/, "") !== "/pair") {
       throw redirect({
         to: "/pair",
@@ -110,7 +109,7 @@ export const Route = createRootRoute({
       });
     }
 
-    const authGateState = await resolveInitialServerAuthGateState();
+    const authGateState = await resolveInitialServerAuthGateState(url);
     if (authGateState.status === "authenticated") {
       // Idempotent, so every navigation can ask for it.
       void configureClientTracing();
