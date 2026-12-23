@@ -30,11 +30,13 @@ export interface SidebarArc<T> {
   readonly goals: { readonly done: number; readonly total: number };
 }
 
-/** A plain group: a label over the arcs and threads it holds. */
+/** A folder: a label over the arcs and threads it holds. */
 export interface SidebarArcArea<T> {
   readonly kind: "area";
   readonly id: string;
   readonly group: Group;
+  /** The name, after the folder it is in. */
+  readonly name: string;
   readonly arcs: readonly SidebarArc<T>[];
   readonly threads: readonly T[];
 }
@@ -43,7 +45,7 @@ export interface SidebarArcLayout<T> {
   readonly entries: ReadonlyArray<SidebarArc<T> | SidebarArcArea<T>>;
   /** The arc that lists each thread, by thread key. */
   readonly homes: ReadonlyMap<string, string>;
-  /** Threads in no arc and no plain group. */
+  /** Threads under no arc and in no folder. */
   readonly loose: readonly T[];
 }
 
@@ -88,7 +90,7 @@ interface SidebarOrdering {
   readonly manualOrder: readonly string[];
 }
 
-/** Orders arcs, plain groups or loose threads. Fixed puts one with no place yet at the end chosen. */
+/** Orders arcs, folders or loose threads. Fixed puts one with no place yet at the end chosen. */
 function orderSidebarEntries<E extends Sortable>(
   entries: readonly E[],
   { order, newThreads, manualOrder }: SidebarOrdering,
@@ -106,10 +108,9 @@ function orderSidebarEntries<E extends Sortable>(
 }
 
 /**
- * Sorts threads under their arcs, each thread once. A thread shows under the arc the user chose
- * for it. Without a choice, it shows under an arc it leads before one it only belongs to, then
- * beside the thread that started it, then in the first open arc by the arcs' own order. None of
- * that depends on activity, so a thread never changes arcs as it runs.
+ * Lists each thread once: under the arc the user chose, one it leads, its starter's, or the first
+ * open one, and in its own folder or else its arc's. Activity decides none of it, so a thread never
+ * moves to another heading as it runs.
  */
 export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   readonly projections: Iterable<GroupProjection>;
@@ -117,6 +118,9 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   /** Threads another section lists, such as Pinned, which can still lead an arc. */
   readonly listedElsewhere: readonly T[];
   readonly order: "recency" | "fixed";
+  /** Whether threads are listed under their arcs, or only sorted into folders. */
+  readonly byArc: boolean;
+  readonly folders: "hidden" | "with-threads" | "all";
   /** Where Fixed puts what it has no place for yet. */
   readonly newThreads: "top" | "bottom";
   readonly manualOrder: readonly string[];
@@ -144,9 +148,23 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         a.createdAt.localeCompare(b.createdAt) ||
         a.id.localeCompare(b.id),
     );
-  const areaIds = new Set(
-    [...groups.values()].filter(({ kind }) => kind === "group").map(({ id }) => id),
-  );
+  const folders =
+    input.folders === "hidden"
+      ? []
+      : [...groups.values()]
+          .filter(({ kind, status }) => kind === "group" && status !== "done")
+          .toSorted((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  const areaIds = new Set<string>(folders.map(({ id }) => id));
+  const areaOf = (group: Group) => {
+    const seen = new Set<string>();
+    let parent = group.parentId;
+    while (parent !== null && !seen.has(parent)) {
+      if (areaIds.has(parent)) return parent;
+      seen.add(parent);
+      parent = groups.get(parent)?.parentId ?? null;
+    }
+    return null;
+  };
   const byKey = new Map(
     [...input.threads, ...input.listedElsewhere].map((t) => [threadKeyOf(t), t]),
   );
@@ -164,13 +182,17 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   const leadKey = (arc: Group) => (arc.leadThread ? scopedThreadKey(arc.leadThread) : null);
   const belongs = (arc: Group, key: string) =>
     leadKey(arc) === key || memberRank.get(arc.id)?.has(key) === true;
+  const ownFolder = (key: string) =>
+    folders.find(({ id }) => memberRank.get(id)?.has(key))?.id ?? null;
 
   const home = new Map<string, string>();
   const place = (key: string, trail: ReadonlySet<string>): string | undefined => {
     const placed = home.get(key);
     if (placed !== undefined) return placed;
-    const led = arcs.find((arc) => leadKey(arc) === key);
-    const joined = arcs.filter((arc) => belongs(arc, key));
+    const own = ownFolder(key);
+    const every = arcs.filter((arc) => belongs(arc, key));
+    const joined = own === null ? every : every.filter((arc) => areaOf(arc) === own);
+    const led = joined.find((arc) => leadKey(arc) === key);
     const thread = byKey.get(key);
     const parentId = thread?.lineage.parentThreadId ?? null;
     const parentKey =
@@ -182,7 +204,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         ? place(parentKey, new Set([...trail, key]))
         : undefined;
     const arc =
-      joined.find(({ id }) => id === input.chosenArcs[key]) ??
+      every.find(({ id }) => id === input.chosenArcs[key]) ??
       led ??
       joined.find(({ id }) => id === parentHome) ??
       joined.find((candidate) => {
@@ -232,7 +254,8 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   const manualRank = new Map(manualOrder.map((id, index) => [id, index]));
   const placeOf = (key: string) =>
     manualRank.get(key) ?? (input.newThreads === "top" ? -1 : manualOrder.length);
-  const shownArcs = arcs.flatMap((group): SidebarArc<T>[] => {
+  const listedArcs = input.byArc ? arcs : [];
+  const shownArcs = listedArcs.flatMap((group): SidebarArc<T>[] => {
     const ranks = memberRank.get(group.id);
     const last = Number.MAX_SAFE_INTEGER;
     const steady = (a: string, b: string) =>
@@ -274,34 +297,24 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     ];
   });
 
-  const areaOf = (group: Group) => {
-    const seen = new Set<string>();
-    let parent = group.parentId;
-    let area: string | null = null;
-    while (parent !== null && !seen.has(parent)) {
-      seen.add(parent);
-      if (areaIds.has(parent)) area = parent;
-      parent = groups.get(parent)?.parentId ?? null;
-    }
-    return area;
-  };
-  const threadArea = (key: string) => {
-    for (const id of areaIds) {
-      if (memberRank.get(id)?.has(key)) return areaOf(groups.get(id)!) ?? id;
-    }
-    return null;
+  const folderOf = (key: string) => {
+    const arc = arcs.find(({ id }) => id === home.get(key));
+    return ownFolder(key) ?? (arc === undefined ? null : areaOf(arc));
   };
   const arcThreads = (arc: SidebarArc<T>) => (arc.threads.length > 0 ? arc.threads : arc.elsewhere);
-  const unplaced = input.threads.filter((thread) => !home.has(threadKeyOf(thread)));
-  const areas = [...areaIds].flatMap((id): SidebarArcArea<T>[] => {
+  const unplaced = input.threads.filter((thread) => !input.byArc || !home.has(threadKeyOf(thread)));
+  const areas = folders.flatMap((group): SidebarArcArea<T>[] => {
+    const { id } = group;
+    const parentId = areaOf(group);
     const held = shownArcs.filter((arc) => areaOf(arc.group) === id);
-    const threads = unplaced.filter((thread) => threadArea(threadKeyOf(thread)) === id);
-    if (held.length + threads.length === 0) return [];
+    const threads = unplaced.filter((thread) => folderOf(threadKeyOf(thread)) === id);
+    if (held.length + threads.length === 0 && input.folders !== "all") return [];
     return [
       {
         kind: "area",
         id,
-        group: groups.get(id)!,
+        group,
+        name: parentId === null ? group.name : `${groups.get(parentId)!.name} / ${group.name}`,
         arcs: sorted(held, arcThreads),
         threads: sortedThreads(threads),
       },
@@ -316,7 +329,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
           ? arcThreads(entry)
           : [...entry.arcs.flatMap(arcThreads), ...entry.threads],
     ),
-    loose: sortedThreads(unplaced.filter((thread) => threadArea(threadKeyOf(thread)) === null)),
+    loose: sortedThreads(unplaced.filter((thread) => folderOf(threadKeyOf(thread)) === null)),
   };
 }
 

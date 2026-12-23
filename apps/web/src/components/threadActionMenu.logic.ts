@@ -248,7 +248,7 @@ export function buildThreadActionMenuItems(
               },
               {
                 id: "group-new" as const,
-                label: "New group…",
+                label: "New folder…",
                 icon: "folder-plus",
                 separatorBefore: true,
               },

@@ -26,6 +26,7 @@ export type SidebarFields = Readonly<Record<SidebarFieldId, boolean>>;
 
 export const DEFAULT_SIDEBAR_LIST: SidebarList = {
   group: "arcs",
+  folders: true,
   density: "compact",
   order: "recency",
   newThreads: "bottom",

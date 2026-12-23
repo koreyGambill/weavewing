@@ -1,13 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  parseScopedThreadKey,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@weave/client-runtime/environment";
-import type {
-  EnvironmentProject,
-  EnvironmentThreadShell,
-} from "@weave/client-runtime/state/models";
+import { parseScopedThreadKey } from "@weave/client-runtime/environment";
+import type { EnvironmentProject } from "@weave/client-runtime/state/models";
 import {
   CommandId,
   GroupId,
@@ -16,7 +9,6 @@ import {
   type GroupCommand,
   type Group,
 } from "@weave/contracts";
-import { SidebarThreadGroups } from "@weave/contracts/settings";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useRef } from "react";
@@ -24,8 +16,6 @@ import { useEffect, useRef } from "react";
 import { randomUUID } from "~/lib/utils";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { LEGACY_THREAD_GROUPS_KEY } from "../../hooks/carryOverSidebar";
-import { useClientSettings } from "../../hooks/useSettings";
-import { updateSidebarSetting } from "../../hooks/useSidebarList";
 import {
   groupEnvironment,
   groupProjectionsAtom,
@@ -34,17 +24,10 @@ import {
 } from "../../state/groups";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { reportGroupMutation, useGroupMutation } from "./useGroupMutation";
-import {
-  EMPTY_SIDEBAR_THREAD_GROUPS,
-  sidebarThreadGroupsForOrder,
-} from "./sidebarThreadGroups.logic";
+import { EMPTY_SIDEBAR_THREAD_GROUPS, SidebarThreadGroups } from "./sidebarThreadGroups.logic";
 
 const importPayload = Schema.fromJsonString(GroupImportInput);
 const importInFlight = new Set<EnvironmentId>();
-
-function threadKey(thread: Pick<EnvironmentThreadShell, "environmentId" | "id">) {
-  return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-}
 
 export function isSidebarGroupVisible(
   group: Pick<Group, "kind" | "status">,
@@ -62,23 +45,6 @@ export function isSidebarGroupSection(
     isSidebarGroupVisible(group, initiativesEnabled) &&
     (!initiativesEnabled || group.kind !== "initiative")
   );
-}
-
-export function visibleSidebarGroupTree(records: readonly Group[], initiativesEnabled: boolean) {
-  const visible = records
-    .filter((group) => isSidebarGroupSection(group, initiativesEnabled))
-    .toSorted((left, right) => left.order - right.order);
-  const ids = new Set(visible.map((group) => group.id));
-  const children = new Map<Group["parentId"], Group[]>();
-  for (const group of visible) {
-    const parentId = group.parentId && ids.has(group.parentId) ? group.parentId : null;
-    const siblings = children.get(parentId) ?? [];
-    siblings.push(parentId === group.parentId ? group : { ...group, parentId });
-    children.set(parentId, siblings);
-  }
-  const branch = (parentId: Group["parentId"]): Group[] =>
-    (children.get(parentId) ?? []).flatMap((group) => [group, ...branch(group.id)]);
-  return branch(null);
 }
 
 export function planLegacyGroupImport(
@@ -100,7 +66,7 @@ export function planLegacyGroupImport(
     if (!name || (threadIds.length === 0 && (!ownsEmptyGroups || group.threadKeys.length > 0))) {
       return [];
     }
-    return [{ name, threadIds, fallbackProjectId: fallback.id, collapsed: group.collapsed }];
+    return [{ name, threadIds, fallbackProjectId: fallback.id }];
   });
   if (eligible.length === 0 && receipt === null) return null;
 
@@ -117,95 +83,15 @@ export function planLegacyGroupImport(
             fallbackProjectId,
           })),
         };
-  const collapsed = input.groups.flatMap((group, index) =>
-    eligible[index]?.collapsed
-      ? [{ id: group.groupId, name: "", collapsed: true, threadKeys: [] }]
-      : [],
-  );
-  return { input, collapsed };
+  return input;
 }
 
-export function diffSidebarGroupCommands(
-  current: SidebarThreadGroups,
-  next: SidebarThreadGroups,
-  records: readonly Group[],
-  threads: ReadonlyArray<Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId">>,
-  projects: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId">>,
-  writable: ReadonlySet<EnvironmentId>,
-) {
-  const commands = new Map<EnvironmentId, GroupCommand[]>();
-  function queue(environmentId: EnvironmentId, command: GroupCommand) {
-    const batch = commands.get(environmentId) ?? [];
-    batch.push(command);
-    commands.set(environmentId, batch);
-  }
-  const byKey = new Map(threads.map((thread) => [threadKey(thread), thread]));
-  const previousById = new Map(current.groups.map((group) => [group.id, group]));
-  for (const group of next.groups) {
-    const previous = previousById.get(group.id);
-    const record = records.find(({ id }) => id === group.id);
-    const firstMember = byKey.get(group.threadKeys[0] ?? "");
-    const project =
-      record?.homeProject ??
-      projects.find((candidate) =>
-        firstMember
-          ? candidate.id === firstMember.projectId &&
-            candidate.environmentId === firstMember.environmentId
-          : writable.has(candidate.environmentId),
-      );
-    if (!project) continue;
-    const environmentId = project.environmentId;
-    const groupId = GroupId.make(group.id);
-    if (!previous) {
-      if (!("id" in project)) continue;
-      queue(environmentId, {
-        type: "group.create",
-        groupId,
-        homeProjectId: project.id,
-        name: group.name,
-      });
-    } else if (previous.name !== group.name) {
-      queue(environmentId, { type: "group.rename", groupId, name: group.name });
-    }
-    for (const key of previous?.threadKeys ?? []) {
-      const thread = byKey.get(key);
-      if (thread?.environmentId === environmentId && !group.threadKeys.includes(key)) {
-        queue(environmentId, { type: "membership.remove", groupId, threadId: thread.id });
-      }
-    }
-    for (const [order, key] of group.threadKeys.entries()) {
-      const thread = byKey.get(key);
-      if (thread?.environmentId !== environmentId) continue;
-      const formerOrder = previous?.threadKeys.indexOf(key) ?? -1;
-      if (formerOrder === -1) {
-        queue(environmentId, { type: "membership.add", groupId, threadId: thread.id, order });
-      } else if (formerOrder !== order) {
-        queue(environmentId, { type: "membership.reorder", groupId, threadId: thread.id, order });
-      }
-    }
-    previousById.delete(group.id);
-  }
-
-  for (const id of previousById.keys()) {
-    const record = records.find((group) => group.id === id);
-    if (record)
-      queue(record.homeProject.environmentId, { type: "group.delete", groupId: record.id });
-  }
-  return commands;
-}
-
-export function useServerThreadGroups(
-  threads: readonly EnvironmentThreadShell[],
-  projects: readonly EnvironmentProject[],
-  initiativesEnabled: boolean,
-) {
+export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
   const [legacy] = useLocalStorage(
     LEGACY_THREAD_GROUPS_KEY,
     EMPTY_SIDEBAR_THREAD_GROUPS,
     SidebarThreadGroups,
   );
-  const presentation =
-    useClientSettings((settings) => settings.sidebarThreadGroups) ?? EMPTY_SIDEBAR_THREAD_GROUPS;
   const projections = useAtomValue(groupProjectionsAtom);
   const writable = useAtomValue(writableGroupEnvironmentsAtom);
   const importable = useAtomValue(importableGroupEnvironmentsAtom);
@@ -223,9 +109,8 @@ export function useServerThreadGroups(
       if (receipt === "done" || importInFlight.has(environmentId)) continue;
       if (attemptedImports.current.has(environmentId)) continue;
 
-      const planned = planLegacyGroupImport(legacy.groups, projects, environmentId, receipt);
-      if (!planned) continue;
-      const { input, collapsed } = planned;
+      const input = planLegacyGroupImport(legacy.groups, projects, environmentId, receipt);
+      if (!input) continue;
       localStorage.setItem(key, Schema.encodeSync(importPayload)(input));
       attemptedImports.current.add(environmentId);
       importInFlight.add(environmentId);
@@ -236,33 +121,9 @@ export function useServerThreadGroups(
           return;
         }
         localStorage.setItem(key, "done");
-        if (collapsed.length > 0) {
-          updateSidebarSetting("sidebarThreadGroups", (current = EMPTY_SIDEBAR_THREAD_GROUPS) => ({
-            ...current,
-            groups: [...current.groups, ...collapsed],
-          }));
-        }
       });
     }
   }, [importable, legacy.groups, projects, projections, runImport]);
-
-  const records = Array.from(projections.values()).flatMap((projection) => projection.groups);
-  const ordered = visibleSidebarGroupTree(records, initiativesEnabled);
-  const groups = ordered.map((group) => ({
-    id: group.id,
-    name: group.name,
-    collapsed:
-      presentation.groups.find(({ id }) => id === group.id)?.collapsed ??
-      (initiativesEnabled && group.status === "paused"),
-    threadKeys: (projections.get(group.homeProject.environmentId)?.memberships ?? [])
-      .filter((member) => member.groupId === group.id && member.relation === "member")
-      .toSorted((left, right) => left.order - right.order)
-      .map((member) => scopedThreadKey(member.thread)),
-  }));
-  const value = {
-    ...presentation,
-    groups,
-  };
 
   function send(environmentId: EnvironmentId, commands: readonly GroupCommand[]) {
     if (commands.length === 0 || !writable.has(environmentId)) return;
@@ -272,31 +133,5 @@ export function useServerThreadGroups(
     });
   }
 
-  function update(
-    current: SidebarThreadGroups,
-    next: SidebarThreadGroups,
-    threadOrder: "recency" | "fixed",
-  ) {
-    const commands = diffSidebarGroupCommands(current, next, records, threads, projects, writable);
-    for (const [environmentId, batch] of commands) void send(environmentId, batch);
-
-    const previousCollapse = new Map(current.groups.map((group) => [group.id, group.collapsed]));
-    const changedCollapse = next.groups.filter(
-      (group) => previousCollapse.get(group.id) !== group.collapsed,
-    );
-    updateSidebarSetting("sidebarThreadGroups", (stored = EMPTY_SIDEBAR_THREAD_GROUPS) => {
-      const collapse = new Map(stored.groups.map((group) => [group.id, group]));
-      for (const group of changedCollapse) {
-        collapse.set(group.id, {
-          id: group.id,
-          collapsed: group.collapsed,
-          name: "",
-          threadKeys: [],
-        });
-      }
-      return { ...sidebarThreadGroupsForOrder(next, threadOrder), groups: [...collapse.values()] };
-    });
-  }
-
-  return { value, update, projections, writable, send, visibleRecords: ordered };
+  return { projections, writable, send };
 }

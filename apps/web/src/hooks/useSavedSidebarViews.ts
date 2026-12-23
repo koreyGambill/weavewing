@@ -14,15 +14,17 @@ const setSaved = (change: (current: SidebarSavedViews) => SidebarSavedViews) =>
 
 const contentOf = (list: SidebarList, filters: SidebarFilters): SidebarViewContent => ({
   group: list.group,
+  folders: list.folders,
   density: list.density,
   order: list.order,
   fields: list.changes[list.density],
   filters,
 });
 
-const signature = ({ group, density, order, fields, filters }: SidebarViewContent) =>
+const signature = ({ group, folders, density, order, fields, filters }: SidebarViewContent) =>
   JSON.stringify([
     group,
+    folders,
     density,
     order,
     SIDEBAR_FIELDS.map((field) => fields[field.id] ?? field[density]),

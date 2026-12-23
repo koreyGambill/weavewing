@@ -1,13 +1,15 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import {
   type DragEvent,
   Fragment,
   memo,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type RefObject,
   useEffect,
+  useRef,
   useState,
 } from "react";
 
@@ -21,6 +23,7 @@ import {
   resolveThreadLastVisitedAt,
 } from "../Sidebar.logic";
 import { ThreadGlyph } from "../ThreadGlyph";
+import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   mostUrgentNeed,
@@ -34,6 +37,7 @@ import {
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
 import type { SidebarFields } from "./sidebarFields";
+import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
 import {
   activeThreadBorder,
   SIDEBAR_ARC_INDENT,
@@ -572,11 +576,56 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
   ));
 });
 
-/** A plain group over its arcs: a quiet label on a rule, so the level costs no indentation. */
+function FolderNameInput(props: {
+  name: string;
+  onCommit: (name: string) => void;
+  onCancel: () => void;
+}) {
+  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
+  const settledRef = useRef(false);
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCommit(event.currentTarget.value);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      settledRef.current = true;
+      props.onCancel();
+    }
+  };
+  return (
+    <input
+      autoFocus
+      defaultValue={props.name}
+      aria-label="Group name"
+      maxLength={MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH}
+      onFocus={(event) => event.currentTarget.select()}
+      onKeyDown={handleKeyDown}
+      onBlur={(event) => {
+        if (!settledRef.current) props.onCommit(event.currentTarget.value);
+      }}
+      className="min-w-0 flex-1 rounded-sm bg-card px-1 text-xs font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
+    />
+  );
+}
+
+/** A folder over its arcs and threads: a quiet label on a rule, so the level costs no indentation. */
 export const SidebarAreaHeading = memo(function SidebarAreaHeading(
-  props: HeadingProps & { area: SidebarArcArea<Thread>; fields: SidebarFields },
+  props: HeadingProps & {
+    area: SidebarArcArea<Thread>;
+    fields: SidebarFields;
+    renaming: boolean;
+    onCommitRename: (folderId: string, name: string) => void;
+    onCancelRename: () => void;
+    /** Absent where the user may not change the folder. */
+    onContextMenu: ((folderId: string, position: { x: number; y: number }) => void) | undefined;
+  },
 ) {
-  const { area, collapsed, fields, look } = props;
+  const { area, collapsed, fields, look, onContextMenu } = props;
+  const rowId = `group:${area.id}`;
   const rule = (
     <span
       aria-hidden
@@ -594,9 +643,10 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
   return (
     <li
       data-testid="sidebar-area-heading"
+      data-sidebar-group-header={props.dropGroup}
       data-sidebar-needs={urgent ? JSON.stringify(facts.needKeys) : undefined}
       className={cn(
-        "relative mt-3 list-none first:mt-0",
+        "group/folder relative mt-3 list-none first:mt-0",
         !collapsed &&
           sidebarAreaPart(
             look,
@@ -608,44 +658,75 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
       )}
     >
       <DropLine side={props.dropSide} />
-      <button
-        type="button"
-        ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
-        data-sidebar-row={`group:${area.id}`}
-        aria-expanded={!collapsed}
-        aria-current={props.openThreadOutline !== undefined || undefined}
-        aria-label={area.group.name}
-        onClick={() => props.onToggle(area.id)}
-        {...reorderProps(area.id, props.reorder)}
-        className={cn(
-          "flex h-6 w-full scroll-my-12 cursor-pointer items-center justify-center gap-2 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          activeThreadBorder(props.openThreadOutline),
-        )}
-      >
-        {collapsed ? rule : null}
-        {/* The count wraps out of sight before the name loses a letter. */}
-        <span className="flex h-6 min-w-0 flex-wrap items-center justify-center gap-x-2 overflow-hidden leading-6">
-          <span
-            className={cn(
-              "flex max-w-full min-w-0 items-center gap-1.5 px-1",
-              // Interrupts the frame.
-              !collapsed && look === "flat" && "bg-sidebar",
-            )}
-          >
-            <span className="min-w-0 truncate">{area.group.name}</span>
-            {urgent && !fields.need ? <NeedDot /> : null}
-            <ChevronDownIcon
-              aria-hidden
-              className={cn("size-3 shrink-0", collapsed && "-rotate-90")}
-            />
+      {props.renaming ? (
+        <div className="flex h-6 items-center bg-sidebar px-2">
+          <FolderNameInput
+            name={area.group.name}
+            onCommit={(name) => props.onCommitRename(area.id, name)}
+            onCancel={props.onCancelRename}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          ref={(row) => (row === null ? undefined : props.revealOpenThread?.(row))}
+          data-sidebar-row={rowId}
+          aria-expanded={!collapsed}
+          aria-current={props.openThreadOutline !== undefined || undefined}
+          aria-label={area.name}
+          onClick={() => props.onToggle(area.id)}
+          onContextMenu={(event: MouseEvent) => {
+            if (!onContextMenu) return;
+            event.preventDefault();
+            onContextMenu(area.id, { x: event.clientX, y: event.clientY });
+          }}
+          {...reorderProps(area.id, props.reorder)}
+          className={cn(
+            "flex h-6 w-full scroll-my-12 cursor-pointer items-center justify-center gap-2 rounded-md px-2 text-xs font-medium text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            activeThreadBorder(props.openThreadOutline),
+          )}
+        >
+          {collapsed ? rule : null}
+          {/* The count wraps out of sight before the name loses a letter. */}
+          <span className="flex h-6 min-w-0 flex-wrap items-center justify-center gap-x-2 overflow-hidden leading-6">
+            <span
+              className={cn(
+                "flex max-w-full min-w-0 items-center gap-1.5 px-1",
+                // Interrupts the frame.
+                !collapsed && look === "flat" && "bg-sidebar",
+              )}
+            >
+              <span className="min-w-0 truncate">{area.name}</span>
+              {urgent && !fields.need ? <NeedDot /> : null}
+              <ChevronDownIcon
+                aria-hidden
+                className={cn("size-3 shrink-0", collapsed && "-rotate-90")}
+              />
+            </span>
+            {/* The question below already says that something needs the user. */}
+            {collapsed && fields.summary && part && !(urgent && fields.need) ? (
+              <span className={cn("shrink-0", SUMMARY_CLASS_NAME[part.tone])}>{part.text}</span>
+            ) : null}
           </span>
-          {/* The question below already says that something needs the user. */}
-          {collapsed && fields.summary && part && !(urgent && fields.need) ? (
-            <span className={cn("shrink-0", SUMMARY_CLASS_NAME[part.tone])}>{part.text}</span>
-          ) : null}
+          {collapsed ? rule : null}
+        </button>
+      )}
+      {onContextMenu && !props.renaming ? (
+        <span className="absolute end-1 top-0 flex h-6 items-center bg-sidebar opacity-0 focus-within:opacity-100 group-hover/folder:opacity-100 pointer-coarse:opacity-100">
+          <Button
+            data-sidebar-action-for={rowId}
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-label={`${area.name} folder actions`}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              onContextMenu(area.id, { x: rect.left, y: rect.bottom });
+            }}
+          >
+            <EllipsisIcon aria-hidden />
+          </Button>
         </span>
-        {collapsed ? rule : null}
-      </button>
+      ) : null}
       {urgent && fields.need ? (
         <SidebarNeedLine
           need={urgent.need}

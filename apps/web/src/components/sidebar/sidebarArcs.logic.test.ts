@@ -82,6 +82,8 @@ function layout(
     chosenArcs?: Readonly<Record<string, string>>;
     runStartsMove?: boolean;
     listedElsewhere?: readonly SidebarArcThread[];
+    byArc?: boolean;
+    folders?: "hidden" | "with-threads" | "all";
   } = {},
 ) {
   const result = layoutSidebarArcs({
@@ -94,6 +96,8 @@ function layout(
     heldOrder: options.heldOrder ?? null,
     chosenArcs: options.chosenArcs ?? {},
     runStartsMove: options.runStartsMove ?? false,
+    byArc: options.byArc ?? true,
+    folders: options.folders ?? "with-threads",
   });
   const ids = (list: readonly SidebarArcThread[]) => list.map(({ id }) => id as string);
   return {
@@ -203,6 +207,54 @@ describe("which arc a thread appears under", () => {
     );
     expect(entries).toEqual([["area", [["arc", ["a"]]], ["note"]]]);
     expect(loose).toEqual([]);
+  });
+});
+
+describe("which folder a thread is in", () => {
+  const groups = [
+    { id: "work", kind: "group" as const, members: ["note", "both"] },
+    { id: "inner", kind: "group" as const, parentId: "work", members: ["deep"] },
+    { id: "empty", kind: "group" as const },
+    { id: "arc", parentId: "work", members: ["a"] },
+    { id: "outside", members: ["both", "b"] },
+  ];
+  const threads = ["note", "both", "deep", "a", "b", "loose"].map((id, index) =>
+    thread(id, index + 1),
+  );
+  const shown = (options: Parameters<typeof layout>[2]) => {
+    const { entries, loose } = layout(groups, threads, options);
+    return { entries, loose, all: JSON.stringify([entries, loose]) };
+  };
+
+  it("puts a thread in its own folder, or else the folder of its arc", () => {
+    expect(shown({ byArc: false }).entries).toEqual([
+      ["work", [], ["note", "both", "a"]],
+      ["inner", [], ["deep"]],
+    ]);
+    expect(shown({ byArc: false }).loose).toEqual(["b", "loose"]);
+  });
+
+  it("keeps each thread in that folder when the list groups by arc", () => {
+    expect(shown({}).entries).toEqual([
+      ["work", [["arc", ["a"]]], ["note", "both"]],
+      ["inner", [], ["deep"]],
+      ["outside", ["b"]],
+    ]);
+  });
+
+  it.each([true, false])(
+    "lists every thread once, folders shown or hidden (by arc: %s)",
+    (byArc) => {
+      for (const folders of ["hidden", "with-threads"] as const) {
+        const { all } = shown({ byArc, folders });
+        for (const { id } of threads) expect(all.split(`"${id}"`)).toHaveLength(2);
+      }
+    },
+  );
+
+  it("shows a folder with nothing in it only when asked", () => {
+    expect(shown({ folders: "all" }).entries).toContainEqual(["empty", [], []]);
+    expect(shown({}).all).not.toContain("empty");
   });
 });
 

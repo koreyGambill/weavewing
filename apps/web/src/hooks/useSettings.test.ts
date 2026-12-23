@@ -191,8 +191,21 @@ describe("the sidebar an older version saved", () => {
       { sidebarThreadDenseRows: false, sidebarThreadSmallText: true },
       { "group-by": "project", "thread-order": "fixed", "thread-numbers": true },
     );
-    expect(sidebarList).toMatchObject({ group: "project", density: "detailed", order: "fixed" });
+    expect(sidebarList).toMatchObject({
+      group: "project",
+      folders: true,
+      density: "detailed",
+      order: "fixed",
+    });
     expect(sidebarList?.changes.detailed).toMatchObject({ numbers: true, small: true });
+  });
+
+  it.each([
+    { groupBy: "named", list: { group: "none", folders: true } },
+    { groupBy: "none", list: { group: "none", folders: false } },
+    { groupBy: "computer", list: { group: "computer", folders: false } },
+  ])("shows folders only where $groupBy did", async ({ groupBy, list }) => {
+    expect((await load({}, { "group-by": groupBy })).sidebarList).toMatchObject(list);
   });
 
   it("saves no list when nothing was customized", async () => {
@@ -204,6 +217,7 @@ describe("the sidebar an older version saved", () => {
     const list = { ...DEFAULT_SIDEBAR_LIST, density: "detailed" as const };
     const content = {
       group: "none" as const,
+      folders: true,
       density: "compact" as const,
       order: "recency" as const,
       fields: {},
@@ -222,14 +236,7 @@ describe("the sidebar an older version saved", () => {
       sidebarArcOrder: ["b", "a"],
       sidebarClosedArcs: ["a"],
       sidebarArcHomes: { thread: "b" },
-      sidebarThreadGroups: {
-        groups: [],
-        ungroupedOrder: [],
-        ungroupedCollapsed: false,
-        ungroupedName: null,
-        ungroupedIndex: 0,
-        fixedUngroupedOrder: ["two", "one"],
-      },
+      sidebarThreadOrder: ["two", "one"],
     };
     const browser = {
       list,
@@ -237,7 +244,12 @@ describe("the sidebar an older version saved", () => {
       "arc-order": kept.sidebarArcOrder,
       "arcs-collapsed": kept.sidebarClosedArcs,
       "arc-choices": kept.sidebarArcHomes,
-      "group-presentation:v1": kept.sidebarThreadGroups,
+      "group-presentation:v1": {
+        groups: [],
+        ungroupedOrder: [],
+        ungroupedCollapsed: false,
+        fixedUngroupedOrder: kept.sidebarThreadOrder,
+      },
     };
     expect(await load({}, browser)).toMatchObject(kept);
     await persistClientSettingsPatch({ wordWrap: false });

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { CommandId, GroupId, type ScopedProjectRef } from "@weave/contracts";
+import { CommandId, GroupId, type ScopedProjectRef, type ThreadId } from "@weave/contracts";
 import { useRef, useState } from "react";
 import { randomUUID } from "~/lib/utils";
 
@@ -13,12 +13,15 @@ import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logi
 export interface GroupCreationTarget {
   readonly kind: "group" | "initiative";
   readonly project: ScopedProjectRef;
+  /** A thread to put in it. */
+  readonly threadId?: ThreadId;
 }
 
 export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: () => void }) {
-  const { kind, project } = props.target;
+  const { kind, project, threadId } = props.target;
+  const noun = kind === "group" ? "folder" : "arc";
   const canCreate = useAtomValue(groupEnvironment.dispatch.permissionAtom(project.environmentId));
-  const dispatch = useGroupMutation(`Could not create ${kind}`);
+  const dispatch = useGroupMutation(`Could not create ${noun}`);
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -33,7 +36,7 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
     >
       <DialogPopup initialFocus={inputRef}>
         <DialogHeader>
-          <DialogTitle>{kind === "group" ? "New group" : "New arc"}</DialogTitle>
+          <DialogTitle>New {noun}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           <form
@@ -42,6 +45,7 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
               event.preventDefault();
               if (!canCreate || !trimmedName || saving) return;
               setSaving(true);
+              const groupId = GroupId.make(randomUUID());
               const result = await dispatch({
                 environmentId: project.environmentId,
                 input: {
@@ -49,11 +53,14 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
                   commands: [
                     {
                       type: "group.create",
-                      groupId: GroupId.make(randomUUID()),
+                      groupId,
                       homeProjectId: project.projectId,
                       kind,
                       name: trimmedName,
                     },
+                    ...(threadId === undefined
+                      ? []
+                      : [{ type: "membership.add" as const, groupId, threadId }]),
                   ],
                 },
               });
@@ -63,7 +70,7 @@ export function GroupNameDialog(props: { target: GroupCreationTarget; onClose: (
           >
             <Input
               ref={inputRef}
-              aria-label={kind === "group" ? "Group name" : "Arc name"}
+              aria-label={kind === "group" ? "Folder name" : "Arc name"}
               value={name}
               readOnly={saving}
               maxLength={MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH}

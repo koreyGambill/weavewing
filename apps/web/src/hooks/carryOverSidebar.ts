@@ -4,12 +4,7 @@ import {
   resolveThreadRowPlacement,
   THREAD_ROW_ITEMS,
 } from "@weave/client-runtime/state/sidebar-row-items";
-import {
-  type ClientSettings,
-  SidebarList,
-  SidebarSavedViews,
-  SidebarThreadGroups,
-} from "@weave/contracts/settings";
+import { type ClientSettings, SidebarList, SidebarSavedViews } from "@weave/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import { SIDEBAR_FIELDS, type SidebarFieldId } from "../components/sidebar/sidebarFields";
@@ -17,6 +12,7 @@ import {
   isDefaultSidebarRowLayout,
   sidebarRowDetailsLineEnabled,
 } from "../components/sidebar/sidebarRowItems";
+import { SidebarThreadGroups } from "../components/sidebar/sidebarThreadGroups.logic";
 import { getLocalStorageItem } from "./useLocalStorage";
 
 export const LEGACY_THREAD_GROUPS_KEY = "weave:sidebar:thread-groups:v1";
@@ -56,6 +52,7 @@ function listFromOlderSwitches(settings: ClientSettings): SidebarList | undefine
     settings.sidebarThreadHideLabels;
   if (!customized) return undefined;
 
+  const list = group ?? (settings.boringSidebarEnabled ? "project" : "named");
   const density = dense ? "compact" : "detailed";
   const detailsLine = sidebarRowDetailsLineEnabled(settings);
   const items = Object.fromEntries(
@@ -88,7 +85,9 @@ function listFromOlderSwitches(settings: ClientSettings): SidebarList | undefine
     }),
   );
   return {
-    group: group ?? (settings.boringSidebarEnabled ? "project" : "named"),
+    group: list === "named" ? "none" : list,
+    // Only these two showed the user's folders.
+    folders: list === "named" || list === "project",
     density,
     order: order ?? "fixed",
     newThreads: "bottom",
@@ -98,14 +97,9 @@ function listFromOlderSwitches(settings: ClientSettings): SidebarList | undefine
 
 /** Fills the sidebar settings a client has never saved from browser storage and older switches. */
 export function carryOverSidebar(settings: ClientSettings): ClientSettings {
-  const threadGroups = () => {
-    const legacy = kept(LEGACY_THREAD_GROUPS_KEY, SidebarThreadGroups);
-    // The legacy groups themselves are imported to the server; only their order stays here.
-    return (
-      kept("weave:sidebar:group-presentation:v1", SidebarThreadGroups) ??
-      (legacy && { ...legacy, groups: [] })
-    );
-  };
+  const groups =
+    kept("weave:sidebar:group-presentation:v1", SidebarThreadGroups) ??
+    kept(LEGACY_THREAD_GROUPS_KEY, SidebarThreadGroups);
   const carried = {
     sidebarList:
       settings.sidebarList ??
@@ -113,9 +107,12 @@ export function carryOverSidebar(settings: ClientSettings): ClientSettings {
       listFromOlderSwitches(settings),
     sidebarSavedViews:
       settings.sidebarSavedViews ?? kept("weave:sidebar:saved-views", SidebarSavedViews),
-    sidebarThreadGroups: settings.sidebarThreadGroups ?? threadGroups(),
+    sidebarThreadOrder: settings.sidebarThreadOrder ?? groups?.fixedUngroupedOrder,
     sidebarArcOrder: settings.sidebarArcOrder ?? kept("weave:sidebar:arc-order", Ids),
-    sidebarClosedArcs: settings.sidebarClosedArcs ?? kept("weave:sidebar:arcs-collapsed", Ids),
+    sidebarClosedArcs:
+      settings.sidebarClosedArcs ??
+      kept("weave:sidebar:arcs-collapsed", Ids) ??
+      groups?.groups.filter(({ collapsed }) => collapsed).map(({ id }) => id),
     sidebarArcHomes:
       settings.sidebarArcHomes ??
       kept("weave:sidebar:arc-choices", Schema.Record(Schema.String, Schema.String)),

@@ -20,7 +20,7 @@ import { useLocalStorage } from "./useLocalStorage";
 type SidebarSettingKey =
   | "sidebarList"
   | "sidebarSavedViews"
-  | "sidebarThreadGroups"
+  | "sidebarThreadOrder"
   | "sidebarArcOrder"
   | "sidebarClosedArcs"
   | "sidebarArcHomes";
@@ -61,6 +61,7 @@ export function useSidebarList() {
       setList((current) => ({
         ...current,
         group: view.group,
+        folders: view.folders,
         density: view.density,
         order: view.order,
         changes: { ...current.changes, [view.density]: view.fields },

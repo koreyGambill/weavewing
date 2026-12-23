@@ -15,7 +15,6 @@ import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { resolveThreadCurrentPullRequestLink } from "@weave/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 import {
   canSnooze,
   hasQueuedTurnStart,
@@ -61,7 +60,6 @@ import {
 } from "lucide-react";
 import {
   memo,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -510,25 +508,7 @@ function SnoozeMenuButton(props: {
   );
 }
 
-type SortableThreadRowBag = Pick<
-  ReturnType<typeof useSortable>,
-  "listeners" | "setNodeRef" | "isDragging"
->;
-
-const subscribeToNothing = () => () => {};
-
-function writeDragStyle(
-  node: { readonly current: HTMLElement | null },
-  transform: string,
-  transition: string,
-  visibility: string,
-) {
-  const style = node.current?.style;
-  if (style === undefined) return;
-  style.transform = transform;
-  style.transition = transition;
-  style.visibility = visibility;
-}
+type SortableThreadRowBag = Pick<ReturnType<typeof useSortable>, "listeners" | "setNodeRef">;
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
 // re-renders every row and marker on each sidebar update.
@@ -538,20 +518,19 @@ const SIDEBAR_SORTABLE_DRAG_ENABLED = { draggable: false } as const;
 // sidebar body is new on every sidebar render, which rebuilt the bag and
 // re-rendered every memoized row with it.
 export function SortableThreadRow(
-  props: Omit<SidebarThreadRowProps, "sortable"> & {
+  props: Omit<SidebarThreadRowProps, "sortable" | "dropVerb"> & {
     sortableId: string;
     sortableDisabled: boolean;
-    contextDrag: boolean;
-    // Set during group drags; the held row reads its Pin or Settle badge from it.
-    shelfDropStore?: SidebarGroupDropStore | undefined;
+    /** The held row reads its Pin or Settle badge from it. */
+    shelfDropStore: SidebarGroupDropStore;
   },
 ) {
-  const { sortableId, sortableDisabled, contextDrag, shelfDropStore, ...rowProps } = props;
+  const { sortableId, sortableDisabled, shelfDropStore, ...rowProps } = props;
   const canOperateThread = useEnvironmentScope(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const { listeners, setNodeRef, node, transform, transition, isDragging } = useSortable({
+  const { listeners, setNodeRef, isDragging } = useSortable({
     id: sortableId,
     data: {
       threadKey: scopedThreadKey(scopeThreadRef(rowProps.thread.environmentId, rowProps.thread.id)),
@@ -565,17 +544,7 @@ export function SortableThreadRow(
   });
   // dnd-kit memoizes each field but not the bag, so the memoized row would
   // rerender on every shell update without this.
-  const bag = { listeners, setNodeRef, isDragging: isDragging && !contextDrag };
-  const translate = (contextDrag ? null : CSS.Translate.toString(transform)) ?? "";
-  const shownTransition =
-    (contextDrag && isDragging ? "transform 150ms ease-out" : transition) ?? "";
-  // A zero-height boundary also makes dnd-kit scale the source to zero. Only
-  // projected peers use scaleY as a visibility sentinel.
-  const visibility = !bag.isDragging && !contextDrag && transform?.scaleY === 0 ? "hidden" : "";
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- writes dnd-kit's per-move position to the row node, since a prop would re-render every row the drag preview shifts
-  useLayoutEffect(() => {
-    writeDragStyle(node, translate, shownTransition, visibility);
-  }, [node, translate, shownTransition, visibility]);
+  const bag = { listeners, setNodeRef };
   // The sidebar arranges rows from quiet shells, which hold still while a
   // thread streams; reading the live shell here re-renders only this row.
   const liveThread = useThreadShell(
@@ -588,17 +557,10 @@ export function SortableThreadRow(
       : rowProps.thread.runtime !== null
         ? asLaunchingThread(liveThread)
         : liveThread;
-  const shelfVerb = useSyncExternalStore(shelfDropStore?.subscribe ?? subscribeToNothing, () =>
-    isDragging ? (shelfDropStore?.shelf()?.verb ?? null) : null,
+  const shelfVerb = useSyncExternalStore(shelfDropStore.subscribe, () =>
+    isDragging ? (shelfDropStore.shelf()?.verb ?? null) : null,
   );
-  return (
-    <SidebarThreadRow
-      {...rowProps}
-      dropVerb={rowProps.dropVerb ?? shelfVerb}
-      thread={thread}
-      sortable={bag}
-    />
-  );
+  return <SidebarThreadRow {...rowProps} dropVerb={shelfVerb} thread={thread} sortable={bag} />;
 }
 export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
 const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
@@ -680,7 +642,6 @@ type SidebarThreadRowProps = {
   isPinned: boolean;
   sortable?: SortableThreadRowBag | undefined;
   dropVerb: SidebarDropVerb | null;
-  dragOverPinned: boolean;
   sweepAction: SidebarSweepAction | null;
   snoozeWakeLabelText: string | null;
   wokeAt: string | null;
@@ -1158,14 +1119,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     activeThreadBorder(props.activeOutlineColor),
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
-    props.sortable?.isDragging &&
-      "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg",
   );
   const sortable = props.sortable;
   // SortableThreadRow writes the drag position to the node; React never sets it.
   const sortableRootProps = sortable ? { ref: sortable.setNodeRef, ...sortable.listeners } : {};
   // A group drag keeps its row in place, so the row shows the shelf it would drop on too.
-  const showsDropVerb = sortable?.isDragging === true || props.dropVerb !== null;
+  const showsDropVerb = props.dropVerb !== null;
   const destinationVerb = showsDropVerb
     ? props.dropVerb
     : props.sweepAction === "unsnooze"
@@ -1249,10 +1208,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       taskId={thread.automationTaskId}
     />
   ) : null;
-  const showPin =
-    props.isPinned && (!sortable?.isDragging || (props.dragOverPinned && props.dropVerb === null));
+  const showPin = props.isPinned;
   const pinIndicator = showPin ? (
-    props.pinningSupported && canOperateThread && !sortable?.isDragging ? (
+    props.pinningSupported && canOperateThread ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -1502,11 +1460,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         "relative list-none",
         branch && !flat && SIDEBAR_ARC_INDENT,
         props.inArea && sidebarAreaPart(look),
-        sortable?.isDragging && "z-20",
       )}
     >
       {trail === null ? null : <SidebarArcTrail place={trail} look={look} short={compact} />}
-      <Tooltip disabled={isRenaming || snoozeMenuOpen || arcMenuOpen || sortable?.isDragging}>
+      <Tooltip disabled={isRenaming || snoozeMenuOpen || arcMenuOpen}>
         <TooltipTrigger
           render={
             <div

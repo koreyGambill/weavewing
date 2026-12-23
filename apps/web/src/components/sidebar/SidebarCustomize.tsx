@@ -2,11 +2,11 @@ import {
   SIDEBAR_GROUP_BY_LABEL,
   SidebarGroupBy,
 } from "@weave/client-runtime/state/sidebar-grouping";
-import * as Schema from "effect/Schema";
 import {
   ChevronDownIcon,
   EllipsisIcon,
   EyeIcon,
+  FolderPlusIcon,
   PencilIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -34,8 +34,9 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SIDEBAR_FIELDS, type SidebarFieldId } from "./sidebarFields";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 
-const isSidebarGroupBy = Schema.is(SidebarGroupBy);
-const MORE_GROUPS = SidebarGroupBy.literals.filter((id) => id !== "none");
+const MORE_GROUPS = SidebarGroupBy.literals.filter(
+  (id): id is Exclude<SidebarGroupBy, "none" | "named"> => id !== "none" && id !== "named",
+);
 const PARTS = ["Row", "Details", "Arcs"] as const;
 
 function Choice<Id extends string>(props: {
@@ -195,9 +196,11 @@ export function SidebarCustomize(props: {
   onChooseFixed: () => void;
   /** Keeps every thread where it is as the rule for new threads is chosen. */
   onKeepOrder: () => void;
-  onNewGroup: (() => void) | null;
+  hasFolders: boolean;
+  /** Absent where the user may not create one. */
+  onNewFolder: (() => void) | undefined;
 }) {
-  const { triggerRef } = props;
+  const { triggerRef, onNewFolder } = props;
   const { list, fields, choose, applyView, isChanged, setField, resetFields } = useSidebarList();
   const saved = useSavedSidebarViews({
     list,
@@ -280,7 +283,8 @@ export function SidebarCustomize(props: {
                     <MenuRadioGroup
                       value={more ?? ""}
                       onValueChange={(value) => {
-                        if (isSidebarGroupBy(value)) choose({ group: value });
+                        const group = MORE_GROUPS.find((id) => id === value);
+                        if (group) choose({ group });
                       }}
                     >
                       {MORE_GROUPS.map((id) => (
@@ -296,6 +300,37 @@ export function SidebarCustomize(props: {
                 </Menu>
               }
             />
+            <div className="flex min-h-8 items-center justify-between gap-2 text-sm">
+              Folders
+              <span className="flex items-center gap-1">
+                {props.hasFolders ? (
+                  <ToggleGroup
+                    aria-label="Folders"
+                    value={[list.folders ? "show" : "hide"]}
+                    onValueChange={([value]) => {
+                      if (value) choose({ folders: value === "show" });
+                    }}
+                  >
+                    <Toggle value="show">Show</Toggle>
+                    <Toggle value="hide">Hide</Toggle>
+                  </ToggleGroup>
+                ) : null}
+                {onNewFolder ? (
+                  <Button
+                    size={props.hasFolders ? "icon-xs" : "xs"}
+                    variant="ghost-muted"
+                    aria-label="New folder"
+                    onClick={() => {
+                      setOpen(false);
+                      onNewFolder();
+                    }}
+                  >
+                    <FolderPlusIcon />
+                    {props.hasFolders ? null : "New folder"}
+                  </Button>
+                ) : null}
+              </span>
+            </div>
             <Choice
               label="Density"
               value={list.density}
@@ -392,12 +427,6 @@ export function SidebarCustomize(props: {
               Save view
             </Button>
           )}
-          {props.onNewGroup ? (
-            <Button size="xs" variant="ghost-muted" onClick={props.onNewGroup}>
-              <PlusIcon />
-              New group
-            </Button>
-          ) : null}
           {/* Temporary, until one look is chosen. */}
           <Choice
             label="Look"

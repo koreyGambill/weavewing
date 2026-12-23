@@ -37,6 +37,8 @@ export function sidebarFolderRowId(projectKey: string) {
  * The status dot keeps attention on threads inside a closed folder.
  */
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
+  rowId: string;
+  className?: string | undefined;
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
@@ -57,13 +59,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     readonly onDragEnd: () => void;
   } | null;
 }) {
-  const { group, collapsed, hiddenThreads, reorder, selected, dropSide } = props;
+  const { rowId, group, collapsed, hiddenThreads, reorder, selected, dropSide } = props;
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const sideOf = (event: DragEvent<HTMLElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
     return event.clientY < bounds.top + bounds.height / 2 ? "before" : "after";
   };
-  const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const dot = collapsed
     ? resolveSidebarFolderDot(
@@ -82,7 +83,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     <li
       data-testid="sidebar-project-folder"
       data-sidebar-group-header={rowId}
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      className={cn("group/project-folder relative mt-2 list-none first:mt-0", props.className)}
       {...(reorder === null
         ? {}
         : {
@@ -151,7 +152,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           )}
         />
         <ProjectFavicon project={group} className="size-4 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-base font-semibold text-sidebar-foreground/90">
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/90">
           {group.displayName}
         </span>
         {holdsOpenThread ? <span className="sr-only">, holds the open thread</span> : null}

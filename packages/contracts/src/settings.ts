@@ -539,16 +539,13 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
-const SidebarListGroup = Schema.Literals([
-  "arcs",
-  "none",
-  "named",
-  "project",
-  "computer",
-  "provider",
-  "model",
-  "label",
-]);
+// Folders were once a grouping of their own.
+const SidebarListGroup = LiteralsWithLegacy(
+  ["arcs", "none", "project", "computer", "provider", "model", "label"],
+  { named: "none" },
+);
+/** Shows the user's folders around whatever the list is grouped by. */
+const SidebarListFolders = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true)));
 const SidebarListDensity = Schema.Literals(["compact", "detailed"]);
 const SidebarListOrder = Schema.Literals(["recency", "fixed"]);
 /** Fields the user turned on or off, by id, where they differ from the density's defaults. */
@@ -557,6 +554,7 @@ const SidebarFieldChanges = Schema.Record(Schema.String, Schema.Boolean);
 /** How the thread list is grouped, how dense it is, how it is ordered and what each row shows. */
 export const SidebarList = Schema.Struct({
   group: SidebarListGroup,
+  folders: SidebarListFolders,
   density: SidebarListDensity,
   order: SidebarListOrder,
   /** Where Fixed puts a thread the user has not placed. */
@@ -570,6 +568,7 @@ const SidebarShowFilter = Schema.Literals(["show", "hide", "only"]);
 /** What a saved view remembers. The hand order, and where it puts new threads, belong to every view. */
 export const SidebarViewContent = Schema.Struct({
   group: SidebarListGroup,
+  folders: SidebarListFolders,
   density: SidebarListDensity,
   order: SidebarListOrder,
   fields: SidebarFieldChanges,
@@ -592,34 +591,6 @@ export const SidebarSavedViews = Schema.Struct({
   appliedId: Schema.NullOr(Schema.String),
 });
 export type SidebarSavedViews = typeof SidebarSavedViews.Type;
-
-/**
- * The user's own order of active threads, by scoped thread key, and which groups are closed.
- * Threads missing from `ungroupedOrder` top Ungrouped in recency order, or join its end in fixed
- * order. Ungrouped is headerless above the groups until named, then sits before
- * `groups[ungroupedIndex]`.
- */
-export const SidebarThreadGroups = Schema.Struct({
-  groups: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      name: Schema.String,
-      collapsed: Schema.Boolean,
-      threadKeys: Schema.Array(Schema.String),
-    }),
-  ),
-  ungroupedOrder: Schema.Array(Schema.String),
-  ungroupedCollapsed: Schema.Boolean,
-  ungroupedName: Schema.NullOr(Schema.String).pipe(
-    Schema.withDecodingDefault(Effect.succeed(null)),
-  ),
-  ungroupedIndex: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
-  /** Ungrouped's manual order under fixed thread order, kept apart so recency moves leave it be. */
-  fixedUngroupedOrder: Schema.Array(Schema.String).pipe(
-    Schema.withDecodingDefault(Effect.succeed([])),
-  ),
-});
-export type SidebarThreadGroups = typeof SidebarThreadGroups.Type;
 
 const SidebarIds = Schema.Array(Schema.String);
 const SidebarArcHomes = Schema.Record(Schema.String, Schema.String);
@@ -837,8 +808,10 @@ export const ClientSettingsSchema = Schema.Struct({
   // Absent until the web client carries over what it kept in browser storage and older settings.
   sidebarList: ForwardCompatibleOptional(SidebarList),
   sidebarSavedViews: ForwardCompatibleOptional(SidebarSavedViews),
-  sidebarThreadGroups: ForwardCompatibleOptional(SidebarThreadGroups),
+  // The hand order of active threads, by scoped thread key.
+  sidebarThreadOrder: ForwardCompatibleOptional(SidebarIds),
   sidebarArcOrder: ForwardCompatibleOptional(SidebarIds),
+  // Closed arcs and folders.
   sidebarClosedArcs: ForwardCompatibleOptional(SidebarIds),
   // The arc that lists a thread's full row, by scoped thread key, where the user chose one.
   sidebarArcHomes: ForwardCompatibleOptional(SidebarArcHomes),
@@ -2851,7 +2824,7 @@ export const ClientSettingsPatch = Schema.Struct({
   initiativesEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarList: Schema.optional(SidebarList),
   sidebarSavedViews: Schema.optional(SidebarSavedViews),
-  sidebarThreadGroups: Schema.optional(SidebarThreadGroups),
+  sidebarThreadOrder: Schema.optional(SidebarIds),
   sidebarArcOrder: Schema.optional(SidebarIds),
   sidebarClosedArcs: Schema.optional(SidebarIds),
   sidebarArcHomes: Schema.optional(SidebarArcHomes),
