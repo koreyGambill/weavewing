@@ -79,19 +79,10 @@ import {
   type OlderSettledScope,
 } from "@weave/client-runtime/state/threads";
 
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  FolderIcon,
-  ListFilterIcon,
-  PlusIcon,
-  SettingsIcon,
-  TargetIcon,
-} from "lucide-react";
+import { ChevronDownIcon, PlusIcon, SettingsIcon, TargetIcon } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
-  useReducer,
   useRef,
   useState,
   type DragEvent,
@@ -139,7 +130,6 @@ import {
 } from "../threadSelectionStore";
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
@@ -228,9 +218,10 @@ import {
 } from "@weave/client-runtime/state/projects";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import type { SidebarFilters } from "@weave/contracts/settings";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
-import { SidebarFilterPills } from "./sidebar/SidebarFilterPills";
-import { ProjectRowActions } from "./ProjectComboboxRow";
+import { SidebarFilterPanel, type SidebarFilterKind } from "./sidebar/SidebarFilterPanel";
+import { SidebarFilteredNeeds, SidebarFilterPills } from "./sidebar/SidebarFilterPills";
 import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
@@ -251,13 +242,11 @@ import {
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
-  filterSidebarProjectScopeItems,
   firstValidTimestampMs,
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
   planSidebarThreadDrop,
-  reduceSidebarProjectScopeMenuState,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
@@ -300,19 +289,11 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { Button } from "./ui/button";
+import { leaveSavedSidebarFilter, NO_SIDEBAR_FILTERS } from "../hooks/useSavedSidebarViews";
+import { ProjectRowActions } from "./ProjectComboboxRow";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
-import {
-  Combobox,
-  ComboboxEmpty,
-  ComboboxSearchInput,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxPopup,
-  ComboboxTrigger,
-  useComboboxFilter,
-} from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
-import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchProject";
 import { useCatalogEnvironmentIds, useEnvironments } from "../state/environments";
 import { settingsScopeEnvironmentLabel } from "./settings/settingsScopeAxis";
@@ -323,7 +304,6 @@ import {
   SidebarComputerLocalityIcon,
   sidebarComputerLocalityLabel,
 } from "./sidebar/SidebarComputerLocalityIcon";
-import { CheckboxMark } from "./ui/checkbox";
 import {
   groupSidebarComputers,
   isSidebarComputerThreadShown,
@@ -332,7 +312,6 @@ import {
   toggleSidebarComputerScope,
 } from "./sidebar/sidebarComputerFilter.logic";
 import { TooltipProvider } from "./ui/tooltip";
-import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -446,17 +425,7 @@ const LABEL_FILTER_KEY = "weave:sidebar:label-filter";
 const INITIATIVE_FILTER_KEY = "weave:sidebar:initiative-filter";
 const SidebarLabelFilter = Schema.NullOr(Schema.String);
 const AUTOMATION_THREAD_FILTER_KEY = "weave:sidebar:automation-threads";
-const AUTOMATION_FILTER_SUFFIX: Record<SidebarAutomationThreadFilter, string> = {
-  show: "",
-  hide: " (automation threads hidden)",
-  only: " (automation threads only)",
-};
 const REMOTE_SUBAGENT_FILTER_KEY = "weave:sidebar:remote-subagents";
-const REMOTE_SUBAGENT_FILTER_SUFFIX: Record<SidebarRemoteSubagentFilter, string> = {
-  hide: "",
-  show: " (remote subagents shown)",
-  only: " (remote subagents only)",
-};
 const EMPTY_DELEGATED_UNDER_PARENT: ReadonlySet<string> = new Set();
 
 type SidebarOptimisticDrop = {
@@ -707,6 +676,10 @@ interface SidebarContainer {
   /** The threads a closed container hides. */
   readonly hiddenThreads: readonly EnvironmentThreadShell[];
 }
+
+/** Names a chosen filter value that is archived, done or gone. */
+const unavailable = (name: string | undefined, kind: string) =>
+  name === undefined ? `Unavailable ${kind}` : `${name} (unavailable)`;
 
 const threadFamilies = (threads: readonly EnvironmentThreadShell[]) =>
   groupSidebarThreadFamilies(threads).reduce<EnvironmentThreadShell[][]>(
@@ -1154,8 +1127,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const effectiveDelegatedUnderParent =
     input.remoteSubagentFilter === "hide" ? delegatedUnderParent : EMPTY_DELEGATED_UNDER_PARENT;
   // One pass over every thread: project scope, automation, remote subagent and computer filters together.
-  const visible = threads.filter(
-    (thread) =>
+  const visible: EnvironmentThreadShell[] = [];
+  const filteredOut: EnvironmentThreadShell[] = [];
+  for (const thread of threads) {
+    const isShown =
       isSidebarV2VisibleThread(thread, scopedProjectKeys, effectiveDelegatedUnderParent) &&
       (input.labelFilter === null || thread.tags?.includes(input.labelFilter) === true) &&
       (input.initiativeThreadKeys === null ||
@@ -1166,8 +1141,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         input.remoteSubagentFilter,
         input.routeRowThreadKey,
       ) &&
-      isSidebarComputerThreadShown(thread, input.environmentScope, input.routeRowThreadKey),
-  );
+      isSidebarComputerThreadShown(thread, input.environmentScope, input.routeRowThreadKey);
+    (isShown ? visible : filteredOut).push(thread);
+  }
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
   const snoozed: EnvironmentThreadShell[] = [];
@@ -1243,6 +1219,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       ({ thread }) => thread,
     ),
     visibleThreads: visible,
+    filteredOutThreads: filteredOut,
     snoozeNow: preciseNow,
   };
 }
@@ -1365,16 +1342,6 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
       ),
     ),
   );
-  const projectGroupByScopeKey = new Map(
-    projectGroups.map((project) => [project.projectKey, project] as const),
-  );
-  const projectScopeItems = [
-    { value: "all", label: "All projects" },
-    ...pickableProjectGroups(projectGroups).map((project) => ({
-      value: project.projectKey,
-      label: project.displayName,
-    })),
-  ];
   return {
     projects,
     serverConfigs,
@@ -1384,22 +1351,7 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
     projectByKey,
     presentedProjectByKey,
     projectDisplayNameByKey,
-    projectGroupByScopeKey,
-    projectScopeItems,
   };
-}
-
-function ProjectScopeRowIcon(props: { isSelected: boolean; children: ReactNode }) {
-  return (
-    <span className="relative flex shrink-0">
-      {props.children}
-      {props.isSelected ? (
-        <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-3 place-items-center rounded-full bg-primary ring-2 ring-popover">
-          <CheckIcon className="size-2 text-primary-foreground" strokeWidth={4} aria-hidden />
-        </span>
-      ) : null}
-    </span>
-  );
 }
 
 function canOperateThreads(
@@ -1442,6 +1394,7 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const environmentAccents = useClientSettings((settings) => settings.environmentAccents);
   const viewMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const filterTriggerRef = useRef<HTMLButtonElement>(null);
   const { list, fields } = useSidebarList();
   // Arcs and None share one layout; None is that layout with no arcs in it.
   const arcView = list.group === "arcs" || list.group === "none";
@@ -1469,8 +1422,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectByKey,
     presentedProjectByKey,
     projectDisplayNameByKey,
-    projectGroupByScopeKey,
-    projectScopeItems: lookupProjectScopeItems,
   } = useSidebarLookups(fixedProjectOrder);
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
@@ -1599,11 +1550,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const computerLocalityById = new Map(
     computerFilterServers.map((server) => [server.environmentId, server.onThisComputer]),
   );
-  const [projectScopeMenuState, dispatchProjectScopeMenu] = useReducer(
-    reduceSidebarProjectScopeMenuState,
-    { open: false, query: "" },
-  );
-  const projectScopeFilter = useComboboxFilter();
   const [automationFilter, setAutomationFilter] = useLocalStorage(
     AUTOMATION_THREAD_FILTER_KEY,
     "show",
@@ -1616,9 +1562,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
-  // Safari may click after Ctrl+click opens settings; suppress that selection until the picker reopens.
-  const suppressNextScopeChangeRef = useRef(false);
-  const highlightedProjectScopeKeyRef = useRef<string | null>(null);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
@@ -1675,16 +1618,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
-  const setProjectScopeKeys = (keys: readonly string[]) => {
+  const setProjectScopeKeys = useStableCallback((keys: readonly string[]) => {
     clearSelection();
     setPersistedProjectScopeKeys(keys);
     scrollSidebarToTop(sidebarContentRef.current);
-  };
-  const setEnvironmentScopeIds = (ids: readonly string[]) => {
+  });
+  const setEnvironmentScopeIds = useStableCallback((ids: readonly string[]) => {
     clearSelection();
     setPersistedEnvironmentScopeIds(ids);
     scrollSidebarToTop(sidebarContentRef.current);
-  };
+  });
   // Starts from the servers still listed, so a removed server leaves the stored filter too.
   const toggleEnvironmentScopeId = (id: string) =>
     setEnvironmentScopeIds(
@@ -1703,6 +1646,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   }).filter((key) => !archivedProjectKeys.has(key));
+  // A chosen project that is gone or archived filters nothing, so the filters say it is unavailable.
+  const missingProjectKeys =
+    allProjectSnapshotsReady && allProjectConfigsReady
+      ? persistedProjectScopeKeys.filter((key) =>
+          resolveSidebarProjectScopeKeys({
+            groups: projectGroups,
+            keys: [key],
+            settings: projectGroupingSettings,
+            canClearMissingScope: true,
+          }).every((resolved) => archivedProjectKeys.has(resolved)),
+        )
+      : NO_IDS;
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
@@ -1757,11 +1712,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
+  const chosenProjects = [...projectScopeKeys, ...missingProjectKeys];
   const toggleProjectScopeKey = (key: string) =>
     setProjectScopeKeys(
-      projectScopeKeys.includes(key)
-        ? projectScopeKeys.filter((candidate) => candidate !== key)
-        : [...projectScopeKeys, key],
+      chosenProjects.includes(key)
+        ? chosenProjects.filter((candidate) => candidate !== key)
+        : [...chosenProjects, key],
     );
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
@@ -1796,23 +1752,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     return environmentLabelById.get(thread.environmentId) ?? null;
   };
-  // Pinning from a row keeps rows in place while the menu is open.
-  const projectScopeItems = useOrderWhileOpen(
-    lookupProjectScopeItems,
-    (item) => item.value,
-    projectScopeMenuState.open,
-  );
-  const selectedProjectScopeItem =
-    projectScopeKeys.length > 1
-      ? null
-      : (projectScopeItems.find((item) => item.value === (projectScopeKeys[0] ?? "all")) ??
-        projectScopeItems[0]!);
-  const filteredProjectScopeItems = filterSidebarProjectScopeItems({
-    items: projectScopeItems,
-    query: projectScopeMenuState.query,
-    matches: (item, query) =>
-      projectScopeFilter.contains(item, query, (candidate) => candidate.label),
-  });
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -1878,18 +1817,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setProjectGroupPinned,
     toggleProjectGroupPin,
   } = useProjectPin();
-  const handleProjectSettings = useStableCallback(
-    (
-      event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
-      projectGroup: SidebarProjectSnapshot,
-    ) => {
-      event.preventDefault();
-      event.stopPropagation();
-      suppressNextScopeChangeRef.current = true;
-      dispatchProjectScopeMenu({ type: "project-settings-opened" });
-      openProjectSettings(projectGroup);
-    },
-  );
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
     void handleNewThread(scopeProjectRef(group.environmentId, group.id));
@@ -1912,13 +1839,193 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     : [];
   const initiativeFilter =
     filterableInitiatives.find((group) => group.id === storedInitiativeFilter) ?? null;
-  const isFiltered =
-    scopedProjectGroups.length > 0 ||
+  const isFilteredBeyondProjects =
     environmentScope !== null ||
     automationFilter !== "show" ||
     remoteSubagentFilter !== "hide" ||
     labelFilter !== null ||
     initiativeFilter !== null;
+  const missingArcId =
+    initiativesEnabled && initiativeFilter === null && serverGroups.projections.size > 0
+      ? storedInitiativeFilter
+      : null;
+  const isFiltered =
+    scopedProjectGroups.length > 0 ||
+    isFilteredBeyondProjects ||
+    missingProjectKeys.length > 0 ||
+    missingArcId !== null;
+  const filters: SidebarFilters = {
+    projects: chosenProjects,
+    computers: persistedEnvironmentScopeIds,
+    automation: automationFilter,
+    remoteSubagents: remoteSubagentFilter,
+    label: labelFilter,
+    arc: storedInitiativeFilter,
+  };
+  const applyFilters = (next: SidebarFilters) => {
+    setProjectScopeKeys(next.projects);
+    setEnvironmentScopeIds(next.computers);
+    setAutomationFilter(next.automation);
+    setRemoteSubagentFilter(next.remoteSubagents);
+    setLabelFilter(next.label);
+    setInitiativeFilter(next.arc);
+  };
+  const clearFilters = () => {
+    applyFilters(NO_SIDEBAR_FILTERS);
+    leaveSavedSidebarFilter();
+  };
+  const filterKinds: SidebarFilterKind[] = [
+    {
+      label: "Projects",
+      needsChoice: true,
+      values: [
+        ...scopeGroups.map((project) => ({
+          id: project.projectKey,
+          label: project.displayName,
+          icon: <ProjectFavicon project={project} className="size-3.5 shrink-0" />,
+          detail: showProjectEnvironments ? (
+            <ProjectEnvironmentBadge
+              group={project}
+              primaryEnvironmentId={primaryEnvironmentId}
+              machineByEnvironmentId={environmentMachineById}
+            />
+          ) : null,
+          renderActions: () => (
+            <ProjectRowActions
+              pin={
+                canPinProject(project) ? (
+                  <ProjectPinButton
+                    name={project.displayName}
+                    pinned={project.pinned}
+                    shortcutLabel={shortcutLabelForCommand(keybindings, "thread.pin")}
+                    onToggle={() => toggleProjectGroupPin(project)}
+                  />
+                ) : null
+              }
+              settings={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  title={`Project settings for ${project.displayName}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openProjectSettings(project);
+                  }}
+                >
+                  <SettingsIcon className="size-3.5" />
+                </Button>
+              }
+            />
+          ),
+        })),
+        ...missingProjectKeys.map((id) => {
+          const archived = projectGroups.find(({ projectKey }) => projectKey === id);
+          return { id, label: unavailable(archived?.displayName, "project") };
+        }),
+      ],
+      onRowKeyDown: (event, key) => {
+        const project = scopeGroups.find(({ projectKey }) => projectKey === key);
+        if (!project) return;
+        const pins = canPinProject(project) && isProjectPinShortcut(event, keybindings);
+        const opensMenu = event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
+        if (!pins && !opensMenu) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (pins) toggleProjectGroupPin(project);
+        else openProjectSettings(project);
+      },
+      chosen: chosenProjects,
+      onToggle: toggleProjectScopeKey,
+      readValues: () => {
+        const keys = new Map(
+          scopeGroups.flatMap((group) =>
+            group.memberProjectRefs.map(
+              ({ environmentId, projectId }) =>
+                [`${environmentId}:${projectId}`, [group.projectKey]] as const,
+            ),
+          ),
+        );
+        return (thread) => keys.get(`${thread.environmentId}:${thread.projectId}`) ?? NO_IDS;
+      },
+    },
+    {
+      label: "Computers",
+      needsChoice: true,
+      values: groupSidebarComputers(computerFilterServers).flatMap(({ computer, servers }) =>
+        servers.map((server) => {
+          const accent = resolveEnvironmentAccent(environmentAccents, server.environmentId);
+          const locality = sidebarComputerLocalityLabel(server.onThisComputer);
+          return {
+            id: server.environmentId,
+            label: server.label,
+            section: computer ?? "Other servers",
+            description: locality,
+            icon: (
+              <>
+                <EnvironmentMachineIcon
+                  aria-hidden
+                  kind={environmentMachineById.get(server.environmentId) ?? "server"}
+                  className="size-3.5 shrink-0"
+                />
+                {accent ? <EnvironmentAccentDot accent={accent} /> : null}
+              </>
+            ),
+            detail: (
+              <SidebarComputerLocalityIcon
+                onThisComputer={server.onThisComputer}
+                label={locality}
+              />
+            ),
+          };
+        }),
+      ),
+      chosen: environmentScope === null ? [] : [...environmentScope],
+      onToggle: toggleEnvironmentScopeId,
+      readValues: () => (thread) => [thread.environmentId],
+    },
+    {
+      label: "Arcs",
+      values: [
+        ...filterableInitiatives.map(({ id, name }) => ({
+          id: id as string,
+          label: name,
+          icon: <TargetIcon aria-hidden className="size-3.5 shrink-0" />,
+        })),
+        ...(missingArcId === null
+          ? []
+          : [
+              {
+                id: missingArcId,
+                label: unavailable(groupRecordsById.get(missingArcId)?.name, "arc"),
+              },
+            ]),
+      ],
+      chosen: [initiativeFilter?.id ?? missingArcId].filter((id) => id !== null),
+      onToggle: (id) => setInitiativeFilter(storedInitiativeFilter === id ? null : id),
+      readValues: () => {
+        const ids = new Map(
+          [...serverGroups.projections.values()].flatMap((projection) =>
+            [...initiativesByThread(projection)].map(
+              ([key, arcs]) => [key, arcs.map(({ id }) => id as string)] as const,
+            ),
+          ),
+        );
+        return (thread) => ids.get(threadShellKey(thread)) ?? NO_IDS;
+      },
+    },
+    {
+      label: "Labels",
+      values: (labelFilter === null || labels.includes(labelFilter)
+        ? labels
+        : [labelFilter, ...labels]
+      ).map((label) => ({ id: label, label, icon: <ThreadLabelDot label={label} /> })),
+      chosen: labelFilter === null ? [] : [labelFilter],
+      onToggle: (label) => setLabelFilter(labelFilter === label ? null : label),
+      readValues: () => (thread) => thread.tags ?? NO_IDS,
+    },
+  ];
   const initiativeFilterThreadKeys =
     initiativeFilter === null
       ? null
@@ -2000,7 +2107,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  // One at a time, as they open in the same place.
+  const [openPanel, setOpenPanel] = useState<"filters" | "options" | null>(null);
+  const setPanelOpen = (panel: "filters" | "options") => (open: boolean) =>
+    setOpenPanel((current) => (open ? panel : current === panel ? null : current));
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  /** Whether a thread has a row of its own with no filter on, which remote agents have on request. */
+  const isListed = (thread: EnvironmentThreadShell) =>
+    isSidebarV2VisibleThread(
+      thread,
+      null,
+      remoteSubagentFilter === "hide" ? delegatedUnderParent : EMPTY_DELEGATED_UNDER_PARENT,
+    ) &&
+    (remoteSubagentFilter !== "hide" ||
+      isSidebarRemoteSubagentThreadShown(thread, "hide", routeRowThreadKey));
+  const isSettledHere = (thread: EnvironmentThreadShell) =>
+    serverConfigs.has(thread.environmentId) && thread.settledOverride === "settled";
+  const openThreadCount =
+    openPanel === "filters"
+      ? threads.filter((thread) => isListed(thread) && !isSettledHere(thread)).length
+      : 0;
+  const filterLabel = [
+    "Filter threads",
+    ...filterKinds.flatMap(({ label, values, chosen }) =>
+      chosen.length === 0
+        ? []
+        : [
+            `${label.toLowerCase()}: ${values
+              .filter(({ id }) => chosen.includes(id))
+              .map((value) => value.label)
+              .join(", ")}`,
+          ],
+    ),
+    ...(automationFilter === "show" ? [] : [`automations: ${automationFilter}`]),
+    ...(remoteSubagentFilter === "hide" ? [] : [`remote agents: ${remoteSubagentFilter}`]),
+  ].join("; ");
   const plainGroups = groupRecords.filter((group) =>
     isSidebarGroupSection(group, initiativesEnabled),
   );
@@ -2038,6 +2179,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     layout: listLayout,
+    filteredOutThreads,
     placesAfter,
     looseBody,
     folderBodies,
@@ -2207,6 +2349,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       heading?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
     }, ARC_FOCUS_DELAY_MS);
   });
+  /** The row a filter hides for a thread: its own, or for a helper the one it is listed under. */
+  const filteredOutRowOf = (thread: EnvironmentThreadShell) => {
+    const key = isListed(thread)
+      ? threadShellKey(thread)
+      : scopedThreadKey(
+          resolveListedAncestorThreadRef(scopeThreadRef(thread.environmentId, thread.id), threads),
+        );
+    const row = filteredOutThreads.find((candidate) => threadShellKey(candidate) === key);
+    // A settled or snoozed thread is out of the way by the user's own choice, so it does not count.
+    return row !== undefined &&
+      isListed(row) &&
+      ![thread, row].some(
+        (each) => isSettledHere(each) || effectiveSnoozed(each, { now: snoozeNow }),
+      )
+      ? row
+      : null;
+  };
   const levels = [listLayout.entries, ...shownFolders.map(({ entries }) => entries)].map(
     (entries) => entries.map(({ id }) => id),
   );
@@ -4846,428 +5005,51 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={
-                <Combobox
-                  items={projectScopeItems}
-                  filteredItems={filteredProjectScopeItems}
-                  autoHighlight
-                  itemToStringLabel={(item) => item.label}
-                  isItemEqualToValue={(a, b) => a.value === b.value}
-                  open={projectScopeMenuState.open}
-                  onOpenChange={(open, eventDetails) => {
-                    if (eventDetails.isCanceled) return;
-                    if (open) suppressNextScopeChangeRef.current = false;
-                    dispatchProjectScopeMenu({ type: "open-changed", open });
-                  }}
-                  onItemHighlighted={(item) => {
-                    highlightedProjectScopeKeyRef.current = item?.value ?? null;
-                  }}
-                  value={selectedProjectScopeItem}
-                  onValueChange={(item, eventDetails) => {
-                    if (suppressNextScopeChangeRef.current) {
-                      suppressNextScopeChangeRef.current = false;
-                      return;
-                    }
-                    if (!item) return;
-                    if (item.value === "all") {
-                      setProjectScopeKeys([]);
-                    } else if (
-                      eventDetails.event instanceof MouseEvent &&
-                      eventDetails.event.shiftKey
-                    ) {
-                      // Canceling skips Base UI's commit, which would freeze the search query, and its close.
-                      eventDetails.cancel();
-                      toggleProjectScopeKey(item.value);
-                    } else {
-                      setProjectScopeKeys([item.value]);
-                    }
-                  }}
-                >
-                  <ComboboxTrigger
-                    render={
-                      <SidebarHeaderIconButton
-                        active={projectScopeMenuState.open || isFiltered}
-                        aria-pressed={isFiltered}
-                        label={`${
-                          scopedProjectGroups.length > 0
-                            ? `Filter threads by project: ${scopedProjectGroups.map((project) => project.displayName).join(", ")}`
-                            : "Filter threads by project"
-                        }${
-                          environmentScope === null
-                            ? ""
-                            : `; computers: ${computerFilterServers
-                                .filter((server) => environmentScope.has(server.environmentId))
-                                .map((server) => server.label)
-                                .join(", ")}`
-                        }${AUTOMATION_FILTER_SUFFIX[automationFilter]}${REMOTE_SUBAGENT_FILTER_SUFFIX[remoteSubagentFilter]}${labelFilter === null ? "" : `; label: ${labelFilter}`}${initiativeFilter === null ? "" : `; arc: ${initiativeFilter.name}`}`}
-                      />
-                    }
-                  >
-                    {scopedProjectGroups.length > 1 ? (
+                <SidebarFilterPanel
+                  triggerRef={filterTriggerRef}
+                  anchorRef={viewMenuTriggerRef}
+                  label={filterLabel}
+                  icon={
+                    scopedProjectGroups.length === 0 ? null : (
                       <span className="flex shrink-0">
                         {scopedProjectGroups.slice(0, 2).map((project, index) => (
                           <span
                             key={project.projectKey}
-                            className={
-                              index === 0
-                                ? "flex"
-                                : "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
-                            }
+                            className={cn(
+                              "flex",
+                              index > 0 && "-ml-1 rounded-[25%] bg-sidebar ring-2 ring-sidebar",
+                            )}
                           >
                             <ProjectFavicon project={project} className="size-3.5" />
                           </span>
                         ))}
                       </span>
-                    ) : scopedProjectGroups[0] ? (
-                      <span className="flex shrink-0">
-                        <ProjectFavicon project={scopedProjectGroups[0]} className="size-4" />
-                      </span>
-                    ) : (
-                      <ListFilterIcon className="size-4" />
-                    )}
-                  </ComboboxTrigger>
-                  {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
-                  <ComboboxPopup
-                    size="tall"
-                    anchor={viewMenuTriggerRef}
-                    side="right"
-                    align="start"
-                    sideOffset={12}
-                    collisionAvoidance={{ side: "flip", align: "shift" }}
-                    className="w-[min(18rem,var(--available-width))] overflow-hidden"
-                    finalFocus={(closeType) => closeType === "keyboard"}
-                  >
-                    <ComboboxSearchInput
-                      aria-label="Search projects"
-                      placeholder="Search projects..."
-                      value={projectScopeMenuState.query}
-                      onKeyDown={(event) => {
-                        if (
-                          event.defaultPrevented ||
-                          event.nativeEvent.isComposing ||
-                          event.keyCode === 229
-                        ) {
-                          return;
-                        }
-                        const scopeKey = highlightedProjectScopeKeyRef.current;
-                        const project = scopeKey ? projectGroupByScopeKey.get(scopeKey) : null;
-                        // The thread pin shortcut pins the highlighted project here.
-                        if (
-                          project &&
-                          canPinProject(project) &&
-                          isProjectPinShortcut(event, keybindings)
-                        ) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          toggleProjectGroupPin(project);
-                          return;
-                        }
-                        if (event.ctrlKey || event.altKey || event.metaKey) return;
-                        if (event.shiftKey && event.key === "Enter") {
-                          if (!project) return;
-                          event.preventDefault();
-                          toggleProjectScopeKey(project.projectKey);
-                          return;
-                        }
-                        if (
-                          event.key !== "ContextMenu" &&
-                          !(event.shiftKey && event.key === "F10")
-                        ) {
-                          return;
-                        }
-                        if (project) handleProjectSettings(event, project);
-                      }}
-                      onChange={(event) =>
-                        dispatchProjectScopeMenu({
-                          type: "query-changed",
-                          query: event.target.value,
-                        })
-                      }
-                    />
-                    {/* The filters scroll together, so none can squeeze the projects out. */}
-                    <div className="min-h-0 overflow-y-auto">
-                      <ComboboxEmpty>No matching projects.</ComboboxEmpty>
-                      <div className="flex max-h-56 flex-col">
-                        <ComboboxList aria-multiselectable>
-                          {(item: (typeof projectScopeItems)[number]) => {
-                            const project = projectGroupByScopeKey.get(item.value) ?? null;
-                            const isSelected = project
-                              ? projectScopeKeys.includes(item.value)
-                              : projectScopeKeys.length === 0;
-                            return (
-                              <ComboboxItem
-                                key={item.value}
-                                hideIndicator
-                                value={item}
-                                aria-selected={isSelected}
-                                // The icon badge marks selection; Base UI's single value would shade one row.
-                                data-selected={undefined}
-                                onContextMenu={(event) => {
-                                  if (project) handleProjectSettings(event, project);
-                                }}
-                              >
-                                <ProjectScopeRowIcon isSelected={isSelected}>
-                                  {project ? (
-                                    <ProjectFavicon project={project} className="size-4 shrink-0" />
-                                  ) : (
-                                    <FolderIcon className="size-4 shrink-0" />
-                                  )}
-                                </ProjectScopeRowIcon>
-                                <span className="min-w-0 truncate text-sm">{item.label}</span>
-                                {project && showProjectEnvironments ? (
-                                  <ProjectEnvironmentBadge
-                                    group={project}
-                                    primaryEnvironmentId={primaryEnvironmentId}
-                                    machineByEnvironmentId={environmentMachineById}
-                                  />
-                                ) : null}
-                                {project ? (
-                                  <ProjectRowActions
-                                    pin={
-                                      canPinProject(project) ? (
-                                        <ProjectPinButton
-                                          name={project.displayName}
-                                          pinned={project.pinned}
-                                          shortcutLabel={shortcutLabelForCommand(
-                                            keybindings,
-                                            "thread.pin",
-                                          )}
-                                          onToggle={() => toggleProjectGroupPin(project)}
-                                        />
-                                      ) : null
-                                    }
-                                    settings={
-                                      <Button
-                                        size="icon-xs"
-                                        variant="ghost-muted"
-                                        tabIndex={-1}
-                                        aria-hidden="true"
-                                        title={`Project settings for ${project.displayName}`}
-                                        onPointerDown={(event) => event.stopPropagation()}
-                                        onClick={(event) => {
-                                          void handleProjectSettings(event, project);
-                                        }}
-                                      >
-                                        <SettingsIcon className="size-3.5" />
-                                      </Button>
-                                    }
-                                  />
-                                ) : (
-                                  // Keeps "All projects" as tall as the project rows.
-                                  <span className="ml-auto size-7 shrink-0 sm:size-6" />
-                                )}
-                              </ComboboxItem>
-                            );
-                          }}
-                        </ComboboxList>
-                      </div>
-                      {computerFilterServers.length > 1 ? (
-                        <div
-                          role="group"
-                          aria-labelledby="sidebar-computer-filter-label"
-                          className="border-t px-1 py-1"
-                        >
-                          <div className="flex h-7 items-center justify-between gap-2 px-1.5">
-                            <span
-                              id="sidebar-computer-filter-label"
-                              className="text-xs text-muted-foreground"
-                            >
-                              Computers
-                            </span>
-                            {environmentScope === null ? null : (
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => setEnvironmentScopeIds([])}
-                              >
-                                Show all
-                              </Button>
-                            )}
-                          </div>
-                          {groupSidebarComputers(computerFilterServers).map((computer) => (
-                            <div key={computer.computer ?? ""}>
-                              <div className="truncate px-1.5 pt-1 pb-0.5 text-2xs text-muted-foreground">
-                                {computer.computer ?? "Other servers"}
-                              </div>
-                              {computer.servers.map((server) => {
-                                const chosen = environmentScope?.has(server.environmentId) ?? false;
-                                const accent = resolveEnvironmentAccent(
-                                  environmentAccents,
-                                  server.environmentId,
-                                );
-                                const localityLabel = sidebarComputerLocalityLabel(
-                                  server.onThisComputer,
-                                );
-                                return (
-                                  <button
-                                    key={server.environmentId}
-                                    type="button"
-                                    aria-pressed={chosen}
-                                    aria-label={server.label}
-                                    aria-description={localityLabel}
-                                    onClick={() => toggleEnvironmentScopeId(server.environmentId)}
-                                    className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                  >
-                                    <CheckboxMark checked={chosen} />
-                                    <EnvironmentMachineIcon
-                                      aria-hidden
-                                      kind={
-                                        environmentMachineById.get(server.environmentId) ?? "server"
-                                      }
-                                      className="size-3.5 shrink-0 text-muted-foreground"
-                                    />
-                                    <span className="min-w-0 flex-1 truncate">{server.label}</span>
-                                    {accent ? <EnvironmentAccentDot accent={accent} /> : null}
-                                    <SidebarComputerLocalityIcon
-                                      onThisComputer={server.onThisComputer}
-                                      label={localityLabel}
-                                    />
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
-                      {labels.length === 0 && labelFilter === null ? null : (
-                        <div role="group" aria-label="Labels" className="border-t px-1 py-1">
-                          <div className="flex min-h-7 items-center justify-between gap-2 px-1.5">
-                            <span className="text-xs text-muted-foreground">Labels</span>
-                            {labelFilter === null ? null : (
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => setLabelFilter(null)}
-                              >
-                                Clear label filter
-                              </Button>
-                            )}
-                          </div>
-                          <div>
-                            {labels.map((label) => (
-                              <button
-                                key={label}
-                                type="button"
-                                aria-pressed={labelFilter === label}
-                                onClick={() => setLabelFilter(labelFilter === label ? null : label)}
-                                className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                              >
-                                <CheckboxMark checked={labelFilter === label} />
-                                <ThreadLabelDot label={label} />
-                                <span className="min-w-0 wrap-anywhere">{label}</span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      {filterableInitiatives.length === 0 ? null : (
-                        <div role="group" aria-label="Arcs" className="border-t px-1 py-1">
-                          <div className="flex min-h-7 items-center justify-between gap-2 px-1.5">
-                            <span className="text-xs text-muted-foreground">Arcs</span>
-                            {initiativeFilter === null ? null : (
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => setInitiativeFilter(null)}
-                              >
-                                Clear arc filter
-                              </Button>
-                            )}
-                          </div>
-                          <div>
-                            {filterableInitiatives.map((initiative) => (
-                              <button
-                                key={initiative.id}
-                                type="button"
-                                aria-pressed={initiativeFilter === initiative}
-                                onClick={() =>
-                                  setInitiativeFilter(
-                                    storedInitiativeFilter === initiative.id ? null : initiative.id,
-                                  )
-                                }
-                                className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-1.5 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                              >
-                                <CheckboxMark checked={initiativeFilter === initiative} />
-                                <TargetIcon aria-hidden className="size-3.5 shrink-0" />
-                                <span className="min-w-0 wrap-anywhere">{initiative.name}</span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between gap-2 border-t px-2.5 py-2">
-                        <span
-                          id="sidebar-automation-filter-label"
-                          className="text-xs text-muted-foreground"
-                        >
-                          Automation threads
-                        </span>
-                        <ToggleGroup
-                          aria-labelledby="sidebar-automation-filter-label"
-                          size="segmented-compact"
-                          value={[automationFilter]}
-                          onValueChange={(value) => {
-                            const next = value[0];
-                            if (next === "show" || next === "hide" || next === "only") {
-                              setAutomationFilter(next);
-                            }
-                          }}
-                        >
-                          <Toggle value="show">Show</Toggle>
-                          <Toggle value="hide">Hide</Toggle>
-                          <Toggle value="only">Only</Toggle>
-                        </ToggleGroup>
-                      </div>
-                      <div className="flex items-center justify-between gap-2 border-t px-2.5 py-2">
-                        <span
-                          id="sidebar-remote-subagent-filter-label"
-                          className="text-xs text-muted-foreground"
-                        >
-                          Remote subagents
-                        </span>
-                        <ToggleGroup
-                          aria-labelledby="sidebar-remote-subagent-filter-label"
-                          size="segmented-compact"
-                          value={[remoteSubagentFilter]}
-                          onValueChange={(value) => {
-                            const next = value[0];
-                            if (next === "show" || next === "hide" || next === "only") {
-                              setRemoteSubagentFilter(next);
-                            }
-                          }}
-                        >
-                          <Toggle value="show">Show</Toggle>
-                          <Toggle value="hide">Hide</Toggle>
-                          <Toggle value="only">Only</Toggle>
-                        </ToggleGroup>
-                      </div>
-                    </div>
-                  </ComboboxPopup>
-                </Combobox>
+                    )
+                  }
+                  isFiltered={isFiltered}
+                  open={openPanel === "filters"}
+                  onOpenChange={setPanelOpen("filters")}
+                  filters={filters}
+                  onFilters={applyFilters}
+                  onClear={clearFilters}
+                  kinds={filterKinds}
+                  threads={threads}
+                  count={{
+                    shown: pinnedThreads.length + activeThreads.length + snoozedThreads.length,
+                    total: openThreadCount,
+                  }}
+                />
               }
               onNewThread={handleNewThreadClick}
               onNewThreadInProject={handleNewThreadInProjectClick}
               viewMenu={
                 <SidebarCustomize
                   triggerRef={viewMenuTriggerRef}
+                  open={openPanel === "options"}
+                  onOpenChange={setPanelOpen("options")}
                   onKeepOrder={keepShownOrder}
                   onChooseFixed={() => {
                     if (arcManualOrder.length + threadHandOrder.length === 0) keepShownOrder();
-                  }}
-                  filters={{
-                    projects: projectScopeKeys,
-                    computers: persistedEnvironmentScopeIds,
-                    automation: automationFilter,
-                    remoteSubagents: remoteSubagentFilter,
-                    label: labelFilter,
-                    arc: storedInitiativeFilter,
-                  }}
-                  onFilters={(filters) => {
-                    setProjectScopeKeys(filters.projects);
-                    setPersistedEnvironmentScopeIds(filters.computers);
-                    setAutomationFilter(filters.automation);
-                    setRemoteSubagentFilter(filters.remoteSubagents);
-                    setLabelFilter(filters.label);
-                    setInitiativeFilter(filters.arc);
                   }}
                   onNewFolder={newFolderProject ? createFolder : undefined}
                 />
@@ -5296,17 +5078,52 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onClearSearch={clearThreadSearch}
             />
             <SidebarFilterPills
+              onMore={() => setOpenPanel("filters")}
+              focusRef={filterTriggerRef}
               filters={[
-                initiativeFilter && {
-                  kind: "Arc",
-                  name: initiativeFilter.name,
-                  onClear: () => setInitiativeFilter(null),
-                },
-                labelFilter === null
+                ...filterKinds.flatMap(({ label, values, chosen, onToggle }) =>
+                  values
+                    .filter(({ id }) => chosen.includes(id))
+                    .map((value) => ({
+                      kind: label.slice(0, -1),
+                      name: value.label,
+                      icon: value.icon,
+                      onClear: () => onToggle(value.id),
+                    })),
+                ),
+                automationFilter === "show"
                   ? null
-                  : { kind: "Label", name: labelFilter, onClear: () => setLabelFilter(null) },
+                  : {
+                      kind: "Automations",
+                      name: automationFilter === "only" ? "Only automations" : "No automations",
+                      onClear: () => setAutomationFilter("show"),
+                    },
+                remoteSubagentFilter === "hide"
+                  ? null
+                  : {
+                      kind: "Remote agents",
+                      name:
+                        remoteSubagentFilter === "only"
+                          ? "Only remote agents"
+                          : "Remote agents too",
+                      onClear: () => setRemoteSubagentFilter("hide"),
+                    },
               ]}
             />
+            {isFiltered ? (
+              <SidebarFilteredNeeds
+                threads={filteredOutThreads}
+                rowOf={filteredOutRowOf}
+                waitingCards={waitingCardsEnvironments}
+                onShow={(thread) => {
+                  clearThreadSearch();
+                  clearFilters();
+                  if (thread.delegatedFrom != null) setRemoteSubagentFilter("show");
+                  // The list shows it again only once it has drawn without the filters.
+                  setTimeout(() => revealThreadRow(threadShellKey(thread)));
+                }}
+              />
+            ) : null}
             <WaitingOnYouRow />
           </SidebarGroup>
         }
@@ -5422,7 +5239,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !hasHeadings &&
           visibleDraftSessionCount === 0 &&
           pinnedThreads.length + activeThreads.length + snoozedThreads.length === 0 &&
-          (settledCount === 0 || scopedProjectGroups.length > 0) ? (
+          (settledCount === 0 || isFiltered) ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 <>
@@ -5436,6 +5253,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     Add project
                   </button>
                 </>
+              ) : isFilteredBeyondProjects ? (
+                <>
+                  <span>No open threads match the filters</span>
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                  >
+                    Clear filters
+                  </button>
+                </>
               ) : scopedProjectGroups.length > 0 ? (
                 <>
                   <span>
@@ -5447,7 +5275,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   </span>
                   <button
                     type="button"
-                    onClick={() => setProjectScopeKeys([])}
+                    onClick={clearFilters}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                   >
                     Show all projects
@@ -5498,6 +5326,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       "relative isolate flex flex-col gap-px",
                       sidebarListItems.length > 0 && "flex-1",
                       actionSweep !== null && "**:pointer-events-none",
+                      // A drag reads the pointer itself. Rows would only open their tooltips, which stalls it.
+                      isDraggingThread && "**:pointer-events-none!",
                       // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
                       // shrinks as the target changes clamps scrollTop and flips the target under a still pointer.
                       dragState !== null &&

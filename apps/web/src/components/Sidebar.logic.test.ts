@@ -1703,6 +1703,26 @@ describe("resolveSidebarRouteReveal", () => {
     ).toEqual({ pendingKey: hiddenKey, widensScope: true });
   });
 
+  it("keeps the scope on a reload, and once the user goes elsewhere from there", () => {
+    const reveal = { observedKey: null, pendingKey: null, loading: true };
+    const resolve = (routeKey: string | null) =>
+      resolveSidebarRouteReveal({
+        reveal,
+        routeKey,
+        routeKeyInPlace: false,
+        isSearching: false,
+        scopedProjectKeys,
+        delegatedUnderParent: new Set(),
+        findThread,
+      }).widensScope;
+    expect(resolve(hiddenKey)).toBe(false);
+    reveal.loading = false;
+    expect(resolve(null)).toBe(false);
+    expect(resolve(hiddenKey)).toBe(false);
+    resolve("environment-test:unlisted");
+    expect(resolve(hiddenKey)).toBe(true);
+  });
+
   it("never widens for a thread whose reveal already completed", () => {
     // A remount's once-per-mount scroll must keep the scope the user chose.
     expect(

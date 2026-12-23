@@ -95,7 +95,7 @@ function NeedDot() {
   );
 }
 
-function useThreadStates(threads: readonly Thread[], waitingCards: ReadonlySet<string>) {
+export function useThreadStates(threads: readonly Thread[], waitingCards: ReadonlySet<string>) {
   const visitedLocally = useUiStateStore((state) => state.threadLastVisitedAtById);
   return threads.map((thread) => {
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));

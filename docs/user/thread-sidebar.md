@@ -51,8 +51,8 @@ list while you use it, and your choices are kept on this device.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
   A dot marks a field you changed, and **Reset** puts them all back.
 
-**Save view** keeps the group, folders, density, order, fields, and filters under a name. Choose a
-saved view to go back to it. If you change something afterwards, **Update** saves the change to
+**Save view** keeps the group, folders, density, order, and fields under a name. Choose a
+saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to
 that view and **Save as new** makes another. All views share the order you dragged.
 
 A thread in several arcs has one full row, under its main arc. The others show it as a symbol and say
@@ -79,7 +79,32 @@ in it as symbols, with a dot on each that needs you, and says how many do. Turn 
 closed** under Fields to read the question there too, and choose it to open the thread. When threads that need you are scrolled out of view, a strip at
 the edge of the list counts them; choose it to go to the nearest one.
 
-The filter button is green while any filter is on. Threads a filter hides keep their places.
+### Filter the list
+
+The filter button, beside the eye, opens a panel that decides which threads the list holds. It stays
+open while you use the list, and says how many of your open threads are shown.
+
+- **Projects** and **Computers** can each have several on. **Arcs** and **Labels** have one at a
+  time. With only one
+  project or computer, its row is left out.
+- Each row shows what is on and the five used last. Choose the number after them, such as **+12**,
+  to search the rest. In the project list you can also pin a project, with its pin or `mod+shift+p`,
+  and open its settings.
+- **Automations** and **Remote agents** are each **Show**, **Hide** or **Only**. Remote agents are
+  threads that an agent in another environment started, and are hidden until you show them.
+
+The filters that are on also sit in one line under the search field. Choose one to take it off, or
+the number at the end to see the rest. **Clear** in the panel takes them all off. The filter button
+is green while any filter is on, and threads a filter hides keep their places. When a hidden thread
+needs you, a line there says so; choose it to take the filters off and go to that thread.
+
+Opening a thread from outside the list, such as from a search or a link, takes off a project filter
+that would hide it. Reloading keeps your filters. A chosen project that you archived, or an arc that is done, no longer
+filters anything and is marked as unavailable until you take it off.
+
+**Save filter** keeps the filters that are on under a name. Choose a saved filter to go back to it,
+whatever view the list is in. Renaming, deleting, **Update** and **Save as new** work as they do for
+views.
 
 ## Start a thread
 

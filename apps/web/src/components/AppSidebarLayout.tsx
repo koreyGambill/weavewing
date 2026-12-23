@@ -447,7 +447,17 @@ export function AppSidebarLayout({
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
+    loading: true,
   }));
+  const router = useRouter();
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens for the first navigation after a load; redirects replace, and are not the user's
+  useEffect(
+    () =>
+      router.history.subscribe(({ action }) => {
+        if (action.type !== "REPLACE") sidebarRouteReveal.loading = false;
+      }),
+    [router, sidebarRouteReveal],
+  );
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   // The rendered route advances when its content is ready to paint.

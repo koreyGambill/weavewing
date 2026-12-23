@@ -45,6 +45,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import type { Project } from "../types";
 import { DEFAULT_SIDEBAR_LIST } from "./sidebar/sidebarFields";
+import { updateSidebarSetting } from "../hooks/useSidebarList";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { THREAD_SIDEBAR_MIN_WIDTH } from "./threadSidebarWidth";
@@ -581,6 +582,11 @@ describe("sidebar computer filter", () => {
       routeThreadRef?: ScopedThreadRef;
       chosen?: readonly string[];
       desktop?: boolean;
+      laptopTags?: readonly string[];
+      deskNeedsYou?: boolean;
+      /** Makes the desk thread a remote helper of the laptop one. */
+      deskHelps?: boolean;
+      noDeskThread?: boolean;
     } = {},
   ) {
     const projects = [
@@ -595,13 +601,28 @@ describe("sidebar computer filter", () => {
         id: laptopThreadId,
         projectId: projects[0]!.id,
         title: "Laptop thread",
+        tags: [...(options.laptopTags ?? [])],
       }),
-      makeThreadFixture({
-        environmentId: desk,
-        id: deskThreadId,
-        projectId: projects[1]!.id,
-        title: "Desk thread",
-      }),
+      ...(options.noDeskThread
+        ? []
+        : [
+            makeThreadFixture({
+              environmentId: desk,
+              id: deskThreadId,
+              projectId: projects[1]!.id,
+              title: "Desk thread",
+              hasPendingUserInput: options.deskNeedsYou === true,
+              ...(options.deskHelps
+                ? {
+                    delegatedFrom: {
+                      environmentId: laptop,
+                      threadId: laptopThreadId,
+                      title: "Laptop thread",
+                    },
+                  }
+                : {}),
+            }),
+          ]),
     ]);
     const routeThreadRef = options.routeThreadRef ?? {
       environmentId: laptop,
@@ -693,7 +714,8 @@ describe("sidebar computer filter", () => {
   );
   // The filter's popup renders in a portal, outside the sidebar's container.
   const openFilter = (screen: { getByRole: typeof page.getByRole }) =>
-    userEvent.click(screen.getByRole("combobox", { name: /^Filter threads by project/ }));
+    userEvent.click(screen.getByRole("button", { name: /^Filter threads/ }));
+  const filterRow = (name: string) => page.getByRole("region", { name });
 
   it("lists servers under their computer and hides threads from servers left out", async () => {
     using stack = new DisposableStack();
@@ -720,22 +742,24 @@ describe("sidebar computer filter", () => {
     await userEvent.keyboard("{Escape}");
 
     await openFilter(screen);
-    const computers = page.getByRole("group", { name: "Computers" });
-    await expect.element(computers.getByText("laptop")).toBeVisible();
-    await expect.element(computers.getByText("desk-pc")).toBeVisible();
+    const computers = filterRow("Computers");
     const local = computers.getByRole("button", { name: "WSL", exact: true });
-    expect(local.element()).toHaveAttribute("aria-description", "On this computer");
+    await expect.element(local).toHaveAttribute("aria-description", "On this computer");
     expect(computers.getByRole("button", { name: "Remote WSL" }).element()).toHaveAttribute(
       "aria-description",
       "On another computer",
     );
+    await userEvent.click(computers.getByRole("combobox", { name: "All computers" }));
+    await expect.element(page.getByText("laptop", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("desk-pc", { exact: true })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
     await userEvent.click(local);
 
     await expect.element(screen.getByText("Desk thread")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
     expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([laptop]);
     await expect
-      .element(screen.getByRole("combobox", { name: /computers: WSL/ }))
+      .element(screen.getByRole("button", { name: /^Filter threads.*computers: WSL/ }))
       .toBeInTheDocument();
   });
 
@@ -747,13 +771,12 @@ describe("sidebar computer filter", () => {
     expect(row).toHaveAttribute("aria-label", expect.stringContaining("Computer locality unknown"));
 
     await openFilter(screen);
-    const computers = page.getByRole("group", { name: "Computers" });
     await expect
-      .element(computers.getByRole("button", { name: "WSL", exact: true }))
+      .element(filterRow("Computers").getByRole("button", { name: "WSL", exact: true }))
       .toHaveAttribute("aria-description", "Computer locality unknown");
   });
 
-  it("keeps a remembered choice, needs the project filter to match too, and clears on Show all", async () => {
+  it("keeps a remembered choice, needs the project filter to match too, and clears it all", async () => {
     using stack = new DisposableStack();
     computerFixture(stack, { chosen: [laptop] });
     await using screen = await render(sidebar());
@@ -762,21 +785,114 @@ describe("sidebar computer filter", () => {
 
     // beta lives on the desk server, which the computer filter leaves out: nothing matches both.
     await openFilter(screen);
-    await userEvent.click(page.getByRole("option", { name: /^beta/ }));
-    await expect.element(screen.getByText("Laptop thread")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Desk thread")).not.toBeInTheDocument();
-    await openFilter(screen);
-    await userEvent.click(page.getByRole("option", { name: /^alpha/ }));
+    const count = page.getByRole("dialog", { name: "Filter threads" }).getByRole("status");
+    await expect.element(count).toHaveTextContent("1 of 2 open threads");
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "beta" }));
+    await expect.element(count).toHaveTextContent("0 of 2 open threads");
+    await expect.element(screen.getByText("No open threads match the filters")).toBeVisible();
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
     await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
 
-    await openFilter(screen);
-    await userEvent.click(page.getByRole("option", { name: /^All projects/ }));
-    await openFilter(screen);
-    await userEvent.click(
-      page.getByRole("group", { name: "Computers" }).getByRole("button", { name: "Show all" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Clear", exact: true }));
     await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
     expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([]);
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+  });
+
+  it("filters by the only label there is", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { laptopTags: ["urgent"] });
+    stack.defer(() => localStorage.removeItem("weave:sidebar:label-filter"));
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(filterRow("Labels").getByRole("button", { name: "urgent" }));
+    await expect.element(screen.getByText("Desk thread")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+  });
+
+  it("says that the filter hides a thread that needs you, and shows it", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { chosen: [laptop], deskNeedsYou: true });
+    await using screen = await render(sidebar());
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
+    await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
+    await expect.element(screen.getByText("1 hidden thread needs you")).not.toBeInTheDocument();
+  });
+
+  it("goes to the listed parent of a hidden helper that needs you, also from a search", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { chosen: [desk], deskNeedsYou: true, deskHelps: true });
+    await using screen = await render(sidebar());
+    await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "zzz");
+    await expect.element(screen.getByText("No threads found")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+  });
+
+  it("keeps remote agents shown to go to one that needs you", async () => {
+    using stack = new DisposableStack();
+    localStorage.setItem("weave:sidebar:remote-subagents", JSON.stringify("show"));
+    stack.defer(() => localStorage.removeItem("weave:sidebar:remote-subagents"));
+    computerFixture(stack, { chosen: [laptop], deskNeedsYou: true, deskHelps: true });
+    await using screen = await render(sidebar());
+    await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
+    await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
+  });
+
+  it("lets go of a saved filter by a project with no threads", async () => {
+    using stack = new DisposableStack();
+    const settings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(settings));
+    computerFixture(stack, { noDeskThread: true });
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "beta" }));
+    await userEvent.click(page.getByRole("button", { name: "Save filter" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name of the filter" }), "Beta");
+    await userEvent.keyboard("{Enter}");
+    // The panel covers the button in a window this narrow.
+    (screen.getByRole("button", { name: "Show all projects" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
+    await expect.element(page.getByRole("button", { name: "Save filter" })).toBeVisible();
+  });
+
+  it("lets go of a saved filter cleared from the empty list", async () => {
+    using stack = new DisposableStack();
+    const settings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(settings));
+    computerFixture(stack, { chosen: [laptop] });
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "beta" }));
+    await userEvent.click(page.getByRole("button", { name: "Save filter" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name of the filter" }), "Nothing");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
+    await expect.element(page.getByRole("button", { name: "Save filter" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Nothing", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("goes back to a saved filter and leaves how the list looks alone", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { chosen: [desk] });
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(page.getByRole("button", { name: "Save filter" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name of the filter" }), "Desk only");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(page.getByRole("button", { name: "Clear", exact: true }));
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+
+    updateSidebarSetting("sidebarList", () => ({ ...DEFAULT_SIDEBAR_LIST, density: "detailed" }));
+    await userEvent.click(page.getByRole("button", { name: "Desk only", exact: true }));
+    await expect.element(screen.getByText("Laptop thread")).not.toBeInTheDocument();
+    expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([desk]);
+    expect(getClientSettings().sidebarList?.density).toBe("detailed");
   });
 
   it("shows the group projection for the chosen server while filtered", async () => {
@@ -808,7 +924,7 @@ describe("sidebar computer filter", () => {
     await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
     expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([laptop]);
     await expect
-      .element(screen.getByRole("combobox", { name: /computers: WSL/ }))
+      .element(screen.getByRole("button", { name: /^Filter threads.*computers: WSL/ }))
       .toBeInTheDocument();
   });
 });
