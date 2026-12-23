@@ -10,16 +10,16 @@ import { useEnvironments } from "../../state/environments";
 import { RelativeTime } from "../RelativeTime";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { ThreadSymbol } from "../ThreadTitle";
+import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { Button } from "../ui/button";
-import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   assignmentIsLive,
   assignmentSections,
   assignmentStateLabel,
-  type AssignmentState,
 } from "@weave/client-runtime/goal-runtime";
 import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
+import { assignmentWorkStatus } from "@weave/client-runtime/work-status";
 
 export function ThreadLink({ thread, title }: { thread: ScopedThreadRef; title: string }) {
   return (
@@ -45,24 +45,6 @@ export function LiveElapsed({ environmentId, at }: { environmentId: EnvironmentI
 
 /** Past attempts shown before the rest fold away. */
 const RECENT_LIMIT = 3;
-
-function AssignmentMarker({ state }: { state: AssignmentState }) {
-  if (state === "running")
-    return (
-      <span className="inline-flex shrink-0 text-info">
-        <Spinner size="xs" aria-label="Running" />
-      </span>
-    );
-  const fill =
-    state === "unknown"
-      ? "border border-dashed border-muted-foreground"
-      : state === "needs approval" || state === "needs input"
-        ? "bg-warning"
-        : assignmentIsLive(state)
-          ? "border border-info"
-          : "bg-muted-foreground/50";
-  return <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", fill)} />;
-}
 
 function AssignmentRow({
   assignment: { link, relation, shell, state, at },
@@ -100,7 +82,7 @@ function AssignmentRow({
   return (
     <li className="min-w-0 text-xs">
       <div className="flex h-6 min-w-0 items-center gap-1.5">
-        <AssignmentMarker state={state} />
+        <WorkStatusMark status={assignmentWorkStatus(state)} size="xs" decorative />
         <ThreadOpenLink
           className="flex min-w-0 flex-1 items-center gap-1 hover:underline"
           thread={link.thread}
@@ -112,11 +94,7 @@ function AssignmentRow({
         <span
           className={cn(
             "shrink-0 text-2xs tabular-nums",
-            state === "running"
-              ? "text-info-foreground"
-              : state === "needs approval" || state === "needs input"
-                ? "text-warning-foreground"
-                : "text-muted-foreground",
+            workStatusTextClass(assignmentWorkStatus(state)),
           )}
         >
           {assignmentStateLabel(state)}
@@ -148,7 +126,7 @@ function AssignmentRow({
           </Button>
         )}
       </div>
-      <p className="flex min-w-0 flex-wrap gap-x-2 ps-3 text-2xs text-muted-foreground">
+      <p className="flex min-w-0 flex-wrap gap-x-2 ps-4.5 text-2xs text-muted-foreground">
         {where && <span className="min-w-0 break-words">{where}</span>}
         <span className="inline-flex min-w-0 items-baseline gap-1">
           added by{" "}

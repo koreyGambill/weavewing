@@ -4,6 +4,10 @@ import { Badge } from "../ui/badge";
 import { scratchThreadFolder } from "@weave/client-runtime/state/projects";
 import { fileBasename } from "@weave/shared/path";
 import { ThreadGlyph } from "../ThreadGlyph";
+import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
+import { goalReason } from "@weave/client-runtime/goals";
+import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
+import { useOpenGoals } from "./useOpenGoals";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@weave/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -45,14 +49,11 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
-  CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
   GitBranchIcon,
-  MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
-  ShieldQuestionIcon,
   SquarePenIcon,
   TerminalIcon,
   Undo2Icon,
@@ -148,7 +149,6 @@ import {
   activeThreadBorder,
   draftPenClassName,
   draftSurfaceClassName,
-  SIDEBAR_NEED_CLASS_NAME,
   SIDEBAR_ARC_LINE,
   type SidebarFolderDepth,
   sidebarFolderEdge,
@@ -597,21 +597,6 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   ),
 };
 
-const TOP_STATUS_ICONS = {
-  working: CircleDashedIcon,
-  waiting: CircleDotDashedIcon,
-  input: MessageCircleQuestionIcon,
-  approval: ShieldQuestionIcon,
-  failed: CircleAlertIcon,
-  done: CircleCheckIcon,
-  woke: AlarmClockIcon,
-} as const;
-
-function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
-  const Icon = TOP_STATUS_ICONS[props.icon];
-  return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
-}
-
 type SidebarThreadRowProps = {
   navigationRowId?: string;
   thread: SidebarThreadSummary;
@@ -865,63 +850,55 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       isActive: props.isActive,
       isSelected,
     });
-  const topStatus =
-    status === "preparing" || status === "working"
-      ? {
-          label:
-            status === "preparing"
-              ? "Setting up"
-              : thread.goal?.status === "active"
-                ? "Goal"
-                : "Working",
-          icon: "working" as const,
-          className: "text-info-foreground",
-        }
-      : status === "waiting"
-        ? {
-            label: wait?.label ?? "Waiting",
-            icon: "waiting" as const,
-            className: "text-muted-foreground",
-          }
-        : status === "approval"
-          ? {
-              label: "Approval",
-              icon: "approval" as const,
-              className: "text-warning-foreground",
-            }
-          : status === "input"
-            ? {
-                label: "Input",
-                icon: "input" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
-              }
-            : status === "limited"
-              ? {
-                  label: "Limited",
-                  icon: "failed" as const,
-                  className: "text-warning-foreground",
-                }
-              : status === "failed"
-                ? {
-                    label: "Failed",
-                    icon: "failed" as const,
-                    className: "text-error-foreground",
-                  }
-                : isWoke
-                  ? {
-                      label: "Woke",
-                      icon: "woke" as const,
-                      className: "text-warning-foreground",
-                    }
-                  : // Its waiting chip says what the user owes, so a finished turn reads no Done.
-                    !needsDecision && isUnread
-                    ? {
-                        label: "Done",
-                        icon: "done" as const,
-                        className: "text-success-foreground",
-                      }
-                    : null;
-  const isWokeStatus = topStatus?.icon === "woke";
+  const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
+  const isBusy = status === "preparing" || status === "working";
+  const goals = useOpenGoals()(thread);
+  const mark = threadWorkStatus({
+    needsYou: need !== null,
+    working: isBusy,
+    waiting: status === "waiting",
+    // Its waiting chip says what the user owes, so a finished turn reads nothing more.
+    finished: status === "ready" && !needsDecision && isUnread,
+    goals,
+  });
+  const halted =
+    mark === "blocked" || mark === "paused"
+      ? (goals.find((goal) => goal.status === mark) ?? null)
+      : null;
+  const haltReason = halted && (goalReason(halted)?.reason ?? null);
+  const showsWoke = isWoke && status === "ready" && need === null;
+  const statusLabel =
+    status === "preparing"
+      ? "Setting up"
+      : status === "working"
+        ? thread.goal?.status === "active"
+          ? "Goal"
+          : "Working"
+        : status === "waiting"
+          ? (wait?.label ?? "Waiting")
+          : status === "approval"
+            ? "Approval"
+            : status === "input"
+              ? "Input"
+              : status === "limited"
+                ? "Limited"
+                : status === "failed"
+                  ? "Failed"
+                  : showsWoke
+                    ? "Woke"
+                    : mark === "done"
+                      ? "Finished"
+                      : null;
+  const markText =
+    mark === null
+      ? undefined
+      : halted
+        ? [WORK_STATUS[mark].word, haltReason].filter(Boolean).join(": ")
+        : need
+          ? `${WORK_STATUS[mark].word}: ${need.text}`
+          : mark === "done"
+            ? "Finished its last turn"
+            : (waitDetail ?? statusLabel ?? undefined);
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
@@ -1139,7 +1116,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
 
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: waitDetail ?? topStatus?.label ?? null,
+    statusLabel: (halted ? markText : waitDetail) ?? statusLabel,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
     localityLabel,
@@ -1351,9 +1328,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const smallGlyph = underArc || compact;
   // The lines under the title start where the title does, past the icon and its gap.
   const textIndent = "ps-6";
-  const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
   // Busy threads are what the user looks for, so only threads at rest step back.
-  const quiet = need === null && shouldRecede && status !== "working" && status !== "preparing";
+  const quiet = need === null && mark !== "blocked" && shouldRecede && !isBusy;
   const arcs = initiatives ?? [];
   const labels = fields.labels && thread.tags?.length ? thread.tags.join(", ") : null;
   const arcChoice = (named: boolean) =>
@@ -1556,22 +1532,18 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 className={cn(
                   "relative flex h-5 shrink-0 items-center justify-end gap-1 text-xs tabular-nums @max-[11rem]/thread-list:-ms-1.5",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
-                  !fields.need && need
-                    ? SIDEBAR_NEED_CLASS_NAME[need.tone]
-                    : topStatus && need === null
-                      ? topStatus.className
-                      : "text-sidebar-muted-foreground",
+                  isBusy && need === null
+                    ? workStatusTextClass("working")
+                    : "text-sidebar-muted-foreground",
                 )}
               >
-                {!fields.need && need ? (
-                  <CircleAlertIcon aria-hidden className="size-3.5" />
-                ) : wakeLabel !== null ? (
+                {wakeLabel !== null ? (
                   <span className="inline-flex items-center gap-1 text-info-foreground">
                     {/* The clock tells a wake time from an age at a glance. */}
                     <AlarmClockIcon aria-hidden className="size-3" />
                     {wakeLabel}
                   </span>
-                ) : isWokeStatus && need === null ? (
+                ) : showsWoke ? (
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -1586,29 +1558,26 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       <span role="status" className="sr-only">
                         Woke
                       </span>
-                      <TopStatusIcon icon="woke" className="size-3.5" />
+                      <AlarmClockIcon aria-hidden className="size-3.5 text-warning-foreground" />
                     </TooltipTrigger>
                     <TooltipPopup side="top">Woke. Dismiss this mark</TooltipPopup>
                   </Tooltip>
-                ) : topStatus && need === null ? (
-                  <>
-                    <span className="sr-only">{topStatus.label}</span>
-                    {/* The turning icon already says working, so the slot keeps only how long. */}
-                    {status === "working" || status === "preparing" ? (
-                      <span
-                        className={cn("@max-[11rem]/thread-list:hidden", !fields.time && "hidden")}
-                      >
-                        <RelativeTimeLabel timestamp={resolveWorkingStartedAt(thread)} />
-                      </span>
-                    ) : (
-                      <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
-                    )}
-                  </>
-                ) : (
+                ) : mark === null || mark === "working" || mark === "needs you" ? (
                   <span className={cn("@max-[11rem]/thread-list:hidden", !fields.time && "hidden")}>
-                    <RelativeTimeLabel timestamp={activityTimestamp} />
+                    <RelativeTimeLabel
+                      timestamp={
+                        isBusy && need === null
+                          ? resolveWorkingStartedAt(thread)
+                          : activityTimestamp
+                      }
+                    />
                   </span>
-                )}
+                ) : null}
+                {mark !== null &&
+                (wakeLabel === null || mark === "needs you" || mark === "blocked") &&
+                !(showsWoke && mark === "done") ? (
+                  <WorkStatusMark status={mark} text={markText} />
+                ) : null}
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
@@ -1623,6 +1592,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             {secondLine}
           </div>
           {need && fields.need ? <SidebarNeedLine need={need} className={textIndent} /> : null}
+          {haltReason && fields.need ? (
+            <span
+              className={cn("flex text-xs leading-4 text-sidebar-muted-foreground", textIndent)}
+            >
+              <span className="min-w-0 truncate">{haltReason}</span>
+            </span>
+          ) : null}
           {rowActions(
             cn("end-1 h-5 bg-sidebar", compact ? "top-0.5" : "top-1.5"),
             arcNames === null ? arcChoice(false) : null,

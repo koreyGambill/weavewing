@@ -54,6 +54,7 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { formatWorktreePathForDisplay } from "../worktreeCleanup";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { WorkStatusMark, workStatusTextClass } from "./WorkStatusMark";
 import { useThreadWaitTitles } from "./sidebar/useThreadWait";
 import {
   PULL_REQUEST_STATE_PRESENTATION,
@@ -660,36 +661,7 @@ export function ThreadWorktreeIndicator({
   );
 }
 
-function ThreadStatusLabel({
-  status,
-  compact = false,
-}: {
-  status: ThreadStatusPill;
-  compact?: boolean;
-}) {
-  if (compact) {
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <span
-              role="img"
-              aria-label={status.detail ?? status.label}
-              className={`inline-flex size-3.5 shrink-0 items-center justify-center ${status.colorClass}`}
-            />
-          }
-        >
-          <span
-            className={`size-[9px] rounded-full ${status.dotClass} ${
-              status.pulse ? "motion-safe:animate-status-pulse" : ""
-            }`}
-          />
-        </TooltipTrigger>
-        <TooltipPopup side="top">{status.detail ?? status.label}</TooltipPopup>
-      </Tooltip>
-    );
-  }
-
+function ThreadStatusLabel({ status }: { status: ThreadStatusPill }) {
   return (
     <Tooltip>
       <TooltipTrigger
@@ -697,15 +669,14 @@ function ThreadStatusLabel({
           <span
             role="img"
             aria-label={status.detail ?? status.label}
-            className={`inline-flex items-center gap-1 text-3xs ${status.colorClass}`}
+            className={cn(
+              "inline-flex items-center gap-1 text-3xs",
+              workStatusTextClass(status.status),
+            )}
           />
         }
       >
-        <span
-          className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
-            status.pulse ? "motion-safe:animate-status-pulse" : ""
-          }`}
-        />
+        <WorkStatusMark status={status.status} size="xs" decorative />
         <span className="hidden md:inline">{status.label}</span>
       </TooltipTrigger>
       <TooltipPopup side="top">{status.detail ?? status.label}</TooltipPopup>

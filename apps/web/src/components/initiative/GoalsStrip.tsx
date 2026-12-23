@@ -25,7 +25,6 @@ import { useThreadShell, useThreadShells } from "../../state/entities";
 import { environmentsAtom } from "../../state/environments";
 import { groupProjectionsAtom } from "../../state/groups";
 import { ComposerLocalArea } from "../chat/ComposerLocalArea";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { GoalRow, GoalStatusBadge } from "./GoalRows";
 import { InitiativeBrowser } from "./InitiativeBrowser";
@@ -134,22 +133,25 @@ export function ThreadGoalsArea({
         goals.kind === "helping" ? undefined : (
           <span className="flex flex-wrap items-center gap-1">
             {counts.open === 0 && <span className="text-muted-foreground">none open</span>}
-            {onYou && <GoalStatusBadge status="needs_you">{onYou}</GoalStatusBadge>}
+            {onYou && <GoalStatusBadge status="needs you">{onYou}</GoalStatusBadge>}
             {counts.marked > 0 && (
-              <GoalStatusBadge status={null}>{counts.marked} marked</GoalStatusBadge>
+              <GoalStatusBadge status="needs you">{counts.marked} marked</GoalStatusBadge>
             )}
             {counts.working > 0 && (
-              <Badge size="sm" variant="info">
+              <GoalStatusBadge status="working">
                 {counts.working} {counts.working === 1 ? "thread" : "threads"} working
-              </Badge>
+              </GoalStatusBadge>
             )}
             {counts.open > 0 && (
-              <GoalStatusBadge status={null}>
+              <GoalStatusBadge status="open">
                 {counts.open} open {counts.open === 1 ? "goal" : "goals"}
               </GoalStatusBadge>
             )}
             {counts.recorded.map(({ status, count, label }) => (
-              <GoalStatusBadge key={status ?? ""} status={status}>
+              <GoalStatusBadge
+                key={status ?? ""}
+                status={status === "blocked" ? "blocked" : "paused"}
+              >
                 {count} {label}
               </GoalStatusBadge>
             ))}

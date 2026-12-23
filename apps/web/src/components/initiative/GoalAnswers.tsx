@@ -1,7 +1,6 @@
 import type { EnvironmentId, GoalCheck } from "@weave/contracts";
 import {
   GOAL_ASK_ACTION,
-  GOAL_BRIEF_STATUS_LABEL,
   goalAskDetail,
   goalAskExcerpt,
   goalCheckDetail,
@@ -13,25 +12,11 @@ import {
   goalTestedElsewhere,
   type GoalAsk,
   type GoalBrief,
-  type GoalBriefStatus,
 } from "@weave/client-runtime/goal-brief";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { assignmentStateLabel } from "@weave/client-runtime/goal-runtime";
 import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  CircleCheckIcon,
-  CircleDashedIcon,
-  CircleIcon,
-  CircleMinusIcon,
-  CirclePauseIcon,
-  CircleQuestionMarkIcon,
-  ClockIcon,
-  MinusIcon,
-  OctagonXIcon,
-  XIcon,
-} from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CircleIcon, ClockIcon, MinusIcon, XIcon } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
@@ -43,28 +28,6 @@ import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { LiveElapsed } from "./GoalAssignments";
 import { useGoalDoubts, useOpenGoalRequest } from "./GoalRequestList";
-
-const STATUS_ICON = {
-  "needs you": { icon: CircleQuestionMarkIcon, tone: "text-warning" },
-  blocked: { icon: OctagonXIcon, tone: "text-destructive" },
-  paused: { icon: CirclePauseIcon, tone: "text-muted-foreground" },
-  open: { icon: CircleDashedIcon, tone: "text-muted-foreground" },
-  done: { icon: CircleCheckIcon, tone: "text-success" },
-  dropped: { icon: CircleMinusIcon, tone: "text-muted-foreground" },
-} as const;
-
-/** An opened goal's one status, told apart by shape as well as color. */
-export function GoalStatusMark({ status }: { status: GoalBriefStatus }) {
-  const label = GOAL_BRIEF_STATUS_LABEL[status];
-  if (status === "working")
-    return (
-      <span className="inline-flex shrink-0 text-info">
-        <Spinner size="sm" aria-label={label} />
-      </span>
-    );
-  const { icon: Icon, tone } = STATUS_ICON[status];
-  return <Icon role="img" aria-label={label} className={cn("size-3.5 shrink-0", tone)} />;
-}
 
 const CHECK_ICON = {
   passed: { label: "Passed", icon: CheckIcon, tone: "text-success" },

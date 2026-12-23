@@ -17,30 +17,12 @@ import {
   assignmentIsLive,
   assignmentState,
   assignmentStateLabel,
+  goalRuntimeLabel,
   type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
 import { goalFinished, goalReason, goalStale, type InitiativeGoalRow } from "./goals.ts";
-
-/** An opened goal's one status, from what it needs, its record and its threads. */
-export type GoalBriefStatus =
-  | "working"
-  | "needs you"
-  | "blocked"
-  | "paused"
-  | "open"
-  | "done"
-  | "dropped";
-
-export const GOAL_BRIEF_STATUS_LABEL: Record<GoalBriefStatus, string> = {
-  working: "Working",
-  "needs you": "Needs you",
-  blocked: "Blocked",
-  paused: "Paused",
-  open: "Open",
-  done: "Done",
-  dropped: "Dropped",
-};
+import { WORK_STATUS, type WorkStatus } from "./workStatus.ts";
 
 export type GoalAsk =
   | {
@@ -443,6 +425,73 @@ function sentence(clauses: ReadonlyArray<string | null>) {
 const WORKING_STATES: ReadonlySet<AssignmentState> = new Set(["running", "starting"]);
 const FAILED_STATES: ReadonlySet<AssignmentState> = new Set(["failed", "interrupted", "cancelled"]);
 
+/** The threads at work on a goal, running ones first. One stopped on the user is an ask instead. */
+function activeWorkers(workers: readonly GoalWorker[]) {
+  const live = workers.filter(
+    ({ state }) => assignmentIsLive(state) && state !== "needs approval" && state !== "needs input",
+  );
+  return [
+    ...live.filter(({ state }) => WORKING_STATES.has(state)),
+    ...live.filter(({ state }) => !WORKING_STATES.has(state)),
+  ];
+}
+
+function standing(
+  { goal, status }: Pick<GoalBriefRow, "goal" | "status">,
+  asks: readonly GoalAsk[],
+  [first]: readonly GoalWorker[],
+): WorkStatus {
+  if (goal.status === "done" || goal.status === "dropped") return goal.status;
+  if (asks.length > 0 || status.kind === "marked") return "needs you";
+  if (goal.status === "blocked" || goal.status === "paused") return goal.status;
+  if (first === undefined) return "open";
+  return WORKING_STATES.has(first.state) ? "working" : "waiting";
+}
+
+/** A goal's one status, from what it needs, its record and its threads: closed, opened or mapped. */
+export function goalWorkStatus(
+  row: Pick<GoalBriefRow, "goal" | "status" | "requests" | "assignments">,
+  context: Pick<GoalBriefContext, "threads" | "live">,
+): WorkStatus {
+  const { workers } = goalWorkers(row, { ...context, now: 0 });
+  return standing(row, goalAsks(row, context), activeWorkers(workers));
+}
+
+/** A goal's status in words, for its mark's tooltip and name. */
+export function goalWorkStatusText(
+  row: Pick<InitiativeGoalRow, "goal" | "status" | "runtime">,
+  status: WorkStatus,
+) {
+  const { word } = WORK_STATUS[status];
+  const { count, kind } = row.status;
+  const agents = goalRuntimeLabel(row.runtime);
+  const halted = goalReason(row.goal);
+  switch (status) {
+    case "needs you": {
+      const need =
+        kind === "marked"
+          ? `${word}, without saying why`
+          : count > 0
+            ? `${word}: ${count} ${count === 1 ? "question" : "questions"}`
+            : `${word}: a thread waits for your answer`;
+      return halted ? `${need} · ${halted.label}: ${halted.reason}` : need;
+    }
+    case "blocked":
+    case "paused":
+      return halted ? `${word}: ${halted.reason}` : word;
+    case "open":
+      return row.runtime.unknown > 0
+        ? `${word}, and nobody is known to be working on it`
+        : `${word}, nobody is working on it`;
+    case "waiting":
+      return `${word}: an agent is on it, but not running`;
+    case "working":
+      return agents ? `${word}: ${agents}` : word;
+    default:
+      return word;
+  }
+}
+
 /** When a thread's latest work outdates a note: once it started, or failed after the note. */
 function outdatesAt({ state, at, startedAt }: GoalWorker) {
   if (state === "unknown" || state === "idle") return null;
@@ -461,28 +510,10 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const closed = goal.status === "done" || goal.status === "dropped";
   const { workers, unknown, archived } = goalWorkers(row, context);
   const asks = goalAsks(row, context);
-  const live = closed
-    ? []
-    : workers.filter(
-        ({ state }) =>
-          assignmentIsLive(state) && state !== "needs approval" && state !== "needs input",
-      );
-  const threads = [
-    ...live.filter(({ state }) => WORKING_STATES.has(state)),
-    ...live.filter(({ state }) => !WORKING_STATES.has(state)),
-  ];
+  const threads = closed ? [] : activeWorkers(workers);
   const working = threads[0] !== undefined && WORKING_STATES.has(threads[0].state);
   const recorded = goal.status;
-  const status: GoalBriefStatus =
-    recorded === "done" || recorded === "dropped"
-      ? recorded
-      : asks.length > 0 || row.status.kind === "marked"
-        ? "needs you"
-        : recorded === "blocked" || recorded === "paused"
-          ? recorded
-          : working
-            ? "working"
-            : "open";
+  const status = standing(row, asks, threads);
 
   const lead = goalNoteLead(goal.notes);
   const notedAt = goal.notesEditedAt;

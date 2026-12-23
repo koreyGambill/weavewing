@@ -17,6 +17,7 @@ function row(key: string, overrides: Partial<WorkmapThread> = {}): WorkmapThread
     ref: { environmentId: home, threadId: ThreadId.make(key) },
     title: key,
     state: "working",
+    status: "working",
     lead: false,
     parentKey: null,
     depth: 0,

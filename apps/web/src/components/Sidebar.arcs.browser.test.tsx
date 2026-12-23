@@ -56,6 +56,8 @@ async function mountArcs(
     nested?: boolean;
     /** Pins the lead, which leads only the second arc, and puts the open thread in both arcs. */
     pinnedLead?: boolean;
+    /** Gives the first arc a blocked goal, with or without the open thread on it. */
+    blockedGoal?: "with thread" | "alone";
   } = {},
 ) {
   await page.viewport(1440, 900);
@@ -100,6 +102,12 @@ async function mountArcs(
     arc("Led arc", 0, options.pinnedLead !== true, options.nested ? folder.id : null),
     arc("Second led arc", 1, true),
   ];
+  const stuck = {
+    ...arc("Ship it", 0, false, arcs[0]!.id),
+    kind: "goal" as const,
+    status: "blocked" as const,
+    statusReason: "Waits for the app store",
+  };
   const groupCommands = vi.fn();
   const member = (group: { readonly id: GroupId }, thread: FakeThread) => ({
     id: GroupMembershipId.make(randomUUID()),
@@ -113,10 +121,20 @@ async function mountArcs(
   });
   const snapshot: GroupProjection = {
     sequence: 1,
-    groups: [...arcs, folder, ...(options.nested ? [outer] : [])],
+    groups: [
+      ...arcs,
+      folder,
+      ...(options.nested ? [outer] : []),
+      ...(options.blockedGoal ? [stuck] : []),
+    ],
     memberships: options.pinnedLead
       ? [member(arcs[0]!, loose), member(arcs[1]!, lead), member(arcs[1]!, loose)]
-      : arcs.map((group) => member(group, lead)),
+      : [
+          ...arcs.map((group) => member(group, lead)),
+          ...(options.blockedGoal === "with thread"
+            ? [member(arcs[0]!, loose), member(stuck, loose)]
+            : []),
+        ],
   };
   stack.use(
     installFakeEnvironment([lead, loose], {
@@ -205,6 +223,34 @@ it("lists a thread under one of its arcs, names the others, and opens it from wh
   await expect.element(need).toBeVisible();
   await act(() => (need.element() as HTMLElement).click());
   await expect.poll(() => router.state.location.pathname).toContain(lead.id);
+});
+
+it("shows a blocked goal on its thread's row, and on the arc once no row or symbol does", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { loose } = await mountArcs(stack, { blockedGoal: "with thread" });
+  const row = page.getByTestId("sidebar-row-quiet").filter({ hasText: "Waits for the app store" });
+  await expect.element(row).toBeVisible();
+  expect(row.element().closest("[data-thread-item]")!.getAttribute("data-thread-item")).toContain(
+    loose.id,
+  );
+  await expect
+    .element(row.getByRole("img", { name: "Blocked: Waits for the app store" }))
+    .toBeVisible();
+  const arc = page
+    .getByTestId("sidebar-arc-heading")
+    .getByRole("button", { name: "Led arc", exact: true });
+  await act(() => (arc.element() as HTMLElement).click());
+  await expect
+    .element(page.getByRole("button", { name: /^Open Thread loose, blocked/ }))
+    .toBeVisible();
+});
+
+it("marks an arc whose blocked goal has no thread", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountArcs(stack, { blockedGoal: "alone" });
+  await expect
+    .element(page.getByTestId("sidebar-arc-heading").getByRole("img", { name: "1 blocked goal" }))
+    .toBeVisible();
 });
 
 it("highlights the folder an arc is dragged over in Recency, and moves the arc there", async () => {

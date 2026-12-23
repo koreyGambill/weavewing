@@ -19,6 +19,7 @@ import {
   type SidebarDropBlock,
   orderArcSymbols,
   sidebarArcSummary,
+  sidebarFolderStatus,
   type SidebarArcThread,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
@@ -602,7 +603,7 @@ describe("what an arc's heading says", () => {
     needsYou: 0,
     working: 0,
     finished: 0,
-    goals: { done: 0, total: 0 },
+    goals: { done: 0, total: 0, blocked: 0 },
     paused: false,
   };
 
@@ -614,26 +615,32 @@ describe("what an arc's heading says", () => {
         needsYou: 1,
         working: 2,
         finished: 3,
-        goals: { done: 3, total: 7 },
+        goals: { done: 3, total: 7, blocked: 1 },
       }).map(({ text }) => text),
-    ).toEqual(["1 needs you", "2 working", "3 finished", "3 of 7 done"]);
+    ).toEqual(["1 needs you", "1 blocked", "2 working", "3 finished", "3 of 7 done"]);
   });
 
-  it("orders symbols by need, then work", () => {
+  it("orders symbols by what to look at first, and marks a closed folder with that", () => {
     const symbols = [
-      { thread: "lead", state: "quiet" },
-      { thread: "idle", state: "quiet" },
+      { thread: "lead", state: null },
+      { thread: "halted", state: "paused" },
       { thread: "busy", state: "working" },
-      { thread: "asks", state: "need" },
-      { thread: "ended", state: "finished" },
+      { thread: "stuck", state: "blocked" },
+      { thread: "asks", state: "needs you" },
+      { thread: "ended", state: "done" },
     ] as const;
-    expect(orderArcSymbols(symbols).map(({ thread }) => thread)).toEqual([
+    const ordered = orderArcSymbols(symbols);
+    expect(ordered.map(({ thread }) => thread)).toEqual([
       "asks",
+      "stuck",
       "busy",
       "ended",
+      "halted",
       "lead",
-      "idle",
     ]);
+    expect(sidebarFolderStatus(symbols)).toBe("needs you");
+    expect(sidebarFolderStatus(ordered.slice(1))).toBe("blocked");
+    expect(sidebarFolderStatus(ordered.slice(4))).toBeNull();
   });
 });
 

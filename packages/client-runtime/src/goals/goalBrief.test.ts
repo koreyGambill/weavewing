@@ -278,7 +278,7 @@ describe("goalBrief", () => {
     });
     expect(threads.map(({ title }) => title)).toEqual(["Runner", "Queued"]);
     expect(status).toBe("working");
-    expect(brief({ assignments: [thread("Queued", "queued")] }).status).toBe("open");
+    expect(brief({ assignments: [thread("Queued", "queued")] }).status).toBe("waiting");
   });
 
   it("puts every approval first, never folds one, and names the request to open", () => {
@@ -473,7 +473,7 @@ describe("goalBrief", () => {
       };
       const shown = brief({ goal: noted, assignments: [member] }, [lead, far]);
       expect(shown.asks).toEqual([]);
-      expect(shown.status).toBe("open");
+      expect(shown.status).toBe("waiting");
       expect(shown.now).toEqual({
         text: "Far is on a computer that is offline, so its state is unknown",
         at: null,

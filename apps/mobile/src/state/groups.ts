@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { openGoalsOfThread } from "@weave/client-runtime/goals";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
 import {
   createEnvironmentGuardedRpcQueryAtomFamily,
@@ -8,7 +9,9 @@ import {
   AuthOrchestrationReadScope,
   WS_METHODS,
   type EnvironmentId,
+  type Group,
   type GroupId,
+  type ThreadId,
 } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -30,6 +33,16 @@ export function useGroupProjection(environmentId: EnvironmentId) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   return useEnvironmentQuery(canRead ? groupProjectionLive({ environmentId, input: {} }) : null)
     .data;
+}
+
+const NO_GOALS: readonly Group[] = [];
+
+/** The open goals a thread works on, which say whether it is blocked or paused. */
+export function useOpenGoals(thread: { environmentId: EnvironmentId; id: ThreadId }) {
+  const projection = useGroupProjection(thread.environmentId);
+  return projection
+    ? openGoalsOfThread(projection, { environmentId: thread.environmentId, threadId: thread.id })
+    : NO_GOALS;
 }
 
 const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {

@@ -4,6 +4,7 @@ import { initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import { type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
 import type {
   EnvironmentId,
   Group,
@@ -34,7 +35,13 @@ export interface SidebarArc<T> {
   readonly threads: readonly T[];
   /** Threads that belong here too, but show under another heading. */
   readonly elsewhere: readonly T[];
-  readonly goals: { readonly done: number; readonly total: number };
+  readonly goals: SidebarArcGoals;
+}
+
+export interface SidebarArcGoals {
+  readonly done: number;
+  readonly total: number;
+  readonly blocked: number;
 }
 
 /** A thread the user placed among the arcs, rather than below them. */
@@ -371,6 +378,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         goals: {
           done: goals.filter(({ goal }) => goal.status === "done").length,
           total: goals.length,
+          blocked: goals.filter(({ goal }) => goal.status === "blocked").length,
         },
       },
     ];
@@ -700,12 +708,12 @@ export interface SidebarArcFacts {
   readonly working: number;
   /** Runs that ended since the user last looked. */
   readonly finished: number;
-  readonly goals: { readonly done: number; readonly total: number };
+  readonly goals: SidebarArcGoals;
   readonly paused: boolean;
 }
 
 export interface SidebarArcSummaryPart {
-  readonly tone: "need" | "working" | "finished" | "quiet";
+  readonly tone: "need" | "blocked" | "working" | "finished" | "quiet";
   readonly text: string;
 }
 
@@ -718,6 +726,7 @@ export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart
   if (needsYou > 0) {
     parts.push({ tone: "need", text: `${needsYou} ${needsYou === 1 ? "needs" : "need"} you` });
   }
+  if (goals.blocked > 0) parts.push({ tone: "blocked", text: `${goals.blocked} blocked` });
   if (working > 0) parts.push({ tone: "working", text: `${working} working` });
   if (finished > 0) parts.push({ tone: "finished", text: `${finished} finished` });
   if (paused) parts.push({ tone: "quiet", text: PAUSED });
@@ -794,14 +803,22 @@ export function mostUrgentNeed<K>(
 
 export interface SidebarArcSymbol<T> {
   readonly thread: T;
-  readonly state: "need" | "working" | "finished" | "quiet";
+  readonly state: WorkStatus | null;
 }
 
-const SYMBOL_RANK = { need: 0, working: 1, finished: 2, quiet: 3 } as const;
-
-/** Orders an arc's symbols so the few that fit are the ones to look at: needs, then working. */
+/** Orders an arc's symbols so the few that fit are the ones to look at. */
 export function orderArcSymbols<T>(
   symbols: ReadonlyArray<SidebarArcSymbol<T>>,
 ): SidebarArcSymbol<T>[] {
-  return symbols.toSorted((a, b) => SYMBOL_RANK[a.state] - SYMBOL_RANK[b.state]);
+  return symbols.toSorted((a, b) => workStatusRank(a.state) - workStatusRank(b.state));
+}
+
+/** The one mark on a closed folder: its most urgent thread. Waiting and paused ones stay quiet. */
+export function sidebarFolderStatus(
+  symbols: ReadonlyArray<Pick<SidebarArcSymbol<unknown>, "state">>,
+): WorkStatus | null {
+  const [first] = symbols
+    .map(({ state }) => state)
+    .toSorted((a, b) => workStatusRank(a) - workStatusRank(b));
+  return first === "waiting" || first === "paused" ? null : (first ?? null);
 }

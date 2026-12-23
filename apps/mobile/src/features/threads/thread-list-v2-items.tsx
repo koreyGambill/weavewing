@@ -122,6 +122,8 @@ import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
 import { threadRowStatusPresentation } from "./thread-row-status";
+import { useOpenGoals } from "../../state/groups";
+import { WorkStatusMark } from "./WorkStatusMark";
 
 // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
 const TABULAR_DURATION_STYLE = {
@@ -769,6 +771,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     thread.goal?.status === "active",
     isUnread,
     waitDetail,
+    useOpenGoals(thread),
   );
   const glyphWorking = resolveThreadListV2GlyphWorking(thread, rawStatus);
   const recede = shouldRecedeThreadRow({ status, selected, working: glyphWorking });
@@ -1483,19 +1486,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               </Pressable>
             ) : statusLabel ? (
               <View className="flex-row items-center gap-1">
-                {status !== "working" ? (
-                  <SymbolView
-                    name={statusLabel.icon}
-                    size={13}
-                    tintColorClassName={
-                      selected
-                        ? selectedThreadRowColors.iconTintClassName
-                        : statusLabel.iconTintClassName
-                    }
-                    type="monochrome"
-                    weight="semibold"
-                  />
-                ) : null}
+                <WorkStatusMark
+                  status={statusLabel.status}
+                  size={13}
+                  tintClassName={selected ? selectedThreadRowColors.iconTintClassName : undefined}
+                />
                 <Text
                   className={cn(
                     "text-xs font-weave-bold",
@@ -1755,6 +1750,7 @@ export function RecentThreadRow(
     thread.goal?.status === "active",
     isUnread,
     waitDetail,
+    useOpenGoals(thread),
   );
   const timeLabel = relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
@@ -1846,13 +1842,7 @@ export function RecentThreadRow(
             {thread.pinnedAt ? (
               <SymbolView name="pin" size={11} tintColorClassName="accent-icon-muted" />
             ) : null}
-            {statusLabel && status !== "working" ? (
-              <SymbolView
-                name={statusLabel.icon}
-                size={13}
-                tintColorClassName={statusLabel.iconTintClassName}
-              />
-            ) : null}
+            {statusLabel ? <WorkStatusMark status={statusLabel.status} size={13} /> : null}
             <Text
               className={cn(
                 "text-xs tabular-nums",

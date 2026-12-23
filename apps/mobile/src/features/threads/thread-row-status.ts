@@ -1,56 +1,30 @@
-import type { AppSymbolName } from "../../components/ui/AppSymbol";
+import { threadWorkStatus, type WorkStatus } from "@weave/client-runtime/work-status";
+import type { Group } from "@weave/contracts";
+
 import type { ThreadListV2Status } from "./threadListV2";
 
 interface StatusLabel {
-  // Null when the icon and timer carry the status on their own.
+  // Null when the mark and timer carry the status on their own.
   readonly label: string | null;
-  readonly icon: AppSymbolName;
+  readonly status: WorkStatus;
   readonly className: string;
-  readonly iconTintClassName: string;
 }
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> = {
-  approval: {
-    label: "Approval",
-    icon: "exclamationmark.shield",
-    className: "text-warning-foreground",
-    iconTintClassName: "accent-warning-foreground",
-  },
-  input: {
-    label: "Input",
-    icon: "questionmark.bubble",
-    className: "text-adaptive-indigo-600-300",
-    iconTintClassName: "accent-adaptive-indigo-600-300",
-  },
-  working: {
-    label: null,
-    icon: "circle.dashed",
-    className: "text-adaptive-sky-600-400",
-    iconTintClassName: "accent-adaptive-sky-600-400",
-  },
-  waiting: {
-    label: null,
-    icon: "circle.dashed.inset.filled",
-    className: "text-foreground-muted",
-    iconTintClassName: "accent-foreground-muted",
-  },
-  failed: {
-    label: "Failed",
-    icon: "exclamationmark.circle",
-    className: "text-danger-foreground",
-    iconTintClassName: "accent-danger-foreground",
-  },
-  limited: {
-    label: "Limited",
-    icon: "exclamationmark.circle",
-    className: "text-warning-foreground",
-    iconTintClassName: "accent-warning-foreground",
-  },
+  approval: { label: "Approval", status: "needs you", className: "text-warning-foreground" },
+  input: { label: "Input", status: "needs you", className: "text-warning-foreground" },
+  working: { label: null, status: "working", className: "text-adaptive-sky-600-400" },
+  waiting: { label: null, status: "waiting", className: "text-foreground-muted" },
+  failed: { label: "Failed", status: "needs you", className: "text-danger-foreground" },
+  limited: { label: "Limited", status: "needs you", className: "text-warning-foreground" },
 };
+const HALTED_LABEL = {
+  blocked: { label: "Blocked", status: "blocked", className: "text-danger-foreground" },
+  paused: { label: "Paused", status: "paused", className: "text-foreground-muted" },
+} as const satisfies Partial<Record<WorkStatus, StatusLabel>>;
 const DONE_STATUS_LABEL: StatusLabel = {
   label: "Done",
-  icon: "checkmark.circle",
+  status: "done",
   className: "text-adaptive-emerald-700-300",
-  iconTintClassName: "accent-adaptive-emerald-700-300",
 };
 
 export function threadRowStatusPresentation(
@@ -59,13 +33,24 @@ export function threadRowStatusPresentation(
   isUnread: boolean,
   /** What a waiting thread waits on; the icon alone carries it visually. */
   waitDetail: string | null = null,
+  /** The open goals the thread works on. */
+  goals: ReadonlyArray<Pick<Group, "status">> = [],
 ) {
-  const marker = STATUS_LABEL_BY_STATUS[status] ?? (isUnread ? DONE_STATUS_LABEL : undefined);
+  const own = STATUS_LABEL_BY_STATUS[status] ?? (isUnread ? DONE_STATUS_LABEL : undefined);
+  const standing = threadWorkStatus({
+    needsYou: own?.status === "needs you",
+    working: own?.status === "working",
+    waiting: own?.status === "waiting",
+    finished: own?.status === "done",
+    goals,
+  });
+  const marker = standing === "blocked" || standing === "paused" ? HALTED_LABEL[standing] : own;
   if (!marker) return undefined;
-  const label = status === "working" && activeGoal ? "Goal" : marker.label;
+  const label = marker.status === "working" && activeGoal ? "Goal" : marker.label;
   return {
     ...marker,
     label,
-    accessibilityLabel: label ?? (status === "waiting" ? (waitDetail ?? "Waiting") : "Working"),
+    accessibilityLabel:
+      label ?? (marker.status === "waiting" ? (waitDetail ?? "Waiting") : "Working"),
   };
 }

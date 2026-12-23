@@ -5,22 +5,19 @@ import {
   goalFinished,
   goalNow,
   goalReason,
-  goalStatusSentence,
   goalStripCounts,
   visibleGoalRows,
   type InitiativeGoalRow,
 } from "@weave/client-runtime/goals";
 
-export type GoalSummaryTone = "warning" | "primary" | "muted";
+export type GoalSummaryTone = "warning" | "danger" | "primary" | "muted";
 
 /**
  * The collapsed line's second text: what waits on the user, else what is happening now. `halt`
  * carries a recorded pause or block, with its reason, whenever `text` speaks of something else, such
  * as a session still running, so neither hides the other.
  */
-export function goalLineDetail(
-  row: Parameters<typeof goalNow>[0] & Parameters<typeof goalStatusSentence>[0],
-) {
+export function goalLineDetail(row: Parameters<typeof goalNow>[0]) {
   const recorded = row.goal.status;
   const halted = goalReason(row.goal);
   const haltText =
@@ -34,7 +31,10 @@ export function goalLineDetail(
   if (row.status.kind === "on you" || row.status.kind === "marked")
     return {
       kind: null,
-      text: goalStatusSentence(row),
+      text:
+        row.status.kind === "marked"
+          ? "marked needs you, no question tagged"
+          : `${row.status.count} ${row.status.count === 1 ? "question" : "questions"} on you`,
       tone: "warning" as const,
       at: null,
       live: false,
@@ -70,8 +70,8 @@ export function goalSummaryParts(
       text: `${counts.open} open ${counts.open === 1 ? "goal" : "goals"}`,
       tone: "muted",
     });
-  for (const { count, label } of counts.recorded)
-    parts.push({ text: `${count} ${label}`, tone: "muted" });
+  for (const { status, count, label } of counts.recorded)
+    parts.push({ text: `${count} ${label}`, tone: status === "blocked" ? "danger" : "muted" });
   return parts.length > 0 ? parts : [{ text: "none open", tone: "muted" }];
 }
 

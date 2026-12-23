@@ -400,6 +400,29 @@ describe("buildWorkmap thread state", () => {
   });
 });
 
+it("marks an idle thread with what holds its goal up, and only while the goal is open", () => {
+  const arc = group(1);
+  const goal = (n: number, status: Group["status"]) =>
+    group(n, { kind: "goal", parentId: arc.id, status });
+  const goals = [goal(2, "blocked"), goal(3, "paused"), goal(4, "active"), goal(5, "done")];
+  const { lanes } = buildWorkmap({
+    threads: goals.map(({ name }) => thread(name, { runtime: null })),
+    groups: projection(
+      [arc, ...goals],
+      goals.map((entry) => member(entry, entry.name)),
+    ),
+    scope: null,
+    showSettled: false,
+    now,
+  });
+  expect(lanes[0]!.threads.map(({ state, status }) => [state, status])).toEqual([
+    ["idle", "blocked"],
+    ["idle", "paused"],
+    ["idle", "open"],
+    ["idle", "open"],
+  ]);
+});
+
 describe("buildWorkmap waits", () => {
   const blockedSince = (ms: number) => runtime("running", new Date(now - ms).toISOString());
 

@@ -1,6 +1,16 @@
 import { expect, it } from "vite-plus/test";
 import { threadRowStatusPresentation } from "./thread-row-status";
 
+it.each([
+  ["blocked", "Blocked", "blocked"],
+  ["paused", "Paused", "paused"],
+  ["active", "Done", "done"],
+] as const)("reads a finished turn on a goal recorded %s as %s", (recorded, label, status) => {
+  expect(
+    threadRowStatusPresentation("ready", false, true, null, [{ status: recorded }]),
+  ).toMatchObject({ label, status, accessibilityLabel: label });
+});
+
 it("labels a working goal and announces a blocked thread as waiting", () => {
   expect(threadRowStatusPresentation("working", true, false)).toMatchObject({
     label: "Goal",

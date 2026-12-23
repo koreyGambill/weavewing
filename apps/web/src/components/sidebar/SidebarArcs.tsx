@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import {
   type DragEvent,
@@ -21,10 +22,12 @@ import {
   resolveThreadLastVisitedAt,
 } from "../Sidebar.logic";
 import { ThreadGlyph } from "../ThreadGlyph";
+import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   mostUrgentNeed,
+  sidebarArcsOf,
   sidebarArcSummary,
   type SidebarArc,
   type SidebarArcArea,
@@ -36,6 +39,7 @@ import {
   type SidebarArcSymbol,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
+import { useOpenGoals } from "./useOpenGoals";
 import type { SidebarFields } from "./sidebarFields";
 import { arcGoalsText, SidebarArcMark, SidebarFolderMark } from "./SidebarHeadingMarks";
 import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
@@ -50,9 +54,10 @@ import {
 type Thread = EnvironmentThreadShell;
 
 const SUMMARY_CLASS_NAME: Record<SidebarArcSummaryPart["tone"], string> = {
-  need: "font-medium text-warning-foreground",
-  working: "text-info-foreground",
-  finished: "text-success-foreground",
+  need: `font-medium ${workStatusTextClass("needs you")}`,
+  blocked: `font-medium ${workStatusTextClass("blocked")}`,
+  working: workStatusTextClass("working"),
+  finished: workStatusTextClass("done"),
   quiet: "text-sidebar-muted-foreground",
 };
 
@@ -85,18 +90,24 @@ export function SidebarNeedLine({
   );
 }
 
-/** Marks a closed heading that needs the user where no symbol does. Words can wrap out of sight. */
-function NeedDot() {
+/** Marks a heading where no symbol or row does. Words can wrap out of sight. */
+function HeadingMark({ status, text }: { status: "needs you" | "blocked"; text?: string }) {
   return (
-    <span className="ms-1 flex h-5 shrink-0 items-center">
-      <span aria-hidden className="size-1.5 rounded-full bg-warning" />
-      <span className="sr-only">Needs you</span>
+    <span className="relative z-10 ms-1.5 flex h-5 shrink-0 items-center">
+      <WorkStatusMark status={status} text={text} size="xs" />
     </span>
   );
 }
 
+/** Whether some blocked goal has no thread among these that shows it. */
+const hidesBlocked = (blocked: number, symbols: ReadonlyArray<SidebarArcSymbol<Thread>>) =>
+  blocked > 0 && !symbols.some(({ state }) => state === "blocked");
+
+const blockedText = (blocked: number) => `${blocked} blocked ${blocked === 1 ? "goal" : "goals"}`;
+
 export function useThreadStates(threads: readonly Thread[], waitingCards: ReadonlySet<string>) {
   const visitedLocally = useUiStateStore((state) => state.threadLastVisitedAtById);
+  const goalsOf = useOpenGoals();
   return threads.map((thread) => {
     const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     const seen = {
@@ -104,11 +115,17 @@ export function useThreadStates(threads: readonly Thread[], waitingCards: Readon
       lastVisitedAt: resolveThreadLastVisitedAt(thread.lastVisitedAt, visitedLocally[key]),
     };
     const status = resolveSidebarRowStatus(seen);
+    const need = sidebarThreadNeed(thread, status, waitingCards.has(thread.environmentId));
     return {
       of: thread,
-      need: sidebarThreadNeed(thread, status, waitingCards.has(thread.environmentId)),
-      working: status === "working" || status === "preparing",
-      finished: status === "ready" && hasUnseenCompletion(seen),
+      need,
+      state: threadWorkStatus({
+        needsYou: need !== null,
+        working: status === "working" || status === "preparing",
+        waiting: status === "waiting",
+        finished: status === "ready" && hasUnseenCompletion(seen),
+        goals: goalsOf(thread),
+      }),
     };
   });
 }
@@ -118,51 +135,27 @@ export function useNeeds(threads: readonly Thread[], waitingCards: ReadonlySet<s
   const states = useThreadStates(threads, waitingCards);
   const needs = states.flatMap(({ of, need }) => (need === null ? [] : [{ of, need }]));
   return {
-    symbols: states.map(({ of, need, working, finished }) => ({
-      thread: of,
-      state:
-        need !== null
-          ? ("need" as const)
-          : working
-            ? ("working" as const)
-            : finished
-              ? ("finished" as const)
-              : ("quiet" as const),
-    })),
+    symbols: states.map(({ of, state }) => ({ thread: of, state })),
     urgent: mostUrgentNeed(needs),
     needKeys: needs.map(({ of }) => scopedThreadKey(scopeThreadRef(of.environmentId, of.id))),
     needsYou: needs.length,
-    working: states.filter((state) => state.working && state.need === null).length,
-    finished: states.filter((state) => state.finished && state.need === null).length,
+    working: states.filter(({ state }) => state === "working").length,
+    finished: states.filter(({ state }) => state === "done").length,
   };
 }
 
-const SYMBOL_LABEL = {
-  need: "Needs you",
-  working: "Working",
-  finished: "Finished",
-  quiet: null,
-} as const;
 function SymbolGlyph({ thread, state }: SidebarArcSymbol<Thread>) {
   return (
-    <span className="relative flex size-5 shrink-0 items-center justify-center">
+    <span className="flex h-5 shrink-0 items-center gap-0.75 px-0.5">
       <ThreadGlyph
         threadId={thread.id}
         seed={thread.glyphSeed}
         working={state === "working"}
         decorative
         tight
-        className={cn("size-3.5", state === "quiet" && "opacity-60")}
+        className={cn("size-3.5", state === null && "opacity-60")}
       />
-      {state === "need" || state === "finished" ? (
-        <span
-          aria-hidden
-          className={cn(
-            "absolute end-0 top-0 size-1.5 rounded-full ring-2 ring-sidebar",
-            state === "need" ? "bg-warning" : "bg-success",
-          )}
-        />
-      ) : null}
+      {state === null ? null : <WorkStatusMark status={state} size="xs" decorative />}
     </span>
   );
 }
@@ -188,7 +181,7 @@ function SymbolButton({
   /** Makes it a row of its own for the arrow keys. */
   row?: { readonly id: string; readonly parent: string } | undefined;
 }) {
-  const label = SYMBOL_LABEL[state];
+  const label = state === null ? null : WORK_STATUS[state].word;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -202,7 +195,7 @@ function SymbolButton({
               .join(", ")}
             onClick={() => onOpenThread(thread)}
             className={cn(
-              "pointer-events-auto relative flex size-5 cursor-pointer items-center justify-center rounded outline-none hover:bg-sidebar-row-active focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "pointer-events-auto relative flex h-5 min-w-5 cursor-pointer items-center justify-center rounded outline-none hover:bg-sidebar-row-active focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               className,
             )}
           />
@@ -324,13 +317,19 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
   });
   const parts = fields.summary ? everyPart : [];
   // Beside symbols, which show who works and who finished, the words say the rest.
-  const words = parts.filter(({ tone }) => tone === "need" || tone === "quiet");
+  const words = parts.filter(({ tone }) => tone !== "working" && tone !== "finished");
+  const shownSymbols = compact ? SYMBOLS_SHOWN_COMPACT : SYMBOLS_SHOWN;
   // On the name's own line, words about rows that are in sight would only cut the name short.
   const [beside] = collapsed ? parts : parts.filter(({ text }) => text === PAUSED);
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const urgent = collapsed ? own.urgent : null;
   // Open, the rows below carry the same symbols, and the words have the line to themselves.
   const symbols = collapsed && fields.symbols ? orderArcSymbols(facts.symbols) : [];
+  // Open, a goal's thread carries the mark on its row, wherever that is.
+  const marksBlocked = hidesBlocked(
+    arc.goals.blocked,
+    collapsed ? symbols.slice(0, shownSymbols) : own.symbols,
+  );
   return (
     <li
       data-testid="sidebar-arc-heading"
@@ -350,7 +349,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
         className={cn(
           "group/arc relative flex items-start gap-x-1.5 rounded-md py-1 ps-3 pe-2 hover:bg-sidebar-row-hover",
           // In a narrow list the status takes its own line, so the name keeps the width.
-          compact && "@max-[13rem]/thread-list:flex-wrap",
+          compact && "@max-[15rem]/thread-list:flex-wrap",
           holdsOpenThread && "bg-sidebar-row-active",
           activeThreadBorder(props.openThreadOutline),
         )}
@@ -383,7 +382,10 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
               <span className="min-w-0 truncate text-sm leading-5 font-semibold tracking-tight text-sidebar-foreground">
                 {arc.group.name}
               </span>
-              {urgent && symbols.length === 0 ? <NeedDot /> : null}
+              {urgent && symbols.length === 0 ? <HeadingMark status="needs you" /> : null}
+              {marksBlocked ? (
+                <HeadingMark status="blocked" text={blockedText(arc.goals.blocked)} />
+              ) : null}
               <ChevronDownIcon
                 aria-hidden
                 className={cn(
@@ -404,7 +406,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           {compact ? null : symbols.length > 0 ? (
             // In a narrow list the words take their own line, so symbols never push them out.
             <div className="flex min-w-0 flex-wrap items-center gap-x-2">
-              <ArcSymbols symbols={symbols} shown={SYMBOLS_SHOWN} onOpenThread={onOpenThread} />
+              <ArcSymbols symbols={symbols} shown={shownSymbols} onOpenThread={onOpenThread} />
               {parts.length > 0 ? (
                 <Summary parts={words.length > 0 ? words : parts.slice(0, 1)} />
               ) : null}
@@ -421,13 +423,9 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           ) : null}
         </div>
         {compact && (symbols.length > 0 || beside) ? (
-          <span className="flex shrink-0 @max-[13rem]/thread-list:basis-full @max-[13rem]/thread-list:ps-6">
+          <span className="flex shrink-0 @max-[15rem]/thread-list:basis-full @max-[15rem]/thread-list:ps-6">
             {symbols.length > 0 ? (
-              <ArcSymbols
-                symbols={symbols}
-                shown={SYMBOLS_SHOWN_COMPACT}
-                onOpenThread={onOpenThread}
-              />
+              <ArcSymbols symbols={symbols} shown={shownSymbols} onOpenThread={onOpenThread} />
             ) : beside ? (
               <span className={cn("text-xs leading-5", SUMMARY_CLASS_NAME[beside.tone])}>
                 {beside.text}
@@ -573,13 +571,15 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
   );
   const threads = [...sidebarEntryThreads(area.entries), ...area.threads];
   const facts = useNeeds(threads, props.waitingCards);
+  const blocked = sidebarArcsOf(area.entries).reduce((sum, { goals }) => sum + goals.blocked, 0);
   const [part] = sidebarArcSummary({
     ...facts,
-    goals: { done: 0, total: 0 },
+    goals: { done: 0, total: 0, blocked },
     paused: false,
   });
   const urgent = collapsed ? facts.urgent : null;
   const symbols = collapsed && fields.symbols ? orderArcSymbols(facts.symbols) : [];
+  const marksBlocked = collapsed && hidesBlocked(blocked, symbols.slice(0, SYMBOLS_SHOWN_FOLDER));
   const status =
     collapsed && fields.summary && part ? (
       <span className={cn("shrink-0 text-xs leading-5", SUMMARY_CLASS_NAME[part.tone])}>
@@ -639,7 +639,8 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
             <span className="flex max-w-full min-w-0 items-center gap-1.5 px-1">
               <SidebarFolderMark open={!collapsed} />
               <span className="min-w-0 truncate">{name}</span>
-              {urgent && symbols.length === 0 ? <NeedDot /> : null}
+              {urgent && symbols.length === 0 ? <HeadingMark status="needs you" /> : null}
+              {marksBlocked ? <HeadingMark status="blocked" text={blockedText(blocked)} /> : null}
               <ChevronDownIcon
                 aria-hidden
                 className={cn("size-3 shrink-0", collapsed && "-rotate-90")}

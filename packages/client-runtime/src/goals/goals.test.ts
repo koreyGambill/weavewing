@@ -36,7 +36,6 @@ import {
   goalAttention,
   goalRuntime,
   goalRuntimeLabel,
-  goalRuntimeSentence,
   prioritizeGoalRows,
 } from "./goalRuntime.ts";
 
@@ -174,20 +173,12 @@ describe("goal runtime", () => {
   it("reports a failed helper as its last run outcome and never as a goal status", () => {
     const failed = [member(withRuntime("failed"))];
     expect(runtimeOf(failed)).toMatchObject({ running: 0, lastOutcome: { state: "failed" } });
-    expect(goalRuntimeSentence(runtimeOf(failed))).toBe("No helper running · last run failed");
     expect(statusOf(open).kind).toBe("open");
-  });
-
-  it("names a completed run as completed, not as success", () => {
-    expect(goalRuntimeSentence(runtimeOf([member(withRuntime("completed"))]))).toBe(
-      "No helper running · last run completed",
-    );
   });
 
   it("reads unknown, never finished, when a helper's live data is missing", () => {
     const runtime = runtimeOf([member(withRuntime("completed")), member(undefined)]);
     expect(runtime).toMatchObject({ unknown: 1, running: 0 });
-    expect(goalRuntimeSentence(runtime)).toBe("Helpers: 1 unknown, none known to be running");
     expect(runtimeOf([member(withRuntime("running")), member(undefined)]).running).toBe(1);
   });
 

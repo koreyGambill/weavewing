@@ -48,6 +48,10 @@ vi.mock("../../../state/groups", () => ({
   useLiveShellEnvironments: () => new Set(["env-1"]),
   useGroupHistory: () => null,
 }));
+vi.mock("../WorkStatusMark", () => ({
+  WORK_STATUS_TEXT_CLASS: {},
+  WorkStatusMark: ({ status }: { status: string }) => <i data-status={status} />,
+}));
 vi.mock("../../archive/useArchivedThreadSnapshots", () => ({
   useArchivedThreadSnapshots: () => ({ snapshots: [] }),
 }));
@@ -156,10 +160,28 @@ function render(over: Partial<Group> = {}, memberships: GroupProjection["members
         .find((button) => button.textContent?.startsWith(text))!
         .click(),
     );
-  return { count, expandGoal, press, unmount: () => act(() => root.unmount()) };
+  const marks = () =>
+    [...container.querySelectorAll<HTMLElement>("[data-status]")].map(
+      ({ dataset }) => dataset.status,
+    );
+  return { count, expandGoal, marks, press, unmount: () => act(() => root.unmount()) };
 }
 
 describe("MobileGoalsSheet", () => {
+  it.each([
+    ["blocked", "blocked"],
+    ["paused", "paused"],
+    ["active", "open"],
+    ["needs_you", "needs you"],
+  ] as const)("marks a goal recorded %s with nobody on it as %s", (status, mark) => {
+    const sheet = render({ status });
+    try {
+      expect(sheet.marks()).toEqual([mark]);
+    } finally {
+      sheet.unmount();
+    }
+  });
+
   it("keeps decisions under More with their reasons, the withdrawn ones labelled", () => {
     const record = {
       id: GoalDecisionId.make("10000000-0000-4000-8000-000000000001"),

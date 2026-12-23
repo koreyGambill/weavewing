@@ -43,6 +43,7 @@ import {
   toSortableTimestamp,
   type ThreadSortInput,
 } from "@weave/client-runtime/state/thread-sort";
+import type { WorkStatus } from "@weave/client-runtime/work-status";
 import type { SidebarThreadSummary, Thread } from "../types";
 import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
@@ -731,9 +732,8 @@ export interface ThreadStatusPill {
     | "Needs Decision";
   /** The full status for the tooltip and accessible label, when the label shortens it. */
   detail?: string;
-  colorClass: string;
-  dotClass: string;
-  pulse: boolean;
+  /** The mark that shows it. */
+  status: WorkStatus;
 }
 
 type ThreadStatusInput = Pick<
@@ -1078,27 +1078,6 @@ export function resolveWindowTitleThreadStatus(thread: SidebarThreadStatusInput)
 }
 
 /**
- * The dot on a closed boring-sidebar folder: the most urgent state among its
- * hidden threads. Waiting threads stay quiet, like their rows.
- */
-export function resolveSidebarFolderDot(
-  threads: ReadonlyArray<ThreadStatusInput & SidebarThreadStatusInput>,
-): "attention" | "failed" | "unread" | "working" | null {
-  const statuses = new Set(threads.map(resolveSidebarRowStatus));
-  if (statuses.has("input") || statuses.has("approval") || statuses.has("limited")) {
-    return "attention";
-  }
-  if (statuses.has("failed")) return "failed";
-  // Rows show Done only for ready threads, so the dot follows the same rule.
-  const hasUnread = threads.some(
-    (thread) => resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread),
-  );
-  if (hasUnread) return "unread";
-  if (statuses.has("working") || statuses.has("preparing")) return "working";
-  return null;
-}
-
-/**
  * Keys the old per-project sidebar saved folder open state under, most
  * specific first, for `resolveProjectExpanded`. Boring folders read and write
  * the same keys, so a legacy user's closed folders stay closed after regrouping.
@@ -1252,11 +1231,6 @@ export function resolveWorkingStartedAt(
   return resolveThreadWorkingStartedAt(thread);
 }
 
-const AWAITING_INPUT_COLORS = {
-  colorClass: "text-indigo-600 dark:text-indigo-300/90",
-  dotClass: "bg-indigo-500 dark:bg-indigo-300/90",
-};
-
 /** A sidebar row the agent left idle with questions waiting reads Needs Decision. */
 export function sidebarRowNeedsDecision(input: {
   readonly status: SidebarThreadStatus;
@@ -1274,28 +1248,18 @@ export function resolveThreadStatusPill(input: {
   const { thread } = input;
 
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
-    return {
-      label: "Pending Approval",
-      colorClass: "text-amber-600 dark:text-amber-300/90",
-      dotClass: "bg-amber-500 dark:bg-amber-300/90",
-      pulse: false,
-    };
+    return { label: "Pending Approval", status: "needs you" };
   }
 
   if (thread.hasPendingUserInput || thread.pendingSubagentRequest === "user_input") {
-    return { ...AWAITING_INPUT_COLORS, label: "Awaiting Input", pulse: false };
+    return { label: "Awaiting Input", status: "needs you" };
   }
 
   if (
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
     thread.runtime?.status === "waiting"
   ) {
-    return {
-      label: "Working",
-      colorClass: "text-sky-600 dark:text-sky-300/80",
-      dotClass: "bg-sky-500 dark:bg-sky-300/80",
-      pulse: true,
-    };
+    return { label: "Working", status: "working" };
   }
 
   if (
@@ -1303,12 +1267,7 @@ export function resolveThreadStatusPill(input: {
     thread.runtime?.status === "starting" ||
     thread.runtime?.status === "queued"
   ) {
-    return {
-      label: "Connecting",
-      colorClass: "text-sky-600 dark:text-sky-300/80",
-      dotClass: "bg-sky-500 dark:bg-sky-300/80",
-      pulse: true,
-    };
+    return { label: "Connecting", status: "working" };
   }
 
   const wait = presentThreadWait(
@@ -1319,19 +1278,12 @@ export function resolveThreadStatusPill(input: {
     return {
       label: wait.label,
       detail: wait.detail,
-      colorClass: "text-sidebar-muted-foreground",
-      dotClass: "bg-sidebar-muted-foreground",
-      pulse: false,
+      status: "waiting",
     };
   }
 
   if (hasUnseenRunFailure(thread)) {
-    return {
-      label: "Failed",
-      colorClass: "text-red-600 dark:text-red-300/90",
-      dotClass: "bg-red-500 dark:bg-red-300/90",
-      pulse: false,
-    };
+    return { label: "Failed", status: "needs you" };
   }
 
   const hasPlanReadyPrompt =
@@ -1340,27 +1292,17 @@ export function resolveThreadStatusPill(input: {
     isLatestRunSettled(thread.latestRun, thread.runtime) &&
     thread.hasActionableProposedPlan;
   if (hasPlanReadyPrompt) {
-    return {
-      label: "Plan Ready",
-      colorClass: "text-violet-600 dark:text-violet-300/90",
-      dotClass: "bg-violet-500 dark:bg-violet-300/90",
-      pulse: false,
-    };
+    return { label: "Plan Ready", status: "needs you" };
   }
 
   // Below every running, waiting and failed state, above Completed: the questions are what is
   // left for the user once the agent stopped.
   if ((thread.openQuestionCount ?? 0) > 0) {
-    return { ...AWAITING_INPUT_COLORS, label: "Needs Decision", pulse: false };
+    return { label: "Needs Decision", status: "needs you" };
   }
 
   if (hasUnseenCompletion(thread)) {
-    return {
-      label: "Completed",
-      colorClass: "text-emerald-600 dark:text-emerald-300/90",
-      dotClass: "bg-emerald-500 dark:bg-emerald-300/90",
-      pulse: false,
-    };
+    return { label: "Completed", status: "done" };
   }
 
   return null;

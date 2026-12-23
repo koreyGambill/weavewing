@@ -38,7 +38,6 @@ import {
   groupSidebarThreadsByProject,
   moveSidebarFolders,
   groupSidebarThreadFamilies,
-  resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
@@ -511,7 +510,7 @@ describe("resolveThreadStatusPill", () => {
     },
   };
 
-  it("shows an active thread wait without a pulse and resumes Working when it ends", () => {
+  it("shows an active thread wait as waiting and resumes Working when it ends", () => {
     const child = ThreadId.make("child");
     const blocked = {
       ...baseThread,
@@ -527,14 +526,14 @@ describe("resolveThreadStatusPill", () => {
     ).toMatchObject({
       label: "Waiting on subagent",
       detail: "Waiting on subagent \u201CReview the diff\u201D",
-      pulse: false,
+      status: "waiting",
     });
 
     const resumed = { ...blocked, blockedOnThreadWait: false };
     expect(resolveSidebarThreadStatus(resumed)).toBe("working");
     expect(resolveThreadStatusPill({ thread: resumed })).toMatchObject({
       label: "Working",
-      pulse: true,
+      status: "working",
     });
   });
 
@@ -556,9 +555,7 @@ describe("resolveThreadStatusPill", () => {
     ).toMatchObject({
       label: "Waiting on monitor",
       detail: "Waiting on monitor \u201CWatch build\u201D",
-      colorClass: "text-sidebar-muted-foreground",
-      dotClass: "bg-sidebar-muted-foreground",
-      pulse: false,
+      status: "waiting",
     });
   });
 
@@ -576,7 +573,7 @@ describe("resolveThreadStatusPill", () => {
           },
         },
       }),
-    ).toMatchObject({ label: "Plan Ready", pulse: false });
+    ).toMatchObject({ label: "Plan Ready", status: "needs you" });
   });
 
   it.each([
@@ -641,7 +638,7 @@ describe("resolveThreadStatusPill", () => {
           },
         },
       }),
-    ).toMatchObject({ label: "Completed", pulse: false });
+    ).toMatchObject({ label: "Completed", status: "done" });
   });
 
   it("shows failed, not completed, when the unseen run failed", () => {
@@ -660,7 +657,7 @@ describe("resolveThreadStatusPill", () => {
           },
         },
       }),
-    ).toMatchObject({ label: "Failed", pulse: false });
+    ).toMatchObject({ label: "Failed", status: "needs you" });
   });
 
   it("shows failed, not plan ready, when a plan run proposed a plan and then failed", () => {
@@ -1858,42 +1855,5 @@ describe("moveSidebarFolders", () => {
     expect(moveSidebarFolders(order, new Set(["b"]), "c", false)).toBeNull();
     expect(moveSidebarFolders(order, new Set(["b", "c"]), "c", true)).toBeNull();
     expect(moveSidebarFolders(order, new Set(["b"]), "missing", true)).toBeNull();
-  });
-});
-
-describe("resolveSidebarFolderDot", () => {
-  it("flags the most urgent hidden thread and stays quiet otherwise", () => {
-    const idle = {
-      hasActionableProposedPlan: false,
-      hasPendingApprovals: false,
-      hasPendingUserInput: false,
-      interactionMode: "default" as const,
-      latestRun: makeLatestRun(),
-      lastVisitedAt: "2026-03-09T10:06:00.000Z",
-      runtime: null,
-    };
-    const runtime = {
-      status: "running" as const,
-      activeRunId: null,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      providerName: "Codex",
-      lastError: null,
-      updatedAt: "2026-03-09T10:00:00.000Z",
-    };
-    const working = { ...idle, runtime };
-    const unread = { ...idle, lastVisitedAt: "2026-03-09T10:04:00.000Z" };
-    const limited = {
-      ...idle,
-      runtime: { ...runtime, status: "failed" as const, lastErrorClass: "usage_limit" as const },
-    };
-
-    expect(resolveSidebarFolderDot([idle])).toBeNull();
-    // A waiting thread stays quiet even with an unread completion, like its row.
-    expect(
-      resolveSidebarFolderDot([{ ...unread, runtime: { ...runtime, status: "idle" as const } }]),
-    ).toBeNull();
-    expect(resolveSidebarFolderDot([idle, working])).toBe("working");
-    expect(resolveSidebarFolderDot([working, unread])).toBe("unread");
-    expect(resolveSidebarFolderDot([unread, limited])).toBe("attention");
   });
 });

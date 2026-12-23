@@ -440,22 +440,6 @@ export function initiativeRequests(
 
 export type InitiativeGoalRow = ReturnType<typeof initiativeGoals<EnvironmentThreadShell>>[number];
 
-/** What the goal asks of the user and its recorded status, in words, without helper activity. */
-export function goalStatusSentence(row: Pick<InitiativeGoalRow, "status" | "goal">) {
-  const { status, goal } = row;
-  switch (status.kind) {
-    case "on you":
-      return `${status.count} ${status.count === 1 ? "question" : "questions"} on you`;
-    case "marked":
-      return "marked needs you, no question tagged";
-    case "done":
-    case "dropped":
-      return status.kind;
-    default:
-      return `recorded ${goalStatusLabel(goal.status) ?? "open"}`;
-  }
-}
-
 /** Live session states that are work in progress, apart from waiting or stopped on the user. */
 const WORKING_STATES: ReadonlySet<string> = new Set(["running", "starting"]);
 
@@ -631,4 +615,35 @@ export function initiativesByThread(
   }
   initiativesByThreadCache.set(projection, result);
   return result;
+}
+
+const NO_GOALS: readonly Group[] = [];
+const openGoalsByThreadCache = new WeakMap<
+  GroupProjection,
+  ReadonlyMap<string, readonly Group[]>
+>();
+
+/** The unfinished goals a thread is a member of, in arcs that are still open. */
+export function openGoalsOfThread(projection: GroupProjection, thread: ScopedThreadRef) {
+  const cached = openGoalsByThreadCache.get(projection);
+  if (cached) return cached.get(scopedThreadKey(thread)) ?? NO_GOALS;
+  const result = new Map<string, Group[]>();
+  const goals = new Map(
+    projection.groups
+      .filter(
+        (group) =>
+          group.kind === "goal" &&
+          !goalFinished(group.status) &&
+          !goalFinished(goalInitiative(projection.groups, group)?.status ?? null),
+      )
+      .map((goal) => [goal.id, goal]),
+  );
+  for (const { groupId, relation, thread: member } of projection.memberships) {
+    const goal = goals.get(groupId);
+    if (goal === undefined || relation !== "member") continue;
+    const key = scopedThreadKey(member);
+    result.set(key, [...(result.get(key) ?? []), goal]);
+  }
+  openGoalsByThreadCache.set(projection, result);
+  return result.get(scopedThreadKey(thread)) ?? NO_GOALS;
 }

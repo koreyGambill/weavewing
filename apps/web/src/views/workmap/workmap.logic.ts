@@ -13,7 +13,8 @@ import type {
 import { resolveSidebarThreadStatus } from "../../components/Sidebar.logic";
 import { groupRequests, type GoalRequestIndex } from "@weave/client-runtime/goal-requests";
 import { visibleThreadPullRequests } from "@weave/shared/threadPullRequests";
-import { initiativeGoalTree } from "@weave/client-runtime/goals";
+import { goalFinished, initiativeGoalTree } from "@weave/client-runtime/goals";
+import { threadWorkStatus, type WorkStatus } from "@weave/client-runtime/work-status";
 
 /** A wait older than this marks its thread stalled. */
 export const WORKMAP_STALL_LIMIT_MS = 60 * 60 * 1000;
@@ -85,6 +86,8 @@ export interface WorkmapThread {
   readonly ref: ScopedThreadRef;
   readonly title: string;
   readonly state: WorkmapThreadState;
+  /** The mark that shows it, which also says when its goals are held up. */
+  readonly status: WorkStatus;
   /** The initiative's lead thread. */
   readonly lead: boolean;
   /** The parent this subagent or delegated thread sits under, when the map shows it. */
@@ -317,6 +320,16 @@ export function buildWorkmap(input: {
         ref: scopeThreadRef(thread.environmentId, thread.id),
         title: thread.title,
         state,
+        status:
+          state === "settled"
+            ? "open"
+            : (threadWorkStatus({
+                needsYou: state === "needs-you",
+                working: state === "working",
+                waiting: state === "waiting",
+                finished: false,
+                goals: goals.filter(({ status }) => !goalFinished(status)),
+              }) ?? "open"),
         lead: placement?.lead === true && root === entry,
         workItems,
         waitingSince: blocked ? (thread.runtime?.updatedAt ?? null) : null,

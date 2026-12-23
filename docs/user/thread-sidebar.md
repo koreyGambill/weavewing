@@ -74,8 +74,26 @@ outside arcs share one order there, so any of them can sit above or below anothe
 cancel a drag. A folder's menu also renames and deletes it. Deleting a folder keeps its threads and
 arcs.
 
-A thread that needs you says what it needs under its title. A closed arc or folder shows the threads
-in it as symbols, with a dot on each that needs you, and says how many do. Turn on **Question when
+One mark shows how a thread or a goal stands, and it looks the same in the sidebar, the goals panel,
+the arc page, Workmap and the phone app:
+
+| Mark                            | Meaning                                                              |
+| ------------------------------- | -------------------------------------------------------------------- |
+| Amber disc with a question mark | It needs you.                                                        |
+| Red octagon                     | Its goal is blocked.                                                 |
+| Turning blue ring               | An agent is running.                                                 |
+| Dashed gray ring with a dot     | An agent is on it, but waits for another thread or its turn.         |
+| Dashed gray ring                | It is open, and nobody is working on it.                             |
+| Gray pause sign                 | Its goal is paused.                                                  |
+| Green check                     | The goal is done, or the thread finished a turn you have not opened. |
+| Gray ring with a slash          | The goal was dropped.                                                |
+
+Point at a mark to read it in words. A thread stays marked as blocked while it runs, unless it also
+has a goal it can get on with.
+
+A thread that needs you says what it needs under its title, and one whose goal is blocked or paused
+says why. A closed arc or folder shows the threads in it as symbols, each with its mark, and says how
+many need you. Turn on **Question when
 closed** under Fields to read the question there too, and choose it to open the thread. When threads that need you are scrolled out of view, a strip at
 the edge of the list counts them; choose it to go to the nearest one.
 
@@ -782,8 +800,8 @@ Turn on **Settings → Labs → Boring sidebar (group by project)** on web and d
 threads in a folder for each project. Pinned projects come first. A project with no active
 threads has no folder unless it is pinned or you pick it in the project filter. An archived
 project's folder comes last and shows only while it has active threads. Click a folder to open or
-close it. A closed folder shows how many threads it holds, and a dot when one of them
-needs you. Use the pen button on a folder, or right-click it, to start a thread in that project.
+close it. A closed folder shows how many threads it holds, and the mark of the
+most urgent one. Use the pen button on a folder, or right-click it, to start a thread in that project.
 Pinned threads stay above the folders, and Snoozed and Settled stay below them. In this mode you
 can drag a thread onto the composer to mention it, but not within the sidebar, and the Working
 section is off. Each device keeps its own choice.

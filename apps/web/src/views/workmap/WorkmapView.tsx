@@ -63,7 +63,9 @@ import {
   useHiddenThreadKeys,
   useThreadShells,
 } from "../../state/entities";
-import { goalBrief } from "@weave/client-runtime/goal-brief";
+import { goalBrief, goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
+import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
+import { WorkStatusMark, workStatusTextClass } from "../../components/WorkStatusMark";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { initiativeGoals } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
@@ -115,14 +117,6 @@ const STATE_LABELS: Record<WorkmapThreadState, string> = {
   "needs-you": "Needs you",
   idle: "Idle",
   settled: "Settled",
-};
-
-const STATE_DOTS: Record<WorkmapThreadState, string> = {
-  working: "bg-primary",
-  waiting: "bg-warning",
-  "needs-you": "bg-info",
-  idle: "bg-muted-foreground",
-  settled: "bg-muted-foreground/50",
 };
 
 const STALL_LIMIT_LABEL = `${WORKMAP_STALL_LIMIT_MS / 60_000} minutes`;
@@ -520,12 +514,33 @@ function WorkmapEmpty({
   );
 }
 
-function StateDot({ state, stalled }: { state: WorkmapThreadState; stalled: boolean }) {
-  return (
-    <span
-      aria-hidden
-      className={cn("size-2 shrink-0 rounded-full", stalled ? "bg-destructive" : STATE_DOTS[state])}
-    />
+/** What a thread is doing, in one word. One that has waited too long is stuck, so it reads blocked. */
+function threadWord({ state, status, stalled }: WorkmapThread) {
+  if (stalled) return "Stalled";
+  return status === "blocked" || status === "paused"
+    ? WORK_STATUS[status].word
+    : STATE_LABELS[state];
+}
+
+function ThreadMark({ thread }: { thread: WorkmapThread }) {
+  return <WorkStatusMark status={thread.stalled ? "blocked" : thread.status} decorative />;
+}
+
+/** How each goal of an arc stands, as its row in the goals panel says it. */
+function goalStandings(
+  { groups, threads, scope }: GoalSource,
+  environmentId: EnvironmentId,
+  initiative: Group,
+) {
+  const projection = groups.get(environmentId);
+  const rows = projection
+    ? initiativeGoals(projection, environmentId, initiative, threads, scope)
+    : [];
+  return new Map(
+    rows.map((row) => {
+      const status = goalWorkStatus(row, { threads, live: scope.live });
+      return [row.goal.id, { status, text: goalWorkStatusText(row, status) }] as const;
+    }),
   );
 }
 
@@ -544,14 +559,14 @@ function ThreadChips({ thread, now }: { thread: WorkmapThread; now: number }) {
   return (
     <>
       {thread.waits.length === 0 && age !== null ? (
-        <Badge variant={thread.stalled ? "error" : "warning"} size="sm">
+        <Badge variant={thread.stalled ? "error" : "outline"} size="sm">
           waits on a thread · {age}
         </Badge>
       ) : null}
       {thread.waits.map((wait) => (
         <Badge
           key={wait.key}
-          variant={thread.stalled ? "error" : "warning"}
+          variant={thread.stalled ? "error" : "outline"}
           size="sm"
           className="max-w-48"
         >
@@ -560,7 +575,7 @@ function ThreadChips({ thread, now }: { thread: WorkmapThread; now: number }) {
         </Badge>
       ))}
       {thread.openQuestions > 0 ? (
-        <Badge variant="info" size="sm">
+        <Badge variant="warning" size="sm">
           {thread.openQuestions} {thread.openQuestions === 1 ? "question" : "questions"}
         </Badge>
       ) : null}
@@ -575,7 +590,7 @@ function describeThread(thread: WorkmapThread, now: number): string {
     (wait) => `${waitTargetLabel(wait)}${wait.failing ? ", which failed" : ""}`,
   );
   return [
-    `${thread.title} · ${STATE_LABELS[thread.state]}`,
+    `${thread.title} · ${threadWord(thread)}`,
     age === null ? null : `Waiting ${age} on ${waits.join("; ") || "a thread"}`,
     thread.openQuestions > 0
       ? `${thread.openQuestions} open ${thread.openQuestions === 1 ? "question" : "questions"}`
@@ -663,14 +678,12 @@ function WorkmapList({
                       paddingLeft: 12 + Math.min(thread.depth, WORKMAP_CANVAS.maxIndentDepth) * 16,
                     }}
                   >
-                    <StateDot state={thread.state} stalled={thread.stalled} />
+                    <ThreadMark thread={thread} />
                     <span className="min-w-0 truncate font-medium">{thread.title}</span>
                     {meta ? <span className="shrink-0 text-muted-foreground">· {meta}</span> : null}
                     <span className="flex-1" />
                     <ThreadChips thread={thread} now={now} />
-                    <span className="shrink-0 text-muted-foreground">
-                      {STATE_LABELS[thread.state]}
-                    </span>
+                    <span className="shrink-0 text-muted-foreground">{threadWord(thread)}</span>
                   </ThreadLink>
                   {thread.workItems.length > 0 ? (
                     <ul aria-label={`${thread.title} work items`} className="pb-1">
@@ -714,7 +727,7 @@ const CHECK_COLORS: Record<GoalCheckStatus, string> = {
   running: "bg-info",
   passed: "bg-success",
   failed: "bg-destructive",
-  waived: "bg-warning",
+  waived: "bg-muted-foreground/70",
   skipped: "border border-muted-foreground",
 };
 
@@ -767,7 +780,6 @@ function ActivityRows({
       {threads.map((thread) => {
         const key = activityKey(thread);
         const entry = activity.get(key);
-        const state = entry?.state;
         const interval = timeline?.get(key);
         return (
           <li
@@ -807,10 +819,10 @@ function ActivityRows({
                   {thread.modelSelection?.model ? (
                     <span className="break-all">{thread.modelSelection.model}</span>
                   ) : null}
-                  {entry && state ? (
+                  {entry ? (
                     <span className="flex items-center gap-1">
-                      <StateDot state={state} stalled={entry.stalled} />
-                      {STATE_LABELS[state]}
+                      <ThreadMark thread={entry} />
+                      {threadWord(entry)}
                     </span>
                   ) : null}
                   {entry ? <ThreadChips thread={entry} now={now} /> : null}
@@ -825,7 +837,7 @@ function ActivityRows({
                           data-run-interval
                           className={cn(
                             "absolute h-full rounded-sm",
-                            interval.active ? "bg-primary" : "bg-info/70",
+                            interval.active ? "bg-info" : "bg-muted-foreground/50",
                           )}
                           style={{ left: `${interval.offset}%`, width: `${interval.width}%` }}
                         />
@@ -885,9 +897,11 @@ function GoalRow({
   item,
   environmentId,
   initiativeId,
+  standing,
   ...activityProps
 }: ActivityProps & {
   item: GoalRowModel;
+  standing: { readonly status: WorkStatus; readonly text: string } | undefined;
   environmentId: InitiativeRowModel["environmentId"];
   initiativeId: GroupId;
 }) {
@@ -949,9 +963,10 @@ function GoalRow({
         {!open && checks.some((entry) => entry.status === "failed") && (
           <span className="text-destructive">Check failed</span>
         )}
-        {goal.status ? (
-          <span className="capitalize text-muted-foreground">
-            {goal.status.replaceAll("_", " ")}
+        {standing ? (
+          <span className={cn("flex items-center gap-1.5", workStatusTextClass(standing.status))}>
+            <WorkStatusMark status={standing.status} text={standing.text} />
+            <span aria-hidden>{WORK_STATUS[standing.status].word}</span>
           </span>
         ) : null}
         {requests.length ? (
@@ -1005,14 +1020,16 @@ function InitiativeRow({
   const [showFinished, setShowFinished] = useState(false);
   const [open, setOpen] = useState(true);
   const finishedCount = row.goals.filter(({ goal }) => isFinishedGoal(goal.status)).length;
-  const attentionCount = row.goals.filter(
-    ({ goal, requests }) =>
-      goal.status === "needs_you" ||
-      goal.status === "blocked" ||
-      requests.length > 0 ||
-      (!isFinishedGoal(goal.status) &&
-        goal.status !== "paused" &&
-        goal.checks?.some((item) => !item.withdrawn && item.status === "failed")),
+  const standings = goalStandings(activityProps.goalSource, row.environmentId, row.initiative);
+  const count = (status: WorkStatus) =>
+    row.goals.filter(({ goal }) => standings.get(goal.id)?.status === status).length;
+  const needsYou = count("needs you");
+  const blocked = count("blocked");
+  const failing = row.goals.filter(
+    ({ goal }) =>
+      !isFinishedGoal(goal.status) &&
+      goal.status !== "paused" &&
+      goal.checks?.some((item) => !item.withdrawn && item.status === "failed"),
   ).length;
   const panelId = useId();
   const lead = row.lead;
@@ -1039,9 +1056,19 @@ function InitiativeRow({
           <span className="text-muted-foreground">
             {row.goals.length} {row.goals.length === 1 ? "goal" : "goals"}
           </span>
-          {attentionCount ? (
+          {needsYou > 0 ? (
             <Badge variant="warning" size="sm">
-              {attentionCount} {attentionCount === 1 ? "needs" : "need"} attention
+              {needsYou} {needsYou === 1 ? "needs" : "need"} you
+            </Badge>
+          ) : null}
+          {blocked > 0 ? (
+            <Badge variant="error" size="sm">
+              {blocked} blocked
+            </Badge>
+          ) : null}
+          {failing > 0 ? (
+            <Badge variant="error" size="sm">
+              {failing} with a failed check
             </Badge>
           ) : null}
         </button>
@@ -1061,6 +1088,7 @@ function InitiativeRow({
                 item={item}
                 environmentId={row.environmentId}
                 initiativeId={row.initiative.id}
+                standing={standings.get(item.goal.id)}
                 {...activityProps}
               />
             ))}
@@ -1123,6 +1151,9 @@ function ThreadFlow({
     }),
   );
 
+  const standings = new Map(
+    rows.map((row) => [row.key, goalStandings(goalSource, row.environmentId, row.initiative)]),
+  );
   const checks =
     goals.length > 0 ? (
       <section
@@ -1138,6 +1169,7 @@ function ThreadFlow({
             item={item}
             environmentId={row.environmentId}
             initiativeId={row.initiative.id}
+            standing={standings.get(row.key)?.get(item.goal.id)}
             activity={activity}
             goalSource={goalSource}
             now={now}
@@ -1187,7 +1219,7 @@ function ThreadFlow({
               Delegates <span className="text-foreground">━▸</span>
             </span>
             <span>
-              Waits on <span className="text-warning-foreground">╌▸</span>
+              Waits on <span className="text-foreground">╌▸</span>
             </span>
             <span>
               Stalled wait <span className="text-destructive">╌▸</span>
@@ -1223,8 +1255,8 @@ function ThreadFlow({
                     {thread.title}
                   </ThreadLink>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-muted-foreground">
-                    <StateDot state={thread.state} stalled={thread.stalled} />
-                    {thread.stalled ? "Stalled" : STATE_LABELS[thread.state]}
+                    <ThreadMark thread={thread} />
+                    {threadWord(thread)}
                     {age !== null ? ` · ${age}` : null}
                     {thread.openQuestions > 0
                       ? ` · ${thread.openQuestions} open ${thread.openQuestions === 1 ? "question" : "questions"}`
@@ -1260,7 +1292,7 @@ function ThreadFlow({
                         key={wait.key}
                         className={cn(
                           "mt-1.5 wrap-anywhere",
-                          thread.stalled ? "text-destructive" : "text-warning-foreground",
+                          thread.stalled ? "text-destructive" : "text-muted-foreground",
                         )}
                       >
                         Waits on {waitTargetLabel(wait)}
@@ -1292,8 +1324,7 @@ function ThreadFlow({
                   aria-hidden="true"
                   className={cn(
                     "pointer-events-none relative z-10",
-                    edge.kind === "delegation" && "text-muted-foreground",
-                    edge.kind === "wait" && "text-warning-foreground",
+                    edge.kind !== "stalled" && "text-muted-foreground",
                     edge.kind === "stalled" && "text-destructive",
                   )}
                   style={{
@@ -1335,7 +1366,7 @@ function ThreadFlow({
 const EDGE_CLASSES = {
   item: "stroke-border",
   subagent: "stroke-border",
-  waits: "stroke-warning",
+  waits: "stroke-muted-foreground",
   stalled: "stroke-destructive",
 } as const;
 
@@ -1399,7 +1430,7 @@ function LooseThreadCanvas({
                 >
                   <path
                     d="M0 0 8 4 0 8z"
-                    className={kind === "stalled" ? "fill-destructive" : "fill-warning"}
+                    className={kind === "stalled" ? "fill-destructive" : "fill-muted-foreground"}
                   />
                 </marker>
               ))}
@@ -1432,15 +1463,15 @@ function LooseThreadCanvas({
                 )}
                 style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
               >
-                <StateDot state={node.thread.state} stalled={node.thread.stalled} />
+                <ThreadMark thread={node.thread} />
                 <span className="min-w-0 flex-1 truncate font-medium">{node.thread.title}</span>
                 {node.thread.openQuestions > 0 ? (
-                  <Badge variant="info" size="sm">
+                  <Badge variant="warning" size="sm">
                     {node.thread.openQuestions}
                   </Badge>
                 ) : null}
                 {age ? (
-                  <Badge variant={node.thread.stalled ? "error" : "warning"} size="sm">
+                  <Badge variant={node.thread.stalled ? "error" : "outline"} size="sm">
                     {age}
                   </Badge>
                 ) : null}
@@ -1476,7 +1507,7 @@ function LooseThreadCanvas({
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-t px-3 py-1.5 text-muted-foreground">
-        <LegendSwatch className="stroke-warning" label="waits on" />
+        <LegendSwatch className="stroke-muted-foreground" label="waits on" />
         <LegendSwatch className="stroke-destructive" label="stalled" wide />
         <LegendSwatch className="stroke-border" label="subagent or work item" />
       </div>

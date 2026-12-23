@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { goalBrief, type GoalBrief } from "@weave/client-runtime/goal-brief";
+import {
+  goalBrief,
+  goalWorkStatus,
+  goalWorkStatusText,
+  type GoalBrief,
+} from "@weave/client-runtime/goal-brief";
+import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import { GroupDocuments } from "./GroupDocuments";
 import { cn, randomUUID } from "../../lib/utils";
@@ -29,7 +35,6 @@ import {
   goalReason,
   goalStale,
   goalStatusLabel,
-  goalStatusSentence,
   goalNow,
   subgoalFinishOffer,
   subgoalProgress,
@@ -41,15 +46,14 @@ import {
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { GoalFlagList } from "../flags/GoalFlagList";
 import { goalFlagIndexAtom } from "../flags/threadFlags-web-state";
-import { GoalAnswers, GoalStatusMark } from "./GoalAnswers";
+import { GoalAnswers } from "./GoalAnswers";
+import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { GoalMore, GoalTimeline, type GoalMoreSection } from "./GoalMore";
 import { GoalDoubtList, GoalRequestSummary } from "./GoalRequestList";
-import { goalRuntimeSentence } from "@weave/client-runtime/goal-runtime";
 import { GoalAssignments, LiveElapsed, ThreadLink } from "./GoalAssignments";
 import { GoalDecisions } from "./GoalDecisions";
 import { GoalCompletion } from "./GoalCompletion";
 import { GoalHistory } from "./GoalHistory";
-import { Spinner } from "../ui/spinner";
 import { useArchivedGoalThreads, useGoalMutation, useLiveShellEnvironments } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
@@ -150,40 +154,9 @@ export function GoalEditor({
   );
 }
 
-type Row = InitiativeGoalRow;
-
-/**
- * The line's marker: a spinner only while a helper of an open goal runs now; otherwise the dot says
- * what the goal asks of the user or its recorded status, never a helper's last outcome. Recorded
- * `active` stays neutral, since it does not mean anything is running.
- */
-function GoalMarker({ row }: { row: Row }) {
-  const { status, runtime, goal } = row;
-  if (status.kind === "open" && runtime.running > 0)
-    return (
-      <span className="inline-flex shrink-0 text-info">
-        <Spinner size="xs" aria-label="Helper running" />
-      </span>
-    );
-  const recorded: string | null = goal.status;
-  const fill =
-    status.kind === "on you"
-      ? "bg-warning"
-      : status.kind === "marked"
-        ? "border border-warning"
-        : recorded === "done"
-          ? "bg-success"
-          : recorded === "dropped"
-            ? "bg-muted-foreground/40"
-            : recorded === "paused" || recorded === "blocked"
-              ? "border border-muted-foreground"
-              : "bg-muted-foreground/60";
-  return <span className={cn("size-1.5 shrink-0 rounded-full", fill)} />;
-}
-
 const NOW_TONE: Partial<Record<GoalNowKind, string>> = {
-  working: "text-info-foreground",
-  "needs you": "text-warning-foreground",
+  working: workStatusTextClass("working"),
+  "needs you": workStatusTextClass("needs you"),
 };
 
 /**
@@ -192,21 +165,17 @@ const NOW_TONE: Partial<Record<GoalNowKind, string>> = {
  */
 const UNBADGED_STATUSES: ReadonlySet<string | null> = new Set([null, "active", "needs_you"]);
 
-// Recorded active stays neutral; info marks only helpers running now.
-const STATUS_BADGE: Record<string, "warning" | "success"> = {
-  needs_you: "warning",
-  done: "success",
-};
+const BADGE_TONE = {
+  warning: "warning",
+  error: "error",
+  info: "info",
+  success: "success",
+  quiet: "outline",
+} as const;
 
-export function GoalStatusBadge({
-  status,
-  children,
-}: {
-  status: string | null;
-  children: ReactNode;
-}) {
+export function GoalStatusBadge({ status, children }: { status: WorkStatus; children: ReactNode }) {
   return (
-    <Badge size="sm" variant={(status !== null && STATUS_BADGE[status]) || "outline"}>
+    <Badge size="sm" variant={BADGE_TONE[WORK_STATUS[status].tone]}>
       {children}
     </Badge>
   );
@@ -600,6 +569,8 @@ export function GoalRow({
     </OpenedGoal>
   );
   const current = goalNow(row);
+  const workStatus = brief?.status ?? goalWorkStatus(row, { threads, live });
+  const workStatusText = goalWorkStatusText(row, workStatus);
   if (line) {
     const depth = line.attribution ? 0 : row.depth;
     const hideSummary = summarized && (current.kind === "note" || current.kind === "idle");
@@ -618,14 +589,9 @@ export function GoalRow({
             context && "opacity-60",
           )}
         >
-          <Tooltip>
-            <TooltipTrigger
-              render={<span className="mt-2.5 flex size-3 shrink-0 items-center justify-center" />}
-            >
-              {brief ? <GoalStatusMark status={brief.status} /> : <GoalMarker row={row} />}
-            </TooltipTrigger>
-            <TooltipPopup>{`Goal: ${goalStatusSentence(row)} · ${goalRuntimeSentence(row.runtime)}`}</TooltipPopup>
-          </Tooltip>
+          <span className="mt-2.25 flex shrink-0">
+            <WorkStatusMark status={workStatus} text={workStatusText} />
+          </span>
           <span className="flex min-h-8 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-2 gap-y-0.5 py-1">
             <span
               className={cn(
@@ -666,7 +632,7 @@ export function GoalRow({
                     current.kind !== recordedStatus && (
                       <Tooltip>
                         <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-                          <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+                          <GoalStatusBadge status={workStatus}>{statusLabel}</GoalStatusBadge>
                         </TooltipTrigger>
                         <TooltipPopup className="max-w-80 break-words">
                           {halted ? `${halted.label}: ${halted.reason}` : `Recorded ${statusLabel}`}
@@ -676,7 +642,7 @@ export function GoalRow({
                   {stale && (
                     <Tooltip>
                       <TooltipTrigger
-                        render={<span className="inline-flex shrink-0 text-warning-foreground" />}
+                        render={<span className="inline-flex shrink-0 text-muted-foreground" />}
                       >
                         <ClockIcon aria-label="Stale goal" className="size-3" />
                       </TooltipTrigger>
@@ -716,7 +682,7 @@ export function GoalRow({
             variant="ghost-muted"
             className="mt-0.5 sm:mt-1"
             aria-expanded={line.expanded}
-            aria-label={`${goal.name}, ${context ? "finished, shown for its open parts" : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
+            aria-label={`${goal.name}, ${context ? "finished, shown for its open parts" : workStatusText}`}
             onClick={line.onToggle}
           >
             <ChevronDownIcon
@@ -740,12 +706,9 @@ export function GoalRow({
     >
       <GoalGuides depth={row.depth} />
       <div className="flex items-start gap-2">
-        <Tooltip>
-          <TooltipTrigger render={<span className="flex h-5 shrink-0 items-center" />}>
-            {brief && <GoalStatusMark status={brief.status} />}
-          </TooltipTrigger>
-          <TooltipPopup>{`Goal: ${goalStatusSentence(row)} · ${goalRuntimeSentence(row.runtime)}`}</TooltipPopup>
-        </Tooltip>
+        <span className="flex h-5 shrink-0 items-center">
+          <WorkStatusMark status={workStatus} text={workStatusText} />
+        </span>
         <h3 className="min-w-0 wrap-anywhere font-medium">{goal.name}</h3>
       </div>
       <div className="space-y-1 ps-5.5">

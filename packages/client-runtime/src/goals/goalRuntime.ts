@@ -192,17 +192,6 @@ export function goalRuntimeLabel(runtime: GoalRuntime) {
   return parts.length ? parts.join(" · ") : null;
 }
 
-/** The helper state in a sentence for tooltips and labels, never the goal's own status. */
-export function goalRuntimeSentence(runtime: GoalRuntime) {
-  const live = goalRuntimeLabel(runtime);
-  if (live) return `Helpers: ${live}`;
-  if (runtime.helpers === 0) return "No helper assigned";
-  if (runtime.unknown > 0) return `Helpers: ${runtime.unknown} unknown, none known to be running`;
-  return runtime.lastOutcome
-    ? `No helper running · last run ${runtime.lastOutcome.state}`
-    : "No helper running";
-}
-
 /** A goal's linked threads split by what is known of them: live, unknown, or finished. */
 export function assignmentSections<A extends { state: AssignmentState }>(
   assignments: readonly A[],

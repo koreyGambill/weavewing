@@ -1,31 +1,21 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
+import { WORK_STATUS } from "@weave/client-runtime/work-status";
 import { ChevronDownIcon } from "lucide-react";
 import { memo, useSyncExternalStore } from "react";
 
 import { cn } from "~/lib/utils";
-import { useUiStateStore } from "../../uiStateStore";
-import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { WorkStatusMark } from "../WorkStatusMark";
 import type { SidebarDropVerb } from "../Sidebar.logic";
-import type { SidebarDropBlock, SidebarFiling, SidebarGroupChange } from "./sidebarArcs.logic";
+import {
+  type SidebarDropBlock,
+  type SidebarFiling,
+  sidebarFolderStatus,
+  type SidebarGroupChange,
+} from "./sidebarArcs.logic";
 import { useNeeds } from "./SidebarArcs";
 import type { SidebarGroupHitRow, SidebarShelfHit } from "./sidebarThreadGroups.logic";
 import { activeThreadBorder } from "./sidebarRowStyles";
 import { ThreadLabelDot } from "./threadLabelAccent";
-
-const GROUP_DOT_CLASS_NAME = {
-  attention: "bg-warning",
-  failed: "bg-error",
-  unread: "bg-success",
-  working: "bg-info",
-} as const;
-
-const GROUP_DOT_LABEL = {
-  attention: ", needs you",
-  failed: ", failed",
-  unread: ", done",
-  working: ", working",
-} as const;
 
 /** The group's sidebar tree row; its thread rows name it as their parent. */
 export function sidebarThreadGroupRowId(groupId: string | null) {
@@ -65,23 +55,9 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
   const { groupId, collapsed, hiddenThreads } = props;
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const rowId = sidebarThreadGroupRowId(groupId);
-  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   // The rows' own reading of what needs the user, which also counts waiting cards.
-  const { needKeys } = useNeeds(hiddenThreads, props.waitingCards);
-  const statusDot = collapsed
-    ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
-      )
-    : null;
-  const dot = needKeys.length > 0 && statusDot !== "failed" ? "attention" : statusDot;
+  const { needKeys, symbols } = useNeeds(hiddenThreads, props.waitingCards);
+  const status = collapsed ? sidebarFolderStatus(symbols) : null;
   return (
     <li
       data-sidebar-group-header={groupId}
@@ -115,9 +91,10 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
         {props.labelAccent ? <ThreadLabelDot label={props.name} /> : null}
         <span className="min-w-0 flex-1 truncate">{props.name}</span>
         {holdsOpenThread ? <span className="sr-only">, holds the open thread</span> : null}
-        {dot ? (
-          <span className={cn("size-1.5 shrink-0 rounded-full", GROUP_DOT_CLASS_NAME[dot])}>
-            <span className="sr-only">{GROUP_DOT_LABEL[dot]}</span>
+        {status ? (
+          <span className="flex shrink-0">
+            <WorkStatusMark status={status} decorative />
+            <span className="sr-only">, {WORK_STATUS[status].word.toLowerCase()}</span>
           </span>
         ) : null}
         <span className="w-6 shrink-0 text-right tabular-nums text-sidebar-muted-foreground">

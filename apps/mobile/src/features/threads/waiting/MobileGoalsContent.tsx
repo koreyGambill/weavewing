@@ -1,15 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  assignmentIsLive,
-  assignmentSections,
-  assignmentStateLabel,
-  goalRuntimeSentence,
-  type AssignmentState,
-} from "@weave/client-runtime/goal-runtime";
+import { assignmentSections, assignmentStateLabel } from "@weave/client-runtime/goal-runtime";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import { goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
+import { assignmentWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import {
   goalReason,
-  goalStatusSentence,
   initiativeGoals,
   subgoalProgress,
   threadGoals,
@@ -39,6 +34,7 @@ import { useThreadShell, useThreadShells } from "../../../state/entities";
 import { useGroupProjection, useLiveShellEnvironments } from "../../../state/groups";
 import { waitingCardsEnvironmentIdsAtom } from "../../../state/waiting-scopes";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
+import { WORK_STATUS_TEXT_CLASS, WorkStatusMark } from "../WorkStatusMark";
 import {
   MobileGoalAnswers,
   MobileGoalTimeline,
@@ -78,8 +74,9 @@ export function useMobileThreadGoals(threadRef: ScopedThreadRef): MobileThreadGo
 const RECENT_LIMIT = 3;
 
 const TONE_CLASS: Record<GoalSummaryTone, string> = {
-  warning: "text-warning-foreground",
-  primary: "text-primary-text",
+  warning: WORK_STATUS_TEXT_CLASS.warning,
+  danger: WORK_STATUS_TEXT_CLASS.error,
+  primary: WORK_STATUS_TEXT_CLASS.info,
   muted: "text-foreground-muted",
 };
 
@@ -268,24 +265,6 @@ function InitiativeSection(props: {
 /** Deeper subgoals keep this indent so names stay readable on a phone. */
 const MAX_INDENT_DEPTH = 3;
 
-function GoalDot(props: { readonly row: InitiativeGoalRow }) {
-  const { status, runtime, goal } = props.row;
-  const recorded: string | null = goal.status;
-  const fill =
-    status.kind === "on you"
-      ? "bg-warning"
-      : status.kind === "marked"
-        ? "border border-warning-border"
-        : status.kind === "open" && runtime.running > 0
-          ? "bg-primary"
-          : recorded === "done" || recorded === "dropped"
-            ? "bg-foreground-muted/40"
-            : recorded === "paused" || recorded === "blocked"
-              ? "border border-foreground-muted"
-              : "bg-foreground-muted";
-  return <View className={cn("size-2 shrink-0 rounded-full", fill)} />;
-}
-
 function GoalLine(props: {
   readonly row: InitiativeGoalRow;
   readonly environmentId: EnvironmentId;
@@ -300,6 +279,7 @@ function GoalLine(props: {
 }) {
   const { row } = props;
   const detail = goalLineDetail(row);
+  const status = goalWorkStatus(row, { threads: props.threads, live: useLiveShellEnvironments() });
   const progress = row.subgoals.length > 0 ? subgoalProgress(row.subgoals) : null;
   return (
     <View className={cn(props.separator && "border-t border-border-subtle")}>
@@ -307,9 +287,7 @@ function GoalLine(props: {
         accessibilityRole="button"
         accessibilityState={{ expanded: props.expanded }}
         accessibilityLabel={`${row.goal.name}, ${
-          props.context
-            ? "finished, shown for its open parts"
-            : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`
+          props.context ? "finished, shown for its open parts" : goalWorkStatusText(row, status)
         }`}
         className={cn(
           "min-h-11 flex-row items-center gap-2 py-2 pr-3 active:bg-subtle",
@@ -318,7 +296,7 @@ function GoalLine(props: {
         style={{ paddingLeft: 12 + Math.min(row.depth, MAX_INDENT_DEPTH) * 14 }}
         onPress={props.onToggle}
       >
-        <GoalDot row={row} />
+        <WorkStatusMark status={status} />
         <View className="min-w-0 flex-1 gap-0.5">
           <Text className="text-sm text-foreground" numberOfLines={props.expanded ? undefined : 1}>
             {row.goal.name}
@@ -515,26 +493,13 @@ function Assignments(props: {
   );
 }
 
-function AssignmentMarker(props: { readonly state: AssignmentState }) {
-  const fill =
-    props.state === "unknown"
-      ? "border border-dashed border-foreground-muted"
-      : props.state === "needs approval" || props.state === "needs input"
-        ? "bg-warning"
-        : props.state === "running"
-          ? "bg-primary"
-          : assignmentIsLive(props.state)
-            ? "border border-primary"
-            : "bg-foreground-muted/50";
-  return <View className={cn("size-1.5 shrink-0 rounded-full", fill)} />;
-}
-
 function AssignmentRow(props: {
   readonly assignment: InitiativeGoalRow["assignments"][number];
   readonly onPress: () => void;
 }) {
   const { relation, shell, state, at } = props.assignment;
   const title = shell?.title ?? "Thread";
+  const workStatus = assignmentWorkStatus(state);
   const role = relation === "watches" ? "Watching" : (shell?.delegateRole ?? null);
   return (
     <Pressable
@@ -544,14 +509,14 @@ function AssignmentRow(props: {
       className="min-h-11 flex-row items-center gap-2 rounded-lg px-1 py-1.5 active:bg-subtle"
       onPress={props.onPress}
     >
-      <AssignmentMarker state={state} />
+      <WorkStatusMark status={workStatus} size={13} />
       <View className="min-w-0 flex-1 gap-0.5">
         <Text className="text-sm text-foreground" numberOfLines={1}>
           {title}
         </Text>
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
           {role ? `${role} · ` : ""}
-          <Text className={state === "running" ? "text-primary-text" : undefined}>
+          <Text className={WORK_STATUS_TEXT_CLASS[WORK_STATUS[workStatus].tone]}>
             {assignmentStateLabel(state)}
           </Text>
           {at ? (

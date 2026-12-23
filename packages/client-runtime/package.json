@@ -151,6 +151,10 @@
       "types": "./src/goals/goals.ts",
       "default": "./src/goals/goals.ts"
     },
+    "./work-status": {
+      "types": "./src/goals/workStatus.ts",
+      "default": "./src/goals/workStatus.ts"
+    },
     "./goal-brief": {
       "types": "./src/goals/goalBrief.ts",
       "default": "./src/goals/goalBrief.ts"

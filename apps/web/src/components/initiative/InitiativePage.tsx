@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import { safeDecodeURIComponent } from "@weave/shared/markdownLinks";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { goalsAsks } from "@weave/client-runtime/goal-brief";
+import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import { openInitiative } from "./openInitiative";
 import { AsyncResult, Atom } from "effect/reactivity";
 import {
@@ -30,6 +31,8 @@ import { useProjects, useThreadShells } from "../../state/entities";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
+import { useOpenGoals } from "../sidebar/useOpenGoals";
+import { WorkStatusMark } from "../WorkStatusMark";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -519,7 +522,7 @@ function InitiativeContent({
                   thread={lead.member.thread}
                   className="flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-2 text-sm hover:bg-accent/50"
                 >
-                  <ThreadStatusDot row={lead} />
+                  <ThreadStatusMark row={lead} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">
                       {lead.shell?.title ?? "Open lead thread"}
@@ -774,27 +777,37 @@ function InitiativeObjective({
   );
 }
 
-function ThreadStatusDot({ row }: { row: InitiativeThreadRow<EnvironmentThreadShell> }) {
-  const pill = row.shell ? resolveThreadStatusPill({ thread: row.shell }) : null;
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "size-2 shrink-0 rounded-full",
-        pill?.dotClass ?? "bg-muted-foreground/50",
-        pill?.pulse && "motion-safe:animate-status-pulse",
-      )}
-    />
-  );
+/** A thread's mark and word: what it does, or that its goal is held up. */
+function useThreadStanding({ shell }: InitiativeThreadRow<EnvironmentThreadShell>) {
+  const goalsOf = useOpenGoals();
+  const pill = shell ? resolveThreadStatusPill({ thread: shell }) : null;
+  const status = threadWorkStatus({
+    needsYou: pill?.status === "needs you",
+    working: pill?.status === "working",
+    waiting: pill?.status === "waiting",
+    finished: pill?.status === "done",
+    goals: shell ? goalsOf(shell) : [],
+  });
+  const settled = !shell || shell.archivedAt !== null || shell.settledOverride === "settled";
+  return {
+    status: status ?? "open",
+    word:
+      status === "blocked" || status === "paused"
+        ? WORK_STATUS[status].word
+        : (pill?.label ?? (settled ? "Settled" : "Idle")),
+  };
+}
+
+function ThreadStatusMark({ row }: { row: InitiativeThreadRow<EnvironmentThreadShell> }) {
+  const { status, word } = useThreadStanding(row);
+  return <WorkStatusMark status={status} text={word} />;
 }
 
 function ThreadStatusText({ row }: { row: InitiativeThreadRow<EnvironmentThreadShell> }) {
-  const pill = row.shell ? resolveThreadStatusPill({ thread: row.shell }) : null;
-  const settled =
-    !row.shell || row.shell.archivedAt !== null || row.shell.settledOverride === "settled";
+  const { word } = useThreadStanding(row);
   return (
     <>
-      {pill?.label ?? (settled ? "Settled" : "Idle")}
+      {word}
       {row.activity && (
         <>
           {" · "}
@@ -808,7 +821,7 @@ function ThreadStatusText({ row }: { row: InitiativeThreadRow<EnvironmentThreadS
 function InitiativeThreadItem({ row }: { row: InitiativeThreadRow<EnvironmentThreadShell> }) {
   return (
     <li className="flex items-center gap-2 border-t border-border py-1.5 text-sm first:border-t-0">
-      <ThreadStatusDot row={row} />
+      <ThreadStatusMark row={row} />
       <span className="min-w-0 flex-1 truncate">
         <ThreadLink thread={row.member.thread} title={row.shell?.title ?? "Open thread"} />
       </span>
