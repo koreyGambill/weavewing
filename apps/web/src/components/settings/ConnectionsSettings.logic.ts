@@ -5,6 +5,7 @@ import {
   buildTailcatPairingUrl,
   getPairingTailcatAddressFromUrl,
   getPairingTokenFromUrl,
+  readPairingAppLink,
   setPairingTokenOnUrl,
 } from "@weave/shared/remote";
 import { createAdvertisedEndpoint } from "@weave/shared/advertisedEndpoint";
@@ -348,12 +349,13 @@ export function parseManualDesktopSshTarget(input: {
   };
 }
 
+/** Reads a pairing link, also one wrapped in the `weave://pair` link that opens the installed app. */
 export function parsePairingUrlFields(input: string): {
   readonly host: string;
   readonly pairingCode: string;
   readonly pairingUrl?: string;
 } | null {
-  const trimmed = input.trim();
+  const trimmed = readPairingAppLink(input.trim()) ?? input.trim();
   if (!trimmed) return null;
 
   try {

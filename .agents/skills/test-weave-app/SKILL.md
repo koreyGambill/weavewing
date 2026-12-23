@@ -53,7 +53,8 @@ Stop verification and explain the blocker only if the tools are absent or
 `preview_open` reports unavailable or fails.
 
 Navigate to the complete startup pairing URL once with
-`preview_navigate`, then use `preview_snapshot` and Weave's interaction tools.
+`preview_navigate`, press **Connect** on the page it opens, then use
+`preview_snapshot` and Weave's interaction tools.
 If the token was consumed or expired, run `node apps/server/src/bin.ts pair`
 for a fresh one. Keep using the same tab.
 

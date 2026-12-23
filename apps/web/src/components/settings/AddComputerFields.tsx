@@ -27,6 +27,7 @@ import {
   connectPairing as connectPairingAtom,
   connectSshEnvironment as connectSshEnvironmentAtom,
 } from "~/connection/onboarding";
+import { describeThisWindow } from "~/connection/clientMetadata";
 import { useEnvironmentQuery } from "~/state/query";
 import { desktopSshHostsStateAtom, filterDiscoveredSshHosts } from "~/state/desktopSshHosts";
 import type { EnvironmentPresentation } from "~/state/environments";
@@ -386,7 +387,8 @@ export function AddComputerFields({
       </div>
       <div>
         <span className="mt-1 block text-2xs text-muted-foreground">
-          Paste a pairing link or enter a host and pairing code.
+          Paste a pairing link or enter a host and pairing code. This connects{" "}
+          {describeThisWindow()}.
         </span>
       </div>
     </div>
