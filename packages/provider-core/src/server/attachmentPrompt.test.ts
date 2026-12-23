@@ -69,7 +69,7 @@ describe("provider attachment prompts", () => {
     // Ordinary names read exactly as they are.
     ["Résumé – final (2) $5 & co's.pdf", `"Résumé – final (2) $5 & co's.pdf"`],
     [`${"n".repeat(116)}.pdf`, `"${"n".repeat(116)}.pdf"`],
-  ])("shows the file name %j as one short quoted line", ([name, quoted]) =>
+  ] as const)("shows the file name %j as one short quoted line", ([name, quoted]) =>
     Effect.gen(function* () {
       const file = ChatFileAttachment.make({ ...document, name });
       for (const [path, rest] of [
