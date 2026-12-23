@@ -128,6 +128,8 @@ import {
   previewContextHandoffs,
   deliveredHandoffOccupancy,
   deliveredItemIds as deliveredHandoffItemIds,
+  inputHeading,
+  messageHeading,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
@@ -135,12 +137,10 @@ import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { readChatReplaySource } from "./ChatReplay.ts";
 import {
-  chatReplayAcceptedRuns,
   chatReplayBudget,
-  chatReplayConsumed,
+  chatReplayDelivered,
   chatReplayForTurn,
   chatReplayFreshUsage,
-  runPromptIds,
 } from "./chatReplayDelivery.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -2794,6 +2794,39 @@ export const layer: Layer.Layer<
           subagent.origin === "provider_native" &&
           RunExecutionService.canRouteRelatedSubagent(subagent.status),
       );
+      // The attempt can end while this is recorded, and its final state must win.
+      const recordReplayDelivery = Effect.fn("ProviderTurnStartService.recordReplayDelivery")(
+        function* (replayedCompactionId: string) {
+          const event = (payload: OrchestrationV2RunAttempt) =>
+            Effect.all({
+              id: idAllocator.allocate.event({ threadId: projection.thread.id }),
+              occurredAt: DateTime.now,
+            }).pipe(
+              Effect.map((stamp) => ({
+                ...stamp,
+                type: "run-attempt.updated" as const,
+                threadId: projection.thread.id,
+                runId: run.id,
+                nodeId: rootNode.id,
+                providerInstanceId: run.providerInstanceId,
+                payload: { ...payload, replayedCompactionId },
+              })),
+            );
+          const { committed } = yield* eventSink.writeIfRunCurrent({
+            threadId: projection.thread.id,
+            runId: run.id,
+            activeAttemptId: attempt.id,
+            expectedStatus: "running",
+            events: [yield* event(runningAttempt)],
+          });
+          if (committed) return;
+          const { attempts } = yield* projectionStore.getThreadRecords(projection.thread.id, [
+            "attempts",
+          ]);
+          const current = attempts.find((candidate) => candidate.id === attempt.id);
+          if (current !== undefined) yield* eventSink.write({ events: [yield* event(current)] });
+        },
+      );
       const persistHandoff = Effect.fn("ProviderTurnStartService.persist")(function* (
         handoff: OrchestrationV2ContextHandoff,
       ) {
@@ -3393,6 +3426,7 @@ export const layer: Layer.Layer<
               deliveredDecisions,
               deliveredGuidanceOrdinal,
               deliveredUpkeep,
+              replayedCompactionId,
             } = prompt;
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
@@ -3444,6 +3478,9 @@ export const layer: Layer.Layer<
             yield* Effect.forEach(
               [
                 delivery.delivered,
+                ...(replayedCompactionId === undefined
+                  ? []
+                  : [recordReplayDelivery(replayedCompactionId)]),
                 ...(threadRecord === undefined || deliveredRecord === undefined
                   ? []
                   : [
@@ -3661,6 +3698,8 @@ export const layer: Layer.Layer<
         });
         return available.questions ? withTrackedAnswerContext(text, input, tracked) : text;
       };
+      const mixedSenders = new Set(inputMessages.map(messageHeading)).size > 1;
+      const heading = inputHeading(inputMessages);
       const renderInput = (text: string) =>
         inputMessages.length > 1
           ? text
@@ -3675,7 +3714,9 @@ export const layer: Layer.Layer<
               .map((input) =>
                 renderTurnOriginText(
                   input.origin ?? { kind: "user" },
-                  projectInput(input),
+                  mixedSenders
+                    ? `${messageHeading(input)}\n${projectInput(input)}`
+                    : projectInput(input),
                   receivingEnvironmentId,
                   originIndexes.get(input.id),
                 ),
@@ -3812,13 +3853,21 @@ export const layer: Layer.Layer<
         })),
         Effect.orElseSucceed(() => ({ tokens: null, priority: "chronological" as const })),
       );
-      // Only a prompt the user wrote carries a replay; a schedule or a delegating agent sends its own.
+      // Documents and transferred goals ride only a prompt the user wrote.
       const ordinaryRecovery =
         !isCompactionCommandMessage(providerMessage) &&
         !goalCommand &&
         ordinaryUserPrompt &&
         !isDelegatedAppThread(projection.thread);
-      const replayWanted = replaySettings.tokens !== null && ordinaryRecovery;
+      // The first turn after a compaction that sends a prompt carries the replay, whoever starts
+      // it. A provider's own wake and a natively resumed restart never send their text.
+      const replayWanted =
+        replaySettings.tokens !== null &&
+        !isDelegatedAppThread(projection.thread) &&
+        !isCompactionCommandMessage(providerMessage) &&
+        !goalCommand &&
+        providerMessage.creationSource !== "provider" &&
+        (run.restartContinuationOfRunId === undefined || noteContinuation);
       const transferredGoalsWanted =
         projection.thread.continuedFrom !== undefined &&
         available.lists &&
@@ -3947,6 +3996,7 @@ export const layer: Layer.Layer<
           item.providerThreadId === target.id && item.type === "compaction"
             ? [
                 {
+                  id: item.id as string,
                   at: DateTime.toEpochMillis(item.completedAt ?? item.updatedAt),
                   afterTokenCount: item.afterTokenCount,
                   runId: item.runId,
@@ -3962,6 +4012,7 @@ export const layer: Layer.Layer<
               compactMessages.has(earlier.userMessageId)
                 ? [
                     {
+                      id: earlier.id as string,
                       at: DateTime.toEpochMillis(earlier.completedAt),
                       afterTokenCount: undefined,
                       runId: earlier.id,
@@ -3974,7 +4025,7 @@ export const layer: Layer.Layer<
       const compactionTimes = (target: OrchestrationV2ProviderThread) =>
         compactions(target).map(({ at }) => at);
       // The replay rides only the conversation the turn continues, so only its latest compaction
-      // counts, and only until a prompt the user wrote has carried it.
+      // counts, and only until a prompt has carried it.
       const conversationStart = conversationStartedAt(projection, providerThread) ?? Infinity;
       const replayCompaction = replayWanted
         ? compactions(providerThread)
@@ -3984,40 +4035,8 @@ export const layer: Layer.Layer<
               undefined,
             )
         : undefined;
-      const replayCarriers =
-        replayCompaction === undefined
-          ? []
-          : chatReplayAcceptedRuns({
-              projection,
-              target: providerThread,
-              compactedAt: replayCompaction.at,
-              attemptId: run.activeAttemptId,
-            });
-      const loadedPrompts = new Map(projection.messages.map((message) => [message.id, message]));
-      const consumedByLoadedPrompt = chatReplayConsumed({
-        runs: replayCarriers,
-        prompts: loadedPrompts,
-        nativeGoals: goalDriver,
-      });
-      const unreadPromptIds = consumedByLoadedPrompt
-        ? []
-        : replayCarriers.flatMap(runPromptIds).filter((id) => !loadedPrompts.has(id));
-      const replayConsumed =
-        unreadPromptIds.length === 0
-          ? consumedByLoadedPrompt
-          : yield* projectionStore.getMessagesById(projection.thread.id, unreadPromptIds).pipe(
-              Effect.map((prompts) =>
-                chatReplayConsumed({ runs: replayCarriers, prompts, nativeGoals: goalDriver }),
-              ),
-              // Unknown counts as sent, since replaying chat the agent already has misleads it.
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to check whether chat was replayed", { cause }).pipe(
-                  Effect.as(true),
-                ),
-              ),
-            );
       const replaySource =
-        replayCompaction === undefined || replayConsumed
+        replayCompaction === undefined || chatReplayDelivered(projection, replayCompaction.id)
           ? undefined
           : yield* readChatReplaySource(projectionStore, projection.thread, projection.runs).pipe(
               Effect.map((source) => ({ ...source, compaction: replayCompaction })),
@@ -4307,7 +4326,7 @@ export const layer: Layer.Layer<
           (input.historyInjected !== true || input.injectedHistoryTokens !== undefined)
         ) {
           const inline = briefUpkeepNote(upkeep, brief);
-          const prompt = renderInput(withInlineContext(assemble("", inline), userText));
+          const prompt = renderInput(withInlineContext(assemble("", inline), userText, heading));
           // Leave room for the turn to act before compaction. Count the encoded prompt in bytes
           // so a brief with dense text or escaped markup cannot consume the remaining headroom.
           const needed =
@@ -4318,7 +4337,7 @@ export const layer: Layer.Layer<
           if (needed <= limit - report.tokenUsage.usedTokens) upkeepNote = inline;
         }
         const baseContext = assemble("", upkeepNote);
-        const withoutReplay = renderInput(withInlineContext(baseContext, userText));
+        const withoutReplay = renderInput(withInlineContext(baseContext, userText, heading));
         const replay =
           !canReplay || (input.replayCharsLeft ?? Infinity) <= 0
             ? null
@@ -4328,7 +4347,6 @@ export const layer: Layer.Layer<
                 run,
                 fromRunOrdinal: replaySource.fromRunOrdinal,
                 compactedAt: replaySource.compaction.at,
-                receivingEnvironmentId,
                 budgetTokens: chatReplayBudget({
                   settingTokens: replaySettings.tokens ?? 0,
                   prompt: withoutReplay,
@@ -4345,7 +4363,8 @@ export const layer: Layer.Layer<
                       maxInlineChars:
                         input.replayCharsLeft +
                         withoutReplay.length -
-                        renderInput(withInlineContext(assemble(" ", upkeepNote), userText)).length +
+                        renderInput(withInlineContext(assemble(" ", upkeepNote), userText, heading))
+                          .length +
                         1,
                     }),
                 priority: replaySettings.priority,
@@ -4358,12 +4377,13 @@ export const layer: Layer.Layer<
             ? renderInput(userText)
             : replay === null
               ? withoutReplay
-              : renderInput(withInlineContext(context, userText)),
+              : renderInput(withInlineContext(context, userText, heading)),
           withDocuments: (attached: string) => {
             const context = assemble(replay?.context ?? "", upkeepNote, attached);
-            return { context, text: renderInput(withInlineContext(context, userText)) };
+            return { context, text: renderInput(withInlineContext(context, userText, heading)) };
           },
           replayCost: replay?.selection.costTokens ?? 0,
+          replayedCompactionId: replay === null ? undefined : replaySource?.compaction.id,
           canReplay,
           sideChatContext,
           rewindSummary,

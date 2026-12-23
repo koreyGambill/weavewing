@@ -2477,7 +2477,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["chatReplayTokens"]}
           {...searchableSetting("chat-replay")}
-          description="Choose how much recent chat the next turn you start can include after compaction. Steering an active turn leaves replay for the next turn. See estimated turn counts in Context > Handoff."
+          description="Choose how much recent chat the first turn after a compaction includes, whoever starts it. Steering an active turn leaves replay for the next turn. See estimated turn counts in Context > Handoff."
           resetAction={
             settings.chatReplayTokens !== DEFAULT_UNIFIED_SETTINGS.chatReplayTokens ? (
               <SettingResetButton

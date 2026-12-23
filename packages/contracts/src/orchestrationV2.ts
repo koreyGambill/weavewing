@@ -1195,6 +1195,8 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   includesSideChatContext: Schema.optional(Schema.Literal(true)),
   /** Exclusive upper bound of the side-chat context selected for this prompt. */
   sideChatContextBefore: Schema.optional(IsoDateTime),
+  /** The compaction whose chat replay the provider accepted in this attempt's prompt. Kept when a later update omits it. */
+  replayedCompactionId: Schema.optional(Schema.String),
   status: Schema.Literals([
     "pending",
     "running",

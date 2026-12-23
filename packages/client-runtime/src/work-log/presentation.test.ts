@@ -4,6 +4,8 @@ import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@weave/contr
 import * as DateTime from "effect/DateTime";
 
 import {
+  compactionCommandOutcome,
+  contextCompactionExplanation,
   resolveWorkEntryToolPresentation,
   workEntryIconPresentation,
   toolGroupIconPresentation,
@@ -304,4 +306,44 @@ describe("work row icon presentation", () => {
   ] as const)("names grouped %s activity", (kind, iconName, label) => {
     expect(toolGroupIconPresentation(kind)).toEqual({ iconName, label });
   });
+});
+
+describe("contextCompactionExplanation", () => {
+  const local = (year: number, month: number, day: number, hour: number, minute = 0) =>
+    DateTime.makeZonedUnsafe(
+      { year, month, day, hour, minute },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+  const finished = local(2026, 12, 22, 19, 5);
+  const explain = (now: DateTime.DateTime) =>
+    contextCompactionExplanation(DateTime.formatIso(finished), () => "7:05 PM", now);
+
+  it("says what happened and when, with the day once it is no longer today", () => {
+    expect(explain(local(2026, 12, 22, 23))).toEqual({
+      full: "Earlier messages were summarized at 7:05\u00a0PM so the agent could keep going. You can still read them all.",
+      short: "Summarized at 7:05\u00a0PM. You can still read everything.",
+    });
+    const day = (now: DateTime.DateTime) =>
+      /summarized on (.*) at 7:05\u00a0PM/.exec(explain(now).full)?.[1];
+    expect(day(local(2026, 12, 23, 0, 5))).toMatch(/22/);
+    expect(day(local(2026, 12, 23, 0, 5))).not.toMatch(/2026/);
+    expect(day(local(2027, 1, 2, 9))).toMatch(/2026/);
+  });
+});
+
+it("tells how a compaction command ended from its run", () => {
+  const completedAt = DateTime.makeUnsafe("2026-12-22T19:05:00Z");
+  expect(compactionCommandOutcome({ status: "completed", completedAt })).toEqual({
+    label: "Context compacted",
+    finishedAt: "2026-12-22T19:05:00.000Z",
+  });
+  expect(compactionCommandOutcome({ status: "failed", completedAt })).toEqual({
+    label: "Context compaction failed",
+    failed: true,
+  });
+  expect(compactionCommandOutcome({ status: "interrupted", completedAt })?.label).toBe(
+    "Context compaction stopped",
+  );
+  expect(compactionCommandOutcome({ status: "running", completedAt: null })).toBeNull();
+  expect(compactionCommandOutcome(undefined)).toBeNull();
 });

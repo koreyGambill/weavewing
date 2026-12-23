@@ -106,7 +106,11 @@ import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
 } from "@weave/client-runtime/markdown-images";
-import { resolveViewedImageAsset } from "@weave/client-runtime/work-log/presentation";
+import {
+  compactionCommandOutcome,
+  contextCompactionExplanation,
+  resolveViewedImageAsset,
+} from "@weave/client-runtime/work-log/presentation";
 import { renderCodexInlineDirectivesAsMarkdown } from "@weave/shared/codexMarkdownDirectives";
 import { CHAT_LIST_ANCHOR_OFFSET, resolveChatListAnchoredEndSpace } from "@weave/shared/chatList";
 import { imageMimeType } from "@weave/shared/image";
@@ -278,7 +282,10 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import { useAtomValue } from "@effect/atom-react";
+import { environmentThreadDetails } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
@@ -1745,11 +1752,73 @@ function ThreadAutomationMessageRow(props: {
   );
 }
 
+/** The narrowest chat that shows a compaction's whole explanation on one line. */
+const COMPACTION_FULL_TEXT_WIDTH = 640;
+
 /** Leads with why the app compacted, when it did so without being asked. */
 function compactionLabel(label: string, title: string | undefined) {
   return title !== undefined && label.startsWith("Context compacted")
     ? title + label.slice("Context compacted".length)
     : label;
+}
+
+interface CompactionDividerProps {
+  readonly formatMessageTime: (input: string, nowMs?: number) => string;
+  readonly width: number;
+  readonly iconColor: ColorValue;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}
+
+function CompactionExplanationDivider(
+  props: CompactionDividerProps & { readonly finishedAt: string; readonly detail: string },
+) {
+  const explanation = contextCompactionExplanation(props.finishedAt, (input) =>
+    props.formatMessageTime(input, Date.parse(input)),
+  );
+  return (
+    <ThreadContextDivider
+      label={props.width >= COMPACTION_FULL_TEXT_WIDTH ? explanation.full : explanation.short}
+      icon="arrow.down.right.and.arrow.up.left"
+      iconColor={props.iconColor}
+      accessibilityLabel={explanation.full}
+      expanded={props.expanded}
+      onToggle={props.onToggle}
+      detail={
+        <Text className="pt-1 text-center text-xs text-foreground-muted">{props.detail}</Text>
+      }
+    />
+  );
+}
+
+/** A settled `/compact` whose provider reported no compaction, told from its run. */
+function CompactionCommandDivider(
+  props: CompactionDividerProps & {
+    readonly threadRef: ScopedThreadRef;
+    readonly runId: RunId;
+  },
+) {
+  const run = useAtomValue(
+    environmentThreadDetails.threadAtom(props.threadRef),
+  )?.projection?.runs.find((candidate) => candidate.id === props.runId);
+  const outcome = compactionCommandOutcome(run);
+  if (outcome?.finishedAt !== undefined) {
+    return (
+      <CompactionExplanationDivider
+        {...props}
+        finishedAt={outcome.finishedAt}
+        detail={outcome.label}
+      />
+    );
+  }
+  return (
+    <ThreadContextDivider
+      label={outcome?.label ?? "Context compaction"}
+      icon={outcome?.failed ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"}
+      iconColor={props.iconColor}
+      failed={outcome?.failed === true}
+    />
+  );
 }
 
 function RunFoldButton({
@@ -1851,7 +1920,7 @@ function renderFeedEntry(
     | "threadId"
     | "workspaceRoot"
   > & {
-    readonly formatMessageTime: (input: string) => string;
+    readonly formatMessageTime: (input: string, nowMs?: number) => string;
     /** Render a `decision_record` or question call as its tool row, as when waiting cards are off. */
     readonly decisionToolRow?: boolean;
     readonly copiedRowId: string | null;
@@ -2104,6 +2173,20 @@ function renderFeedEntry(
     const labels = props.compactionLabelsByEntryId.get(entry.id);
     const failure =
       item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
+    if (item.type === "compaction" && item.status === "completed") {
+      const rowId = `compaction:${entry.id}`;
+      return (
+        <CompactionExplanationDivider
+          finishedAt={DateTime.formatIso(item.completedAt ?? item.updatedAt)}
+          detail={compactionLabel(label, labels?.title)}
+          formatMessageTime={props.formatMessageTime}
+          width={props.markdownContentWidth}
+          iconColor={iconSubtleColor}
+          expanded={props.expandedWorkRows[rowId] ?? false}
+          onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+        />
+      );
+    }
     return (
       <ThreadContextDivider
         label={
@@ -2156,6 +2239,20 @@ function renderFeedEntry(
     if (isCompactionCommandFeedEntry(entry)) {
       // Stands in for the compaction item until the provider reports it.
       const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
+      if (!active && message.runId !== null) {
+        const rowId = `compaction:${entry.id}`;
+        return (
+          <CompactionCommandDivider
+            threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+            runId={message.runId}
+            formatMessageTime={props.formatMessageTime}
+            width={props.markdownContentWidth}
+            iconColor={iconSubtleColor}
+            expanded={props.expandedWorkRows[rowId] ?? false}
+            onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+          />
+        );
+      }
       const reason = idleCompactionOf(message);
       return (
         <ThreadContextDivider

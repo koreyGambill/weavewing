@@ -1,21 +1,57 @@
 import {
   type ChatReplayPriority,
   type ComposerContextRecord,
-  type EnvironmentId,
   isCompactionCommandMessage,
   type OrchestrationV2ConversationMessage,
-  type OrchestrationV2HistoricalMessage,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type RunId,
   type TurnItemId,
 } from "@weave/contracts";
-import { historicalMessage, historyCost } from "@weave/provider-core/server/handoffBudget";
+import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
 import {
   projectComposerContextForProvider,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@weave/shared/composerContextReferences";
 import { sentMessageContext, threadQuestionReferenceMode } from "@weave/shared/sentContext";
+import * as DateTime from "effect/DateTime";
+
+/** One replayed message: who said what, and when. */
+export interface ChatReplayMessage {
+  readonly itemId: TurnItemId;
+  readonly runId: RunId | null;
+  readonly role: "user" | "assistant";
+  readonly at: DateTime.Utc;
+  readonly text: string;
+}
+
+/**
+ * Text as one quoted JSON value on one line, so nothing in it can end the block, start a line or
+ * pass for another speaker's label.
+ */
+const quoted = (text: string) =>
+  JSON.stringify(text).replace(
+    /[<\u007f-\u009f\u2028\u2029]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
+/** The replayed messages as sent, one line each, with speaker and UTC time outside the text. */
+export function renderChatReplayMessages(messages: ReadonlyArray<ChatReplayMessage>): string {
+  return messages
+    .map(({ role, at, text }) => {
+      const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
+      return `\n${role === "user" ? "User" : "Assistant"} ${time}: ${quoted(text)}`;
+    })
+    .join("");
+}
+
+/** Estimated tokens of a replay with its frame, encoded as a request carries it. */
+export function chatReplayCost(
+  messages: ReadonlyArray<ChatReplayMessage>,
+  context: string,
+): number {
+  return estimateTextTokens(JSON.stringify(context + renderChatReplayMessages(messages)));
+}
 
 /** Why a chat item that passed the filters is not in the selection. */
 export type ChatReplayOmission =
@@ -32,22 +68,19 @@ export interface ChatReplayInput {
   readonly fromRunOrdinal: number;
   /** Items of this run and later are left out, so the turn being started is never replayed. */
   readonly beforeRunOrdinal: number;
-  readonly receivingEnvironmentId: EnvironmentId | null;
   /** The replay's header exactly as it will be sent; its cost counts against the budget. */
   readonly context: string;
   /** Estimated tokens for header and chat together; zero turns replay off. */
   readonly budgetTokens: number;
-  readonly inlineLimit?: {
-    readonly messageChars: (messages: ReadonlyArray<OrchestrationV2HistoricalMessage>) => number;
-    readonly remainingChars: number;
-  };
+  /** Characters the rendered messages may use, when the provider limits a prompt's length. */
+  readonly maxMessageChars?: number;
   readonly priority: ChatReplayPriority;
 }
 
 export interface ChatReplaySelection {
   /** Whole messages in chronological order. */
-  readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
-  /** `historyCost` of the messages with the header, or zero when nothing is replayed. */
+  readonly messages: ReadonlyArray<ChatReplayMessage>;
+  /** `chatReplayCost` of the messages with the header, or zero when nothing is replayed. */
   readonly costTokens: number;
   /** Distinct runs with a kept message; items imported without a run count as one. */
   readonly runsRepresented: number;
@@ -76,7 +109,7 @@ function hasNamedPath(text: string): boolean {
 }
 
 interface Candidate {
-  readonly message: OrchestrationV2HistoricalMessage;
+  readonly message: ChatReplayMessage;
   readonly answersQuestionCard: boolean;
 }
 
@@ -105,7 +138,7 @@ type PromptFields = Pick<
  * Whether a prompt is one the user wrote themselves, rather than one a schedule, another agent, a
  * workflow or a compaction command sent.
  */
-export function isOrdinaryUserPrompt(item: PromptFields): boolean {
+function isOrdinaryUserPrompt(item: PromptFields): boolean {
   return (
     item.createdBy === "user" &&
     (item.origin === undefined || item.origin.kind === "user") &&
@@ -118,10 +151,8 @@ export function isOrdinaryUserPrompt(item: PromptFields): boolean {
   );
 }
 
-function chatCandidate(
-  item: OrchestrationV2TurnItem,
-  receivingEnvironmentId: EnvironmentId | null,
-): Candidate | null {
+function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
+  const said = { itemId: item.id, runId: item.runId, at: item.startedAt ?? item.updatedAt };
   if (item.type === "assistant_message") {
     // An interrupted, failed or unfinished reply may stop mid-sentence or never have reached the agent.
     if (
@@ -133,8 +164,10 @@ function chatCandidate(
     )
       return null;
     if (item.text.trim() === "") return null;
-    const message = historicalMessage(item, receivingEnvironmentId);
-    return message === null ? null : { message, answersQuestionCard: false };
+    return {
+      message: { ...said, role: "assistant", text: item.text },
+      answersQuestionCard: false,
+    };
   }
   if (item.status === "cancelled" || item.status === "failed") return null;
   if (item.type !== "user_message" || item.textOmitted || !isOrdinaryUserPrompt(item)) return null;
@@ -146,10 +179,7 @@ function chatCandidate(
     records,
   });
   if (text.trim() === "") return null;
-  const message = historicalMessage(item, receivingEnvironmentId);
-  return message === null
-    ? null
-    : { message: { ...message, text }, answersQuestionCard: records.length > 0 };
+  return { message: { ...said, role: "user", text }, answersQuestionCard: records.length > 0 };
 }
 
 /**
@@ -190,7 +220,7 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
     );
   });
   const candidates = before.flatMap((item) => {
-    const candidate = chatCandidate(item, input.receivingEnvironmentId);
+    const candidate = chatCandidate(item);
     return candidate === null ? [] : [candidate];
   });
   const units = replayUnits(candidates);
@@ -198,16 +228,14 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const reasons = new Map<number, ChatReplayOmission>();
   const messagesOf = (indices: Iterable<number>) =>
     [...indices].toSorted((a, b) => a - b).map((index) => candidates[index]!.message);
-  const costOf = (indices: Iterable<number>) => historyCost(messagesOf(indices), input.context);
-  let charsLeft = input.inlineLimit?.remainingChars ?? Infinity;
+  const costOf = (indices: Iterable<number>) => chatReplayCost(messagesOf(indices), input.context);
+  const maxChars = input.maxMessageChars ?? Infinity;
+  let charsLeft = maxChars;
 
   const keepIfItFits = (unit: ReadonlyArray<number>) => {
     if (input.budgetTokens <= 0) return false;
-    const chars = input.inlineLimit?.messageChars(messagesOf(unit)) ?? 0;
-    if (
-      costOf(unit) > input.budgetTokens ||
-      chars > (input.inlineLimit?.remainingChars ?? Infinity)
-    ) {
+    const chars = renderChatReplayMessages(messagesOf(unit)).length;
+    if (costOf(unit) > input.budgetTokens || chars > maxChars) {
       for (const index of unit) reasons.set(index, "too_long");
       return false;
     }

@@ -120,7 +120,7 @@ export const BriefRefreshThresholdPercent = Schema.Int.check(
 );
 export type BriefRefreshThresholdPercent = typeof BriefRefreshThresholdPercent.Type;
 export const DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT: BriefRefreshThresholdPercent = 75;
-/** Estimated tokens of recent chat replayed on the first ordinary turn after a compaction. */
+/** Estimated tokens of recent chat replayed on the first turn after a compaction. */
 export const CHAT_REPLAY_TOKEN_CHOICES = [2_000, 5_000, 10_000, 20_000] as const;
 export const ChatReplayTokens = Schema.Literals(CHAT_REPLAY_TOKEN_CHOICES);
 export type ChatReplayTokens = typeof ChatReplayTokens.Type;
@@ -2165,7 +2165,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BRIEF_REFRESH_THRESHOLD_PERCENT)),
   ),
   /**
-   * How much of the chat before a compaction the first ordinary turn after it replays verbatim;
+   * How much of the chat before a compaction the first turn after it replays verbatim;
    * null, the default, replays none.
    */
   chatReplayTokens: Schema.NullOr(ChatReplayTokens).pipe(
