@@ -384,7 +384,7 @@ export interface ThreadDetailScreenProps {
     beforeDispatch?: (
       text: string,
       hasAttachmentsOrContext: boolean,
-    ) => Promise<boolean | "responded">,
+    ) => Promise<boolean | "responded" | "queue">,
     onWillEnqueue?: () => void,
   ) => Promise<MessageId | null>;
   readonly onReconnectEnvironment: () => void;
@@ -1641,7 +1641,6 @@ function ThreadDetailBody(
       dispatchMode: followUp ?? "steer",
       changesAccessLevel,
     });
-    const approvalChoice = { queue: false };
     const declineBeforeDispatch =
       approvalsToDecline.length > 0 && props.activePendingUserInput === null
         ? async (text: string, hasAttachmentsOrContext: boolean) => {
@@ -1661,8 +1660,7 @@ function ThreadDetailBody(
               declineQuestion(approvalsToDecline, { canQueue: !changesAccessLevel }),
             );
             if (scope.aborted || stillSendable?.() === false) return false;
-            approvalChoice.queue = answer === "queue";
-            if (answer !== "decline") return false;
+            if (answer !== "decline") return answer === "queue" ? answer : false;
             // An approval answered elsewhere while this asked needs no decline.
             const stillWaiting = approvalsToDecline.filter((approval) =>
               currentPendingApprovals().some((pending) => pending.requestId === approval.requestId),
@@ -1698,10 +1696,7 @@ function ThreadDetailBody(
       setSendingWithKeyboard(true);
       keyboardDismissal.started = true;
     };
-    const sentMessageId = await props.onSendMessage(followUp, declineBeforeDispatch, onWillEnqueue);
-    const messageId = approvalChoice.queue
-      ? await props.onSendMessage("queue", undefined, onWillEnqueue)
-      : sentMessageId;
+    const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, onWillEnqueue);
     if (messageId === null || scope.aborted) {
       return messageId;
     }

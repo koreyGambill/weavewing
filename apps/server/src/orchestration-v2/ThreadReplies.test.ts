@@ -378,7 +378,10 @@ describe("ThreadReplies", () => {
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect("finishes a definitively refused send without retrying it after restart", () =>
+  it.effect.each([
+    { code: "capability_denied", message: "Link revoked" },
+    { code: "thread_not_sendable", message: "The agent is waiting for the user" },
+  ] as const)("finishes a send refused as $code without retrying it after restart", (refusal) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       let calls = 0;
@@ -389,9 +392,7 @@ describe("ThreadReplies", () => {
         peerCall: () =>
           Effect.suspend(() => {
             calls++;
-            return Effect.fail(
-              new OrchestratorMcpFailure({ code: "capability_denied", message: "Link revoked" }),
-            );
+            return Effect.fail(new OrchestratorMcpFailure(refusal));
           }),
       };
       yield* serve(world, (replies) =>

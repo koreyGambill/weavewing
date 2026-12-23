@@ -63,7 +63,6 @@ import {
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2Run,
-  type OrchestrationV2RuntimeRequest,
   isStableForkRun,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadShell,
@@ -114,11 +113,7 @@ import {
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { recordThreadOpen } from "@weave/shared/paletteSearch";
-import {
-  approvalSummary,
-  steerClosesApprovals,
-  waitingApprovals,
-} from "@weave/shared/waitingApprovals";
+import { approvalSummary, waitingApprovals } from "@weave/shared/waitingApprovals";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import {
   backgroundWorkHoldsCompletion,
@@ -150,7 +145,6 @@ import {
   goalCommandStopsActiveRun,
   isActiveRun,
   isNativeMaintenanceCommand,
-  providerTurnCapabilities,
   resolveMessageDispatchIntent,
 } from "./CommandPolicy.ts";
 import { incomingCardSummarySource, messageSummarySourceHash } from "./incomingCardSummary.ts";
@@ -8228,6 +8222,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         reason: "unsupported",
       });
     }
+    if (
+      steeringPolicy !== "active_steering" ||
+      session.providerSession.capabilities.turns.activeSteeringInterruptsTools === true
+    )
+      yield* refuseClosingApprovals(input.command, input.projection);
     if (steeringPolicy === "active_steering") {
       const instanceChanged =
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
@@ -8825,13 +8824,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
-  /** Refuses a delivery that would close waiting approvals, naming the first. */
+  /**
+   * Refuses a message about to close the target thread's waiting approvals, naming the first.
+   * Every send that stops, restarts or interrupts a turn passes here as it commits to that. A
+   * user's client declines the approvals before it sends, so any still waiting are ones the
+   * sender does not know of. A user's restart asks for the turn to stop, approvals included.
+   */
   const refuseClosingApprovals = Effect.fn("Orchestrator.refuseClosingApprovals")(function* (
-    command: Pick<OrchestrationV2Command, "commandId"> & { readonly threadId: ThreadId },
-    approvals: ReadonlyArray<OrchestrationV2RuntimeRequest>,
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "message.dispatch" | "queued-message.promote-to-steer" }
+    >,
+    projection: Pick<OrchestrationV2ThreadProjection, "runtimeRequests">,
   ) {
+    const approvals = waitingApprovals(projection.runtimeRequests);
+    const first = approvals[0];
+    if (first === undefined) return;
+    if (
+      command.type === "message.dispatch" &&
+      command.createdBy === "user" &&
+      (command.dispatchMode.type === "restart_active" || command.deliveryIntent === "restart")
+    )
+      return;
     const { item } = yield* projectionStore
-      .getRuntimeResponseContext(command.threadId, approvals[0]!.id)
+      .getRuntimeResponseContext(command.threadId, first.id)
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -8845,7 +8861,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  /**
+   * Sends a message. One that would close a waiting approval waits its turn in the queue instead,
+   * unless an agent asked for that steer or restart, which is refused.
+   */
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const plannedEvents = yield* Ref.get(events);
+    const plannedEffects = yield* Ref.get(effects);
+    return yield* dispatchMessageAsAsked(command, events, effects).pipe(
+      Effect.catchTags({
+        OrchestratorApprovalWaitingError: Effect.fnUntraced(function* (error) {
+          const { deliveryIntent, ...queued } = command;
+          if (
+            command.createdBy !== "user" &&
+            deliveryIntent !== "auto" &&
+            command.dispatchMode.type !== "queue_after_active"
+          )
+            return yield* error;
+          yield* Ref.set(events, plannedEvents);
+          yield* Ref.set(effects, plannedEffects);
+          return yield* dispatchMessageAsAsked(
+            { ...queued, dispatchMode: { type: "queue_after_active" } },
+            events,
+            effects,
+          );
+        }),
+      }),
+    );
+  });
+
+  const dispatchMessageAsAsked = Effect.fn("Orchestrator.dispatchMessageAsAsked")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
@@ -9414,32 +9463,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "queue_after_active" };
       }
     }
-    // Only the user may close an approval, and their client declines it before it sends. What
-    // still waits here is an approval the sender does not know of, so the message waits too. A
-    // restart is how the user stops the turn, approvals included.
-    if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
-      const targetRunId = dispatchMode.targetRunId;
-      const target = projection.runs.find((run) => run.id === targetRunId);
-      const approvals = waitingApprovals(projection.runtimeRequests);
-      const sentByUser = command.createdBy === "user";
-      if (
-        approvals.length > 0 &&
-        target !== undefined &&
-        (dispatchMode.type === "restart_active"
-          ? !sentByUser || command.deliveryIntent === "auto"
-          : (command.modelSelection !== undefined &&
-              !modelSelectionsEqual(target.modelSelection, command.modelSelection)) ||
-            steerClosesApprovals(providerTurnCapabilities(projection, target), {
-              hasAttachments: command.attachments.length > 0,
-            }))
-      ) {
-        if (!sentByUser && command.deliveryIntent !== "auto") {
-          return yield* refuseClosingApprovals(command, approvals);
-        }
-        dispatchMode = { type: "queue_after_active" };
-      }
-    }
-
     // Native goal commands must not steer an existing turn.
     const parsedGoalCommand = parseGoalCommand(command);
     const goalCommand =
@@ -14359,17 +14382,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    const approvals = waitingApprovals(projection.runtimeRequests);
-    if (
-      approvals.length > 0 &&
-      target !== undefined &&
-      (!modelSelectionsEqual(target.modelSelection, modelSelection) ||
-        steerClosesApprovals(providerTurnCapabilities(projection, target), {
-          hasAttachments: queuedMessage.attachments.length > 0,
-        }))
-    ) {
-      return yield* refuseClosingApprovals(command, approvals);
-    }
     yield* emitEvent({
       type: "run.updated",
       threadId: command.threadId,
@@ -16807,7 +16819,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       >;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
       readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
-      readonly projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">;
+      readonly projection: Pick<
+        OrchestrationV2ThreadProjection,
+        "runs" | "messages" | "runtimeRequests"
+      >;
       readonly queuedRunId: RunId;
       readonly targetRunId: RunId | undefined;
       readonly reason: string;
@@ -16815,6 +16830,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly now: DateTime.Utc;
     }) {
       const { command, events, effects, projection, now, targetRunId } = input;
+      if (targetRunId !== undefined) yield* refuseClosingApprovals(command, projection);
       const others = queuedRunsInDeliveryOrder(projection).filter(
         (run) => run.id !== input.queuedRunId && !isAutomaticCompletionRun(projection, run),
       );
