@@ -984,6 +984,13 @@ it("opens legacy Work, Pull requests and initiative links in the side panel", as
     workTab: "work-map:initiative",
     arc: `initiative:${ENVIRONMENT_ID}:initiative-1:false:`,
   });
+  // Whoever followed the link hears that the arc is gone; later the page is only back where it was.
+  const missing = page.getByText("Arc not found.", { exact: true });
+  await expect.element(missing).toBeVisible();
+  for (const tab of ["work-map:workmap", "work-map:initiative"] as const)
+    await act(() => useToolSidebarStore.getState().dispatch({ type: "selectWorkTab", tab }));
+  await expect.element(page.getByText("No arcs yet.", { exact: true })).toBeVisible();
+  await expect.element(missing).not.toBeInTheDocument();
 });
 
 it("closes a global view's panel on the first Escape after a thread view was maximized", async () => {

@@ -182,6 +182,31 @@ export function emptyMessage(connected: ReadStates) {
   return "You need read access to view arcs.";
 }
 
+/**
+ * Whether an arc that is not here is gone, and not on a computer whose arcs cannot be read now. One
+ * named without its computer may be on any, so then every computer in use has to have answered.
+ */
+export function arcGone(
+  { groupId, environmentId }: ArcPlace,
+  connected: ReadStates,
+  environments: readonly ArcComputer[],
+  /** False until every computer this app knows is listed. */
+  knowsComputers: boolean,
+) {
+  if (groupId === null) return true;
+  if (!knowsComputers) return false;
+  return environments
+    .filter((home) =>
+      environmentId === null ? home.entry.enabled : home.environmentId === environmentId,
+    )
+    .every((home) =>
+      connected.some(
+        ({ environmentId: id, state }) =>
+          id === home.environmentId && state.kind === "readable" && state.result._tag === "Success",
+      ),
+    );
+}
+
 /** Why the arc a link or an earlier visit names is not here. */
 export function missingMessage(
   { groupId, environmentId }: ArcPlace,

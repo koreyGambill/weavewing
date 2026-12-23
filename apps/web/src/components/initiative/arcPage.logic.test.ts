@@ -13,6 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   closeOffer,
   emptyMessage,
+  arcGone,
   missingMessage,
   initiativeProjects,
   initiativeThreadRows,
@@ -142,6 +143,35 @@ describe("arcs that cannot show", () => {
     expect(missingMessage(place(away), [], [off], true)).toBe(
       "Workshop is turned off in this app, so this arc can't be shown.",
     );
+  });
+
+  it("takes an arc for gone only once every computer it can be on has answered", () => {
+    const answered = readable({
+      kind: "readable",
+      result: AsyncResult.success({ sequence: 0, groups: [], memberships: [] }),
+    });
+    const loading = readable({ kind: "readable", result: AsyncResult.initial(true) });
+    const other = { ...computer("offline"), environmentId: EnvironmentId.make("other") };
+    const gone = (
+      id: EnvironmentId | null,
+      connected: ReadStates,
+      computers: Parameters<typeof arcGone>[2],
+      listed = true,
+    ) => arcGone(place(id), connected, computers, listed);
+    expect(gone(away, answered, [computer("connected"), other])).toBe(true);
+    expect(gone(away, loading, [computer("connected")])).toBe(false);
+    expect(gone(away, readable({ kind: "denied" }), [computer("connected")])).toBe(false);
+    for (const phase of ["connecting", "offline", "reconnecting", "error"] as const)
+      expect(gone(away, [], [computer(phase)])).toBe(false);
+    // Its computer was removed, once every computer is listed.
+    expect(gone(away, [], [other])).toBe(true);
+    expect(gone(away, [], [], false)).toBe(false);
+    // It may be on the computer that is offline, unless that one is turned off.
+    expect(gone(null, answered, [computer("connected"), other])).toBe(false);
+    const off = { ...other, entry: { enabled: false } };
+    expect(gone(null, answered, [computer("connected"), off])).toBe(true);
+    // Turned on again, the computer shows it.
+    expect(gone(other.environmentId, answered, [computer("connected"), off])).toBe(false);
   });
 
   it("tells a missing right to read from a missing arc", () => {

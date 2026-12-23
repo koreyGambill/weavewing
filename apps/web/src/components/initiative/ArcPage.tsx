@@ -7,7 +7,7 @@ import type { EnvironmentId, Group, GroupId } from "@weave/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { ChevronLeftIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
@@ -19,7 +19,13 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { ArcBranch, arcRowId } from "./ArcList";
-import { emptyMessage, missingMessage, unreachable, type ReadStates } from "./arcPage.logic";
+import {
+  arcGone,
+  emptyMessage,
+  missingMessage,
+  unreachable,
+  type ReadStates,
+} from "./arcPage.logic";
 import { arcPlace, arcSection, type ArcSection } from "./arcSection";
 import { ArcSummary } from "./ArcSummary";
 import { backToArcList, pushArcPlace } from "./arcHistory";
@@ -82,6 +88,8 @@ interface ArcPageProps {
   section: ArcSection | null;
   /** Opens with the form that adds a goal to the arc. */
   addsGoal?: boolean;
+  /** Set while a link asks for the section and its arc has not shown; without it, it is remembered. */
+  onLinkShown?: (() => void) | undefined;
   onSection: (section: ArcSection | null) => void;
 }
 
@@ -89,6 +97,7 @@ function ArcPanes({
   inHistory,
   section,
   addsGoal = false,
+  onLinkShown,
   onSection,
   arcs,
   views,
@@ -121,16 +130,23 @@ function ArcPanes({
   const list = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
 
-  const place = section === null ? null : arcPlace(section);
-  const chosenGoalId = place?.view.kind === "goal" ? place.view.id : null;
+  const named = section === null ? null : arcPlace(section);
+  const chosenGoalId = named?.view.kind === "goal" ? named.view.id : null;
   const there = arcs.filter(
     ({ environmentId }) =>
-      place !== null && (place.environmentId === null || environmentId === place.environmentId),
+      named !== null && (named.environmentId === null || environmentId === named.environmentId),
   );
   // A goal can move to another arc after it was linked to or opened.
   const chosen =
     there.find(({ rows }) => rows.some(({ goal }) => goal.id === chosenGoalId)) ??
-    there.find(({ initiative }) => initiative.id === place?.groupId);
+    there.find(({ initiative }) => initiative.id === named?.groupId);
+  // Nobody asked for a remembered arc, so once it is gone the page starts on the list.
+  const forgotten =
+    named !== null &&
+    chosen === undefined &&
+    onLinkShown === undefined &&
+    arcGone(named, connected, environments, knowsComputers);
+  const place = forgotten ? null : named;
   const chosenGoal = chosen?.rows.find(({ goal }) => goal.id === chosenGoalId);
   if (arrived !== chosen?.key) {
     setArrived(chosen?.key);
@@ -240,6 +256,12 @@ function ArcPanes({
     measure();
     return observeResize(page, measure);
   }, []);
+
+  const linkShown = chosen !== undefined && !addsGoal;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the panel's store holds the link until its arc is on screen
+  useEffect(() => {
+    if (linkShown) onLinkShown?.();
+  }, [linkShown, onLinkShown]);
 
   function show(next: ArcSection) {
     if (inHistory && next !== section) pushArcPlace(router, next, !detail);
