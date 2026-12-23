@@ -4,11 +4,18 @@ import { threadRowStatusPresentation } from "./thread-row-status";
 it.each([
   ["blocked", "Blocked", "blocked"],
   ["paused", "Paused", "paused"],
-  ["active", "Done", "done"],
+  ["active", "New reply", "new reply"],
 ] as const)("reads a finished turn on a goal recorded %s as %s", (recorded, label, status) => {
   expect(
     threadRowStatusPresentation("ready", false, true, null, [{ status: recorded }]),
   ).toMatchObject({ label, status, accessibilityLabel: label });
+});
+
+it("says that the state is unknown once a computer at work goes out of reach", () => {
+  expect(threadRowStatusPresentation("ready", false, false, null, [], "unknown")).toMatchObject({
+    status: "open",
+    accessibilityLabel: "State unknown",
+  });
 });
 
 it("labels a working goal and announces a blocked thread as waiting", () => {

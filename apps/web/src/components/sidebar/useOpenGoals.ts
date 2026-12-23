@@ -1,21 +1,21 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { openGoalsOfThread } from "@weave/client-runtime/goals";
-import type { EnvironmentId, Group, ThreadId } from "@weave/contracts";
+import type { ThreadGoal } from "@weave/client-runtime/state/thread-standings";
+import type { EnvironmentId, ThreadId } from "@weave/contracts";
+import { Atom } from "effect/reactivity";
 
 import { useClientSettings } from "../../hooks/useSettings";
-import { groupProjectionsAtom } from "../../state/groups";
+import { threadStandings } from "../../state/threadStandings";
 
-const NONE: readonly Group[] = [];
+const NONE_ATOM = Atom.make<readonly ThreadGoal[]>([]);
+type ThreadIdentity = { readonly environmentId: EnvironmentId; readonly id: ThreadId };
 
-/** Looks up the open goals each thread works on; none while arcs are turned off. */
-export function useOpenGoals() {
+/** The open goals one thread works on; none while arcs are turned off. */
+export function useOpenGoals(thread: ThreadIdentity | null | undefined) {
   const enabled = useClientSettings((settings) => settings.initiativesEnabled);
-  const projections = useAtomValue(groupProjectionsAtom);
-  return (thread: { environmentId: EnvironmentId; id: ThreadId }) => {
-    const projection = enabled ? projections.get(thread.environmentId) : undefined;
-    return projection
-      ? openGoalsOfThread(projection, scopeThreadRef(thread.environmentId, thread.id))
-      : NONE;
-  };
+  return useAtomValue(
+    thread && enabled
+      ? threadStandings.openGoalsAtom(scopeThreadRef(thread.environmentId, thread.id))
+      : NONE_ATOM,
+  );
 }

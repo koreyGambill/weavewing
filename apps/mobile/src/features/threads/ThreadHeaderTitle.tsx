@@ -1,13 +1,15 @@
 import { use } from "react";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
+import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { View, useWindowDimensions } from "react-native";
 import { EnvironmentAccentDot } from "../../components/EnvironmentAccent";
 import { AppText } from "../../components/ui/AppText";
 import { HeaderItemsWidthContext } from "../../native/header-items-width";
+import { useThreadActivity } from "../../state/thread-standings";
 import { useEnvironmentAccent } from "../../state/environment-accents";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { ThreadGlyph } from "./ThreadGlyph";
-import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
+import { resolveThreadListV2Status } from "./threadListV2";
 
 export function threadHeaderTitle(thread: EnvironmentThreadShell, title: string) {
   const status = resolveThreadListV2Status(thread);
@@ -17,7 +19,6 @@ export function threadHeaderTitle(thread: EnvironmentThreadShell, title: string)
       environmentId={thread.environmentId}
       threadId={thread.id}
       seed={thread.glyphSeed}
-      working={resolveThreadListV2GlyphWorking(thread, status)}
       attention={status === "approval" || status === "input"}
     />
   );
@@ -25,13 +26,14 @@ export function threadHeaderTitle(thread: EnvironmentThreadShell, title: string)
 
 function ThreadHeaderTitle(props: {
   readonly title: string;
-  readonly environmentId: string;
-  readonly threadId: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly seed: number | undefined;
-  readonly working: boolean;
   readonly attention: boolean;
 }) {
   const { width } = useWindowDimensions();
+  const working =
+    useThreadActivity({ environmentId: props.environmentId, id: props.threadId }) === "working";
   const paneWidth = useWorkspaceSettledContentWidth() ?? width;
   const headerItemsWidth = use(HeaderItemsWidthContext) ?? 128;
   const titleWidth = Math.max(0, paneWidth - headerItemsWidth + 4);
@@ -41,7 +43,7 @@ function ThreadHeaderTitle(props: {
       <ThreadGlyph
         threadId={props.threadId}
         seed={props.seed}
-        working={props.working}
+        working={working}
         attention={props.attention}
         size={44}
         markSize={40}

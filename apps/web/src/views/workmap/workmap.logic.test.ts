@@ -11,6 +11,8 @@ import {
   type ThreadPullRequestLink,
 } from "@weave/contracts";
 import { recordServerClock } from "@weave/client-runtime/clock";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { threadActivities } from "@weave/client-runtime/thread-activity";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -129,12 +131,16 @@ function projection(
   return new Map([[home, { groups, memberships }]]);
 }
 
+const activitiesOf = (threads: ReadonlyArray<WorkmapThreadInput>, live = [home, remote]) =>
+  threadActivities(threads as ReadonlyArray<EnvironmentThreadShell>, new Set(live));
+
 function build(
   threads: ReadonlyArray<WorkmapThreadInput>,
   options: Partial<Parameters<typeof buildWorkmap>[0]> = {},
 ): WorkmapModel {
   return buildWorkmap({
     threads,
+    activities: activitiesOf(threads),
     groups: new Map(),
     scope: null,
     showSettled: false,
@@ -219,9 +225,9 @@ describe("buildWorkmap lanes", () => {
     );
     expect(outline(model)).toEqual([["Faster CI", ["cache"]]]);
     expect(row(model, "cache").workItems).toEqual([
-      { key: `goal:${measure.id}`, title: "Measure cold start", done: true },
-      { key: `goal:${warm.id}`, title: "Warm cache", done: false },
-      { key: "provider-goal", title: "Cut setup to 30s", done: false },
+      { key: `goal:${measure.id}`, title: "Measure cold start", done: true, status: "done" },
+      { key: `goal:${warm.id}`, title: "Warm cache", done: false, status: "open" },
+      { key: "provider-goal", title: "Cut setup to 30s", done: false, status: "working" },
     ]);
   });
 
@@ -365,6 +371,7 @@ describe("buildWorkmap thread state", () => {
   it.each([
     ["a running turn", thread("t"), "working"],
     ["a run blocked on another thread", thread("t", { blockedOnThreadWait: true }), "waiting"],
+    ["a queued turn", thread("t", { runtime: runtime("queued") }), "waiting"],
     ["a pending approval", thread("t", { hasPendingApprovals: true }), "needs-you"],
     [
       "a pending question form",
@@ -383,6 +390,16 @@ describe("buildWorkmap thread state", () => {
     ["an idle thread with nothing open", thread("t", { runtime: runtime("completed") }), "idle"],
   ] as const)("reads %s as %s", (_name, input, state) => {
     expect(row(build([input]), "t").state).toBe(state);
+  });
+
+  it("claims no work on a computer out of reach", () => {
+    const threads = [thread("t")];
+    expect(row(build(threads, { activities: activitiesOf(threads, [remote]) }), "t")).toMatchObject(
+      {
+        state: "unknown",
+        status: "open",
+      },
+    );
   });
 
   it("counts open questions from the rows when the server sent no counts", () => {
@@ -407,6 +424,8 @@ it("marks an idle thread with what holds its goal up, and only while the goal is
   const goals = [goal(2, "blocked"), goal(3, "paused"), goal(4, "active"), goal(5, "done")];
   const { lanes } = buildWorkmap({
     threads: goals.map(({ name }) => thread(name, { runtime: null })),
+    activities: new Map(),
+    unread: new Set(["home:Group 5"]),
     groups: projection(
       [arc, ...goals],
       goals.map((entry) => member(entry, entry.name)),
@@ -419,12 +438,26 @@ it("marks an idle thread with what holds its goal up, and only while the goal is
     ["idle", "blocked"],
     ["idle", "paused"],
     ["idle", "open"],
-    ["idle", "open"],
+    ["idle", "new reply"],
   ]);
+  expect(
+    lanes[0]!.threads.flatMap(({ workItems }) => workItems.map((item) => item.status)),
+  ).toEqual(["blocked", "paused", "open", "done"]);
 });
 
 describe("buildWorkmap waits", () => {
   const blockedSince = (ms: number) => runtime("running", new Date(now - ms).toISOString());
+
+  it("shows a helper's approval over the wait it has stalled in, which stays as detail", () => {
+    const stuck = { blockedOnThreadWait: true, runtime: blockedSince(2 * WORKMAP_STALL_LIMIT_MS) };
+    expect(row(build([thread("t", stuck)]), "t")).toMatchObject({
+      status: "blocked",
+      stalled: true,
+    });
+    expect(
+      row(build([thread("t", { ...stuck, pendingSubagentRequest: "approval" })]), "t"),
+    ).toMatchObject({ state: "needs-you", status: "needs you", stalled: true });
+  });
 
   it("names the threads a blocked run waits on and links the ones on the map", () => {
     const model = build(

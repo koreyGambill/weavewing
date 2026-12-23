@@ -1,6 +1,5 @@
 import {
   WORK_STATUS,
-  WORK_STATUS_CIRCLE,
   type WorkStatus,
   type WorkStatusTone,
 } from "@weave/client-runtime/work-status";
@@ -55,15 +54,17 @@ const Drawing = withUniwind(function Drawing(props: {
   readonly status: WorkStatus;
   readonly size: number;
   readonly tintColor?: ColorValue | undefined;
+  /** Around a disc, whose own color can be too pale for a light list. */
+  readonly edgeColor?: ColorValue | undefined;
 }) {
   const { paths, disc } = WORK_STATUS[props.status];
   return (
     <Svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none">
       {disc ? (
         <Path
-          d={WORK_STATUS_CIRCLE}
+          d={disc}
           fill={props.tintColor}
-          stroke={props.tintColor}
+          stroke={props.edgeColor ?? props.tintColor}
           strokeWidth={2}
         />
       ) : null}
@@ -91,11 +92,15 @@ export function WorkStatusMark(props: {
   /** Replaces the status's color on a selected row. */
   readonly tintClassName?: string | undefined;
 }) {
+  const { tone } = WORK_STATUS[props.status];
   const drawing = (
     <Drawing
       status={props.status}
       size={props.size ?? 15}
-      tintColorClassName={props.tintClassName ?? TINT[WORK_STATUS[props.status].tone]}
+      tintColorClassName={props.tintClassName ?? TINT[tone]}
+      {...(tone === "warning" && props.tintClassName === undefined
+        ? { edgeColorClassName: "accent-warning-foreground" }
+        : {})}
     />
   );
   return (

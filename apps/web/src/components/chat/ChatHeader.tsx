@@ -27,7 +27,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { isThreadGlyphWorking, isTrailingDoubleClick } from "../Sidebar.logic";
+import { isTrailingDoubleClick } from "../Sidebar.logic";
+import { useThreadActivity } from "../../state/threadStandings";
 import { Badge } from "../ui/badge";
 import { DelegateRoleChip } from "./DelegateRoleChip";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -113,7 +114,7 @@ export const ChatHeader = memo(function ChatHeader({
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
   const activeThread = useThreadShell(activeThreadRef);
   const glyphSeed = activeThread?.glyphSeed;
-  const glyphWorking = activeThread ? isThreadGlyphWorking(activeThread) : false;
+  const glyphWorking = useThreadActivity(activeThread) === "working";
   const glyph = resolveThreadGlyph(activeThreadId, glyphSeed);
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,

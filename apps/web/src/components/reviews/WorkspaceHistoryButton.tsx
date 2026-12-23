@@ -12,7 +12,7 @@ import {
   useQuietThreadShells,
 } from "../../state/entities";
 import { ThreadGlyph } from "../ThreadGlyph";
-import { isThreadGlyphWorking } from "../Sidebar.logic";
+import { useThreadActivity } from "../../state/threadStandings";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Popover, PopoverTrigger, PopoverPopup } from "../ui/popover";
@@ -168,6 +168,7 @@ function HistoryThreadRow({
   const instanceId = thread?.runtime?.providerInstanceId ?? thread?.modelSelection.instanceId;
   const provider = configured.find((entry) => entry.instanceId === instanceId);
   const title = thread?.title ?? visit.title;
+  const working = useThreadActivity(thread) === "working";
   const machine = environment?.label ?? "Unavailable computer";
   const providerLabel =
     provider?.displayName ?? thread?.runtime?.providerName ?? instanceId ?? "AI";
@@ -195,7 +196,7 @@ function HistoryThreadRow({
         <ThreadGlyph
           threadId={visit.ref.threadId}
           seed={thread?.glyphSeed}
-          working={thread ? isThreadGlyphWorking(thread) : false}
+          working={working}
           className="size-4"
         />
         <span className="min-w-0 flex-1 truncate">{title}</span>

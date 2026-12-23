@@ -104,7 +104,7 @@ import {
   resolveSideChatAttention,
 } from "./inlineSideChat.logic";
 import { PendingApprovalCard } from "./PendingApprovalCard";
-import { resolveThreadListV2GlyphWorking, resolveThreadListV2Status } from "./threadListV2";
+import { resolveThreadListV2Status } from "./threadListV2";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 export interface InlineSideChatGroupProps {
@@ -169,7 +169,7 @@ export function InlineSideChat(props: InlineSideChatProps) {
   const expanded = expandedSideChatIds.has(child.id);
   const quote = child.lineage.sideChatAnchor?.text?.trim() || undefined;
   const attention = resolveSideChatAttention(child);
-  const working = resolveThreadListV2GlyphWorking(child, resolveThreadListV2Status(child));
+  const working = resolveThreadListV2Status(child) === "working";
   const railColor = inlineSideChatRailColor(depth);
   const accessibilityLabel = [
     `Toggle side chat ${child.title}`,
@@ -373,7 +373,7 @@ function InlineSideChatConversation(props: {
       )?.supportsActiveSteering,
   });
   const working =
-    resolveThreadListV2GlyphWorking(child, resolveThreadListV2Status(child)) ||
+    resolveThreadListV2Status(child) === "working" ||
     (activeRun !== null &&
       (activeRun.status === "preparing" ||
         activeRun.status === "starting" ||

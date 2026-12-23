@@ -1,9 +1,10 @@
 import { EnvironmentId, GroupId, ThreadId, type GroupProjection } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { scopedThreadKey } from "../environment/index.ts";
 import { goalWorkStatus, goalWorkStatusText, type GoalBriefRow } from "./goalBrief.ts";
 import { goalRuntime, type AssignmentState } from "./goalRuntime.ts";
-import { openGoalsOfThread } from "./goals.ts";
+import { openGoalsByThread } from "./goals.ts";
 import { threadWorkStatus, WORK_STATUS, type WorkStatus } from "./workStatus.ts";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -66,10 +67,16 @@ describe("a goal's status", () => {
 });
 
 describe("a thread's status", () => {
-  const quiet = { needsYou: false, working: false, waiting: false, finished: false, goals: [] };
+  const quiet = { needsYou: false, activity: undefined, finished: false, goals: [] };
   const goals = (...statuses: string[]) => ({ goals: statuses.map((status) => ({ status })) });
 
   it.each<[string, Partial<Parameters<typeof threadWorkStatus>[0]>, WorkStatus | null]>([
+    [
+      "keeps the check for done, and marks an unopened turn as news",
+      { finished: true },
+      "new reply",
+    ],
+    ["never says working of a computer out of reach", { activity: "unknown" }, "open"],
     ["says nothing about a thread at rest", goals("active"), null],
     [
       "shows a blocked goal over a finished turn",
@@ -79,17 +86,25 @@ describe("a thread's status", () => {
     ["shows a paused goal over a finished turn", { finished: true, ...goals("paused") }, "paused"],
     [
       "shows a blocked goal while its thread runs",
-      { working: true, ...goals("blocked") },
+      { activity: "working", ...goals("blocked") },
       "blocked",
     ],
     [
       "shows working while another goal can go on",
-      { working: true, ...goals("blocked", "active") },
+      { activity: "working", ...goals("blocked", "active") },
       "working",
     ],
     ["shows blocked once that work stops", goals("blocked", "active"), "blocked"],
-    ["shows a running thread of a paused goal", { working: true, ...goals("paused") }, "working"],
-    ["puts the user first", { needsYou: true, working: true, ...goals("blocked") }, "needs you"],
+    [
+      "shows a running thread of a paused goal",
+      { activity: "working", ...goals("paused") },
+      "working",
+    ],
+    [
+      "puts the user first",
+      { needsYou: true, activity: "working", ...goals("blocked") },
+      "needs you",
+    ],
   ])("%s", (_, thread, status) => {
     expect(threadWorkStatus({ ...quiet, ...thread })).toBe(status);
   });
@@ -124,7 +139,9 @@ it("finds a thread's unfinished goals only in open arcs, and never for a watcher
     ],
   } as unknown as GroupProjection;
   const goalsOf = (thread: string) =>
-    openGoalsOfThread(projection, link(thread).thread).map((goal) => goal.id);
+    openGoalsByThread(projection)
+      .get(scopedThreadKey(link(thread).thread))
+      ?.map((goal) => goal.id) ?? [];
   expect(goalsOf("worker")).toEqual([id(2)]);
   expect(goalsOf("watcher")).toEqual([]);
 });

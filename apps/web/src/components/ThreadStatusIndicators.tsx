@@ -39,6 +39,7 @@ import { linkedPullRequestDetailAtom, useSharedPullRequestSummary } from "../sta
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { vcsEnvironment } from "../state/vcs";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
+import { useThreadActivity } from "../state/threadStandings";
 import { useAtomValue } from "@effect/atom-react";
 import { useUiStateStore } from "../uiStateStore";
 import { sourceControlClients } from "@weave/client-runtime/source-control-clients";
@@ -735,7 +736,9 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     thread.environmentId,
   );
   const threadTitle = useThreadWaitTitles(thread);
+  const activity = useThreadActivity(thread);
   const threadStatus = resolveThreadStatusPill({
+    activity,
     thread: {
       ...thread,
       lastVisitedAt,

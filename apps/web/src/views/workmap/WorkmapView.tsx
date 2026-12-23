@@ -22,8 +22,6 @@ import type { EnvironmentProject } from "@weave/client-runtime/state/models";
 import * as Schema from "effect/Schema";
 import {
   ChevronDownIcon,
-  CircleCheckIcon,
-  CircleIcon,
   FolderIcon,
   LayersIcon,
   MapIcon,
@@ -70,6 +68,8 @@ import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { initiativeGoals } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupProjectionsAtom } from "../../state/groups";
+import { threadStandings, useArcAttention } from "../../state/threadStandings";
+import { useUnreadThreadKeys } from "./useUnreadThreadKeys";
 import { GoalAnswers } from "../../components/initiative/GoalAnswers";
 import { goalRequestIndex } from "@weave/client-runtime/goal-requests";
 import {
@@ -94,6 +94,7 @@ import {
   type WorkmapThread,
   type WorkmapThreadState,
   type WorkmapWait,
+  type WorkmapWorkItem,
 } from "./workmap.logic";
 import { workmapTarget, type WorkmapTarget } from "./openInWorkmap";
 import { LatestRunUsage } from "./LatestRunUsage";
@@ -116,6 +117,7 @@ const STATE_LABELS: Record<WorkmapThreadState, string> = {
   waiting: "Waiting",
   "needs-you": "Needs you",
   idle: "Idle",
+  unknown: "State unknown",
   settled: "Settled",
 };
 
@@ -232,7 +234,16 @@ function WorkmapContent({
   const scope = scopedProject
     ? { environmentId: scopedProject.environmentId, projectId: scopedProject.id }
     : (machine ?? null);
-  const fullModel = buildWorkmap({ threads, groups, scope, showSettled, now, focusKey });
+  const fullModel = buildWorkmap({
+    threads,
+    groups,
+    scope,
+    showSettled,
+    now,
+    focusKey,
+    activities: useAtomValue(threadStandings.activitiesAtom),
+    unread: useUnreadThreadKeys(threads),
+  });
   const allThreads = fullModel.lanes.flatMap((lane) => lane.threads);
   const levels = focusKey ? buildThreadFlow(allThreads, focusKey) : [];
   const flowKeys = new Set(levels.flat().map(({ key }) => key));
@@ -262,6 +273,7 @@ function WorkmapContent({
         })
       : null;
   const goalSource = { groups, threads, scope: requestScope };
+  const standings = goalStandings(goalSource);
   const activity = new Map(
     model.lanes.flatMap((lane) => lane.threads.map((thread) => [thread.key, thread] as const)),
   );
@@ -389,6 +401,7 @@ function WorkmapContent({
           rows={canvas?.rows ?? []}
           activity={activity}
           goalSource={goalSource}
+          standings={standings}
           now={now}
         />
       ) : (
@@ -410,7 +423,7 @@ function WorkmapContent({
           }
         />
       ) : mode === "list" || canvas === null ? (
-        <WorkmapList model={model} now={now} />
+        <WorkmapList {...{ model, now, standings }} />
       ) : (
         <div role="group" aria-label="Workmap canvas" className="min-h-0 flex-1 overflow-auto">
           {canvas.rows.map((row) => (
@@ -419,6 +432,7 @@ function WorkmapContent({
               row={row}
               activity={activity}
               goalSource={goalSource}
+              standings={standings}
               now={now}
               showSettled={showSettled}
               targeted={showTarget && row.key === initiative}
@@ -432,6 +446,7 @@ function WorkmapContent({
                 lanes: [{ key: NO_INITIATIVE_LANE_KEY, initiative: null, threads: looseThreads }],
               }}
               now={now}
+              standings={standings}
               selectedThreadKey={selectedThreadKey}
             />
           ) : null}
@@ -514,33 +529,45 @@ function WorkmapEmpty({
   );
 }
 
-/** What a thread is doing, in one word. One that has waited too long is stuck, so it reads blocked. */
+/** What a thread is doing, in one word. */
 function threadWord({ state, status, stalled }: WorkmapThread) {
+  if (state === "needs-you") return STATE_LABELS[state];
   if (stalled) return "Stalled";
-  return status === "blocked" || status === "paused"
+  return status === "blocked" || status === "paused" || status === "new reply"
     ? WORK_STATUS[status].word
     : STATE_LABELS[state];
 }
 
 function ThreadMark({ thread }: { thread: WorkmapThread }) {
-  return <WorkStatusMark status={thread.stalled ? "blocked" : thread.status} decorative />;
+  return <WorkStatusMark status={thread.status} decorative />;
 }
 
-/** How each goal of an arc stands, as its row in the goals panel says it. */
-function goalStandings(
-  { groups, threads, scope }: GoalSource,
-  environmentId: EnvironmentId,
-  initiative: Group,
-) {
-  const projection = groups.get(environmentId);
-  const rows = projection
-    ? initiativeGoals(projection, environmentId, initiative, threads, scope)
-    : [];
-  return new Map(
-    rows.map((row) => {
-      const status = goalWorkStatus(row, { threads, live: scope.live });
-      return [row.goal.id, { status, text: goalWorkStatusText(row, status) }] as const;
-    }),
+interface GoalStanding {
+  readonly status: WorkStatus;
+  readonly text: string;
+}
+/** By work item key. */
+type GoalStandings = ReadonlyMap<string, GoalStanding>;
+
+/** How each arc's goals stand, as their rows in the goals panel say it. */
+function goalStandings({ groups, threads, scope }: GoalSource): GoalStandings {
+  const standings = new Map<string, GoalStanding>();
+  for (const [environmentId, projection] of groups)
+    for (const initiative of projection.groups) {
+      if (initiative.kind !== "initiative") continue;
+      for (const row of initiativeGoals(projection, environmentId, initiative, threads, scope)) {
+        const status = goalWorkStatus(row, { threads, live: scope.live });
+        standings.set(`goal:${row.goal.id}`, { status, text: goalWorkStatusText(row, status) });
+      }
+    }
+  return standings;
+}
+
+/** A goal's mark beside its name on the map. */
+function WorkItemMark({ item, standings }: { item: WorkmapWorkItem; standings: GoalStandings }) {
+  const standing = standings.get(item.key);
+  return (
+    <WorkStatusMark status={standing?.status ?? item.status} text={standing?.text} size="xs" />
   );
 }
 
@@ -644,9 +671,11 @@ function ThreadLink({
 function WorkmapList({
   model,
   now,
+  standings,
   children,
 }: {
   model: WorkmapModel;
+  standings: GoalStandings;
   now: number;
   children?: ReactNode;
 }) {
@@ -699,11 +728,9 @@ function WorkmapList({
                               30 + Math.min(thread.depth, WORKMAP_CANVAS.maxIndentDepth) * 16,
                           }}
                         >
-                          {item.done ? (
-                            <CircleCheckIcon aria-label="Done" className="size-3 shrink-0" />
-                          ) : (
-                            <CircleIcon aria-hidden className="size-3 shrink-0" />
-                          )}
+                          <span className="flex h-4 shrink-0 items-center">
+                            <WorkItemMark {...{ item, standings }} />
+                          </span>
                           <span className="min-w-0 break-words">{item.title}</span>
                         </li>
                       ))}
@@ -740,6 +767,7 @@ type GoalSource = {
 type ActivityProps = {
   /** What an opened goal builds its answers from, as the goals panel does. */
   goalSource: GoalSource;
+  standings: GoalStandings;
   activity: ReadonlyMap<string, WorkmapThread>;
   now: number;
   selectedThreadKey: string | undefined;
@@ -1020,11 +1048,9 @@ function InitiativeRow({
   const [showFinished, setShowFinished] = useState(false);
   const [open, setOpen] = useState(true);
   const finishedCount = row.goals.filter(({ goal }) => isFinishedGoal(goal.status)).length;
-  const standings = goalStandings(activityProps.goalSource, row.environmentId, row.initiative);
-  const count = (status: WorkStatus) =>
-    row.goals.filter(({ goal }) => standings.get(goal.id)?.status === status).length;
-  const needsYou = count("needs you");
-  const blocked = count("blocked");
+  const asks = useArcAttention(row.environmentId, row.initiative.id);
+  const needsYou = asks.needsYou.length;
+  const blocked = asks.blocked.length;
   const failing = row.goals.filter(
     ({ goal }) =>
       !isFinishedGoal(goal.status) &&
@@ -1088,7 +1114,7 @@ function InitiativeRow({
                 item={item}
                 environmentId={row.environmentId}
                 initiativeId={row.initiative.id}
-                standing={standings.get(item.goal.id)}
+                standing={activityProps.standings.get(`goal:${item.goal.id}`)}
                 {...activityProps}
               />
             ))}
@@ -1128,6 +1154,7 @@ function ThreadFlow({
   rows,
   activity,
   goalSource,
+  standings,
   now,
 }: {
   list: WorkmapModel | null;
@@ -1135,6 +1162,7 @@ function ThreadFlow({
   rows: ReadonlyArray<InitiativeRowModel>;
   activity: ActivityProps["activity"];
   goalSource: GoalSource;
+  standings: GoalStandings;
   now: number;
 }) {
   const flowId = useId();
@@ -1151,9 +1179,6 @@ function ThreadFlow({
     }),
   );
 
-  const standings = new Map(
-    rows.map((row) => [row.key, goalStandings(goalSource, row.environmentId, row.initiative)]),
-  );
   const checks =
     goals.length > 0 ? (
       <section
@@ -1169,7 +1194,8 @@ function ThreadFlow({
             item={item}
             environmentId={row.environmentId}
             initiativeId={row.initiative.id}
-            standing={standings.get(row.key)?.get(item.goal.id)}
+            standing={standings.get(`goal:${item.goal.id}`)}
+            standings={standings}
             activity={activity}
             goalSource={goalSource}
             now={now}
@@ -1180,7 +1206,7 @@ function ThreadFlow({
     ) : null;
   if (list)
     return (
-      <WorkmapList model={list} now={now}>
+      <WorkmapList model={list} now={now} standings={standings}>
         {checks && <div className="p-3">{checks}</div>}
       </WorkmapList>
     );
@@ -1373,10 +1399,12 @@ const EDGE_CLASSES = {
 function LooseThreadCanvas({
   model,
   now,
+  standings,
   selectedThreadKey,
 }: {
   model: WorkmapModel;
   now: number;
+  standings: GoalStandings;
   selectedThreadKey: string | undefined;
 }) {
   const layout = layoutWorkmapCanvas(model);
@@ -1491,17 +1519,10 @@ function LooseThreadCanvas({
                   />
                 }
               >
-                {node.item.done ? (
-                  <CircleCheckIcon aria-label="Done" className="size-3 shrink-0" />
-                ) : (
-                  <CircleIcon aria-hidden className="size-3 shrink-0" />
-                )}
+                <WorkItemMark item={node.item} standings={standings} />
                 <span className="min-w-0 truncate">{node.item.title}</span>
               </TooltipTrigger>
-              <TooltipPopup>
-                {node.item.title}
-                {node.item.done ? " · done" : ""}
-              </TooltipPopup>
+              <TooltipPopup>{node.item.title}</TooltipPopup>
             </Tooltip>
           ))}
         </div>

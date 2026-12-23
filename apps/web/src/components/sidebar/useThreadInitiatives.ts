@@ -1,16 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { initiativesByThread } from "@weave/client-runtime/goals";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
+import type { ThreadArc } from "@weave/client-runtime/state/thread-standings";
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
+import { Atom } from "effect/reactivity";
 
 import { useClientSettings } from "../../hooks/useSettings";
-import { groupProjectionsAtom } from "../../state/groups";
+import { threadStandings } from "../../state/threadStandings";
 
+const NONE_ATOM = Atom.make<readonly ThreadArc[]>([]);
+
+/** The open arcs one thread leads or is in; none while arcs are turned off. */
 export function useThreadInitiatives(thread: { environmentId: EnvironmentId; id: ThreadId }) {
   const enabled = useClientSettings((settings) => settings.initiativesEnabled);
-  const projection = useAtomValue(groupProjectionsAtom).get(thread.environmentId);
-  if (!enabled || !projection) return undefined;
-  return initiativesByThread(projection).get(
-    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+  return useAtomValue(
+    enabled ? threadStandings.arcsAtom(scopeThreadRef(thread.environmentId, thread.id)) : NONE_ATOM,
   );
 }

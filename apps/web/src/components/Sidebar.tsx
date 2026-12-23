@@ -5505,14 +5505,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             arc={arc}
                             collapsed={closed}
                             fields={fields}
-                            compact={compactView}
                             parentRow={parentRow}
                             depth={depth}
                             waitingCards={waitingCardsEnvironments}
                             {...openThreadHeaderProps(closed && holdsOpenThread(arc.threads))}
                             onToggle={toggleArc}
                             onOpenThread={openArcThread}
-                            onOpenNeed={openArcNeed}
                             dropGroup={arcDropId(arc.id)}
                             onContextMenu={handleArcContextMenu}
                             drag={headingDrag}

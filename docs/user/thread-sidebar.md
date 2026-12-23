@@ -60,7 +60,11 @@ where the row is. To choose the main arc, right-click the thread or choose **Als
 that appears when you point at the row. **Go to** there opens another of its arcs. A thread shows in
 its own folder, or else in the folder of its arc.
 
-The ring before an arc's name closes as its goals get done, and is dotted while it has none.
+An arc is always one line: its name in color, with no symbol before it, so a symbol there always means
+a thread. At the end of the line, a ring closes as the arc's goals get done, and is dotted while it
+has none. Before the ring, a mark shows when something in the arc needs you or is blocked, with a
+number when it is more than one thing. A closed arc also shows its threads' symbols where its name
+leaves room. Point at the arc to read its progress, what is asked and why something is blocked.
 
 Drag a thread, an arc or a folder into a folder to move it there, and out of the folder to remove it.
 A thread that is in a folder only because its arc is there stays with its arc. Selected threads move
@@ -77,24 +81,30 @@ arcs.
 One mark shows how a thread or a goal stands, and it looks the same in the sidebar, the goals panel,
 the arc page, Workmap and the phone app:
 
-| Mark                            | Meaning                                                              |
-| ------------------------------- | -------------------------------------------------------------------- |
-| Amber disc with a question mark | It needs you.                                                        |
-| Red octagon                     | Its goal is blocked.                                                 |
-| Turning blue ring               | An agent is running.                                                 |
-| Dashed gray ring with a dot     | An agent is on it, but waits for another thread or its turn.         |
-| Dashed gray ring                | It is open, and nobody is working on it.                             |
-| Gray pause sign                 | Its goal is paused.                                                  |
-| Green check                     | The goal is done, or the thread finished a turn you have not opened. |
-| Gray ring with a slash          | The goal was dropped.                                                |
+| Mark                            | Meaning                                                            |
+| ------------------------------- | ------------------------------------------------------------------ |
+| Amber disc with a question mark | It needs you.                                                      |
+| Red octagon                     | Its goal is blocked.                                               |
+| Turning blue ring               | An agent is running.                                               |
+| Dashed gray ring with a dot     | A turn is open, but waits for another thread or its place in line. |
+| Dashed gray ring                | It is open, and nobody is working on it.                           |
+| Gray pause sign                 | Its goal is paused.                                                |
+| Green check                     | The goal is done.                                                  |
+| Small green dot                 | New reply: the thread finished a turn you have not opened.         |
+| Gray ring with a slash          | The goal was dropped.                                              |
 
-Point at a mark to read it in words. A thread stays marked as blocked while it runs, unless it also
+Point at a mark to read it in words. A thread counts as running while it or any helper under it runs.
+While its computer is offline, the app cannot say, and the thread's mark reads **State unknown**. A
+thread stays marked as blocked while it runs, unless it also
 has a goal it can get on with.
 
 A thread that needs you says what it needs under its title, and one whose goal is blocked or paused
-says why. A closed arc or folder shows the threads in it as symbols, each with its mark, and says how
-many need you. Turn on **Question when
-closed** under Fields to read the question there too, and choose it to open the thread. When threads that need you are scrolled out of view, a strip at
+says why. A closed folder shows the threads in it as symbols, each with its mark, and says how many
+things in it need you. Turn on **A folder's question** under Fields to read the question there too, and
+choose it to open the thread.
+
+An arc counts each thing that needs you once: a goal, even one without a thread, or a thread that asks
+for something no such goal covers. The goals panel and Workmap show the same count. When threads that need you are scrolled out of view, a strip at
 the edge of the list counts them; choose it to go to the nearest one.
 
 ### Filter the list

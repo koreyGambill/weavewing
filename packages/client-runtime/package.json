@@ -151,6 +151,14 @@
       "types": "./src/goals/goals.ts",
       "default": "./src/goals/goals.ts"
     },
+    "./thread-activity": {
+      "types": "./src/goals/threadActivity.ts",
+      "default": "./src/goals/threadActivity.ts"
+    },
+    "./state/thread-standings": {
+      "types": "./src/state/threadStandings.ts",
+      "default": "./src/state/threadStandings.ts"
+    },
     "./work-status": {
       "types": "./src/goals/workStatus.ts",
       "default": "./src/goals/workStatus.ts"

@@ -347,6 +347,13 @@ describe("resolveSidebarThreadStatus", () => {
     ).toBe("waiting");
   });
 
+  it("keeps a queued or waiting turn apart from one that runs", () => {
+    for (const status of ["queued", "waiting"] as const)
+      expect(resolveSidebarThreadStatus({ ...idle, runtime: { ...runtime, status } })).toBe(
+        "waiting",
+      );
+  });
+
   it("titles the window with live work and requests only", () => {
     const cases = [
       [{ ...idle, hasPendingApprovals: true, runtime }, "Needs approval"],
@@ -578,7 +585,8 @@ describe("resolveThreadStatusPill", () => {
 
   it.each([
     ["Working", { runtime: baseThread.runtime }],
-    ["Connecting", { runtime: { ...baseThread.runtime, status: "queued" as const } }],
+    ["Connecting", { runtime: { ...baseThread.runtime, status: "starting" as const } }],
+    ["Queued", { runtime: { ...baseThread.runtime, status: "queued" as const } }],
     ["Awaiting Input", { hasPendingUserInput: true }],
     ["Pending Approval", { hasPendingApprovals: true }],
     ["Waiting on a thread", { blockedOnThreadWait: true, runtime: baseThread.runtime }],
@@ -603,7 +611,7 @@ describe("resolveThreadStatusPill", () => {
     expect(resolveThreadStatusPill({ thread })?.label).toBe(label);
     // Off, or with every question deferred, the thread reads as it did before questions.
     expect(resolveThreadStatusPill({ thread: { ...thread, openQuestionCount: 0 } })?.label).toBe(
-      label === "Needs Decision" ? "Completed" : label,
+      label === "Needs Decision" ? "New reply" : label,
     );
   });
 
@@ -638,7 +646,7 @@ describe("resolveThreadStatusPill", () => {
           },
         },
       }),
-    ).toMatchObject({ label: "Completed", status: "done" });
+    ).toMatchObject({ label: "New reply", status: "new reply" });
   });
 
   it("shows failed, not completed, when the unseen run failed", () => {
@@ -1141,14 +1149,14 @@ describe("unseen completion with background work", () => {
       task: { kind: "command" },
       status: "ready",
       receded: false,
-      pill: "Completed",
+      pill: "New reply",
     },
     {
       roster: "dev server watchdog",
       task: { kind: "monitor" },
       status: "ready",
       receded: false,
-      pill: "Completed",
+      pill: "New reply",
     },
     {
       roster: "awaited command",

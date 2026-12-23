@@ -15,6 +15,7 @@ import { groupRequests, type GoalRequestIndex } from "@weave/client-runtime/goal
 import { visibleThreadPullRequests } from "@weave/shared/threadPullRequests";
 import { goalFinished, initiativeGoalTree } from "@weave/client-runtime/goals";
 import { threadWorkStatus, type WorkStatus } from "@weave/client-runtime/work-status";
+import { withThreadActivity, type ThreadActivity } from "@weave/client-runtime/thread-activity";
 
 /** A wait older than this marks its thread stalled. */
 export const WORKMAP_STALL_LIMIT_MS = 60 * 60 * 1000;
@@ -59,13 +60,22 @@ function matchesScope(thread: WorkmapThreadInput, scope: WorkmapScope | null): b
   );
 }
 
-export type WorkmapThreadState = "working" | "waiting" | "needs-you" | "idle" | "settled";
+export type WorkmapThreadState =
+  | "working"
+  | "waiting"
+  | "needs-you"
+  | "idle"
+  /** It was at work when its computer went out of reach. */
+  | "unknown"
+  | "settled";
 
 /** A goal the thread works toward: an initiative goal it belongs to, or its provider goal. */
 export interface WorkmapWorkItem {
   readonly key: string;
   readonly title: string;
   readonly done: boolean;
+  /** The status recorded for it, which its mark falls back on. */
+  readonly status: WorkStatus;
 }
 
 export interface WorkmapWait {
@@ -167,9 +177,13 @@ function openQuestionCount(thread: WorkmapThreadInput): number {
   ).length;
 }
 
-function resolveState(thread: WorkmapThreadInput, openQuestions: number): WorkmapThreadState {
+function resolveState(
+  thread: WorkmapThreadInput,
+  openQuestions: number,
+  activity: ThreadActivity | undefined,
+): WorkmapThreadState {
   if (thread.settledOverride === "settled") return "settled";
-  switch (resolveSidebarThreadStatus(thread)) {
+  switch (withThreadActivity(resolveSidebarThreadStatus(thread), activity)) {
     case "approval":
     case "input":
     case "failed":
@@ -181,7 +195,7 @@ function resolveState(thread: WorkmapThreadInput, openQuestions: number): Workma
     case "working":
       return "working";
     case "ready":
-      return openQuestions > 0 ? "needs-you" : "idle";
+      return openQuestions > 0 ? "needs-you" : activity === "unknown" ? "unknown" : "idle";
   }
 }
 
@@ -200,6 +214,20 @@ function compareThreads(left: WorkmapThreadInput, right: WorkmapThreadInput): nu
     left.id.localeCompare(right.id) ||
     left.environmentId.localeCompare(right.environmentId)
   );
+}
+
+function recordedWorkStatus(status: string | null): WorkStatus {
+  switch (status) {
+    case "needs_you":
+      return "needs you";
+    case "blocked":
+    case "paused":
+    case "done":
+    case "dropped":
+      return status;
+    default:
+      return "open";
+  }
 }
 
 /** The nearest initiative at or above a group, guarding against a malformed parent cycle. */
@@ -236,6 +264,10 @@ export function buildWorkmap(input: {
   readonly showSettled: boolean;
   readonly now: number;
   readonly focusKey?: string | undefined;
+  /** What each thread and its helpers do now, by thread key. */
+  readonly activities: ReadonlyMap<string, ThreadActivity>;
+  /** Threads whose last turn the user has not opened, by thread key. */
+  readonly unread?: ReadonlySet<string> | undefined;
 }): WorkmapModel {
   const entries = new Map<string, ThreadEntry>();
   for (const thread of input.threads) {
@@ -292,7 +324,8 @@ export function buildWorkmap(input: {
     if (!matchesScope(root.input, input.scope)) continue;
     const thread = entry.input;
     const openQuestions = openQuestionCount(thread);
-    const state = resolveState(thread, openQuestions);
+    const activity = input.activities.get(entry.key);
+    const state = resolveState(thread, openQuestions, activity);
     if (state === "settled" && !input.showSettled && entry.key !== input.focusKey) {
       hiddenSettledCount += 1;
       continue;
@@ -301,13 +334,24 @@ export function buildWorkmap(input: {
     const workItems: WorkmapWorkItem[] = goals.map((goal) => ({
       key: `goal:${goal.id}`,
       title: goal.name,
-      done: goal.status === "done" || goal.status === "dropped",
+      done: goalFinished(goal.status),
+      status: recordedWorkStatus(goal.status),
     }));
     if (thread.goal) {
       workItems.push({
         key: "provider-goal",
         title: thread.goal.objective,
         done: thread.goal.status === "complete",
+        status:
+          thread.goal.status === "complete"
+            ? "done"
+            : thread.goal.status === "active"
+              ? activity === "working"
+                ? "working"
+                : "open"
+              : thread.goal.status === "paused"
+                ? "paused"
+                : "blocked",
       });
     }
     const blocked = thread.runtime?.status === "running" && thread.blockedOnThreadWait === true;
@@ -325,9 +369,8 @@ export function buildWorkmap(input: {
             ? "open"
             : (threadWorkStatus({
                 needsYou: state === "needs-you",
-                working: state === "working",
-                waiting: state === "waiting",
-                finished: false,
+                activity,
+                finished: input.unread?.has(entry.key) === true && state === "idle",
                 goals: goals.filter(({ status }) => !goalFinished(status)),
               }) ?? "open"),
         lead: placement?.lead === true && root === entry,
@@ -397,6 +440,8 @@ export function buildWorkmap(input: {
     const childThreads = (children.get(thread.entry.key) ?? []).toSorted(byCreation);
     lane.push({
       ...thread.shown,
+      // One that has waited too long is stuck, unless it can go on as soon as the user answers.
+      ...(stalled && thread.shown.state !== "needs-you" ? { status: "blocked" as const } : {}),
       parentKey,
       depth,
       waits,

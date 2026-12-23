@@ -617,16 +617,17 @@ export function initiativesByThread(
   return result;
 }
 
-const NO_GOALS: readonly Group[] = [];
 const openGoalsByThreadCache = new WeakMap<
   GroupProjection,
   ReadonlyMap<string, readonly Group[]>
 >();
 
-/** The unfinished goals a thread is a member of, in arcs that are still open. */
-export function openGoalsOfThread(projection: GroupProjection, thread: ScopedThreadRef) {
+/** The unfinished goals each thread is a member of, in arcs that are still open, by thread key. */
+export function openGoalsByThread(
+  projection: GroupProjection,
+): ReadonlyMap<string, readonly Group[]> {
   const cached = openGoalsByThreadCache.get(projection);
-  if (cached) return cached.get(scopedThreadKey(thread)) ?? NO_GOALS;
+  if (cached) return cached;
   const result = new Map<string, Group[]>();
   const goals = new Map(
     projection.groups
@@ -645,5 +646,5 @@ export function openGoalsOfThread(projection: GroupProjection, thread: ScopedThr
     result.set(key, [...(result.get(key) ?? []), goal]);
   }
   openGoalsByThreadCache.set(projection, result);
-  return result.get(scopedThreadKey(thread)) ?? NO_GOALS;
+  return result;
 }

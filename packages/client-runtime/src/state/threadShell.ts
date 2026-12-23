@@ -46,9 +46,7 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
 // parent is no longer waiting on the answer, so it stops counting as input.
 // The activity run stays set when a follow-up is queued behind a blocked run;
 // older servers omit it, so fall back to the latest run's status.
-const isChildRunLive = (
-  thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">,
-) =>
+const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunStatus" | "status">) =>
   thread.activityRunStatus !== undefined
     ? thread.activityRunStatus !== null
     : thread.status === "preparing" ||
@@ -744,6 +742,17 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-visible-thread-shell-list"));
 
+  // Every thread, hidden ones too, for facts such as an arc's count that hiding must not change.
+  let previousSteadyThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  const steadyThreadShellsAtom = Atom.make((get) => {
+    const next = get(threadRefsAtom).flatMap(
+      (ref) => get(quietThreadShellAtomFamily(threadKey(ref))) ?? [],
+    );
+    if (arrayElementsEqual(previousSteadyThreadShells, next)) return previousSteadyThreadShells;
+    previousSteadyThreadShells = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-steady-thread-shell-list"));
+
   // Lists that arrange threads read this, so a running thread's streaming
   // ticks reach only what reads its live shell.
   let previousQuietThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -822,6 +831,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     hiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
+    steadyThreadShellsAtom,
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,

@@ -32,6 +32,7 @@ import { ThreadOpenLink } from "../ThreadOpenLink";
 import { RelativeTime } from "../RelativeTime";
 import { resolveThreadStatusPill } from "../Sidebar.logic";
 import { useOpenGoals } from "../sidebar/useOpenGoals";
+import { useThreadActivity } from "../../state/threadStandings";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -779,14 +780,14 @@ function InitiativeObjective({
 
 /** A thread's mark and word: what it does, or that its goal is held up. */
 function useThreadStanding({ shell }: InitiativeThreadRow<EnvironmentThreadShell>) {
-  const goalsOf = useOpenGoals();
-  const pill = shell ? resolveThreadStatusPill({ thread: shell }) : null;
+  const goals = useOpenGoals(shell);
+  const activity = useThreadActivity(shell);
+  const pill = shell ? resolveThreadStatusPill({ thread: shell, activity }) : null;
   const status = threadWorkStatus({
     needsYou: pill?.status === "needs you",
-    working: pill?.status === "working",
-    waiting: pill?.status === "waiting",
-    finished: pill?.status === "done",
-    goals: shell ? goalsOf(shell) : [],
+    activity,
+    finished: pill?.status === "new reply",
+    goals,
   });
   const settled = !shell || shell.archivedAt !== null || shell.settledOverride === "settled";
   return {

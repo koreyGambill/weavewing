@@ -6,6 +6,8 @@ import { fileBasename } from "@weave/shared/path";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { goalReason } from "@weave/client-runtime/goals";
+import { withThreadActivity } from "@weave/client-runtime/thread-activity";
+import { useThreadActivity } from "../../state/threadStandings";
 import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import { useOpenGoals } from "./useOpenGoals";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -96,7 +98,6 @@ import {
 import {
   animateSidebarLayoutChanges,
   hasUnseenCompletion,
-  isThreadGlyphWorking,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
   resolveSidebarRowStatus,
@@ -826,7 +827,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     : null;
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
+  const activity = useThreadActivity(thread);
+  const status = withThreadActivity(
+    resolveSidebarRowStatus({ ...thread, lastVisitedAt }),
+    activity,
+  );
   const wait = useThreadWait(thread);
   const waitDetail = status === "waiting" ? (wait?.detail ?? null) : null;
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
@@ -852,11 +857,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     });
   const need = sidebarThreadNeed(thread, status, props.waitingCardsEnabled);
   const isBusy = status === "preparing" || status === "working";
-  const goals = useOpenGoals()(thread);
+  const goals = useOpenGoals(thread);
   const mark = threadWorkStatus({
     needsYou: need !== null,
-    working: isBusy,
-    waiting: status === "waiting",
+    activity: isBusy ? "working" : activity,
     // Its waiting chip says what the user owes, so a finished turn reads nothing more.
     finished: status === "ready" && !needsDecision && isUnread,
     goals,
@@ -886,9 +890,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   ? "Failed"
                   : showsWoke
                     ? "Woke"
-                    : mark === "done"
-                      ? "Finished"
-                      : null;
+                    : mark === "new reply"
+                      ? WORK_STATUS[mark].word
+                      : mark === "open"
+                        ? "State unknown"
+                        : null;
+  // It stays put while the row's actions cover the rest of its end.
+  const showsMark =
+    mark !== null &&
+    (variantAction !== "unsnooze" || mark === "needs you" || mark === "blocked") &&
+    !(showsWoke && mark === "new reply");
   const markText =
     mark === null
       ? undefined
@@ -896,8 +907,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         ? [WORK_STATUS[mark].word, haltReason].filter(Boolean).join(": ")
         : need
           ? `${WORK_STATUS[mark].word}: ${need.text}`
-          : mark === "done"
-            ? "Finished its last turn"
+          : mark === "open"
+            ? "State unknown, its computer is offline"
             : (waitDetail ?? statusLabel ?? undefined);
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1478,7 +1489,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             <ThreadGlyph
               threadId={thread.id}
               seed={thread.glyphSeed}
-              working={isThreadGlyphWorking(thread)}
+              working={isBusy}
               className={cn(
                 smallGlyph ? "mx-px size-4" : "size-4.5",
                 quiet && "opacity-75",
@@ -1567,20 +1578,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     <RelativeTimeLabel
                       timestamp={
                         isBusy && need === null
-                          ? resolveWorkingStartedAt(thread)
+                          ? (resolveWorkingStartedAt(thread) ?? activityTimestamp)
                           : activityTimestamp
                       }
                     />
                   </span>
                 ) : null}
-                {mark !== null &&
-                (wakeLabel === null || mark === "needs you" || mark === "blocked") &&
-                !(showsWoke && mark === "done") ? (
-                  <WorkStatusMark status={mark} text={markText} />
-                ) : null}
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
               </span>
             )}
+            {showsMark ? <WorkStatusMark status={mark} text={markText} /> : null}
           </div>
           <div
             className={cn(
@@ -1600,7 +1607,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             </span>
           ) : null}
           {rowActions(
-            cn("end-1 h-5 bg-sidebar", compact ? "top-0.5" : "top-1.5"),
+            cn("h-5 bg-sidebar", showsMark ? "end-6.5" : "end-1", compact ? "top-0.5" : "top-1.5"),
             arcNames === null ? arcChoice(false) : null,
           )}
         </TooltipTrigger>
