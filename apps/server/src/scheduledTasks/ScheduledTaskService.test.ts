@@ -1979,8 +1979,8 @@ it.effect("counts a schedule's prompt as written by whoever changed it last", ()
             Scheduler.layer,
           ),
         ),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
       ),
     ),
-    Effect.provide(SqlitePersistence.layerMemory),
   ),
 );
