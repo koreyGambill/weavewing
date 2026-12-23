@@ -1,8 +1,18 @@
-import { EnvironmentId, type GroupProjection, ProjectId, ThreadId } from "@weave/contracts";
+import {
+  EnvironmentId,
+  type GroupCommand,
+  type GroupId,
+  type GroupProjection,
+  ProjectId,
+  ThreadId,
+} from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   layoutSidebarArcs,
+  planSidebarFiling,
+  projectionsAfter,
+  sidebarRowPlaces,
   moveSidebarEntries,
   placeShownEntries,
   resolveSidebarEntryDrop,
@@ -86,11 +96,12 @@ function layout(
     runStartsMove?: boolean;
     listedElsewhere?: readonly SidebarArcThread[];
     byArc?: boolean;
+    projections?: Parameters<typeof layoutSidebarArcs>[0]["projections"];
     folders?: "hidden" | "with-threads" | "all";
   } = {},
 ) {
   const result = layoutSidebarArcs({
-    projections: [projection(groups)],
+    projections: options.projections ?? [projection(groups)],
     threads,
     listedElsewhere: options.listedElsewhere ?? [],
     order: options.order ?? "fixed",
@@ -305,6 +316,81 @@ describe("moving a thread to another folder", () => {
     expect(entries).toContainEqual(["to", [], ["parent", "fork"]]);
     expect(entries).toContainEqual(["elsewhere", [], ["filed"]]);
     expect(loose).toEqual([]);
+  });
+});
+
+describe("where a dragged thread's row lands", () => {
+  const groups: ArcInput[] = [
+    { id: "a", kind: "group" },
+    { id: "b", kind: "group", members: ["filed"] },
+    { id: "in-a", parentId: "a", members: ["filed", "held"] },
+    { id: "loose-arc", members: ["parent", "fork"] },
+  ];
+  const fork = thread("fork", 5, {
+    lineage: {
+      parentThreadId: ThreadId.make("parent"),
+      relationshipToParent: "fork",
+      rootThreadId: ThreadId.make("parent"),
+    },
+  } as Partial<SidebarArcThread>);
+  const threads = [thread("filed", 1), thread("held", 2), thread("parent", 3), fork];
+  const key = (id: string) => `${environmentId}:${id}`;
+  const folderIds = ["a", "b"];
+  const plan = (ids: readonly string[], toId: string | null) => {
+    const projections = [projection(groups)];
+    const result = planSidebarFiling({
+      keys: ids.map(key),
+      toId,
+      threads,
+      file: (keys, to) => ({
+        environmentId,
+        commands: keys.flatMap((candidate) => {
+          const threadId = ThreadId.make(candidate.slice(key("").length));
+          return folderIds.flatMap((id) => {
+            const isIn = groups.some(
+              (group) => group.id === id && group.members?.includes(threadId),
+            );
+            const groupId = id as GroupId;
+            if (isIn === (id === to)) return [];
+            return [{ type: isIn ? "membership.remove" : "membership.add", groupId, threadId }];
+          });
+        }) as GroupCommand[],
+      }),
+      placesAfter: (change) =>
+        sidebarRowPlaces(
+          layout(groups, threads, {
+            projections: change === null ? projections : projectionsAfter(projections, change),
+          }).result,
+        ),
+    });
+    const moves = result?.change?.commands.map((command) =>
+      "threadId" in command
+        ? `${command.type} ${command.groupId} ${command.threadId}`
+        : command.type,
+    );
+    return result && { moves: moves ?? null, folderId: result.folderId };
+  };
+
+  it("is the folder of its arc once it is out of its own", () => {
+    expect(plan(["filed"], null)).toEqual({
+      moves: ["membership.remove b filed"],
+      folderId: "a",
+    });
+  });
+
+  it("is where it was when only its arc puts it in the folder", () => {
+    expect(plan(["held"], null)).toEqual({ moves: null, folderId: "a" });
+  });
+
+  it("takes along a fork that the arc would keep", () => {
+    expect(plan(["parent"], "a")).toEqual({
+      moves: ["membership.add a parent", "membership.add a fork"],
+      folderId: "a",
+    });
+  });
+
+  it("is nowhere for threads that would part", () => {
+    expect(plan(["filed", "parent"], null)).toBeNull();
   });
 });
 

@@ -26,6 +26,9 @@ function updateAnimations() {
   for (const animation of animations.values()) updateAnimation(animation);
 }
 
+const anyRestsWhenAway = () =>
+  [...animations.values()].some((animation) => animation.restsWhenAway);
+
 function updateInFront() {
   clearTimeout(focusCheck);
   const next = document.hasFocus();
@@ -34,7 +37,11 @@ function updateInFront() {
     updateAnimations();
   }
   // While an embedded page holds the focus, the window hears neither leaving the app nor returning.
-  if (animations.size > 0 && document.activeElement?.matches("iframe, webview")) {
+  if (
+    anyRestsWhenAway() &&
+    document.visibilityState === "visible" &&
+    document.activeElement?.matches("iframe, webview")
+  ) {
     focusCheck = setTimeout(updateInFront, EMBEDDED_FOCUS_CHECK_MS);
   }
 }
@@ -43,6 +50,11 @@ function updateInFront() {
 function checkFocusSoon() {
   clearTimeout(focusCheck);
   focusCheck = setTimeout(updateInFront, 0);
+}
+
+function updateVisibility() {
+  updateAnimations();
+  if (watchesFocus) checkFocusSoon();
 }
 
 /** Runs a CSS animation that reads the custom properties set here only while it can be seen. */
@@ -75,7 +87,7 @@ export function whileVisible(
   if (observer === null) {
     reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     reducedMotion.addEventListener("change", updateAnimations);
-    document.addEventListener("visibilitychange", updateAnimations);
+    document.addEventListener("visibilitychange", updateVisibility);
     observer = new IntersectionObserver((entries, source) => {
       if (source !== observer) return;
       for (const entry of entries) {
@@ -96,12 +108,18 @@ export function whileVisible(
     animations.delete(element);
     observer?.unobserve(element);
     setRunning(false);
+    if (watchesFocus && !anyRestsWhenAway()) {
+      watchesFocus = false;
+      clearTimeout(focusCheck);
+      window.removeEventListener("blur", checkFocusSoon);
+      window.removeEventListener("focus", checkFocusSoon);
+    }
     if (animations.size === 0) {
       observer?.disconnect();
       observer = null;
       reducedMotion?.removeEventListener("change", updateAnimations);
       reducedMotion = null;
-      document.removeEventListener("visibilitychange", updateAnimations);
+      document.removeEventListener("visibilitychange", updateVisibility);
     }
   };
 }
