@@ -407,6 +407,18 @@ it("renders no row when a goal's note changes, and only its own when a goal is u
     ...snapshot,
     groups: snapshot.groups.map((group) => (group.id === stuck.id ? { ...group, ...over } : group)),
   });
+  // Rows still draw while the app starts, so the count begins once they rest.
+  let drawn = "";
+  await expect
+    .poll(
+      () => {
+        const before = drawn;
+        drawn = JSON.stringify([...rowRenders]);
+        return drawn === before;
+      },
+      { interval: 500, timeout: 8000 },
+    )
+    .toBe(true);
   rowRenders.clear();
   await act(() => publishGroups(change({ notes: "Sent it in." })));
   console.info(`row renders after a note: ${JSON.stringify([...rowRenders])}`);
@@ -426,7 +438,7 @@ it("counts what an arc needs the same in the sidebar, the goal list and Workmap"
   await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 2 });
   await expect
     .element(
-      page.getByTestId("sidebar-arc-heading").first().getByRole("img", { name: "3 need you" }),
+      page.getByTestId("sidebar-arc-heading").getByRole("img", { name: "3 need you", exact: true }),
     )
     .toBeVisible();
   const { dispatch } = useToolSidebarStore.getState();
@@ -445,9 +457,8 @@ it("counts what an arc needs the same in the sidebar, the goal list and Workmap"
   await expect.element(map.getByText("1 blocked", { exact: true })).toBeVisible();
 
   // The list names each goal's status on its mark too.
-  await act(() => dispatch({ type: "close" }));
-  localStorage.setItem("weave:workmap:mode:v1", '"list"');
-  await act(() => dispatch({ type: "show", view: "work-map", section: "work-map:workmap" }));
+  await userEvent.click(page.getByRole("button", { name: "Workmap view: Canvas" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "List" }));
   await expect
     .element(
       page
