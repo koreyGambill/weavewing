@@ -6,11 +6,14 @@ import "~/index.css";
 import { render } from "../../../test/render";
 
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
-  useLongLivedAssetUrl: () => ({
-    _tag: "Success",
-    url: "about:blank",
-    expiresAt: Date.now() + 60 * 60_000,
-  }),
+  useLongLivedAssetUrl: (_environmentId, resource) =>
+    resource._tag === "attachment" && resource.attachmentId === "missing"
+      ? ({ _tag: "Failure" } as never)
+      : {
+          _tag: "Success",
+          url: "about:blank",
+          expiresAt: Date.now() + 60 * 60_000,
+        },
 }));
 vi.mock(import("~/assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -37,6 +40,22 @@ describe("HtmlRenderFrame", () => {
 
     await screen.unmount();
     expect(onFullscreenChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it.each([
+    { attachmentId: "attachment", state: "loaded" },
+    { attachmentId: "missing", state: "failed" },
+  ])("reports a page as $state", async ({ attachmentId, state }) => {
+    const onLoadState = vi.fn();
+    await using _screen = await render(
+      <HtmlRenderFrame
+        environmentId={EnvironmentId.make("environment")}
+        htmlRender={{ attachmentId, title: "Report", height: 200 }}
+        threadRef={undefined}
+        onLoadState={onLoadState}
+      />,
+    );
+    await vi.waitFor(() => expect(onLoadState.mock.calls).toEqual([[state]]));
   });
 
   it("omits its full screen button when showFullscreenButton is false", async () => {

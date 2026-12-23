@@ -5,8 +5,9 @@ import {
 } from "@weave/client-runtime/design-groups";
 import type { ScopedThreadRef, ThreadQuestion } from "@weave/contracts";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, Maximize2Icon } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type RefObject } from "react";
 
+import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
@@ -22,7 +23,6 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { QuestionOptionsSlot } from "./ThreadQuestionCard";
 
 // A mock reports its own height once loaded; this is what it takes until then.
@@ -73,8 +73,8 @@ const EXPANDED_MOCK_MAX_VIEWPORT_SHARE = 0.65;
 
 /**
  * A visual question's options as picture tiles: each option's mock with its title and one line
- * under it. A click anywhere on a tile picks it; its corner button opens the mocks large, one at a
- * time. Cost and reasoning sit folded under the tiles.
+ * under it. A click on the picture opens the mocks large, one at a time; a click on the part under
+ * it picks the option. Cost and reasoning sit folded under the tiles.
  */
 export function VisualQuestionOptions({
   question,
@@ -88,6 +88,8 @@ export function VisualQuestionOptions({
 }) {
   const options = designOptions(question);
   const [expanded, setExpanded] = useState<number | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const { variables } = useHtmlRenderTheme();
   // Tiles share one column width; every tile's picture is as tall as the tallest mock shown.
   const [tileWidth, setTileWidth] = useState(0);
   const [mockSizes, setMockSizes] = useState<Readonly<Record<string, MockSize>>>({});
@@ -123,7 +125,11 @@ export function VisualQuestionOptions({
             picked={chosenOptionIds.includes(option.id)}
             disabled={disabled}
             onPick={() => pick(option.id)}
-            onExpand={() => setExpanded(index)}
+            onExpand={(button) => {
+              opener.current = button;
+              setExpanded(index);
+            }}
+            pageBackground={variables["--background"]}
             layout={layouts[index]!}
             pictureHeight={pictureHeight}
             onPictureWidth={setTileWidth}
@@ -165,6 +171,7 @@ export function VisualQuestionOptions({
           chosenOptionIds={chosenOptionIds}
           disabled={disabled}
           onPick={pick}
+          opener={opener}
           onClose={() => setExpanded(null)}
         />
       ) : null}
@@ -177,11 +184,13 @@ function OptionMock({
   threadRef,
   showFullscreenButton = true,
   onContentWidth,
+  onLoadState,
 }: {
   readonly option: DesignOptionView;
   readonly threadRef: ScopedThreadRef;
   readonly showFullscreenButton?: boolean;
   readonly onContentWidth?: (width: number) => void;
+  readonly onLoadState?: (state: "loaded" | "failed") => void;
 }) {
   return option.mockAttachmentId === null ? (
     <p className="flex size-full min-h-24 items-center justify-center text-xs text-muted-foreground">
@@ -194,6 +203,7 @@ function OptionMock({
       threadRef={threadRef}
       showFullscreenButton={showFullscreenButton}
       onContentWidth={onContentWidth}
+      onLoadState={onLoadState}
       htmlRender={{
         attachmentId: option.mockAttachmentId,
         title: `Mock: ${option.title}`,
@@ -220,7 +230,7 @@ function OptionLabels({ option }: { readonly option: DesignOptionView }) {
   );
 }
 
-/** One option: the whole tile picks it, and the corner button, a separate target, expands it. */
+/** One option as two controls: its picture opens it large, and the part under it picks it. */
 function VisualOptionTile({
   option,
   threadRef,
@@ -229,6 +239,7 @@ function VisualOptionTile({
   disabled,
   onPick,
   onExpand,
+  pageBackground,
   layout,
   pictureHeight,
   onPictureWidth,
@@ -240,7 +251,9 @@ function VisualOptionTile({
   readonly picked: boolean;
   readonly disabled: boolean;
   readonly onPick: () => void;
-  readonly onExpand: () => void;
+  readonly onExpand: (button: HTMLButtonElement) => void;
+  /** The mock page's own background, so one shorter than its row ends without a band. */
+  readonly pageBackground: string | undefined;
   readonly layout: ReturnType<typeof tileMockLayout>;
   readonly pictureHeight: number;
   readonly onPictureWidth: (width: number) => void;
@@ -260,27 +273,20 @@ function VisualOptionTile({
   };
   const scaleNote = mockScaleNote(layout.scale);
   return (
-    <div className="group/tile relative min-w-0">
-      <button
-        type="button"
-        role={multiSelect ? "checkbox" : "radio"}
-        aria-checked={picked}
-        aria-label={option.title}
-        disabled={disabled}
-        onClick={onPick}
-        className={cn(
-          "flex size-full min-w-0 flex-col overflow-hidden rounded-lg border bg-background text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset enabled:cursor-pointer enabled:hover:border-foreground/40",
-          picked ? "border-primary ring-2 ring-primary" : "border-border",
-        )}
-      >
-        {/* Inert and click-through, so a click on the picture picks the tile. */}
+    <div
+      className={cn(
+        "flex min-w-0 flex-col overflow-hidden rounded-lg border bg-background",
+        picked ? "border-primary ring-2 ring-primary" : "border-border",
+      )}
+    >
+      <div className="relative shrink-0">
         <span
           ref={observePicture}
           inert
           aria-hidden
           data-testid="tile-picture"
-          className="pointer-events-none relative block shrink-0 overflow-hidden border-b border-border bg-muted/40"
-          style={{ height: pictureHeight }}
+          className="pointer-events-none relative block overflow-hidden border-b border-border"
+          style={{ height: pictureHeight, backgroundColor: pageBackground }}
         >
           {option.mockAttachmentId === null ? (
             <OptionMock option={option} threadRef={threadRef} />
@@ -319,6 +325,36 @@ function VisualOptionTile({
             </span>
           ) : null}
         </span>
+        {option.mockAttachmentId !== null ? (
+          // Over the page's frame rather than around it, so the frame never takes the pointer.
+          <button
+            type="button"
+            aria-label={`Expand ${option.title}`}
+            onClick={(event) => onExpand(event.currentTarget)}
+            className="group/expand absolute inset-0 cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            {/* Plain :hover, because Tailwind's hover never applies where the browser reports a
+                device without hover; there, and with any touch screen, the symbol always shows. Opaque and unfaded, so it does
+                not depend on blending with the frame under it. */}
+            <span
+              aria-hidden
+              data-testid="expand-symbol"
+              className="invisible absolute end-1.5 top-1.5 inline-flex size-6 items-center justify-center rounded-full border border-border bg-popover text-popover-foreground group-[:hover]/expand:visible group-focus-visible/expand:visible [@media(hover:none)]:visible any-pointer-coarse:visible"
+            >
+              <Maximize2Icon className="size-3.5" />
+            </span>
+          </button>
+        ) : null}
+      </div>
+      <button
+        type="button"
+        role={multiSelect ? "checkbox" : "radio"}
+        aria-checked={picked}
+        aria-label={option.title}
+        disabled={disabled}
+        onClick={onPick}
+        className="flex min-w-0 flex-1 flex-col text-start outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset enabled:cursor-pointer enabled:[&:hover]:bg-foreground/10"
+      >
         <span className="block min-w-0 space-y-0.5 px-2.5 pt-2 pb-2.5">
           <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-medium">
             <span
@@ -345,26 +381,6 @@ function VisualOptionTile({
           ) : null}
         </span>
       </button>
-      {option.mockAttachmentId !== null ? (
-        // Shown on hover and keyboard focus; touch has no hover, so it stays visible there.
-        <span className="absolute end-1.5 top-1.5 opacity-0 transition-opacity duration-150 group-focus-within/tile:opacity-100 group-hover/tile:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="icon-xs"
-                  variant="glass"
-                  aria-label={`Expand ${option.title}`}
-                  onClick={onExpand}
-                />
-              }
-            >
-              <Maximize2Icon className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipPopup side="left">Expand</TooltipPopup>
-          </Tooltip>
-        </span>
-      ) : null}
     </div>
   );
 }
@@ -380,6 +396,9 @@ function ExpandedOptionMock({
   const [available, setAvailable] = useState(0);
   const [natural, setNatural] = useState(0);
   const [contentWidth, setContentWidth] = useState(0);
+  const [loadState, setLoadState] = useState<"loading" | "loaded" | "failed">(
+    option.mockAttachmentId === null ? "loaded" : "loading",
+  );
   const layoutWidth = Math.max(EXPANDED_MOCK_LAYOUT_WIDTH, contentWidth);
   const observeAvailable = (box: HTMLDivElement) => {
     setAvailable(box.clientWidth);
@@ -401,12 +420,16 @@ function ExpandedOptionMock({
     <div>
       <div
         ref={observeAvailable}
+        role="img"
+        aria-label={`Mock: ${option.title}`}
         data-testid="expanded-mock"
         className="overflow-hidden rounded-md border border-border"
         style={natural > 0 ? { height: natural * scale } : undefined}
       >
         <div
           ref={observeNatural}
+          // Focus inside the page would keep Escape and the arrow keys from the dialog.
+          inert
           className="origin-top-left"
           style={{
             width: layoutWidth,
@@ -419,9 +442,18 @@ function ExpandedOptionMock({
             threadRef={threadRef}
             showFullscreenButton={false}
             onContentWidth={setContentWidth}
+            onLoadState={setLoadState}
           />
         </div>
       </div>
+      {/* The page is inert, so what it says about loading reaches a screen reader only from here. */}
+      <p role="status" className="sr-only">
+        {loadState === "loading"
+          ? "Loading the picture"
+          : loadState === "failed"
+            ? "The picture could not be loaded"
+            : ""}
+      </p>
       {scaleNote !== null ? (
         <p className="mt-1 text-end text-xs text-muted-foreground">{scaleNote}</p>
       ) : null}
@@ -439,6 +471,7 @@ function VisualOptionDialog({
   chosenOptionIds,
   disabled,
   onPick,
+  opener,
   onClose,
 }: {
   readonly question: ThreadQuestion;
@@ -449,6 +482,8 @@ function VisualOptionDialog({
   readonly chosenOptionIds: ReadonlyArray<string>;
   readonly disabled: boolean;
   readonly onPick: (optionId: string) => void;
+  /** The picture button that opened this; Safari never focuses a clicked button, so it is named. */
+  readonly opener: RefObject<HTMLButtonElement | null>;
   readonly onClose: () => void;
 }) {
   const current = Math.min(Math.max(0, index), options.length - 1);
@@ -465,7 +500,7 @@ function VisualOptionDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="max-w-4xl" onKeyDown={step}>
+      <DialogPopup className="max-w-4xl" onKeyDown={step} finalFocus={opener}>
         <DialogHeader>
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle>{option.title}</DialogTitle>

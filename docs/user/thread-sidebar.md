@@ -503,6 +503,29 @@ says when the checks ran on different versions. Select the count to see every ch
 commit counts toward a part of the goal and never finishes it. In Workmap, an opened goal shows
 **Now** and **You** above its checks, because you record and edit the checks there.
 
+An agent can say which other goal a blocked goal waits for. When that goal is done, the blocked goal
+becomes active again and the threads working on it start with one message. If the other goal is
+dropped or deleted, they are told and the goal stays blocked. When a goal waits for something outside
+Weavewing, ask an agent to report that it happened, and the goal's threads start the same way.
+
+A thread can watch a goal or a whole arc. It then starts with one message when a goal there needs
+you, is blocked, unblocked, paused, resumed, done or dropped, when a landing, release or install is
+reported, including one that failed, and when a decision is recorded. Edited notes, finished turns
+and passing checks never start it. Each message starts a turn, which uses the thread's model, so ask
+for fewer events when fewer matter: "wake me once when this is installed" starts it for the install
+and for any failed attempt before it. A busy thread gets everything that changed in one message after
+its turn, and a snoozed one when its snooze ends.
+
+At most five threads run at once because of updates, not counting any that wait for you. Updates start
+at most 30 turns an hour and 200 in 24 hours. The
+rest wait and go out together, and an alert names the limit and when updates go out again. When updates keep
+starting a thread and nobody writes to it, each start also waits longer, up to an hour. Your next
+message there brings the short wait back.
+
+A watch ends when its goal is dropped, or seven days after it is done. An agent can make only itself
+watch. Watching links from before this change stay in place and start nothing until an agent watches
+again.
+
 **More** holds the rest of the goal, one section at a time: the full **Note** with its tickets
 and when it was last confirmed, **History**, **Threads**, **Decisions** and **Documents**.
 **Flagged** joins them when an agent has flagged a passage for you. On a phone, **More** shows

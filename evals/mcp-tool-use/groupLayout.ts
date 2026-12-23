@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  GOAL_WAIT_OVER_HINT,
   Group,
   GroupMembershipId,
   OrchestratorMcpThreadGroupUpdateInput,
@@ -18,6 +19,9 @@ export const LayoutGroup = Schema.Struct({
   kind: Group.fields.kind,
   parentId: Group.fields.parentId,
   notes: Schema.optional(Group.fields.notes),
+  /** Active unless given. */
+  status: Schema.optional(Group.fields.status),
+  statusReason: Group.fields.statusReason,
 });
 type LayoutGroup = typeof LayoutGroup.Type;
 
@@ -69,10 +73,28 @@ const commandsFor = (input: OrchestratorMcpThreadGroupUpdateInput): ReadonlyArra
           groupId,
           status: input.status,
           ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.waitsForGoalId === undefined ? {} : { waitsForGoalId: input.waitsForGoalId }),
         },
       ];
+    case "wait_over":
+      return [{ type: "group.wait-over", groupId }];
     case "add":
-      return [{ type: "membership.add", groupId, threadId: input.threadId ?? caller }];
+      return [
+        {
+          type: "membership.add",
+          groupId,
+          threadId: input.threadId ?? caller,
+          ...(input.relation === undefined ? {} : { relation: input.relation }),
+          ...(input.events === undefined && input.once === undefined
+            ? {}
+            : {
+                watch: {
+                  ...(input.events === undefined ? {} : { events: input.events }),
+                  ...(input.once === undefined ? {} : { once: input.once }),
+                },
+              }),
+        },
+      ];
     case "remove":
       return [{ type: "membership.remove", groupId, threadId: input.threadId ?? caller }];
     default:
@@ -94,7 +116,7 @@ export function replayGroupLayout(
       notes: notes ?? "",
       order,
       homeProject: { environmentId, projectId },
-      status: group.kind === "group" ? null : "active",
+      status: group.status ?? (group.kind === "group" ? null : "active"),
       statusChangedAt: null,
       notesEditedAt: null,
       leadThread: null,
@@ -135,7 +157,7 @@ export function replayGroupLayout(
             },
           ],
         ]),
-        membershipId: GroupMembershipId.make(
+        freshId: GroupMembershipId.make(
           `00000000-0000-4000-8000-${String(++added).padStart(12, "0")}`,
         ),
       });
@@ -154,14 +176,16 @@ export function listGroupLayout(
   { groups }: Pick<ReturnType<typeof replayGroupLayout>, "groups">,
   input: Record<string, unknown>,
 ) {
-  const summary = ({ id, name, parentId, homeProject, kind, order, status }: Group) => ({
-    id,
-    name,
-    parentId,
-    homeProject,
-    kind,
-    order,
-    status,
+  const summary = ({ statusReason, waitsForGoalId, ...group }: Group) => ({
+    id: group.id,
+    name: group.name,
+    parentId: group.parentId,
+    homeProject: group.homeProject,
+    kind: group.kind,
+    order: group.order,
+    status: group.status,
+    ...(statusReason === undefined ? {} : { statusReason }),
+    ...(waitsForGoalId === undefined ? {} : { waitsForGoalId }),
   });
   const id = input.goalId ?? input.groupId;
   if (id === undefined)
@@ -172,7 +196,13 @@ export function listGroupLayout(
   if (group === undefined) return undefined;
   return input.goalId === undefined
     ? { groups: [summary(group)], documentLinks: [] }
-    : { groups: [summary(group)], notes: group.notes, decisions: [], checks: [] };
+    : {
+        groups: [summary(group)],
+        ...(group.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
+        notes: group.notes,
+        decisions: [],
+        checks: [],
+      };
 }
 
 /** The layout as a case names it: parents by name, members by thread ID. */

@@ -984,6 +984,8 @@ describe("orchestrator MCP toolkit", () => {
             action: "add",
             groupId: goalId,
             relation: "watches",
+            events: ["installed"],
+            once: true,
           });
           expect(watched.isError).not.toBe(true);
           const subgoalId = resumeSubgoalId;
@@ -1010,6 +1012,22 @@ describe("orchestrator MCP toolkit", () => {
             name: "Goal passed as initiative",
           });
           expect(goalAsInitiative.isError).toBe(true);
+          const blocked = yield* invoke("weave_thread_group_update", {
+            action: "set_status",
+            groupId: subgoalId,
+            status: "blocked",
+            reason: "Needs the query first",
+            waitsForGoalId: goalId,
+          });
+          expect(blocked.isError).not.toBe(true);
+          expect(
+            (yield* invoke("weave_group_list", { goalId: subgoalId })).structuredContent,
+          ).toMatchObject({ groups: [{ status: "blocked", waitsForGoalId: goalId }] });
+          const waitOver = yield* invoke("weave_thread_group_update", {
+            action: "wait_over",
+            groupId: subgoalId,
+          });
+          expect(waitOver.isError).not.toBe(true);
           const list = yield* invoke("weave_group_list", { leadThreadId: parentThreadId });
           expect(list.structuredContent).toMatchObject({
             groups: [
@@ -1017,7 +1035,12 @@ describe("orchestrator MCP toolkit", () => {
               { id: subgoalId, parentId: goalId, kind: "goal" },
             ],
             openGoals: [
-              { goal: { id: goalId, status: null }, memberships: [{ relation: "watches" }] },
+              {
+                goal: { id: goalId, status: null },
+                memberships: [
+                  { relation: "watches", watch: { events: ["installed"], once: true } },
+                ],
+              },
               { goal: { id: subgoalId, parentId: goalId }, memberships: [] },
             ],
           });

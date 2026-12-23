@@ -598,7 +598,9 @@ it("leaves decisions and record proposals awaiting the user off the Collaboratio
     shell: { recordDraftCount: 1, pendingDecisionCount: 2 },
   });
   await using _app = stack;
-  const collaboration = page.getByRole("button", { name: "Collaboration", exact: true });
+  const collaboration = page
+    .getByRole("toolbar", { name: "Side panel views" })
+    .getByRole("button", { name: "Collaboration", exact: true });
   await expect.element(collaboration).toBeVisible();
   await expect.element(collaboration).toHaveTextContent("");
   await expect.element(rail).toHaveTextContent("");

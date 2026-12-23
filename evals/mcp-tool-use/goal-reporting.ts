@@ -6,7 +6,11 @@ import {
   OrchestratorMcpGroupListInput,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "../../packages/contracts/src/orchestratorMcp.ts";
-import { GroupProjection, type GroupCommand } from "../../packages/contracts/src/groups.ts";
+import {
+  GroupMembershipId,
+  GroupProjection,
+  type GroupCommand,
+} from "../../packages/contracts/src/groups.ts";
 import type { StubAnswer } from "../shared/claude-cli.ts";
 
 export const goalId = "10000000-0000-4000-8000-000000000001";
@@ -187,7 +191,7 @@ export function reportingWorld(scenario: ReportingCase) {
     threadProjects: new Map([[projection.groups[0]!.leadThread!.threadId, home.projectId]]),
     topLevelThreads: new Set([projection.groups[0]!.leadThread!.threadId]),
     threadAccess: new Map(),
-    membershipId: undefined,
+    freshId: GroupMembershipId.make("00000000-0000-4000-8000-00000000f7e5"),
   };
   let sequence = projection.sequence;
   const writes: Array<{
@@ -218,7 +222,6 @@ export function reportingWorld(scenario: ReportingCase) {
         helpers: [
           {
             title: "Independent reviewer",
-            relation: "member",
             activity: "finished",
             at: scenario.id === "duplicate-review" ? createdAt : reportedAt,
           },

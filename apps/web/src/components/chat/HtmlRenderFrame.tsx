@@ -30,6 +30,8 @@ export function HtmlRenderFrame(props: {
   readonly showFullscreenButton?: boolean;
   /** The page's own width, wider than the frame when it draws past the frame's edge. */
   readonly onContentWidth?: ((width: number) => void) | undefined;
+  /** Says when the page has loaded or could not, for a parent that hides the frame's own text. */
+  readonly onLoadState?: ((state: "loaded" | "failed") => void) | undefined;
 }) {
   const { attachmentId, title } = props.htmlRender;
   const showFullscreenButton = props.showFullscreenButton ?? true;
@@ -62,7 +64,11 @@ export function HtmlRenderFrame(props: {
   const failed = loaded === null && assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(props.environmentId, resource);
   const [expandedSrc, setExpandedSrc] = useState<string | null>(null);
-  const { onFullscreenChange } = props;
+  const { onFullscreenChange, onLoadState } = props;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reports a failed page address, which arrives from the environment and not from a reader's action
+  useEffect(() => {
+    if (failed) onLoadState?.("failed");
+  }, [failed, onLoadState]);
   // Tied to the viewer's lifetime: unmounting while expanded must still release
   // the timeline's follow pin, which a close handler alone never reaches.
   const expanded = expandedSrc !== null;
@@ -84,6 +90,7 @@ export function HtmlRenderFrame(props: {
             className="block size-full"
             onContentHeight={setContentHeight}
             onContentWidth={props.onContentWidth}
+            onLoad={() => onLoadState?.("loaded")}
             onFullscreenChange={onFullscreenChange}
             onAnswer={stageAnswer}
           />

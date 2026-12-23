@@ -13,6 +13,7 @@ import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
   isIndefiniteThreadSnooze,
+  GOAL_WAIT_OVER_HINT,
   CommandId,
   GroupError,
   type RunId,
@@ -1495,7 +1496,8 @@ function timelineItemsWithinBudget(
 }
 
 function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][number] {
-  const { id, name, parentId, homeProject, kind, order, status, statusReason } = group;
+  const { id, name, parentId, homeProject, kind, order, status, statusReason, waitsForGoalId } =
+    group;
   return {
     id,
     name,
@@ -1505,6 +1507,7 @@ function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][
     order,
     status,
     ...(statusReason === undefined ? {} : { statusReason }),
+    ...(waitsForGoalId === undefined ? {} : { waitsForGoalId }),
   };
 }
 
@@ -4467,6 +4470,7 @@ const make = Effect.gen(function* () {
           return yield* failure("invalid_request", "The goal was not found in this environment.");
         return {
           groups: [summarizeGroup(goal)],
+          ...(goal.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
           notes: goal.notes,
           decisions: goal.decisions ?? [],
           checks: goal.checks ?? [],
@@ -4525,6 +4529,7 @@ const make = Effect.gen(function* () {
           input.action === "move" ||
           input.action === "rename" ||
           input.action === "set_status" ||
+          input.action === "wait_over" ||
           input.action === "set_notes" ||
           input.action === "add_evidence" ||
           input.action === "record_check" ||
@@ -4847,7 +4852,13 @@ const make = Effect.gen(function* () {
                 groupId,
                 status: input.status,
                 ...(input.reason === undefined ? {} : { reason: input.reason }),
+                ...(input.waitsForGoalId === undefined
+                  ? {}
+                  : { waitsForGoalId: input.waitsForGoalId }),
               });
+              break;
+            case "wait_over":
+              commands.push({ type: "group.wait-over", groupId });
               break;
           }
         } else {
@@ -4866,6 +4877,9 @@ const make = Effect.gen(function* () {
           );
           yield* assertLiveCallerForOtherThread(scope, parent, target);
           yield* assertTargetWithinLimits(limits, target.thread);
+          // Without a calling thread the change would count as the user's, who may subscribe anyone.
+          if (parent === undefined && "relation" in input && input.relation === "watches")
+            return yield* failure("target_required", "Watch from a Weavewing thread.");
           switch (input.action) {
             case "add":
               commands.push({
@@ -4873,6 +4887,14 @@ const make = Effect.gen(function* () {
                 groupId,
                 threadId,
                 ...(input.relation === undefined ? {} : { relation: input.relation }),
+                ...(input.events === undefined && input.once === undefined
+                  ? {}
+                  : {
+                      watch: {
+                        ...(input.events === undefined ? {} : { events: input.events }),
+                        ...(input.once === undefined ? {} : { once: input.once }),
+                      },
+                    }),
               });
               break;
             case "set_relation":
