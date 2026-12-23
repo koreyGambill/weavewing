@@ -14,6 +14,13 @@ const PAIRING_APP_LINK_PARAM = "pairingUrl";
 const APP_LINK_PROTOCOL = /^(?:weave|t3code)(?:-[a-z]+)?:$/;
 const SUPPORTED_REMOTE_BACKEND_PROTOCOLS = new Set(["http:", "https:", "ws:", "wss:"]);
 
+/**
+ * What every client says when a server refuses a one-time code. The server does not tell a used
+ * code from an expired one, so the message names both.
+ */
+export const PAIRING_CODE_REJECTED_MESSAGE =
+  "This code did not work. It was already used, has expired, or was mistyped: each code works once, for a few minutes. Run `weavewing pair` on the computer you are connecting to, or create a link in its Settings, and use the new code.";
+
 const readHashParams = (url: URL): URLSearchParams =>
   new URLSearchParams(url.hash.startsWith("#") ? url.hash.slice(1) : url.hash);
 

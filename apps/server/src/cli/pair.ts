@@ -10,7 +10,7 @@ import * as HostProcess from "@weave/shared/HostProcess";
 import { CLI_COMMAND_NAME, CLI_INSTALL_GUIDE_URL } from "@weave/shared/releaseIdentity";
 import { formatHostForUrl, isWildcardHost } from "@weave/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@weave/shared/observability";
-import { buildPairingAppLink, buildTailcatPairingUrl } from "@weave/shared/remote";
+import { buildTailcatPairingUrl } from "@weave/shared/remote";
 import * as OtelEnvironment from "@weave/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
@@ -43,8 +43,8 @@ import {
 } from "../serverRuntimeState.ts";
 import {
   buildPairingUrl,
+  formatPairingLinks,
   isLoopbackHost,
-  renderTerminalQrCode,
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
 import { authScopesFlag } from "./authScopes.ts";
@@ -215,6 +215,7 @@ const formatPairOutput = (input: {
   readonly serverLabel: string;
   readonly origin: string;
   readonly pairingUrl: string;
+  readonly appUrl: string | undefined;
   readonly token: string;
   readonly expiresAt: DateTime.Utc;
   readonly notes: ReadonlyArray<string>;
@@ -222,10 +223,8 @@ const formatPairOutput = (input: {
   [
     `Pairing with ${input.serverLabel} (${input.origin}).`,
     "",
-    renderTerminalQrCode(input.pairingUrl),
+    ...formatPairingLinks(input),
     "",
-    `Pairing URL: ${input.pairingUrl}`,
-    `App link: ${buildPairingAppLink(input.pairingUrl)}`,
     `Token: ${input.token}`,
     `Expires: ${DateTime.formatIso(input.expiresAt)}`,
     ...input.notes.flatMap((note) => ["", `Note: ${note}`]),
@@ -536,7 +535,7 @@ export const pairCommand = Command.make("pair", {
   tailscaleServePort: tailscaleServePortFlag,
 }).pipe(
   Command.withDescription(
-    "Mint a pairing token for a running Weavewing server and print it as a QR code.",
+    "Mint a one-time pairing code for a running Weavewing server and print the links that use it.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -603,11 +602,11 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
     pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
     if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
       notes.push(
-        "This URL is only reachable from this machine. To reach it from your other devices, run `weavewing up`, re-run with --tailscale, or run `weavewing connect`.",
+        "These links work only on this machine. To connect your other devices, run `weavewing up`, re-run with --tailscale, or run `weavewing connect`.",
       );
     } else if (target.state.privateNetworkOnly) {
       notes.push(
-        "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale.",
+        "These links work only from this machine's local network. From elsewhere, re-run with --tailscale.",
       );
     }
     if (target.variant === "dev" && target.state.devUrl === undefined) {
@@ -633,6 +632,10 @@ export const printPairing = Effect.fn("pair.printPairing")(function* (flags: {
       serverLabel: target.descriptor.label,
       origin: target.state.origin,
       pairingUrl,
+      appUrl:
+        flags.tailcatAddress === undefined && target.state.devUrl !== undefined
+          ? buildPairingUrl(target.state.origin, issued.credential)
+          : undefined,
       token: issued.credential,
       expiresAt: issued.expiresAt,
       notes,

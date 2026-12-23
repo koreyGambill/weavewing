@@ -1198,12 +1198,15 @@ const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 /** A task settled within this of its report needs no separate written time. */
 const DELEGATED_REPORT_HELD_MS = 60_000;
 
-function delegatedCompletionWakeDetail(
+/** The text of the message that gives a parent its finished tasks. */
+export function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
-  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  tasks: ReadonlyArray<
+    Pick<OrchestrationV2Subagent, "id" | "title" | "status" | "completedAt" | "result">
+  >,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
-  const finishedAt = (task: OrchestrationV2Subagent | undefined) =>
+  const finishedAt = (task: (typeof tasks)[number] | undefined) =>
     task?.completedAt == null ? 0 : DateTime.toEpochMillis(task.completedAt);
   return taskIds
     .map((taskId) => ({ taskId, task: tasks.find((candidate) => candidate.id === taskId) }))

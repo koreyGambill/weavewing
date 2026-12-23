@@ -1,30 +1,68 @@
 import { Alert, AlertDescription } from "../ui/alert";
 import type { AuthSessionState } from "@weave/contracts";
+import { ConnectionTransientError } from "@weave/client-runtime/connection";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
-import React, { startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
+import { resolveRemotePairingTarget } from "@weave/shared/remote";
+import * as Schema from "effect/Schema";
+import React, { startTransition, useEffect, useRef, useState } from "react";
 
+import { describeThisWindow } from "../../connection/clientMetadata";
 import { connectPairing } from "../../connection/onboarding";
 import {
+  fetchPrimaryEnvironmentLabel,
+  isPairingCredentialRejected,
   peekPairingTokenFromUrl,
   stripPairingTokenFromUrl,
   submitServerAuthCredential,
 } from "../../environments/primary";
+import { isTransientBootstrapError } from "../../environments/primary/auth";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
+
 export function PairingPendingSurface() {
   return (
     <StandalonePage>
       <StandalonePageHeader
-        title="Pairing with this environment"
-        description="Validating the pairing link and preparing your session."
+        title="Opening the pairing page"
+        description="Checking whether this window is already connected."
       />
     </StandalonePage>
   );
 }
+
+/** What a pairing link would connect, shown before its one-time code is used. */
+function ConnectionSummary({
+  computer,
+  address,
+}: {
+  readonly computer?: string | null;
+  readonly address: string;
+}) {
+  const rows = [
+    ["This window", describeThisWindow()],
+    ...(computer ? [["Computer", computer]] : []),
+    ["Address", address],
+  ];
+  return (
+    <dl className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-sm">
+      {rows.map(([name, value]) => (
+        <React.Fragment key={name}>
+          <dt className="text-muted-foreground">{name}</dt>
+          <dd className="break-words">{value}</dd>
+        </React.Fragment>
+      ))}
+    </dl>
+  );
+}
+
+const INCOMPLETE_LINK = "This pairing link has no code, or its address is missing or invalid.";
+const LINK_CODE_EXPLANATION =
+  "The link's code works once, and it is used only when you press Connect. If this is the wrong window, close it and open the link in the right one.";
 
 export function PairingRouteSurface({
   auth,
@@ -35,11 +73,11 @@ export function PairingRouteSurface({
   initialErrorMessage?: string;
   onAuthenticated: () => void;
 }) {
-  const [autoPairToken] = useState(peekPairingTokenFromUrl);
-  const [credential, setCredential] = useState(autoPairToken ?? "");
+  const [linkCode, setLinkCode] = useState(peekPairingTokenFromUrl);
+  const [computer, setComputer] = useState<string | null>(null);
+  const [credential, setCredential] = useState("");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const autoSubmitAttemptedRef = useRef(false);
 
   const submitCredential = async (nextCredential: string) => {
     setIsSubmitting(true);
@@ -47,13 +85,21 @@ export function PairingRouteSurface({
 
     const submitError = await submitServerAuthCredential(nextCredential).then(
       () => null,
-      (error) => errorMessageFromUnknown(error),
+      (error: unknown) => ({ error }),
     );
 
     setIsSubmitting(false);
 
     if (submitError) {
-      setErrorMessage(submitError);
+      setErrorMessage(
+        isTransientBootstrapError(submitError.error)
+          ? `Could not reach ${window.location.origin}. Check that the server is running, then try again.`
+          : errorMessageFromUnknown(submitError.error),
+      );
+      // A refused code cannot work later, so ask for another one.
+      if (isPairingCredentialRejected(submitError.error)) {
+        setLinkCode(null);
+      }
       return;
     }
 
@@ -67,20 +113,49 @@ export function PairingRouteSurface({
     await submitCredential(credential);
   };
 
-  const autoSubmit = useEffectEvent((token: string) => {
-    void submitCredential(token);
-  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes the one-time code out of the address bar and browser history
+  useEffect(() => stripPairingTokenFromUrl(), []);
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- strips the pairing token from the URL and submits it once when the route carries one
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reads the computer's name from its server
   useEffect(() => {
-    if (!autoPairToken || autoSubmitAttemptedRef.current) {
-      return;
-    }
+    let current = true;
+    void fetchPrimaryEnvironmentLabel().then((label) => {
+      if (current) setComputer(label);
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
 
-    autoSubmitAttemptedRef.current = true;
-    stripPairingTokenFromUrl();
-    autoSubmit(autoPairToken);
-  }, [autoPairToken]);
+  if (linkCode !== null) {
+    return (
+      <StandalonePage>
+        <StandalonePageHeader
+          title={`Connect this window to ${computer ?? window.location.host}?`}
+          description={LINK_CODE_EXPLANATION}
+        />
+        <ConnectionSummary computer={computer} address={window.location.origin} />
+        {errorMessage ? (
+          <Alert variant="error" className="mt-5">
+            <AlertDescription>{errorMessage}</AlertDescription>
+          </Alert>
+        ) : null}
+        <div className="mt-6 flex flex-wrap gap-2">
+          <Button disabled={isSubmitting} size="sm" onClick={() => void submitCredential(linkCode)}>
+            {isSubmitting ? "Connecting..." : "Connect"}
+          </Button>
+          <Button
+            disabled={isSubmitting}
+            size="sm"
+            variant="outline"
+            onClick={() => window.location.assign("/")}
+          >
+            Cancel
+          </Button>
+        </div>
+      </StandalonePage>
+    );
+  }
 
   return (
     <StandalonePage>
@@ -136,27 +211,40 @@ export function PairingRouteSurface({
   );
 }
 
+/**
+ * The hosted link's request with the origin it really reaches. A link's raw text can read as another
+ * host, through look-alike letters or characters that URL parsing treats specially.
+ */
+function readHostedPairingTarget() {
+  const request = readHostedPairingRequest();
+  if (request === null) return null;
+  try {
+    const { httpBaseUrl } = resolveRemotePairingTarget({
+      host: request.host,
+      pairingCode: request.token,
+    });
+    return { ...request, host: new URL(httpBaseUrl).origin };
+  } catch {
+    return null;
+  }
+}
+
 export function HostedPairingRouteSurface() {
   const connectPairingEnvironment = useAtomCommand(connectPairing, {
     reportFailure: false,
   });
-  const [request] = useState(readHostedPairingRequest);
-  const [status, setStatus] = useState<"pairing" | "paired" | "error">(
-    request ? "pairing" : "error",
+  const [request] = useState(readHostedPairingTarget);
+  const [status, setStatus] = useState<"confirm" | "pairing" | "paired" | "error">(
+    request ? "confirm" : "error",
   );
-  const [message, setMessage] = useState(
-    request
-      ? "Connecting to this backend."
-      : "This pairing link is missing its backend host or token.",
-  );
+  const [message, setMessage] = useState(request ? LINK_CODE_EXPLANATION : INCOMPLETE_LINK);
   const [canRetry, setCanRetry] = useState(false);
-  const submitAttemptedRef = useRef(false);
   const tokenSubmittedRef = useRef(false);
 
   const submitHostedPairingRequest = async () => {
     if (!request) {
       setStatus("error");
-      setMessage("This pairing link is missing its backend host or token.");
+      setMessage(INCOMPLETE_LINK);
       setCanRetry(false);
       return;
     }
@@ -183,59 +271,51 @@ export function HostedPairingRouteSurface() {
       return;
     }
 
+    const error = squashAtomCommandFailure(result);
     tokenSubmittedRef.current = false;
     setStatus("error");
-    setCanRetry(true);
-    setMessage(
-      `${errorMessageFromUnknown(squashAtomCommandFailure(result))} If the backend accepted this one-time token, request a new pairing link before retrying.`,
-    );
+    // A blocked attempt fails the same way again; it needs another code or address.
+    setCanRetry(isConnectionTransientError(error));
+    setMessage(errorMessageFromUnknown(error));
   };
 
-  const submitOnMount = useEffectEvent(() => {
-    void submitHostedPairingRequest();
-  });
-
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- strips the pairing token from the URL and submits the hosted pairing request once on mount
-  useEffect(() => {
-    if (submitAttemptedRef.current) {
-      return;
-    }
-    submitAttemptedRef.current = true;
-
-    stripPairingTokenFromUrl();
-    submitOnMount();
-  }, []);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes the one-time code out of the address bar and browser history
+  useEffect(() => stripPairingTokenFromUrl(), []);
 
   return (
     <StandalonePage>
       <StandalonePageHeader
         title={
-          status === "paired"
-            ? "Backend paired"
-            : status === "error"
-              ? "Pairing failed"
-              : "Pairing backend"
+          status === "confirm"
+            ? `Connect this window to ${request?.host}?`
+            : status === "paired"
+              ? "Backend paired"
+              : status === "error"
+                ? "Pairing failed"
+                : "Pairing backend"
         }
-        description={message}
+        description={status === "error" ? "Nothing was connected." : message}
       />
 
-      {request ? (
-        <div className="mt-5 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-xs leading-relaxed text-muted-foreground">
-          Host: <span className="font-mono text-foreground/80">{request.host}</span>
-        </div>
-      ) : null}
+      {request ? <ConnectionSummary address={request.host} /> : null}
 
       {status === "error" ? (
         <Alert variant="error" className="mt-5">
-          <AlertDescription>
-            Verify the backend is reachable from this browser, supports CORS for hosted clients, and
-            is served over HTTPS when opening this page from HTTPS.
-          </AlertDescription>
+          <AlertDescription>{message}</AlertDescription>
         </Alert>
       ) : null}
 
       <div className="mt-6 flex flex-wrap gap-2">
-        {status === "pairing" ? (
+        {status === "confirm" ? (
+          <>
+            <Button size="sm" onClick={() => void submitHostedPairingRequest()}>
+              Connect
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => window.location.assign("/")}>
+              Cancel
+            </Button>
+          </>
+        ) : status === "pairing" ? (
           <Button disabled size="sm">
             Pairing...
           </Button>

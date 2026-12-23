@@ -9,6 +9,7 @@ import {
   type TurnItemId,
 } from "@weave/contracts";
 import { estimateTextTokens } from "@weave/provider-core/server/handoffBudget";
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import {
   projectComposerContextForProvider,
   stripAttachmentOnlyBootstrapPrompt,
@@ -25,22 +26,12 @@ export interface ChatReplayMessage {
   readonly text: string;
 }
 
-/**
- * Text as one quoted JSON value on one line, so nothing in it can end the block, start a line or
- * pass for another speaker's label.
- */
-const quoted = (text: string) =>
-  JSON.stringify(text).replace(
-    /[<\u007f-\u009f\u2028\u2029]/g,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
-
 /** The replayed messages as sent, one line each, with speaker and UTC time outside the text. */
 export function renderChatReplayMessages(messages: ReadonlyArray<ChatReplayMessage>): string {
   return messages
     .map(({ role, at, text }) => {
       const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
-      return `\n${role === "user" ? "User" : "Assistant"} ${time}: ${quoted(text)}`;
+      return `\n${role === "user" ? "User" : "Assistant"} ${time}: ${quotedText(text)}`;
     })
     .join("");
 }

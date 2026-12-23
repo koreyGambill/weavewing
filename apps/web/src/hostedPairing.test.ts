@@ -1,8 +1,9 @@
+import { stripPairingTokenFromUrl } from "@weave/shared/remote";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildHostedPairingUrl,
-  hasHostedPairingRequest,
+  isHostedPairingUrl,
   readHostedPairingRequest,
 } from "./hostedPairing";
 
@@ -19,7 +20,9 @@ describe("hostedPairing", () => {
       token: "ABCD1234",
       label: "",
     });
-    expect(hasHostedPairingRequest(url)).toBe(true);
+    // Taking the code out of the address bar must not end the hosted pairing.
+    expect(isHostedPairingUrl(stripPairingTokenFromUrl(url))).toBe(true);
+    expect(isHostedPairingUrl(new URL("https://app.t3.codes/pair#token=ABCD1234"))).toBe(false);
   });
 
   it("prefers hash tokens so generated hosted links do not put credentials in search params", () => {

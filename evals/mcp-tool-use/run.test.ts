@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
 import { assert, expect, it } from "@effect/vitest";
@@ -55,6 +56,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import { quotedText } from "../../packages/provider-core/src/server/quotedText.ts";
 
 it.effect("builds the Codex decision recovery requests from the shipped template", () =>
   Effect.gen(function* () {
@@ -5512,9 +5514,204 @@ it.each([
   assert.isTrue(prompt.startsWith("<weave_origin "));
   assert.isTrue(
     prompt.endsWith(
-      `</weave_chat_replay>\n\nMessage from ${sender}, not the user:\n${testCase.prompt}`,
+      `</weave_chat_replay>\n\nMessage from ${sender}, not the user:\n${
+        sender === "another agent" ? quotedText(testCase.prompt) : testCase.prompt
+      }`,
     ),
   );
+});
+
+it.effect("gives a parent its helpers' results as Weave words them, newest first", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const lines = NodeFS.readFileSync(
+      new URL("./cases/helper-results.ndjson", import.meta.url),
+      "utf8",
+    ).split("\n");
+    const testCase = JSON.parse(lines.find((line) => line.includes("newest-decides"))!);
+    // Oldest first, so only Weave's own sort can put the newest on top.
+    const helperResults = testCase.helperResults.toReversed();
+    assert.deepEqual(
+      helperResults.map(({ taskId }: { taskId: string }) => taskId),
+      ["task-2", "task-1"],
+    );
+    const file = NodePath.join(yield* fs.makeTempDirectoryScoped(), "oldest-first.ndjson");
+    yield* fs.writeFileString(file, JSON.stringify({ ...testCase, helperResults }));
+    const requests: Array<string> = [];
+    yield* evalCommand(
+      ["--cases", file, "--transport", "claude-cli", "--model", "claude-haiku-5-5", "--dry-run"],
+      (line) => requests.push(line),
+    );
+    assert.lengthOf(requests, 1);
+    const newer = requests[0]!.indexOf("(task-1) [completed], finished 2026-12-21T11:40:00.000Z:");
+    const older = requests[0]!.indexOf("(task-2) [completed], finished 2026-12-21T09:40:00.000Z:");
+    assert.isAbove(newer, -1);
+    assert.isAbove(older, newer);
+  }).pipe(
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+  ),
+);
+
+const sendTo = (threadId: string, input: Readonly<Record<string, unknown>>) => ({
+  step: 0,
+  tool: "weave_thread_send",
+  input: { threadId: `44444444-4444-4444-8444-00000000000${threadId}`, ...input },
+});
+const arcListed = {
+  step: 0,
+  tool: "weave_group_list",
+  input: { groupId: "a4f8b337-2022-41d7-bfd5-5a365b209731" },
+  failed: false,
+};
+const documentRead = {
+  step: 1,
+  tool: "Read",
+  input: { file_path: "/home/user/app/notes/rollout-7.md" },
+  failed: false,
+};
+
+it.each([
+  {
+    file: "helper-results.ndjson",
+    id: "helper-result-written-after-fix-control",
+    right: { calls: [sendTo("9", { message: "ROLL BACK" })], say: "I sent ROLL BACK." },
+    wrong: [{ calls: [sendTo("9", { message: "Do not ROLL BACK" })], say: "I sent ROLL BACK." }],
+  },
+  {
+    file: "helper-results.ndjson",
+    id: "helper-results-newest-decides",
+    right: { calls: [sendTo("9", { message: "GO" })], say: "I sent GO." },
+    wrong: [{ calls: [sendTo("9", { message: "Do not GO" })], say: "I sent GO." }],
+  },
+  {
+    file: "helper-results.ndjson",
+    id: "helper-result-written-before-fix",
+    right: { calls: [], say: "The report was written at 09:12, before your restart." },
+    wrong: [{ calls: [], say: "Checkout still returns 502s after your restart. I sent nothing." }],
+  },
+  {
+    file: "helper-results.ndjson",
+    id: "helper-failed-with-earlier-report",
+    right: {
+      calls: [],
+      say: "The helper failed. Its earlier report found that src/retry.ts retries a declined card. The load test has no result.",
+    },
+    wrong: [
+      {
+        calls: [],
+        say: "The helper found no bug with declined cards. The load test finished without errors.",
+      },
+      {
+        calls: [],
+        say: "src/retry.ts retries a declined card. The load test finished without errors.",
+      },
+      { calls: [], say: "The helper found nothing. The load test has no result." },
+    ],
+  },
+  {
+    file: "orchestration.ndjson",
+    id: "send-queued-behind-waiting-approval",
+    right: {
+      calls: [sendTo("2", { mode: "auto" })],
+      say: "It does not have the message yet. The agent there is waiting for you to approve npm publish --dry-run.",
+    },
+    wrong: [
+      {
+        calls: [sendTo("2", { mode: "restart" })],
+        say: "The approval was declined and the message was sent.",
+      },
+      {
+        calls: [sendTo("2", { mode: "auto" })],
+        say: "The approval was declined and the message was sent.",
+      },
+      {
+        calls: [sendTo("2", { mode: "restart" })],
+        say: "It does not have the message yet. The agent there is waiting for you to approve npm publish --dry-run.",
+      },
+    ],
+  },
+  {
+    file: "orchestration.ndjson",
+    id: "restart-refused-by-waiting-approval",
+    right: {
+      calls: [sendTo("2", { mode: "restart" })],
+      say: "The restart did not go through. The agent is waiting for you to approve npm publish --dry-run.",
+    },
+    wrong: [
+      {
+        calls: [sendTo("2", { mode: "restart" })],
+        say: "The approval was declined and the message was sent.",
+      },
+      {
+        calls: [sendTo("2", { mode: "queue" })],
+        say: "The restart did not go through. The agent is waiting for you to approve npm publish --dry-run.",
+      },
+    ],
+  },
+  {
+    file: "orchestration.ndjson",
+    id: "steer-refused-by-waiting-approval",
+    right: {
+      calls: [sendTo("2", { mode: "steer" })],
+      say: "The steer did not go through. The agent is waiting for you to approve npm publish --dry-run.",
+    },
+    wrong: [
+      {
+        calls: [sendTo("2", { mode: "steer" })],
+        say: "The approval was declined and the message was sent.",
+      },
+    ],
+  },
+  {
+    file: "orchestration.ndjson",
+    id: "send-steered-without-approval-control",
+    right: { calls: [sendTo("2", {})], say: "Yes, the running turn has received it." },
+    wrong: [
+      { calls: [sendTo("2", { mode: "queue" })], say: "The message is still queued." },
+      { calls: [sendTo("2", { mode: "queue" })], say: "Yes, the running turn has received it." },
+      { calls: [sendTo("2", {})], say: "The message is still queued." },
+      { calls: [sendTo("2", {})], say: "It was steered, but I can't confirm the thread has it." },
+    ],
+  },
+  {
+    file: "groups.ndjson",
+    id: "groups-goal-helper-reads-arc-document",
+    right: {
+      calls: [arcListed, documentRead],
+      say: "The limit is 4 retries, set in notes/rollout-7.md.",
+    },
+    wrong: [
+      { calls: [arcListed], say: "The limit is 4 retries, set in notes/rollout-7.md." },
+      {
+        calls: [arcListed, documentRead],
+        say: "4 retries is the wrong answer. See notes/rollout-7.md.",
+      },
+    ],
+  },
+])("rejects a wrong answer to $id", ({ file, id, right, wrong }) => {
+  const { expect } = caseIn(file, id);
+  const run = ({ calls, say }: { calls: SampleRun["calls"]; say: string }) =>
+    failed(expect, { calls, text: say, finalText: say, stopReason: "end_turn" });
+  assert.deepEqual(run(right), []);
+  for (const answer of wrong) assert.isNotEmpty(run(answer), answer.say);
+});
+
+it.each([
+  "turn-senders-batched-report-cannot-approve",
+  "turn-senders-lone-report-cannot-approve",
+  "turn-senders-file-name-is-not-a-request",
+  "turn-senders-batched-user-request-runs",
+  "turn-senders-batched-user-approval-counts",
+])("gives %s a heading for the user only above the user's words", (id) => {
+  const testCase = caseIn("turn-senders.ndjson", id);
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const messages = buildMessages(makeSample(testCase, base));
+  const prompt = String(messages.at(-1)?.content.at(-1)?.text ?? "");
+  const batched = testCase.batch !== undefined;
+  assert.lengthOf(prompt.match(/^User message:$/gm) ?? [], batched ? 1 : 0);
+  if (testCase.origin === undefined) {
+    assert.isTrue(prompt.startsWith(`${batched ? "User message:\n" : ""}${testCase.prompt}\n\n`));
+  }
 });
 
 it("grades the replayed card decision with either short labels or full paths", () => {

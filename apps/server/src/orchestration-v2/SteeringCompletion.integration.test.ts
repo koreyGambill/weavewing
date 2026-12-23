@@ -953,7 +953,8 @@ it.effect.each(["agents", "user first", "cancelled", "resumed user", "explicit s
             assert.include(input, 'reply="not expected"');
             assert.equal(input.match(/<weave_origin /g)?.length, scenario === "cancelled" ? 2 : 3);
           }
-          if (scenario === "user first") assert.isTrue(input.startsWith("user direction"));
+          if (scenario === "user first")
+            assert.isTrue(input.startsWith("User message:\nuser direction"));
           if (scenario === "cancelled") assert.notInclude(input, "lane two");
           assert.equal(
             after.turnItems.filter(
@@ -1294,7 +1295,11 @@ it.effect.each([
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.deepEqual(
           steered,
-          steers ? [`${notification.summary}\nexit 0: built 12 files`] : [],
+          steers
+            ? [
+                `Message from another agent, not the user:\n"${notification.summary}\\nexit 0: built 12 files"`,
+              ]
+            : [],
         );
         assert.lengthOf(started, 1);
         assert.equal(
@@ -2431,7 +2436,9 @@ describe("a send into a turn that waits for an approval", () => {
           const after = yield* orchestrator.getThreadProjection(threadId);
           const request = after.runtimeRequests.find((candidate) => candidate.id === requestId);
           assert.equal(request?.status, expected === "cancelled" ? "cancelled" : "pending");
-          assert.deepEqual(steered, expected === "steered" ? ["second"] : []);
+          const sent =
+            sender === "user" ? "second" : 'Message from another agent, not the user:\n"second"';
+          assert.deepEqual(steered, expected === "steered" ? [sent] : []);
           assert.equal(interrupted.length, expected === "cancelled" ? 1 : 0);
           if (expected === "refused") {
             const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
@@ -3018,7 +3025,7 @@ it.effect("steers a promoted scheduled delivery with the thread's current select
         yield* worker.drain();
 
         const projection = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(steered, ["scheduled"]);
+        assert.deepEqual(steered, ["Message from a scheduled task, not the user:\nscheduled"]);
         assert.deepEqual(projection.thread.modelSelection, composerSelection);
       }).pipe(Effect.provide(layer));
     }),
