@@ -164,7 +164,7 @@ function quoteExcerpt(singleLine: string, max: number) {
   };
 }
 
-function quote(value: string, max: number): string {
+export function quote(value: string, max: number): string {
   return quoteExcerpt(sanitize(value), max).text;
 }
 

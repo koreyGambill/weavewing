@@ -661,6 +661,7 @@ const GroupSummary = Schema.Struct({
   order: Group.fields.order,
   status: Group.fields.status,
   statusReason: Group.fields.statusReason,
+  waitsForGoalId: Group.fields.waitsForGoalId,
 });
 const GroupWithoutAttachments = Group.mapFields(
   ({
@@ -890,7 +891,14 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
           "Required for a paused or blocked goal: what it waits on or why it stopped. Omit for other statuses and for arcs.",
       }),
     ),
+    waitsForGoalId: Schema.optionalKey(
+      Schema.NullOr(GroupId).annotate({
+        description:
+          "Only with blocked: the goal it waits for. When that goal is done, this one becomes active and its threads are woken. Null clears it.",
+      }),
+    ),
   }),
+  Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("wait_over") }),
 ]);
 export type OrchestratorMcpThreadGroupUpdateInput =
   typeof OrchestratorMcpThreadGroupUpdateInput.Type;

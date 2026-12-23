@@ -295,6 +295,8 @@ export const Group = Schema.Struct({
   userResumedAt: Schema.optionalKey(IsoDateTime),
   /** Present only while a goal is paused or blocked. */
   statusReason: Schema.optionalKey(GoalStatusReason),
+  /** The goal a blocked goal waits for. Its completion makes this goal active again. */
+  waitsForGoalId: Schema.optionalKey(GroupId),
   leadThread: Schema.NullOr(ScopedThreadRef),
   briefRef: Schema.NullOr(BriefRef),
   /** Latest version per decision. Previous versions live in initiative history. */
@@ -464,7 +466,11 @@ export const GroupCommand = Schema.Union([
     status: Schema.NullOr(GroupStatus),
     /** Required when a goal becomes or stays paused or blocked; rejected otherwise. */
     reason: Schema.optionalKey(GoalStatusReason),
+    /** Only with blocked. Omitted keeps what a blocked goal already waits for; null clears it. */
+    waitsForGoalId: Schema.optionalKey(Schema.NullOr(GroupId)),
   }),
+  /** Report that what a blocked goal waits for happened. It becomes active and its threads start. */
+  Schema.Struct({ type: Schema.Literal("group.wait-over"), ...GroupTarget }),
   Schema.Struct({
     type: Schema.Literal("group.set-lead"),
     ...GroupTarget,
@@ -681,6 +687,9 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "cycle",
     "invalid-status",
     "invalid-status-reason",
+    "invalid-wait",
+    "wait-cycle",
+    "goal-not-blocked",
     "goal-requires-initiative",
     "group-parent-required",
     "reorganize-linked",
@@ -753,6 +762,12 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Arcs use active, paused, or done. Goals use active, paused, blocked, needs_you, done, dropped, or a derived status.";
       case "invalid-status-reason":
         return "Paused and blocked goals need a reason. Other statuses take none.";
+      case "invalid-wait":
+        return "Only a blocked goal can wait, and only for another open goal in this environment.";
+      case "wait-cycle":
+        return "That goal already waits for this one, directly or through other goals.";
+      case "goal-not-blocked":
+        return "The goal is not blocked.";
       case "goal-requires-initiative":
         return "A goal must belong to an arc or to a goal in the same arc.";
       case "group-parent-required":

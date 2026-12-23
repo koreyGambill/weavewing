@@ -1495,7 +1495,8 @@ function timelineItemsWithinBudget(
 }
 
 function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][number] {
-  const { id, name, parentId, homeProject, kind, order, status, statusReason } = group;
+  const { id, name, parentId, homeProject, kind, order, status, statusReason, waitsForGoalId } =
+    group;
   return {
     id,
     name,
@@ -1505,6 +1506,7 @@ function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][
     order,
     status,
     ...(statusReason === undefined ? {} : { statusReason }),
+    ...(waitsForGoalId === undefined ? {} : { waitsForGoalId }),
   };
 }
 
@@ -4525,6 +4527,7 @@ const make = Effect.gen(function* () {
           input.action === "move" ||
           input.action === "rename" ||
           input.action === "set_status" ||
+          input.action === "wait_over" ||
           input.action === "set_notes" ||
           input.action === "add_evidence" ||
           input.action === "record_check" ||
@@ -4847,7 +4850,13 @@ const make = Effect.gen(function* () {
                 groupId,
                 status: input.status,
                 ...(input.reason === undefined ? {} : { reason: input.reason }),
+                ...(input.waitsForGoalId === undefined
+                  ? {}
+                  : { waitsForGoalId: input.waitsForGoalId }),
               });
+              break;
+            case "wait_over":
+              commands.push({ type: "group.wait-over", groupId });
               break;
           }
         } else {

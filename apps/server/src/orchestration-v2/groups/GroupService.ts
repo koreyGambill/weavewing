@@ -38,6 +38,7 @@ import {
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
+import { recordWaitOutcomes } from "./GoalUpdates.ts";
 import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
@@ -428,6 +429,7 @@ const make = Effect.gen(function* () {
 
           const decisionFailure = decision.validateDecisionChanges();
           if (decisionFailure !== undefined) return yield* decisionFailure;
+          const waitOutcomes = decision.settleWaits();
           const after = decision.snapshot();
           const completedGoal =
             input.type === "dispatch" && input.actor.kind === "thread"
@@ -460,19 +462,29 @@ const make = Effect.gen(function* () {
             environmentId,
             new Map(titles.map((row) => [row.thread_id, row.title])),
           );
+          const actor = input.type === "dispatch" ? input.actor : userActor;
+          const sequence = yield* recordGroupChange(sql, {
+            type: input.type === "import" ? "groups.imported" : "groups.dispatched",
+            command: { id: commandId, requestDigest },
+            before,
+            after,
+            now,
+            actor,
+            ...recording,
+            ...(checkReporting === undefined ? {} : { checkReporting }),
+          });
+          yield* recordWaitOutcomes(sql, {
+            outcomes: waitOutcomes,
+            after,
+            sequence,
+            now,
+            actor,
+            environmentId,
+          });
           return {
             committed: true,
             ...(checkReporting === undefined ? {} : { checkReporting }),
-            sequence: yield* recordGroupChange(sql, {
-              type: input.type === "import" ? "groups.imported" : "groups.dispatched",
-              command: { id: commandId, requestDigest },
-              before,
-              after,
-              now,
-              actor: input.type === "dispatch" ? input.actor : userActor,
-              ...recording,
-              ...(checkReporting === undefined ? {} : { checkReporting }),
-            }),
+            sequence,
           };
         }),
       );

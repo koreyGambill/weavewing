@@ -244,6 +244,8 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "connection_attempts",
   // Undelivered replies resume at boot and would start turns on copied threads.
   "thread_reply_requests",
+  "orchestration_goal_updates",
+  "orchestration_goal_update_deliveries",
 ];
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";

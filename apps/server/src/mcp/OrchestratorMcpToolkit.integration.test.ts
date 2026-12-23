@@ -1009,6 +1009,22 @@ describe("orchestrator MCP toolkit", () => {
             name: "Goal passed as initiative",
           });
           expect(goalAsInitiative.isError).toBe(true);
+          const blocked = yield* invoke("weave_thread_group_update", {
+            action: "set_status",
+            groupId: subgoalId,
+            status: "blocked",
+            reason: "Needs the query first",
+            waitsForGoalId: goalId,
+          });
+          expect(blocked.isError).not.toBe(true);
+          expect(
+            (yield* invoke("weave_group_list", { goalId: subgoalId })).structuredContent,
+          ).toMatchObject({ groups: [{ status: "blocked", waitsForGoalId: goalId }] });
+          const waitOver = yield* invoke("weave_thread_group_update", {
+            action: "wait_over",
+            groupId: subgoalId,
+          });
+          expect(waitOver.isError).not.toBe(true);
           const list = yield* invoke("weave_group_list", { leadThreadId: parentThreadId });
           expect(list.structuredContent).toMatchObject({
             groups: [

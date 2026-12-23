@@ -475,6 +475,11 @@ says when the checks ran on different versions. Select the count to see every ch
 commit counts toward a part of the goal and never finishes it. In Workmap, an opened goal shows
 **Now** and **You** above its checks, because you record and edit the checks there.
 
+An agent can say which other goal a blocked goal waits for. When that goal is done, the blocked goal
+becomes active again and the threads working on it start with one message. If the other goal is
+dropped or deleted, they are told and the goal stays blocked. When a goal waits for something outside
+Weavewing, ask an agent to report that it happened, and the goal's threads start the same way.
+
 **More** holds the rest of the goal, one section at a time: the full **Note** with its tickets
 and when it was last confirmed, **History**, **Threads**, **Decisions** and **Documents**.
 **Flagged** joins them when an agent has flagged a passage for you. On a phone, **More** shows
