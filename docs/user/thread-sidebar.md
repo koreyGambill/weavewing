@@ -42,8 +42,8 @@ list while you use it, and your choices are kept on this device.
 - **Group** lists threads under their arcs, in one list with **None**, or under **More** by
   project, computer, provider, model, or label.
 - **Folders** shows or hides your folders. A folder is a named heading that holds threads and
-  arcs, whatever the list is grouped by. It does not change where files are on disk. Choose the
-  button beside Show and Hide to make one.
+  arcs, whatever the list is grouped by. It can also hold other folders, one level deep. It does not
+  change where files are on disk. Choose the button beside Show and Hide to make one.
 - **Density** switches between **Compact**, with one line for most threads, and **Detailed**.
 - **Order** is **Recency** or **Fixed**. Recency raises a thread when you write to it, when its
   work ends, or when it asks you something. Fixed keeps the order you drag things into, and lets
@@ -60,7 +60,9 @@ where the row is. Choose **Also in**, or the number that appears when you point 
 list it under another arc or go to one. A thread shows in its own folder, or else in the folder
 of its arc.
 
-Drag a thread or an arc into a folder to move it there, and out of the folder to remove it.
+Drag a thread, an arc or a folder into a folder to move it there, and out of the folder to remove it.
+A thick edge runs beside everything in a folder, and a thinner colored line beside what an arc lists.
+A folder that already holds another cannot go into one.
 **Move to folder…** in an arc's or folder's menu does the same, and **No folder** there takes it
 out. With **Recency**, the folder you are over is highlighted, because recent activity decides the
 place inside it. With **Fixed**, a line shows where it will land. Arcs, folders and the threads
@@ -68,8 +70,9 @@ outside arcs share one order there, so any of them can sit above or below anothe
 cancel a drag. A folder's menu also renames and deletes it. Deleting a folder keeps its threads and
 arcs.
 
-A thread that needs you says what it needs under its title. Choose that line under a closed arc or
-folder to open the thread there. When threads that need you are scrolled out of view, a strip at
+A thread that needs you says what it needs under its title. A closed arc or folder shows the threads
+in it as symbols, with a dot on each that needs you, and says how many do. Turn on **Question when
+closed** under Fields to read the question there too, and choose it to open the thread. When threads that need you are scrolled out of view, a strip at
 the edge of the list counts them; choose it to go to the nearest one.
 
 The filter button is green while any filter is on. Threads a filter hides keep their places.

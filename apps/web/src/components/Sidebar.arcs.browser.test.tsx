@@ -19,6 +19,7 @@ import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import "~/index.css";
+import { DEFAULT_SIDEBAR_LIST } from "~/components/sidebar/sidebarFields";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
@@ -46,7 +47,14 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-async function mountArcs(stack: AsyncDisposableStack) {
+async function mountArcs(
+  stack: AsyncDisposableStack,
+  options: {
+    fields?: Record<string, boolean>;
+    /** Puts the first arc in Shelf, and Shelf in another folder. */
+    nested?: boolean;
+  } = {},
+) {
   await page.viewport(1440, 900);
   const lead: FakeThread = {
     ...threadWithHistory("lead", 1),
@@ -60,11 +68,11 @@ async function mountArcs(stack: AsyncDisposableStack) {
   };
   const loose = threadWithHistory("loose", 1);
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
-  const arc = (name: string, order: number, led: boolean) => ({
+  const arc = (name: string, order: number, led: boolean, parentId: GroupId | null = null) => ({
     id: GroupId.make(randomUUID()),
     name,
     homeProject: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
-    parentId: null,
+    parentId,
     kind: "initiative" as const,
     notes: "",
     notesEditedAt: null,
@@ -77,16 +85,21 @@ async function mountArcs(stack: AsyncDisposableStack) {
     createdAt: now,
     updatedAt: now,
   });
-  const arcs = [arc("Led arc", 0, true), arc("Second led arc", 1, true)];
-  const folder = {
-    ...arc("Shelf", 2, false),
+  const plain = (name: string, parentId: GroupId | null = null) => ({
+    ...arc(name, 2, false, parentId),
     kind: "group" as const,
     status: null,
-  };
+  });
+  const outer = plain("Cupboard");
+  const folder = plain("Shelf", options.nested ? outer.id : null);
+  const arcs = [
+    arc("Led arc", 0, true, options.nested ? folder.id : null),
+    arc("Second led arc", 1, true),
+  ];
   const groupCommands = vi.fn();
   const snapshot: GroupProjection = {
     sequence: 1,
-    groups: [...arcs, folder],
+    groups: [...arcs, folder, ...(options.nested ? [outer] : [])],
     memberships: arcs.map((group) => ({
       id: GroupMembershipId.make(randomUUID()),
       groupId: group.id,
@@ -115,6 +128,10 @@ async function mountArcs(stack: AsyncDisposableStack) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    sidebarList: {
+      ...DEFAULT_SIDEBAR_LIST,
+      changes: { compact: options.fields ?? {}, detailed: {} },
+    },
   });
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${loose.id}`] }),
@@ -126,7 +143,7 @@ async function mountArcs(stack: AsyncDisposableStack) {
 
 it("lists a thread under one of its arcs, names the others, and opens it from what it needs", async () => {
   await using stack = new AsyncDisposableStack();
-  const { lead, loose, router } = await mountArcs(stack);
+  const { lead, loose, router } = await mountArcs(stack, { fields: { closedNeed: true } });
   const headings = page.getByTestId("sidebar-arc-heading");
   const rowUnder = (name: string) => {
     const heading = [...document.querySelectorAll('[data-testid="sidebar-arc-heading"]')].find(
@@ -208,4 +225,36 @@ it("highlights the folder an arc is dragged over in Recency, and moves the arc t
       { type: "group.move", groupId: arcs[1]!.id, parentId: folder.id, order: 0 },
     ]),
   );
+});
+
+it("lists a folder inside another, and counts it in the outer one while that is closed", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { lead } = await mountArcs(stack, { nested: true });
+  const folder = (name: string) =>
+    page.getByTestId("sidebar-area-heading").getByRole("button", { name, exact: true });
+  const parentOf = (row: Element) =>
+    document.querySelector(`[data-sidebar-row="${row.getAttribute("data-sidebar-parent")}"]`);
+  await expect.element(folder("Shelf")).toBeVisible();
+  const [outer, inner] = [folder("Cupboard").element(), folder("Shelf").element()];
+  // The arrow keys step in and out along these.
+  expect(parentOf(inner)).toBe(outer);
+  expect(parentOf(page.getByRole("button", { name: "Led arc", exact: true }).element())).toBe(
+    inner,
+  );
+
+  await act(() => (outer as HTMLElement).click());
+  await expect.element(folder("Shelf")).not.toBeInTheDocument();
+  expect(document.querySelector(`li[data-thread-item*="${lead.id}"]`)).toBeNull();
+  await expect
+    .element(
+      page
+        .getByTestId("sidebar-area-heading")
+        .getByRole("button", { name: /^Open Thread lead, needs you/ }),
+    )
+    .toBeVisible();
+  await expect.element(folder("Cupboard")).toHaveAccessibleDescription("Needs you");
+  // The question itself stays out of a closed heading until the user asks for it.
+  await expect
+    .element(page.getByRole("button", { name: "Waiting for your answer", exact: true }))
+    .not.toBeInTheDocument();
 });
