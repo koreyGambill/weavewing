@@ -1784,24 +1784,29 @@ function isTurnItemAtOrBeforeRun(input: {
 
 // Run ordinals enforce the fork cutoff; this keeps later rollbacks from hiding
 // inherited history while retaining cancellation evidence for undelivered input.
-function createInheritedTurnItemVisibility(
-  source: Parameters<typeof createOrchestrationV2TurnItemVisibility>[0],
-) {
-  const cancelledRunIds = new Set(
-    source.attempts
-      .filter((attempt) => attempt.status === "cancelled")
-      .map((attempt) => attempt.runId),
-  );
+function createInheritedTurnItemVisibility(source: TimelineVisibilityInput) {
   return createOrchestrationV2TurnItemVisibility({
     ...source,
-    runs: source.runs.flatMap((run) =>
-      run.status !== "rolled_back"
-        ? [run]
-        : cancelledRunIds.has(run.id)
-          ? [{ ...run, status: "cancelled" as const }]
-          : [],
-    ),
+    runs: runsAsInherited(source.runs, source.attempts),
   });
+}
+
+type TimelineVisibilityInput = Parameters<typeof createOrchestrationV2TurnItemVisibility>[0];
+
+function runsAsInherited(
+  runs: TimelineVisibilityInput["runs"],
+  attempts: TimelineVisibilityInput["attempts"],
+): TimelineVisibilityInput["runs"] {
+  const cancelledRunIds = new Set(
+    attempts.filter((attempt) => attempt.status === "cancelled").map((attempt) => attempt.runId),
+  );
+  return runs.flatMap((run) =>
+    run.status !== "rolled_back"
+      ? [run]
+      : cancelledRunIds.has(run.id)
+        ? [{ ...run, status: "cancelled" as const }]
+        : [],
+  );
 }
 
 // Rollback stamps completedAt; a fork made after the rewind never received that run.
@@ -8123,36 +8128,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       item,
     });
 
-    /**
-     * Reads parts of a thread's own timeline without indexing all of it. Null when callers read
-     * the full index instead: the thread shows fork ancestry, so its rows come from other threads,
-     * or a full index of this snapshot is cached already.
-     */
-    const openLocalTimeline = Effect.fn("ProjectionStore.openLocalTimeline")(function* (
+    /** Finds a thread's hidden rows without reading the thread, and the rule that hides them. */
+    const readHiddenTimelineRows = Effect.fn("ProjectionStore.readHiddenTimelineRows")(function* (
       threadId: ThreadId,
-      includePersistentOutput = false,
+      runs: TimelineVisibilityInput["runs"],
+      attempts: TimelineVisibilityInput["attempts"],
     ) {
-      // A read that only the full index can answer left it cached, and it answers faster than
-      // a window. The key is the one `readSnapshotTimelineIndex` uses.
-      const cached = timelineIndexes.get(
-        `${includePersistentOutput ? "work" : "plain"}:${threadId}`,
-      );
-      if (
-        cached !== undefined &&
-        (yield* latestThreadEventSequence(threadId, cached.index.threadIds)) === cached.sequence
-      )
-        return null;
-      // Checked in SQL, so a fork loads no runs and no thread here before the full index does.
-      const ownRowsOnly = yield* sql`
-        SELECT 1 FROM orchestration_v2_projection_threads
-        WHERE thread_id = ${threadId}
-          AND NOT (json_extract(payload_json, '$.forkedFrom.type') IS 'run'
-            AND (json_extract(payload_json, '$.lineage.sideChat') IS NOT 1
-              OR json_extract(payload_json, '$.lineage.contextArchive') IS NOT NULL))`;
-      if (ownRowsOnly.length === 0) return null;
-      const records = yield* getThreadRecords(threadId, ["runs", "attempts"]);
-      if (inheritedRunFork(records.thread) !== null) return null;
-      const superseded = records.attempts.filter((attempt) => attempt.status === "superseded");
+      const superseded = attempts.filter((attempt) => attempt.status === "superseded");
       const stopRequests =
         superseded.length === 0
           ? []
@@ -8160,8 +8142,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               SELECT DISTINCT run_id FROM orchestration_v2_projection_turn_items
               WHERE thread_id = ${threadId} AND type = 'run_interrupt_request'`;
       const isVisible = createOrchestrationV2TurnItemVisibility({
-        runs: records.runs,
-        attempts: records.attempts,
+        runs,
+        attempts,
         items: stopRequests.map((row) => ({
           type: "run_interrupt_request" as const,
           runId: row.run_id === null ? null : RunId.make(row.run_id),
@@ -8173,9 +8155,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       // attempt. So the hidden rows are found without reading the thread.
       const stoppedRuns = new Set(stopRequests.map((row) => row.run_id));
       const runsWithStatus = (...statuses: ReadonlyArray<OrchestrationV2Run["status"]>) =>
-        records.runs.flatMap((run) => (statuses.includes(run.status) ? [String(run.id)] : []));
+        runs.flatMap((run) => (statuses.includes(run.status) ? [String(run.id)] : []));
       const rolledBack = runsWithStatus("rolled_back");
-      const heldInput = records.runs.flatMap((run) =>
+      const heldInput = runs.flatMap((run) =>
         orchestrationV2RunHoldsQueuedInput(run) ? [String(run.id)] : [],
       );
       const steered = [...new Set(superseded.map((attempt) => String(attempt.runId)))].filter(
@@ -8225,6 +8207,95 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             ...(row.input_intent === null ? {} : { inputIntent: row.input_intent }),
           }),
       );
+      return { isVisible, hidden };
+    });
+
+    /**
+     * Counts the rows a fork shows above its own, its fork marker included. Null when the source
+     * is a fork too: its rows come from more threads than one count covers.
+     */
+    const countInheritedTimelineRows = Effect.fn("ProjectionStore.countInheritedTimelineRows")(
+      function* (
+        thread: OrchestrationV2AppThread,
+        fork: { readonly threadId: ThreadId; readonly runId: RunId },
+      ) {
+        const source = yield* getThreadRecords(fork.threadId, ["runs", "attempts"]);
+        if (inheritedRunFork(source.thread) !== null) return null;
+        const sourceRun = source.runs.find((run) => run.id === fork.runId);
+        if (sourceRun === undefined) return 1;
+        const runOrdinalById = forkInheritedRunOrdinals(source.runs, thread.createdAt);
+        const fromRunOrdinal =
+          thread.lineage.contextArchive?.fromRunOrdinal ??
+          inheritedForkStartOrdinal(
+            sourceRun.ordinal,
+            source.thread.contextRewind === undefined
+              ? undefined
+              : yield* getForkSourceRewindOrdinal(fork.threadId, thread.id),
+          );
+        const isInherited = (runId: string | null) =>
+          isTurnItemAtOrBeforeRun({
+            historyOrigin: source.thread.historyOrigin,
+            itemRunId: runId === null ? null : RunId.make(runId),
+            runOrdinalById,
+            sourceRunOrdinal: sourceRun.ordinal,
+            fromRunOrdinal,
+          });
+        const counts = yield* sql<{ run_key: string; item_count: number }>`
+          SELECT run_key, item_count FROM orchestration_v2_projection_turn_item_counts
+          WHERE thread_id = ${fork.threadId}`;
+        const { hidden } = yield* readHiddenTimelineRows(
+          fork.threadId,
+          runsAsInherited(source.runs, source.attempts),
+          source.attempts,
+        );
+        return counts.reduce(
+          (total, row) =>
+            isInherited(row.run_key === "" ? null : row.run_key) ? total + row.item_count : total,
+          1 - hidden.filter((row) => isInherited(row.run_id)).length,
+        );
+      },
+    );
+
+    /**
+     * Reads parts of a thread's own timeline without indexing all of it. Null when callers read
+     * the full index instead: the thread shows fork ancestry, so its rows come from other threads,
+     * or a full index of this snapshot is cached already. With `ownRowsOfFork` a fork opens too,
+     * and `inheritedRows` counts the rows above its own.
+     */
+    const openLocalTimeline = Effect.fn("ProjectionStore.openLocalTimeline")(function* (
+      threadId: ThreadId,
+      includePersistentOutput = false,
+      ownRowsOfFork = false,
+    ) {
+      // A read that only the full index can answer left it cached, and it answers faster than
+      // a window. The key is the one `readSnapshotTimelineIndex` uses.
+      const cached = timelineIndexes.get(
+        `${includePersistentOutput ? "work" : "plain"}:${threadId}`,
+      );
+      if (
+        cached !== undefined &&
+        (yield* latestThreadEventSequence(threadId, cached.index.threadIds)) === cached.sequence
+      )
+        return null;
+      // Checked in SQL, so a fork loads no runs and no thread here before the full index does.
+      const ownRowsOnly = yield* sql`
+        SELECT 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId}
+          AND NOT (json_extract(payload_json, '$.forkedFrom.type') IS 'run'
+            AND (json_extract(payload_json, '$.lineage.sideChat') IS NOT 1
+              OR json_extract(payload_json, '$.lineage.contextArchive') IS NOT NULL))`;
+      if (ownRowsOnly.length === 0 && !ownRowsOfFork) return null;
+      const records = yield* getThreadRecords(threadId, ["runs", "attempts"]);
+      const fork = inheritedRunFork(records.thread);
+      if (fork !== null && !ownRowsOfFork) return null;
+      const inheritedRows =
+        fork === null ? 0 : yield* countInheritedTimelineRows(records.thread, fork);
+      if (inheritedRows === null) return null;
+      const { isVisible, hidden } = yield* readHiddenTimelineRows(
+        threadId,
+        records.runs,
+        records.attempts,
+      );
       /** Counts the visible rows that sort before the given ordinal and item id. */
       const visibleBefore = Effect.fn("ProjectionStore.countVisibleTimelineRows")(function* (
         ordinal: number,
@@ -8239,12 +8310,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             (row.ordinal === ordinal &&
               Buffer.compare(Buffer.from(row.turn_item_id), Buffer.from(itemId)) < 0),
         );
-        return (rows[0]?.count ?? 0) - hiddenBefore.length;
+        return inheritedRows + (rows[0]?.count ?? 0) - hiddenBefore.length;
       });
       return {
         records,
         isVisible,
         hidden,
+        inheritedRows,
         visibleBefore,
         read: (where: Statement.Fragment, limit?: Statement.Fragment) =>
           readTimelineWindow(threadId, records.runs, includePersistentOutput, where, limit),
@@ -8334,7 +8406,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     /**
      * Selects an older history page from the rows near its cursor. The window grows until the
      * page ends inside rows whose inputs are all known, so `select` gives the page it gives on
-     * the full index. Null when the cursor names no visible row, which needs the full index.
+     * the full index. Null when the page needs the full index: the cursor names no visible row, or
+     * a fork's page reaches the rows it inherits or has no user turn of its own to page by.
      */
     const selectHistoryPageInWindow = Effect.fn("ProjectionStore.selectHistoryPageInWindow")(
       function* <
@@ -8371,7 +8444,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           items: ReadonlyArray<TimelineIndexItem>,
           from: number | null,
         ) {
-          const base = from === null ? 0 : yield* local.visibleBefore(from);
+          const base = from === null ? local.inheritedRows : yield* local.visibleBefore(from);
           return items.filter(local.isVisible).map((item, offset): IndexedTimelineRow => ({
             ...localTimelineRow(item),
             position: base + offset,
@@ -8379,6 +8452,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           }));
         });
         const isCursorRow = (row: TimelineIndexRow) => row.sourceItemId === cursor.si;
+        const inherits = local.inheritedRows > 0;
         // The ordinals come from the stop request index, so this does not walk the thread.
         const interruptRequests = local
           .read(
@@ -8399,6 +8473,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           );
           if (!indexed.some(isCursorRow)) return null;
           if (!indexed.some((row) => row.sourceItemId === input.throughEntryId)) return null;
+          if (inherits && !(yield* olderUserTurn(local, lower))) return null;
           return {
             indexed,
             selection: yield* select(indexed),
@@ -8467,21 +8542,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           const end = indexed.findIndex(isCursorRow);
           if (end < 0) return null;
           const older = lower === null ? Effect.succeed(false) : olderUserTurn(local, lower);
+          const hasUserTurn = indexed
+            .slice(0, end)
+            .some((row) => isThreadHistoryUserTurn(row.item));
+          const hasOlderUserTurn = !hasUserTurn && (yield* older);
+          if (inherits && !hasUserTurn && !hasOlderUserTurn) return null;
           const prefix: ThreadHistoryPrefix | undefined =
-            lower === null
+            lower === null && !inherits
               ? undefined
               : {
-                  hasUserTurn: indexed
-                    .slice(0, end)
-                    .some((row) => isThreadHistoryUserTurn(row.item))
-                    ? false
-                    : yield* older,
-                  startedRuns: yield* runsStartedBefore(local, lower, indexed),
+                  hasUserTurn: hasOlderUserTurn,
+                  // Runs belong to one thread, so inherited rows start none of these.
+                  startedRuns:
+                    lower === null
+                      ? new Set<string>()
+                      : yield* runsStartedBefore(local, lower, indexed),
                 };
           const selection = yield* select(indexed, prefix);
           // Without its row the cursor falls back to a position, which only the full index has.
           if (!selection.historyItems.some(isCursorRow)) return null;
           const oldest = selection.page.oldestScanned;
+          const reachesInherited =
+            lower === null && (oldest === undefined || oldest === selection.historyItems[0]);
+          if (inherits && reachesInherited) return null;
           if (
             lower === null ||
             (trusted !== null &&
@@ -8520,7 +8603,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             // A jump to a target entry selects from the whole index.
             const local =
               (workMode === "work") === (throughEntryId !== undefined)
-                ? yield* openLocalTimeline(threadId, withWork)
+                ? yield* openLocalTimeline(threadId, withWork, true)
                 : null;
             const full =
               local === null ? yield* readSnapshotTimelineIndex(threadId, withWork) : null;
