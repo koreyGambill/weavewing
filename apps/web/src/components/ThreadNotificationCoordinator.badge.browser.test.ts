@@ -581,7 +581,8 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
 it("keeps a thread's toast until its conversation is really shown", async () => {
   await using app = setup();
   using _handoff = {
-    [Symbol.dispose]: () => threadHandoffStore.setState({ presentedKey: null, opening: false }),
+    [Symbol.dispose]: () =>
+      threadHandoffStore.setState({ presentedKey: undefined, opening: false }),
   };
   state.inApp = true;
   focused = true;

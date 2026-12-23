@@ -139,7 +139,7 @@ export function startThreadNotifications(
     if (target?.kind !== "server") return {};
     const { opening, presentedKey } = threadHandoffStore.getState();
     const shown =
-      !opening && (presentedKey === null || presentedKey === threadRouteTargetKey(target));
+      !opening && (presentedKey === undefined || presentedKey === threadRouteTargetKey(target));
     return shown ? target.threadRef : {};
   };
   const closeOpenedThreadToasts = () => {

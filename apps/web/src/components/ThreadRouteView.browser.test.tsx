@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
+import { threadHandoffStore } from "../threadHandoff";
 import { ThreadRouteView } from "./ThreadRouteView";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -41,4 +42,6 @@ it("leaves the route alone while the next thread replaces an archived one", asyn
 
   await screen.rerender(<ThreadRouteView target={{ kind: "server", threadRef: archived }} />);
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/"));
+  // Nothing was drawn for it, so nothing may count it as seen.
+  expect(threadHandoffStore.getState().presentedKey).toBeNull();
 });

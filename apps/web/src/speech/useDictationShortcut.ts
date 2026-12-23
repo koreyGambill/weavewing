@@ -1,6 +1,7 @@
 import type { VoiceInputState } from "@weave/client-runtime/voice-input";
 import type { ResolvedKeybindingsConfig } from "@weave/contracts";
-import { useEffect, useRef, type RefObject } from "react";
+import { useContext, useEffect, useRef, type RefObject } from "react";
+import { OutgoingConversationCheck } from "../threadHandoff";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { useClientSettings } from "../hooks/useSettings";
@@ -86,6 +87,7 @@ function inOtherShortcutTarget(id: symbol, event: Event) {
 }
 
 export function useDictationShortcut(input: ShortcutInput) {
+  const isOutgoing = useContext(OutgoingConversationCheck);
   const id = useRef(Symbol("dictation-target"));
   const subscribeKeys = input.subscribeKeys;
   const mode = useClientSettings((settings) => settings.voiceShortcutMode);
@@ -94,6 +96,7 @@ export function useDictationShortcut(input: ShortcutInput) {
   useEffect(() => {
     current.current = input;
   });
+  const outgoing = useRef(isOutgoing);
   const generation = useRef(0);
   const pressed = useRef<{
     generation: number;
@@ -107,7 +110,7 @@ export function useDictationShortcut(input: ShortcutInput) {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- owns the window keyboard listeners and dictation target registry entry
   useEffect(() => {
     if (typeof window === "undefined") return;
-    let disposed = false;
+    const session = { disposed: false };
     shortcutTargets.set(id.current, () => current.current);
     const finish = (event: KeyboardEvent | null) => {
       const press = pressed.current;
@@ -118,14 +121,14 @@ export function useDictationShortcut(input: ShortcutInput) {
       pressed.current = null;
       if (shouldFinishDictationOnRelease(press.mode, performance.now() - press.startedAt)) {
         void press.starting.then(() => {
-          if (!disposed && generation.current === press.generation)
+          if (!session.disposed && generation.current === press.generation)
             return current.current.speech.stop();
         });
       }
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!ownsShortcut(id.current)) return;
+      if (outgoing.current() || !ownsShortcut(id.current)) return;
       if (event.isComposing || event.keyCode === 229) return;
       const { speech } = current.current;
       if (event.defaultPrevented || isCommandPaletteOpen()) return;
@@ -191,7 +194,7 @@ export function useDictationShortcut(input: ShortcutInput) {
     window.addEventListener("keyup", finish, true);
     window.addEventListener("blur", onBlur);
     return () => {
-      disposed = true;
+      session.disposed = true;
       pressed.current = null;
       shortcutTargets.delete(id.current);
       unsubscribe?.();

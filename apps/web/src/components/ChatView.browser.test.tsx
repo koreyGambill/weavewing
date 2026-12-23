@@ -63,6 +63,7 @@ import { CONVERSATION_TAB_ID, getTileGroups } from "~/threadTileLayout";
 import { useToolSidebarStore } from "../toolSidebarStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { openRevertConfirm } from "~/components/chat/ChatOverlayHosts";
 import { composerRowPickerBranchAtom } from "~/components/chat/composerRowPickerBranch";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession } from "~/state/session";
@@ -3278,11 +3279,12 @@ it("uses the remembered base and whitespace-filtered Diff counts beside the bran
   ).toEqual({ kind: "branch", baseRef: "origin/stable" });
 });
 
-it("lets no input reach either thread while one is opening over the other", async () => {
+/** A running thread that waits on one approval. */
+function runningThreadWithApproval(): FakeThread {
   const history = threadWithHistory("outgoing", 1);
   const waiting = runningRun(history.id, "outgoing-live", 2, "outgoing-live-user");
   const requestId = RuntimeRequestId.make("outgoing-approval");
-  const outgoing: FakeThread = {
+  return {
     ...history,
     runs: [...history.runs, waiting],
     shell: { status: "running", activeRunId: waiting.id },
@@ -3315,6 +3317,34 @@ it("lets no input reach either thread while one is opening over the other", asyn
       },
     ],
   };
+}
+
+/** Holds the step that mounts the next conversation, so the cover stays up. */
+function holdCover() {
+  const held: Array<() => unknown> = [];
+  const spy = vi.spyOn(scheduler, "postTask").mockImplementation((callback) => {
+    held.push(callback as () => unknown);
+    return new Promise(() => {});
+  });
+  return { held, [Symbol.dispose]: () => spy.mockRestore() };
+}
+
+function openThread(router: ReturnType<typeof getRouter>, threadId: ThreadId) {
+  return act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId },
+    }),
+  );
+}
+
+it("lets no input reach either thread while one is opening over the other", async () => {
+  await import("~/index.css");
+  await using viewport = new AsyncDisposableStack();
+  const initial = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initial.width, initial.height));
+  await page.viewport(1400, 860);
+  const outgoing = runningThreadWithApproval();
   const incoming = threadWithHistory("incoming", 1);
   using _environment = installFakeEnvironment([outgoing, incoming], {
     acceptCommands: true,
@@ -3350,22 +3380,11 @@ it("lets no input reach either thread while one is opening over the other", asyn
     );
   };
 
-  // Holds the step that mounts the next conversation, so the cover stays up.
-  const held: Array<() => unknown> = [];
-  using _hold = vi.spyOn(scheduler, "postTask").mockImplementation((callback) => {
-    held.push(callback as () => unknown);
-    return new Promise(() => {});
-  });
-  const open = (threadId: ThreadId) =>
-    act(() =>
-      router.navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: ENVIRONMENT_ID, threadId },
-      }),
-    );
+  using cover = holdCover();
+  const open = (threadId: ThreadId) => openThread(router, threadId);
   await open(incoming.id);
   await expect.element(page.getByText("Opening Thread incoming")).toBeInTheDocument();
-  await vi.waitFor(() => expect(held).toHaveLength(1));
+  await vi.waitFor(() => expect(cover.held).toHaveLength(1));
 
   expect(outgoingEditor.checkVisibility()).toBe(false);
   expect(outgoingEditor.contains(document.activeElement)).toBe(false);
@@ -3384,4 +3403,65 @@ it("lets no input reach either thread while one is opening over the other", asyn
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("typed");
   await userEvent.click(approve);
   await vi.waitFor(() => expect(sent().slice(before).length).toBeGreaterThan(0));
+});
+
+it("keeps the sidebar working under the cover, and a shared chord away from the outgoing thread", async () => {
+  const outgoing = runningThreadWithApproval();
+  const incoming = threadWithHistory("incoming", 1);
+  const elsewhere = threadWithHistory("elsewhere", 1);
+  using _environment = installFakeEnvironment([outgoing, incoming, elsewhere], {
+    acceptCommands: true,
+    threadStop: true,
+    // One chord that switches threads when idle and stops the turn while it runs.
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "ctrl+shift+x", command: "thread.next", when: "!turnRunning" },
+      { key: "ctrl+shift+x", command: "thread.stop", when: "turnRunning" },
+    ]),
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await using viewport = new AsyncDisposableStack();
+  const initial = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initial.width, initial.height));
+  await page.viewport(1400, 860);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${outgoing.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+  await act(() =>
+    openRevertConfirm(scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, outgoing.id)), {
+      turnCount: 1,
+      messageId: MessageId.make("outgoing-user-0"),
+    }),
+  );
+  await expect.element(page.getByText("Edit from here?")).toBeVisible();
+
+  using _cover = holdCover();
+  await openThread(router, incoming.id);
+  await expect.element(page.getByText("Opening Thread incoming")).toBeInTheDocument();
+  await expect.element(page.getByText("Edit from here?")).not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Control>}{Shift>}x{/Shift}{/Control}");
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("thread.stop");
+
+  await openThread(router, incoming.id);
+  const row = [...document.querySelectorAll<HTMLElement>("[data-sidebar-row]")].find((element) =>
+    element.textContent?.includes("Thread elsewhere"),
+  )!;
+  row.focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Opening Thread elsewhere")).toBeInTheDocument();
+
+  // A field outside the conversation, such as the drop-down terminal's, still takes a paste.
+  const field = document.createElement("textarea");
+  document.body.append(field);
+  viewport.defer(() => field.remove());
+  const paste = new ClipboardEvent("paste", { bubbles: true, cancelable: true });
+  field.focus();
+  field.dispatchEvent(paste);
+  expect(paste.defaultPrevented).toBe(false);
 });

@@ -1,3 +1,4 @@
+import { OutgoingConversationCheck } from "../../threadHandoff";
 import { resolveThreadAgentTools } from "@weave/shared/projectSettings";
 import { registerCommands, registerMenuAction } from "../../shortcuts/dispatcher";
 import { SendLaterMenu } from "./SendLaterMenu";
@@ -1187,6 +1188,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const backgroundThread = use(BackgroundThreadContext);
+  const isOutgoing = use(OutgoingConversationCheck);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
   useEffect(() => {
     // A background composer listens on its own form, so it never hears the main composer's keys.
@@ -2534,7 +2536,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const [sendLaterOpen, setSendLaterOpen] = useState(false);
   const openSendLater = () => {
-    if (onSendLater === undefined || isSendBusy) return false;
+    if (isOutgoing() || onSendLater === undefined || isSendBusy) return false;
     setSendLaterOpen(true);
     return true;
   };

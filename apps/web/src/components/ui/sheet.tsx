@@ -1,3 +1,4 @@
+import { useClosesWithConversation } from "~/components/ui/useClosesWithConversation";
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
 import type { CSSProperties } from "react";
@@ -8,7 +9,7 @@ import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dial
 function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
   return (
     <ControlledOpenContext value={props.open}>
-      <SheetPrimitive.Root {...props} />
+      <SheetPrimitive.Root {...useClosesWithConversation(props)} />
     </ControlledOpenContext>
   );
 }

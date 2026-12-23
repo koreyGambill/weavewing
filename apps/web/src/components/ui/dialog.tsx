@@ -1,3 +1,4 @@
+import { useClosesWithConversation } from "~/components/ui/useClosesWithConversation";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRender } from "@base-ui/react/use-render";
 import { XIcon } from "lucide-react";
@@ -48,7 +49,7 @@ function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolea
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
   return (
     <ControlledOpenContext value={props.open}>
-      <DialogPrimitive.Root {...props} />
+      <DialogPrimitive.Root {...useClosesWithConversation(props)} />
     </ControlledOpenContext>
   );
 }

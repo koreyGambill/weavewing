@@ -1,3 +1,6 @@
+import { useComposerHandleContext } from "../composerHandleContext";
+import { isThreadOpening, OutgoingConversationCheck, threadHandoffStore } from "../threadHandoff";
+import { retainThreadOverlaysForThread } from "./chat/threadOverlayRetention";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities";
@@ -31,6 +34,7 @@ import {
   buildThreadRouteParams,
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
+  threadRouteTargetKey,
   type ThreadRouteTarget,
 } from "../threadRoutes";
 
@@ -51,6 +55,16 @@ function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: boolean
     return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);
   }, [mountedKey]);
 }
+
+const OUTGOING_INPUT_EVENTS = [
+  "keydown",
+  "beforeinput",
+  "paste",
+  "drop",
+  "pointerdown",
+  "click",
+  "submit",
+] as const;
 
 /**
  * Rendered unkeyed by the `_chat` layout, so moving between server threads reuses one ChatView.
@@ -175,21 +189,45 @@ export function ThreadRouteView({
 
   const outgoingRef = useRef<HTMLDivElement>(null);
   const opening = openingRef !== null;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves DOM focus from the outgoing conversation to the chosen row, and back when the choice is undone before anything mounted
+  const composerHandleRef = useComposerHandleContext();
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves DOM focus off the outgoing conversation and takes its composer away from tools outside it, and gives both back when the choice is undone before anything mounted
   useLayoutEffect(() => {
+    if (!opening) return;
+    retainThreadOverlaysForThread(null);
+    const composer = composerHandleRef?.current ?? null;
+    if (composerHandleRef) composerHandleRef.current = null;
     const focused = document.activeElement;
-    if (!opening || !(focused instanceof HTMLElement) || !outgoingRef.current?.contains(focused)) {
-      return;
-    }
+    const ownsFocus =
+      focused instanceof HTMLElement && outgoingRef.current?.contains(focused) === true;
     const row = document.querySelector<HTMLElement>('[data-sidebar-row][aria-current="page"]');
-    if (row) row.focus({ preventScroll: true });
-    else focused.blur();
+    if (ownsFocus && row) row.focus({ preventScroll: true });
+    else if (ownsFocus) focused.blur();
+    const editor = outgoingRef.current?.querySelector("[data-chat-composer-thread]");
     return () => {
-      if (focused.isConnected && document.activeElement === (row ?? document.body)) {
-        queueMicrotask(() => focused.isConnected && focused.focus({ preventScroll: true }));
-      }
+      queueMicrotask(() => {
+        if (editor?.isConnected && composerHandleRef?.current === null) {
+          composerHandleRef.current = composer;
+        }
+        if (ownsFocus && focused.isConnected && document.activeElement === (row ?? document.body)) {
+          focused.focus({ preventScroll: true });
+        }
+      });
     };
-  }, [opening]);
+  }, [composerHandleRef, opening]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- stops native input at the edge of the outgoing conversation, ahead of the editors and terminals inside it
+  useEffect(() => {
+    const element = outgoingRef.current;
+    if (!element) return;
+    const stop = (event: Event) => {
+      if (!isThreadOpening()) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    for (const type of OUTGOING_INPUT_EVENTS) element.addEventListener(type, stop, true);
+    return () => {
+      for (const type of OUTGOING_INPUT_EVENTS) element.removeEventListener(type, stop, true);
+    };
+  }, []);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -261,6 +299,13 @@ export function ThreadRouteView({
     );
   }
 
+  const drawnKey = view === null ? null : threadRouteTargetKey(target);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells notifications which conversation is on screen; a deleted or hidden thread draws none
+  useLayoutEffect(() => {
+    threadHandoffStore.setState({ presentedKey: drawnKey });
+    return () => threadHandoffStore.setState({ presentedKey: null });
+  }, [drawnKey]);
+
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
@@ -270,16 +315,19 @@ export function ThreadRouteView({
           would restyle every element of a conversation that is about to go. */}
       <div
         ref={outgoingRef}
+        data-outgoing-conversation={opening || undefined}
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col",
           opening && "[content-visibility:hidden]",
         )}
       >
-        <OutgoingConversation value={opening}>
-          <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-            <BackgroundThreadContext value={background}>{view}</BackgroundThreadContext>
-          </PanelAnimationSuppressionProvider>
-        </OutgoingConversation>
+        <OutgoingConversationCheck value={isThreadOpening}>
+          <OutgoingConversation value={opening}>
+            <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
+              <BackgroundThreadContext value={background}>{view}</BackgroundThreadContext>
+            </PanelAnimationSuppressionProvider>
+          </OutgoingConversation>
+        </OutgoingConversationCheck>
       </div>
       {background || openingRef ? null : redirect}
       {/* Always mounted: a sibling that comes and goes makes Chromium restyle the whole view. */}

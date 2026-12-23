@@ -1,5 +1,6 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@weave/contracts";
-import { useEffect, useEffectEvent } from "react";
+import { useContext, useEffect, useEffectEvent } from "react";
+import { OutgoingConversationCheck } from "../../threadHandoff";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { resolveChatShortcutCommand, type ShortcutMatchContext } from "../../keybindings";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
@@ -60,6 +61,7 @@ interface ChatShortcutsInput {
  * act on the current render without re-registering on every change.
  */
 export function useChatShortcuts(input: ChatShortcutsInput) {
+  const isOutgoing = useContext(OutgoingConversationCheck);
   const composerCommands = composerShortcutCommands(input.composerRef, input.branchToolbarRef);
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
@@ -73,6 +75,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     return command?.startsWith("workspace.") ? owner === null : owner === paneKey;
   };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (isOutgoing()) return;
     const { keybindings } = input;
     if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
       event.stopPropagation();
@@ -132,7 +135,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   // The leader dispatcher consumes a sequence's second key before the window listener sees it.
   const handleLeaderShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!input.enabled || isCommandPaletteOpen() || isInSideChatPane(event.target)) return false;
+    if (isOutgoing() || !input.enabled) return false;
+    if (isCommandPaletteOpen() || isInSideChatPane(event.target)) return false;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       leader: true,
       readContext: () => input.getShortcutContext(event.target),
@@ -144,6 +148,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   const dismissFind = useEffectEvent((event: KeyboardEvent) => {
     if (
+      isOutgoing() ||
       event.key !== "Escape" ||
       !input.threadFindActive ||
       !ownsShortcut(event.target) ||
@@ -160,7 +165,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     input.closeThreadFind();
   });
   const handleComposerShortcut = useEffectEvent((event: KeyboardEvent, leader = false) => {
-    if (event.defaultPrevented || isCommandPaletteOpen()) return false;
+    if (isOutgoing() || event.defaultPrevented || isCommandPaletteOpen()) return false;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       leader,
       readContext: () => input.getShortcutContext(event.target),

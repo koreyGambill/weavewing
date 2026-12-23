@@ -34,16 +34,12 @@ export function useOpenedThreadTarget(target: ThreadRouteTarget | null) {
     return runAfterPaint(() => flushSync(() => setOpened(target)));
   }, [opening, target]);
 
-  const presentedKey = opening ? threadRouteTargetKey(opened) : targetKey;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- publishes which conversation is committed to window listeners and notifications before any input arrives
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- tells window listeners and popups about the switch before any input arrives
   useLayoutEffect(() => {
-    threadHandoffStore.setState({ presentedKey, opening });
-  }, [presentedKey, opening]);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- leaving the chat routes leaves no conversation on screen
-  useLayoutEffect(
-    () => () => threadHandoffStore.setState({ presentedKey: null, opening: false }),
-    [],
-  );
+    if (!opening) return;
+    threadHandoffStore.setState({ opening: true });
+    return () => threadHandoffStore.setState({ opening: false });
+  }, [opening]);
 
   return { openedTarget: opening ? opened : target, openingRef: opening ? targetRef : null };
 }

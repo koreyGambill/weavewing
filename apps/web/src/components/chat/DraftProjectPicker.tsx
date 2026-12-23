@@ -1,3 +1,4 @@
+import { OutgoingConversationCheck } from "../../threadHandoff";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ScopedProjectRef } from "@weave/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@weave/client-runtime/environment";
@@ -35,7 +36,7 @@ import {
   GlobeIcon,
   SettingsIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 
 import type { DraftId } from "~/composerDraftStore";
 import {
@@ -389,6 +390,7 @@ export function DraftProjectPicker({
       document.removeEventListener("pointerdown", rememberFocus);
     };
   }, [draftId, openPicker]);
+  const isOutgoing = useContext(OutgoingConversationCheck);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers keyboard commands only while this new-thread picker is mounted
   useEffect(
     () =>
@@ -396,6 +398,7 @@ export function DraftProjectPicker({
         {
           "projectPicker.open": (event) => {
             if (
+              isOutgoing() ||
               inline ||
               !openDraftProjectPicker(routeTarget?.kind === "draft" ? routeTarget.draftId : null)
             )
@@ -418,7 +421,7 @@ export function DraftProjectPicker({
           when: () => inline || !isCommandPaletteOpen(),
         },
       ),
-    [open, cycleMachine, inline, routeTarget, setAllMachines],
+    [open, cycleMachine, inline, isOutgoing, routeTarget, setAllMachines],
   );
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- prevents an add-project result from navigating after this composer unmounts
   useEffect(

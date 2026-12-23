@@ -1,3 +1,4 @@
+import { useClosesWithConversation } from "~/components/ui/useClosesWithConversation";
 import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { ChevronsUpDownIcon, SearchIcon, XIcon } from "lucide-react";
 import * as React from "react";
@@ -25,7 +26,10 @@ function Combobox<Value, Multiple extends boolean | undefined = false>({
   const value = { chipsRef, multiple: !!props.multiple };
   return (
     <ComboboxContext value={value}>
-      <ComboboxPrimitive.Root {...props} {...({ autoHighlight } as { autoHighlight?: boolean })} />
+      <ComboboxPrimitive.Root
+        {...useClosesWithConversation(props)}
+        {...({ autoHighlight } as { autoHighlight?: boolean })}
+      />
     </ComboboxContext>
   );
 }

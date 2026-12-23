@@ -1,3 +1,4 @@
+import { useClosesWithConversation } from "~/components/ui/useClosesWithConversation";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 
 import { cn } from "~/lib/utils";
@@ -6,7 +7,9 @@ import { renderClosingPositioner } from "./closing-positioner";
 
 const PopoverCreateHandle = PopoverPrimitive.createHandle;
 
-const Popover = PopoverPrimitive.Root;
+function Popover<Payload>(props: PopoverPrimitive.Root.Props<Payload>) {
+  return <PopoverPrimitive.Root {...useClosesWithConversation(props)} />;
+}
 
 function PopoverTrigger({ className, children, ...props }: PopoverPrimitive.Trigger.Props) {
   return (

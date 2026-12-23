@@ -1,4 +1,6 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useContext, useEffect, useRef, type RefObject } from "react";
+
+import { OutgoingConversationCheck } from "../threadHandoff";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 
@@ -8,6 +10,7 @@ export function useDictationSubmissionShortcut(input: {
   formRef: RefObject<HTMLFormElement | null>;
   onKeyDown(event: KeyboardEvent): void;
 }) {
+  const isOutgoing = useContext(OutgoingConversationCheck);
   const latest = useRef(input);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- publishes committed inputs to the window keydown listener
   useEffect(() => {
@@ -17,7 +20,7 @@ export function useDictationSubmissionShortcut(input: {
   useEffect(() => {
     if (!input.enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isCommandPaletteOpen()) return;
+      if (isOutgoing() || event.defaultPrevented || isCommandPaletteOpen()) return;
       const target = event.target;
       if (!(target instanceof Element)) return;
       if (target !== document.body && target !== document.documentElement) {
@@ -29,5 +32,5 @@ export function useDictationSubmissionShortcut(input: {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [input.enabled]);
+  }, [input.enabled, isOutgoing]);
 }
