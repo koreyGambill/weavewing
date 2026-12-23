@@ -486,12 +486,16 @@ reported, including one that failed, and when a decision is recorded. Edited not
 and passing checks never start it. Each message starts a turn, which uses the thread's model, so ask
 for fewer events when fewer matter: "wake me once when this is installed" starts it for the install
 and for any failed attempt before it. A busy thread gets everything that changed in one message after
-its turn, and a snoozed one when its snooze ends. At most five watching threads run at once.
+its turn, and a snoozed one when its snooze ends.
 
-When updates keep starting a thread and nobody writes to it, each start waits longer, up to an hour.
-Your next message there brings the short wait back. A watch ends when its goal is dropped, or seven
-days after it is done. An agent can make only itself and its own helpers watch. Watching links from
-before this change stay in place and start nothing until an agent watches again.
+At most five threads run at once because of updates, and updates start at most 30 turns an hour. The
+rest wait and go out together, and an alert tells you when that limit is reached. When updates keep
+starting a thread and nobody writes to it, each start also waits longer, up to an hour. Your next
+message there brings the short wait back.
+
+A watch ends when its goal is dropped, or seven days after it is done. An agent can make only itself
+watch. Watching links from before this change stay in place and start nothing until an agent watches
+again.
 
 **More** holds the rest of the goal, one section at a time: the full **Note** with its tickets
 and when it was last confirmed, **History**, **Threads**, **Decisions** and **Documents**.

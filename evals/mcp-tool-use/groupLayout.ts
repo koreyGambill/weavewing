@@ -157,8 +157,7 @@ export function replayGroupLayout(
             },
           ],
         ]),
-        helpers: new Set(),
-        membershipId: GroupMembershipId.make(
+        freshId: GroupMembershipId.make(
           `00000000-0000-4000-8000-${String(++added).padStart(12, "0")}`,
         ),
       });

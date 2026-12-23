@@ -324,8 +324,8 @@ export const Group = Schema.Struct({
   statusReason: Schema.optionalKey(GoalStatusReason),
   /** The goal a blocked goal waits for. Its completion makes this goal active again. */
   waitsForGoalId: Schema.optionalKey(GroupId),
-  /** Set while the user watches this goal or arc. */
-  userWatch: Schema.optionalKey(GoalWatch),
+  /** Names the goal's latest wait, over or not, so news of an earlier one can be told apart. */
+  waitId: Schema.optionalKey(Schema.String),
   leadThread: Schema.NullOr(ScopedThreadRef),
   briefRef: Schema.NullOr(BriefRef),
   /** Latest version per decision. Previous versions live in initiative history. */
@@ -505,12 +505,6 @@ export const GroupCommand = Schema.Union([
   }),
   /** Report that what a blocked goal waits for happened. It becomes active and its threads start. */
   Schema.Struct({ type: Schema.Literal("group.wait-over"), ...GroupTarget }),
-  /** The user's own watch on a goal or arc. Null ends it. */
-  Schema.Struct({
-    type: Schema.Literal("group.set-user-watch"),
-    ...GroupTarget,
-    watch: Schema.NullOr(GoalWatchInput),
-  }),
   Schema.Struct({
     type: Schema.Literal("group.set-lead"),
     ...GroupTarget,
@@ -681,23 +675,6 @@ export const GroupHistoryPage = Schema.Struct({
 });
 export type GroupHistoryPage = typeof GroupHistoryPage.Type;
 
-/** One update on a goal or arc the user watches. */
-export const UserGoalUpdate = Schema.Struct({
-  id: PositiveInt,
-  goal: Schema.Struct({ id: GroupId, name: Schema.String }),
-  event: GoalWatchEvent,
-  /** Set when a landing, release or install was reported as not having worked. */
-  result: Schema.optionalKey(Schema.Literals(["failed", "partial"])),
-  /** The reason, report or decision that came with it. */
-  detail: Schema.NullOr(Schema.String),
-  by: GroupHistoryActor,
-  occurredAt: IsoDateTime,
-});
-export type UserGoalUpdate = typeof UserGoalUpdate.Type;
-/** The user's latest updates, newest first. */
-export const UserGoalUpdates = Schema.Array(UserGoalUpdate);
-export type UserGoalUpdates = typeof UserGoalUpdates.Type;
-
 export const GroupOpenGoalsInput = Schema.Struct({ leadThreadId: ThreadId });
 export const GroupOpenGoals = Schema.Array(
   Schema.Struct({
@@ -827,7 +804,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
       case "wait-cycle":
         return "That goal already waits for this one, directly or through other goals.";
       case "invalid-watch":
-        return "Only an arc or goal can be watched, with relation watches. An agent can make itself or its own helpers watch, nobody else.";
+        return "Only an arc or goal can be watched, with relation watches. An agent can make only itself watch.";
       case "goal-not-blocked":
         return "The goal is not blocked.";
       case "goal-requires-initiative":

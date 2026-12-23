@@ -61,7 +61,6 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.channelsSubscribe,
       WS_METHODS.channelsPosts,
       WS_METHODS.groupsSubscribe,
-      WS_METHODS.groupsSubscribeUserUpdates,
       WS_METHODS.groupsHistory,
       WS_METHODS.groupsOpenGoals,
       WS_METHODS.groupsTicketStates,

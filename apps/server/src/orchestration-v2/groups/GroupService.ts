@@ -17,7 +17,6 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadId,
-  type UserGoalUpdates,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -39,7 +38,7 @@ import {
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
-import { readUserUpdates, recordGoalUpdates } from "./GoalUpdates.ts";
+import { recordGoalUpdates } from "./GoalUpdates.ts";
 import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
@@ -131,8 +130,6 @@ export class GroupService extends Context.Service<
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
-    /** The latest updates on what the user watches, again whenever one is delivered. */
-    readonly subscribeUserUpdates: () => Stream.Stream<UserGoalUpdates, GroupError>;
   }
 >()("weave/orchestration-v2/groups/GroupService") {}
 
@@ -343,11 +340,7 @@ const make = Effect.gen(function* () {
                     command.source.kind === "artifact"
                   )
                     return [command.source.thread.threadId];
-                  if (
-                    command.type === "membership.add" ||
-                    command.type === "membership.set-relation"
-                  )
-                    return [command.threadId];
+                  if (command.type === "membership.add") return [command.threadId];
                   if (command.type === "group.set-lead" && command.threadId !== null)
                     return [command.threadId];
                   if (command.type === "group.set-kind" && command.kind === "initiative") {
@@ -363,12 +356,8 @@ const make = Effect.gen(function* () {
             readonly thread_id: ThreadId;
             readonly project_id: ProjectId;
             readonly top_level: number;
-            readonly delegated_by: ThreadId | null;
           }>`
-            SELECT thread_id, project_id, (${initiativeLeadPredicate(sql)}) AS top_level,
-              CASE WHEN json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                THEN json_extract(payload_json, '$.lineage.parentThreadId')
-                ELSE json_extract(payload_json, '$.delegatedFrom.threadId') END AS delegated_by
+            SELECT thread_id, project_id, (${initiativeLeadPredicate(sql)}) AS top_level
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
               AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(threadIds)}))
@@ -378,15 +367,6 @@ const make = Effect.gen(function* () {
           );
           const topLevelThreads = new Set(
             threadRows.filter(({ top_level }) => top_level === 1).map(({ thread_id }) => thread_id),
-          );
-          const caller =
-            input.type === "dispatch" && input.actor.kind === "thread"
-              ? input.actor.threadId
-              : undefined;
-          const helpers = new Set(
-            threadRows
-              .filter(({ delegated_by }) => delegated_by !== null && delegated_by === caller)
-              .map(({ thread_id }) => thread_id),
           );
           const projectIds =
             input.type === "import"
@@ -448,13 +428,7 @@ const make = Effect.gen(function* () {
               threadProjects: threads,
               topLevelThreads,
               threadAccess,
-              helpers,
-              membershipId:
-                command.type === "membership.add" ||
-                command.type === "membership.set-relation" ||
-                command.type === "group.set-user-watch"
-                  ? GroupMembershipId.make(yield* random.uuidV4())
-                  : undefined,
+              freshId: GroupMembershipId.make(yield* random.uuidV4()),
             });
             if (failure !== undefined) return yield* failure;
           }
@@ -609,17 +583,6 @@ const make = Effect.gen(function* () {
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),
     ),
-    subscribeUserUpdates: () =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const read = readUserUpdates(sql).pipe(Effect.mapError(storageError));
-          const subscription = yield* sink.subscribeGroupChanges;
-          return Stream.concat(
-            Stream.fromEffect(read),
-            Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => read)),
-          ).pipe(Stream.changesWith((left, right) => left[0]?.id === right[0]?.id));
-        }),
-      ),
     subscribe: () =>
       Stream.unwrap(
         Effect.gen(function* () {

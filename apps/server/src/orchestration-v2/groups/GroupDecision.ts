@@ -198,7 +198,7 @@ export class GroupDecision {
     const {
       statusReason,
       waitsForGoalId,
-      userWatch,
+      waitId,
       decisions,
       checks,
       sourceCheckSnapshots,
@@ -213,7 +213,7 @@ export class GroupDecision {
         ? { sourceCheckSnapshots }
         : {}),
       ...(next.kind !== "group" && documentLinks !== undefined ? { documentLinks } : {}),
-      ...(next.kind !== "group" && userWatch !== undefined ? { userWatch } : {}),
+      ...(next.kind === "goal" && waitId !== undefined ? { waitId } : {}),
       ...(next.kind === "goal" && next.status === "blocked" && waitsForGoalId !== undefined
         ? { waitsForGoalId }
         : {}),
@@ -392,11 +392,6 @@ export class GroupDecision {
 
   /** Ends these watches, whoever holds them. A member stays a member. */
   endWatches(ids: ReadonlySet<string>) {
-    for (const group of this.groups.values()) {
-      if (group.userWatch === undefined || !ids.has(group.userWatch.id)) continue;
-      const { userWatch: _userWatch, ...rest } = group;
-      this.groups.set(group.id, { ...rest, updatedAt: this.now });
-    }
     for (const member of this.memberships.values()) {
       if (member.watch === undefined || !ids.has(member.watch.id)) continue;
       const group = this.groups.get(member.groupId);
@@ -412,15 +407,6 @@ export class GroupDecision {
         this.memberships.set(member.id, { ...rest, updatedAt: this.now });
       }
     }
-  }
-
-  /** Agents set a watch only for themselves and their own helpers, because each update costs a turn. */
-  private watchFailure(
-    thread: ScopedThreadRef,
-    { actor, helpers }: { actor: GroupMembershipActor; helpers: ReadonlySet<ThreadId> },
-  ) {
-    if (actor.kind === "user" || sameThread(actor, thread) || helpers.has(thread.threadId)) return;
-    return new GroupError({ reason: "invalid-watch" });
   }
 
   removeThread(thread: ScopedThreadRef) {
@@ -442,10 +428,8 @@ export class GroupDecision {
       readonly topLevelThreads: ReadonlySet<ThreadId>;
       /** The acting thread and initiative leads. Only a thread's reorganizing needs it. */
       readonly threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>;
-      /** The acting thread's own helpers. */
-      readonly helpers: ReadonlySet<ThreadId>;
-      /** A fresh id for the membership or watch a command may add. */
-      readonly membershipId: MembershipId | undefined;
+      /** For the membership, watch or wait a command may add. */
+      readonly freshId: MembershipId;
     },
   ): GroupError | undefined {
     const current = this.groups.get(command.groupId);
@@ -923,14 +907,18 @@ export class GroupDecision {
               : {}),
             ...(reason === undefined ? {} : { statusReason: reason }),
             ...(waitsForGoalId == null ? {} : { waitsForGoalId }),
+            ...(status === "blocked" ? { waitId: context.freshId } : {}),
           });
         else if (reason !== undefined) {
           const { waitsForGoalId: previous, ...rest } = current;
           const next = waitsForGoalId === undefined ? previous : (waitsForGoalId ?? undefined);
+          // Rewording why a goal waits for another goal leaves the wait the same.
+          const sameWait = next !== undefined && next === previous;
           if (current.statusReason !== reason || next !== previous)
             this.put(rest, {
               statusReason: reason,
               ...(next === undefined ? {} : { waitsForGoalId: next }),
+              ...(status !== "blocked" || sameWait ? {} : { waitId: context.freshId }),
             });
         }
         break;
@@ -941,17 +929,6 @@ export class GroupDecision {
         this.reportedWaits.set(current.id, current);
         update({ status: "active", statusChangedAt: this.now });
         break;
-      case "group.set-user-watch": {
-        if (current.kind === "group" || context.actor.kind !== "user")
-          return new GroupError({ reason: "invalid-watch" });
-        if (command.watch === null) {
-          if (current.userWatch !== undefined) this.endWatches(new Set([current.userWatch.id]));
-          break;
-        }
-        const userWatch = { ...command.watch, id: context.membershipId! };
-        if (!sameWatch(current.userWatch, userWatch)) update({ userWatch });
-        break;
-      }
       case "group.set-lead": {
         if (current.kind === "goal") return new GroupError({ reason: "goal-uses-initiative-lead" });
         if (command.threadId === null) {
@@ -1034,7 +1011,7 @@ export class GroupDecision {
           const {
             statusReason: _reason,
             waitsForGoalId: _waitsForGoalId,
-            userWatch: _userWatch,
+            waitId: _waitId,
             decisions: _decisions,
             checks: _checks,
             sourceCheckSnapshots: _snapshots,
@@ -1063,22 +1040,24 @@ export class GroupDecision {
       case "membership.reorder": {
         const thread = { environmentId: context.environmentId, threadId: command.threadId };
         const member = memberFor(current.id, thread);
+        const watches =
+          "relation" in command && command.relation === "watches" && current.kind !== "group";
+        // Every update costs the watcher a turn, so an agent subscribes only itself.
+        if (watches && context.actor.kind === "thread" && !sameThread(context.actor, thread))
+          return new GroupError({ reason: "invalid-watch" });
         if (command.type === "membership.add") {
           if (!context.threads.has(thread.threadId))
             return new GroupError({ reason: "thread-not-found" });
-          const watches = command.relation === "watches" && current.kind !== "group";
           if (command.watch !== undefined && !watches)
             return new GroupError({ reason: "invalid-watch" });
-          const refusal = watches ? this.watchFailure(thread, context) : undefined;
-          if (refusal !== undefined) return refusal;
           this.addMember(
             current.id,
             thread,
-            context.membershipId!,
+            context.freshId,
             context.actor,
             command.order,
             command.relation,
-            watches ? { ...command.watch, id: context.membershipId! } : undefined,
+            watches ? { ...command.watch, id: context.freshId } : undefined,
           );
           break;
         }
@@ -1089,15 +1068,7 @@ export class GroupDecision {
         if (member === undefined) return new GroupError({ reason: "membership-not-found" });
         if (command.type === "membership.set-relation") {
           const { watch: previous, ...rest } = member;
-          const watch =
-            command.relation === "watches" && current.kind !== "group"
-              ? (previous ?? { id: context.membershipId! })
-              : undefined;
-          const refusal =
-            watch === undefined || watch === previous
-              ? undefined
-              : this.watchFailure(thread, context);
-          if (refusal !== undefined) return refusal;
+          const watch = watches ? (previous ?? { id: context.freshId }) : undefined;
           if (member.relation !== command.relation || watch !== previous) {
             this.memberships.set(member.id, {
               ...rest,
