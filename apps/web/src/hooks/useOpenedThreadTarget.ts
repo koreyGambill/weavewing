@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { useComposerDraftStore } from "../composerDraftStore";
 import { runAfterPaint } from "../lib/runAfterPaint";
@@ -28,7 +29,8 @@ export function useOpenedThreadTarget(target: ThreadRouteTarget | null) {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- waits for the browser to paint the chosen thread before mounting its conversation
   useEffect(() => {
     if (!opening) return;
-    return runAfterPaint(() => setOpened(target));
+    // Flushed here, or updates queued since the click would render first.
+    return runAfterPaint(() => flushSync(() => setOpened(target)));
   }, [opening, target]);
 
   return { openedTarget: opening ? opened : target, openingRef: opening ? targetRef : null };
