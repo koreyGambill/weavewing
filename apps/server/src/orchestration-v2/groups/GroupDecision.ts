@@ -13,6 +13,7 @@ import {
   type EnvironmentId,
   type GoalDecision,
   type GoalDecisionId,
+  type GoalWatch,
   type Group,
   type GroupCommand,
   type GroupDocumentSource,
@@ -53,6 +54,15 @@ const sameDocumentSource = (left: GroupDocumentSource, right: GroupDocumentSourc
 
 type MembershipId = GroupMembership["id"];
 
+const sameWatch = (current: GoalWatch | undefined, next: GoalWatch) =>
+  NodeUtil.isDeepStrictEqual(current, { ...next, id: current?.id });
+
+/** How a blocked goal's wait ended. A lost wait leaves the goal blocked. */
+export type WaitOutcome = { readonly goal: Group } & (
+  | { readonly kind: "reported" }
+  | { readonly kind: "done" | "dropped" | "deleted"; readonly awaited: Group }
+);
+
 /** What a thread may reorganize, read with the groups it changes. */
 export interface GroupThreadAccess extends DispatchModes {
   readonly linked: boolean;
@@ -81,16 +91,17 @@ export const changesLead = (command: GroupCommand, current: Group | undefined) =
 export class GroupDecision {
   private readonly groups: Map<GroupId, Group>;
   private readonly memberships: Map<MembershipId, GroupMembership>;
-  private readonly committed: ReadonlySet<GroupId>;
+  private readonly committed: ReadonlyMap<GroupId, Group>;
 
   private readonly decisionChanges = new Map<GroupId, Map<GoalDecisionId, GoalDecision>>();
   private readonly checkChanges = new Map<GroupId, Set<GoalCheck>>();
+  private readonly reportedWaits = new Map<GroupId, Group>();
   private readonly now: string;
 
   constructor(projection: GroupProjection, now: string) {
     this.now = now;
     this.groups = new Map(projection.groups.map((group) => [group.id, group]));
-    this.committed = new Set(this.groups.keys());
+    this.committed = new Map(this.groups);
     this.memberships = new Map(
       projection.memberships.map((membership) => [membership.id, membership]),
     );
@@ -117,6 +128,40 @@ export class GroupDecision {
         if (!decisions?.includes(revision)) return new GroupError({ reason: "decision-conflict" });
       }
     }
+  }
+
+  /**
+   * Ends the waits this batch settled and says how. Goals keep waiting for a dropped goal, which
+   * can still be reopened and finished; a deleted one is forgotten.
+   */
+  settleWaits(): ReadonlyArray<WaitOutcome> {
+    const outcomes: WaitOutcome[] = [];
+    for (const [id, goal] of this.reportedWaits)
+      if (this.groups.get(id)?.status === "active") outcomes.push({ kind: "reported", goal });
+    for (const goal of this.groups.values()) {
+      if (goal.waitsForGoalId === undefined) continue;
+      const awaited = this.groups.get(goal.waitsForGoalId);
+      const previous = this.committed.get(goal.waitsForGoalId);
+      if (awaited?.kind !== "goal") {
+        const { waitsForGoalId: _waitsForGoalId, ...rest } = goal;
+        this.groups.set(goal.id, { ...rest, updatedAt: this.now });
+        if (previous !== undefined) outcomes.push({ kind: "deleted", goal, awaited: previous });
+      } else if (awaited.status === "done") {
+        this.put(goal, { status: "active", statusChangedAt: this.now });
+        outcomes.push({ kind: "done", goal, awaited });
+      } else if (awaited.status === "dropped" && previous?.status !== "dropped") {
+        outcomes.push({ kind: "dropped", goal, awaited });
+      }
+    }
+    return outcomes;
+  }
+
+  private waitFailure(goalId: GroupId, awaitedId: GroupId): GroupError | undefined {
+    const awaited = this.groups.get(awaitedId);
+    if (awaited?.kind !== "goal" || awaited.status === "done" || awaited.status === "dropped")
+      return new GroupError({ reason: "invalid-wait" });
+    for (let id: GroupId | undefined = awaitedId; id; id = this.groups.get(id)?.waitsForGoalId)
+      if (id === goalId) return new GroupError({ reason: "wait-cycle" });
   }
 
   private siblings(group: Group) {
@@ -150,11 +195,16 @@ export class GroupDecision {
 
   /** Applies the patch and retains goal-only fields when the resulting kind and status allow them. */
   private put(current: Group, patch: Partial<Group>) {
-    const { statusReason, decisions, checks, sourceCheckSnapshots, documentLinks, ...next } = {
-      ...current,
-      ...patch,
-      updatedAt: this.now,
-    };
+    const {
+      statusReason,
+      waitsForGoalId,
+      waitId,
+      decisions,
+      checks,
+      sourceCheckSnapshots,
+      documentLinks,
+      ...next
+    } = { ...current, ...patch, updatedAt: this.now };
     const metadata = {
       ...next,
       ...(next.kind === "goal" && decisions !== undefined ? { decisions } : {}),
@@ -163,6 +213,10 @@ export class GroupDecision {
         ? { sourceCheckSnapshots }
         : {}),
       ...(next.kind !== "group" && documentLinks !== undefined ? { documentLinks } : {}),
+      ...(next.kind === "goal" && waitId !== undefined ? { waitId } : {}),
+      ...(next.kind === "goal" && next.status === "blocked" && waitsForGoalId !== undefined
+        ? { waitsForGoalId }
+        : {}),
     };
     this.groups.set(
       current.id,
@@ -295,8 +349,14 @@ export class GroupDecision {
     addedBy: GroupMembershipActor,
     order?: number,
     relation: GroupMembershipRelation = "member",
+    watch?: GoalWatch,
   ) {
-    if (this.members(groupId).some((member) => sameThread(member.thread, thread))) return;
+    const existing = this.members(groupId).find((member) => sameThread(member.thread, thread));
+    if (existing !== undefined) {
+      if (watch !== undefined && !sameWatch(existing.watch, watch))
+        this.memberships.set(existing.id, { ...existing, watch, updatedAt: this.now });
+      return;
+    }
     this.placeMembers(
       groupId,
       {
@@ -304,6 +364,7 @@ export class GroupDecision {
         groupId,
         thread,
         relation,
+        ...(watch === undefined ? {} : { watch }),
         order: 0,
         addedBy,
         createdAt: this.now,
@@ -329,6 +390,25 @@ export class GroupDecision {
     }
   }
 
+  /** Ends these watches, whoever holds them. A member stays a member. */
+  endWatches(ids: ReadonlySet<string>) {
+    for (const member of this.memberships.values()) {
+      if (member.watch === undefined || !ids.has(member.watch.id)) continue;
+      const group = this.groups.get(member.groupId);
+      // Removing an arc's lead would leave the arc without one.
+      if (
+        member.relation === "watches" &&
+        group !== undefined &&
+        !sameThread(group.leadThread, member.thread)
+      )
+        this.removeMember(group, member);
+      else {
+        const { watch: _watch, ...rest } = member;
+        this.memberships.set(member.id, { ...rest, updatedAt: this.now });
+      }
+    }
+  }
+
   removeThread(thread: ScopedThreadRef) {
     for (const member of this.memberships.values()) {
       const group = this.groups.get(member.groupId);
@@ -348,7 +428,8 @@ export class GroupDecision {
       readonly topLevelThreads: ReadonlySet<ThreadId>;
       /** The acting thread and initiative leads. Only a thread's reorganizing needs it. */
       readonly threadAccess: ReadonlyMap<ThreadId, GroupThreadAccess>;
-      readonly membershipId: MembershipId | undefined;
+      /** For the membership, watch or wait a command may add. */
+      readonly freshId: MembershipId;
     },
   ): GroupError | undefined {
     const current = this.groups.get(command.groupId);
@@ -809,6 +890,14 @@ export class GroupDecision {
             : reason !== undefined
         )
           return new GroupError({ reason: "invalid-status-reason" });
+        const { waitsForGoalId } = command;
+        if (waitsForGoalId !== undefined && (current.kind !== "goal" || status !== "blocked"))
+          return new GroupError({ reason: "invalid-wait" });
+        // A goal keeps waiting for a goal that was dropped while its reason is edited.
+        if (waitsForGoalId != null && waitsForGoalId !== current.waitsForGoalId) {
+          const failure = this.waitFailure(current.id, waitsForGoalId);
+          if (failure !== undefined) return failure;
+        }
         if (current.status !== status)
           update({
             status,
@@ -817,11 +906,29 @@ export class GroupDecision {
               ? { userResumedAt: this.now }
               : {}),
             ...(reason === undefined ? {} : { statusReason: reason }),
+            ...(waitsForGoalId == null ? {} : { waitsForGoalId }),
+            ...(status === "blocked" ? { waitId: context.freshId } : {}),
           });
-        else if (reason !== undefined && current.statusReason !== reason)
-          update({ statusReason: reason });
+        else if (reason !== undefined) {
+          const { waitsForGoalId: previous, ...rest } = current;
+          const next = waitsForGoalId === undefined ? previous : (waitsForGoalId ?? undefined);
+          // Rewording why a goal waits for another goal leaves the wait the same.
+          const sameWait = next !== undefined && next === previous;
+          if (current.statusReason !== reason || next !== previous)
+            this.put(rest, {
+              statusReason: reason,
+              ...(next === undefined ? {} : { waitsForGoalId: next }),
+              ...(status !== "blocked" || sameWait ? {} : { waitId: context.freshId }),
+            });
+        }
         break;
       }
+      case "group.wait-over":
+        if (current.kind !== "goal" || current.status !== "blocked")
+          return new GroupError({ reason: "goal-not-blocked" });
+        this.reportedWaits.set(current.id, current);
+        update({ status: "active", statusChangedAt: this.now });
+        break;
       case "group.set-lead": {
         if (current.kind === "goal") return new GroupError({ reason: "goal-uses-initiative-lead" });
         if (command.threadId === null) {
@@ -903,6 +1010,8 @@ export class GroupDecision {
         )) {
           const {
             statusReason: _reason,
+            waitsForGoalId: _waitsForGoalId,
+            waitId: _waitId,
             decisions: _decisions,
             checks: _checks,
             sourceCheckSnapshots: _snapshots,
@@ -931,16 +1040,24 @@ export class GroupDecision {
       case "membership.reorder": {
         const thread = { environmentId: context.environmentId, threadId: command.threadId };
         const member = memberFor(current.id, thread);
+        const watches =
+          "relation" in command && command.relation === "watches" && current.kind !== "group";
+        // Every update costs the watcher a turn, so an agent subscribes only itself.
+        if (watches && context.actor.kind === "thread" && !sameThread(context.actor, thread))
+          return new GroupError({ reason: "invalid-watch" });
         if (command.type === "membership.add") {
           if (!context.threads.has(thread.threadId))
             return new GroupError({ reason: "thread-not-found" });
+          if (command.watch !== undefined && !watches)
+            return new GroupError({ reason: "invalid-watch" });
           this.addMember(
             current.id,
             thread,
-            context.membershipId!,
+            context.freshId,
             context.actor,
             command.order,
             command.relation,
+            watches ? { ...command.watch, id: context.freshId } : undefined,
           );
           break;
         }
@@ -950,10 +1067,13 @@ export class GroupDecision {
         }
         if (member === undefined) return new GroupError({ reason: "membership-not-found" });
         if (command.type === "membership.set-relation") {
-          if (member.relation !== command.relation) {
+          const { watch: previous, ...rest } = member;
+          const watch = watches ? (previous ?? { id: context.freshId }) : undefined;
+          if (member.relation !== command.relation || watch !== previous) {
             this.memberships.set(member.id, {
-              ...member,
+              ...rest,
               relation: command.relation,
+              ...(watch === undefined ? {} : { watch }),
               updatedAt: this.now,
             });
           }

@@ -17,6 +17,7 @@ import {
   GroupHistoryPage,
   GroupId,
   GroupMembership,
+  GoalWatchEvent,
   GroupMembershipRelation,
   GroupName,
   GroupNotes,
@@ -661,6 +662,7 @@ const GroupSummary = Schema.Struct({
   order: Group.fields.order,
   status: Group.fields.status,
   statusReason: Group.fields.statusReason,
+  waitsForGoalId: Group.fields.waitsForGoalId,
 });
 const GroupWithoutAttachments = Group.mapFields(
   ({
@@ -724,7 +726,12 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
   decisions: Group.fields.decisions,
   checks: Group.fields.checks,
   sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
+  /** Only for a blocked goal. */
+  whenWaitIsOver: Schema.optionalKey(Schema.String),
 });
+/** Tells an agent that reads a blocked goal how to get it going again. */
+export const GOAL_WAIT_OVER_HINT =
+  "If what this goal waits for has happened, call weave_thread_group_update with action wait_over and this groupId. The goal becomes active and its threads start.";
 export type OrchestratorMcpGroupListResult = typeof OrchestratorMcpGroupListResult.Type;
 
 const GroupUpdateFields = {
@@ -743,7 +750,7 @@ const GoalNotes = GroupNotes.annotate({
   description: "Brief plain-language status. Omit ticket keys and branch names.",
 });
 const GoalThreadRelation = GroupMembershipRelation.annotate({
-  description: "A member helps. Watches follows a thread working independently of the goal.",
+  description: "A member works on it. A thread that watches is woken when it changes.",
 });
 
 const InitiativeName = GroupName.annotate({
@@ -761,6 +768,17 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     ...ThreadGroupUpdateFields,
     action: Schema.Literal("add"),
     relation: Schema.optionalKey(GoalThreadRelation),
+    events: Schema.optionalKey(
+      Schema.Array(GoalWatchEvent).check(Schema.isNonEmpty()).annotate({
+        description: "Only with watches: wake for these alone. Omit to hear of all of them.",
+      }),
+    ),
+    once: Schema.optionalKey(
+      Schema.Boolean.annotate({
+        description:
+          "Only with watches: end after the first update. A failed report does not end it.",
+      }),
+    ),
   }),
   Schema.Struct({
     ...ThreadGroupUpdateFields,
@@ -890,7 +908,14 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
           "Required for a paused or blocked goal: what it waits on or why it stopped. Omit for other statuses and for arcs.",
       }),
     ),
+    waitsForGoalId: Schema.optionalKey(
+      Schema.NullOr(GroupId).annotate({
+        description:
+          "Only with blocked: the goal it waits for. When that goal is done, this one becomes active and its threads are woken. Null clears it.",
+      }),
+    ),
   }),
+  Schema.Struct({ ...GroupUpdateFields, action: Schema.Literal("wait_over") }),
 ]);
 export type OrchestratorMcpThreadGroupUpdateInput =
   typeof OrchestratorMcpThreadGroupUpdateInput.Type;
