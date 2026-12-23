@@ -9,7 +9,12 @@ import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
+import { OpeningThreadCover } from "./chat/OpeningThreadCover";
 import { SidebarInset } from "./ui/sidebar";
+import {
+  PanelAnimationSuppressionProvider,
+  useHeldPanelAnimationSuppression,
+} from "../panelAnimations";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
@@ -46,21 +51,23 @@ function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: boolean
 }
 
 /**
- * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`
- * layout, since an element only survives a route swap when the same parent renders it. Draft
- * promotion runs in the draft store; this only follows the redirect it leaves behind.
- * `background` keeps the thread mounted under Settings or Usage; `inert` also blocks input.
+ * Rendered unkeyed by the `_chat` layout, so moving between server threads reuses one ChatView.
+ * `background` keeps it mounted under Settings or Usage; `inert` also blocks input. `openingRef`
+ * is the thread about to replace this one: it covers the view and suspends its redirects.
  */
 export function ThreadRouteView({
   target,
+  openingRef = null,
   background = false,
   inert = background,
 }: {
   target: ThreadRouteTarget;
+  openingRef?: ScopedThreadRef | null;
   background?: boolean;
   inert?: boolean;
 }) {
   const navigate = useNavigate();
+  const panelAnimationsSuppressed = useHeldPanelAnimationSuppression(openingRef !== null);
   const draftId = target.kind === "draft" ? target.draftId : null;
   const draftSession = useComposerDraftStore((store) =>
     draftId === null ? null : store.getDraftSession(draftId),
@@ -144,7 +151,7 @@ export function ThreadRouteView({
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
-    if (target.kind !== "server" || !bootstrapComplete) {
+    if (target.kind !== "server" || !bootstrapComplete || openingRef !== null) {
       return;
     }
     if (renderState === "missing") {
@@ -154,7 +161,15 @@ export function ThreadRouteView({
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, environmentHasAnyThreads, navigate, renderState, target]);
+  }, [
+    background,
+    bootstrapComplete,
+    environmentHasAnyThreads,
+    navigate,
+    openingRef,
+    renderState,
+    target,
+  ]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -231,8 +246,14 @@ export function ThreadRouteView({
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
       inert={inert}
     >
-      <BackgroundThreadContext value={background}>{view}</BackgroundThreadContext>
-      {background ? null : redirect}
+      <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
+        <BackgroundThreadContext value={background}>{view}</BackgroundThreadContext>
+      </PanelAnimationSuppressionProvider>
+      {background || openingRef ? null : redirect}
+      {/* Always mounted: a sibling that comes and goes makes Chromium restyle the whole view. */}
+      <div className="contents">
+        {openingRef ? <OpeningThreadCover threadRef={openingRef} /> : null}
+      </div>
     </SidebarInset>
   );
 }

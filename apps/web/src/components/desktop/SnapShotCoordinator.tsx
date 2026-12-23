@@ -13,6 +13,7 @@ import {
   type PersistedComposerImageAttachment,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import { runAfterPaint } from "../../lib/runAfterPaint";
 import {
   LAST_USED_PROJECT_STORAGE_KEY,
   lastUsedProjectKeySchema,
@@ -258,7 +259,8 @@ export function SnapShotCoordinator() {
   });
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
   useEffect(() => {
-    if (currentProjectKey) rememberProject(currentProjectKey);
+    // Every reader of the key re-renders, the thread list and open chat included, so the frame that answers the click goes first.
+    if (currentProjectKey) return runAfterPaint(() => rememberProject(currentProjectKey));
   }, [currentProjectKey]);
   const captureSound = useClientSettings((settings) =>
     settings.snapShotPlaySound ? settings.snapShotSound : null,

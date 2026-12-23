@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import type { EnvironmentShellStatus } from "@weave/client-runtime/state/shell";
 import type { EnvironmentThreadState } from "@weave/client-runtime/state/threads";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@weave/contracts";
@@ -14,6 +14,11 @@ export type ThreadRouteTarget =
       kind: "draft";
       draftId: DraftId;
     };
+
+export function threadRouteTargetKey(target: ThreadRouteTarget | null): string | null {
+  if (!target) return null;
+  return target.kind === "server" ? scopedThreadKey(target.threadRef) : target.draftId;
+}
 
 type DraftThreadRouteState = {
   environmentId: EnvironmentId;
