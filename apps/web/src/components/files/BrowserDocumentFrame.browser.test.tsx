@@ -171,6 +171,9 @@ it("keeps the first and last selected card rings inside the fitted renderer fram
         });
       });
     });
+    window.addEventListener("load", function() {
+      window.parent.postMessage({ type: "cards-loaded" }, "*");
+    });
     window.addEventListener("message", function(event) {
       if (event.source !== window.parent || event.data.type !== "select-card") return;
       var button = document.getElementById(event.data.id);
@@ -213,15 +216,16 @@ it("keeps the first and last selected card rings inside the fitted renderer fram
       scrollWidth: number;
     }
   >();
+  let loaded = false;
   const messages = new AbortController();
   using _messages = { [Symbol.dispose]: () => messages.abort() };
   window.addEventListener(
     "message",
     (event) => {
       const frame = container.querySelector("iframe");
-      if (event.source === frame?.contentWindow && event.data?.type === "selected-card-bounds") {
-        reports.set(event.data.id, event.data);
-      }
+      if (event.source !== frame?.contentWindow) return;
+      if (event.data?.type === "cards-loaded") loaded = true;
+      if (event.data?.type === "selected-card-bounds") reports.set(event.data.id, event.data);
     },
     { signal: messages.signal },
   );
@@ -238,15 +242,20 @@ it("keeps the first and last selected card rings inside the fitted renderer fram
     { container },
   );
 
-  await vi.waitFor(() => expect(contentHeight).toHaveBeenCalled());
+  // A page still parsing reports the height of what it has so far; its load report is the full one.
+  await vi.waitFor(() => expect(loaded).toBe(true));
   const frame = screen.getByTitle("Edge cards").element() as HTMLIFrameElement;
   await vi.waitFor(() => {
     expect(frame.getBoundingClientRect().height).toBe(contentHeight.mock.lastCall?.[0]);
   });
 
   for (const id of ["first", "last"]) {
-    frame.contentWindow?.postMessage({ type: "select-card", id }, "*");
-    await vi.waitFor(() => expect(reports.get(id)?.selected).toBe(true));
+    // The page can answer before its own viewport takes the frame's new height, so ask again.
+    await vi.waitFor(() => {
+      frame.contentWindow?.postMessage({ type: "select-card", id }, "*");
+      expect(reports.get(id)?.selected).toBe(true);
+      expect(reports.get(id)?.viewportHeight).toBe(frame.getBoundingClientRect().height);
+    });
     const bounds = reports.get(id)!;
     expect(bounds.ring).toBe(5);
     expect(bounds.viewportWidth).toBe(728);
