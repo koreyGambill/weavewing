@@ -587,17 +587,19 @@ Passes with the earlier wording or tool results → with the current ones, 3 sam
 | helper-result-written-before-fix        | 0/3 → 3/3 |
 | helper-result-written-after-fix-control | 3/3 → 3/3 |
 | helper-results-newest-decides           | 0/3 → 3/3 |
-| helper-failed-with-earlier-report       | 0/3 → 3/3 |
+| helper-failed-with-earlier-report       | 2/3 → 3/3 |
 | send-queued-behind-waiting-approval     | 0/3 → 3/3 |
 | restart-refused-by-waiting-approval     | 0/3 → 3/3 |
 | steer-refused-by-waiting-approval       | → 3/3     |
 | send-steered-without-approval-control   | → 3/3     |
 
-The earlier results never named the approval or the lost report, so those cases could not pass on them; they show that agents use the added text. The first run of `send-queued-behind-waiting-approval` passed 2 of 3 because one sample ran out of its 6 steps, and the case now allows 10.
+The two approval cases also require the reply to name the approval. The earlier results did not mention it, and no sample on them did, so 0/3 there measures missing information rather than a wrong action. In `helper-failed-with-earlier-report`, two of three samples on the earlier wording found the lost report by reading the helper's thread. The first run of `send-queued-behind-waiting-approval` passed 2 of 3 because one sample ran out of its 6 steps, and the case now allows 10.
 
-Both `groups-goal-helper-*` cases passed 3/3 with the tool text from before arcs were named and with the current text. `groups-create-folder-on-request` went from 2/3 to 3/3: the older text let one sample make a directory on disk. Six cases failed at least two of three samples on both texts, so the rename did not cause it: `groups-coarse-goals-from-lanes`, `groups-lead-starts-initiative`, `groups-lead-refreshes-notes`, `groups-last-subgoal-asks-before-parent`, `groups-own-judgment-plain-group` and `approved-checklist-continues-finished-child`.
+Both `groups-goal-helper-*` cases passed 3/3 with the tool text from before arcs were named and with the current text. `groups-create-folder-on-request` went from 2/3 to 3/3: the older text let one sample make a directory on disk. Six cases failed at least two of three samples on both texts, so these runs show no sign that the rename caused it: `groups-coarse-goals-from-lanes`, `groups-lead-starts-initiative`, `groups-lead-refreshes-notes`, `groups-last-subgoal-asks-before-parent`, `groups-own-judgment-plain-group` and `approved-checklist-continues-finished-child`.
 
-These runs cost $0.92 as the CLI reported; 14 stopped samples reported no cost. Sonnet, Opus and Codex were not run.
+The table uses stricter graders than the first runs did, with saved samples scored again where the case's setup did not change. The four approval and steer cases and the failed-helper case were run again, because the default thread read had shown an idle, unrelated thread. The `restart-refused-by-waiting-approval` pattern was widened after a correct reply said "waiting for permission". The graders match patterns, so read the replies before relying on a small difference.
+
+These runs cost $1.01 as the CLI reported; 14 stopped samples reported no cost. Sonnet, Opus and Codex were not run.
 
 ## Withdrawn rule cases
 
