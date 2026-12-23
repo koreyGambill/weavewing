@@ -166,6 +166,27 @@ it("lists a thread under one of its arcs, names the others, and opens it from wh
   // Choosing an arc is not opening the thread.
   expect(router.state.location.pathname).toContain(loose.id);
 
+  // The other arc shows it as a symbol the arrow keys reach, and says where its row is.
+  const symbol = page.getByRole("button", { name: /^Open Thread lead.*shown in Second led arc$/ });
+  await act(() =>
+    (page.getByRole("button", { name: "Led arc", exact: true }).element() as HTMLElement).focus(),
+  );
+  // It starts closed, as it only points at rows elsewhere.
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(symbol).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(symbol).toHaveFocus();
+  await act(() =>
+    (
+      page
+        .getByRole("button", { name: "shown in Second led arc", exact: true })
+        .element() as HTMLElement
+    ).click(),
+  );
+  await expect
+    .element(page.getByRole("button", { name: "Second led arc", exact: true }))
+    .toHaveFocus();
+
   // Closed, the arc says what its thread needs, and choosing that opens the thread.
   const need = page.getByRole("button", { name: "Waiting for your answer", exact: true });
   await expect.element(need).not.toBeInTheDocument();

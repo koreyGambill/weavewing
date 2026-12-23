@@ -55,10 +55,12 @@ list while you use it, and your choices are kept on this device.
 saved view to go back to it. If you change something afterwards, **Update** saves the change to
 that view and **Save as new** makes another. All views share the order you dragged.
 
-A thread in several arcs has one full row. Its other arcs show it as a smaller line that says
-where the row is. Choose **Also in**, or the number that appears when you point at the row, to
-list it under another arc or go to one. A thread shows in its own folder, or else in the folder
-of its arc.
+A thread in several arcs has one full row, under its main arc. The others show it as a symbol and say
+where the row is. To choose the main arc, right-click the thread or choose **Also in**, or the number
+that appears when you point at the row. **Go to** there opens another of its arcs. A thread shows in
+its own folder, or else in the folder of its arc.
+
+The ring before an arc's name closes as its goals get done, and is dotted while it has none.
 
 Drag a thread, an arc or a folder into a folder to move it there, and out of the folder to remove it.
 A thick edge runs beside everything in a folder, and a thinner colored line beside what an arc lists.

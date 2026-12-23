@@ -3,7 +3,6 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import {
   type DragEvent,
-  Fragment,
   memo,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
@@ -37,6 +36,7 @@ import {
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
 import type { SidebarFields } from "./sidebarFields";
+import { arcGoalsText, SidebarArcMark, SidebarFolderMark } from "./SidebarHeadingMarks";
 import { MAX_SIDEBAR_THREAD_GROUP_NAME_LENGTH } from "./sidebarThreadGroups.logic";
 import {
   activeThreadBorder,
@@ -170,6 +170,51 @@ const SYMBOLS_SHOWN = 4;
 const SYMBOLS_SHOWN_NARROW = 3;
 const SYMBOLS_SHOWN_FOLDER = 6;
 
+function SymbolButton({
+  symbol: { thread, state },
+  onOpenThread,
+  className,
+  place,
+  row,
+}: {
+  symbol: SidebarArcSymbol<Thread>;
+  onOpenThread: (thread: Thread) => void;
+  className?: string | undefined;
+  /** Where the thread's full row is. */
+  place?: string | undefined;
+  /** Makes it a row of its own for the arrow keys. */
+  row?: { readonly id: string; readonly parent: string } | undefined;
+}) {
+  const label = SYMBOL_LABEL[state];
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-sidebar-row={row?.id}
+            data-sidebar-parent={row?.parent}
+            aria-label={[`Open ${thread.title}`, label?.toLowerCase(), place && `shown in ${place}`]
+              .filter(Boolean)
+              .join(", ")}
+            onClick={() => onOpenThread(thread)}
+            className={cn(
+              "pointer-events-auto relative flex size-5 cursor-pointer items-center justify-center rounded outline-none hover:bg-sidebar-row-active focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              className,
+            )}
+          />
+        }
+      >
+        <SymbolGlyph thread={thread} state={state} />
+      </TooltipTrigger>
+      <TooltipPopup side="top">
+        {thread.title}
+        {label ? <span className="text-muted-foreground"> · {label}</span> : null}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
 /** The threads of an arc whose rows are not showing: who is in it, and who is busy. */
 function ArcSymbols({
   symbols,
@@ -189,32 +234,14 @@ function ArcSymbols({
     ) : null;
   return (
     <span className="pointer-events-none relative z-10 -ms-0.5 flex h-5 shrink-0 items-center gap-1">
-      {symbols.slice(0, shown).map(({ thread, state }, index) => {
-        const label = SYMBOL_LABEL[state];
-        return (
-          <Tooltip key={`${thread.environmentId}:${thread.id}`}>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={`Open ${thread.title}${label ? `, ${label.toLowerCase()}` : ""}`}
-                  onClick={() => onOpenThread(thread)}
-                  className={cn(
-                    "pointer-events-auto relative flex size-5 cursor-pointer items-center justify-center rounded outline-none hover:bg-sidebar-row-active focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                    index >= narrow && "@max-[13rem]/thread-list:hidden",
-                  )}
-                />
-              }
-            >
-              <SymbolGlyph thread={thread} state={state} />
-            </TooltipTrigger>
-            <TooltipPopup side="top">
-              {thread.title}
-              {label ? <span className="text-muted-foreground"> · {label}</span> : null}
-            </TooltipPopup>
-          </Tooltip>
-        );
-      })}
+      {symbols.slice(0, shown).map((symbol, index) => (
+        <SymbolButton
+          key={`${symbol.thread.environmentId}:${symbol.thread.id}`}
+          symbol={symbol}
+          onOpenThread={onOpenThread}
+          className={index >= narrow ? "@max-[13rem]/thread-list:hidden" : undefined}
+        />
+      ))}
       {more(shown, narrow < shown ? "@max-[13rem]/thread-list:hidden" : "")}
       {narrow < shown ? more(narrow, "hidden @max-[13rem]/thread-list:inline") : null}
     </span>
@@ -309,26 +336,26 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
         // Nothing indents its rows, so space above sets a heading apart.
         compact ? "mt-2" : "mt-3",
         sidebarFolderEdge(props.depth, compact ? "before:-top-3.5" : "before:-top-4.5"),
+        // Open, its line starts at the arc itself, as a folder's edge does.
+        !collapsed && cn(SIDEBAR_ARC_LINE, "after:top-1 after:rounded-t-sm"),
       )}
       {...dragProps(arc.id, props.drag)}
     >
       <div
         className={cn(
-          "group/arc relative flex items-start gap-x-1.5 rounded-md px-2 py-1 hover:bg-sidebar-row-hover",
+          "group/arc relative flex items-start gap-x-1.5 rounded-md py-1 ps-3 pe-2 hover:bg-sidebar-row-hover",
           // In a narrow list the status takes its own line, so the name keeps the width.
           compact && "@max-[13rem]/thread-list:flex-wrap",
           holdsOpenThread && "bg-sidebar-row-active",
           activeThreadBorder(props.openThreadOutline),
         )}
+        onContextMenu={(event: MouseEvent) => {
+          event.preventDefault();
+          props.onContextMenu(arc, { x: event.clientX, y: event.clientY });
+        }}
       >
         <span className="flex h-5 w-4.5 shrink-0 items-center justify-center">
-          <ChevronDownIcon
-            aria-hidden
-            className={cn(
-              "size-3.5 text-sidebar-muted-foreground transition-transform motion-reduce:transition-none group-hover/arc:text-sidebar-foreground",
-              collapsed && "-rotate-90",
-            )}
-          />
+          <SidebarArcMark goals={arc.goals} onClick={() => props.onToggle(arc.id)} />
         </span>
         <div className="min-w-0 flex-1">
           <Tooltip>
@@ -341,23 +368,30 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
                   data-sidebar-parent={props.parentRow}
                   aria-expanded={!collapsed}
                   aria-current={holdsOpenThread || undefined}
+                  aria-description={arcGoalsText(arc.goals)}
                   onClick={() => props.onToggle(arc.id)}
-                  onContextMenu={(event: MouseEvent) => {
-                    event.preventDefault();
-                    props.onContextMenu(arc, { x: event.clientX, y: event.clientY });
-                  }}
                   // The whole heading is the target; its symbols sit above it.
                   className="flex w-full scroll-my-12 cursor-pointer text-start outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
                 />
               }
             >
-              <span className="min-w-0 flex-1 truncate text-sm leading-5 font-semibold tracking-tight text-sidebar-foreground">
+              <span className="min-w-0 truncate text-sm leading-5 font-semibold tracking-tight text-sidebar-foreground">
                 {arc.group.name}
               </span>
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "ms-1 mt-1 size-3 shrink-0 text-sidebar-muted-foreground transition-transform motion-reduce:transition-none group-hover/arc:text-sidebar-foreground",
+                  collapsed && "-rotate-90",
+                )}
+              />
             </TooltipTrigger>
             <TooltipPopup side="right" align="start" className="max-w-72">
               <p className="font-medium">{arc.group.name}</p>
               {parts.length > 0 ? <p>{parts.map(({ text }) => text).join(" · ")}</p> : null}
+              <p className="text-muted-foreground">
+                Arc: an outcome, and the threads working towards it.
+              </p>
             </TooltipPopup>
           </Tooltip>
           {compact ? null : symbols.length > 0 ? (
@@ -409,7 +443,7 @@ export interface SidebarArcLinkGroup {
   readonly onGoToPlace: (() => void) | undefined;
 }
 
-/** An arc's threads whose full rows are elsewhere: quiet lines under a note that says where. */
+/** An arc's threads whose full rows are elsewhere: their symbols, and where those rows are. */
 export const SidebarArcLinks = memo(function SidebarArcLinks({
   groups,
   depth,
@@ -427,49 +461,44 @@ export const SidebarArcLinks = memo(function SidebarArcLinks({
     groups.flatMap(({ threads }) => threads),
     waitingCards,
   );
-  const stateOf = new Map(symbols.map(({ thread, state }) => [thread, state]));
-  const edges = cn(sidebarFolderEdge(depth), SIDEBAR_ARC_LINE);
-  return groups.map(({ place, threads, onGoToPlace }) => (
-    <Fragment key={place}>
-      <li className={cn("relative flex h-5 list-none items-end ps-9 pe-2", edges)}>
-        <button
-          type="button"
-          disabled={onGoToPlace === undefined}
-          onClick={onGoToPlace}
-          className="min-w-0 cursor-pointer truncate rounded-sm text-start text-2xs leading-4 text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:no-underline"
-        >
-          Listed in {place}
-        </button>
-      </li>
-      {threads.map((thread) => {
-        const state = stateOf.get(thread) ?? "quiet";
-        const label = SYMBOL_LABEL[state];
-        return (
-          <li
-            key={`${thread.environmentId}:${thread.id}`}
-            data-testid="sidebar-arc-link"
-            className={cn("relative list-none", edges)}
+  return (
+    <li
+      data-testid="sidebar-arc-links"
+      className={cn(
+        "relative flex min-h-7 list-none flex-wrap items-center gap-x-3 py-1 ps-3 pe-2",
+        sidebarFolderEdge(depth),
+        SIDEBAR_ARC_LINE,
+        // Reaches past the empty item that ends the threads above.
+        "after:-top-1.5",
+      )}
+    >
+      {groups.map(({ place, threads, onGoToPlace }) => (
+        <span key={place} className="flex max-w-full min-w-0 items-center gap-1.5">
+          <span className="-ms-0.5 flex shrink-0 flex-wrap items-center gap-1">
+            {orderArcSymbols(symbols.filter(({ thread }) => threads.includes(thread))).map(
+              (symbol) => (
+                <SymbolButton
+                  key={`${symbol.thread.environmentId}:${symbol.thread.id}`}
+                  symbol={symbol}
+                  place={place}
+                  row={{ id: JSON.stringify([parentRow, symbol.thread.id]), parent: parentRow }}
+                  onOpenThread={onOpenThread}
+                />
+              ),
+            )}
+          </span>
+          <button
+            type="button"
+            disabled={onGoToPlace === undefined}
+            onClick={onGoToPlace}
+            className="min-w-0 cursor-pointer truncate rounded-sm text-start text-2xs leading-4 text-sidebar-muted-foreground outline-none hover:text-sidebar-foreground hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:no-underline"
           >
-            <button
-              type="button"
-              data-sidebar-row={JSON.stringify([parentRow, thread.id])}
-              data-sidebar-parent={parentRow}
-              onClick={() => onOpenThread(thread)}
-              aria-label={[thread.title, label?.toLowerCase(), `listed in ${place}`]
-                .filter(Boolean)
-                .join(", ")}
-              className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md ps-3 pe-2 text-start text-xs text-sidebar-muted-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              <span className="-mx-0.5 flex">
-                <SymbolGlyph thread={thread} state={state} />
-              </span>
-              <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-            </button>
-          </li>
-        );
-      })}
-    </Fragment>
-  ));
+            shown in {place}
+          </button>
+        </span>
+      ))}
+    </li>
+  );
 });
 
 function FolderNameInput(props: {
@@ -602,6 +631,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
           {/* The count wraps out of sight before the name loses a letter. */}
           <span className="flex h-6 min-w-0 flex-wrap items-center justify-center gap-x-2 overflow-hidden leading-6">
             <span className="flex max-w-full min-w-0 items-center gap-1.5 px-1">
+              <SidebarFolderMark open={!collapsed} />
               <span className="min-w-0 truncate">{name}</span>
               {urgent && symbols.length === 0 && status === null && !fields.closedNeed ? (
                 <NeedDot />

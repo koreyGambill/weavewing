@@ -15,21 +15,66 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 
+type Arc = Pick<Group, "id" | "name" | "status">;
+
+/** Drawn as the menu opens, so it offers what holds then. */
+function MainArcs({
+  arcs,
+  mainId,
+  canBeMain,
+  onChoose,
+}: {
+  arcs: readonly Arc[];
+  mainId: string;
+  canBeMain: (arcId: string) => boolean;
+  onChoose: (arcId: string) => void;
+}) {
+  const choices = arcs.filter(({ id }) => canBeMain(id));
+  if (choices.length < 2) return null;
+  return (
+    <>
+      <MenuGroup>
+        <MenuGroupLabel>Main arc</MenuGroupLabel>
+        <MenuRadioGroup
+          value={mainId}
+          onValueChange={(value) => {
+            const arc = choices.find(({ id }) => id === value);
+            if (arc) onChoose(arc.id);
+          }}
+        >
+          {choices.map((arc) => (
+            <MenuRadioItem key={arc.id} value={arc.id} closeOnClick>
+              <span className="flex items-center justify-between gap-2">
+                {arc.name}
+                <MenuRadioItemIndicator />
+              </span>
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuGroup>
+      <MenuSeparator />
+    </>
+  );
+}
+
 /** A row's other arcs: which they are, or how many, and a menu to list the thread under one. */
 export function SidebarArcChoice({
   arcs,
   homeId,
   threadTitle,
   named,
+  canBeMain,
   onOpenChange,
   onChoose,
   onGoTo,
 }: {
-  arcs: readonly Pick<Group, "id" | "name" | "status">[];
+  arcs: readonly Arc[];
   homeId: string;
   threadTitle: string;
   /** Says "Also in" with the first arc's name, instead of a count. */
   named: boolean;
+  /** False for an arc outside the folder the thread is in, which cannot list its row. */
+  canBeMain: (arcId: string) => boolean;
   onOpenChange: (open: boolean) => void;
   onChoose: (arcId: string) => void;
   onGoTo: (arcId: string) => void;
@@ -76,26 +121,7 @@ export function SidebarArcChoice({
           )}
         </MenuTrigger>
         <MenuPopup align="start" className="max-w-80">
-          <MenuGroup>
-            <MenuGroupLabel>List under</MenuGroupLabel>
-            <MenuRadioGroup
-              value={homeId}
-              onValueChange={(value) => {
-                const arc = open.find(({ id }) => id === value);
-                if (arc) onChoose(arc.id);
-              }}
-            >
-              {open.map((arc) => (
-                <MenuRadioItem key={arc.id} value={arc.id} closeOnClick>
-                  <span className="flex items-center justify-between gap-2">
-                    {arc.name}
-                    <MenuRadioItemIndicator />
-                  </span>
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuGroup>
-          <MenuSeparator />
+          <MainArcs arcs={open} mainId={homeId} canBeMain={canBeMain} onChoose={onChoose} />
           <MenuGroup>
             <MenuGroupLabel>Go to</MenuGroupLabel>
             {others.map((arc) => (

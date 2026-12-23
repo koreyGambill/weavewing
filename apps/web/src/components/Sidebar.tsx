@@ -2553,6 +2553,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ({ groupId, relation, thread }) =>
           groupId === folder.id && relation === "member" && scopedThreadKey(thread) === threadKey,
       ) === true;
+  /** The arcs that can list a thread's row: those it is in, within its own folder if it has one. */
+  const mainArcChoices = (threadKey: string) => {
+    const own = shownFolders.find(({ group }) => isInFolder(threadKey, group))?.id ?? null;
+    return sidebarArcsOf(listLayout.entries).filter(
+      (arc) =>
+        [...arc.threads, ...arc.elsewhere].some((thread) => threadShellKey(thread) === threadKey) &&
+        (own === null || folderOfEntry(arc.id) === own),
+    );
+  };
+  const canBeMainArc = useStableCallback((threadKey: string, arcId: string) =>
+    mainArcChoices(threadKey).some(({ id }) => id === arcId),
+  );
   /** What moves threads to a folder; null unless every one of them can go. */
   const folderChange = (moving: readonly MovingThread[], toId: string | null) => {
     const to = plainFolder(toId);
@@ -4332,6 +4344,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             isSidebarGroupVisible(group, initiativesEnabled) && !membershipIds.has(group.id),
         );
         const removals = availableGroups.filter((group) => membershipIds.has(group.id));
+        const mainArcId = listLayout.homes.get(threadKey);
+        const mainArcs = mainArcId === undefined ? [] : mainArcChoices(threadKey);
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
@@ -4379,6 +4393,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 },
                 snoozePresets,
               }),
+              ...(mainArcs.length > 1
+                ? ([
+                    {
+                      id: "main-arc",
+                      label: "Main arc",
+                      children: mainArcs.map((arc) => ({
+                        id: `main-arc:${arc.id}` as const,
+                        label: arc.group.name,
+                        checked: arc.id === mainArcId,
+                      })),
+                    },
+                  ] as const)
+                : []),
               ...(serverGroups.writable.has(thread.environmentId)
                 ? ([
                     {
@@ -4417,6 +4444,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
         const choice = clicked.value;
+        const mainArc = mainArcs.find(({ id }) => `main-arc:${id}` === choice);
+        if (mainArc) {
+          chooseArc(threadKey, mainArc.id);
+          return;
+        }
         const add = additions.find((group) => `group-add:${group.id}` === choice);
         const remove = removals.find((group) => `group-remove:${group.id}` === choice);
         if (add || remove) {
@@ -4432,6 +4464,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         if (
+          choice === "main-arc" ||
+          choice.startsWith("main-arc:") ||
           choice === "group-add" ||
           choice === "group-remove" ||
           choice.startsWith("group-add:") ||
@@ -5479,6 +5513,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             compact={compactView}
                             homeArcId={homeArcId}
                             onChooseArc={chooseArc}
+                            canBeMainArc={canBeMainArc}
                             onGoToArc={goToArc}
                             namesArc={list.group !== "arcs" || section === "pinned"}
                             marksProject={thread.projectId !== marks.projectId}

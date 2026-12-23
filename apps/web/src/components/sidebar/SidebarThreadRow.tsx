@@ -624,6 +624,7 @@ type SidebarThreadRowProps = {
   /** The arc the row sits under, so it can name and reach its others. */
   homeArcId?: string | undefined;
   onChooseArc?: ((threadKey: string, arcId: string) => void) | undefined;
+  canBeMainArc: (threadKey: string, arcId: string) => boolean;
   onGoToArc?: ((arcId: string) => void) | undefined;
   /** No heading names the thread's arc, so the row does. */
   namesArc?: boolean | undefined;
@@ -1366,6 +1367,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         threadTitle={thread.title}
         named={named}
         onOpenChange={setArcMenuOpen}
+        canBeMain={(arcId) => props.canBeMainArc(threadKey, arcId)}
         onChoose={(arcId) => props.onChooseArc?.(threadKey, arcId)}
         onGoTo={props.onGoToArc}
       />
