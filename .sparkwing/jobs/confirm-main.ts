@@ -1,24 +1,28 @@
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { definePipeline, workDir } from "@sparkwing/sdk";
 
 import { evidenceDir, git } from "../lib/checkout.ts";
-import { reportFailure } from "../lib/confirm.ts";
+import { confirmNight, landingsSince, postToFeed } from "../lib/confirm.ts";
 import { receiptFor, receiptsDir } from "../lib/suites.ts";
 
 const BRANCH = "main";
+// Sparkwing caps a job's own retry backoff at five minutes, which a network outage outlasts.
+const SECOND_TRY_AFTER_MS = 60 * 60_000;
 
 definePipeline({
   name: "ConfirmMain",
-  short: "Run every suite on origin/main, unless a receipt already records its commit or tree",
+  short: "Run every suite on origin/main, unless its last full run already passed them",
   help:
     "Confirms main while the machine is otherwise idle and gates nothing. It fetches origin/main and stops when " +
-    "a `suite --full` receipt already records every suite's result for that commit or tree. Otherwise it starts " +
-    "`suite --full` as a child run on origin/main, which Sparkwing checks out fresh, and appends the failing files " +
-    "to --known-failures when it fails.",
+    "a `suite --full` receipt records every suite passing on that commit or tree. Otherwise it starts " +
+    "`suite --full` as a child run on origin/main, which Sparkwing checks out fresh, and fails unless every suite " +
+    "passed. It adds the failing files to --known-failures and posts the ones that did not fail the night before " +
+    "to the weavewing-nightly channel of the Feed. A run that stops on an error tries once more an hour later.",
   args: [
-    { name: "force", type: "bool", description: "Run even when the head already has a receipt" },
+    { name: "force", type: "bool", description: "Run even when the head's last full run passed" },
     {
       name: "known-failures",
       type: "string",
@@ -30,33 +34,40 @@ definePipeline({
     p.admissionClass("batch");
     const force = request.args.force === "true";
     p.job("confirm", async (ctx) => {
-      const file =
+      const report =
         ctx.args["known-failures"] ||
         NodePath.join(
           NodeOS.homedir(),
           ".xwing/evidence/projects/weavewing/main-green/known-main-failures.md",
         );
-      if (!NodePath.isAbsolute(file)) throw new Error(`--known-failures must be absolute, got "${file}"`);
-      // The remote's own configuration and credential helper reach it; no URL passes through here.
-      await ctx.exec(["git", "-C", workDir(), "fetch", "--quiet", "--no-tags", "origin", BRANCH]).run();
-      const head = git(workDir(), "rev-parse", "--verify", `refs/remotes/origin/${BRANCH}^{commit}`);
-      const tree = git(workDir(), "rev-parse", "--verify", `${head}^{tree}`);
-      const covered = force ? undefined : receiptFor(receiptsDir(), { commit: head, tree });
-      if (covered) return ctx.log.info(`${head.slice(0, 10)} has a receipt from ${covered.finishedAt}`);
-
-      const logs = NodePath.join(evidenceDir(ctx), "suites");
-      try {
+      if (!NodePath.isAbsolute(report)) throw new Error(`--known-failures must be absolute, got "${report}"`);
+      await confirmNight({
+        branch: `origin/${BRANCH}`,
+        runId: ctx.run.id,
+        report,
+        logs: NodePath.join(evidenceDir(ctx), "suites"),
+        head: async () => {
+          // The remote's own configuration and credential helper reach it; no URL passes through here.
+          await ctx.exec(["git", "-C", workDir(), "fetch", "--quiet", "--no-tags", "origin", BRANCH]).run();
+          const commit = git(workDir(), "rev-parse", "--verify", `refs/remotes/origin/${BRANCH}^{commit}`);
+          const tree = git(workDir(), "rev-parse", "--verify", `${commit}^{tree}`);
+          const receipt = force ? undefined : receiptFor(receiptsDir(), { commit, tree });
+          const passed = receipt !== undefined && Object.values(receipt.results).every((result) => result === "passed");
+          return { commit, passed };
+        },
         // An awaited child holds no runner slot, so only the child's own cores are admitted.
-        const tested = await ctx.runPipeline<{ commit: string; tree: string; results: Record<string, string> }>(
-          "suite",
-          "suite",
-          { branch: `origin/${BRANCH}`, args: { full: "true", install: "true", evidence: logs } },
-        );
-        ctx.log.info(`origin/${BRANCH} ${tested.commit.slice(0, 10)} passed every suite`, tested.results);
-      } catch (error) {
-        reportFailure(file, `origin/${BRANCH}`, ctx.run.id, logs);
-        throw error;
-      }
+        runSuites: (logs) =>
+          ctx.runPipeline("suite", "suite", {
+            branch: `origin/${BRANCH}`,
+            args: { full: "true", install: "true", evidence: logs },
+          }),
+        landings: (since) => landingsSince(workDir(), since),
+        post: postToFeed,
+        pause: () => sleep(SECOND_TRY_AFTER_MS, undefined, { signal: ctx.signal }),
+        cancelled: () => ctx.signal.aborted,
+        info: (text) => ctx.log.info(text),
+        warn: (text) => ctx.log.warn(text),
+      });
     })
       .inline()
       .cores(0.25)
