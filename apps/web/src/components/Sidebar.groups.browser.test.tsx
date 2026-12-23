@@ -234,7 +234,7 @@ async function mountGroupsFixture(
     ...DEFAULT_CLIENT_SETTINGS,
     ...(options.initiativesOff ? { initiativesEnabled: false } : {}),
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    sidebarList: { ...DEFAULT_SIDEBAR_LIST, group: "none" },
+    sidebarList: { ...DEFAULT_SIDEBAR_LIST, group: options.initiativesOff ? "none" : "arcs" },
   });
   const keyOf = (thread: typeof grouped) =>
     scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
@@ -389,11 +389,9 @@ async function createAirfieldInitiative() {
   const palette = page.getByTestId("command-palette");
   await palette.getByRole("combobox").fill("New initiative");
   await palette.getByRole("option", { name: "New initiative", exact: true }).click();
-  await page.getByRole("textbox", { name: "Initiative name" }).fill("Airfield");
+  await page.getByRole("textbox", { name: "Arc name" }).fill("Airfield");
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  await expect
-    .element(page.getByRole("textbox", { name: "Initiative name" }))
-    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("textbox", { name: "Arc name" })).not.toBeInTheDocument();
 }
 
 it("creates an initiative from the palette", async () => {
@@ -438,7 +436,9 @@ async function findVisiblePaletteOption(name: string) {
 it("reopens a done initiative from the palette and shows it on its threads again", async () => {
   await using stack = new AsyncDisposableStack();
   const { mutations } = await mountGroupsFixture(stack, { doneInitiative: true });
-  const chip = page.getByRole("button", { name: "Show only initiative Also here" });
+  const chip = page
+    .getByTestId("sidebar-arc-heading")
+    .getByRole("button", { name: "Also here", exact: true });
   await expect.element(page.getByRole("button", { name: /^Thread loose/ })).toBeVisible();
   await expect.element(chip).not.toBeInTheDocument();
   await act(() => openCommandPalette());
