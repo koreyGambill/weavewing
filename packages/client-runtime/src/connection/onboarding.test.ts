@@ -1,4 +1,4 @@
-import { buildTailcatPairingUrl } from "@weave/shared/remote";
+import { buildTailcatPairingUrl, PAIRING_CODE_REJECTED_MESSAGE } from "@weave/shared/remote";
 import {
   AuthStandardClientScopes,
   EnvironmentId,
@@ -58,6 +58,7 @@ function layerPairingHttp(
   options?: {
     readonly failDescriptor?: boolean;
     readonly failExchange?: boolean;
+    readonly unreachable?: "descriptor" | "exchange";
     readonly protocolVersion?: number;
     readonly selfUpdate?: boolean;
     readonly grantScopes?: ReadonlyArray<AuthEnvironmentScope>;
@@ -71,6 +72,9 @@ function layerPairingHttp(
     calls.push({ url, init });
 
     if (url.endsWith("/.well-known/weave/environment")) {
+      if (options?.unreachable === "descriptor") {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
       if (options?.failDescriptor === true) {
         return Promise.resolve(
           Response.json({ message: "descriptor unavailable" }, { status: 503 }),
@@ -95,6 +99,9 @@ function layerPairingHttp(
     }
 
     if (url.endsWith("/oauth/token")) {
+      if (options?.unreachable === "exchange") {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
       if (options?.failExchange === true) {
         return Promise.resolve(
           Response.json(
@@ -532,6 +539,7 @@ describe("connection onboarding", () => {
       expect(error).toMatchObject({
         _tag: "ConnectionBlockedError",
         reason: "authentication",
+        detail: PAIRING_CODE_REJECTED_MESSAGE,
         traceId: "trace-pairing-test",
       });
       const after = yield* SubscriptionRef.get(registry.entries);
@@ -614,6 +622,24 @@ describe("connection onboarding", () => {
         "https://remote.example.test/.well-known/weave/environment",
       ]);
     }),
+  );
+
+  it.effect.each([
+    { unreachable: "descriptor", reason: "network", says: "The code has not been used." },
+    { unreachable: "exchange", reason: "transport", says: "get a new code if this one is refused" },
+  ] as const)(
+    "says whether the code may be used when the server drops at the $unreachable",
+    ({ unreachable, reason, says }) =>
+      Effect.gen(function* () {
+        const error = yield* preparePairingRegistration(PAIRING_INPUT).pipe(
+          Effect.provide(layerPairingOnboarding({ unreachable })),
+          Effect.flip,
+        );
+
+        expect(error).toMatchObject({ _tag: "ConnectionTransientError", reason });
+        expect(error.message).toContain("https://remote.example.test");
+        expect(error.message).toContain(says);
+      }),
   );
 
   it.effect("does not consume a pairing credential when descriptor discovery fails", () =>

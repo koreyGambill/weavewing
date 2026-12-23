@@ -1,6 +1,6 @@
 import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@weave/contracts";
 import { isLocalLoopbackHost } from "@weave/shared/hostClassification";
-import { resolveRemotePairingTarget } from "@weave/shared/remote";
+import { PAIRING_CODE_REJECTED_MESSAGE, resolveRemotePairingTarget } from "@weave/shared/remote";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,7 +9,10 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 
-import { bootstrapRemoteBearerSession } from "../authorization/remote.ts";
+import {
+  bootstrapRemoteBearerSession,
+  type RemoteEnvironmentAuthError,
+} from "../authorization/remote.ts";
 import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "../environment/endpoint.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -29,6 +32,7 @@ import { mapRemoteEnvironmentError } from "./errors.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
+  ConnectionTransientError,
   SshConnectionTarget,
   TailcatConnectionTarget,
   type ConnectionAttemptError,
@@ -103,6 +107,41 @@ function differentMachineError(label: string) {
   });
 }
 
+const isUnanswered = (error: ConnectionAttemptError) =>
+  error.reason === "network" || error.reason === "timeout";
+
+/** Failing to read the server's public description, before the one-time code is sent. */
+const mapPairingLookupError = (server: string) => (cause: RemoteEnvironmentAuthError) => {
+  const error = mapRemoteEnvironmentError(cause);
+  return isUnanswered(error)
+    ? new ConnectionTransientError({
+        reason: "network",
+        detail: `Could not reach ${server}. Check that the server is running and that this device can open that address, then try again. The code has not been used.`,
+        hop: "server",
+      })
+    : error;
+};
+
+/** Failing once the one-time code was sent, so it may be spent. */
+const mapPairingExchangeError = (server: string) => (cause: RemoteEnvironmentAuthError) => {
+  const error = mapRemoteEnvironmentError(cause);
+  if (cause._tag === "EnvironmentAuthInvalidError") {
+    return new ConnectionBlockedError({
+      reason: "authentication",
+      detail: PAIRING_CODE_REJECTED_MESSAGE,
+      traceId: cause.traceId,
+      hop: "server",
+    });
+  }
+  return isUnanswered(error)
+    ? new ConnectionTransientError({
+        reason: "transport",
+        detail: `The connection to ${server} dropped while the code was being used. Try again, and get a new code if this one is refused.`,
+        hop: "server",
+      })
+    : error;
+};
+
 /**
  * Pairs through `tailcat forward` to the link's tailcat address. The forward lives only for the
  * exchange; the saved route opens its own on each connect.
@@ -113,8 +152,9 @@ const prepareTailcatPairingRegistration = Effect.fn(
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const forwarder = yield* ClientCapabilities.TailcatForwarder;
   const { httpBaseUrl } = yield* forwarder.forward(address);
+  const server = "the computer through Tailcat";
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
-    Effect.mapError(mapRemoteEnvironmentError),
+    Effect.mapError(mapPairingLookupError(server)),
   );
   if (
     input.expectedEnvironmentId !== undefined &&
@@ -148,7 +188,7 @@ const prepareTailcatPairingRegistration = Effect.fn(
     httpBaseUrl,
     credential,
     clientMetadata: presentation.metadata,
-  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  }).pipe(Effect.mapError(mapPairingExchangeError(server)));
   return new TailcatConnectionRegistration({
     ...route,
     credential: new BearerConnectionCredential({ token: access.access_token }),
@@ -165,9 +205,10 @@ export const preparePairingRegistration = Effect.fn(
     return yield* prepareTailcatPairingRegistration(input, tailcatAddress, target.credential);
   }
   const presentation = yield* ClientCapabilities.ClientPresentation;
+  const server = new URL(target.httpBaseUrl).origin;
   const direct = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
-  }).pipe(Effect.mapError(mapRemoteEnvironmentError), Effect.result);
+  }).pipe(Effect.mapError(mapPairingLookupError(server)), Effect.result);
   if (direct._tag === "Failure") {
     // The link's direct address did not answer, so its tailcat address is the way in.
     if (tailcatAddress !== undefined) {
@@ -212,7 +253,7 @@ export const preparePairingRegistration = Effect.fn(
     httpBaseUrl: target.httpBaseUrl,
     credential: target.credential,
     clientMetadata: presentation.metadata,
-  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  }).pipe(Effect.mapError(mapPairingExchangeError(server)));
 
   return new BearerConnectionRegistration({
     ...route,

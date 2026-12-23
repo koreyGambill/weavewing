@@ -68,6 +68,16 @@ browser but refuses the desktop app. Paste the first one, the server's own addre
 into an app window on the same computer. It prints no `weave://` link, because that
 would open the installed app instead of your development window.
 
+If connecting fails, the message says why:
+
+- **This code did not work**: it was already used, has expired, or was mistyped. Run
+  `weavewing pair` again for a new one.
+- **Could not reach** the address: check that the server is running and that this device
+  can open the address. The code has not been used, so you can try again.
+- **It does not let this app call it**: the address is running but refuses this app, as
+  a development server's web address does. Paste the link printed for an app window
+  instead. The code has not been used.
+
 If your HTTPS endpoint uses a certificate from your own certificate authority,
 install that CA on Android as a **CA certificate** in its security settings; the
 Android app then trusts it.

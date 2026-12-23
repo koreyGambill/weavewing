@@ -14,6 +14,7 @@ import { HttpClientError } from "effect/http";
 
 import {
   getPairingTokenFromUrl,
+  PAIRING_CODE_REJECTED_MESSAGE,
   stripPairingTokenFromUrl as stripPairingTokenUrl,
 } from "@weave/shared/remote";
 
@@ -74,7 +75,7 @@ export class PrimaryEnvironmentPairingCredentialRejectedError extends Schema.Tag
   },
 ) {
   override get message(): string {
-    return "Invalid pairing token. Check the token and try again.";
+    return PAIRING_CODE_REJECTED_MESSAGE;
   }
 }
 

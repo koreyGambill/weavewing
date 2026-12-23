@@ -6,6 +6,7 @@ import {
   type AuthSessionState,
   type DesktopBridge,
 } from "@weave/contracts";
+import { PAIRING_CODE_REJECTED_MESSAGE } from "@weave/shared/remote";
 import { createBrowserHistory } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -373,7 +374,7 @@ describe("resolveInitialServerAuthGateState", () => {
         await expect(gateLoads[0]).resolves.toEqual(requiresAuth);
         const rejected = expect(submitServerAuthCredential(token!)).rejects.toMatchObject({
           _tag: "PrimaryEnvironmentPairingCredentialRejectedError",
-          message: "Invalid pairing token. Check the token and try again.",
+          message: PAIRING_CODE_REJECTED_MESSAGE,
         });
         await exchangeStarted.promise;
         await expect(resolveInitialServerAuthGateState()).resolves.toEqual(requiresAuth);

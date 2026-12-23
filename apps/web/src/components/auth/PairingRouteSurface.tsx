@@ -1,6 +1,8 @@
 import { Alert, AlertDescription } from "../ui/alert";
 import type { AuthSessionState } from "@weave/contracts";
+import { ConnectionTransientError } from "@weave/client-runtime/connection";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
+import * as Schema from "effect/Schema";
 import React, { startTransition, useEffect, useRef, useState } from "react";
 
 import { describeThisWindow } from "../../connection/clientMetadata";
@@ -12,11 +14,14 @@ import {
   stripPairingTokenFromUrl,
   submitServerAuthCredential,
 } from "../../environments/primary";
+import { isTransientBootstrapError } from "../../environments/primary/auth";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { useAtomCommand } from "../../state/use-atom-command";
+
+const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 export function PairingPendingSurface() {
   return (
@@ -84,7 +89,11 @@ export function PairingRouteSurface({
     setIsSubmitting(false);
 
     if (submitError) {
-      setErrorMessage(errorMessageFromUnknown(submitError.error));
+      setErrorMessage(
+        isTransientBootstrapError(submitError.error)
+          ? `Could not reach ${window.location.origin}. Check that the server is running, then try again.`
+          : errorMessageFromUnknown(submitError.error),
+      );
       // A refused code cannot work later, so ask for another one.
       if (isPairingCredentialRejected(submitError.error)) {
         setLinkCode(null);
@@ -244,12 +253,12 @@ export function HostedPairingRouteSurface() {
       return;
     }
 
+    const error = squashAtomCommandFailure(result);
     tokenSubmittedRef.current = false;
     setStatus("error");
-    setCanRetry(true);
-    setMessage(
-      `${errorMessageFromUnknown(squashAtomCommandFailure(result))} If the backend accepted this one-time token, request a new pairing link before retrying.`,
-    );
+    // A blocked attempt fails the same way again; it needs another code or address.
+    setCanRetry(isConnectionTransientError(error));
+    setMessage(errorMessageFromUnknown(error));
   };
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes the one-time code out of the address bar and browser history
@@ -267,17 +276,14 @@ export function HostedPairingRouteSurface() {
                 ? "Pairing failed"
                 : "Pairing backend"
         }
-        description={message}
+        description={status === "error" ? "Nothing was connected." : message}
       />
 
       {request ? <ConnectionSummary address={request.host} /> : null}
 
       {status === "error" ? (
         <Alert variant="error" className="mt-5">
-          <AlertDescription>
-            Verify the backend is reachable from this browser, supports CORS for hosted clients, and
-            is served over HTTPS when opening this page from HTTPS.
-          </AlertDescription>
+          <AlertDescription>{message}</AlertDescription>
         </Alert>
       ) : null}
 
