@@ -110,12 +110,26 @@ async function mountArcs(
     aside?: boolean;
     /** How many goals of the first arc are marked for the user with no thread on them. */
     markedGoals?: number;
+    /** How many questions the lead asks about the first marked goal. */
+    questions?: number;
   } = {},
 ) {
   await page.viewport(1440, 900);
+  const askedId = GroupId.make(randomUUID());
   const lead: FakeThread = {
     ...threadWithHistory("lead", 1),
     shell: {
+      ...(options.questions && {
+        waiting: Array.from({ length: options.questions }, (_, index) => ({
+          kind: "question" as const,
+          ref: `Q${index}`,
+          key: `question-${index}`,
+          title: `Question ${index}?`,
+          state: "open" as const,
+          targetGroupId: askedId,
+        })),
+        waitingCounts: { question: options.questions, task: 0 },
+      }),
       ...(options.pinnedLead ? { pinnedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z") } : {}),
       pendingRuntimeRequest: {
         id: RuntimeRequestId.make("lead-request"),
@@ -164,6 +178,7 @@ async function mountArcs(
   };
   const marked = Array.from({ length: options.markedGoals ?? 0 }, (_, index) => ({
     ...arc(`Decide ${index}`, index + 1, false, arcs[0]!.id),
+    ...(index === 0 ? { id: askedId } : {}),
     kind: "goal" as const,
     status: "needs_you" as const,
   }));
@@ -497,25 +512,23 @@ it("counts what an arc needs the same in the sidebar, the goal list and Workmap"
   localStorage.setItem("weave:workmap:mode:v1", '"canvas"');
   localStorage.setItem("weave:workmap:panel-scope:v1", '"all"');
   stack.defer(() => localStorage.clear());
-  await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 2 });
+  // Three questions on one goal, a mark on another, and the lead's own request.
+  await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 2, questions: 3 });
   await expect
     .element(
-      page.getByTestId("sidebar-arc-heading").getByRole("img", { name: "3 need you", exact: true }),
+      page.getByTestId("sidebar-arc-heading").getByRole("img", { name: "5 need you", exact: true }),
     )
     .toBeVisible();
   const { dispatch } = useToolSidebarStore.getState();
   await act(() => dispatch({ type: "show", view: "work-map", section: "work-map:initiative" }));
-  const closedArc = page
-    .getByRole("list", { name: "Arcs" })
-    .getByRole("region", { name: "Led arc", exact: true });
-  await expect.element(closedArc.getByText("3 need you", { exact: true })).toBeVisible();
-  await expect.element(closedArc.getByText("1 blocked", { exact: true })).toBeVisible();
-  expect(closedArc.element().textContent).not.toContain("Idle");
+  await expect
+    .element(page.getByRole("treeitem", { name: /^Led arc/ }))
+    .toHaveAccessibleName("Led arc, 5 need you, 1 blocked, 0 of 3 goals done");
   await act(() => dispatch({ type: "show", view: "work-map", section: "work-map:workmap" }));
   const map = page
     .getByRole("group", { name: "Workmap canvas" })
     .getByRole("region", { name: "Led arc", exact: true });
-  await expect.element(map.getByText("3 need you", { exact: true })).toBeVisible();
+  await expect.element(map.getByText("5 need you", { exact: true })).toBeVisible();
   await expect.element(map.getByText("1 blocked", { exact: true })).toBeVisible();
 
   // The list names each goal's status on its mark too.

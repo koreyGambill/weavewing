@@ -842,7 +842,7 @@ async function chooseInitiative(scope: ArcHost, name: string) {
 
 /** Goes to an arc that shares a thread with `from`, from that arc's summary. */
 async function chooseRelated(scope: ArcHost, from: string, name: string) {
-  await scope.getByRole("treeitem", { name: `About ${from}, no goals yet` }).click();
+  await scope.getByRole("treeitem", { name: `About ${from}` }).click();
   await scope.getByRole("button", { name: `More about ${from}` }).click();
   await scope.getByRole("button", { name: /^Related arcs/ }).click();
   await scope.getByRole("button", { name, exact: true }).click();
@@ -900,6 +900,7 @@ it("keeps an Initiative tile's choice in the tile, and carries the panel's initi
   });
   await expectTileShows("Gamma initiative");
   // The panel keeps its own choice while the tile changes.
+  await (await initiativeTile()).getByRole("button", { name: "All arcs", exact: true }).click();
   await chooseInitiative(await initiativeTile(), "Beta initiative");
   await expectTileShows("Beta initiative");
   await panelShows("Gamma initiative");

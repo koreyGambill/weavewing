@@ -85,6 +85,19 @@ vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
+// Each arc in the list works out which goals it lists, once per time it is drawn anew.
+const drawnArcs: string[] = [];
+vi.mock(import("./arcView.logic"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    listedGoals: (view, options) => {
+      drawnArcs.push(view.section.initiative.name);
+      return actual.listedGoals(view, options);
+    },
+  };
+});
+
 const timestamp = "2020-01-01T00:00:00.000Z";
 // After the fake threads' last activity, so a goal confirmed then is not stale.
 const confirmedAt = "2026-03-18T00:00:00.000Z";
@@ -150,6 +163,8 @@ const setup = Effect.fnUntraced(function* (
      * marks one of First goal's checks as in progress.
      */
     approval?: boolean;
+    /** Gives First goal two failed checks. */
+    failing?: boolean;
     /** Leaves First goal one decision, which was withdrawn. */
     withdrawn?: boolean;
   } = {},
@@ -380,6 +395,20 @@ const setup = Effect.fnUntraced(function* (
       ],
     };
   }
+  if (options.failing)
+    initial.groups[1] = {
+      ...initial.groups[1]!,
+      checks: ["Opens on a phone", "Keeps the scroll place"].map((title) => ({
+        id: GoalCheckId.make(randomUUID()),
+        title,
+        kind: "verification",
+        status: "failed",
+        version: 1,
+        recordedBy: { kind: "user" },
+        recordedAt: timestamp,
+        withdrawn: false,
+      })),
+    };
   if (options.withdrawn)
     initial.groups[1] = {
       ...initial.groups[1]!,
@@ -516,6 +545,7 @@ const setup = Effect.fnUntraced(function* (
   const evidenceIds: string[] = [];
   const reports: GroupHistoryPage["entries"][number][] = [];
   let rejectEvidence = options.evidence;
+  const refusal = { next: false };
 
   let statusChanges = 0;
   const sequenceBump = () => ++statusChanges * 1000;
@@ -531,6 +561,10 @@ const setup = Effect.fnUntraced(function* (
       let groups = [...previous.groups];
       let memberships = [...previous.memberships];
       commands.push(...batch);
+      if (refusal.next) {
+        refusal.next = false;
+        return yield* new GroupError({ reason: "invalid-status-reason" });
+      }
       for (const command of batch) {
         if (command.type === "group.add-evidence") {
           evidenceIds.push(commandId);
@@ -807,6 +841,9 @@ const setup = Effect.fnUntraced(function* (
     firstId,
     otherId,
     subgoalIds,
+    groups: initial.groups,
+    /** Set, the host refuses the next change. */
+    refusal,
     doneTickets,
     ticketStates,
     bump: SubscriptionRef.update(live, (value) =>
@@ -871,12 +908,14 @@ const arcPage = () => page.getByRole("region", { name: "Arc", exact: true });
 const arcRow = (name: string) =>
   arcPage().getByRole("treeitem", { name: new RegExp(`^${name}\\b`) });
 const arcHeading = (name: string) => arcPage().getByRole("heading", { name, exact: true });
-/** The list's lines as they read, in order. */
+/** The list's lines as they read, in order, without ages. */
 const arcLines = () =>
   arcPage()
     .getByRole("treeitem")
     .elements()
-    .map((row) => (row as HTMLElement).innerText.replaceAll(/\s*\n\s*/g, " | "));
+    .map((row) =>
+      (row as HTMLElement).innerText.replaceAll(/\s*\n\s*/g, " | ").replace(/ \| \d+d ago$/, ""),
+    );
 
 /** Turns the side panel, which shows one side of the arc page at a time, to the arc's summary. */
 async function openArcSummary(name = "Improve navigation") {
@@ -898,6 +937,13 @@ async function openMore(
     .getByRole("region", { name, exact: true })
     .getByRole("button", { name: new RegExp(`^${section}`) })
     .click();
+}
+
+/** Confirms the question that closing an arc with work left in it asks. */
+async function confirmClose(question: string | RegExp) {
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog.getByText(question)).toBeVisible();
+  await dialog.getByRole("button", { name: "Confirm" }).click();
 }
 
 async function goalAction(name: string, action: string) {
@@ -1429,6 +1475,10 @@ it.effect(
         await act(() => openInitiative(ENVIRONMENT_ID, fixture.initiativeId, { add: true }));
         const addDialog = page.getByRole("dialog", { name: "Add goal", exact: true });
         await expect.element(addDialog).toBeVisible();
+        expect(
+          addDialog.getByRole("textbox").first().element().getBoundingClientRect().left -
+            addDialog.element().getBoundingClientRect().left,
+        ).toBeGreaterThanOrEqual(16);
         await userEvent.keyboard("{Escape}");
         await expect.element(addDialog).not.toBeInTheDocument();
         await openArcSummary();
@@ -1445,6 +1495,17 @@ it.effect(
         const done = page.getByRole("option", { name: "Done", exact: true });
         await expect.element(done, { timeout: 3500 }).toBeVisible();
         await done.click();
+        const question = page.getByRole("alertdialog");
+        await expect
+          .element(question.getByText(/^2 goals are not finished\. They stay in the arc/))
+          .toBeVisible();
+        await question.getByRole("button", { name: "Cancel" }).click();
+        await expect.element(question).not.toBeInTheDocument();
+        await expect.element(status).toHaveTextContent("Active");
+        expect(fixture.commands).toEqual([]);
+        await status.click();
+        await done.click();
+        await confirmClose(/^2 goals are not finished/);
         const reopen = page.getByRole("button", { name: "Reopen arc" });
         await expect.element(reopen, { timeout: 3500 }).toBeVisible();
         await reopen.click();
@@ -1500,15 +1561,16 @@ it.effect(
         await using _app = await openApp(fixture.pageUrl);
         const arc = arcRow("Improve navigation");
         await expect.element(arc).toHaveAttribute("aria-expanded", "true");
-        // Q7 is about the arc itself. Other goal says it needs the user, but not for what.
+        // Q7 is about the arc itself, and so are the helper's question and task that name no goal.
+        // Other goal says it needs the user, but not for what.
         await vi.waitFor(() =>
           expect(arcLines()).toEqual([
-            "Improve navigation | Which release train?",
+            "Improve navigation | 5 | Which release train? | +2",
+            "1 of 4 goals done | Summary | Added: First goal",
             "First goal | Which callback host?",
             "Sub B",
             "Other goal | Marked as needing you, without saying why",
             "1 finished",
-            "About this arc",
           ]),
         );
         await expect.element(arcRow("Sub B")).toHaveAttribute("aria-level", "3");
@@ -1518,17 +1580,17 @@ it.effect(
 
         await arc.click();
         await expect.element(arc).toHaveAttribute("aria-expanded", "false");
-        // Three need the user: both goals, and the arc for its own question.
-        await expect
-          .element(arc)
-          .toHaveAccessibleName("Improve navigation, 1 of 4 goals done, 3 need you");
-        expect(arcLines()).toEqual(["Improve navigation | 3"]);
+        // Every question counts, not every goal: one on First goal, three on the arc, and a mark.
+        const name = "Improve navigation, 5 need you, 1 of 4 goals done";
+        await expect.element(arc).toHaveAccessibleName(name);
+        expect(arcLines()).toEqual(["Improve navigation | 5"]);
 
         // A search lists what it finds, finished or folded, and still counts the whole arc.
         await arcPage().getByRole("searchbox", { name: "Search arcs and goals" }).fill("sub a");
         await expect.element(arcRow("Sub A")).toBeVisible();
         await expect.element(arcRow("Sub B")).not.toBeInTheDocument();
-        await expect.element(arc).toHaveAccessibleName("Improve navigation, 1 of 4 goals done");
+        await expect.element(arc).toHaveAccessibleName(name);
+        expect(arc.element().querySelector('[data-work-status="needs you"]')).not.toBeNull();
       });
     }),
 );
@@ -1648,6 +1710,217 @@ it.effect(
     }),
 );
 
+it.effect("keeps a question in amber on a finished goal and in a closed arc", () =>
+  Effect.gen(function* () {
+    const fixture = yield* Effect.acquireDisposable(
+      setup({ requests: true, completed: true, wider: true }),
+    );
+    yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
+    const asks = async (count: number) => {
+      const arc = arcRow("Improve navigation");
+      await expect.element(arc).toHaveAccessibleName(new RegExp(`\\b${count} need you\\b`));
+      const goal = arcRow("First goal");
+      await expect.element(goal).toHaveAccessibleName("First goal, done");
+      await expect.element(goal).toHaveAccessibleDescription("Which callback host?");
+      const color = (element: Element) => getComputedStyle(element).color;
+      const probe = document.createElement("span");
+      probe.className = "text-warning-foreground";
+      document.body.append(probe);
+      expect(color(goal.getByText("Which callback host?").element())).toBe(color(probe));
+      probe.remove();
+    };
+    yield* Effect.promise(async () => {
+      await asks(5);
+      // One thread here cannot be read, so the list says that the number may be short.
+      await expect
+        .element(
+          arcRow("About Improve navigation").getByText(/^Some threads here can't be checked/),
+        )
+        .toBeVisible();
+      await openArcSummary();
+      await page.getByRole("combobox", { name: "Arc status" }).click();
+      await page.getByRole("option", { name: "Done", exact: true }).click();
+      await confirmClose(/^1 goal is not finished, and 5 things need you\./);
+      await expect.element(page.getByRole("button", { name: "Reopen arc" })).toBeVisible();
+      await page.getByRole("button", { name: "All arcs" }).click();
+      // Closing it settles its marks and what its threads want, but answers no question in it.
+      await asks(2);
+    });
+  }),
+);
+
+it.effect("leaves the wide view for an answer, and Back returns to the goal that asked", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true });
+    yield* Effect.promise(async () => {
+      await using app = await openApp(
+        `${fixture.goalUrl(fixture.firstId)}&returnEnvironment=${ENVIRONMENT_ID}&returnThread=${fixture.lead.id}`,
+      );
+      const { history } = app.appRouter;
+      const panel = useToolSidebarStore;
+      await expect.element(arcHeading("First goal")).toBeVisible();
+      await act(() => panel.getState().dispatch({ type: "maximize" }));
+      const from = app.appRouter.state.location.pathname;
+      expect(from).not.toContain(fixture.helper.id);
+      await arcPage()
+        .getByRole("button", { name: /^Answer: / })
+        .click();
+      await expect
+        .poll(() => app.appRouter.state.location.pathname)
+        .toBe(`/${ENVIRONMENT_ID}/${fixture.helper.id}`);
+      expect(panel.getState().maximized).toBe(false);
+      await expect.element(page.getByTestId("composer-editor").first()).toBeInViewport();
+
+      await act(() => history.back());
+      await expect.element(arcHeading("First goal")).toBeVisible();
+      expect(app.appRouter.state.location.pathname).toBe(from);
+      expect(panel.getState()).toMatchObject({ open: true, maximized: true });
+
+      // Where the panel covers the chat, it closes, and Back opens it again.
+      await act(() => panel.getState().dispatch({ type: "restore" }));
+      await page.viewport(390, 844);
+      await arcPage()
+        .getByRole("button", { name: /^Answer: / })
+        .click();
+      await expect.poll(() => panel.getState().open).toBe(false);
+      await expect.element(page.getByRole("region", { name: "Arc" })).not.toBeInTheDocument();
+      expect(app.appRouter.state.location.pathname).toContain(fixture.helper.id);
+      await act(() => history.back());
+      await expect.element(arcHeading("First goal")).toBeVisible();
+    });
+  }),
+);
+
+it.effect("sums an arc up between its name and its goals where the list stands alone", () =>
+  Effect.gen(function* () {
+    const fixture = yield* Effect.acquireDisposable(setup({ failing: true }));
+    yield* fixture
+      .dispatchGroup({
+        commands: [
+          { type: "group.set-notes", groupId: fixture.initiativeId, notes: "Find any page fast." },
+        ],
+      } as never)
+      .pipe(Effect.orDie);
+    yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
+    yield* Effect.promise(async () => {
+      await vi.waitFor(() =>
+        expect(arcLines()).toEqual([
+          "Improve navigation",
+          "Find any page fast. | 0 of 2 goals done | Summary | Added: First goal",
+          "First goal | Check failed: Opens on a phone | +1",
+          "Other goal",
+        ]),
+      );
+      // A failed check stands out in red.
+      const failed = arcRow("First goal").getByText("Check failed: Opens on a phone");
+      expect(failed.element().closest(".text-error-foreground")).not.toBeNull();
+      await arcRow("About Improve navigation").click();
+      await expect.element(arcHeading("Improve navigation")).toBeVisible();
+      // Beside the list the summary shows in full, so the list does not repeat it.
+      await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+      await expect.element(arcRow("First goal")).toBeVisible();
+      await expect.element(arcRow("About Improve navigation")).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("clears a search on Escape, goes to its first result, and finds a hidden parent", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ nested: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+      const search = arcPage().getByRole("searchbox", { name: "Search arcs and goals" });
+      for (const key of ["Enter", "ArrowDown"]) {
+        await search.fill("sub b");
+        await userEvent.keyboard(`{${key}}`);
+        await expect.element(arcRow("Sub B")).toHaveFocus();
+      }
+      // The search finds only the subgoal, but the goal above it comes along.
+      await userEvent.keyboard("{ArrowLeft}");
+      await expect.element(arcRow("First goal")).toHaveFocus();
+      await search.click();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(search).toHaveValue("");
+      await expect.element(search).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+      expect(useToolSidebarStore.getState()).toMatchObject({ open: true, maximized: true });
+      await expect.element(arcRow("Other goal")).toBeVisible();
+    });
+  }),
+);
+
+it.effect("keeps one row for Tab when the focused one goes, and shows focus in the details", () =>
+  Effect.gen(function* () {
+    const fixture = yield* Effect.acquireDisposable(setup({ nested: true }));
+    yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
+    yield* Effect.promise(async () => {
+      await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+      await act(() => arcRow("First goal").element().focus());
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(arcRow("Sub B")).toHaveFocus();
+    });
+    yield* fixture
+      .dispatchGroup({
+        commands: [{ type: "group.set-status", groupId: fixture.subgoalIds[1]!, status: "done" }],
+      } as never)
+      .pipe(Effect.orDie);
+    yield* Effect.promise(async () => {
+      await expect.element(arcRow("Sub B")).not.toBeInTheDocument();
+      const list = arcPage().getByRole("tree", { name: "Arcs and goals" });
+      expect(list.element().querySelectorAll('[tabindex="0"]')).toHaveLength(1);
+      await act(() => arcRow("Other goal").element().focus());
+      await userEvent.keyboard("{Enter}");
+      const details = arcPage().getByRole("region", { name: "Details" });
+      await expect.element(details).toHaveFocus();
+      expect(getComputedStyle(details.element()).boxShadow).toMatch(/0px 0px 0px 2px/);
+    });
+  }),
+);
+
+it.effect("opens a moved goal in its new arc, and does not wait for a removed computer", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ secondLead: true });
+    yield* Effect.promise(async () => {
+      const moved = fixture.groups.find(({ name }) => name === "Third goal")!;
+      {
+        await using _app = await openApp(fixture.goalUrl(moved.id));
+        await expect.element(arcHeading("Third goal")).toBeVisible();
+        await expect.element(arcPage().getByRole("button", { name: "Related work" })).toBeVisible();
+      }
+      await using _app = await openApp(
+        `/initiatives/${fixture.initiativeId}?initiativeEnvironment=${EnvironmentId.make(randomUUID())}`,
+      );
+      await expect
+        .element(arcPage().getByText("This arc is on a computer that is no longer in this app."))
+        .toBeVisible();
+    });
+  }),
+);
+
+it.effect("redraws only the arc that a goal changed in", () =>
+  Effect.gen(function* () {
+    const fixture = yield* Effect.acquireDisposable(setup({ catalogue: true, secondLead: true }));
+    yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
+    const goal = fixture.groups.find(({ name }) => name === "Third goal")!;
+    const update = (extra: object) =>
+      fixture
+        .dispatchGroup({ commands: [{ groupId: goal.id, ...extra }] } as never)
+        .pipe(Effect.orDie);
+    yield* Effect.promise(async () => {
+      await expect.element(arcRow("First goal")).toBeVisible();
+      await expect.element(arcRow("Write release notes")).toBeVisible();
+      await expect.poll(() => arcLines()[1]).toContain("Added: First goal");
+      drawnArcs.length = 0;
+    });
+    yield* update({ type: "group.set-status", status: "blocked", reason: "Waits for a date" });
+    yield* Effect.promise(async () => {
+      await expect.element(arcRow("Related work")).toHaveAccessibleName(/\b1 blocked\b/);
+      expect(drawnArcs).toEqual(["Related work"]);
+    });
+  }),
+);
+
 it.effect("shows a goal’s recorded changes on its full card without opening another view", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ completed: true });
@@ -1662,7 +1935,18 @@ it.effect("shows a goal’s recorded changes on its full card without opening an
       await expect.element(toggle).toBeVisible();
       await toggle.click();
       const history = card.getByRole("region", { name: "Every change" });
-      await expect.element(history.getByText("A user", { exact: true })).toBeVisible();
+      await expect.element(history.getByText("You", { exact: true })).toBeVisible();
+      const time = history.getByRole("time").first();
+      const { dateTime } = time.element() as HTMLTimeElement;
+      await expect.element(time).toHaveTextContent(
+        DateTime.toDate(DateTime.makeUnsafe(dateTime)).toLocaleString(undefined, {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        }),
+      );
       await history.getByText("Change details", { exact: true }).click();
       await expect
         .element(history.getByText("The new navigation is ready.", { exact: false }))
@@ -2241,6 +2525,9 @@ it.effect(
         await dialog.getByRole("button", { name: "Add link" }).click();
         const banner = page.getByRole("status").filter({ hasText: "Close this arc?" });
         await expect.element(banner.getByText(/^All 3 linked tickets are done/)).toBeVisible();
+        fixture.refusal.next = true;
+        await banner.getByRole("button", { name: "Close arc" }).click();
+        await expect.element(banner.getByRole("alert")).toBeVisible();
         await banner.getByRole("button", { name: "Close arc" }).click();
         await expect.element(page.getByRole("button", { name: "Reopen arc" })).toBeVisible();
         await expect.element(banner).not.toBeInTheDocument();

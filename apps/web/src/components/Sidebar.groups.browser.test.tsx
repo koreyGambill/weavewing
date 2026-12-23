@@ -482,6 +482,11 @@ it("marks the current initiative done and reopens it from the palette", async ()
     .element(palette.getByRole("option", { name: "Reopen arc", exact: true }))
     .not.toBeInTheDocument();
   await markDone.click();
+  // The arc's thread still waits for an answer.
+  const question = page.getByRole("alertdialog", { name: 'Close "Also here"?' });
+  await expect.element(question).toBeVisible();
+  expect(mutations).not.toHaveBeenCalled();
+  await question.getByRole("button", { name: "Confirm" }).click();
   await expect.element(page.getByRole("button", { name: "Reopen arc" })).toBeVisible();
   expect(mutations).toHaveBeenLastCalledWith([
     { type: "group.set-status", groupId: secondGroupId, status: "done" },
