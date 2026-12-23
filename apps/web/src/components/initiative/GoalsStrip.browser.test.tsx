@@ -1811,6 +1811,7 @@ it.effect("sums an arc up between its name and its goals where the list stands a
       .pipe(Effect.orDie);
     yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
     yield* Effect.promise(async () => {
+      await expect.element(arcRow("Other goal")).toBeVisible();
       await vi.waitFor(() =>
         expect(arcLines()).toEqual([
           "Improve navigation",
@@ -1838,6 +1839,7 @@ it.effect("clears a search on Escape, goes to its first result, and finds a hidd
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.pageUrl);
       await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+      await expect.element(arcRow("First goal")).toBeVisible();
       const search = arcPage().getByRole("searchbox", { name: "Search arcs and goals" });
       for (const key of ["Enter", "ArrowDown"]) {
         await search.fill("sub b");
@@ -1864,6 +1866,7 @@ it.effect("keeps one row for Tab when the focused one goes, and shows focus in t
     yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
     yield* Effect.promise(async () => {
       await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+      await expect.element(arcRow("First goal")).toBeVisible();
       await act(() => arcRow("First goal").element().focus());
       await userEvent.keyboard("{ArrowDown}");
       await expect.element(arcRow("Sub B")).toHaveFocus();
