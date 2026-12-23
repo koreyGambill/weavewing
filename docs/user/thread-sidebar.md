@@ -488,8 +488,9 @@ for fewer events when fewer matter: "wake me once when this is installed" starts
 and for any failed attempt before it. A busy thread gets everything that changed in one message after
 its turn, and a snoozed one when its snooze ends.
 
-At most five threads run at once because of updates, and updates start at most 30 turns an hour. The
-rest wait and go out together, and an alert tells you when that limit is reached. When updates keep
+At most five threads run at once because of updates, not counting any that wait for you. Updates start
+at most 30 turns an hour and 200 in 24 hours. The
+rest wait and go out together, and an alert names the limit and when updates go out again. When updates keep
 starting a thread and nobody writes to it, each start also waits longer, up to an hour. Your next
 message there brings the short wait back.
 

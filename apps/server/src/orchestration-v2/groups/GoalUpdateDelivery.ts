@@ -53,7 +53,10 @@ export const BACK_OFF = [
 const backOff = (starts: number) => BACK_OFF[Math.min(starts, 4) as 0 | 1 | 2 | 3 | 4];
 const MAX_RUNNING = 5;
 /** Across every thread, because threads that updates create start without a back-off. */
-const MAX_STARTS_PER_HOUR = 30;
+const START_LIMITS = [
+  { starts: 30, ms: HOUR, text: "30 turns an hour" },
+  { starts: 200, ms: DAY, text: "200 turns in 24 hours" },
+];
 /** Landing and installing often follow done, so a watch outlives its goal by this much. */
 const WATCH_AFTER_CLOSE_MS = 7 * DAY;
 
@@ -253,13 +256,18 @@ const make = Effect.gen(function* () {
     return rows.some(({ status }) => !isTerminalRunStatus(status));
   });
 
-  /** When the hourly limit next lets a start through; in the past while it is not reached. */
+  /** When the limits next let a start through; in the past while none is reached. */
   const limitedUntil = Effect.gen(function* () {
-    const [oldest] = yield* sql<{ readonly created_at: string }>`
-      SELECT created_at FROM orchestration_goal_update_deliveries
-      ORDER BY position DESC LIMIT 1 OFFSET ${MAX_STARTS_PER_HOUR - 1}
-    `;
-    const until = oldest === undefined ? 0 : Date.parse(oldest.created_at) + HOUR;
+    let until = 0;
+    let limit = "";
+    for (const { starts, ms, text } of START_LIMITS) {
+      const [oldest] = yield* sql<{ readonly created_at: string }>`
+        SELECT created_at FROM orchestration_goal_update_deliveries
+        ORDER BY position DESC LIMIT 1 OFFSET ${starts - 1}
+      `;
+      const end = oldest === undefined ? 0 : Date.parse(oldest.created_at) + ms;
+      if (end > until) [until, limit] = [end, text];
+    }
     const now = yield* nowMs;
     if (until > now && now - toldOfLimitAt >= HOUR) {
       toldOfLimitAt = now;
@@ -267,7 +275,7 @@ const make = Effect.gen(function* () {
         .raise({
           severity: "warning",
           title: "Goal updates are being held back",
-          body: `Updates about goals started ${MAX_STARTS_PER_HOUR} turns in the last hour, which is the limit. Further ones wait and go out together later. Check whether threads that watch goals keep setting each other off.`,
+          body: `Updates about goals reached their limit of ${limit}. Further ones wait and start going out again at ${DateTime.formatIso(DateTime.makeUnsafe(until)).slice(0, 16).replace("T", " ")} UTC. Check whether threads that watch goals keep setting each other off.`,
           source: { kind: "report", authorKind: "system", authorId: "goal updates" },
           threadId: null,
           projectId: null,
@@ -317,12 +325,23 @@ const make = Effect.gen(function* () {
       SELECT thread_id, MIN(occurred_at) AS since FROM orchestration_goal_updates
       WHERE delivery_id IS NULL GROUP BY thread_id ORDER BY MIN(update_id)
     `;
+    // A thread that waits for the user could hold its place for days, so it has none.
     const running = new Set(
       (yield* sql<{ readonly thread_id: ThreadId }>`
         SELECT run.thread_id FROM orchestration_v2_projection_runs AS run
         JOIN orchestration_goal_update_deliveries AS delivery
           ON delivery.delivery_id = json_extract(run.payload_json, '$.userMessageId')
         WHERE run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runtime_requests AS request
+            WHERE request.thread_id = run.thread_id AND request.status = 'pending'
+              AND json_extract(request.payload_json, '$.responseCapability.type') <> 'message'
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+            WHERE item.run_id = run.run_id
+              AND item.type = 'secret_request' AND item.status = 'waiting'
+          )
       `).map(({ thread_id }) => thread_id),
     );
     // Set before any thread's runs are read, so a turn that ends in between still sweeps.
@@ -387,6 +406,8 @@ const make = Effect.gen(function* () {
         Stream.runForEach(engine.streamDomainEvents, (event) =>
           following.has(event.threadId) &&
           (event.type === "thread.unsnoozed" ||
+            event.type === "runtime-request.updated" ||
+            (event.type === "turn-item.updated" && event.payload.type === "secret_request") ||
             (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)))
             ? Queue.offer(wake, undefined)
             : Effect.void,

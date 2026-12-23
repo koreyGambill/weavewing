@@ -8,14 +8,18 @@ import {
   GoalDecisionId,
   GroupId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  RuntimeRequestId,
   ThreadId,
   type GoalEvidenceReport,
   type GroupCommand,
   type GroupMembershipActor,
   type GoalWatchInput,
+  type OrchestrationV2RuntimeRequest,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -865,7 +869,7 @@ it.effect("updates start at most thirty turns an hour, however many threads are 
       for (const threadId of chain) count += (yield* messages(threadId)).length;
       return count;
     });
-    const warnings = sql`SELECT 1 FROM notifications
+    const warnings = sql<{ readonly body: string }>`SELECT body FROM notifications
       WHERE title = 'Goal updates are being held back'`;
     // Each thread starts a fresh one, which watches and then hears of the next change.
     for (let n = 0; n < 40; n++) {
@@ -880,7 +884,11 @@ it.effect("updates start at most thirty turns an hour, however many threads are 
       yield* endTurns(threadId);
     }
     assert.equal(yield* started, 30);
-    assert.lengthOf(yield* warnings, 1);
+    const [warning, ...more] = yield* warnings;
+    assert.deepEqual(more, []);
+    assert.include(warning?.body, "their limit of 30 turns an hour");
+    // The first start was at 00:00:15, so its hour is over in the minute after one o'clock.
+    assert.include(warning?.body, "going out again at 1970-01-01 01:00 UTC");
 
     yield* TestClock.adjust(HOUR);
     for (let n = 0; n < 3; n++) {
@@ -889,6 +897,96 @@ it.effect("updates start at most thirty turns an hour, however many threads are 
     }
     assert.isAbove(yield* started, 30);
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("updates start at most two hundred turns in 24 hours", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const sql = yield* SqlClient.SqlClient;
+    const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`
+      WITH RECURSIVE past(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM past WHERE n < 200)
+      INSERT INTO orchestration_goal_update_deliveries
+        (delivery_id, thread_id, created_at, starts, sent_at)
+      SELECT 'past-' || n, 'past-thread', ${now}, 1, ${now} FROM past
+    `;
+    yield* TestClock.adjust("2 hours");
+    yield* change([watch(schema, other), block(schema)]);
+    yield* TestClock.adjust(GoalUpdateDelivery.BACK_OFF[0].ms);
+    yield* delivery.sweep;
+    assert.deepEqual(yield* messages(other), []);
+    const [warning] = yield* sql<{ readonly body: string }>`SELECT body FROM notifications`;
+    assert.include(warning?.body, "their limit of 200 turns in 24 hours");
+    assert.include(warning?.body, "going out again at 1970-01-02 00:00 UTC");
+
+    yield* TestClock.adjust("22 hours");
+    yield* delivery.sweep;
+    assert.lengthOf(yield* messages(other), 1);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a thread that waits for the user makes room for the next", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const engine = yield* OrchestratorV2;
+    const sink = yield* EventSinkV2;
+    const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
+    const watchers = Array.from({ length: 5 }, (_, n) => ThreadId.make(`watcher-${n}`));
+    for (const threadId of watchers) yield* createThread(threadId);
+    yield* change([...watchers.map((threadId) => watch(schema, threadId)), watch(docs, other)]);
+    yield* change([block(schema)]);
+    yield* deliver;
+    yield* change([block(docs)]);
+    yield* deliver;
+    const ask = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      responseCapability: OrchestrationV2RuntimeRequest["responseCapability"],
+    ) {
+      const now = yield* DateTime.now;
+      const nodeId = NodeId.make(`ask:${threadId}`);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`ask:${threadId}`),
+            type: "runtime-request.updated",
+            threadId,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: RuntimeRequestId.make(`ask:${threadId}`),
+              nodeId,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability,
+              createdAt: now,
+              resolvedAt: null,
+            },
+          },
+        ],
+      });
+    });
+    // This one asked in passing and works on.
+    yield* ask(watchers[0]!, { type: "message" });
+    yield* delivery.sweep;
+    assert.deepEqual(yield* messages(other), []);
+
+    const sent = yield* engine.streamDomainEvents.pipe(
+      Stream.filter((event) => event.type === "message.updated" && event.threadId === other),
+      Stream.take(1),
+      Stream.runDrain,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* delivery.start();
+    yield* ask(watchers[1]!, {
+      type: "live",
+      providerSessionId: ProviderSessionId.make("session"),
+    });
+    yield* Fiber.join(sent);
+    assert.lengthOf(yield* messages(other), 1);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 it.effect(
