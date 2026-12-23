@@ -18,6 +18,7 @@ import {
   OrchestrationProjectShell as ProjectShellSchema,
   OrchestrationV2ThreadShell as ThreadShellSchema,
   sameWaitingItems,
+  waitingTotalWithAnswers,
 } from "@weave/contracts";
 import { turnItemCanChangeUserWait } from "@weave/shared/agentAwareness";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
@@ -257,6 +258,7 @@ function omitIdleSubagentShellsWith(
     (thread) =>
       thread.lineage.relationshipToParent !== "subagent" ||
       isLiveSubagentShell(thread) ||
+      waitingTotalWithAnswers(thread.waitingCounts) > 0 ||
       facts.subagentParentIds.has(thread.id) ||
       facts.remoteTaskParentIds.has(thread.id),
   );
@@ -299,9 +301,9 @@ function omitOlderSettledShellsWith(
 }
 
 /**
- * Idle subagent children have no sidebar row, so clients that opt in read them from their thread
- * family instead. A child stays while it is live or the parent of another child, so the request
- * and working walks over shell rows never meet a gap in a nested chain. It also stays as the
+ * Clients that opt in read idle subagent children from their thread family instead. A child stays
+ * while it is live, while something in it waits on the user (clients count that from shell rows
+ * alone), as the parent of another child, so walks up a nested chain meet no gap, and as the
  * parent of a task in a linked environment, whose clients nest that task under it.
  */
 export function omitIdleSubagentShells(
@@ -380,6 +382,7 @@ function shellSubscriberThreadIds(
       entry.lineage.relationshipToParent === "subagent" &&
       (!options.omitIdleSubagents ||
         entry.mayBeLive ||
+        waitingTotalWithAnswers(entry.waitingCounts) > 0 ||
         entry.hasRemoteTasks ||
         facts.subagentParentIds.has(entry.id)),
   );

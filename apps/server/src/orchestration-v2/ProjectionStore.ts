@@ -522,6 +522,7 @@ export interface ActiveShellIndexEntry extends Pick<
   | "pinnedAt"
   | "pinOrderKey"
   | "snoozedUntil"
+  | "waitingCounts"
 > {
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
@@ -10424,6 +10425,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly pinned_at: string | null;
         readonly pin_order_key: string | null;
         readonly snoozed_until: string | null;
+        readonly waiting_questions: number | null;
+        readonly waiting_tasks: number | null;
+        readonly waiting_answers: number | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
       }>`
@@ -10439,6 +10443,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           json_extract(t.payload_json, '$.pinnedAt') AS pinned_at,
           json_extract(t.payload_json, '$.pinOrderKey') AS pin_order_key,
           json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until,
+          json_extract(t.payload_json, '$.waitingCounts.question') AS waiting_questions,
+          json_extract(t.payload_json, '$.waitingCounts.task') AS waiting_tasks,
+          json_extract(t.payload_json, '$.waitingCounts.answer') AS waiting_answers,
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
           -- and pending background work.
           (
@@ -10498,6 +10505,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
         pinOrderKey: row.pin_order_key,
         snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
+        waitingCounts: {
+          question: row.waiting_questions ?? 0,
+          task: row.waiting_tasks ?? 0,
+          answer: row.waiting_answers ?? 0,
+        },
         mayBeLive: row.may_be_live === 1,
         hasRemoteTasks: row.has_remote_tasks === 1,
       }));
