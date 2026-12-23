@@ -95,7 +95,7 @@ const viewsOf = (
     scope,
     null,
     undefined,
-  ).map((section) => arcView(section, threads, scope));
+  ).map((section) => arcView(section, threads, scope, new Set()));
 const listed = (
   view: ReturnType<typeof arcView>,
   options: Partial<Parameters<typeof listedGoals>[1]> = {},
@@ -119,8 +119,7 @@ it("counts what waits in an arc by question, on finished goals and in a closed a
   for (const status of ["active", "done"] as const) {
     const [view] = viewsOf([group(1, null, { status }), ...goals], threads);
     // Two on goal 2, one on the finished goal, one about the arc, and one mark that names nothing.
-    // Closing the arc settles the mark, but no question.
-    expect(view!.needsYou).toBe(status === "active" ? 5 : 4);
+    expect(view!.needsYou).toBe(5);
     expect(view!.own).toHaveLength(1);
     // The finished goal asks, so it does not wait behind the finished ones.
     expect(listed(view!)).toEqual(["Goal 2", "Goal 3", "Goal 4"]);

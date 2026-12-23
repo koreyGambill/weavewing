@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { flushSync } from "react-dom";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
 import { SIDE_AREA_WIDE_MEDIA_QUERY, type SideAreaState } from "../ToolSidebar.logic";
-import type { ArcSection } from "./arcSection";
+import { arcPlace, type ArcSection } from "./arcSection";
 
 /**
  * What the side panel's arc page showed at a place in the browser's history. Only the side panel
@@ -77,6 +77,17 @@ export function pushArcPlace(router: AnyRouter, section: ArcSection, fromList: b
   );
 }
 
+/** Where the side panel is, for what opens an arc in it from elsewhere. */
+let panelRouter: AnyRouter | null = null;
+
+/** Adds the step a press in the list adds, for another arc chosen while the panel shows one. */
+export function pushChosenArc(section: ArcSection) {
+  const panel = useToolSidebarStore.getState();
+  if (panelRouter === null || !showsArc(panel) || panel.arc === section) return;
+  const inList = panel.arc === null || arcPlace(panel.arc).view.kind === "list";
+  pushArcPlace(panelRouter, section, inList);
+}
+
 /** Goes back to the list the shown goal or summary was opened from; false when it was not. */
 export function backToArcList({ history }: AnyRouter) {
   const { arc } = history.location.state;
@@ -114,13 +125,16 @@ function returnTo({ section, maximized, thread }: ArcHistoryEntry) {
 export function useArcHistory() {
   const router = useRouter();
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens to the browser's Back and Forward
-  useEffect(
-    () =>
-      router.history.subscribe(({ location, action }) => {
-        if (action.type === "PUSH" || action.type === "REPLACE") return;
-        const { arc } = location.state;
-        if (arc) flushSync(() => returnTo(arc));
-      }),
-    [router],
-  );
+  useEffect(() => {
+    panelRouter = router;
+    const unsubscribe = router.history.subscribe(({ location, action }) => {
+      if (action.type === "PUSH" || action.type === "REPLACE") return;
+      const { arc } = location.state;
+      if (arc) flushSync(() => returnTo(arc));
+    });
+    return () => {
+      unsubscribe();
+      if (panelRouter === router) panelRouter = null;
+    };
+  }, [router]);
 }

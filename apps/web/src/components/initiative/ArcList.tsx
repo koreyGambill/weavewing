@@ -9,6 +9,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { ArcMarks, ArcName, SidebarNeedLine } from "../sidebar/SidebarArcs";
 import { arcNeedsText } from "../sidebar/sidebarArcs.logic";
+import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { latestArcChanges } from "./arcChanges.logic";
@@ -35,6 +36,7 @@ export const ArcBranch = memo(function ArcBranch({
   matching,
   finishedShown,
   digest,
+  detailed,
   selected,
   tabRow,
   onArc,
@@ -51,6 +53,8 @@ export const ArcBranch = memo(function ArcBranch({
   finishedShown: boolean;
   /** Sums the arc up under its name, where no other side does. */
   digest: boolean;
+  /** Reads its questions in full. A search shows those it finds by their first words. */
+  detailed: boolean;
   /** What the other side shows of this arc: `arc` for itself, or a goal by its id. */
   selected: string | null;
   /** The row Tab reaches, when it is one of these. */
@@ -96,7 +100,10 @@ export const ArcBranch = memo(function ArcBranch({
           .filter(Boolean)
           .join(", ")}
         onPress={() => onArc(section)}
-        note={open && own.length > 0 && <NoteLine note={{ kind: "ask", asks: own }} />}
+        note={
+          open &&
+          own.length > 0 && <NoteLine note={{ kind: "ask", asks: own }} detailed={detailed} />
+        }
       >
         <Tooltip>
           <TooltipTrigger render={<span className="flex min-w-0" />}>
@@ -169,6 +176,7 @@ export const ArcBranch = memo(function ArcBranch({
                 key={goal.id}
                 {...rowProps(goal.id)}
                 {...line}
+                detailed={detailed}
                 selected={goal.id === selected}
                 onPress={() => onGoal(section, goal.id)}
               />
@@ -201,7 +209,7 @@ export const ArcBranch = memo(function ArcBranch({
 function ArcDigest({ view, progress }: { view: ArcView; progress: string }) {
   const { initiative, rows, environmentId } = view.section;
   const canRead = useAtomValue(groupTimeline.permissionAtom(environmentId));
-  const { data } = useEnvironmentQuery(
+  const { data, error, refresh } = useEnvironmentQuery(
     canRead
       ? groupTimeline({ environmentId, input: { initiativeId: initiative.id, limit: 100 } })
       : null,
@@ -235,6 +243,21 @@ function ArcDigest({ view, progress }: { view: ArcView; progress: string }) {
             <GoalAge at={latest.at} />
           </>
         )}
+        {!latest && error !== null && (
+          <>
+            <span>Could not load the latest change.</span>
+            <Button
+              size="micro"
+              variant="ghost-muted"
+              onClick={(event) => {
+                event.stopPropagation();
+                refresh();
+              }}
+            >
+              Retry
+            </Button>
+          </>
+        )}
       </span>
       {unsure && (
         <span className="block">
@@ -250,15 +273,19 @@ function GoalLine({
   status,
   statusText,
   note,
+  detailed,
   ...rowProps
-}: ArcLine & Pick<RowProps, "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress">) {
+}: ArcLine & { detailed: boolean } & Pick<
+    RowProps,
+    "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress"
+  >) {
   const { goal, depth } = row;
   return (
     <Row
       {...rowProps}
       level={depth + 2}
       label={`${goal.name}, ${WORK_STATUS[status].word.toLowerCase()}`}
-      note={note && <NoteLine note={note} />}
+      note={note && <NoteLine note={note} detailed={detailed} />}
     >
       <span className="flex h-5 items-center">
         <WorkStatusMark status={status} text={statusText} />
@@ -275,8 +302,8 @@ function GoalLine({
 }
 
 /** What sets a goal or an arc apart, as a thread's row in the sidebar says it. */
-function NoteLine({ note }: { note: GoalNote }) {
-  if (note.kind === "ask") return <AskNote asks={note.asks} />;
+function NoteLine({ note, detailed }: { note: GoalNote; detailed: boolean }) {
+  if (note.kind === "ask") return <AskNote asks={note.asks} detailed={detailed} />;
   if (note.kind === "failed")
     return (
       <ToldLine text={`Check failed: ${note.text}`}>
@@ -290,8 +317,14 @@ function NoteLine({ note }: { note: GoalNote }) {
   );
 }
 
-function AskNote({ asks: [ask, ...rest] }: { asks: readonly GoalAsk[] }) {
-  const question = ask?.kind === "question";
+function AskNote({
+  asks: [ask, ...rest],
+  detailed,
+}: {
+  asks: readonly GoalAsk[];
+  detailed: boolean;
+}) {
+  const question = detailed && ask?.kind === "question";
   // The list holds a question's first words; its thread holds the rest.
   const { workspace } = useThreadQuestionsWorkspace(question ? ask.thread : null, question);
   const text = ask

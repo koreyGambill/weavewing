@@ -14,7 +14,7 @@ import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
-import { connectedGroupReadStatesAtom } from "../../state/groups";
+import { connectedGroupReadStatesAtom, knownGroupsAtom } from "../../state/groups";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
@@ -48,6 +48,7 @@ export function ArcPage(props: ArcPageProps) {
   const { environments, isReady } = useEnvironments();
   const threads = useThreadShells(enabled);
   const scope = useGoalRequestScope();
+  const known = useAtomValue(knownGroupsAtom);
   const [kept, setKept] = useState<readonly ArcView[]>([]);
   if (!enabled)
     return (
@@ -67,7 +68,7 @@ export function ArcPage(props: ArcPageProps) {
   });
   const views = keepArcViews(
     kept,
-    arcs.map((arc) => arcView(arc, threads, scope)),
+    arcs.map((arc) => arcView(arc, threads, scope, known)),
   );
   if (views !== kept) setKept(views);
   // Choosing something renders the panes again, but must not work out every arc again.
@@ -161,8 +162,9 @@ function ArcPanes({
     ...matches.filter(({ section }) => section.closed),
   ];
   const isOpen = (key: string) => query !== "" || folds.get(key) === true;
-  // A search lists what it finds and sums up nothing, or each arc it opens would read its history.
-  const digests = narrow === true && !detail && query === "";
+  // A search opens every arc it finds, and only the one that is chosen there reads its history.
+  const digestIn = (key: string) =>
+    narrow === true && !detail && (query === "" || key === chosen?.key);
   /** Whether its side shows; the form that adds a goal opens over the list too. */
   const summed = detail || narrow === false || addsGoal;
   const selectedIn = (key: string) => (key === chosen?.key ? (chosenGoal?.goal.id ?? "arc") : null);
@@ -172,7 +174,7 @@ function ArcPanes({
     const { key, rows } = view.section;
     const line = row.slice(key.length + 1);
     if (line === "" || !isOpen(key)) return line === "";
-    if (line === "summary") return digests || rows.length === 0;
+    if (line === "summary") return digestIn(key) || rows.length === 0;
     if (line === "finished") return matching === null;
     return listedGoals(view, {
       matching: matching?.get(key) ?? null,
@@ -191,7 +193,9 @@ function ArcPanes({
       : (chosenRow ?? (listed[0] ? arcRowId(listed[0].section.key) : null));
   useLinkedThreadFamilies(
     listed.flatMap(({ section }) =>
-      isOpen(section.key) ? goalLinkedThreads(section.projection, section.initiative) : [],
+      folds.get(section.key) === true
+        ? goalLinkedThreads(section.projection, section.initiative)
+        : [],
     ),
     threads,
     scope.live,
@@ -266,9 +270,10 @@ function ArcPanes({
     const open = isOpen(arc.key);
     const next = arcSection(arc.environmentId, arc.initiative.id);
     if (!sideBySide()) {
-      fold(arc, !open);
+      // A search holds every arc open, so there a press only chooses.
+      fold(arc, query !== "" || !open);
       // Remembered, but still in the list, so Back has nothing to undo.
-      if (!open) onSection(next);
+      if (query !== "" || !open) onSection(next);
       return;
     }
     const shown = chosen?.key === arc.key && chosenGoalId === null;
@@ -393,7 +398,8 @@ function ArcPanes({
                   open={isOpen(view.section.key)}
                   matching={matching?.get(view.section.key) ?? null}
                   finishedShown={finishedShown.has(view.section.key)}
-                  digest={digests}
+                  digest={digestIn(view.section.key)}
+                  detailed={folds.get(view.section.key) === true}
                   selected={selectedIn(view.section.key)}
                   tabRow={tabRow?.startsWith(view.section.key) ? tabRow : null}
                   onArc={pressArc}

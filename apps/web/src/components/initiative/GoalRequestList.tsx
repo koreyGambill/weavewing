@@ -5,7 +5,7 @@ import { useEnvironments } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { makeRoomBesideSideArea } from "../../toolSidebarStore";
 import { openThreadQuestions } from "../questions/openThreadQuestions";
-import { revealQuestionInChat } from "../questions/questionReveal";
+import { requestQuestionReveal } from "../questions/questionReveal";
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
 import { noteArcPlace } from "./arcHistory";
 import type { GoalRequest, GoalUnavailableLink } from "@weave/client-runtime/goal-requests";
@@ -61,7 +61,7 @@ export function useGoalDoubts({ environmentId, unreadable, unavailable, links }:
 
 /**
  * Opens a request's question where it can be answered: beside its thread, whose message box sends
- * the answer. Where the panel would cover that box, the question shows in the chat instead. Back
+ * the answer. Where the panel would cover that box, the question shows in the chat if it has a card there. Back
  * returns to the arc page it was opened from.
  */
 export function useOpenGoalRequest() {
@@ -74,15 +74,16 @@ export function useOpenGoalRequest() {
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(request.thread),
     });
-    if (!window.matchMedia(SIDE_AREA_WIDE_MEDIA_QUERY).matches) {
-      revealQuestionInChat(scopedThreadKey(request.thread), request.ref);
-      return;
-    }
-    openThreadQuestions(request.thread, true, {
-      tab: "questions",
-      key: request.rowKey,
-      questionId: request.questionId,
-    });
+    const openInPanel = (arriving: boolean) =>
+      openThreadQuestions(request.thread, arriving, {
+        tab: "questions",
+        key: request.rowKey,
+        questionId: request.questionId,
+      });
+    if (window.matchMedia(SIDE_AREA_WIDE_MEDIA_QUERY).matches) openInPanel(true);
+    // The chat may hold no card for it, as when a handoff carried it over from turns long ago.
+    else
+      requestQuestionReveal(scopedThreadKey(request.thread), request.ref, () => openInPanel(false));
   };
 }
 

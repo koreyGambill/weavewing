@@ -11,7 +11,12 @@ import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { scopeThreadRef, scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { arcKey, createThreadStandingAtoms } from "../state/threadStandings.ts";
-import { arcAttention, threadActivities, withThreadActivity } from "./threadActivity.ts";
+import {
+  arcAttention,
+  knownGroups,
+  threadActivities,
+  withThreadActivity,
+} from "./threadActivity.ts";
 
 const home = EnvironmentId.make("home");
 const away = EnvironmentId.make("away");
@@ -145,9 +150,10 @@ const project = (groups: Group[], memberships: ReturnType<typeof member>[]) =>
   ({ sequence: 1, groups, memberships }) as unknown as GroupProjection;
 
 describe("what an arc asks for", () => {
+  const here = (projection: GroupProjection) => knownGroups(new Map([[home, projection]]));
   const scope = { live, questionsOn: [] };
   const asks = (projection: GroupProjection, threads: EnvironmentThreadShell[] = []) =>
-    arcAttention(projection, home, projection.groups[0]!, threads, scope);
+    arcAttention(projection, home, projection.groups[0]!, threads, scope, here(projection));
 
   it("counts a goal marked for the user that no thread works on", () => {
     expect(asks(project([group(1, "active"), group(2, "needs_you")], []))).toEqual({
@@ -179,10 +185,14 @@ describe("what an arc asks for", () => {
       }),
     ];
     const needs = (reachable: EnvironmentId[]) =>
-      arcAttention(projection, home, projection.groups[0]!, threads, {
-        live: new Set(reachable),
-        questionsOn: [],
-      }).needsYou;
+      arcAttention(
+        projection,
+        home,
+        projection.groups[0]!,
+        threads,
+        { live: new Set(reachable), questionsOn: [] },
+        here(projection),
+      ).needsYou;
     expect(needs([home, away])).toEqual([
       `${key("a")}:approval`,
       `${key("helper", away)}:approval`,
@@ -205,9 +215,15 @@ describe("what an arc asks for", () => {
       waitingCounts: { question: items.length, task: 0 },
       ...extra,
     });
-  const count = (projection: GroupProjection, threads: EnvironmentThreadShell[]) =>
-    arcAttention(projection, home, projection.groups[0]!, threads, { live, questionsOn: [home] })
-      .needsYou.length;
+  const count = (
+    projection: GroupProjection,
+    threads: EnvironmentThreadShell[],
+    known = here(projection),
+  ) => {
+    const all = { live, questionsOn: [home, away] };
+    return arcAttention(projection, home, projection.groups[0]!, threads, all, known).needsYou
+      .length;
+  };
 
   it("counts each question, approval and failed thread as one", () => {
     const projection = project(
@@ -241,13 +257,42 @@ describe("what an arc asks for", () => {
     );
   });
 
-  it("still counts a question in a finished arc or goal, but no old mark or loose thread", () => {
+  it("counts what the helpers of its threads ask, but leaves their failures to their parent", () => {
+    const projection = project([group(1, "active"), group(2, "done")], [member(2, "a")]);
+    const lineage = { parentThreadId: "a", relationshipToParent: "subagent", rootThreadId: "a" };
+    const deep = { ...lineage, parentThreadId: "helper" };
+    const threads = [
+      waiting("a", []),
+      waiting("helper", [question("q1")], { lineage }),
+      waiting("deep", [question("q2")], { lineage: deep, runtime: { status: "failed" } }),
+    ];
+    expect(count(projection, threads)).toBe(2);
+  });
+
+  it("reads what a question is about on the question's own computer", () => {
+    const projection = project(
+      [group(1, "active")],
+      [{ ...member(1, "b"), thread: scopeThreadRef(away, ThreadId.make("b")) }],
+    );
+    const threads = [waiting("b", [question("q1", 5)], { environmentId: away })];
+    const there = project([group(5, "active")], []);
+    const both = new Map([
+      [home, projection],
+      [away, there],
+    ]);
+    expect(count(projection, threads, knownGroups(both))).toBe(0);
+    // The same id on this computer is another group.
+    const same = project([group(1, "active"), group(5, "active")], [
+      ...projection.memberships,
+    ] as never);
+    expect(count(same, threads)).toBe(1);
+  });
+
+  it("counts a finished arc as an open one, because closing it answers nothing", () => {
     const threads = [waiting("a", [question("q1", 2), question("q2")])];
     const links = [member(1, "a"), member(2, "a")];
-    const closed = project([group(1, "done"), group(2, "done"), group(3, "needs_you")], links);
-    expect(count(closed, threads)).toBe(1);
-    expect(count(project([group(1, "active"), group(2, "done")], links), threads)).toBe(2);
-    expect(asks(closed)).toEqual({ needsYou: [], blocked: [] });
+    for (const status of ["active", "done"])
+      expect(count(project([group(1, status), group(2, "done")], links), threads)).toBe(2);
   });
 });
 

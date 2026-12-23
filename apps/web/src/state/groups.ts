@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type GroupProjection,
 } from "@weave/contracts";
+import { knownGroups } from "@weave/client-runtime/thread-activity";
 import { createGroupEnvironmentAtoms } from "@weave/client-runtime/state/groups";
 import { createEnvironmentRpcSubscriptionAtomFamily } from "@weave/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -35,6 +36,9 @@ export const groupProjectionQueryAtom = Atom.family((environmentId: EnvironmentI
     return state.kind === "readable" ? state.result : AsyncResult.initial(state.kind === "loading");
   }),
 );
+
+/** Every group of the connected computers, to tell which one a question is about. */
+export const knownGroupsAtom = Atom.make((get) => knownGroups(get(groupProjectionsAtom)));
 
 export const groupProjectionsAtom = Atom.make((get) => {
   const result = new Map<EnvironmentId, GroupProjection>();

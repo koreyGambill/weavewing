@@ -419,10 +419,20 @@ it("opens an initiative from the palette", async () => {
   await palette.getByRole("option", { name: "Arcs", exact: true }).click();
   await palette.getByRole("option", { name: "Airfield", exact: true }).click();
   const tool = page.getByRole("region", { name: "Arc", exact: true });
-  await expect
-    .element(tool.getByRole("treeitem", { name: /^Airfield,/ }))
-    .toHaveAttribute("aria-expanded", "true");
+  const arc = (name: string) => tool.getByRole("treeitem", { name: new RegExp(`^${name},`) });
+  await expect.element(arc("Airfield")).toHaveAttribute("aria-expanded", "true");
   expect(router.state.location.pathname).toBe(threadPath);
+
+  // Another one is a step of its own, so Back returns to the first.
+  await act(() => openCommandPalette());
+  await palette.getByRole("combobox").fill("Arcs");
+  await palette.getByRole("option", { name: "Arcs", exact: true }).click();
+  await palette.getByRole("option", { name: "Also here", exact: true }).click();
+  await expect.element(arc("Also here")).toHaveAttribute("aria-selected", "true");
+  await act(() => router.history.back());
+  await expect.element(arc("Airfield")).toHaveAttribute("aria-selected", "true");
+  await act(() => router.history.forward());
+  await expect.element(arc("Also here")).toHaveAttribute("aria-selected", "true");
 });
 
 async function findVisiblePaletteOption(name: string) {

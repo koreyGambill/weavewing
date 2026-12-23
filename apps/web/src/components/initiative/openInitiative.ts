@@ -1,5 +1,6 @@
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
+import { pushChosenArc } from "./arcHistory";
 import { arcSection } from "./arcSection";
 
 /**
@@ -23,15 +24,18 @@ export function openInitiative(
 ) {
   const context = readSideAreaContext();
   const thread = arrivingAt ?? context.selected;
+  const section = arcSection(
+    environmentId,
+    groupId,
+    goalId === null ? { kind: "list" } : { kind: "goal", id: goalId },
+    add,
+  );
+  // Going back must not bring a form up again, and navigating adds a step of its own.
+  if (!add && !arrivingAt) pushChosenArc(section);
   useToolSidebarStore.getState().dispatch({
     type: "show",
     view: "work-map",
-    section: arcSection(
-      environmentId,
-      groupId,
-      goalId === null ? { kind: "list" } : { kind: "goal", id: goalId },
-      add,
-    ),
+    section,
     ...(thread ? { thread } : {}),
     ...(arrivingAt ? { arriving: true, context } : {}),
   });

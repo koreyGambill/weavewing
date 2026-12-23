@@ -16,6 +16,7 @@ import {
 import {
   goalRequest,
   goalRequestIndex,
+  groupKey,
   groupRequests,
   type GoalRequestScope,
 } from "./goalRequests.ts";
@@ -26,12 +27,7 @@ import {
   type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
-import {
-  goalFinished,
-  goalLinkedThreads,
-  initiativeGoals,
-  type InitiativeGoalRow,
-} from "./goals.ts";
+import { goalLinkedThreads, initiativeGoals, type InitiativeGoalRow } from "./goals.ts";
 
 /**
  * What a thread and the helpers under it are doing, counted together as an opened goal counts them.
@@ -143,12 +139,12 @@ export const NO_ATTENTION: ArcAttention = { needsYou: [], blocked: [] };
 
 /**
  * What threads ask for, each thing once: approvals, open questions and tasks, answers to read, and
- * a failure the user has not seen. A question about a group that `isElsewhere` knows is left to that group.
+ * a failure the user has not seen. A question about one of the `known` groups is left to it.
  */
 export function threadAsks(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   context: { readonly threads: ReadonlyArray<EnvironmentThreadShell> } & GoalRequestScope,
-  isElsewhere: (groupId: string) => boolean = () => false,
+  known: ReadonlySet<string> = new Set(),
 ): GoalAsk[] {
   const asks = goalStops(
     {
@@ -169,45 +165,78 @@ export function threadAsks(
     context,
   );
   for (const shell of threads) {
-    const thread = { environmentId: shell.environmentId, threadId: shell.id };
-    const key = scopedThreadKey(thread);
-    const other = (id: string, text: string, at: string | null = null): GoalAsk => ({
-      kind: "input",
-      id: `${key}:${id}`,
-      text,
-      at,
-      thread,
-      requestId: null,
-    });
     if (failedOnUser(shell))
       asks.push(
-        other(
+        plainAsk(
+          shell,
           "failed",
           shell.runtime?.lastErrorClass === "usage_limit"
             ? `${shell.title} hit a usage limit`
             : `${shell.title} stopped on an error`,
         ),
       );
-    if (!context.questionsOn.includes(shell.environmentId)) continue;
-    const open = (shell.waiting ?? []).filter((item) => item.state === "open" && !item.sent);
-    for (const item of open) {
-      if (item.kind === "task") asks.push(other(item.key, item.title, item.since));
-      else if (item.targetGroupId === undefined || !isElsewhere(item.targetGroupId))
-        asks.push(questionAsk(goalRequest(shell, item)));
-    }
-    // The list leaves out answers to read, and tasks past its cap.
-    const { tasks, answers } = threadWaitingAttention(shell, true);
-    const unlisted = tasks + answers - open.filter(({ kind }) => kind === "task").length;
-    for (let index = 0; index < unlisted; index += 1)
-      asks.push(other(`unlisted ${index}`, `${shell.title} has something for you`));
+    asks.push(...waitingAsks(shell, context, known));
   }
   return asks;
+}
+
+function plainAsk(
+  { environmentId, id: threadId }: EnvironmentThreadShell,
+  id: string,
+  text: string,
+  at: string | null = null,
+): GoalAsk {
+  const thread = { environmentId, threadId };
+  return {
+    kind: "input",
+    id: `${scopedThreadKey(thread)}:${id}`,
+    text,
+    at,
+    thread,
+    requestId: null,
+  };
+}
+
+/** The open questions, tasks and answers that wait for the user in a thread. */
+function waitingAsks(
+  shell: EnvironmentThreadShell,
+  { questionsOn }: Pick<GoalRequestScope, "questionsOn">,
+  known: ReadonlySet<string>,
+): GoalAsk[] {
+  if (!questionsOn.includes(shell.environmentId)) return [];
+  const open = (shell.waiting ?? []).filter((item) => item.state === "open" && !item.sent);
+  // The list leaves out answers to read, and tasks past its cap.
+  const { tasks, answers } = threadWaitingAttention(shell, true);
+  const unlisted = tasks + answers - open.filter(({ kind }) => kind === "task").length;
+  return [
+    ...open.flatMap((item) => {
+      if (item.kind === "task") return [plainAsk(shell, item.key, item.title, item.since)];
+      // A tag names a group of the question's own computer.
+      const about = item.targetGroupId && groupKey(shell.environmentId, item.targetGroupId);
+      return about && known.has(about) ? [] : [questionAsk(goalRequest(shell, item))];
+    }),
+    ...Array.from({ length: Math.max(0, unlisted) }, (_, index) =>
+      plainAsk(shell, `unlisted ${index}`, `${shell.title} has something for you`),
+    ),
+  ];
+}
+
+/** Every group of these computers, by `groupKey`, to tell which group a question is about. */
+export function knownGroups(
+  projections: ReadonlyMap<EnvironmentId, GroupProjection>,
+): ReadonlySet<string> {
+  return new Set(
+    [...projections].flatMap(([environmentId, { groups }]) =>
+      groups.map(({ id }) => groupKey(environmentId, id)),
+    ),
+  );
 }
 
 /**
  * What needs the user, or is blocked, in an arc. Every surface counts it here, so an arc has one
  * number everywhere: each question, approval and failed thread is one, wherever in the arc it is,
- * and a goal marked as needing the user is one when nothing in it says why.
+ * and a goal marked as needing the user is one when nothing in it says why. Closing an arc answers
+ * nothing, so a closed one counts the same.
  */
 export function arcNeeds(
   projection: GroupProjection,
@@ -216,10 +245,9 @@ export function arcNeeds(
   rows: ReadonlyArray<InitiativeGoalRow>,
   threads: ReadonlyArray<EnvironmentThreadShell>,
   scope: GoalRequestScope,
+  known: ReadonlySet<string>,
 ): ArcNeeds {
   const context = { threads, live: scope.live, questionsOn: scope.questionsOn };
-  // Closing an arc answers no question in it, but its marks and loose threads are history.
-  const closed = goalFinished(arc.status);
   const ofGoals = new Set<string>();
   const asking = new Set<string>();
   const marked: InitiativeGoalRow[] = [];
@@ -227,16 +255,14 @@ export function arcNeeds(
   for (const row of rows) {
     const asks = goalAsks(row, context);
     for (const { id } of asks) ofGoals.add(id);
-    if (closed) continue;
     const status = goalWorkStatus(row, context);
     if (status === "blocked") blocked.push(row.goal.id);
     else if (status === "needs you" && asks.length === 0) marked.push(row);
   }
   const index = threadIndex(threads);
-  const known = new Set<string>(projection.groups.map(({ id }) => id));
-  const linked = new Map(
-    (closed ? [] : goalLinkedThreads(projection, arc)).flatMap((ref) => {
-      const key = scopedThreadKey(ref);
+  const links = goalLinkedThreads(projection, arc);
+  const shellsOf = (keys: Iterable<string>) =>
+    [...new Set(keys)].flatMap((key) => {
       const shell = index.shells.get(key) as EnvironmentThreadShell | undefined;
       return shell === undefined ||
         shell.archivedAt !== null ||
@@ -244,13 +270,16 @@ export function arcNeeds(
         // What a computer out of reach last asked may be answered by now.
         !scope.live.has(shell.environmentId)
         ? []
-        : [[key, shell] as const];
-    }),
-  );
+        : [shell];
+    });
+  const linked = shellsOf(links.map(scopedThreadKey));
+  // A helper's failure is its parent's to handle, but what it asks waits for the user.
+  const helpers = shellsOf(links.flatMap((ref) => [...threadFamily(ref, index).keys()]));
   const own = new Map<string, GoalAsk>();
   const loose = [
     ...groupRequests(goalRequestIndex(threads, scope), environmentId, arc.id).map(questionAsk),
-    ...threadAsks([...linked.values()], context, (groupId) => known.has(groupId)),
+    ...threadAsks(linked, context, known),
+    ...helpers.flatMap((shell) => waitingAsks(shell, context, known)),
   ];
   for (const ask of loose) {
     asking.add(scopedThreadKey(ask.thread));
@@ -278,8 +307,17 @@ export function arcAttention(
   arc: Group,
   threads: ReadonlyArray<EnvironmentThreadShell>,
   scope: GoalRequestScope,
+  known: ReadonlySet<string>,
 ): ArcAttention {
   const rows = initiativeGoals(projection, environmentId, arc, threads, scope);
-  const { needsYou, blocked } = arcNeeds(projection, environmentId, arc, rows, threads, scope);
+  const { needsYou, blocked } = arcNeeds(
+    projection,
+    environmentId,
+    arc,
+    rows,
+    threads,
+    scope,
+    known,
+  );
   return needsYou.length + blocked.length === 0 ? NO_ATTENTION : { needsYou, blocked };
 }
