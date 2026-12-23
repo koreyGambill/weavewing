@@ -33,9 +33,19 @@ export function initiativeSections<T extends Parameters<typeof initiativeGoals>[
     .filter((initiative) => initiative.kind === "initiative")
     .toSorted((a, b) => a.order - b.order)
     .map((initiative) => {
-      const rows = initiativeGoals(projection, environmentId, initiative, threads, scope);
-      const relations = [linked.get(initiative.id), ...rows.map(({ goal }) => linked.get(goal.id))];
-      const relation =
+      const section = initiativeSection(
+        environmentId,
+        projection,
+        initiative,
+        threads,
+        scope,
+        environmentLabel,
+      );
+      const relations = [
+        linked.get(initiative.id),
+        ...section.rows.map(({ goal }) => linked.get(goal.id)),
+      ];
+      const relation: InitiativeRelation | null =
         thread !== null && sameThread(initiative.leadThread, thread)
           ? "This thread"
           : relations.includes("member")
@@ -43,43 +53,58 @@ export function initiativeSections<T extends Parameters<typeof initiativeGoals>[
             : relations.includes("watches")
               ? "Watching"
               : null;
-      const counts = goalStripCounts(rows);
-      const done = rows.filter(({ goal }) => goal.status === "done").length;
-      const dropped = rows.length - counts.open - done;
-      const closed = goalFinished(initiative.status);
-      const members = rows
-        .filter(({ goal }) => !goalFinished(goal.status))
-        .flatMap(({ assignments }) => assignments.filter(({ relation }) => relation === "member"));
-      const activity = closed
-        ? null
-        : !scope.live.has(environmentId) ||
-            members.some(({ link }) => !scope.live.has(link.thread.environmentId))
-          ? "Activity offline"
-          : members.some(({ state }) => state === "unknown")
-            ? "Activity unconfirmed"
-            : counts.working > 0
-              ? null
-              : members.some(({ state }) => assignmentIsLive(state))
-                ? "Queued or waiting"
-                : members.length > 0
-                  ? "Idle"
-                  : "No threads linked";
-      return {
-        key: initiativeKey(environmentId, initiative),
-        initiative,
-        environmentId,
-        environmentLabel,
-        relation,
-        projection,
-        rows,
-        counts,
-        done,
-        dropped,
-        closed,
-        working: closed ? 0 : counts.working,
-        activity,
-      };
+      return { ...section, relation };
     });
+}
+
+type InitiativeRelation = "This thread" | "Linked" | "Watching";
+
+/** One arc with its goals, for a view that no thread is chosen in. */
+export function initiativeSection<T extends Parameters<typeof initiativeGoals>[3][number]>(
+  environmentId: EnvironmentId,
+  projection: GroupProjection,
+  initiative: Group,
+  threads: readonly T[],
+  scope: GoalRequestScope,
+  environmentLabel: string | undefined,
+) {
+  const rows = initiativeGoals(projection, environmentId, initiative, threads, scope);
+  const counts = goalStripCounts(rows);
+  const done = rows.filter(({ goal }) => goal.status === "done").length;
+  const dropped = rows.length - counts.open - done;
+  const closed = goalFinished(initiative.status);
+  const members = rows
+    .filter(({ goal }) => !goalFinished(goal.status))
+    .flatMap(({ assignments }) => assignments.filter(({ relation }) => relation === "member"));
+  const activity = closed
+    ? null
+    : !scope.live.has(environmentId) ||
+        members.some(({ link }) => !scope.live.has(link.thread.environmentId))
+      ? "Activity offline"
+      : members.some(({ state }) => state === "unknown")
+        ? "Activity unconfirmed"
+        : counts.working > 0
+          ? null
+          : members.some(({ state }) => assignmentIsLive(state))
+            ? "Queued or waiting"
+            : members.length > 0
+              ? "Idle"
+              : "No threads linked";
+  return {
+    key: initiativeKey(environmentId, initiative),
+    initiative,
+    environmentId,
+    environmentLabel,
+    relation: null as InitiativeRelation | null,
+    projection,
+    rows,
+    counts,
+    done,
+    dropped,
+    closed,
+    working: closed ? 0 : counts.working,
+    activity,
+  };
 }
 
 export type InitiativeSection = ReturnType<

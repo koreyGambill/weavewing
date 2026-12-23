@@ -303,7 +303,7 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
       assert.equal(result._tag, "accepted");
       const launched = yield* Queue.take(launches);
       const framed =
-        /^Review this PR: <(webhook-data-[0-9a-f]{12})>https:\/\/github\.com\/org\/repo\/pull\/45<\/\1>\n\nText between <\1> and <\/\1> was copied from the webhook request\./;
+        /^Review this PR: <(webhook-data-[0-9a-f]{12})>"https:\/\/github\.com\/org\/repo\/pull\/45"<\/\1>\n\nText between <\1> and <\/\1> was copied from the webhook request\./;
       const text = launched.initialMessage?.text ?? "";
       assert.isTrue(text.startsWith(PREFACE));
       const frame = framed.exec(text.slice(PREFACE.length))?.[1];
@@ -918,7 +918,7 @@ it.effect.each([1, 3])(
           yield* workers.get("webhook-coalescing")!;
           const launched = yield* Queue.take(launches);
           assert.equal(
-            (launched.initialMessage!.text.match(new RegExp(`>${count}<`, "g")) ?? []).length,
+            (launched.initialMessage!.text.match(new RegExp(`>"${count}"<`, "g")) ?? []).length,
             3,
           );
           yield* workers.get("webhook-coalescing")!;
@@ -934,7 +934,7 @@ it.effect.each([1, 3])(
           })).delivery;
           assert.isFalse(afterDispatch.pendingWindow);
           assert.equal(afterDispatch.body, beforeDispatch.body);
-          assert.include(afterDispatch.renderedPrompt!, `>${count}<`);
+          assert.include(afterDispatch.renderedPrompt!, `>"${count}"<`);
           assert.equal(outcomes.filter((o) => o === "accepted").length, 1);
           assert.equal(outcomes.filter((o) => o === "coalesced").length, count - 1);
         }),
@@ -1825,7 +1825,7 @@ it.effect.each([false, true])(
           workers,
           completedLaunches,
           gateForTask: (input) =>
-            input.initialMessage?.text.includes(">immediate<") ? gate : undefined,
+            input.initialMessage?.text.includes('>"immediate"<') ? gate : undefined,
         },
       );
     });

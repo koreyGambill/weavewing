@@ -4369,6 +4369,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const base = options.task ?? existing;
         const saved = yield* Ref.make<ReadonlyArray<ScheduledTask>>([]);
         const grants: Array<ScheduledTaskUpsertInput["grant"]> = [];
+        const writers: Array<ScheduledTaskUpsertInput["createdBy"]> = [];
         const disabled = yield* Ref.make<ReadonlyArray<ProviderInstanceId>>(
           options.disabledInstanceIds ?? [],
         );
@@ -4424,6 +4425,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                         ...(input.grant == null ? {} : { grant: input.grant }),
                       };
                       if (input.grant !== undefined) grants.push(input.grant);
+                      writers.push(input.createdBy);
                       return Ref.update(saved, (all) => [...all, task]).pipe(Effect.as({ task }));
                     },
                   }),
@@ -4439,6 +4441,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           result,
           saved: (yield* Ref.get(saved)).map((task) => task.modelSelection),
           grants,
+          writers,
         };
       });
 
@@ -4479,6 +4482,17 @@ describe("OrchestratorMcpService provider resolution", () => {
           { instanceId: codexInstanceId, model: "gpt-5-mini" },
           codexSelection,
         ]);
+      }),
+    );
+
+    it.effect("saves an update to the user's task as an agent's edit", () =>
+      Effect.gen(function* () {
+        const { writers } = yield* run(
+          (mcp) =>
+            mcp.updateScheduledTask(client, { scheduledTaskId: existing.id, prompt: "Deploy." }),
+          { task: { ...existing, createdBy: "user" } },
+        );
+        assert.deepEqual(writers, ["agent"]);
       }),
     );
 

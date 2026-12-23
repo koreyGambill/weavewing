@@ -67,9 +67,11 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import { GitManagerError, GitPullRequestMaterializationError } from "@weave/contracts";
 import {
   historicalMessage,
+  inlineHistoryBudget,
   renderHistory,
   selectHistory,
 } from "@weave/provider-core/server/handoffBudget";
+import { PR_THREAD_CONTEXT_CHARS } from "@weave/provider-core/server/textGenerationPrompts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   conventionalCommitsTextGenerationPolicy,
@@ -198,7 +200,6 @@ const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
 // Shared by every background caller (backfill, settlement, cleanup), so startup discovery
 // cannot fill the git and forge process slots that foreground work also needs.
 const BRANCH_PR_LOOKUP_CONCURRENCY = 4;
-const PR_THREAD_CONTEXT_BYTES = 16_000;
 const PR_THREAD_COMMAND_OUTPUT_CHARS = 2_000;
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 
@@ -840,7 +841,7 @@ export const make = Effect.gen(function* () {
           ({ item }) => historicalMessage(limitCommandOutput(item), null) ?? [],
         ),
         coverage: "Digest of the thread that made this change, oldest first.",
-        budget: PR_THREAD_CONTEXT_BYTES,
+        budget: inlineHistoryBudget(PR_THREAD_CONTEXT_CHARS),
       });
       return selected.messages.length === 0
         ? undefined

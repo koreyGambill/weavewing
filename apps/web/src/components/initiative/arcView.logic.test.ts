@@ -12,7 +12,7 @@ import {
   type GroupMembership,
 } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
-import { arcView, keepArcViews, listedGoals } from "./arcView.logic";
+import { arcView, createArcViews, keepArcViews, listedGoals } from "./arcView.logic";
 import { closeArcQuestion } from "./closeArc";
 import { initiativeSections } from "./initiativeBrowser.logic";
 
@@ -177,6 +177,28 @@ it("keeps every arc but the one that changed", () => {
   const asked = keepArcViews(before, viewsOf(groups, [asker("a", [2])]));
   expect(asked[0]).not.toBe(before[0]);
   expect(asked[1]).toBe(before[1]);
+});
+
+it("reads again only the arcs a changed thread is about", () => {
+  const readViews = createArcViews();
+  const projection = {
+    sequence: 1,
+    groups: [group(1, null), group(2, 1), group(10, null), group(11, 10)],
+    memberships: [member(2, "worker")],
+  };
+  const read = (...threads: EnvironmentThreadShell[]) => [
+    ...readViews([{ environmentId, projection }], threads, scope).values(),
+  ];
+  const [worker, other] = [asker("worker", []), asker("other", [])];
+  const before = read(worker, other);
+  const unrelated = read(worker, { ...other, title: "Renamed" });
+  expect(unrelated[0]).toBe(before[0]);
+  expect(unrelated[1]).toBe(before[1]);
+  const working = read({ ...worker, title: "Renamed" }, other);
+  expect(working[0]!.section.rows[0]!.links[0]!.shell!.title).toBe("Renamed");
+  expect(working[1]).toBe(before[1]);
+  const asked = read(worker, asker("other", [11]));
+  expect(asked[1]!.needsYou).toBe(1);
 });
 
 it("asks before closing an arc only when something is left, and says how much", () => {

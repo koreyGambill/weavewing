@@ -182,6 +182,31 @@ export function emptyMessage(connected: ReadStates) {
   return "You need read access to view arcs.";
 }
 
+/**
+ * Whether an arc that is not here is gone, and not on a computer whose arcs cannot be read now. One
+ * named without its computer may be on any, so then every computer in use has to have answered.
+ */
+export function arcGone(
+  { groupId, environmentId }: ArcPlace,
+  connected: ReadStates,
+  environments: readonly ArcComputer[],
+  /** False until every computer this app knows is listed. */
+  knowsComputers: boolean,
+) {
+  if (groupId === null) return true;
+  if (!knowsComputers) return false;
+  return environments
+    .filter((home) =>
+      environmentId === null ? home.entry.enabled : home.environmentId === environmentId,
+    )
+    .every((home) =>
+      connected.some(
+        ({ environmentId: id, state }) =>
+          id === home.environmentId && state.kind === "readable" && state.result._tag === "Success",
+      ),
+    );
+}
+
 /** Why the arc a link or an earlier visit names is not here. */
 export function missingMessage(
   { groupId, environmentId }: ArcPlace,
@@ -206,9 +231,16 @@ export function missingMessage(
   if (candidates.length === 0 || candidates.some(isLoading)) return "Loading arc…";
   if (!candidates.some(({ state }) => state.kind === "readable"))
     return "You need read access to view this arc.";
-  return candidates.some(
-    ({ state }) => state.kind === "readable" && state.result._tag === "Failure",
-  )
-    ? "Could not load the arc."
-    : "Arc not found.";
+  if (candidates.some(({ state }) => state.kind === "readable" && state.result._tag === "Failure"))
+    return "Could not load the arc.";
+  if (environmentId !== null) return "Arc not found.";
+  // A link that names no computer may mean one that has not answered.
+  const reasons = environments
+    .filter(
+      ({ entry, environmentId: id }) =>
+        entry.enabled && !connected.some((other) => other.environmentId === id),
+    )
+    .map(unreachable);
+  if (!knowsComputers || reasons.includes(null)) return "Loading arc…";
+  return reasons[0] ? `${reasons[0]}, and this arc may be on it.` : "Arc not found.";
 }

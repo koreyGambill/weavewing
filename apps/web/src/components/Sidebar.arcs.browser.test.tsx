@@ -81,6 +81,19 @@ vi.mock(import("~/state/threadStandings"), async (original) => {
   };
 });
 
+// The chat view asks which thread it shows, once per render.
+let chatRenders = 0;
+vi.mock(import("~/hooks/useActiveThreadRef"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useActiveThreadRef: (thread) => {
+      chatRenders += 1;
+      return actual.useActiveThreadRef(thread);
+    },
+  };
+});
+
 /** Resolves once two looks in a row, half a second apart, read the same. */
 async function untilAtRest(read: () => string) {
   let last = "";
@@ -472,12 +485,15 @@ it("renders no row when a goal's note changes, and only its own when a goal is u
   expect([...rowRenders.keys()]).toEqual([loose.id]);
 });
 
-it("redraws no heading when a helper of a thread outside it starts", async () => {
+it("redraws one row, no heading and no chat when a helper of an unrelated thread starts", async () => {
   await using stack = new AsyncDisposableStack();
   const { asideHelper } = await mountArcs(stack, { blockedGoal: "with thread", aside: true });
   await expect.element(page.getByTestId("sidebar-arc-heading").first()).toBeVisible();
-  await untilAtRest(() => JSON.stringify(headingRenders));
+  await untilAtRest(() => JSON.stringify([headingRenders, chatRenders, ...rowRenders]));
+  expect(chatRenders).toBeGreaterThan(0);
   Object.assign(headingRenders, { arc: 0, folder: 0 });
+  rowRenders.clear();
+  chatRenders = 0;
   await act(() => emitThreadShell({ ...asideHelper, shell: { status: "running" } }));
   await expect
     .element(
@@ -489,6 +505,8 @@ it("redraws no heading when a helper of a thread outside it starts", async () =>
     .toBeVisible();
   console.info(`heading renders after a helper starts: ${JSON.stringify(headingRenders)}`);
   expect(headingRenders).toEqual({ arc: 0, folder: 0 });
+  expect([...rowRenders.keys()]).toEqual([asideHelper.subagentOf]);
+  expect(chatRenders).toBe(0);
 });
 
 it("hides a closed arc's symbols from screen readers while they do not fit", async () => {

@@ -19,6 +19,7 @@ import {
   initiativeGoals,
   goalStatusCounts,
   goalStripCounts,
+  initiativeGoalTree,
   initiativeRequests,
   threadGoals,
   subgoalFinishOffer,
@@ -979,6 +980,18 @@ describe("nested goals", () => {
       ["G6", false],
     ]);
     expect(names(true)).toEqual(rows.map(({ goal }) => [goal.name, false]));
+  });
+
+  it("looks at each group once, however many arcs and goals ask for their tree", () => {
+    let looks = 0;
+    const arcs = [initiative, group(6, "initiative", null, 1)];
+    const goals = [group(3, "goal", 2, 0), group(4, "goal", 1, 1), group(2, "goal", 1, 0)];
+    const groups = [...arcs, ...goals, group(7, "goal", 6, 0)].map((entry) =>
+      Object.defineProperty({ ...entry }, "kind", { get: () => (looks++, entry.kind) }),
+    );
+    const names = (arc: Group) => initiativeGoalTree(groups, arc).map(({ goal }) => goal.name);
+    expect(arcs.map(names)).toEqual([["G2", "G3", "G4"], ["G7"]]);
+    expect(looks).toBe(groups.length);
   });
 });
 

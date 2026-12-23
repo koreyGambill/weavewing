@@ -2,10 +2,11 @@ import type { EnvironmentId, Group, GroupProjection, ScopedThreadRef } from "@we
 import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../environment/index.ts";
+import { createArcReader } from "../goals/arcReader.ts";
+import { groupKey } from "../goals/goalRequests.ts";
 import { initiativesByThread, openGoalsByThread } from "../goals/goals.ts";
 import {
   arcAttention,
-  knownGroups,
   NO_ATTENTION,
   threadActivities,
   type ArcAttention,
@@ -99,23 +100,25 @@ export function createThreadStandingAtoms(input: {
     byThread(initiativesByThread),
     sameList(sameArc),
   );
+  const readAttention = createArcReader(
+    ({ projection, environmentId, arc, threads, scope, known }) =>
+      arcAttention(projection, environmentId, arc, threads, scope, known),
+  );
   const attentionAtom = steady<ArcAttention>(
     "arc-attention",
     (get) => {
-      const threads = get(input.threadShellsAtom);
-      const scope = {
-        live: get(input.liveEnvironmentIdsAtom),
-        questionsOn: get(input.waitingCardsEnvironmentIdsAtom),
-      };
-      const known = knownGroups(get(input.projectionsAtom));
-      const attention = new Map<string, ArcAttention>();
-      for (const [environmentId, projection] of get(input.projectionsAtom))
-        for (const arc of projection.groups) {
-          if (arc.kind !== "initiative") continue;
-          const asks = arcAttention(projection, environmentId, arc, threads, scope, known);
-          if (asks !== NO_ATTENTION) attention.set(arcKey(environmentId, arc.id), asks);
-        }
-      return attention;
+      const asks = readAttention(
+        Array.from(get(input.projectionsAtom), ([environmentId, projection]) => ({
+          environmentId,
+          projection,
+        })),
+        get(input.threadShellsAtom),
+        {
+          live: get(input.liveEnvironmentIdsAtom),
+          questionsOn: get(input.waitingCardsEnvironmentIdsAtom),
+        },
+      );
+      return new Map([...asks].filter(([, attention]) => attention !== NO_ATTENTION));
     },
     (left, right) =>
       arrayElementsEqual(left.needsYou, right.needsYou) &&
@@ -161,4 +164,4 @@ export function createThreadStandingAtoms(input: {
 }
 
 /** The key of an arc in the attention map. */
-export const arcKey = (environmentId: EnvironmentId, arcId: string) => `${environmentId}:${arcId}`;
+export const arcKey = groupKey;

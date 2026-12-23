@@ -1,3 +1,4 @@
+import { createArcReader } from "@weave/client-runtime/arc-reader";
 import {
   goalAsks,
   goalWorkStatus,
@@ -16,7 +17,7 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { arcNeeds } from "@weave/client-runtime/thread-activity";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import * as Equal from "effect/Equal";
-import type { InitiativeSection } from "./initiativeBrowser.logic";
+import { initiativeSection, type InitiativeSection } from "./initiativeBrowser.logic";
 
 /** What stands under a goal's name, for a goal that stands out from the others. */
 export type GoalNote =
@@ -99,6 +100,17 @@ export function arcView(
     unloaded: unavailable.some(({ reason }) => reason === "not loaded"),
   };
 }
+
+/** Reads every arc as the list shows it. Only those a changed thread is about are read again. */
+export const createArcViews = () =>
+  createArcReader(({ environmentId, projection, arc, threads, scope, known, label }) =>
+    arcView(
+      initiativeSection(environmentId, projection, arc, threads, scope, label),
+      threads,
+      scope,
+      known,
+    ),
+  );
 
 /**
  * The goals an open arc lists: the unfinished ones, or the ones a search found. One that asks

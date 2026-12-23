@@ -51,7 +51,10 @@ export function ThreadAutomationsSheet(props: {
   readonly onClose: () => void;
 }) {
   const { environmentId, id: threadId } = props.thread;
-  const context = automationThreadContext(props.thread, useThreadShells());
+  const shells = useThreadShells();
+  const context = automationThreadContext(props.thread, (id) =>
+    shells.find((shell) => shell.environmentId === environmentId && shell.id === id),
+  );
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );

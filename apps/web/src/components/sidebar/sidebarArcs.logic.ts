@@ -197,6 +197,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     heldOrder === null ? entries : holdSidebarOrder(heldOrder, entries);
   const projections = [...input.projections];
   const groups = new Map(projections.flatMap(({ groups }) => groups.map((g) => [g.id, g])));
+  const allGroups = [...groups.values()];
   const rankOf = (group: Group) => (group.status === "paused" ? 1 : 0);
   const arcs = [...groups.values()]
     .filter(
@@ -367,7 +368,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
       steady,
     );
     if (threads.length + elsewhere.length === 0) return [];
-    const goals = initiativeGoalTree([...groups.values()], group).filter(
+    const goals = initiativeGoalTree(allGroups, group).filter(
       ({ goal }) => goal.status !== "dropped",
     );
     return [

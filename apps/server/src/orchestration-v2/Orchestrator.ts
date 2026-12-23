@@ -121,6 +121,7 @@ import {
   pendingBackgroundTurnItems,
 } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
+import { blockQuote, oneLine } from "@weave/provider-core/server/quotedText";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1198,7 +1199,11 @@ const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 /** A task settled within this of its report needs no separate written time. */
 const DELEGATED_REPORT_HELD_MS = 60_000;
 
-/** The text of the message that gives a parent its finished tasks. */
+/**
+ * The text of the message that gives a parent its finished tasks. Reports that share a message are
+ * block quotes, so only Weave writes at the start of a line and no report can add another's label.
+ * `helperReportsText` quotes a lone report for the agent.
+ */
 export function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<
@@ -1212,14 +1217,15 @@ export function delegatedCompletionWakeDetail(
     .map((taskId) => ({ taskId, task: tasks.find((candidate) => candidate.id === taskId) }))
     .toSorted((left, right) => finishedAt(right.task) - finishedAt(left.task))
     .map(({ taskId, task }) => {
-      const threadLabel = task?.title?.trim() || "Untitled";
+      const threadLabel = oneLine(task?.title?.trim() || "Untitled");
       const status = task === undefined ? " reached a terminal state" : ` [${task.status}]`;
       // Always present: how long this message will wait in the parent's queue is unknown here.
       const finished =
         task?.completedAt == null ? "" : `, finished ${DateTime.formatIso(task.completedAt)}`;
       const label = `${threadLabel} (${taskId})${status}${finished}`;
       if (task?.result != null) {
-        const detail = `${label}:\n${subagentReportText(task.result, task.status)}`;
+        const report = subagentReportText(task.result, task.status);
+        const detail = `${label}:\n${taskIds.length > 1 ? blockQuote(report) : report}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
           remainingBytes -= bytes;

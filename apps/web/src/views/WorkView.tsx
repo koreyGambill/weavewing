@@ -17,7 +17,11 @@ import {
   type WorkTab,
 } from "../components/ToolSidebar.logic";
 import { cn } from "../lib/utils";
-import { sectionAddsGoal, type ArcSection } from "../components/initiative/arcSection";
+import {
+  arcOfSection,
+  sectionAddsGoal,
+  type ArcSection,
+} from "../components/initiative/arcSection";
 import { useInitiativesEnabled } from "../components/initiative/state";
 import { bitwingAvailable } from "../state/bitwing";
 import { useEnvironments } from "../state/environments";
@@ -183,7 +187,7 @@ export function WorkView({
   onInitiativeChange?: (section: ArcSection | null) => void;
 }) {
   const panelArc = useToolSidebarStore((state) => state.arc);
-  const panelAddsGoal = useToolSidebarStore((state) => sectionAddsGoal(state.revealSection));
+  const panelReveal = useToolSidebarStore((state) => state.revealSection);
   const preferredTab = selectedTab ?? DEFAULT_WORK_TAB;
   const thread = target.threadRef;
   const { allowed, off } = useWorkTabAccess(thread, thread !== null);
@@ -213,7 +217,12 @@ export function WorkView({
               <ArcPage
                 inHistory
                 section={panelArc}
-                addsGoal={panelAddsGoal}
+                addsGoal={sectionAddsGoal(panelReveal)}
+                onLinkShown={
+                  panelReveal !== null && arcOfSection(panelReveal) !== null
+                    ? () => useToolSidebarStore.getState().consumeRevealSection(panelReveal)
+                    : undefined
+                }
                 onSection={(arc) =>
                   useToolSidebarStore.getState().dispatch({ type: "selectArc", arc })
                 }
