@@ -1,6 +1,8 @@
 import { ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 
+import { arcOfSection, type ArcSection } from "./initiative/arcSection";
+
 /** The views that show one thread, in the picker's order. */
 const THREAD_VIEW_IDS = ["checklist", "links", "details"] as const;
 
@@ -548,6 +550,7 @@ const PersistedSideArea = Schema.Struct({
   workTab: Schema.optionalKey(Schema.String),
   libraryTab: Schema.optionalKey(Schema.String),
   contextTab: Schema.optionalKey(Schema.String),
+  arc: Schema.optionalKey(Schema.NullOr(Schema.String)),
   hidden: Schema.optionalKey(Schema.Unknown),
   toolOrder: Schema.optionalKey(Schema.Unknown),
   toolGroups: Schema.optionalKey(Schema.Unknown),
@@ -585,6 +588,8 @@ export interface SideAreaState {
   readonly workTab: WorkTab;
   readonly libraryTab: LibraryTab;
   readonly contextTab: ContextTab;
+  /** The arc or goal Work's Arc tab shows, kept while other tabs and views show. */
+  readonly arc: ArcSection | null;
   /** A section waiting to scroll into view. */
   readonly revealSection: ViewSectionId | null;
   /** A thread a view was opened for while navigating to it; arriving there keeps it open. */
@@ -609,6 +614,7 @@ export const INITIAL_SIDE_AREA: SideAreaState = {
   workTab: DEFAULT_WORK_TAB,
   libraryTab: DEFAULT_LIBRARY_TAB,
   contextTab: DEFAULT_CONTEXT_TAB,
+  arc: null,
   revealSection: null,
   arrival: null,
 };
@@ -623,6 +629,8 @@ export type SideAreaAction =
   | { type: "selectWorkTab"; tab: WorkTab }
   | { type: "selectLibraryTab"; tab: LibraryTab }
   | { type: "selectContextTab"; tab: ContextTab }
+  /** Shows an arc, a goal or the list alone in the Arc tab, without opening anything. */
+  | { type: "selectArc"; arc: ArcSection | null }
   | { type: "toggle" }
   | { type: "toggleStrip" }
   | { type: "toggleStripLabels" }
@@ -733,6 +741,7 @@ export function restoreSideArea(value: unknown): SideAreaState {
         contextTab(current.value.contextTab) ??
         INITIAL_SIDE_AREA.contextTab,
       toolGroups: restoreToolGroups(current.value.toolGroups, current.value.toolOrder),
+      arc: arcOfSection(current.value.arc),
       revealSection: shown?.section ?? null,
       threadView: last && isThreadViewId(last.view) ? last.view : INITIAL_SIDE_AREA.threadView,
       threadSection: last && isThreadViewId(last.view) ? (last.section ?? null) : null,
@@ -1038,6 +1047,7 @@ function withView(
     view,
     floating: state.view === view && state.floating,
     revealSection: section,
+    arc: arcOfSection(section) ?? state.arc,
     workTab: view === "work-map" ? (workTabOfSection(section) ?? state.workTab) : state.workTab,
     libraryTab:
       view === "links" ? (libraryTabOfSection(section) ?? state.libraryTab) : state.libraryTab,
@@ -1050,6 +1060,8 @@ export function transitionSideArea(state: SideAreaState, action: SideAreaAction)
   switch (action.type) {
     case "selectWorkTab":
       return { ...state, workTab: action.tab, revealSection: null };
+    case "selectArc":
+      return { ...state, arc: action.arc, revealSection: null };
     case "selectLibraryTab":
       return {
         ...state,

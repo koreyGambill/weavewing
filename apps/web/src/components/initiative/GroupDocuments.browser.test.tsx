@@ -295,7 +295,7 @@ it.each([
   setupDocuments(capability, write);
   using _platform = vi.spyOn(window.navigator, "platform", "get").mockReturnValue("Linux x86_64");
   await using screen = await render(
-    <GroupDocuments environmentId={remoteId} group={remoteGroup} initiative />,
+    <GroupDocuments environmentId={remoteId} group={remoteGroup} />,
   );
   await expect
     .element(screen.getByRole("button", { name: "New design document" }))
@@ -317,7 +317,7 @@ it("creates a Linux design document and attaches it only on a separate action", 
   server.attach.mockResolvedValue({ _tag: "Success", value: undefined });
 
   await using screen = await render(
-    <GroupDocuments environmentId={remoteId} group={remoteGroup} initiative />,
+    <GroupDocuments environmentId={remoteId} group={remoteGroup} />,
   );
   const create = screen.getByRole("button", { name: "New design document" });
   const filename = screen.getByRole("textbox", { name: "Markdown filename" });

@@ -18,6 +18,7 @@ import { useGlobalViewEnvironmentId } from "./globalViewEnvironment";
 import { makeUnavailableViewsAtom } from "./viewPermissions";
 import { ThroughputView } from "./throughput/ThroughputView";
 import { WorkView } from "./WorkView";
+import type { ArcSection } from "../components/initiative/arcSection";
 import type { ContextTab, LibraryTab, WorkTab } from "../components/ToolSidebar.logic";
 import { AutomationsTool } from "../components/automations/AutomationsTool";
 import { WaitingTool } from "../components/questions/WaitingTool";
@@ -126,8 +127,8 @@ export interface ViewDefinition {
     readonly workTab?: WorkTab;
     readonly onWorkTabChange?: (tab: WorkTab) => void;
     /** The initiative a Work tile shows; the side panel keeps its own. */
-    readonly initiative?: string | null;
-    readonly onInitiativeChange?: (section: `initiative:${string}` | null) => void;
+    readonly initiative?: ArcSection | null;
+    readonly onInitiativeChange?: (section: ArcSection | null) => void;
     /** The Library tab a tile shows; the side panel keeps its own. */
     readonly libraryTab?: LibraryTab;
     readonly onLibraryTabChange?: (tab: LibraryTab) => void;
@@ -266,7 +267,7 @@ const DEFINITIONS: { readonly [Id in RegisteredViewId]: ViewDefinition & { reado
     title: VIEW_TITLES["work-map"],
     icon: VIEW_ICONS["work-map"],
     about:
-      "Workmap draws each arc as a lane of its threads, with their subagents, goals, open questions and what each waits on, as a canvas or a list; settled threads stay hidden until you show them. Arc shows this thread's arc: its objective, threads, goals and open questions. Environments shows this thread's workspace, branch, changes, servers and Xwing environments above the work in flight across environments; Activity shows the threads it is related to and when it and its delegates ran; Pull requests checks reviews and checks; and Bitwing, where this connection may read it, shows the tickets this thread links, the group tree, search across every ticket and each ticket's description and comments, read-only.",
+      "Workmap draws each arc as a lane of its threads, with their subagents, goals, open questions and what each waits on, as a canvas or a list; settled threads stay hidden until you show them. Arc lists every arc with its goals and, beside the list, how the chosen arc or goal is going. Environments shows this thread's workspace, branch, changes, servers and Xwing environments above the work in flight across environments; Activity shows the threads it is related to and when it and its delegates ran; Pull requests checks reviews and checks; and Bitwing, where this connection may read it, shows the tickets this thread links, the group tree, search across every ticket and each ticket's description and comments, read-only.",
     scope: "global",
     compactBelowPx: 520,
     minWidthPx: 280,

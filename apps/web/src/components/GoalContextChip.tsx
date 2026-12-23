@@ -9,8 +9,8 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 /**
  * Inline chip for a cited goal, in the composer and in sent messages. It shows the goal's current
- * name when its machine is readable here, marks a goal that no longer exists, and opens the
- * goal's initiative.
+ * name when its machine is readable here, marks a goal that no longer exists, and opens the goal on
+ * its arc's page.
  */
 export function GoalContextChip(props: { record: GoalContextRecord; copyMarkdown?: string }) {
   const { record } = props;
@@ -37,7 +37,11 @@ export function GoalContextChip(props: { record: GoalContextRecord; copyMarkdown
               initiative && environment && !missing ? (
                 <button
                   type="button"
-                  onClick={() => openInitiative(record.environmentId, initiative.groupId)}
+                  onClick={() =>
+                    openInitiative(record.environmentId, initiative.groupId, {
+                      goalId: record.groupId,
+                    })
+                  }
                 />
               ) : (
                 <span tabIndex={0} />

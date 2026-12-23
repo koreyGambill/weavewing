@@ -466,6 +466,7 @@ describe("side area", () => {
       workTab: "work-map:map",
       libraryTab: "links:links",
       contextTab: "details:thread",
+      arc: null,
     });
     expect(restoreSideArea({ ...stored, view: "usage", threadView: "timeline" })).toMatchObject({
       view: "usage",

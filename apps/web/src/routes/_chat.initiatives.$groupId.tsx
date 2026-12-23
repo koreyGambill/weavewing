@@ -10,6 +10,7 @@ const isThreadId = Schema.is(ThreadId);
 
 export const Route = createFileRoute("/_chat/initiatives/$groupId")({
   validateSearch: (search: Record<string, unknown>) => ({
+    ...(typeof search.goal === "string" ? { goal: search.goal } : {}),
     ...(isEnvironmentId(search.initiativeEnvironment)
       ? { initiativeEnvironment: search.initiativeEnvironment }
       : {}),
@@ -20,6 +21,7 @@ export const Route = createFileRoute("/_chat/initiatives/$groupId")({
   beforeLoad: ({ params, search, preload }) =>
     redirectLegacyInitiativeLink(
       params.groupId,
+      search.goal,
       search.initiativeEnvironment,
       search.returnEnvironment && search.returnThread
         ? scopeThreadRef(search.returnEnvironment, search.returnThread)

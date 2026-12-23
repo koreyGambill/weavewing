@@ -66,11 +66,9 @@ function saveErrorMessage(error: unknown): string {
 export function GroupDocuments({
   environmentId,
   group,
-  initiative = false,
 }: {
   environmentId: EnvironmentId;
   group: Group;
-  initiative?: boolean;
 }) {
   const mutation = useGoalMutation(environmentId);
   const attachExternal = useAtomCommand(groupEnvironment.attachExternalDocument, {
@@ -114,20 +112,12 @@ export function GroupDocuments({
     createAllowed &&
     serverConfig?.designDocumentCreation === true &&
     group.homeProject.environmentId === environmentId;
-  const Heading = initiative ? "h3" : "h4";
 
   if (!saveDocument && !canCreate && !canAttach && links.length === 0) return null;
   return (
-    <section
-      aria-label={initiative ? "Documents" : `${group.name} documents`}
-      className={
-        initiative
-          ? "order-6 border-b border-border px-4 py-3 @3xl/initiative:order-none"
-          : "min-w-0 space-y-1"
-      }
-    >
+    <section aria-label={`${group.name} documents`} className="min-w-0 space-y-1">
       <div className="flex flex-wrap items-center justify-between gap-x-2">
-        <Heading className="text-xs font-semibold">Documents</Heading>
+        <h4 className="text-xs font-semibold">Documents</h4>
         <div className="flex flex-wrap items-center gap-1">
           {(saveDocument || canCreate) && (
             <Button

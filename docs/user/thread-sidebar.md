@@ -466,10 +466,34 @@ Token counts cover that run, which might be only part of the review.
 **Withdraw check** removes a step from the active list. Expand **Withdrawn
 checks** to inspect its history or restore it.
 
-An arc is an outcome with any number of threads. An arc can have its own lead, one agent can
-carry several arcs, and a thread needs no arc.
+An arc is an outcome with any number of threads. One agent can carry several arcs, and a thread
+needs no arc.
 
-Open **Work → Arc** or **Goals** above the composer. **By arc**
+**Work → Arc** lists every arc. Choose one to unfold its unfinished goals and read how it is going;
+choose it again to fold it. Goals keep their recorded order when their status changes, and the
+finished ones wait behind a line that counts them. A goal that needs you shows its question under its
+name, with a count of any others, and a blocked or paused one shows why. A folded arc shows only
+marks, with a number where several goals share one. Search looks through all arcs and goals.
+
+Beside the list, an arc shows its aim, how many goals are done and the last five changes. A question
+about the arc itself, which belongs to no goal, shows there too. **More** holds its threads,
+decisions, documents, tracker links, related arcs and history, and you add goals beside it. Choose a
+goal to open it instead.
+
+In a narrow panel, a small window or a phone's browser, the list and what you choose are separate
+screens. There, choosing an arc only unfolds it, and **About this arc** opens its summary. **All
+arcs** and your browser's Back button return to the list. In a wide view, Back returns to what you
+last opened. Weavewing remembers the open arc and goal when you reload.
+
+With the keyboard, use the up and down arrow keys to move through the list, right and left to unfold
+and fold, Enter to open and Escape to return to the list.
+
+When you are connected to several computers, each arc names its own. Arcs on a computer that is
+offline are not listed, and an open one says that it shows once the computer is back.
+
+In the phone app, open **Goals** in a thread to read its arcs' goals. It has no arc page.
+
+**Goals** above the composer lists goals beside the conversation. **By arc**
 shows goal counts and current activity before you expand a row. **Recent goals**
 lists goals across arcs with the most recently updated first. Choose
 **This thread** to limit the list to arcs this thread leads, belongs to
@@ -508,8 +532,8 @@ Search also checks current goal notes, status reasons, ticket links, linked
 thread titles and current decisions. It skips withdrawn choices and earlier
 versions. Open the goal to inspect its history.
 
-To share a design with the agents working on it, open the arc, or open
-a goal and choose **More → Documents**. Choose **Add document** and enter the Markdown
+To share a design with the agents working on it, open the arc or a
+goal and choose **More → Documents**. Choose **Add document** and enter the Markdown
 file’s path relative to the home project, such as `docs/design.md`, or enter an
 absolute or `~/` path on the machine hosting the environment. The form shows
 which scope applies. External attachments require filesystem read and orchestration

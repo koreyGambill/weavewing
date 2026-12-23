@@ -9,7 +9,6 @@ import {
   viewTileTab,
   type ViewSurface,
 } from "../../views/viewTiles.logic";
-import { initiativeOfSection } from "../initiative/openInitiative";
 import { DEFAULT_CONTEXT_TAB, type ViewId, type ViewTab } from "../ToolSidebar.logic";
 
 type PromotionMotion = { from: DOMRect; duration: number };
@@ -65,8 +64,7 @@ function carryInitiative(
 ) {
   if (viewId !== "work-map" || tab !== "work-map:initiative") return;
   const side = useToolSidebarStore.getState();
-  const section =
-    side.open && side.view === "work-map" ? initiativeOfSection(side.revealSection) : null;
+  const section = side.open && side.view === "work-map" ? side.arc : null;
   useRightPanelStore.getState().setViewInitiative(owner, surfaceId, section);
 }
 
@@ -134,6 +132,8 @@ export function moveViewToSidePanel(owner: ScopedThreadRef, surface: ViewSurface
     keepScope: true,
     ...(section ? { section } : {}),
   });
+  if (tab === "work-map:initiative" && !surface.initiative)
+    side.dispatch({ type: "selectArc", arc: null });
   useRightPanelStore.getState().closeSurface(owner, surface.id);
   focusSideArea();
 }

@@ -1891,7 +1891,7 @@ function OpenCommandPaletteDialog(props: {
         searchTerms: [activeInitiative.name, "arc", "initiative", "goal"],
         icon: <FolderIcon className={ITEM_ICON_CLASS} />,
         run: async () => {
-          openInitiative(initiativeEnvironmentId, activeInitiative.id, add);
+          openInitiative(initiativeEnvironmentId, activeInitiative.id, { add });
         },
       });
     }

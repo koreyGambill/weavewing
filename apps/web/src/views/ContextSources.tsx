@@ -101,7 +101,12 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
               <li key={group.id}>
                 <SourceName
                   onOpen={
-                    initiative ? () => openInitiative(environmentId, initiative.id) : undefined
+                    initiative
+                      ? () =>
+                          openInitiative(environmentId, initiative.id, {
+                            goalId: group === initiative ? null : group.id,
+                          })
+                      : undefined
                   }
                 >
                   {group.name}

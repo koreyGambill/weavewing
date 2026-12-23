@@ -299,11 +299,10 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
         : statusAt !== null
           ? { at: statusAt, kind: "status" }
           : null;
-    const subgoals = tree
-      .filter((entry) =>
-        groupAncestors(projection.groups, entry.goal).some((parent) => parent.id === goal.id),
-      )
-      .map((entry) => entry.goal);
+    // The tree lists a goal's subgoals right after it, each deeper than the goal.
+    const at = tree.findIndex((entry) => entry.goal === goal);
+    const end = tree.findIndex((entry, index) => index > at && entry.depth <= depth);
+    const subgoals = tree.slice(at + 1, end === -1 ? undefined : end).map((entry) => entry.goal);
     return {
       goal,
       depth,

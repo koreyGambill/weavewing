@@ -7,7 +7,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useEnvironmentQuery } from "../../state/query";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
-import { closeOffer } from "./initiativePage.logic";
+import { closeOffer } from "./arcPage.logic";
 import { groupTicketStates, useGoalMutation } from "./state";
 
 const DismissedSignature = Schema.NullOr(Schema.String);
@@ -46,7 +46,7 @@ export function InitiativeCloseBanner({
   const offer = open ? closeOffer(query.data, goals, dismissed) : null;
   if (!offer) return null;
   return (
-    <Alert variant="success" role="status" className="mx-4 mt-3">
+    <Alert variant="success" role="status">
       <CircleCheckIcon />
       <AlertTitle>
         {offer.count === 1

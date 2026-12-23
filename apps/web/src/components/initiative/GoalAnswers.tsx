@@ -211,12 +211,13 @@ function You({
   flagged = 0,
   onOpenMore,
   onClearMark,
+  everyAsk = false,
 }: Omit<GoalAnswersProps, "proof">) {
   const { asks, unexplained, unsure } = brief;
   const [all, setAll] = useState(false);
   const doubts = useGoalDoubts({ environmentId, ...row });
-  const leading = goalLeadingAsks(asks);
-  const hidden = goalHiddenAsksLabel(asks);
+  const leading = everyAsk ? asks : goalLeadingAsks(asks);
+  const hidden = everyAsk ? null : goalHiddenAsksLabel(asks);
   const [doubt] = doubts;
   return (
     <AnswerRow label="You">
@@ -374,6 +375,8 @@ interface GoalAnswersProps {
   readonly onOpenMore?: ((section: "note" | "flagged") => void) | undefined;
   /** Absent when the user cannot change the goal. */
   readonly onClearMark?: (() => void) | undefined;
+  /** Lists every ask, where there is room for them. */
+  readonly everyAsk?: boolean;
   /** False where the host shows the goal's checks itself. */
   readonly proof?: boolean;
 }

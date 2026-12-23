@@ -1,13 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useSearch } from "@tanstack/react-router";
 import { FlagIcon } from "lucide-react";
-import {
-  type EnvironmentId,
-  type Group,
-  type GroupProjection,
-  type ScopedThreadRef,
-} from "@weave/contracts";
-import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type { GroupProjection, ScopedThreadRef } from "@weave/contracts";
 import { goalsAsks, goalsAsksLabel } from "@weave/client-runtime/goal-brief";
 import {
   canLeadInitiative,
@@ -16,17 +10,14 @@ import {
   goalStripCounts,
   initiativeGoalTree,
   sameThread,
-  siblingOrders,
   threadGoals,
-  type InitiativeGoalRow,
   type ThreadGoalsView,
 } from "@weave/client-runtime/goals";
 import { useThreadShell, useThreadShells } from "../../state/entities";
 import { environmentsAtom } from "../../state/environments";
 import { groupProjectionsAtom } from "../../state/groups";
 import { ComposerLocalArea } from "../chat/ComposerLocalArea";
-import { Button } from "../ui/button";
-import { GoalRow, GoalStatusBadge } from "./GoalRows";
+import { GoalStatusBadge } from "./GoalRows";
 import { InitiativeBrowser } from "./InitiativeBrowser";
 import { initiativeKey, initiativeSections } from "./initiativeBrowser.logic";
 import { openInitiative } from "./openInitiative";
@@ -184,43 +175,5 @@ export function ThreadGoalsArea({
         empty="No arcs yet."
       />
     </ComposerLocalArea>
-  );
-}
-
-export function GoalList({
-  environmentId,
-  initiative,
-  threads,
-  rows,
-  allRows,
-  onAdd,
-}: {
-  environmentId: EnvironmentId;
-  initiative: Group;
-  threads: readonly EnvironmentThreadShell[];
-  rows: readonly InitiativeGoalRow[];
-  allRows: readonly InitiativeGoalRow[];
-  onAdd: (() => void) | undefined;
-}) {
-  return (
-    <>
-      {onAdd && (
-        <div className="px-3 pt-1">
-          <Button size="xs" variant="ghost" onClick={onAdd}>
-            Add goal
-          </Button>
-        </div>
-      )}
-      {rows.length === 0 && (
-        <p className="px-3 py-2 text-sm text-muted-foreground">No goals to show.</p>
-      )}
-      {rows.map((row) => (
-        <GoalRow
-          key={row.goal.id}
-          {...{ row, initiative, environmentId, threads }}
-          move={siblingOrders(allRows, row)}
-        />
-      ))}
-    </>
   );
 }

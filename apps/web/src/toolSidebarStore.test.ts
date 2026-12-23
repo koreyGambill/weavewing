@@ -138,6 +138,21 @@ describe("upgrading from the left rail", () => {
     });
   });
 
+  it("keeps the arc and goal it showed through other views and a reload", async () => {
+    const storage = memoryStorage({});
+    await load(storage);
+    vi.stubGlobal("document", { activeElement: null });
+    vi.stubGlobal("HTMLElement", Object);
+    const { dispatch } = useToolSidebarStore.getState();
+    dispatch({ type: "show", view: "work-map", section: "initiative:desk:arc:true:goal" });
+    dispatch({ type: "selectWorkTab", tab: "work-map:workmap" });
+    dispatch({ type: "show", view: "calendar" });
+    vi.unstubAllGlobals();
+    await load(storage);
+    // Asking to add a goal ends with the visit that asked.
+    expect(useToolSidebarStore.getState().arc).toBe("initiative:desk:arc:false:goal");
+  });
+
   it("starts both stores fresh from unreadable rail state", async () => {
     const loaded = await load(memoryStorage({ [RAIL_KEY]: "{not json" }));
     expect(loaded.panel).toEqual({

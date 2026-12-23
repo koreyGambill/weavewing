@@ -196,9 +196,9 @@ function GoalGuides({ depth }: { depth: number }) {
   ));
 }
 
-/** Inline start padding for a row at this depth, on top of the row's own base padding. */
-function goalIndent(depth: number, baseRem = 0) {
-  return { paddingInlineStart: `${baseRem + Math.min(depth, MAX_INDENT_DEPTH) * INDENT_REM}rem` };
+/** Inline start padding for a row at this depth. */
+function goalIndent(depth: number) {
+  return { paddingInlineStart: `${Math.min(depth, MAX_INDENT_DEPTH) * INDENT_REM}rem` };
 }
 
 function SubgoalProgress({ subgoals }: { subgoals: InitiativeGoalRow["subgoals"] }) {
@@ -271,6 +271,7 @@ export function GoalRow({
   threads,
   move,
   line,
+  heading,
   context = false,
 }: {
   row: InitiativeGoalRow;
@@ -281,6 +282,8 @@ export function GoalRow({
   move?: { previousOrder: number | undefined; nextOrder: number | undefined };
   /** Renders one line that opens the goal's details in place. */
   line?: { expanded: boolean; onToggle: () => void; attribution?: ReactNode };
+  /** Without a line, the goal has a panel of its own under this heading. */
+  heading?: ReactNode;
   /** A finished goal shown dimmed only because an open subgoal sits beneath it. */
   context?: boolean;
 }) {
@@ -563,6 +566,7 @@ export function GoalRow({
   const brief = isOpen ? goalBrief(row, { now, threads, live, archived }) : null;
   const opened = brief && (
     <OpenedGoal
+      everyAsk={!line}
       {...{ row, brief, initiative, environmentId, threads, mutation, menu, confirmation, reason }}
     >
       {details}
@@ -699,21 +703,12 @@ export function GoalRow({
     );
   }
   return (
-    <article
-      aria-label={goal.name}
-      className="relative space-y-1 border-b border-border px-3 py-2 text-sm"
-      style={goalIndent(row.depth, 0.75)}
-    >
-      <GoalGuides depth={row.depth} />
-      <div className="flex items-start gap-2">
-        <span className="flex h-5 shrink-0 items-center">
-          <WorkStatusMark status={workStatus} text={workStatusText} />
-        </span>
-        <h3 className="min-w-0 wrap-anywhere font-medium">{goal.name}</h3>
-      </div>
-      <div className="space-y-1 ps-5.5">
-        {opened}
+    <article aria-label={goal.name} className="min-w-0 space-y-5">
+      {heading}
+      {/* A panel has room for its text a step larger than a row's details. */}
+      <div className="space-y-4 ps-6.5 [--text-xs:0.8125rem] [&_dl]:space-y-4">
         <SubgoalFinishOffer environmentId={environmentId} row={row} />
+        {opened}
       </div>
     </article>
   );
@@ -730,6 +725,7 @@ function OpenedGoal({
   menu,
   confirmation,
   reason,
+  everyAsk,
   children,
 }: {
   row: InitiativeGoalRow;
@@ -741,6 +737,7 @@ function OpenedGoal({
   menu: ReactNode;
   confirmation: ReactNode;
   reason: ReactNode;
+  everyAsk: boolean;
   children: ReactNode;
 }) {
   const { goal, links, unavailable, unreadable } = row;
@@ -868,7 +865,7 @@ function OpenedGoal({
   return (
     <>
       <GoalAnswers
-        {...{ row, brief, environmentId }}
+        {...{ row, brief, environmentId, everyAsk }}
         flagged={flags.filter(({ flag }) => flag.state === "open").length}
         onOpenMore={setMoreOpen}
         onClearMark={

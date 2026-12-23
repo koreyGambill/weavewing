@@ -1,0 +1,226 @@
+import type { Atom } from "effect/reactivity";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import type { GoalAsk } from "@weave/client-runtime/goal-brief";
+import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import {
+  initiativeRequests,
+  sameThread,
+  type InitiativeGoalRow,
+} from "@weave/client-runtime/goals";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import { resolveThreadActivityTimestamp } from "@weave/client-runtime/state/thread-sort";
+import type {
+  Group,
+  GroupMembership,
+  GroupProjection,
+  GroupTicketStates,
+  ScopedProjectRef,
+} from "@weave/contracts";
+import { arcGoalsText } from "../sidebar/SidebarHeadingMarks";
+import type { EnvironmentPresentation } from "../../state/environments";
+import type { connectedGroupReadStatesAtom } from "../../state/groups";
+import type { ArcPlace } from "./arcSection";
+import type { InitiativeSection } from "./initiativeBrowser.logic";
+
+export type ReadStates = Atom.Type<typeof connectedGroupReadStatesAtom>;
+type ArcComputer = Pick<EnvironmentPresentation, "environmentId" | "label"> & {
+  readonly entry: Pick<EnvironmentPresentation["entry"], "enabled">;
+  readonly connection: Pick<EnvironmentPresentation["connection"], "phase">;
+};
+
+export type InitiativeThreadShell = Pick<
+  EnvironmentThreadShell,
+  | "environmentId"
+  | "id"
+  | "projectId"
+  | "title"
+  | "archivedAt"
+  | "settledOverride"
+  | "latestUserMessageAt"
+  | "latestRun"
+  | "updatedAt"
+>;
+
+export interface InitiativeThreadRow<T extends InitiativeThreadShell> {
+  readonly member: GroupMembership;
+  /** Undefined when the shell list does not hold the thread, as for archived or older settled ones. */
+  readonly shell: T | undefined;
+  /** ISO time of the thread's last activity, or null when its shell is not loaded. */
+  readonly activity: string | null;
+}
+
+const isSettled = (shell: InitiativeThreadShell | undefined) =>
+  shell === undefined || shell.archivedAt !== null || shell.settledOverride === "settled";
+
+/**
+ * The threads on an arc or any of its goals, each once, split into the ones still in play and the
+ * settled ones, each with the most recently active first.
+ */
+export function initiativeThreadRows<T extends InitiativeThreadShell>(
+  projection: Pick<GroupProjection, "memberships">,
+  groupIds: ReadonlySet<Group["id"]>,
+  shells: readonly T[],
+) {
+  const members = new Map<string, GroupMembership>();
+  for (const member of projection.memberships) {
+    if (!groupIds.has(member.groupId)) continue;
+    const key = scopedThreadKey(member.thread);
+    // Watching the arc says less than working on one of its goals.
+    if (!members.has(key) || member.relation === "member") members.set(key, member);
+  }
+  const rows: InitiativeThreadRow<T>[] = [...members.values()].map((member) => {
+    const shell = shells.find((candidate) =>
+      sameThread(member.thread, {
+        environmentId: candidate.environmentId,
+        threadId: candidate.id,
+      }),
+    );
+    return {
+      member,
+      shell,
+      activity: shell ? resolveThreadActivityTimestamp(shell) : null,
+    };
+  });
+  const sorted = rows.toSorted(
+    (a, b) =>
+      (b.activity ? Date.parse(b.activity) : 0) - (a.activity ? Date.parse(a.activity) : 0) ||
+      a.member.order - b.member.order,
+  );
+  return {
+    active: sorted.filter((row) => !isSettled(row.shell)),
+    settled: sorted.filter((row) => isSettled(row.shell)),
+  };
+}
+
+/** How many of an arc's goals are done, leaving out the dropped ones. */
+export function arcProgress(rows: ReadonlyArray<Pick<InitiativeGoalRow, "goal">>) {
+  const counted = rows.filter(({ goal }) => goal.status !== "dropped");
+  const progress = {
+    done: counted.filter(({ goal }) => goal.status === "done").length,
+    total: counted.length,
+  };
+  return { ...progress, text: arcGoalsText(progress) };
+}
+
+/** Questions tagged with the arc itself, which none of its goals shows. */
+export function arcOwnAsks(
+  { projection, environmentId, initiative, rows }: InitiativeSection,
+  threads: Parameters<typeof initiativeRequests>[3],
+  scope: GoalRequestScope,
+): GoalAsk[] {
+  const ofGoals = new Set(rows.flatMap(({ requests }) => requests.map(({ id }) => id)));
+  return initiativeRequests(projection, environmentId, initiative, threads, scope)
+    .requests.filter(({ id }) => !ofGoals.has(id))
+    .map((request) => ({
+      kind: "question",
+      id: request.id,
+      text: request.title,
+      at: request.since,
+      thread: request.thread,
+      request,
+    }));
+}
+
+/** The home project first, then each other project an initiative thread belongs to. */
+export function initiativeProjects(
+  initiative: Pick<Group, "homeProject">,
+  shells: ReadonlyArray<InitiativeThreadShell | undefined>,
+): ScopedProjectRef[] {
+  const refs = [initiative.homeProject];
+  for (const shell of shells) {
+    if (
+      shell &&
+      !refs.some(
+        (ref) => ref.environmentId === shell.environmentId && ref.projectId === shell.projectId,
+      )
+    )
+      refs.push({ environmentId: shell.environmentId, projectId: shell.projectId });
+  }
+  return refs;
+}
+
+/** Other initiatives that share at least one thread with this one, most shared first. */
+export function relatedInitiatives(
+  projection: Pick<GroupProjection, "groups" | "memberships">,
+  initiative: Pick<Group, "id">,
+) {
+  const own = new Set(
+    projection.memberships
+      .filter((member) => member.groupId === initiative.id)
+      .map((member) => scopedThreadKey(member.thread)),
+  );
+  const shared = new Map<Group["id"], number>();
+  for (const member of projection.memberships) {
+    if (member.groupId !== initiative.id && own.has(scopedThreadKey(member.thread)))
+      shared.set(member.groupId, (shared.get(member.groupId) ?? 0) + 1);
+  }
+  return projection.groups
+    .filter((group) => group.kind === "initiative" && shared.has(group.id))
+    .map((group) => ({ group, shared: shared.get(group.id)! }))
+    .toSorted((a, b) => b.shared - a.shared || a.group.name.localeCompare(b.group.name));
+}
+
+/**
+ * Whether to offer closing the initiative. Every linked ticket must be known done and every goal
+ * done or dropped, and a dismissal holds only for the set of tickets that was linked when "Not yet"
+ * was chosen.
+ */
+export function closeOffer(
+  states: GroupTicketStates | null,
+  goals: readonly Pick<Group, "status">[],
+  dismissed: string | null,
+): { readonly count: number; readonly signature: string } | null {
+  if (!states?.length || !states.every((state) => state.done === true)) return null;
+  if (!goals.every((goal) => goal.status === "done" || goal.status === "dropped")) return null;
+  const signature = states
+    .map((state) => state.linkId)
+    .toSorted()
+    .join(",");
+  return signature === dismissed ? null : { count: states.length, signature };
+}
+
+/** A computer this app knows and cannot reach now. */
+export function isOffline(environment: ArcComputer) {
+  return (
+    environment.entry.enabled &&
+    environment.connection.phase !== "connected" &&
+    environment.connection.phase !== "connecting"
+  );
+}
+
+const isLoading = ({ state }: ReadStates[number]) =>
+  state.kind === "loading" || (state.kind === "readable" && state.result._tag === "Initial");
+
+/** Why the list holds no arc. */
+export function emptyMessage(connected: ReadStates) {
+  if (connected.length === 0) return "No connected environments.";
+  if (connected.some(isLoading)) return "Loading arcs…";
+  if (connected.some(({ state }) => state.kind === "readable" && state.result._tag === "Success"))
+    return "No arcs yet.";
+  if (connected.some(({ state }) => state.kind === "readable")) return "Could not load arcs.";
+  return "You need read access to view arcs.";
+}
+
+/** Why the arc a link or an earlier visit names is not here. */
+export function missingMessage(
+  { groupId, environmentId }: ArcPlace,
+  connected: ReadStates,
+  environments: readonly ArcComputer[],
+) {
+  if (groupId === null) return "Arc not found.";
+  const candidates =
+    environmentId === null
+      ? connected
+      : connected.filter((candidate) => candidate.environmentId === environmentId);
+  const home = environments.find((candidate) => candidate.environmentId === environmentId);
+  if (candidates.length === 0 && home && isOffline(home))
+    return `${home.label} is offline. This arc shows once that computer is back.`;
+  if (candidates.length === 0 || candidates.some(isLoading)) return "Loading arc…";
+  if (!candidates.some(({ state }) => state.kind === "readable"))
+    return "You need read access to view this arc.";
+  return candidates.some(
+    ({ state }) => state.kind === "readable" && state.result._tag === "Failure",
+  )
+    ? "Could not load the arc."
+    : "Arc not found.";
+}

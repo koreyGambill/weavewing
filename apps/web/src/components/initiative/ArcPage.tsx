@@ -1,0 +1,453 @@
+import { useAtomValue } from "@effect/atom-react";
+import { siblingOrders } from "@weave/client-runtime/goals";
+import { goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
+import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type { EnvironmentId, Group, GroupId } from "@weave/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { ChevronLeftIcon } from "lucide-react";
+import { useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { cn } from "../../lib/utils";
+import { useThreadShells } from "../../state/entities";
+import { environmentsAtom, type EnvironmentPresentation } from "../../state/environments";
+import { connectedGroupReadStatesAtom } from "../../state/groups";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { WorkStatusMark } from "../WorkStatusMark";
+import { ArcBranch, arcRowId } from "./ArcList";
+import { emptyMessage, isOffline, missingMessage, type ReadStates } from "./arcPage.logic";
+import { arcPlace, arcSection, type ArcSection } from "./arcSection";
+import { ArcSummary } from "./ArcSummary";
+import { GoalRow } from "./GoalRows";
+import {
+  filterInitiatives,
+  initiativeSections,
+  type InitiativeSection,
+} from "./initiativeBrowser.logic";
+import { useGoalRequestScope, useInitiativesEnabled, useLiveShellEnvironments } from "./state";
+import { useArcHistory } from "./useArcHistory";
+
+const noConnections = Atom.make<ReadStates>([]);
+
+/** Every arc with its goals on one side, and the arc or goal chosen there on the other. */
+export function ArcPage(props: ArcPageProps) {
+  const enabled = useInitiativesEnabled();
+  const connected = useAtomValue(enabled ? connectedGroupReadStatesAtom : noConnections);
+  const environments = useAtomValue(environmentsAtom);
+  const threads = useThreadShells(enabled);
+  const scope = useGoalRequestScope();
+  if (!enabled)
+    return (
+      <p role="status" className="p-3 text-sm text-muted-foreground">
+        Arcs are turned off.
+      </p>
+    );
+  const several = connected.length > 1;
+  const arcs = connected.flatMap(({ environmentId, state }) => {
+    const projection =
+      state.kind === "readable" ? AsyncResult.getOrElse(state.result, () => null) : null;
+    if (!projection) return [];
+    const label = several
+      ? environments.find((candidate) => candidate.environmentId === environmentId)?.label
+      : undefined;
+    return initiativeSections(environmentId, projection, threads, scope, null, label);
+  });
+  // Choosing something renders the panes again, but must not work out every arc again.
+  return <ArcPanes {...props} {...{ arcs, connected, environments, threads, scope }} />;
+}
+
+interface ArcPageProps {
+  /** Tells this page's entries in the browser's history from those of another panel or tile. */
+  host: string;
+  section: ArcSection | null;
+  /** Opens with the form that adds a goal to the arc. */
+  addsGoal?: boolean;
+  onSection: (section: ArcSection | null) => void;
+}
+
+function ArcPanes({
+  host,
+  section,
+  addsGoal = false,
+  onSection,
+  arcs,
+  connected,
+  environments,
+  threads,
+  scope,
+}: ArcPageProps & {
+  arcs: readonly InitiativeSection[];
+  connected: ReadStates;
+  environments: readonly EnvironmentPresentation[];
+  threads: readonly EnvironmentThreadShell[];
+  scope: GoalRequestScope;
+}) {
+  const [search, setSearch] = useState("");
+  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
+  /** The arc last unfolded because it was chosen. */
+  const [arrived, setArrived] = useState<string>();
+  const [focusedRow, setFocusedRow] = useState<string | null>(null);
+  const root = useRef<HTMLElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+
+  const place = section === null ? null : arcPlace(section);
+  const chosen =
+    place === null
+      ? undefined
+      : arcs.find(
+          ({ initiative, environmentId }) =>
+            initiative.id === place.groupId &&
+            (place.environmentId === null || environmentId === place.environmentId),
+        );
+  const chosenGoalId = place?.view.kind === "goal" ? place.view.id : null;
+  const chosenGoal = chosen?.rows.find(({ goal }) => goal.id === chosenGoalId);
+  if (arrived !== chosen?.key) {
+    setArrived(chosen?.key);
+    if (chosen) setFolds(new Map(folds).set(chosen.key, true));
+  }
+  /** Where one side fits, whether it is the chosen thing; an arc alone stays in the list. */
+  const detail = place !== null && (place.view.kind !== "list" || chosen === undefined);
+
+  const query = search.trim().toLowerCase();
+  const matches =
+    query === ""
+      ? arcs
+      : filterInitiatives(arcs, false, "all", query).map(({ section, rows }) => ({
+          ...section,
+          rows,
+        }));
+  const listed = [
+    ...matches.filter(({ closed }) => !closed),
+    ...matches.filter(({ closed }) => closed),
+  ];
+  const isOpen = (key: string) => query !== "" || folds.get(key) === true;
+  const chosenRow =
+    chosen && listed.some(({ key }) => key === chosen.key)
+      ? arcRowId(chosen.key, isOpen(chosen.key) ? (chosenGoal?.goal.id ?? "") : "")
+      : null;
+  const tabRow = focusedRow ?? chosenRow ?? (listed[0] ? arcRowId(listed[0].key) : null);
+
+  function holdsFocus() {
+    const { activeElement } = document;
+    return activeElement === document.body || root.current?.contains(activeElement) === true;
+  }
+  const sideBySide = () =>
+    panel.current?.offsetParent != null && list.current?.offsetParent != null;
+  function rowElement(id: string | null) {
+    return id === null
+      ? null
+      : list.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`);
+  }
+  function focusRow() {
+    (
+      rowElement(focusedRow) ??
+      rowElement(chosenRow) ??
+      list.current?.querySelector<HTMLElement>("[data-row]")
+    )?.focus();
+  }
+  /** Gives focus to the side that shows when the one that had it is gone. */
+  function focusVisibleSide() {
+    const { activeElement } = document;
+    if (
+      activeElement instanceof HTMLElement &&
+      activeElement !== document.body &&
+      activeElement.checkVisibility()
+    )
+      return;
+    if (list.current?.offsetParent != null) focusRow();
+    else panel.current?.focus();
+  }
+  const history = useArcHistory(host, section, (returned) => {
+    const held = holdsFocus();
+    flushSync(() => onSection(returned));
+    if (held) focusVisibleSide();
+  });
+
+  function show(next: ArcSection) {
+    if (next !== section) history.push(next, !detail);
+    flushSync(() => onSection(next));
+    if (panel.current) panel.current.scrollTop = 0;
+    focusVisibleSide();
+  }
+  function back() {
+    if (sideBySide()) focusRow();
+    else if (!history.backToList() && chosen)
+      show(arcSection(chosen.environmentId, chosen.initiative.id));
+    else if (!chosen) {
+      flushSync(() => onSection(null));
+      focusVisibleSide();
+    }
+  }
+
+  const fold = useStableCallback(({ key }: InitiativeSection, open: boolean) => {
+    setFolds(new Map(folds).set(key, open));
+    if (!open && focusedRow?.startsWith(key)) setFocusedRow(arcRowId(key));
+  });
+  const pressArc = useStableCallback((arc: InitiativeSection) => {
+    const open = isOpen(arc.key);
+    const next = arcSection(arc.environmentId, arc.initiative.id);
+    if (!sideBySide()) {
+      fold(arc, !open);
+      // Remembered, but still in the list, so Back has nothing to undo.
+      if (!open) onSection(next);
+      return;
+    }
+    const shown = chosen?.key === arc.key && chosenGoalId === null;
+    fold(arc, !open || !shown);
+    if (!shown) show(next);
+  });
+  const pressGoal = useStableCallback((arc: InitiativeSection, id: string) =>
+    show(arcSection(arc.environmentId, arc.initiative.id, { kind: "goal", id })),
+  );
+  const pressSummary = useStableCallback(({ environmentId, initiative }: InitiativeSection) =>
+    show(arcSection(environmentId, initiative.id, { kind: "summary" })),
+  );
+  const focused = useStableCallback((row: string) => setFocusedRow(row));
+
+  function onListKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-row]")].filter(
+      (row) => row.offsetParent !== null,
+    );
+    const at = rows.findIndex((row) => row === event.target);
+    const row = rows[at];
+    if (!row) return;
+    const arc = arcs.find(({ key }) => key === row.dataset.arc);
+    const level = Number(row.ariaLevel);
+    const expanded = row.getAttribute("aria-expanded");
+    switch (event.key) {
+      case "ArrowDown":
+        rows[at + 1]?.focus();
+        break;
+      case "ArrowUp":
+        rows[at - 1]?.focus();
+        break;
+      case "Home":
+        rows[0]?.focus();
+        break;
+      case "End":
+        rows.at(-1)?.focus();
+        break;
+      case "ArrowRight":
+        if (expanded === "false" && arc) fold(arc, true);
+        else if (Number(rows[at + 1]?.ariaLevel) > level) rows[at + 1]?.focus();
+        break;
+      case "ArrowLeft":
+        if (expanded === "true" && arc) fold(arc, false);
+        else
+          rows
+            .slice(0, at)
+            .findLast((other) => Number(other.ariaLevel) < level)
+            ?.focus();
+        break;
+      case "Enter":
+      case " ":
+        row.click();
+        // Opening a goal goes on to read it; an arc's row keeps focus to fold it again.
+        if (expanded === null && row.getAttribute("aria-selected") === "true" && sideBySide())
+          panel.current?.focus();
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+  }
+
+  const offline = environments.filter(isOffline);
+  const firstClosed = listed.findIndex(({ closed }) => closed);
+  return (
+    <section ref={root} aria-label="Arc" className="@container/arcs flex min-h-0 min-w-0 flex-1">
+      <div
+        className={cn(
+          "min-h-0 min-w-0 flex-1 flex-col @min-[44rem]/arcs:flex @min-[44rem]/arcs:w-[clamp(18rem,30%,24rem)] @min-[44rem]/arcs:flex-none @min-[44rem]/arcs:border-e @min-[44rem]/arcs:border-border/60",
+          detail ? "hidden" : "flex",
+        )}
+      >
+        <div className="shrink-0 px-3 pt-1 pb-2">
+          <Input
+            type="search"
+            size="compact"
+            aria-label="Search arcs and goals"
+            placeholder="Search arcs and goals"
+            maxLength={512}
+            value={search}
+            onChange={(event) => {
+              setSearch(event.currentTarget.value);
+              setFocusedRow(null);
+            }}
+          />
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-8">
+          <div ref={list} role="tree" aria-label="Arcs and goals" onKeyDown={onListKey}>
+            {listed.map((arc, index) => (
+              <div key={arc.key} role="presentation">
+                {index === firstClosed && (
+                  <p
+                    aria-hidden
+                    className="px-2.5 pt-4 pb-1 text-xs leading-5 font-semibold text-muted-foreground"
+                  >
+                    Finished
+                  </p>
+                )}
+                <ArcBranch
+                  section={arc}
+                  open={isOpen(arc.key)}
+                  everyGoal={query !== ""}
+                  selected={arc.key !== chosen?.key ? null : (chosenGoal?.goal.id ?? "arc")}
+                  tabRow={tabRow?.startsWith(arc.key) ? tabRow : null}
+                  threads={threads}
+                  scope={scope}
+                  onArc={pressArc}
+                  onFold={fold}
+                  onGoal={pressGoal}
+                  onSummary={pressSummary}
+                  onFocusRow={focused}
+                />
+              </div>
+            ))}
+          </div>
+          {listed.length === 0 && (
+            <p role="status" className="px-2.5 py-1 text-sm text-muted-foreground">
+              {query === "" ? emptyMessage(connected) : "No matching arcs."}
+            </p>
+          )}
+          {offline.map(({ environmentId, label }) => (
+            <p key={environmentId} className="px-2.5 pt-3 text-xs text-muted-foreground">
+              {label} is offline, so its arcs are not listed.
+            </p>
+          ))}
+        </div>
+      </div>
+      <div
+        ref={panel}
+        tabIndex={-1}
+        role="region"
+        aria-label="Details"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          // A dialog or menu opened from here sits outside it, and closes itself.
+          if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target))
+            return;
+          event.preventDefault();
+          back();
+        }}
+        className={cn(
+          "@container/detail min-h-0 min-w-0 flex-1 overflow-y-auto outline-none @min-[44rem]/arcs:block",
+          !detail && "hidden",
+        )}
+      >
+        <div className="px-2 pt-1 @min-[44rem]/arcs:hidden">
+          <Button size="sm" variant="ghost" onClick={back}>
+            <ChevronLeftIcon />
+            All arcs
+          </Button>
+        </div>
+        <div
+          key={`${chosen?.key} ${chosenGoalId}`}
+          className="max-w-3xl px-4 pt-2 pb-10 @min-[36rem]/detail:px-8 @min-[36rem]/detail:pt-4"
+        >
+          {chosen && chosenGoal ? (
+            <GoalRow
+              row={chosenGoal}
+              initiative={chosen.initiative}
+              environmentId={chosen.environmentId}
+              threads={threads}
+              move={siblingOrders(chosen.rows, chosenGoal)}
+              heading={
+                <GoalHeading
+                  arc={chosen}
+                  row={chosenGoal}
+                  threads={threads}
+                  onArc={() =>
+                    sideBySide()
+                      ? show(arcSection(chosen.environmentId, chosen.initiative.id))
+                      : pressSummary(chosen)
+                  }
+                  onGoal={(goal) => pressGoal(chosen, goal.id)}
+                />
+              }
+            />
+          ) : chosen ? (
+            <>
+              {chosenGoalId !== null && (
+                <p role="status" className="pb-4 text-sm text-muted-foreground">
+                  That goal is no longer in this arc.
+                </p>
+              )}
+              <ArcSummary
+                section={chosen}
+                {...{ threads, scope, addsGoal }}
+                onAdded={() => onSection(section)}
+                onArc={(environmentId: EnvironmentId, groupId: GroupId) =>
+                  show(
+                    arcSection(
+                      environmentId,
+                      groupId,
+                      sideBySide() ? undefined : { kind: "summary" },
+                    ),
+                  )
+                }
+                onGoal={(goalId) => pressGoal(chosen, goalId)}
+              />
+            </>
+          ) : (
+            <p role="status" className="text-sm text-muted-foreground">
+              {place === null
+                ? "Choose an arc to see how it is going."
+                : missingMessage(place, connected, environments)}
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const CRUMB =
+  "min-w-0 cursor-pointer truncate rounded-sm text-start outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+function GoalHeading({
+  arc,
+  row,
+  threads,
+  onArc,
+  onGoal,
+}: {
+  arc: InitiativeSection;
+  row: InitiativeSection["rows"][number];
+  threads: Parameters<typeof goalWorkStatus>[1]["threads"];
+  onArc: () => void;
+  onGoal: (goal: Group) => void;
+}) {
+  const live = useLiveShellEnvironments();
+  const status = goalWorkStatus(row, { threads, live });
+  const parent = arc.rows.find(({ goal }) => goal.id === row.goal.parentId)?.goal;
+  return (
+    <header>
+      <p className="flex min-w-0 items-baseline gap-1.5 ps-6.5 pb-1 text-xs leading-5 text-muted-foreground">
+        <button type="button" className={cn(CRUMB, parent && "max-w-1/2 shrink-0")} onClick={onArc}>
+          {arc.initiative.name}
+        </button>
+        {parent && (
+          <>
+            <span aria-hidden>/</span>
+            <button type="button" className={CRUMB} onClick={() => onGoal(parent)}>
+              {parent.name}
+            </button>
+          </>
+        )}
+      </p>
+      <div className="flex min-w-0 items-start gap-2.5">
+        <span className="flex h-7 items-center">
+          <WorkStatusMark status={status} text={goalWorkStatusText(row, status)} size="md" />
+        </span>
+        <h2 className="min-w-0 text-xl leading-7 font-semibold tracking-tight wrap-anywhere select-text">
+          {row.goal.name}
+        </h2>
+      </div>
+    </header>
+  );
+}

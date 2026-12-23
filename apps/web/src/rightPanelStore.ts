@@ -33,6 +33,7 @@ import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
+import type { ArcSection } from "./components/initiative/arcSection";
 import type { ContextTab, ViewId, ViewTab } from "./components/ToolSidebar.logic";
 import {
   normalizeStoredViewTabId,
@@ -146,7 +147,7 @@ export type RightPanelSurface =
       viewId: ViewId;
       threadRef?: ScopedThreadRef;
       /** The initiative an Initiative tile shows while open; never stored, so it ends with the tile. */
-      initiative?: `initiative:${string}`;
+      initiative?: ArcSection;
       /** The tab a Context tile shows while open; never stored, so a reload shows Thread again. */
       contextTab?: ContextTab;
     };
@@ -307,7 +308,7 @@ interface RightPanelStoreState {
   setViewInitiative: (
     ref: ScopedThreadRef,
     surfaceId: string,
-    initiative: `initiative:${string}` | null,
+    initiative: ArcSection | null,
   ) => void;
   /** Shows `tab` in the open Context tile `surfaceId`. */
   setViewContextTab: (ref: ScopedThreadRef, surfaceId: string, tab: ContextTab) => void;

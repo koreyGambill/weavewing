@@ -1,38 +1,37 @@
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
-
-/** The Work section that shows an initiative, with its add-thread form open when `add` is set. */
-export function initiativeSection(
-  environmentId: EnvironmentId | null,
-  groupId: string,
-  add = false,
-): `initiative:${string}` {
-  return `initiative:${encodeURIComponent(environmentId ?? "")}:${encodeURIComponent(groupId)}:${add}`;
-}
-
-/** The initiative a side panel section shows, without its add-thread form, else null. */
-export function initiativeOfSection(section: string | null): `initiative:${string}` | null {
-  if (!section?.startsWith("initiative:")) return null;
-  const [, environment = "", group = ""] = section.split(":");
-  return group ? `initiative:${environment}:${group}:false` : null;
-}
+import { arcSection } from "./arcSection";
 
 /**
- * Shows an initiative in Work's Initiative tab in the side panel, or why it cannot. Without an environment it shows the first
- * connected one holding the initiative; with `arrivingAt` it stays open on arrival at that thread.
+ * Shows an arc, or one goal in it, in Work's Arc tab in the side panel, or why it cannot. Without an
+ * environment it shows the first connected one holding the arc.
  */
 export function openInitiative(
   environmentId: EnvironmentId | null,
   groupId: string,
-  add = false,
-  arrivingAt: ScopedThreadRef | null = null,
+  {
+    goalId = null,
+    add = false,
+    arrivingAt = null,
+  }: {
+    readonly goalId?: string | null;
+    /** Opens the form that adds a goal. */
+    readonly add?: boolean;
+    /** The thread being navigated to, where the panel stays open on arrival. */
+    readonly arrivingAt?: ScopedThreadRef | null;
+  } = {},
 ) {
   const context = readSideAreaContext();
   const thread = arrivingAt ?? context.selected;
   useToolSidebarStore.getState().dispatch({
     type: "show",
     view: "work-map",
-    section: initiativeSection(environmentId, groupId, add),
+    section: arcSection(
+      environmentId,
+      groupId,
+      goalId === null ? { kind: "list" } : { kind: "goal", id: goalId },
+      add,
+    ),
     ...(thread ? { thread } : {}),
     ...(arrivingAt ? { arriving: true, context } : {}),
   });

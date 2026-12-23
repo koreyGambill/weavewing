@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationReadScope, type ScopedThreadRef } from "@weave/contracts";
 import { Tabs } from "@base-ui/react/tabs";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { lazy, Suspense, type ReactNode } from "react";
 
 import { PullRequestListGhost } from "../components/pullRequest/PullRequestGhosts";
@@ -17,7 +18,7 @@ import {
   type WorkTab,
 } from "../components/ToolSidebar.logic";
 import { cn } from "../lib/utils";
-import { initiativeSection } from "../components/initiative/openInitiative";
+import { sectionAddsGoal, type ArcSection } from "../components/initiative/arcSection";
 import { useInitiativesEnabled } from "../components/initiative/state";
 import { bitwingAvailable } from "../state/bitwing";
 import { useEnvironments } from "../state/environments";
@@ -37,8 +38,8 @@ import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 const PullRequestsTool = lazy(async () => ({
   default: (await import("../components/pullRequest/PullRequestsTool")).PullRequestsTool,
 }));
-const InitiativeTool = lazy(async () => ({
-  default: (await import("../components/initiative/InitiativePage")).InitiativeTool,
+const ArcPage = lazy(async () => ({
+  default: (await import("../components/initiative/ArcPage")).ArcPage,
 }));
 const BitwingTool = lazy(async () => ({
   default: (await import("../components/bitwing/BitwingTool")).BitwingTool,
@@ -179,10 +180,11 @@ export function WorkView({
   workTab?: WorkTab;
   onWorkTabChange?: (tab: WorkTab) => void;
   /** The initiative section a tile shows; the side panel keeps its own. */
-  initiative?: string | null;
-  onInitiativeChange?: (section: `initiative:${string}` | null) => void;
+  initiative?: ArcSection | null;
+  onInitiativeChange?: (section: ArcSection | null) => void;
 }) {
-  const panelSection = useToolSidebarStore((state) => state.revealSection);
+  const panelArc = useToolSidebarStore((state) => state.arc);
+  const panelAddsGoal = useToolSidebarStore((state) => sectionAddsGoal(state.revealSection));
   const preferredTab = selectedTab ?? DEFAULT_WORK_TAB;
   const thread = target.threadRef;
   const { allowed, off } = useWorkTabAccess(thread, thread !== null);
@@ -209,22 +211,20 @@ export function WorkView({
         {tab === "work-map:initiative" ? (
           <Suspense fallback={<TabLoading />}>
             {host === "panel" ? (
-              <InitiativeTool
-                thread={thread}
-                section={panelSection}
-                onBrowse={() => {
-                  if (panelSection)
-                    useToolSidebarStore.getState().consumeRevealSection(panelSection);
-                }}
+              <ArcPage
+                host="panel"
+                section={panelArc}
+                addsGoal={panelAddsGoal}
+                onSection={(arc) =>
+                  useToolSidebarStore.getState().dispatch({ type: "selectArc", arc })
+                }
               />
             ) : (
-              <InitiativeTool
-                thread={thread}
+              <ArcPage
+                // Another thread's tile is another page, so going back to it does not change this one.
+                host={`tile:${thread ? scopedThreadKey(thread) : ""}`}
                 section={initiative}
-                onBrowse={() => onInitiativeChange?.(null)}
-                onSelect={(environmentId, groupId) =>
-                  onInitiativeChange?.(initiativeSection(environmentId, groupId))
-                }
+                onSection={(arc) => onInitiativeChange?.(arc)}
               />
             )}
           </Suspense>

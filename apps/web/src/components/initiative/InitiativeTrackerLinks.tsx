@@ -21,7 +21,6 @@ import {
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { TrackerLink } from "./TrackerLink";
-import { InitiativeBlock } from "./InitiativeBlock";
 import { useGoalMutation } from "./state";
 
 const isTrackerLink = Schema.is(GroupTrackerLinkInput);
@@ -42,25 +41,9 @@ export function InitiativeTrackerLinks({
   const mutation = useGoalMutation(environmentId);
   const [adding, setAdding] = useState(false);
   const { trackerLinks, id: groupId } = initiative;
-  if (!mutation.allowed && !trackerLinks.length) return null;
   return (
-    <InitiativeBlock
-      title="Tracker links"
-      count={trackerLinks.length}
-      className="order-6"
-      action={
-        mutation.allowed && (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={trackerLinks.length >= MAX_GROUP_TRACKER_LINKS}
-            onClick={() => setAdding(true)}
-          >
-            Add tracker link
-          </Button>
-        )
-      }
-    >
+    <div className="space-y-1">
+      {trackerLinks.length === 0 && <p className="text-muted-foreground">No tracker links yet.</p>}
       <ul className="space-y-1">
         {trackerLinks.map((link) => (
           <li key={link.id} className="flex min-h-6 items-center gap-2">
@@ -88,6 +71,16 @@ export function InitiativeTrackerLinks({
           </li>
         ))}
       </ul>
+      {mutation.allowed && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={trackerLinks.length >= MAX_GROUP_TRACKER_LINKS}
+          onClick={() => setAdding(true)}
+        >
+          Add tracker link
+        </Button>
+      )}
       {mutation.error && <p role="alert">{mutation.error}</p>}
       {adding && mutation.allowed && (
         <TrackerLinkEditor
@@ -96,7 +89,7 @@ export function InitiativeTrackerLinks({
           onClose={() => setAdding(false)}
         />
       )}
-    </InitiativeBlock>
+    </div>
   );
 }
 

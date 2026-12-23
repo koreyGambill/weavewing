@@ -84,15 +84,20 @@ export function redirectLegacyPullRequestsLink(
 }
 
 /**
- * Opens a retired `/initiatives/<id>` link in Work's Initiative tab, beside the thread it named to
+ * Opens an `/initiatives/<id>` link, or the goal it names, in Work's Arc tab, beside the thread it named to
  * return to when it named one.
  */
 export function redirectLegacyInitiativeLink(
   groupId: string,
+  goalId: string | undefined,
   environmentId: EnvironmentId | undefined,
   returnTo: ScopedThreadRef | null,
   preload: boolean,
 ): never {
-  if (!preload) openInitiative(environmentId ?? null, groupId, false, returnTo);
+  if (!preload)
+    openInitiative(environmentId ?? null, groupId, {
+      goalId: goalId ?? null,
+      arrivingAt: returnTo,
+    });
   throw stayBeside(returnTo ?? undefined);
 }

@@ -8,14 +8,18 @@ import {
   type Group,
   type GroupMembership,
 } from "@weave/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 import {
   closeOffer,
+  emptyMessage,
+  missingMessage,
   initiativeProjects,
   initiativeThreadRows,
   relatedInitiatives,
   type InitiativeThreadShell,
-} from "./initiativePage.logic";
+  type ReadStates,
+} from "./arcPage.logic";
 
 const environmentId = EnvironmentId.make("env");
 const home = ProjectId.make("home");
@@ -55,24 +59,23 @@ const member = (groupId: GroupId, threadId: string): GroupMembership => ({
 
 const initiative = {
   id: initiativeId,
-  leadThread: { environmentId, threadId: ThreadId.make("lead") },
   homeProject: { environmentId, projectId: home },
 };
 
 describe("initiative threads", () => {
-  it("puts the lead first, then the most recent, and moves settled and unloaded threads apart", () => {
+  it("puts the most recent first and moves settled and unloaded threads apart", () => {
     const memberships = ["old", "lead", "recent", "settled", "archived", "missing"].map((id) =>
       member(initiativeId, id),
     );
-    const { active, settled } = initiativeThreadRows({ memberships }, initiative, [
+    const { active, settled } = initiativeThreadRows({ memberships }, new Set([initiativeId]), [
       shell("old", 1),
       shell("lead", 2),
       shell("recent", 30),
       shell("settled", 40, { settledOverride: "settled" }),
       shell("archived", 50, { archivedAt: at(50) }),
     ]);
-    expect(active.map((row) => row.member.thread.threadId)).toEqual(["lead", "recent", "old"]);
-    expect(active[0]).toMatchObject({ lead: true, activity: at(2) });
+    expect(active.map((row) => row.member.thread.threadId)).toEqual(["recent", "lead", "old"]);
+    expect(active[1]).toMatchObject({ activity: at(2) });
     expect(settled.map((row) => row.member.thread.threadId)).toEqual([
       "archived",
       "settled",
@@ -81,11 +84,64 @@ describe("initiative threads", () => {
     expect(settled.at(-1)).toMatchObject({ shell: undefined, activity: null });
   });
 
-  it("ignores memberships of other groups", () => {
-    const rows = initiativeThreadRows({ memberships: [member(siblingId, "lead")] }, initiative, [
-      shell("lead", 1),
+  it("lists a thread on several goals once, as working rather than watching", () => {
+    const goalId = GroupId.make("00000000-0000-4000-8000-000000000003");
+    const watching = { ...member(initiativeId, "both"), relation: "watches" as const };
+    const { active } = initiativeThreadRows(
+      { memberships: [watching, member(goalId, "both"), member(goalId, "helper")] },
+      new Set([initiativeId, goalId]),
+      [shell("both", 1), shell("helper", 2)],
+    );
+    expect(active.map(({ member }) => [member.thread.threadId, member.relation])).toEqual([
+      ["helper", "member"],
+      ["both", "member"],
     ]);
+  });
+
+  it("ignores memberships of other groups", () => {
+    const rows = initiativeThreadRows(
+      { memberships: [member(siblingId, "lead")] },
+      new Set([initiativeId]),
+      [shell("lead", 1)],
+    );
     expect(rows).toEqual({ active: [], settled: [] });
+  });
+});
+
+describe("arcs that cannot show", () => {
+  const away = EnvironmentId.make("away");
+  const computer = (phase: "connected" | "connecting" | "offline" | "reconnecting") => ({
+    environmentId: away,
+    label: "Workshop",
+    entry: { enabled: true },
+    connection: { phase },
+  });
+  const place = (id: EnvironmentId | null) =>
+    ({ environmentId: id, groupId: initiativeId, view: { kind: "list" } }) as const;
+  const readable = (result: ReadStates[number]["state"]): ReadStates => [
+    { environmentId: away, state: result },
+  ];
+
+  it("says an arc's computer is offline, and loads while it is only starting", () => {
+    const offline = "Workshop is offline. This arc shows once that computer is back.";
+    expect(missingMessage(place(away), [], [computer("offline")])).toBe(offline);
+    expect(missingMessage(place(away), [], [computer("reconnecting")])).toBe(offline);
+    expect(missingMessage(place(away), [], [computer("connecting")])).toBe("Loading arc…");
+    expect(missingMessage(place(null), [], [computer("offline")])).toBe("Loading arc…");
+  });
+
+  it("tells a missing right to read from a missing arc", () => {
+    const denied = readable({ kind: "denied" });
+    expect(missingMessage(place(away), denied, [computer("connected")])).toBe(
+      "You need read access to view this arc.",
+    );
+    expect(emptyMessage(denied)).toBe("You need read access to view arcs.");
+    const empty = readable({
+      kind: "readable",
+      result: AsyncResult.success({ sequence: 0, groups: [], memberships: [] }),
+    });
+    expect(missingMessage(place(away), empty, [computer("connected")])).toBe("Arc not found.");
+    expect(emptyMessage(empty)).toBe("No arcs yet.");
   });
 });
 
