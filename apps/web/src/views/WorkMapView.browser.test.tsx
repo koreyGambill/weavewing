@@ -249,6 +249,7 @@ it("renders deterministic Work map pieces with signals, PR links, and manual ref
   await expect
     .element(tabs.getByRole("tab", { name: "Pull requests", exact: true }))
     .toHaveAttribute("aria-selected", "true");
+  await userEvent.click(side.getByRole("button", { name: "This project", exact: true }));
   // At 300 px the list keeps its toolbar on one row, with a placeholder that fits.
   const search = side.getByRole("searchbox", { name: "Search pull requests" });
   const toolbar = [
