@@ -2275,20 +2275,25 @@ describe("a send into a turn that waits for an approval", () => {
         text: "/goal resume",
       },
       { provider: keeps, mode: "auto", sender: "user", expected: "queued", text: "/goal resume" },
-    ].map((row) => ({ text: "second", ...row })) as ReadonlyArray<{
+      { provider: closes, mode: "steer", sender: "agent", expected: "queued", opens: "late" },
+      { provider: closes, mode: "steer", sender: "user", expected: "queued", opens: "late" },
+      { provider: keeps, mode: "steer", sender: "agent", expected: "steered", opens: "late" },
+    ].map((row) => ({ text: "second", opens: "before", ...row })) as ReadonlyArray<{
       readonly provider: { readonly interruptsTools: boolean; readonly canSteer: boolean };
       readonly mode: "auto" | "steer" | "restart" | "queue" | "promote";
       readonly sender: "agent" | "user";
       readonly expected: "queued" | "refused" | "steered" | "cancelled";
       readonly text: string;
+      /** `late` opens the approval once the send is accepted, before it is delivered. */
+      readonly opens: "before" | "late";
     }>,
   )(
-    "$sender $mode of $text with $provider is $expected",
-    ({ provider, mode, sender, expected, text }) =>
+    "$sender $mode of $text with $provider is $expected (approval opens $opens)",
+    ({ provider, mode, sender, expected, text, opens }) =>
       Effect.gen(function* () {
         const { started, steered, interrupted, layer, startFirstTurn } =
           yield* nextTurnSelectionHarness(
-            `approval-${mode}-${sender}-${expected}-${provider.canSteer}-${text.length}`,
+            `approval-${mode}-${sender}-${expected}-${provider.canSteer}-${text.length}-${opens}`,
             true,
             provider.canSteer,
             undefined,
@@ -2320,7 +2325,7 @@ describe("a send into a turn that waits for an approval", () => {
             startedAt: now,
             completedAt: null,
           } as const;
-          yield* (yield* EventSink.EventSinkV2).write({
+          const openApproval = (yield* EventSink.EventSinkV2).write({
             events: [
               {
                 id: EventId.make("event:approval-node"),
@@ -2418,7 +2423,9 @@ describe("a send into a turn that waits for an approval", () => {
               ...(mode === "auto" ? { deliveryIntent: "auto" as const } : {}),
             });
           });
+          if (opens === "before") yield* openApproval;
           const exit = yield* Effect.exit(sending);
+          if (opens === "late") yield* openApproval;
           yield* worker.drain();
 
           const after = yield* orchestrator.getThreadProjection(threadId);
