@@ -258,6 +258,9 @@ it("highlights the folder an arc is dragged over in Recency, and moves the arc t
 it("forks into the arc that lists the thread when another arc's lead is pinned", async () => {
   await using stack = new AsyncDisposableStack();
   const { arcs, loose } = await mountArcs(stack, { pinnedLead: true });
+  await expect
+    .element(page.getByTestId("sidebar-arc-heading").filter({ hasText: "Second led arc" }))
+    .toBeVisible();
   const listing = () =>
     [...document.querySelectorAll('[data-testid="sidebar-arc-heading"]')].find((heading) =>
       heading.nextElementSibling?.getAttribute("data-thread-item")?.includes(loose.id),

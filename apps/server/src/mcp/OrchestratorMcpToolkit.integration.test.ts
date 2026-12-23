@@ -2292,6 +2292,21 @@ describe("orchestrator MCP toolkit", () => {
             thread: { ...invocation.thread!, threadId: helperId },
           };
           const listArcDocuments = invoke("weave_group_list", { groupId: arcId }, helperScope);
+          // The replay's orchestrator has another environment id, so the assignment is added here.
+          const assignGoal = (threadId: ThreadId) =>
+            groups.dispatch(
+              {
+                commandId: CommandId.make(`assign-goal-by:${threadId}`),
+                commands: [
+                  { type: "membership.remove", groupId: goalId, threadId: helperId },
+                  { type: "membership.add", groupId: goalId, threadId: helperId },
+                ],
+              },
+              { kind: "thread", environmentId: invocation.environmentId, threadId },
+            );
+          yield* assignGoal(helperId);
+          expect((yield* listArcDocuments).isError).toBe(true);
+          yield* assignGoal(parentThreadId);
           const listed = yield* listArcDocuments;
           expect(listed.isError, JSON.stringify(listed.content)).not.toBe(true);
           const link = decodeDocumentLinks(listed.structuredContent).documentLinks.find(
