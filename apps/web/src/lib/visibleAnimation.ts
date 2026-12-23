@@ -1,20 +1,48 @@
 interface ObservedAnimation {
   setRunning: (running: boolean) => void;
   intersecting: boolean;
+  /** Holds still while another app is in front. */
+  restsWhenAway: boolean;
 }
 
+const EMBEDDED_FOCUS_CHECK_MS = 1_000;
 const animations = new Map<Element, ObservedAnimation>();
 let observer: IntersectionObserver | null = null;
 let reducedMotion: MediaQueryList | null = null;
+let watchesFocus = false;
+let inFront = true;
+let focusCheck: ReturnType<typeof setTimeout> | undefined;
 
 function updateAnimation(animation: ObservedAnimation) {
   const running =
-    animation.intersecting && document.visibilityState === "visible" && !reducedMotion?.matches;
+    animation.intersecting &&
+    document.visibilityState === "visible" &&
+    !reducedMotion?.matches &&
+    (inFront || !animation.restsWhenAway);
   animation.setRunning(running);
 }
 
 function updateAnimations() {
   for (const animation of animations.values()) updateAnimation(animation);
+}
+
+function updateInFront() {
+  clearTimeout(focusCheck);
+  const next = document.hasFocus();
+  if (next !== inFront) {
+    inFront = next;
+    updateAnimations();
+  }
+  // While an embedded page holds the focus, the window hears neither leaving the app nor returning.
+  if (animations.size > 0 && document.activeElement?.matches("iframe, webview")) {
+    focusCheck = setTimeout(updateInFront, EMBEDDED_FOCUS_CHECK_MS);
+  }
+}
+
+/** Moving into an embedded page also blurs the window, so ask once the focus has settled. */
+function checkFocusSoon() {
+  clearTimeout(focusCheck);
+  focusCheck = setTimeout(updateInFront, 0);
 }
 
 /** Runs a CSS animation that reads the custom properties set here only while it can be seen. */
@@ -27,9 +55,22 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
 }
 
 /** Reports whether an animation on `element` should run: on screen, and motion allowed. */
-export function whileVisible(element: Element, setRunning: (running: boolean) => void) {
+export function whileVisible(
+  element: Element,
+  setRunning: (running: boolean) => void,
+  { restsWhenAway = false } = {},
+) {
   setRunning(false);
   if (typeof IntersectionObserver === "undefined") return;
+
+  if (restsWhenAway) {
+    if (!watchesFocus) {
+      watchesFocus = true;
+      window.addEventListener("blur", checkFocusSoon);
+      window.addEventListener("focus", checkFocusSoon);
+    }
+    checkFocusSoon();
+  }
 
   if (observer === null) {
     reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -46,7 +87,7 @@ export function whileVisible(element: Element, setRunning: (running: boolean) =>
     });
   }
 
-  const animation = { setRunning, intersecting: false };
+  const animation = { setRunning, intersecting: false, restsWhenAway };
   animations.set(element, animation);
   observer.observe(element);
 

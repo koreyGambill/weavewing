@@ -14,20 +14,27 @@ const ORBIT = [
   { transform: "rotate(360deg) scale(0.9)", opacity: 0.4 },
 ];
 
-/** A script starts the orbit because a CSS animation wakes the page each time it repeats. */
+/**
+ * A script starts the orbit because a CSS animation wakes the page each time it repeats. At rest
+ * the embers stay beside the glyph.
+ */
 function orbitWhileVisible(glyph: HTMLElement | null) {
   if (glyph === null) return;
   let orbits: Animation[] = [];
-  return whileVisible(glyph, (running) => {
-    for (const orbit of orbits) orbit.cancel();
-    orbits = running
-      ? [...glyph.querySelectorAll(".thread-glyph-ember")].map((ember, index) => {
-          const orbit = ember.animate(ORBIT, { duration: ORBIT_MS, iterations: Infinity });
-          orbit.startTime = (index * ORBIT_MS) / -2;
-          return orbit;
-        })
-      : [];
-  });
+  return whileVisible(
+    glyph,
+    (running) => {
+      for (const orbit of orbits) orbit.cancel();
+      orbits = running
+        ? [...glyph.querySelectorAll(".thread-glyph-ember")].map((ember, index) => {
+            const orbit = ember.animate(ORBIT, { duration: ORBIT_MS, iterations: Infinity });
+            orbit.startTime = (index * ORBIT_MS) / -2;
+            return orbit;
+          })
+        : [];
+    },
+    { restsWhenAway: true },
+  );
 }
 
 export function ThreadGlyph({
