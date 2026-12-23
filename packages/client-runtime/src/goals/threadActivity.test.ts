@@ -67,6 +67,23 @@ describe("what a thread and its helpers do", () => {
       "working",
     ],
     [
+      "a provider's own subagent that has no thread",
+      [shell("t", "idle", { pendingBackgroundTasks: [{ taskId: "a", kind: "subagent" }] })],
+      "working",
+    ],
+    [
+      "a subagent whose thread is queued",
+      [
+        shell("t", "idle", {
+          pendingBackgroundTasks: [
+            { taskId: "a", kind: "subagent", childThreadId: ThreadId.make("helper") },
+          ],
+        }),
+        under("t", "helper", "queued"),
+      ],
+      "waiting",
+    ],
+    [
       "nothing left to run",
       [shell("t", "completed"), under("t", "helper", "completed")],
       undefined,

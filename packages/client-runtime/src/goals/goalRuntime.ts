@@ -97,7 +97,13 @@ export function assignmentState(shell: AssignmentThread | undefined): Assignment
       return "waiting";
     case undefined:
     case "idle":
-      if (parked) return "waiting";
+      // A provider can run a subagent that has no thread of its own to say so.
+      if (parked)
+        return shell.pendingBackgroundTasks?.some(
+          (task) => task.kind === "subagent" && task.childThreadId === undefined,
+        )
+          ? "running"
+          : "waiting";
       return runOutcome(shell.latestRun?.status) ?? "idle";
     default:
       return runOutcome(status) ?? "unknown";
