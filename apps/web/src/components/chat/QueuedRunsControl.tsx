@@ -1,6 +1,8 @@
 import ChatMarkdown from "../ChatMarkdown";
+import { askBeforeDeclining } from "./ApprovalDeclineDialog";
 import { SenderCard } from "./SenderCard";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
 import { deriveThreadQueueWorkflowState } from "@weave/client-runtime/state/thread-workflows";
 import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
 import {
@@ -98,6 +100,7 @@ export function QueuedRunsControl({
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun);
+  const respondToApproval = useAtomCommand(threadEnvironment.respondToApproval);
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const [showAll, setShowAll] = useState(false);
@@ -187,7 +190,21 @@ export function QueuedRunsControl({
         environmentId: props.environmentId,
         input: { threadId: props.threadId, runId: queuedRunId },
       });
-    } else if (activeRun !== null) {
+    } else if (
+      activeRun !== null &&
+      projection !== undefined &&
+      entry !== undefined &&
+      (await clearApprovalsForQueuedSteer({
+        projection,
+        run: entry.run,
+        ask: askBeforeDeclining,
+        respond: (requestId, decision) =>
+          respondToApproval({
+            environmentId: props.environmentId,
+            input: { threadId: props.threadId, requestId, decision },
+          }),
+      }))
+    ) {
       await promote({
         environmentId: props.environmentId,
         input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },

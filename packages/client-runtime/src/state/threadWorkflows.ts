@@ -179,7 +179,7 @@ export function deriveBringBacks(
   };
 }
 
-function resolveThreadProviderSession(projection: Projection): ProviderSession | null {
+export function resolveThreadProviderSession(projection: Projection): ProviderSession | null {
   const activeRun = resolveActiveThreadRun(projection);
   const providerThreadId = activeRun?.providerThreadId ?? projection.thread.activeProviderThreadId;
   const activeProviderThread =

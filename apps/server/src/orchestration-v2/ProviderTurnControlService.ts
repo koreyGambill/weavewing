@@ -5,6 +5,7 @@ import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSes
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
+import { waitingApprovals } from "@weave/shared/waitingApprovals";
 import {
   MessageId,
   type ModelSelection,
@@ -483,75 +484,89 @@ export const layer: Layer.Layer<
             text: message.text,
             records: message.context?.records ?? [],
           });
-          yield* loaded.session.value
-            .steerTurn({
+          const provider = loaded.session.value;
+          // An approval can open after the send was accepted; this steer would close it unasked.
+          const declineOverApproval = Effect.gen(function* () {
+            if (!provider.providerSession.capabilities.turns.activeSteeringInterruptsTools) return;
+            const { runtimeRequests } = yield* projections.getThreadRecords(input.threadId, [
+              "runtimeRequests",
+            ]);
+            if (waitingApprovals(runtimeRequests).length === 0) return;
+            return yield* new ProviderTurnControlError({
               threadId: input.threadId,
-              runId: run.id,
-              providerThread: loaded.providerThread,
-              providerTurnId: loaded.providerTurn.id,
-              ...(input.modelSelection === undefined
-                ? {}
-                : { modelSelection: input.modelSelection }),
-              message: {
-                messageId: message.id,
-                ...(message.origin === undefined ? {} : { origin: message.origin }),
-                text: renderTurnOriginText(
-                  message.origin ?? { kind: "user" },
-                  session?.capabilities?.has("questions")
-                    ? withTrackedAnswerContext(text, message, tracked)
-                    : text,
-                  receivingEnvironmentId,
-                  originIndex,
-                ),
-                attachments: message.attachments,
-                createdBy: message.createdBy,
-                creationSource: message.creationSource,
-                ...(message.scheduledTaskId === undefined
+              operation: "steer",
+              providerTurnId: input.providerTurnId,
+              steerDeclined: true,
+              cause: "An approval opened before the steer was delivered.",
+            });
+          });
+          yield* declineOverApproval.pipe(
+            Effect.andThen(
+              provider.steerTurn({
+                threadId: input.threadId,
+                runId: run.id,
+                providerThread: loaded.providerThread,
+                providerTurnId: loaded.providerTurn.id,
+                ...(input.modelSelection === undefined
                   ? {}
-                  : { scheduledTaskId: message.scheduledTaskId }),
-                ...(message.senderThreadId === undefined
-                  ? {}
-                  : { senderThreadId: message.senderThreadId }),
-              },
-            })
-            .pipe(
-              Effect.catchTags({
-                ProviderAdapterSteerDeclinedError: (cause) =>
-                  Effect.fail(
-                    new ProviderTurnControlError({
-                      threadId: input.threadId,
-                      operation: "steer",
-                      providerTurnId: input.providerTurnId,
-                      steerDeclined: true,
-                      cause,
-                    }),
+                  : { modelSelection: input.modelSelection }),
+                message: {
+                  messageId: message.id,
+                  ...(message.origin === undefined ? {} : { origin: message.origin }),
+                  text: renderTurnOriginText(
+                    message.origin ?? { kind: "user" },
+                    session?.capabilities?.has("questions")
+                      ? withTrackedAnswerContext(text, message, tracked)
+                      : text,
+                    receivingEnvironmentId,
+                    originIndex,
                   ),
+                  attachments: message.attachments,
+                  createdBy: message.createdBy,
+                  creationSource: message.creationSource,
+                  ...(message.scheduledTaskId === undefined
+                    ? {}
+                    : { scheduledTaskId: message.scheduledTaskId }),
+                  ...(message.senderThreadId === undefined
+                    ? {}
+                    : { senderThreadId: message.senderThreadId }),
+                },
               }),
-              Effect.catch((cause) =>
-                Effect.gen(function* () {
-                  if (isProviderTurnControlError(cause)) return yield* cause;
-                  const current = yield* projections.getProviderControlContext(
-                    input.threadId,
-                    input,
-                  );
-                  const status = current.providerTurn?.status;
-                  return yield* new ProviderTurnControlError({
+            ),
+            Effect.catchTags({
+              ProviderAdapterSteerDeclinedError: (cause) =>
+                Effect.fail(
+                  new ProviderTurnControlError({
                     threadId: input.threadId,
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
-                    turnCompleted: status === "completed",
+                    steerDeclined: true,
                     cause,
-                  });
-                }),
-              ),
-              Effect.tapError((error) =>
-                tracked.length > 0 &&
-                isProviderTurnControlError(error) &&
-                (error.steerDeclined || error.turnCompleted)
-                  ? workspaces.requeueTrackedMessage(input.threadId, message.id)
-                  : Effect.void,
-              ),
-            );
+                  }),
+                ),
+            }),
+            Effect.catch((cause) =>
+              Effect.gen(function* () {
+                if (isProviderTurnControlError(cause)) return yield* cause;
+                const current = yield* projections.getProviderControlContext(input.threadId, input);
+                const status = current.providerTurn?.status;
+                return yield* new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "steer",
+                  providerTurnId: input.providerTurnId,
+                  turnCompleted: status === "completed",
+                  cause,
+                });
+              }),
+            ),
+            Effect.tapError((error) =>
+              tracked.length > 0 &&
+              isProviderTurnControlError(error) &&
+              (error.steerDeclined || error.turnCompleted)
+                ? workspaces.requeueTrackedMessage(input.threadId, message.id)
+                : Effect.void,
+            ),
+          );
         },
         (effect, input) =>
           effect.pipe(

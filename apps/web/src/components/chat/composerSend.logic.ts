@@ -86,6 +86,10 @@ export function multipleModelSendBlock(input: {
   return null;
 }
 
+export const APPROVAL_RESPONDING_NOTICE =
+  "An approval is already being answered, so your message wasn't sent.";
+export const APPROVAL_ARRIVED_NOTICE = "Another approval arrived, so your message wasn't sent.";
+
 /** Why a message sent over pending approvals did not go out, or null to stop quietly. */
 export function approvalRedirectNotice(input: {
   readonly draftChanged: boolean;
@@ -99,10 +103,10 @@ export function approvalRedirectNotice(input: {
       : "Your message changed, so it wasn't sent.";
   }
   if (input.approvalResponding) {
-    return "An approval is already being answered, so your message wasn't sent.";
+    return APPROVAL_RESPONDING_NOTICE;
   }
   if (input.declined && input.approvalArrived) {
-    return "Another approval arrived, so your message wasn't sent.";
+    return APPROVAL_ARRIVED_NOTICE;
   }
   return null;
 }
