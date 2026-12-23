@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { type EnvironmentId, type ThreadQuestion, ThreadId } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -49,8 +49,11 @@ vi.mock(import("../chat/HtmlRenderFrame"), () => ({
       data-testid="mock-frame"
       data-attachment={props.htmlRender.attachmentId}
       data-fullscreen-button={String(props.showFullscreenButton ?? true)}
+      className="relative"
       style={{ height: MOCK_FRAME_HEIGHTS[props.htmlRender.attachmentId] ?? 96 }}
     >
+      {/* The page's own frame, which would take the pointer and the keyboard if it could. */}
+      <iframe title={props.htmlRender.title} sandbox="allow-scripts" className="absolute inset-0" />
       {props.htmlRender.attachmentId === WIDE_MOCK ? (
         <div
           data-testid="wide-content"
@@ -110,7 +113,7 @@ const chosen = () =>
     return answers?.Q92 ? [answers.Q92.chosenOptionIds] : [];
   });
 
-it("shows a visual question's options as tiles that a click anywhere picks, with reasons folded", async () => {
+it("shows a visual question's options as tiles that the part under the picture picks, with reasons folded", async () => {
   writes.sent.length = 0;
   // router: false because the card never navigates.
   await using screen = await render(
@@ -130,10 +133,9 @@ it("shows a visual question's options as tiles that a click anywhere picks, with
     .element(screen.getByTestId("mock-frame").first())
     .toHaveAttribute("data-fullscreen-button", "false");
 
-  // The picture is click-through, so a click on it picks the tile.
   const rows = tiles.getByRole("radio", { name: "Rows" });
   // The card's question never takes the saved draft here, so the pick shows as the write.
-  await userEvent.click(rows, { position: { x: 24, y: 24 } });
+  await userEvent.click(rows);
   await vi.waitFor(() => expect(chosen().at(-1)).toEqual(["rows"]));
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
 
@@ -183,6 +185,56 @@ it("expands a tile's mock and steps through the options, picking one with Select
   await userEvent.click(dialog.getByRole("button", { name: "Select this" }));
   await vi.waitFor(() => expect(chosen().at(-1)).toEqual(["tightest"]));
 });
+
+it.each([{ multiSelect: false }, { multiSelect: true }])(
+  "opens a picture on click without choosing it, then gives the focus back on Escape (choose any: $multiSelect)",
+  async ({ multiSelect }) => {
+    writes.sent.length = 0;
+    await page.viewport(1280, 900);
+    await using screen = await render(
+      <ThreadQuestionCard question={{ ...visual, multiSelect }} threadRef={threadRef} />,
+      { router: false },
+    );
+    const picture = screen.getByTestId("tile-picture").nth(1);
+    const open = screen.getByRole("button", { name: "Expand Session and week" });
+    const symbol = open.getByTestId("expand-symbol");
+    await expect.element(symbol).not.toBeVisible();
+    // A pointer over the middle of the picture, with nothing on the page focused yet.
+    const box = picture.element().getBoundingClientRect();
+    const frame = window.frameElement?.getBoundingClientRect();
+    const at = {
+      x: box.left + box.width / 2 + (frame?.left ?? 0),
+      y: box.top + box.height / 2 + (frame?.top ?? 0),
+    };
+    await cdp().send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+    await expect.element(symbol).toBeVisible();
+    expect(document.activeElement).toBe(document.body);
+    const under = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)!;
+    expect(getComputedStyle(under).cursor).toBe("zoom-in");
+
+    const press = { button: "left", clickCount: 1, ...at } as const;
+    await cdp().send("Input.dispatchMouseEvent", { type: "mousePressed", ...press });
+    await cdp().send("Input.dispatchMouseEvent", { type: "mouseReleased", ...press });
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog.getByRole("heading", { name: /Session and week/ })).toBeVisible();
+    await vi.waitFor(() => expect(dialog.element().contains(document.activeElement)).toBe(true));
+    expect(document.activeElement?.tagName).not.toBe("IFRAME");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.element(open).toHaveFocus();
+    expect(chosen()).toEqual([]);
+
+    // The keyboard goes from opening an option to choosing it, two controls side by side.
+    await userEvent.keyboard("{Tab}");
+    const choice = screen.getByRole(multiSelect ? "checkbox" : "radio", {
+      name: "Session and week",
+    });
+    await expect.element(choice).toHaveFocus();
+    await userEvent.keyboard(" ");
+    await vi.waitFor(() => expect(chosen().at(-1)).toEqual(["pair"]));
+    expect(screen.container.querySelector("button button")).toBeNull();
+  },
+);
 
 it("shows a mock at true size when it fits its tile, and shrinks only one that would be clipped", async () => {
   await page.viewport(1280, 900);

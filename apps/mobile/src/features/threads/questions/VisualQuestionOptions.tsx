@@ -116,9 +116,9 @@ function DraftError(props: { readonly error?: string | null; readonly onDismiss?
 
 /**
  * A visual question's options as picture tiles, one to a row at full width: each option's mock,
- * then its title, what it is, and its cost and reasoning. A tap anywhere on the picture or text
- * picks it; the tile's own Expand opens the mocks large, one at a time. The mock is the thread's
- * sandboxed HTML render page, which takes no touches here so the tile stays one control.
+ * then its title, what it is, and its cost and reasoning. A tap on the picture opens the mocks
+ * large, one at a time; a tap on the text picks the option. The mock is the thread's sandboxed HTML
+ * render page, which takes no touches here so its picture stays one control.
  */
 export function VisualQuestionOptions(props: VisualOptionsProps) {
   const { question } = props;
@@ -175,7 +175,7 @@ interface TileProps {
   readonly onPick: () => void;
 }
 
-/** A tile's frame: the pick control, holding the picture and text, and its own actions below. */
+/** A tile's frame: its picture, the pick control holding its text, and its own actions below. */
 function OptionTile(
   props: TileProps & {
     readonly picture?: ReactNode;
@@ -191,6 +191,7 @@ function OptionTile(
         props.picked ? "border-primary" : "border-border",
       )}
     >
+      {props.picture}
       <Pressable
         accessibilityRole={props.multiSelect ? "checkbox" : "radio"}
         accessibilityLabel={optionAccessibilityLabel(option, props.pictureState)}
@@ -199,7 +200,6 @@ function OptionTile(
         onPress={props.onPick}
         className="active:opacity-80"
       >
-        {props.picture}
         <View
           className={cn("flex-row items-start gap-3 px-3.5 py-3", props.picked && "bg-primary/10")}
         >
@@ -256,7 +256,11 @@ function PicturedOptionTile(
             : `preview ${layout.note.toLowerCase()}`
       }
       picture={
-        <View
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Expand ${option.title}`}
+          accessibilityHint="Opens the mocks large, one at a time"
+          onPress={props.onExpand}
           onLayout={(event) => {
             const next = event.nativeEvent.layout.width;
             if (next === width) return;
@@ -264,7 +268,7 @@ function PicturedOptionTile(
             if (width > 0) setSize(undefined);
           }}
           style={{ height: layout.frameHeight }}
-          className="overflow-hidden border-b border-border bg-subtle"
+          className="overflow-hidden border-b border-border bg-subtle active:opacity-80"
         >
           <View
             style={{
@@ -276,30 +280,32 @@ function PicturedOptionTile(
           >
             {page.render({ nested: true, pageTouches: false, onContentSize: setSize })}
           </View>
-        </View>
+          <View
+            pointerEvents="none"
+            className="absolute right-2 top-2 h-8 w-8 items-center justify-center rounded-full border border-border bg-card"
+          >
+            <SymbolView
+              name="arrow.up.left.and.arrow.down.right"
+              size={16}
+              tintColorClassName="accent-foreground"
+            />
+          </View>
+        </Pressable>
       }
       actions={
-        <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1 border-t border-border px-3.5 py-2">
-          <Text className="min-w-0 flex-1 font-sans text-xs text-foreground-muted">
-            {note ?? ""}
-          </Text>
-          {page.status === "failed" ? (
-            <Button
-              label="Reload"
-              size="compact"
-              accessibilityLabel={`Reload the preview of ${option.title}`}
-              onPress={page.reload}
-            />
-          ) : null}
-          <Button
-            label="Expand"
-            size="compact"
-            icon="arrow.up.left.and.arrow.down.right"
-            accessibilityLabel={`Expand ${option.title}`}
-            accessibilityHint="Opens the mocks large, one at a time"
-            onPress={props.onExpand}
-          />
-        </View>
+        note === null ? null : (
+          <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1 border-t border-border px-3.5 py-2">
+            <Text className="min-w-0 flex-1 font-sans text-xs text-foreground-muted">{note}</Text>
+            {page.status === "failed" ? (
+              <Button
+                label="Reload"
+                size="compact"
+                accessibilityLabel={`Reload the preview of ${option.title}`}
+                onPress={page.reload}
+              />
+            ) : null}
+          </View>
+        )
       }
     />
   );

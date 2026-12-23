@@ -90,6 +90,9 @@ export function VisualGridOptions({
                 ) : null}
               </TooltipTrigger>
               <TooltipPopup side="top">
+                {drawingUrl === null ? null : (
+                  <img alt="" src={drawingUrl} className="mx-auto my-1 size-24 object-contain" />
+                )}
                 <span className="block font-medium">{option.title}</span>
                 {option.recommended ? <span className="block">Recommended</span> : null}
                 {option.what ? <span className="block">{option.what}</span> : null}
