@@ -623,7 +623,17 @@ it("tests the importers of a deleted module and names a module with too many", (
       'import { hot } from "../src/hot";\n',
     ]),
   );
+  const screenTests = Object.fromEntries(
+    Array.from({ length: 31 }, (_, index) => [
+      `packages/example/screens/use${index}.test.ts`,
+      'import { screen } from "../src/screen";\n',
+    ]),
+  );
   using project = launcherFixture({
+    "packages/example/src/control.ts": "export const control = 1;\n",
+    "packages/example/src/screen.ts":
+      'import { control } from "./control";\nexport const screen = control;\n',
+    ...screenTests,
     "packages/example/src/gone.ts": "export const gone = 1;\n",
     "packages/example/far/gone.test.ts": 'import { gone } from "../src/gone.ts";\n',
     "packages/example/src/hot.ts": "export const hot = 1;\n",
@@ -631,6 +641,7 @@ it("tests the importers of a deleted module and names a module with too many", (
   });
   NodeFS.rmSync(NodePath.join(project.root, "packages/example/src/gone.ts"));
   project.write("packages/example/src/hot.ts", "export const hot = 2;\n");
+  project.write("packages/example/src/control.ts", "export const control = 2;\n");
   const result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const test = project.calls().find(({ args }) => args[0] === "test");
@@ -638,6 +649,9 @@ it("tests the importers of a deleted module and names a module with too many", (
   expect(test?.args).not.toContain("packages/example/hot/use0.test.ts");
   expect(result.stdout).toContain(
     "31 tests importing packages/example/src/hot.ts skipped: CI runs them",
+  );
+  expect(result.stdout).toContain(
+    "31 more tests one import away from packages/example/src/control.ts skipped: CI runs them",
   );
 });
 
