@@ -90,6 +90,12 @@ describe("normalizeHistoryUrl", () => {
       "http://localhost:3000/app#/route",
     );
     expect(normalizeHistoryUrl("https://user:secret@example.com/")).toBe("https://example.com/");
+    expect(normalizeHistoryUrl("http://localhost:3773/pair#token=ABC123&tailcat=tcHost")).toBe(
+      "http://localhost:3773/pair",
+    );
+    expect(normalizeHistoryUrl("http://localhost:3773/pair?token=ABC123")).toBe(
+      "http://localhost:3773/pair",
+    );
   });
 
   it("rejects non-http(s), unparseable, and oversized urls", () => {

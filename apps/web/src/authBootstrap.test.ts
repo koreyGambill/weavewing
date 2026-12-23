@@ -215,16 +215,9 @@ describe("resolveInitialServerAuthGateState", () => {
     expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
   });
 
-  it.each([
-    {
-      url: "http://localhost/#token=pairing-token",
-      gate: { status: "authenticated" },
-      exchanged: [{ credential: "pairing-token" }],
-    },
-    { url: "http://localhost/", gate: { status: "requires-auth", auth: null }, exchanged: [] },
-  ])(
-    "goes on to pairing from $url when the server holds off the session probe",
-    async ({ url, gate, exchanged }) => {
+  it.each(["http://localhost/#token=pairing-token", "http://localhost/"])(
+    "goes on to pairing from %s, without using its code, when the server holds off the session probe",
+    async (url) => {
       const testApi = await installAuthApi({
         session: () => authenticatedSession(LOOPBACK_AUTH),
         browserSession: () => Effect.succeed(browserSession(["orchestration:read"])),
@@ -247,16 +240,19 @@ describe("resolveInitialServerAuthGateState", () => {
       installTestBrowser(url);
       const { resolveInitialServerAuthGateState } = await import("./environments/primary");
 
-      await expect(resolveInitialServerAuthGateState()).resolves.toEqual(gate);
-      expect(testApi.calls.browserSession).toEqual(exchanged);
+      await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+        status: "requires-auth",
+        auth: null,
+      });
+      expect(testApi.calls.browserSession).toEqual([]);
     },
   );
 
-  it("takes a pairing token from the location hash and strips it immediately", async () => {
+  it("strips a pairing token from the location hash", async () => {
     const testWindow = installTestBrowser("http://localhost/#token=pairing-token");
-    const { takePairingTokenFromUrl } = await import("./environments/primary");
+    const { stripPairingTokenFromUrl } = await import("./environments/primary");
 
-    expect(takePairingTokenFromUrl()).toBe("pairing-token");
+    stripPairingTokenFromUrl();
     expect(testWindow.location.hash).toBe("");
     expect(testWindow.location.searchParams.get("token")).toBeNull();
   });
@@ -281,8 +277,9 @@ describe("resolveInitialServerAuthGateState", () => {
       const testWindow = installTestBrowser("http://localhost/");
       const {
         resolveInitialServerAuthGateState,
+        peekPairingTokenFromUrl,
+        stripPairingTokenFromUrl,
         submitServerAuthCredential,
-        takePairingTokenFromUrl,
       } = await import("./environments/primary");
       const { fetchSessionState } = await import("./environments/primary/auth");
 
@@ -299,7 +296,8 @@ describe("resolveInitialServerAuthGateState", () => {
       });
       expect(testApi.calls.browserSession).toEqual([]);
 
-      const token = takePairingTokenFromUrl();
+      const token = peekPairingTokenFromUrl();
+      stripPairingTokenFromUrl();
       expect(token).toBe("replacement-token");
       await submitServerAuthCredential(token!);
 
@@ -339,8 +337,9 @@ describe("resolveInitialServerAuthGateState", () => {
       const testWindow = installTestBrowser("http://localhost/");
       const {
         resolveInitialServerAuthGateState,
+        peekPairingTokenFromUrl,
+        stripPairingTokenFromUrl,
         submitServerAuthCredential,
-        takePairingTokenFromUrl,
       } = await import("./environments/primary");
       const { fetchSessionState } = await import("./environments/primary/auth");
       if (cached) {
@@ -367,7 +366,8 @@ describe("resolveInitialServerAuthGateState", () => {
 
         // Token removal synchronously reloads the TanStack auth gate via replaceState.
         const pairingHistoryState = history.location.state;
-        const token = takePairingTokenFromUrl();
+        const token = peekPairingTokenFromUrl();
+        stripPairingTokenFromUrl();
         expect(history.location.state).toEqual(pairingHistoryState);
         expect(gateLoads).toHaveLength(1);
         await expect(gateLoads[0]).resolves.toEqual(requiresAuth);
@@ -394,94 +394,4 @@ describe("resolveInitialServerAuthGateState", () => {
       }
     },
   );
-
-  it("makes later callers wait for a URL token that arrives during bootstrap", async () => {
-    let releaseExchange!: () => void;
-    const exchangeRelease = new Promise<void>((resolve) => {
-      releaseExchange = resolve;
-    });
-    let markExchangeStarted!: () => void;
-    const exchangeStarted = new Promise<void>((resolve) => {
-      markExchangeStarted = resolve;
-    });
-    const nextSession = sequence(
-      authenticatedSession(LOOPBACK_AUTH),
-      authenticatedSession(LOOPBACK_AUTH),
-    );
-    const testApi = await installAuthApi({
-      session: nextSession,
-      browserSession: () => {
-        markExchangeStarted();
-        return Effect.promise(() => exchangeRelease).pipe(
-          Effect.andThen(
-            Effect.fail(
-              new EnvironmentAuthInvalidError({
-                code: "auth_invalid",
-                reason: "invalid_credential",
-                traceId: "trace-rejected-queued-credential",
-              }),
-            ),
-          ),
-        );
-      },
-    });
-    const testWindow = installTestBrowser("http://localhost/");
-    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
-
-    const initialBootstrap = resolveInitialServerAuthGateState();
-    testWindow.location = new URL("http://localhost/#token=reusable-token");
-    const explicitPairing = resolveInitialServerAuthGateState();
-    const laterCaller = resolveInitialServerAuthGateState();
-    let laterCallerSettled = false;
-    void laterCaller.then(() => {
-      laterCallerSettled = true;
-    });
-
-    try {
-      await expect(initialBootstrap).resolves.toEqual({ status: "authenticated" });
-      await exchangeStarted;
-      expect(laterCallerSettled).toBe(false);
-    } finally {
-      releaseExchange();
-    }
-
-    const rejectedState = {
-      status: "requires-auth",
-      auth: LOOPBACK_AUTH,
-      errorMessage: "Invalid pairing token. Check the token and try again.",
-    } as const;
-    await expect(explicitPairing).resolves.toEqual(rejectedState);
-    await expect(laterCaller).resolves.toEqual(rejectedState);
-    expect(testApi.calls.browserSession).toEqual([{ credential: "reusable-token" }]);
-    expect(testApi.calls.session).toBe(2);
-  });
-
-  it("reports a rejected URL token without caching false success", async () => {
-    const cause = new EnvironmentAuthInvalidError({
-      code: "auth_invalid",
-      reason: "invalid_credential",
-      traceId: "trace-invalid-url-credential",
-    });
-    const nextSession = sequence(
-      authenticatedSession(LOOPBACK_AUTH),
-      unauthenticatedSession(LOOPBACK_AUTH),
-    );
-    const testApi = await installAuthApi({
-      session: nextSession,
-      browserSession: () => Effect.fail(cause),
-    });
-    installTestBrowser("http://localhost/#token=rejected-token");
-    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
-
-    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
-      status: "requires-auth",
-      auth: LOOPBACK_AUTH,
-      errorMessage: "Invalid pairing token. Check the token and try again.",
-    });
-    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
-      status: "requires-auth",
-      auth: LOOPBACK_AUTH,
-    });
-    expect(testApi.calls.browserSession).toEqual([{ credential: "rejected-token" }]);
-  });
 });

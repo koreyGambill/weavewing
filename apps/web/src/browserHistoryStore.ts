@@ -15,6 +15,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { useShallow } from "zustand/react/shallow";
 
 import { normalizePreviewUrl } from "@weave/shared/preview";
+import { stripPairingTokenFromUrl } from "@weave/shared/remote";
 import {
   previewStateAtom,
   previewThreadRefsAtom,
@@ -72,6 +73,7 @@ export function normalizeHistoryUrl(raw: string): string | null {
     return null;
   }
   parsed.username = parsed.password = "";
+  if (parsed.pathname === "/pair") parsed = stripPairingTokenFromUrl(parsed);
   return parsed.href.length > BROWSER_HISTORY_MAX_URL_LENGTH ? null : parsed.href;
 }
 

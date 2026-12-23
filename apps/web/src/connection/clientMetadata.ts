@@ -4,7 +4,7 @@ import type {
   ClientOs,
   DesktopBridge,
 } from "@weave/contracts";
-import { APP_BASE_NAME } from "~/branding";
+import { APP_BASE_NAME, APP_DISPLAY_NAME } from "~/branding";
 
 // Servers store these labels on each session and older clients send them, so they stay as sent.
 const DESKTOP_CLIENT_LABEL = "Weavewing Desktop";
@@ -79,6 +79,25 @@ function browserDeviceType(identity: BrowserIdentity): AuthClientMetadataDeviceT
   }
   if (/iphone|ipod|android.+mobile|mobile/i.test(userAgent)) return "mobile";
   return "desktop";
+}
+
+export function currentBrowserIdentity(): BrowserIdentity {
+  return {
+    userAgent: navigator.userAgent,
+    platform: navigator.platform,
+    maxTouchPoints: navigator.maxTouchPoints,
+  };
+}
+
+/** Names this window so a person can tell it from the others a pairing link could open in. */
+export function describeThisWindow(): string {
+  if (window.desktopBridge !== undefined) return `the ${APP_DISPLAY_NAME} desktop app`;
+  const identity = currentBrowserIdentity();
+  if (/ Electron\//.test(identity.userAgent)) return `the browser inside the ${APP_BASE_NAME} app`;
+  const browser = browserFamily(identity.userAgent);
+  const os = browserClientOs(identity);
+  const named = (value: string) => value !== "unknown" && value !== "other";
+  return `${named(browser) ? browser : "this browser"}${named(os) ? ` on ${os}` : ""}`;
 }
 
 export function clientPresentationMetadata(input: {

@@ -17,6 +17,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { openFileInPreview, openUrlInPreview } from "../../browser/openFileInPreview";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { requestConfirmDialog } from "../../confirmDialog";
+import { describeThisWindow } from "../../connection/clientMetadata";
 import { connectPairing } from "../../connection/onboarding";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -131,13 +132,16 @@ export function DesktopWebLinkCoordinator() {
       const url = new URL(target.httpBaseUrl);
       confirmation =
         target.tailcatAddress !== undefined && isLocalLoopbackHost(url.hostname)
-          ? "Pair with this computer through Tailcat?"
-          : `Add the backend at ${url.origin}?`;
+          ? `Connect ${describeThisWindow()} to this computer through Tailcat?`
+          : `Connect ${describeThisWindow()} to ${url.origin}?`;
     } catch (error) {
       reportPairingFailure(error);
       return;
     }
-    const confirmed = (await requestConfirmDialog(confirmation)) ?? false;
+    const confirmed =
+      (await requestConfirmDialog(
+        `${confirmation}\nThe link's code works once and is used only if you confirm. To connect a different window, cancel and paste the link there, under Settings > Environments.`,
+      )) ?? false;
     if (!confirmed) return;
     const result = await connectPairingEnvironment({ pairingUrl });
     if (result._tag === "Failure") {

@@ -49,8 +49,11 @@ import {
 } from "@weave/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
 import { configureClientTracing } from "../observability/clientTracing";
-import { resolveInitialServerAuthGateState } from "../environments/primary";
-import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
+import {
+  peekPairingTokenFromUrl,
+  resolveInitialServerAuthGateState,
+} from "../environments/primary";
+import { isHostedPairingUrl, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
@@ -81,7 +84,7 @@ const bootstrapConnectionGenerationAtom = Atom.make((get) => {
 
 export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
-    if (location.pathname === "/pair" && hasHostedPairingRequest(new URL(window.location.href))) {
+    if (location.pathname === "/pair" && isHostedPairingUrl(new URL(window.location.href))) {
       return {
         authGateState: {
           status: "hosted-pairing",
@@ -95,6 +98,16 @@ export const Route = createRootRoute({
           status: "hosted-static",
         } as const,
       };
+    }
+
+    // The pairing page asks before it uses a code, whichever page the link opened.
+    const linkCode = peekPairingTokenFromUrl();
+    if (linkCode !== null && location.pathname.replace(/\/+$/, "") !== "/pair") {
+      throw redirect({
+        to: "/pair",
+        hash: new URLSearchParams([["token", linkCode]]).toString(),
+        replace: true,
+      });
     }
 
     const authGateState = await resolveInitialServerAuthGateState();

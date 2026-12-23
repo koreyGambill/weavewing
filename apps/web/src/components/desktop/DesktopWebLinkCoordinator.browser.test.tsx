@@ -292,8 +292,9 @@ it("adds the backend from a pairing link after the user confirms its host", asyn
   await vi.waitFor(() =>
     expect(state.connectPairing).toHaveBeenCalledExactlyOnceWith({ pairingUrl }),
   );
+  // The app that received the link is named, because it may not be the window the person meant.
   expect(state.confirm).toHaveBeenCalledExactlyOnceWith(
-    "Add the backend at https://vps.example.com?",
+    expect.stringMatching(/^Connect the .+ desktop app to https:\/\/vps\.example\.com\?\n/),
   );
   expect(state.navigate).not.toHaveBeenCalled();
 });

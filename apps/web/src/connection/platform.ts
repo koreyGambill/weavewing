@@ -61,7 +61,7 @@ import {
   type DesktopSecondaryBootstrapsRead,
 } from "./desktopLocal";
 import * as ConnectionStorage from "./storage";
-import { clientPresentationMetadata } from "./clientMetadata";
+import { clientPresentationMetadata, currentBrowserIdentity } from "./clientMetadata";
 import { unpublishedSshServerMessage } from "./sshErrors";
 import { APP_BASE_NAME } from "~/branding";
 
@@ -172,11 +172,7 @@ export function currentClientMetadata() {
   return clientPresentationMetadata({
     appVersion: APP_VERSION,
     hosted: isHostedStaticApp(),
-    identity: {
-      userAgent: navigator.userAgent,
-      platform: navigator.platform,
-      maxTouchPoints: navigator.maxTouchPoints,
-    },
+    identity: currentBrowserIdentity(),
     desktopBridge: window.desktopBridge,
   });
 }

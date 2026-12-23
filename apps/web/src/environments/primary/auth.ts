@@ -78,6 +78,10 @@ export class PrimaryEnvironmentPairingCredentialRejectedError extends Schema.Tag
   }
 }
 
+export const isPairingCredentialRejected = Schema.is(
+  PrimaryEnvironmentPairingCredentialRejectedError,
+);
+
 export class PrimaryEnvironmentAuthSessionTimeoutError extends Schema.TaggedError<PrimaryEnvironmentAuthSessionTimeoutError>()(
   "PrimaryEnvironmentAuthSessionTimeoutError",
   {
@@ -153,15 +157,6 @@ export function stripPairingTokenFromUrl() {
   window.history.replaceState(window.history.state, document.title, next.toString());
 }
 
-export function takePairingTokenFromUrl(): string | null {
-  const token = peekPairingTokenFromUrl();
-  if (!token) {
-    return null;
-  }
-  stripPairingTokenFromUrl();
-  return token;
-}
-
 function getDesktopBootstrapCredential(): string | null {
   // DesktopBackendConfiguration gives primary and WSL the same bootstrap token.
   const bootstraps = window.desktopBridge?.getLocalEnvironmentBootstraps() ?? [];
@@ -169,6 +164,18 @@ function getDesktopBootstrapCredential(): string | null {
   return typeof primary?.bootstrapToken === "string" && primary.bootstrapToken.length > 0
     ? primary.bootstrapToken
     : null;
+}
+
+/** The name of the computer behind this page's server, or null when it cannot be read. */
+export async function fetchPrimaryEnvironmentLabel(): Promise<string | null> {
+  try {
+    const descriptor = await runPrimaryHttp(
+      PrimaryEnvironmentHttpClient.pipe(Effect.flatMap((client) => client.metadata.descriptor())),
+    );
+    return descriptor.label;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchSessionState(): Promise<AuthSessionState> {
@@ -340,13 +347,13 @@ async function probeSessionBeforePairing(): Promise<
   }
 }
 
-async function bootstrapServerAuth(urlCredential: string | null): Promise<ServerAuthGateState> {
+async function bootstrapServerAuth(): Promise<ServerAuthGateState> {
   const currentSession = await probeSessionBeforePairing();
-  if (currentSession.authenticated && !urlCredential) {
+  if (currentSession.authenticated) {
     return { status: "authenticated" };
   }
 
-  const bootstrapCredential = urlCredential ?? getDesktopBootstrapCredential();
+  const bootstrapCredential = getDesktopBootstrapCredential();
   if (!bootstrapCredential) {
     return {
       status: "requires-auth",
@@ -384,6 +391,7 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   stripPairingTokenFromUrl();
 }
 
+/** Never spends a code from the URL; the pairing page does that once the person confirms. */
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
   if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
@@ -396,28 +404,14 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     return { status: "requires-auth", auth: currentSession.auth };
   }
 
-  const urlCredential = takePairingTokenFromUrl();
-  const previousPromise = bootstrapPromise;
-  if (urlCredential) {
-    resolvedAuthenticatedGateState = null;
-  } else {
-    if (previousPromise) {
-      return previousPromise;
-    }
-
-    if (resolvedAuthenticatedGateState?.status === "authenticated") {
-      return resolvedAuthenticatedGateState;
-    }
+  if (bootstrapPromise) {
+    return bootstrapPromise;
+  }
+  if (resolvedAuthenticatedGateState?.status === "authenticated") {
+    return resolvedAuthenticatedGateState;
   }
 
-  const nextPromise = previousPromise
-    ? previousPromise
-        .catch(() => undefined)
-        .then(() => {
-          resolvedAuthenticatedGateState = null;
-          return bootstrapServerAuth(urlCredential);
-        })
-    : bootstrapServerAuth(urlCredential);
+  const nextPromise = bootstrapServerAuth();
   bootstrapPromise = nextPromise;
   return nextPromise
     .then((result) => {

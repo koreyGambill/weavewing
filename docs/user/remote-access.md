@@ -58,6 +58,11 @@ one-time code, so use only one:
   Environments**. The code is printed only when the address can be reached from
   another device; `127.0.0.1` reaches only the computer the server runs on.
 
+Opening a link does not connect anything by itself. The page or app first names the
+window and the computer it is about to connect, and the code is used only when you
+press **Connect** or **Confirm**. If a link opens in the wrong window, close or cancel it
+and use the same link in the right one.
+
 A development server prints two addresses, because its web address works in a
 browser but refuses the desktop app. Paste the first one, the server's own address,
 into an app window on the same computer. It prints no `weave://` link, because that
