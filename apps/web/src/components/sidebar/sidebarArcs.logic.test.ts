@@ -702,11 +702,15 @@ describe("what a row says it needs", () => {
   it("puts an approval ahead of questions, and says nothing for a quiet thread", () => {
     expect(
       need(
-        { waiting: [question("Pick")], waitingCounts: { question: 1, qa: 0, task: 0 } },
+        {
+          hasPendingApprovals: true,
+          waiting: [question("Pick")],
+          waitingCounts: { question: 1, qa: 0, task: 0 },
+        },
         "approval",
       ),
     ).toMatchObject({ tone: "approve" });
     expect(need({})).toBeNull();
-    expect(need({}, "failed")).toMatchObject({ tone: "fail" });
+    expect(need({ runtime: { status: "failed" } }, "failed")).toMatchObject({ tone: "fail" });
   });
 });

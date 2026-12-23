@@ -869,7 +869,9 @@ export function resolveThreadLastVisitedAt(
   return serverLastVisitedAt ?? undefined;
 }
 
-export function hasUnseenCompletion(thread: ThreadStatusInput): boolean {
+export function hasUnseenCompletion(
+  thread: Pick<ThreadStatusInput, "latestRun" | "latestRunReactionOnly" | "lastVisitedAt">,
+): boolean {
   if (thread.latestRunReactionOnly || !thread.latestRun?.completedAt) return false;
   if (thread.latestRun.status === "interrupted" || thread.latestRun.status === "cancelled") {
     return false;
@@ -1039,7 +1041,7 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
 
 /** Sidebar row status: a failure the user has already opened settles to ready, like Done. */
 export function resolveSidebarRowStatus(
-  thread: ThreadStatusInput & SidebarThreadStatusInput,
+  thread: SidebarThreadStatusInput & Pick<ThreadStatusInput, "latestRun" | "lastVisitedAt">,
 ): SidebarThreadStatus {
   const status = resolveSidebarThreadStatus(thread);
   // A runtime failure without a failed run has nothing to date it, so it stays.

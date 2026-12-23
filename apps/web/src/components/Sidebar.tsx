@@ -1735,13 +1735,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeRowThreadKey !== null &&
     threads.some((thread) => threadShellKey(thread) === routeRowThreadKey);
   // A closed group that hides the open thread wears its selection and takes its reveal.
+  const revealOpenThread = (row: HTMLElement) =>
+    routeRowThreadKey === null ? undefined : revealActiveRow(row, routeRowThreadKey);
   const openThreadHeaderProps = (holds: boolean) =>
     !holds || routeRowThreadKey === null
       ? {}
-      : {
-          openThreadOutline: activeOutlineColor ?? "green",
-          revealOpenThread: (row: HTMLElement) => revealActiveRow(row, routeRowThreadKey),
-        };
+      : { openThreadOutline: activeOutlineColor ?? "green", revealOpenThread };
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const scratchMachineLabelFor = (
     thread: Pick<SidebarThreadSummary, "environmentId" | "projectId">,

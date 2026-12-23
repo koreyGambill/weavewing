@@ -3,6 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environme
 import { initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
+import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
 import type {
@@ -759,10 +760,11 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "
 
 /** What a thread needs from the user, in its own words where it gave some; null when nothing. */
 export function sidebarThreadNeed(
-  thread: Pick<EnvironmentThreadShell, "waiting" | "waitingCounts">,
+  thread: Parameters<typeof threadNeedsUser>[0],
   status: SidebarThreadStatus,
   waitingCardsEnabled: boolean,
 ): SidebarNeed | null {
+  if (!threadNeedsUser(thread, waitingCardsEnabled)) return null;
   const attention = threadWaitingAttention(thread, waitingCardsEnabled);
   const [first] = waitingCardsEnabled
     ? collapseWaitingGroups(

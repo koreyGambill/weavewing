@@ -69,7 +69,7 @@ import { initiativeGoals } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupProjectionsAtom } from "../../state/groups";
 import { threadStandings, useArcAttention } from "../../state/threadStandings";
-import { useUnreadThreadKeys } from "./useUnreadThreadKeys";
+import { useSeenThreads } from "./useSeenThreads";
 import { GoalAnswers } from "../../components/initiative/GoalAnswers";
 import { goalRequestIndex } from "@weave/client-runtime/goal-requests";
 import {
@@ -235,14 +235,14 @@ function WorkmapContent({
     ? { environmentId: scopedProject.environmentId, projectId: scopedProject.id }
     : (machine ?? null);
   const fullModel = buildWorkmap({
-    threads,
+    threads: useSeenThreads(threads),
     groups,
     scope,
     showSettled,
     now,
     focusKey,
     activities: useAtomValue(threadStandings.activitiesAtom),
-    unread: useUnreadThreadKeys(threads),
+    questionsOn: requestScope.questionsOn,
   });
   const allThreads = fullModel.lanes.flatMap((lane) => lane.threads);
   const levels = focusKey ? buildThreadFlow(allThreads, focusKey) : [];
