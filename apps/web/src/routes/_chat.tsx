@@ -11,11 +11,14 @@ import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useMachineThemes } from "../hooks/useMachineThemes";
 import { setMainViewThemeOverride } from "../hooks/useTheme";
+import { OpeningThreadCover } from "../components/chat/OpeningThreadCover";
+import { useOpenedThreadTarget } from "../hooks/useOpenedThreadTarget";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const { openedTarget, openingRef } = useOpenedThreadTarget(shownTarget);
   const settingsFloating = useSettingsFloating();
   const settingsTiled = useSettingsTile((state) => state.ownerKey !== null);
   const [machineThemes] = useMachineThemes();
@@ -32,12 +35,17 @@ function ChatRouteLayout() {
       {shownTarget?.kind === "server" && !modalOpen ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
-      {shownTarget ? (
+      {openedTarget ? (
         <ThreadRouteView
-          target={shownTarget}
+          target={openedTarget}
+          openingRef={openingRef}
           background={modalOpen}
           inert={modalOpen && !settingsFloating && !settingsTiled}
         />
+      ) : openingRef ? (
+        <SidebarInset className="h-dvh">
+          <OpeningThreadCover threadRef={openingRef} />
+        </SidebarInset>
       ) : modalOpen ? (
         <SidebarInset className="h-dvh" />
       ) : (

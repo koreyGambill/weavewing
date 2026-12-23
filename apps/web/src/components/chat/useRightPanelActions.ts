@@ -6,7 +6,8 @@ import { resolvePathLinkTarget } from "@weave/shared/fileLinks";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type ScopedThreadRef, type RunId } from "@weave/contracts";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
+import { OutgoingConversationCheck } from "../../threadHandoff";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -264,15 +265,16 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     onDiffPanelOpen?.();
   });
   const onOpenTurnDiffStable = useStableCallback(onOpenTurnDiff);
+  const isOutgoing = useContext(OutgoingConversationCheck);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
   useEffect(
     () =>
       embedded
         ? undefined
         : subscribePreviewAction((action) => {
-            if (action === "toggle-panel") togglePreviewPanelStable();
+            if (action === "toggle-panel" && !isOutgoing()) togglePreviewPanelStable();
           }),
-    [embedded, togglePreviewPanelStable],
+    [embedded, isOutgoing, togglePreviewPanelStable],
   );
 
   const shortcuts = {

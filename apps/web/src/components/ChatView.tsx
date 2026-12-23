@@ -2,7 +2,8 @@ import { useGT } from "gt-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { downloadSignedAsset } from "./media/mediaContent";
 import { getClientSettings } from "~/hooks/useSettings";
-import { WorkspaceTitlebar } from "./WorkspaceTitlebar";
+import { desktopNamesThreadInTile } from "./chat/tileSpacing";
+import { ChatHeaderBar } from "./chat/ChatHeaderBar";
 import { useWorkspaceVisit } from "./reviews/WorkspaceHistoryButton";
 import * as DateTime from "effect/DateTime";
 import { ContextArchiveRow } from "./chat/ContextArchiveRow";
@@ -255,8 +256,7 @@ import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@weave/shared/keybindings";
 import { shortcutLabelForCommand } from "../keybindings";
-import { cn, isMacPlatform } from "~/lib/utils";
-import { WORKSPACE_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
+import { cn } from "~/lib/utils";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
@@ -3817,26 +3817,9 @@ export default function ChatView(props: ChatViewProps) {
     onFindInThread: threadFindEnabled ? openThreadFindStable : undefined,
   };
   const conversationHeader = embedded ? null : (
-    <WorkspaceTitlebar>
-      <header
-        data-chat-header
-        data-sidebar-resize-width="left"
-        className={cn(
-          "relative [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
-          "bg-background",
-          tiledWorkspace && "wco:bg-transparent",
-          isElectron
-            ? cn(
-                "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
-                reserveTitleBarControlInset && "wco:pr-(--workspace-controls-right)",
-              )
-            : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-          WORKSPACE_TITLEBAR_INSET_CLASS,
-        )}
-      >
-        <ChatHeader {...chatHeaderProps} compact={!reserveTitleBarControlInset} />
-      </header>
-    </WorkspaceTitlebar>
+    <ChatHeaderBar tiled={tiledWorkspace} reserveTitleBarControlInset={reserveTitleBarControlInset}>
+      <ChatHeader {...chatHeaderProps} compact={!reserveTitleBarControlInset} />
+    </ChatHeaderBar>
   );
   const showComposerRowAlone =
     !showComposerContextStrip && composerRowItems.some((item) => !item.hidden);
@@ -4793,10 +4776,7 @@ export default function ChatView(props: ChatViewProps) {
             header={conversationHeader}
             sharedTitlebar={
               // The merged tile titlebar only exposes thread details through its menu.
-              headerRelationship === null &&
-              isElectron &&
-              isMacPlatform(navigator.platform) &&
-              !embedded
+              headerRelationship === null && desktopNamesThreadInTile() && !embedded
                 ? {
                     title: activeThread.title,
                     glyphSeed: activeThreadShell?.glyphSeed,

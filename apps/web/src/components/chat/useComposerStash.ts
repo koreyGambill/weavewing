@@ -1,3 +1,4 @@
+import { OutgoingConversationCheck } from "../../threadHandoff";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ComposerContextRecord,
@@ -768,6 +769,7 @@ export function useComposerStash(input: {
   // Capture phase while the composer is mounted, so Mod+S never reaches the browser's save
   // dialog even when a focused widget (the model picker search) stops the key.
   const backgroundThread = use(BackgroundThreadContext);
+  const isOutgoing = use(OutgoingConversationCheck);
   const readShortcutContext = useStableCallback(() => ({
     terminalOpen: Boolean(
       selectThreadTerminalUiState(
@@ -784,10 +786,10 @@ export function useComposerStash(input: {
       {
         capture: true,
         context: readShortcutContext,
-        when: (event) => !isInSideChatPane(event.target),
+        when: (event) => !isOutgoing() && !isInSideChatPane(event.target),
       },
     );
-  }, [backgroundThread, handleStashShortcut, readShortcutContext]);
+  }, [backgroundThread, handleStashShortcut, isOutgoing, readShortcutContext]);
 
   return {
     stashQueue,

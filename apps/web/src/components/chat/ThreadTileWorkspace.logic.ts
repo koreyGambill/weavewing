@@ -77,6 +77,7 @@ export function ownsTileInput(
   focused: EventTarget | null,
   overlay: boolean,
 ): boolean {
+  if (workspace?.closest("[data-outgoing-conversation]")) return false;
   const owner = tileOwnerOf(focused);
   return owner ? workspace !== null && owner.contains(workspace) : !overlay;
 }
