@@ -3596,7 +3596,7 @@ it.effect("fetches earlier phases on request, from every tab that lists what pha
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.goalUrl(fixture.firstId));
       const goal = page.getByRole("article", { name: "First goal" });
-      const last = goal.getByText("Answer 22");
+      const last = goal.getByText(/^Answer 22/);
       await expect.element(goal.getByRole("button", { name: "3 earlier phases" })).toBeVisible();
       await expect.element(last).not.toBeInTheDocument();
       await openTab("First goal", "Decisions", goal);
