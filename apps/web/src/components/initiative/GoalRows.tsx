@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { goalBrief, type GoalBrief } from "@weave/client-runtime/goal-brief";
+import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import { GroupDocuments } from "./GroupDocuments";
 import { cn, randomUUID } from "../../lib/utils";
 import { ChevronDownIcon, CircleCheckIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
@@ -37,14 +40,17 @@ import {
 } from "@weave/client-runtime/goals";
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { GoalFlagList } from "../flags/GoalFlagList";
-import { GoalRequestList, GoalRequestSummary } from "./GoalRequestList";
+import { goalFlagIndexAtom } from "../flags/threadFlags-web-state";
+import { GoalAnswers, GoalStatusMark } from "./GoalAnswers";
+import { GoalMore, GoalTimeline, type GoalMoreSection } from "./GoalMore";
+import { GoalDoubtList, GoalRequestSummary } from "./GoalRequestList";
 import { goalRuntimeSentence } from "@weave/client-runtime/goal-runtime";
 import { GoalAssignments, LiveElapsed, ThreadLink } from "./GoalAssignments";
 import { GoalDecisions } from "./GoalDecisions";
 import { GoalCompletion } from "./GoalCompletion";
 import { GoalHistory } from "./GoalHistory";
 import { Spinner } from "../ui/spinner";
-import { useGoalMutation } from "./state";
+import { useArchivedGoalThreads, useGoalMutation, useLiveShellEnvironments } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
 import { TrackerLink } from "./TrackerLink";
@@ -88,7 +94,7 @@ export function GoalEditor({
       }}
     >
       <DialogContent>
-        <DialogTitle>{goal ? "Edit goal" : parentGoal ? "Add subgoal" : "Add goal"}</DialogTitle>
+        <DialogTitle>{goal ? "Edit goal" : parentGoal ? "Add part" : "Add goal"}</DialogTitle>
         {!goal && parentGoal && (
           <p className="break-words text-sm text-muted-foreground">Under {parentGoal.name}</p>
         )}
@@ -135,7 +141,7 @@ export function GoalEditor({
           {mutation.error && <p role="alert">{mutation.error}</p>}
           <DialogFooter>
             <Button type="submit" disabled={!mutation.allowed || mutation.pending || !name.trim()}>
-              {goal ? "Save" : parentGoal ? "Add subgoal" : "Add goal"}
+              {goal ? "Save" : parentGoal ? "Add part" : "Add goal"}
             </Button>
           </DialogFooter>
         </form>
@@ -179,9 +185,6 @@ const NOW_TONE: Partial<Record<GoalNowKind, string>> = {
   working: "text-info-foreground",
   "needs you": "text-warning-foreground",
 };
-
-/** Kinds that restate the goal's recorded status, which the initiative page shows as a badge. */
-const RECORDED_NOW: ReadonlySet<GoalNowKind> = new Set(["paused", "blocked", "done", "dropped"]);
 
 /**
  * Recorded statuses the line never badges: no status and `active` say nothing beyond the line, and
@@ -321,8 +324,6 @@ export function GoalRow({
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
   const [reasonFor, setReasonFor] = useState<ReasonStatus | null>(null);
-  const [showDetails, setShowDetails] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
   const { copyToClipboard } = useCopyToClipboard({
     target: "goal name",
     onCopy: () => toastManager.add({ type: "success", title: "Copied goal name" }),
@@ -400,7 +401,7 @@ export function GoalRow({
               </MenuItem>
               {!closed && (
                 <MenuItem disabled={mutation.pending} onClick={() => setAddingSubgoal(true)}>
-                  Add subgoal
+                  Add part
                 </MenuItem>
               )}
               <MenuItem disabled={mutation.pending} onClick={() => setLinking(true)}>
@@ -496,35 +497,10 @@ export function GoalRow({
       }
     />
   );
-  const requestList = (
-    <>
-      <GoalRequestList
-        {...{ goal, status, requests, doubts }}
-        onClearMark={
-          mutation.allowed && !mutation.pending
-            ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
-            : undefined
-        }
-      />
-      <GoalFlagList
-        environmentId={environmentId}
-        groupId={groupId}
-        goalThreadIds={row.assignments.map((assignment) => assignment.link.thread.threadId)}
-      />
-    </>
-  );
   const confirmation = (
     <div className="flex flex-wrap items-baseline justify-between gap-x-3">
       <Tooltip>
-        <TooltipTrigger
-          render={
-            <p
-              className={
-                stale ? "text-xs text-warning-foreground" : "text-xs text-muted-foreground"
-              }
-            />
-          }
-        >
+        <TooltipTrigger render={<p className="text-xs text-muted-foreground" />}>
           {stale && <ClockIcon aria-label="Stale goal" className="mr-1 inline size-3" />}
           {updatedAt && (
             <>
@@ -569,88 +545,6 @@ export function GoalRow({
       )}
     </div>
   );
-  const leadNote = (
-    <section aria-label="Lead note" className="min-w-0 space-y-0.5">
-      <p className="text-2xs font-medium text-muted-foreground">Lead note</p>
-      <div className="text-xs text-muted-foreground">
-        {goal.notes ? (
-          <p className="whitespace-pre-wrap break-words">{goal.notes}</p>
-        ) : (
-          <p>No lead note yet.</p>
-        )}
-      </div>
-      <TrackerLinks links={goal.trackerLinks} />
-      <GroupDocuments environmentId={environmentId} group={goal} />
-    </section>
-  );
-  const disclosure = (
-    <div className="space-y-1">
-      <div className="flex items-center gap-1">
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-expanded={showDetails}
-          onClick={() => setShowDetails(!showDetails)}
-        >
-          Details
-        </Button>
-        {stale && !showDetails && (
-          <Tooltip>
-            <TooltipTrigger render={<span className="inline-flex text-warning-foreground" />}>
-              <ClockIcon aria-label="Stale goal" className="size-3" />
-            </TooltipTrigger>
-            <TooltipPopup>Not confirmed for 24 hours; open Details to confirm.</TooltipPopup>
-          </Tooltip>
-        )}
-      </div>
-      {showDetails && confirmation}
-    </div>
-  );
-  const assignments = (
-    <GoalAssignments
-      assignments={row.assignments}
-      threads={threads}
-      details={showDetails}
-      onUnlink={
-        mutation.allowed
-          ? {
-              pending: mutation.pending,
-              unlink: (threadId) =>
-                void mutation.change({ type: "membership.remove", groupId, threadId }),
-            }
-          : null
-      }
-    />
-  );
-  const history = (
-    <>
-      <Button
-        size="xs"
-        variant="ghost"
-        aria-expanded={showHistory}
-        onClick={() => setShowHistory(!showHistory)}
-      >
-        Goal history
-      </Button>
-      {showHistory && (
-        <section aria-label="Goal history">
-          <GoalHistory
-            environmentId={environmentId}
-            initiativeId={initiative.id}
-            goalId={groupId}
-            threads={threads}
-          />
-        </section>
-      )}
-    </>
-  );
-  const completion = (
-    <GoalCompletion
-      environmentId={environmentId}
-      initiativeId={initiative.id}
-      {...{ goal, threads }}
-    />
-  );
   const details = (
     <>
       {mutation.error && <p role="alert">{mutation.error}</p>}
@@ -693,11 +587,22 @@ export function GoalRow({
       )}
     </>
   );
+  const live = useLiveShellEnvironments();
+  // Only an opened goal works out its answers; a closed row reads none of this.
+  const isOpen = !line || line.expanded;
+  const archived = useArchivedGoalThreads(isOpen ? row : null);
+  const brief = isOpen ? goalBrief(row, { now, threads, live, archived }) : null;
+  const opened = brief && (
+    <OpenedGoal
+      {...{ row, brief, initiative, environmentId, threads, mutation, menu, confirmation, reason }}
+    >
+      {details}
+    </OpenedGoal>
+  );
   const current = goalNow(row);
   if (line) {
     const depth = line.attribution ? 0 : row.depth;
-    const hideSummary =
-      current.kind === "note" ? line.expanded || summarized : summarized && current.kind === "idle";
+    const hideSummary = summarized && (current.kind === "note" || current.kind === "idle");
     return (
       <li className="relative list-none text-sm" style={goalIndent(depth)}>
         <GoalGuides depth={depth} />
@@ -717,7 +622,7 @@ export function GoalRow({
             <TooltipTrigger
               render={<span className="mt-2.5 flex size-3 shrink-0 items-center justify-center" />}
             >
-              <GoalMarker row={row} />
+              {brief ? <GoalStatusMark status={brief.status} /> : <GoalMarker row={row} />}
             </TooltipTrigger>
             <TooltipPopup>{`Goal: ${goalStatusSentence(row)} · ${goalRuntimeSentence(row.runtime)}`}</TooltipPopup>
           </Tooltip>
@@ -732,67 +637,72 @@ export function GoalRow({
             </span>
             {/* Dragging across the name stops at the name, not the summary after it. */}
             <span className="contents select-none">
-              <GoalRequestSummary {...{ status, requests, doubts }} />
-              {!hideSummary && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span
-                        className={cn(
-                          "min-w-0 truncate text-xs",
-                          NOW_TONE[current.kind] ?? "text-muted-foreground",
-                        )}
-                      />
-                    }
-                  >
-                    {current.text}
-                  </TooltipTrigger>
-                  <TooltipPopup className="max-w-80 break-words">
-                    {current.kind === "note" ? goal.notes : current.text}
-                  </TooltipPopup>
-                </Tooltip>
-              )}
-              <SubgoalProgress subgoals={row.subgoals} />
-              {statusLabel &&
-                !UNBADGED_STATUSES.has(recordedStatus) &&
-                current.kind !== recordedStatus && (
-                  <Tooltip>
-                    <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-                      <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
-                    </TooltipTrigger>
-                    <TooltipPopup className="max-w-80 break-words">
-                      {halted ? `${halted.label}: ${halted.reason}` : `Recorded ${statusLabel}`}
-                    </TooltipPopup>
-                  </Tooltip>
-                )}
-              {stale && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={<span className="inline-flex shrink-0 text-warning-foreground" />}
-                  >
-                    <ClockIcon aria-label="Stale goal" className="size-3" />
-                  </TooltipTrigger>
-                  <TooltipPopup>{`Lead note last checked ${new Date(goalCheckedAt(goal)).toLocaleString()}, not confirmed for 24 hours while the arc had activity.`}</TooltipPopup>
-                </Tooltip>
-              )}
-              {current.at && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span className="ms-auto text-2xs tabular-nums text-muted-foreground" />
-                    }
-                  >
-                    {current.live ? (
-                      <LiveElapsed
-                        environmentId={current.environmentId ?? environmentId}
-                        at={current.at}
-                      />
-                    ) : (
-                      <RelativeTime timestamp={current.at} />
+              {/* An opened goal answers in full below, so its summary would only repeat it. */}
+              {!line.expanded && (
+                <>
+                  <GoalRequestSummary {...{ status, requests, doubts }} />
+                  {!hideSummary && (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <span
+                            className={cn(
+                              "min-w-0 truncate text-xs",
+                              NOW_TONE[current.kind] ?? "text-muted-foreground",
+                            )}
+                          />
+                        }
+                      >
+                        {current.text}
+                      </TooltipTrigger>
+                      <TooltipPopup className="max-w-80 break-words">
+                        {current.kind === "note" ? goal.notes : current.text}
+                      </TooltipPopup>
+                    </Tooltip>
+                  )}
+                  <SubgoalProgress subgoals={row.subgoals} />
+                  {statusLabel &&
+                    !UNBADGED_STATUSES.has(recordedStatus) &&
+                    current.kind !== recordedStatus && (
+                      <Tooltip>
+                        <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                          <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
+                        </TooltipTrigger>
+                        <TooltipPopup className="max-w-80 break-words">
+                          {halted ? `${halted.label}: ${halted.reason}` : `Recorded ${statusLabel}`}
+                        </TooltipPopup>
+                      </Tooltip>
                     )}
-                  </TooltipTrigger>
-                  <TooltipPopup>{`${current.live ? "Started" : "At"} ${new Date(current.at).toLocaleString()}`}</TooltipPopup>
-                </Tooltip>
+                  {stale && (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={<span className="inline-flex shrink-0 text-warning-foreground" />}
+                      >
+                        <ClockIcon aria-label="Stale goal" className="size-3" />
+                      </TooltipTrigger>
+                      <TooltipPopup>{`Lead note last checked ${new Date(goalCheckedAt(goal)).toLocaleString()}, not confirmed for 24 hours while the initiative had activity.`}</TooltipPopup>
+                    </Tooltip>
+                  )}
+                  {current.at && (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <span className="ms-auto text-2xs tabular-nums text-muted-foreground" />
+                        }
+                      >
+                        {current.live ? (
+                          <LiveElapsed
+                            environmentId={current.environmentId ?? environmentId}
+                            at={current.at}
+                          />
+                        ) : (
+                          <RelativeTime timestamp={current.at} />
+                        )}
+                      </TooltipTrigger>
+                      <TooltipPopup>{`${current.live ? "Started" : "At"} ${new Date(current.at).toLocaleString()}`}</TooltipPopup>
+                    </Tooltip>
+                  )}
+                </>
               )}
               {line.attribution && (
                 <span className="basis-full wrap-anywhere text-2xs text-muted-foreground">
@@ -806,7 +716,7 @@ export function GoalRow({
             variant="ghost-muted"
             className="mt-0.5 sm:mt-1"
             aria-expanded={line.expanded}
-            aria-label={`${goal.name}, ${context ? "finished, shown for its open subgoals" : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
+            aria-label={`${goal.name}, ${context ? "finished, shown for its open parts" : `${goalStatusSentence(row)}, ${goalRuntimeSentence(row.runtime)}`}${halted ? `, ${halted.status}: ${halted.reason}` : ""}`}
             onClick={line.onToggle}
           >
             <ChevronDownIcon
@@ -818,22 +728,7 @@ export function GoalRow({
         <div className="pe-2.5 ps-6.5 empty:hidden">
           <SubgoalFinishOffer environmentId={environmentId} row={row} />
         </div>
-        {line.expanded && (
-          <div className="space-y-1.5 pb-2 pe-2.5 ps-6.5">
-            <div className="flex items-start gap-2">
-              <div className="min-w-0 flex-1">{leadNote}</div>
-              {menu}
-            </div>
-            {reason}
-            {requestList}
-            {disclosure}
-            {completion}
-            <GoalDecisions {...{ goal, environmentId, threads }} />
-            {history}
-            {assignments}
-            {details}
-          </div>
-        )}
+        {line.expanded && <div className="space-y-1 pb-2 pe-1.5 ps-8">{opened}</div>}
       </li>
     );
   }
@@ -844,45 +739,190 @@ export function GoalRow({
       style={goalIndent(row.depth, 0.75)}
     >
       <GoalGuides depth={row.depth} />
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+      <div className="flex items-start gap-2">
+        <Tooltip>
+          <TooltipTrigger render={<span className="flex h-5 shrink-0 items-center" />}>
+            {brief && <GoalStatusMark status={brief.status} />}
+          </TooltipTrigger>
+          <TooltipPopup>{`Goal: ${goalStatusSentence(row)} · ${goalRuntimeSentence(row.runtime)}`}</TooltipPopup>
+        </Tooltip>
         <h3 className="min-w-0 wrap-anywhere font-medium">{goal.name}</h3>
-        <div className="flex items-center gap-2">
-          <SubgoalProgress subgoals={row.subgoals} />
-          {statusLabel && recordedStatus !== "needs_you" && (
-            <GoalStatusBadge status={recordedStatus}>{statusLabel}</GoalStatusBadge>
-          )}
-          {status.kind === "on you" && (
-            <span className="text-warning-foreground">{goalStatusSentence(row)}</span>
-          )}
-          {current.kind !== "note" && (
-            <span
-              className={cn(
-                "inline-flex min-w-0 items-center gap-1",
-                NOW_TONE[current.kind] ?? "text-muted-foreground",
-              )}
-            >
-              {status.kind === "open" && row.runtime.running > 0 && (
-                <Spinner size="xs" aria-label="Helper running" />
-              )}
-              <span className="min-w-0 break-words">
-                {RECORDED_NOW.has(current.kind) ? goalRuntimeSentence(row.runtime) : current.text}
-              </span>
-            </span>
-          )}
-          {menu}
-        </div>
       </div>
-      {leadNote}
-      {reason}
-      {requestList}
-      {disclosure}
-      {completion}
-      <GoalDecisions {...{ goal, environmentId, threads }} />
-      {history}
-      {assignments}
-      <SubgoalFinishOffer environmentId={environmentId} row={row} />
-      {details}
+      <div className="space-y-1 ps-5.5">
+        {opened}
+        <SubgoalFinishOffer environmentId={environmentId} row={row} />
+      </div>
     </article>
+  );
+}
+
+/** An opened goal's answers and everything behind its More, mounted only while it is open. */
+function OpenedGoal({
+  row,
+  brief,
+  initiative,
+  environmentId,
+  threads,
+  mutation,
+  menu,
+  confirmation,
+  reason,
+  children,
+}: {
+  row: InitiativeGoalRow;
+  brief: GoalBrief;
+  initiative: Group;
+  environmentId: EnvironmentId;
+  threads: readonly EnvironmentThreadShell[];
+  mutation: ReturnType<typeof useGoalMutation>;
+  menu: ReactNode;
+  confirmation: ReactNode;
+  reason: ReactNode;
+  children: ReactNode;
+}) {
+  const { goal, links, unavailable, unreadable } = row;
+  const groupId = goal.id;
+  const [moreOpen, setMoreOpen] = useState<string | null>(null);
+  const [showChanges, setShowChanges] = useState(false);
+  const flagIndex = useAtomValue(goalFlagIndexAtom);
+  const decisionCount = goal.decisions?.filter((decision) => !decision.withdrawn).length ?? 0;
+  const documentCount = goal.documentLinks?.length ?? 0;
+  const goalThreadIds = row.assignments.map((assignment) => assignment.link.thread.threadId);
+  const flags = goalFlags(flagIndex, environmentId, groupId);
+  const hasFlags =
+    flags.length > 0 ||
+    goalCappedFlagThreads(flagIndex, environmentId, groupId, goalThreadIds).length > 0;
+  const more: GoalMoreSection[] = [
+    {
+      key: "note",
+      label: "Note",
+      content: (
+        <div className="space-y-2">
+          {goal.notes ? (
+            <p className="max-w-prose whitespace-pre-wrap leading-5 wrap-anywhere select-text">
+              {goal.notes}
+            </p>
+          ) : (
+            <p className="text-muted-foreground">No note yet.</p>
+          )}
+          <TrackerLinks links={goal.trackerLinks} />
+          {confirmation}
+          {reason}
+        </div>
+      ),
+    },
+    ...(hasFlags
+      ? [
+          {
+            key: "flagged",
+            label: "Flagged",
+            count: flags.length,
+            content: <GoalFlagList {...{ environmentId, groupId, goalThreadIds }} />,
+          },
+        ]
+      : []),
+    {
+      key: "history",
+      label: "History",
+      content: (
+        <div className="space-y-1">
+          <GoalTimeline {...{ row, environmentId }} initiativeId={initiative.id} />
+          <GoalCompletion
+            environmentId={environmentId}
+            initiativeId={initiative.id}
+            {...{ goal, threads }}
+          />
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-expanded={showChanges}
+            onClick={() => setShowChanges(!showChanges)}
+          >
+            Every change
+          </Button>
+          {showChanges && (
+            <section aria-label="Every change">
+              <GoalHistory
+                environmentId={environmentId}
+                initiativeId={initiative.id}
+                goalId={groupId}
+                threads={threads}
+              />
+            </section>
+          )}
+        </div>
+      ),
+    },
+    ...(row.assignments.length > 0
+      ? [
+          {
+            key: "threads",
+            label: "Threads",
+            count: row.assignments.length,
+            content: (
+              <div className="space-y-2">
+                <GoalAssignments
+                  assignments={row.assignments}
+                  threads={threads}
+                  onUnlink={
+                    mutation.allowed
+                      ? {
+                          pending: mutation.pending,
+                          unlink: (threadId) =>
+                            void mutation.change({ type: "membership.remove", groupId, threadId }),
+                        }
+                      : null
+                  }
+                />
+                <GoalDoubtList {...{ environmentId, unreadable, unavailable, links }} />
+              </div>
+            ),
+          },
+        ]
+      : []),
+    // Withdrawn decisions stay readable, though the count leaves them out.
+    ...((goal.decisions?.length ?? 0) > 0 || mutation.allowed
+      ? [
+          {
+            key: "decisions",
+            label: "Decisions",
+            count: decisionCount,
+            content: <GoalDecisions {...{ goal, environmentId, threads }} />,
+          },
+        ]
+      : []),
+    ...(documentCount > 0 || mutation.allowed
+      ? [
+          {
+            key: "documents",
+            label: "Documents",
+            count: documentCount,
+            content: <GroupDocuments environmentId={environmentId} group={goal} />,
+          },
+        ]
+      : []),
+  ];
+  return (
+    <>
+      <GoalAnswers
+        {...{ row, brief, environmentId }}
+        flagged={flags.filter(({ flag }) => flag.state === "open").length}
+        onOpenMore={setMoreOpen}
+        onClearMark={
+          mutation.allowed && !mutation.pending
+            ? () => void mutation.change({ type: "group.set-status", groupId, status: null })
+            : undefined
+        }
+      />
+      <GoalMore
+        goalName={goal.name}
+        sections={more}
+        open={moreOpen}
+        onOpen={setMoreOpen}
+        actions={menu}
+      />
+      {children}
+    </>
   );
 }
 

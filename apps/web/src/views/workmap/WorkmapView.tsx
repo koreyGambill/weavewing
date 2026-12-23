@@ -1,7 +1,10 @@
 import {
   MAX_GOAL_CHECKS,
   type GoalCheckStatus,
+  type EnvironmentId,
+  type Group,
   type GroupId,
+  type GroupProjection,
   type ScopedThreadRef,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -60,11 +63,18 @@ import {
   useHiddenThreadKeys,
   useThreadShells,
 } from "../../state/entities";
-import { goalReason } from "@weave/client-runtime/goals";
+import { goalBrief } from "@weave/client-runtime/goal-brief";
+import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import { initiativeGoals } from "@weave/client-runtime/goals";
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupProjectionsAtom } from "../../state/groups";
-import { useOpenGoalRequest } from "../../components/initiative/GoalRequestList";
+import { GoalAnswers } from "../../components/initiative/GoalAnswers";
 import { goalRequestIndex } from "@weave/client-runtime/goal-requests";
-import { useCanEditGoals, useGoalRequestScope } from "../../components/initiative/state";
+import {
+  useArchivedGoalThreads,
+  useCanEditGoals,
+  useGoalRequestScope,
+} from "../../components/initiative/state";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
@@ -257,6 +267,7 @@ function WorkmapContent({
           ...(focusKey && { flowKeys }),
         })
       : null;
+  const goalSource = { groups, threads, scope: requestScope };
   const activity = new Map(
     model.lanes.flatMap((lane) => lane.threads.map((thread) => [thread.key, thread] as const)),
   );
@@ -383,6 +394,7 @@ function WorkmapContent({
           levels={levels}
           rows={canvas?.rows ?? []}
           activity={activity}
+          goalSource={goalSource}
           now={now}
         />
       ) : (
@@ -412,6 +424,7 @@ function WorkmapContent({
               key={row.key}
               row={row}
               activity={activity}
+              goalSource={goalSource}
               now={now}
               showSettled={showSettled}
               targeted={showTarget && row.key === initiative}
@@ -706,7 +719,14 @@ const CHECK_COLORS: Record<GoalCheckStatus, string> = {
 };
 
 type GoalRowModel = InitiativeRowModel["goals"][number];
+type GoalSource = {
+  readonly groups: ReadonlyMap<EnvironmentId, GroupProjection>;
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly scope: GoalRequestScope;
+};
 type ActivityProps = {
+  /** What an opened goal builds its answers from, as the goals panel does. */
+  goalSource: GoalSource;
   activity: ReadonlyMap<string, WorkmapThread>;
   now: number;
   selectedThreadKey: string | undefined;
@@ -835,6 +855,32 @@ function ActivityRows({
   );
 }
 
+/** One opened goal's answers. Its row is built here, so closed goals cost nothing. */
+function OpenedGoalAnswers({
+  source: { groups, threads, scope },
+  environmentId,
+  initiativeId,
+  goal,
+  now,
+}: {
+  source: GoalSource;
+  environmentId: EnvironmentId;
+  initiativeId: GroupId;
+  goal: Group;
+  now: number;
+}) {
+  const projection = groups.get(environmentId);
+  const initiative = projection?.groups.find((group) => group.id === initiativeId);
+  const row =
+    projection && initiative
+      ? initiativeGoals(projection, environmentId, initiative, threads, scope, goal.id)[0]
+      : undefined;
+  const archived = useArchivedGoalThreads(row ?? null);
+  if (!row) return null;
+  const brief = goalBrief(row, { now, threads, live: scope.live, archived });
+  return <GoalAnswers {...{ row, brief, environmentId }} proof={false} />;
+}
+
 function GoalRow({
   item,
   environmentId,
@@ -860,8 +906,6 @@ function GoalRow({
           activityProps.activity.get(activityKey(thread))?.state === "working",
       ).length
     : 0;
-  const openRequest = useOpenGoalRequest();
-  const reason = goalReason(goal);
   const checks = goal.checks?.filter((check) => !check.withdrawn) ?? [];
   const panelId = useId();
   return (
@@ -918,19 +962,11 @@ function GoalRow({
       </button>
       {open ? (
         <div id={panelId} className="grid gap-2 border-t p-2.5">
-          {reason ? (
-            <p className="break-words text-muted-foreground">{`${reason.label}: ${reason.reason}`}</p>
-          ) : null}
-          {requests.map((request) => (
-            <button
-              key={request.id}
-              type="button"
-              className="w-fit rounded-sm text-left break-words text-warning-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-              onClick={() => openRequest(request)}
-            >
-              {request.ref} {request.title}
-            </button>
-          ))}
+          <OpenedGoalAnswers
+            source={activityProps.goalSource}
+            now={activityProps.now}
+            {...{ environmentId, initiativeId, goal }}
+          />
           <GoalChecks
             environmentId={environmentId}
             initiativeId={initiativeId}
@@ -1063,12 +1099,14 @@ function ThreadFlow({
   levels,
   rows,
   activity,
+  goalSource,
   now,
 }: {
   list: WorkmapModel | null;
   levels: ReadonlyArray<ReadonlyArray<WorkmapThread>>;
   rows: ReadonlyArray<InitiativeRowModel>;
   activity: ActivityProps["activity"];
+  goalSource: GoalSource;
   now: number;
 }) {
   const flowId = useId();
@@ -1101,6 +1139,7 @@ function ThreadFlow({
             environmentId={row.environmentId}
             initiativeId={row.initiative.id}
             activity={activity}
+            goalSource={goalSource}
             now={now}
             selectedThreadKey={undefined}
           />

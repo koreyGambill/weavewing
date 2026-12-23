@@ -4,6 +4,7 @@ import { toastManager } from "../ui/toast";
 
 import {
   parseAnswerReveal,
+  revealApprovalInChat,
   revealQuestionInChat,
   revealTaskInChat,
   servePendingQuestionReveal,
@@ -52,6 +53,24 @@ describe("revealTaskInChat", () => {
     notFound?.();
     notFound?.();
     expect(openChecklist).toHaveBeenCalledOnce();
+  });
+});
+
+describe("revealApprovalInChat", () => {
+  it("waits for a card still on its way instead of saying it no longer waits", () => {
+    using add = vi.spyOn(toastManager, "add");
+    const unsubscribe = subscribeQuestionReveal("env-1:approval", () => false);
+    revealApprovalInChat("env-1:approval", "request-1");
+    unsubscribe();
+    expect(add).not.toHaveBeenCalled();
+    const arrived = vi.fn((_target: string, notFound: () => void) => {
+      notFound();
+      return true;
+    });
+    expect(servePendingQuestionReveal("env-1:approval", arrived)).toBe(true);
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "This approval is no longer waiting" }),
+    );
   });
 });
 

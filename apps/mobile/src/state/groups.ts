@@ -1,7 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
-import { createEnvironmentRpcSubscriptionAtomFamily } from "@weave/client-runtime/state/runtime";
-import { AuthOrchestrationReadScope, WS_METHODS, type EnvironmentId } from "@weave/contracts";
+import {
+  createEnvironmentGuardedRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "@weave/client-runtime/state/runtime";
+import {
+  AuthOrchestrationReadScope,
+  WS_METHODS,
+  type EnvironmentId,
+  type GroupId,
+} from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -22,6 +30,23 @@ export function useGroupProjection(environmentId: EnvironmentId) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   return useEnvironmentQuery(canRead ? groupProjectionLive({ environmentId, input: {} }) : null)
     .data;
+}
+
+const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "mobile:groups:history",
+  tag: WS_METHODS.groupsHistory,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  // An open timeline reads again when an arc or goal changes.
+  refreshTrigger: ({ environmentId }) => groupProjectionLive({ environmentId, input: {} }),
+});
+
+/** The newest page of an arc's recorded changes, or null until it is readable. */
+export function useGroupHistory(environmentId: EnvironmentId, initiativeId: GroupId) {
+  const canRead = useAtomValue(groupHistory.permissionAtom(environmentId));
+  return useEnvironmentQuery(
+    canRead ? groupHistory({ environmentId, input: { initiativeId, limit: 100 } }) : null,
+  ).data;
 }
 
 /** Enabled environments whose thread shells reflect the server now; goal state trusts only these. */
