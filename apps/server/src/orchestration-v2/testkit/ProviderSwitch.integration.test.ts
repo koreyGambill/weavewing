@@ -4701,9 +4701,9 @@ it.live("counts history delivered from a fork's source as occupying the receivin
       yield* send(child, `BIG-REQUEST ${"x".repeat(84_000)}`, CODEX_MODEL_SELECTION);
       const returned = yield* send(child, "Return to the first model", CLAUDE_MODEL_SELECTION);
       assert.equal(returned.nativeThreadId, forked.nativeThreadId);
-      // The source's 20k tokens already fill the session, so the large request no longer fits.
-      assert.notInclude(returned.text, "x".repeat(1_000));
-      assert.include(returned.text, "omitted 1 items");
+      // The source's 20k tokens already fill the session, so the large request no longer fits whole.
+      assert.notInclude(returned.text, "x".repeat(84_000));
+      assert.include(returned.text, "characters missing here]");
     }).pipe(
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
@@ -5476,7 +5476,7 @@ describe("orchestration v2 provider switching", () => {
               (yield* Ref.get(injectedHistory)).slice(historyBeforeRetry),
             );
             if (failure === "large-missed-request") {
-              assert.include(delta, "omitted 1 items");
+              assert.include(delta, "characters missing here]");
               const missedRequest = retried.turnItems.find(
                 (item) => item.type === "user_message" && item.text === "x".repeat(40_000),
               )!;
