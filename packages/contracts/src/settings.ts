@@ -575,14 +575,16 @@ export const SidebarFilters = Schema.Struct({
 });
 export type SidebarFilters = typeof SidebarFilters.Type;
 
-/** What a saved view remembers. The hand order, and where it puts new threads, belong to every view. */
+/**
+ * How the list looks, as a saved view remembers it. The hand order, and where it puts new threads,
+ * belong to every view. What the list is filtered to is saved apart, as `SidebarSavedFilters`.
+ */
 export const SidebarViewContent = Schema.Struct({
   group: SidebarListGroup,
   folders: SidebarListFolders,
   density: SidebarListDensity,
   order: SidebarListOrder,
   fields: SidebarFieldChanges,
-  filters: SidebarFilters,
 });
 export type SidebarViewContent = typeof SidebarViewContent.Type;
 

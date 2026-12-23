@@ -51,8 +51,8 @@ list while you use it, and your choices are kept on this device.
 - **Fields** turns each detail on a row on or off. Compact and Detailed each remember their own.
   A dot marks a field you changed, and **Reset** puts them all back.
 
-**Save view** keeps the group, folders, density, order, fields, and filters under a name. Choose a
-saved view to go back to it. If you change something afterwards, **Update** saves the change to
+**Save view** keeps the group, folders, density, order, and fields under a name. Choose a
+saved view to go back to it; what the list is filtered to stays as it is. If you change something afterwards, **Update** saves the change to
 that view and **Save as new** makes another. All views share the order you dragged.
 
 A thread in several arcs has one full row, under its main arc. The others show it as a symbol and say

@@ -3,7 +3,6 @@ import {
   SidebarGroupBy,
 } from "@weave/client-runtime/state/sidebar-grouping";
 import { ChevronDownIcon, EyeIcon, FolderPlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
-import type { SidebarFilters } from "@weave/contracts/settings";
 import { type RefObject, useState } from "react";
 
 import { useSidebarList } from "../../hooks/useSidebarList";
@@ -34,8 +33,6 @@ const PARTS = ["Row", "Details", "Arcs"] as const;
  */
 export function SidebarCustomize(props: {
   triggerRef: RefObject<HTMLButtonElement | null>;
-  filters: SidebarFilters;
-  onFilters: (filters: SidebarFilters) => void;
   /** Gives Fixed a hand order to start from, unless the user already made one. */
   onChooseFixed: () => void;
   /** Keeps every thread where it is as the rule for new threads is chosen. */
@@ -47,11 +44,9 @@ export function SidebarCustomize(props: {
   const { list, fields, choose, applyView, isChanged, setField, resetFields } = useSidebarList();
   const saved = useSavedSidebarViews({
     list,
-    filters: props.filters,
     onApply: (content) => {
       if (content.order === "fixed") props.onChooseFixed();
       applyView(content);
-      props.onFilters(content.filters);
     },
   });
   // The view being renamed, or null while a new one is being named.

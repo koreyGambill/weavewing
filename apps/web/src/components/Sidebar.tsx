@@ -4895,8 +4895,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   onChooseFixed={() => {
                     if (arcManualOrder.length + threadHandOrder.length === 0) keepShownOrder();
                   }}
-                  filters={filters}
-                  onFilters={applyFilters}
                   onNewFolder={newFolderProject ? createFolder : undefined}
                 />
               }

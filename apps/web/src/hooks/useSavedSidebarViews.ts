@@ -92,14 +92,13 @@ const filtersSignature = (filters: SidebarFilters) =>
     filters.arc,
   ]);
 
-const viewSignature = ({ group, folders, density, order, fields, filters }: SidebarViewContent) =>
+const viewSignature = ({ group, folders, density, order, fields }: SidebarViewContent) =>
   JSON.stringify([
     group,
     folders,
     density,
     order,
     SIDEBAR_FIELDS.map((field) => fields[field.id] ?? field[density]),
-    filtersSignature(filters),
   ]);
 
 const setViews = (change: (current: SidebarSavedViews) => SidebarSavedViews) =>
@@ -107,10 +106,9 @@ const setViews = (change: (current: SidebarSavedViews) => SidebarSavedViews) =>
 
 export function useSavedSidebarViews(input: {
   readonly list: SidebarList;
-  readonly filters: SidebarFilters;
   readonly onApply: (content: SidebarViewContent) => void;
 }) {
-  const { list, filters, onApply } = input;
+  const { list, onApply } = input;
   return savedCopies<SidebarViewContent>({
     saved: useClientSettings((settings) => settings.sidebarSavedViews) ?? NONE,
     setSaved: setViews,
@@ -120,7 +118,6 @@ export function useSavedSidebarViews(input: {
       density: list.density,
       order: list.order,
       fields: list.changes[list.density],
-      filters,
     },
     signature: viewSignature,
     onApply,
