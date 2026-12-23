@@ -5,7 +5,7 @@ import { type KeyboardEvent, type ReactNode, type RefObject, useRef, useState } 
 
 import { cn } from "~/lib/utils";
 import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
-import { NO_SIDEBAR_FILTERS, useSavedSidebarFilters } from "../../hooks/useSavedSidebarViews";
+import { useSavedSidebarFilters } from "../../hooks/useSavedSidebarViews";
 import { Button } from "../ui/button";
 import { CheckboxMark } from "../ui/checkbox";
 import {
@@ -42,13 +42,15 @@ interface SidebarFilterValue {
 /** One thing the list can be filtered by, such as Projects. */
 export interface SidebarFilterKind {
   readonly label: string;
+  /** Set where every thread has a value, so filtering by the only one would change nothing. */
+  readonly needsChoice?: boolean;
   readonly values: readonly SidebarFilterValue[];
   readonly chosen: readonly string[];
   readonly onToggle: (id: string) => void;
   /** Keys that do what a row's actions do, for the highlighted row of the full list. */
   readonly onRowKeyDown?: (event: KeyboardEvent, id: string) => void;
-  /** The values a thread has, to put the ones used last first. */
-  readonly valuesOf: (thread: Thread) => readonly string[];
+  /** Reads the values a thread has, to put the ones used last first. */
+  readonly readValues: () => (thread: Thread) => readonly string[];
 }
 
 const PILLS_SHOWN = 5;
@@ -62,7 +64,8 @@ const lastUsed = (thread: Thread) =>
   Date.parse(thread.latestUserAuthoredMessageAt ?? thread.createdAt) || 0;
 
 /** The values used last, as they were when the panel opened, so a click never moves a pill. */
-function recentIds({ values, valuesOf }: SidebarFilterKind, threads: readonly Thread[]) {
+function recentIds({ values, readValues }: SidebarFilterKind, threads: readonly Thread[]) {
+  const valuesOf = readValues();
   const used = new Map<string, number>();
   for (const thread of threads) {
     for (const id of valuesOf(thread)) used.set(id, Math.max(used.get(id) ?? 0, lastUsed(thread)));
@@ -179,7 +182,9 @@ function KindRow({ kind, threads }: { kind: SidebarFilterKind; threads: readonly
           onChange={() => kind.onToggle(id)}
         />
       ))}
-      {hidden > 0 || kind.values.some(({ renderActions, detail }) => renderActions || detail) ? (
+      {/* It stays when its last hidden value is chosen, as it has the focus. */}
+      {kind.values.length > PILLS_SHOWN ||
+      kind.values.some(({ renderActions, detail }) => renderActions || detail) ? (
         <AllValues kind={kind} hidden={hidden} />
       ) : null}
     </section>
@@ -188,6 +193,7 @@ function KindRow({ kind, threads }: { kind: SidebarFilterKind; threads: readonly
 
 /** Which threads the list shows, beside it as its options are. */
 export function SidebarFilterPanel(props: {
+  triggerRef: RefObject<HTMLButtonElement | null>;
   anchorRef: RefObject<HTMLButtonElement | null>;
   /** Names the button, with what is on. */
   label: string;
@@ -195,6 +201,7 @@ export function SidebarFilterPanel(props: {
   isFiltered: boolean;
   filters: SidebarFilters;
   onFilters: (filters: SidebarFilters) => void;
+  onClear: () => void;
   kinds: readonly SidebarFilterKind[];
   threads: readonly Thread[];
   count: { readonly shown: number; readonly total: number };
@@ -202,6 +209,7 @@ export function SidebarFilterPanel(props: {
   onOpenChange: (open: boolean) => void;
 }) {
   const { count, filters, isFiltered, onFilters, open, onOpenChange: setOpen } = props;
+  const { triggerRef, anchorRef, label, icon, kinds, threads, onClear } = props;
   const closeRef = useRef<HTMLButtonElement>(null);
   const copies = useSavedSidebarFilters({ filters, onApply: onFilters });
   // With every filter taken off one by one, nothing of the saved one is left to update.
@@ -217,18 +225,19 @@ export function SidebarFilterPanel(props: {
       }}
     >
       <PopoverTrigger
+        ref={triggerRef}
         render={
           <SidebarHeaderIconButton
-            label={props.label}
+            label={label}
             active={open || isFiltered}
             aria-pressed={isFiltered}
           />
         }
       >
-        {props.icon ?? <ListFilterIcon className="size-4" />}
+        {icon ?? <ListFilterIcon className="size-4" />}
       </PopoverTrigger>
       <PopoverPopup
-        anchor={props.anchorRef}
+        anchor={anchorRef}
         side="right"
         align="start"
         sideOffset={12}
@@ -236,7 +245,13 @@ export function SidebarFilterPanel(props: {
         padding="none"
         aria-label="Filter threads"
       >
-        <SavedPills saved={saved} noun="filter" label="Saved filters" onNaming={setNaming} />
+        <SavedPills
+          saved={saved}
+          noun="filter"
+          label="Saved filters"
+          onNaming={setNaming}
+          focusRef={closeRef}
+        />
         <div className="flex min-h-8 items-center gap-1 py-2 ps-3 pe-1.5 text-sm">
           <span
             role="status"
@@ -252,8 +267,7 @@ export function SidebarFilterPanel(props: {
               size="xs"
               variant="ghost-muted"
               onClick={() => {
-                saved.leave();
-                onFilters(NO_SIDEBAR_FILTERS);
+                onClear();
                 // Clear goes away with the filters, and must not take the focus with it.
                 closeRef.current?.focus();
               }}
@@ -272,10 +286,13 @@ export function SidebarFilterPanel(props: {
           </Button>
         </div>
         <div className="space-y-2.5 border-t border-border/60 px-3 pt-2 pb-3">
-          {props.kinds
-            .filter(({ values, chosen }) => values.length > 1 || chosen.length > 0)
+          {kinds
+            .filter(
+              ({ values, chosen, needsChoice }) =>
+                values.length > (needsChoice ? 1 : 0) || chosen.length > 0,
+            )
             .map((kind) => (
-              <KindRow key={kind.label} kind={kind} threads={props.threads} />
+              <KindRow key={kind.label} kind={kind} threads={threads} />
             ))}
           <div>
             <PanelChoice
@@ -292,7 +309,13 @@ export function SidebarFilterPanel(props: {
             />
           </div>
           {isFiltered || naming ? (
-            <SaveCopy saved={saved} noun="filter" naming={naming} onNaming={setNaming} />
+            <SaveCopy
+              saved={saved}
+              noun="filter"
+              naming={naming}
+              onNaming={setNaming}
+              focusRef={closeRef}
+            />
           ) : null}
         </div>
       </PopoverPopup>

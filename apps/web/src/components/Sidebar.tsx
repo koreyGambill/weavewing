@@ -221,7 +221,7 @@ import { cn } from "~/lib/utils";
 import type { SidebarFilters } from "@weave/contracts/settings";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import { SidebarFilterPanel, type SidebarFilterKind } from "./sidebar/SidebarFilterPanel";
-import { SidebarFilterPills } from "./sidebar/SidebarFilterPills";
+import { SidebarFilteredNeeds, SidebarFilterPills } from "./sidebar/SidebarFilterPills";
 import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
@@ -289,7 +289,7 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { Button } from "./ui/button";
-import { NO_SIDEBAR_FILTERS } from "../hooks/useSavedSidebarViews";
+import { leaveSavedSidebarFilter, NO_SIDEBAR_FILTERS } from "../hooks/useSavedSidebarViews";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
@@ -676,6 +676,10 @@ interface SidebarContainer {
   /** The threads a closed container hides. */
   readonly hiddenThreads: readonly EnvironmentThreadShell[];
 }
+
+/** Names a chosen filter value that is archived, done or gone. */
+const unavailable = (name: string | undefined, kind: string) =>
+  name === undefined ? `Unavailable ${kind}` : `${name} (unavailable)`;
 
 const threadFamilies = (threads: readonly EnvironmentThreadShell[]) =>
   groupSidebarThreadFamilies(threads).reduce<EnvironmentThreadShell[][]>(
@@ -1386,6 +1390,7 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const environmentAccents = useClientSettings((settings) => settings.environmentAccents);
   const viewMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const filterTriggerRef = useRef<HTMLButtonElement>(null);
   const { list, fields } = useSidebarList();
   // Arcs and None share one layout; None is that layout with no arcs in it.
   const arcView = list.group === "arcs" || list.group === "none";
@@ -1637,6 +1642,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   }).filter((key) => !archivedProjectKeys.has(key));
+  // A chosen project that is gone or archived filters nothing, so the filters say it is unavailable.
+  const missingProjectKeys =
+    allProjectSnapshotsReady && allProjectConfigsReady
+      ? persistedProjectScopeKeys.filter((key) =>
+          resolveSidebarProjectScopeKeys({
+            groups: projectGroups,
+            keys: [key],
+            settings: projectGroupingSettings,
+            canClearMissingScope: true,
+          }).every((resolved) => archivedProjectKeys.has(resolved)),
+        )
+      : NO_IDS;
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
@@ -1691,11 +1708,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
+  const chosenProjects = [...projectScopeKeys, ...missingProjectKeys];
   const toggleProjectScopeKey = (key: string) =>
     setProjectScopeKeys(
-      projectScopeKeys.includes(key)
-        ? projectScopeKeys.filter((candidate) => candidate !== key)
-        : [...projectScopeKeys, key],
+      chosenProjects.includes(key)
+        ? chosenProjects.filter((candidate) => candidate !== key)
+        : [...chosenProjects, key],
     );
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
@@ -1823,9 +1841,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     remoteSubagentFilter !== "hide" ||
     labelFilter !== null ||
     initiativeFilter !== null;
-  const isFiltered = scopedProjectGroups.length > 0 || isFilteredBeyondProjects;
+  const missingArcId =
+    initiativesEnabled && initiativeFilter === null && serverGroups.projections.size > 0
+      ? storedInitiativeFilter
+      : null;
+  const isFiltered =
+    scopedProjectGroups.length > 0 ||
+    isFilteredBeyondProjects ||
+    missingProjectKeys.length > 0 ||
+    missingArcId !== null;
   const filters: SidebarFilters = {
-    projects: projectScopeKeys,
+    projects: chosenProjects,
     computers: persistedEnvironmentScopeIds,
     automation: automationFilter,
     remoteSubagents: remoteSubagentFilter,
@@ -1840,65 +1866,61 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setLabelFilter(next.label);
     setInitiativeFilter(next.arc);
   };
-  const arcIdsByThread = new Map(
-    [...serverGroups.projections.values()].flatMap((projection) =>
-      [...initiativesByThread(projection)].map(
-        ([key, arcs]) => [key, arcs.map(({ id }) => id as string)] as const,
-      ),
-    ),
-  );
-  const projectKeyByRef = new Map(
-    scopeGroups.flatMap((group) =>
-      group.memberProjectRefs.map(
-        ({ environmentId, projectId }) =>
-          [`${environmentId}:${projectId}`, group.projectKey] as const,
-      ),
-    ),
-  );
+  const clearFilters = () => {
+    applyFilters(NO_SIDEBAR_FILTERS);
+    leaveSavedSidebarFilter();
+  };
   const filterKinds: SidebarFilterKind[] = [
     {
       label: "Projects",
-      values: scopeGroups.map((project) => ({
-        id: project.projectKey,
-        label: project.displayName,
-        icon: <ProjectFavicon project={project} className="size-3.5 shrink-0" />,
-        detail: showProjectEnvironments ? (
-          <ProjectEnvironmentBadge
-            group={project}
-            primaryEnvironmentId={primaryEnvironmentId}
-            machineByEnvironmentId={environmentMachineById}
-          />
-        ) : null,
-        renderActions: () => (
-          <ProjectRowActions
-            pin={
-              canPinProject(project) ? (
-                <ProjectPinButton
-                  name={project.displayName}
-                  pinned={project.pinned}
-                  shortcutLabel={shortcutLabelForCommand(keybindings, "thread.pin")}
-                  onToggle={() => toggleProjectGroupPin(project)}
-                />
-              ) : null
-            }
-            settings={
-              <Button
-                size="icon-xs"
-                variant="ghost-muted"
-                tabIndex={-1}
-                aria-hidden="true"
-                title={`Project settings for ${project.displayName}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  openProjectSettings(project);
-                }}
-              >
-                <SettingsIcon className="size-3.5" />
-              </Button>
-            }
-          />
-        ),
-      })),
+      needsChoice: true,
+      values: [
+        ...scopeGroups.map((project) => ({
+          id: project.projectKey,
+          label: project.displayName,
+          icon: <ProjectFavicon project={project} className="size-3.5 shrink-0" />,
+          detail: showProjectEnvironments ? (
+            <ProjectEnvironmentBadge
+              group={project}
+              primaryEnvironmentId={primaryEnvironmentId}
+              machineByEnvironmentId={environmentMachineById}
+            />
+          ) : null,
+          renderActions: () => (
+            <ProjectRowActions
+              pin={
+                canPinProject(project) ? (
+                  <ProjectPinButton
+                    name={project.displayName}
+                    pinned={project.pinned}
+                    shortcutLabel={shortcutLabelForCommand(keybindings, "thread.pin")}
+                    onToggle={() => toggleProjectGroupPin(project)}
+                  />
+                ) : null
+              }
+              settings={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  title={`Project settings for ${project.displayName}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openProjectSettings(project);
+                  }}
+                >
+                  <SettingsIcon className="size-3.5" />
+                </Button>
+              }
+            />
+          ),
+        })),
+        ...missingProjectKeys.map((id) => {
+          const archived = projectGroups.find(({ projectKey }) => projectKey === id);
+          return { id, label: unavailable(archived?.displayName, "project") };
+        }),
+      ],
       onRowKeyDown: (event, key) => {
         const project = scopeGroups.find(({ projectKey }) => projectKey === key);
         if (!project) return;
@@ -1910,15 +1932,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (pins) toggleProjectGroupPin(project);
         else openProjectSettings(project);
       },
-      chosen: projectScopeKeys,
+      chosen: chosenProjects,
       onToggle: toggleProjectScopeKey,
-      valuesOf: (thread) => {
-        const key = projectKeyByRef.get(`${thread.environmentId}:${thread.projectId}`);
-        return key === undefined ? [] : [key];
+      readValues: () => {
+        const keys = new Map(
+          scopeGroups.flatMap((group) =>
+            group.memberProjectRefs.map(
+              ({ environmentId, projectId }) =>
+                [`${environmentId}:${projectId}`, [group.projectKey]] as const,
+            ),
+          ),
+        );
+        return (thread) => keys.get(`${thread.environmentId}:${thread.projectId}`) ?? NO_IDS;
       },
     },
     {
       label: "Computers",
+      needsChoice: true,
       values: groupSidebarComputers(computerFilterServers).flatMap(({ computer, servers }) =>
         servers.map((server) => {
           const accent = resolveEnvironmentAccent(environmentAccents, server.environmentId);
@@ -1949,18 +1979,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ),
       chosen: environmentScope === null ? [] : [...environmentScope],
       onToggle: toggleEnvironmentScopeId,
-      valuesOf: (thread) => [thread.environmentId],
+      readValues: () => (thread) => [thread.environmentId],
     },
     {
       label: "Arcs",
-      values: filterableInitiatives.map(({ id, name }) => ({
-        id,
-        label: name,
-        icon: <TargetIcon aria-hidden className="size-3.5 shrink-0" />,
-      })),
-      chosen: initiativeFilter === null ? [] : [initiativeFilter.id],
+      values: [
+        ...filterableInitiatives.map(({ id, name }) => ({
+          id: id as string,
+          label: name,
+          icon: <TargetIcon aria-hidden className="size-3.5 shrink-0" />,
+        })),
+        ...(missingArcId === null
+          ? []
+          : [
+              {
+                id: missingArcId,
+                label: unavailable(groupRecordsById.get(missingArcId)?.name, "arc"),
+              },
+            ]),
+      ],
+      chosen: [initiativeFilter?.id ?? missingArcId].filter((id) => id !== null),
       onToggle: (id) => setInitiativeFilter(storedInitiativeFilter === id ? null : id),
-      valuesOf: (thread) => arcIdsByThread.get(threadShellKey(thread)) ?? NO_IDS,
+      readValues: () => {
+        const ids = new Map(
+          [...serverGroups.projections.values()].flatMap((projection) =>
+            [...initiativesByThread(projection)].map(
+              ([key, arcs]) => [key, arcs.map(({ id }) => id as string)] as const,
+            ),
+          ),
+        );
+        return (thread) => ids.get(threadShellKey(thread)) ?? NO_IDS;
+      },
     },
     {
       label: "Labels",
@@ -1970,7 +2019,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ).map((label) => ({ id: label, label, icon: <ThreadLabelDot label={label} /> })),
       chosen: labelFilter === null ? [] : [labelFilter],
       onToggle: (label) => setLabelFilter(labelFilter === label ? null : label),
-      valuesOf: (thread) => thread.tags ?? NO_IDS,
+      readValues: () => (thread) => thread.tags ?? NO_IDS,
     },
   ];
   const initiativeFilterThreadKeys =
@@ -2054,20 +2103,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  // One at a time, as they open in the same place.
+  const [openPanel, setOpenPanel] = useState<"filters" | "options" | null>(null);
+  const setPanelOpen = (panel: "filters" | "options") => (open: boolean) =>
+    setOpenPanel((current) => (open ? panel : current === panel ? null : current));
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
-  // Compared with the list as it starts, which leaves out remote agents.
-  const openThreadCount = threads.filter(
-    (thread) =>
-      thread.settledOverride !== "settled" &&
-      isSidebarV2VisibleThread(
-        thread,
-        null,
-        remoteSubagentFilter === "hide" ? delegatedUnderParent : EMPTY_DELEGATED_UNDER_PARENT,
-      ) &&
-      (remoteSubagentFilter !== "hide" ||
-        isSidebarRemoteSubagentThreadShown(thread, "hide", routeRowThreadKey)),
-  ).length;
+  // The list as it starts, which leaves out remote agents. Nothing reads it with no filter to show.
+  const openThreads =
+    isFiltered || openPanel === "filters"
+      ? threads.filter(
+          (thread) =>
+            !(serverConfigs.has(thread.environmentId) && thread.settledOverride === "settled") &&
+            isSidebarV2VisibleThread(
+              thread,
+              null,
+              remoteSubagentFilter === "hide" ? delegatedUnderParent : EMPTY_DELEGATED_UNDER_PARENT,
+            ) &&
+            (remoteSubagentFilter !== "hide" ||
+              isSidebarRemoteSubagentThreadShown(thread, "hide", routeRowThreadKey)),
+        )
+      : EMPTY_THREADS;
   const filterLabel = [
     "Filter threads",
     ...filterKinds.flatMap(({ label, values, chosen }) =>
@@ -2120,6 +2175,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     layout: listLayout,
+    visibleThreads,
     placesAfter,
     looseBody,
     folderBodies,
@@ -2289,6 +2345,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       heading?.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
     }, ARC_FOCUS_DELAY_MS);
   });
+  const shownKeys = new Set(isFiltered ? visibleThreads.map(threadShellKey) : NO_IDS);
+  // A snoozed thread is out of the way by the user's own choice, so it does not count.
+  const filteredOutThreads = isFiltered
+    ? openThreads.filter(
+        (thread) =>
+          !shownKeys.has(threadShellKey(thread)) && !effectiveSnoozed(thread, { now: snoozeNow }),
+      )
+    : EMPTY_THREADS;
   const levels = [listLayout.entries, ...shownFolders.map(({ entries }) => entries)].map(
     (entries) => entries.map(({ id }) => id),
   );
@@ -4929,6 +4993,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               hasProjects={projectGroups.length > 0}
               projectScope={
                 <SidebarFilterPanel
+                  triggerRef={filterTriggerRef}
                   anchorRef={viewMenuTriggerRef}
                   label={filterLabel}
                   icon={
@@ -4949,15 +5014,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     )
                   }
                   isFiltered={isFiltered}
-                  open={filtersOpen}
-                  onOpenChange={setFiltersOpen}
+                  open={openPanel === "filters"}
+                  onOpenChange={setPanelOpen("filters")}
                   filters={filters}
                   onFilters={applyFilters}
+                  onClear={clearFilters}
                   kinds={filterKinds}
                   threads={threads}
                   count={{
                     shown: pinnedThreads.length + activeThreads.length + snoozedThreads.length,
-                    total: openThreadCount,
+                    total: openThreads.length,
                   }}
                 />
               }
@@ -4966,6 +5032,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               viewMenu={
                 <SidebarCustomize
                   triggerRef={viewMenuTriggerRef}
+                  open={openPanel === "options"}
+                  onOpenChange={setPanelOpen("options")}
                   onKeepOrder={keepShownOrder}
                   onChooseFixed={() => {
                     if (arcManualOrder.length + threadHandOrder.length === 0) keepShownOrder();
@@ -4997,7 +5065,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onClearSearch={clearThreadSearch}
             />
             <SidebarFilterPills
-              onMore={() => setFiltersOpen(true)}
+              onMore={() => setOpenPanel("filters")}
+              focusRef={filterTriggerRef}
               filters={[
                 ...filterKinds.flatMap(({ label, values, chosen, onToggle }) =>
                   values
@@ -5028,6 +5097,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
               ]}
             />
+            {isFiltered ? (
+              <SidebarFilteredNeeds
+                threads={filteredOutThreads}
+                waitingCards={waitingCardsEnvironments}
+                onShow={(thread) => {
+                  clearFilters();
+                  // The list shows it again only once it has drawn without the filters.
+                  setTimeout(() => revealThreadRow(threadShellKey(thread)));
+                }}
+              />
+            ) : null}
             <WaitingOnYouRow />
           </SidebarGroup>
         }
@@ -5162,7 +5242,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   <span>No open threads match the filters</span>
                   <button
                     type="button"
-                    onClick={() => applyFilters(NO_SIDEBAR_FILTERS)}
+                    onClick={clearFilters}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                   >
                     Clear filters

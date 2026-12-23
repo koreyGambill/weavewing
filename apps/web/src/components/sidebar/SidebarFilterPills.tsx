@@ -1,8 +1,10 @@
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { XIcon } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useState } from "react";
 
 import { observeResize } from "../../lib/observeResize";
 import { Badge } from "../ui/badge";
+import { useNeeds } from "./SidebarArcs";
 
 /** How many of a wrapping line's children are on its first line. */
 function useFirstLineCount(contents: string) {
@@ -27,6 +29,7 @@ function useFirstLineCount(contents: string) {
 export function SidebarFilterPills({
   filters,
   onMore,
+  focusRef,
 }: {
   filters: ReadonlyArray<{
     kind: string;
@@ -35,6 +38,8 @@ export function SidebarFilterPills({
     onClear: () => void;
   } | null>;
   onMore: () => void;
+  /** Takes the focus from the last pill. */
+  focusRef: RefObject<HTMLElement | null>;
 }) {
   const active = filters.filter((filter) => filter !== null);
   const [lineRef, shown] = useFirstLineCount(
@@ -65,6 +70,7 @@ export function SidebarFilterPills({
                     event.currentTarget;
                   const neighbor = next?.matches("[inert]") === false ? next : previous;
                   if (neighbor instanceof HTMLElement) neighbor.focus();
+                  else focusRef.current?.focus();
                   onClear();
                 }}
               />
@@ -85,6 +91,32 @@ export function SidebarFilterPills({
           +{hidden}
         </Badge>
       ) : null}
+    </div>
+  );
+}
+
+/** Says that the filters hide threads that need the user, and shows the most urgent one. */
+export function SidebarFilteredNeeds({
+  threads,
+  waitingCards,
+  onShow,
+}: {
+  /** The open threads that the filters hide. */
+  threads: readonly EnvironmentThreadShell[];
+  waitingCards: ReadonlySet<string>;
+  onShow: (thread: EnvironmentThreadShell) => void;
+}) {
+  const { needsYou, urgent } = useNeeds(threads, waitingCards);
+  if (urgent === null) return null;
+  return (
+    <div className="flex px-2 pt-1">
+      <button
+        type="button"
+        onClick={() => onShow(urgent.of)}
+        className="cursor-pointer rounded-sm text-start text-xs text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        {needsYou} hidden {needsYou === 1 ? "thread needs" : "threads need"} you
+      </button>
     </div>
   );
 }

@@ -13,6 +13,8 @@ export interface SidebarRouteReveal {
   pendingKey: string | null;
   // A draft's first send names its thread without navigating; the user is not looking for it.
   pendingInPlace?: boolean;
+  /** Until the user first goes somewhere: a reload opens its thread again, which nobody asked for. */
+  loading?: boolean;
 }
 
 export function pendingSidebarRouteReveal(
@@ -73,7 +75,7 @@ type RevealableThread = Parameters<typeof filterSidebarV2VisibleThreads>[0][numb
 
 // Render records the route before deciding, so the first render of a new route
 // already widens the scope. Only a route reveal widens: the once-per-mount
-// scroll never changes a scope the user chose.
+// scroll and a reload never change a scope the user chose.
 export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
   readonly reveal: SidebarRouteReveal;
   readonly routeKey: string | null;
@@ -93,5 +95,9 @@ export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
     scopedProjectKeys !== null &&
     filterSidebarV2VisibleThreads([thread], scopedProjectKeys, delegatedUnderParent).length === 0 &&
     filterSidebarV2VisibleThreads([thread], null, delegatedUnderParent).length === 1;
+  if (widensScope && reveal.loading) {
+    completeSidebarRouteReveal(reveal);
+    return { pendingKey: null, widensScope: false };
+  }
   return { pendingKey, widensScope };
 }

@@ -1,5 +1,5 @@
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type RefObject, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import type { SavedCopies } from "../../hooks/useSavedSidebarViews";
@@ -79,9 +79,12 @@ function SavedPill(props: {
   applied: boolean;
   changed: boolean;
   onApply: () => void;
-  onRename: () => void;
+  onRename: (from: HTMLElement | null) => void;
   onDelete: () => void;
+  focusAfterDelete: RefObject<HTMLElement | null>;
 }) {
+  const actionsRef = useRef<HTMLButtonElement>(null);
+  const chosen = useRef<"rename" | "delete" | null>(null);
   return (
     <span
       className={cn(
@@ -101,8 +104,22 @@ function SavedPill(props: {
           <span aria-hidden className="size-1 shrink-0 rounded-full bg-primary" />
         ) : null}
       </button>
-      <Menu>
+      {/* Acts once the menu has closed, and then moves the focus itself: to the name field, or on from a copy that goes. */}
+      <Menu
+        onOpenChangeComplete={(open) => {
+          if (open) {
+            chosen.current = null;
+            return;
+          }
+          if (chosen.current === "rename") props.onRename(actionsRef.current);
+          if (chosen.current === "delete") {
+            props.focusAfterDelete.current?.focus();
+            props.onDelete();
+          }
+        }}
+      >
         <MenuTrigger
+          ref={actionsRef}
           render={
             <Button
               size="icon-micro"
@@ -113,12 +130,20 @@ function SavedPill(props: {
         >
           <EllipsisIcon />
         </MenuTrigger>
-        <MenuPopup align="start">
-          <MenuItem onClick={props.onRename}>
+        <MenuPopup align="start" finalFocus={() => chosen.current === null}>
+          <MenuItem
+            onClick={() => {
+              chosen.current = "rename";
+            }}
+          >
             <PencilIcon />
             Rename
           </MenuItem>
-          <MenuItem onClick={props.onDelete}>
+          <MenuItem
+            onClick={() => {
+              chosen.current = "delete";
+            }}
+          >
             <Trash2Icon />
             Delete {props.noun}
           </MenuItem>
@@ -142,6 +167,12 @@ function CopyName(props: {
         event.preventDefault();
         if (name.trim()) props.onSave(name.trim());
       }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        // Escape leaves the name first; the next one closes the panel.
+        event.stopPropagation();
+        props.onCancel();
+      }}
     >
       <Input
         autoFocus
@@ -151,12 +182,6 @@ function CopyName(props: {
         maxLength={40}
         value={name}
         onChange={(event) => setName(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          // Escape leaves the name first; the next one closes the panel.
-          event.stopPropagation();
-          props.onCancel();
-        }}
       />
       <Button type="submit" size="xs" disabled={!name.trim()}>
         Save
@@ -168,8 +193,8 @@ function CopyName(props: {
   );
 }
 
-/** The copy being named: one by its id, a new one as null. */
-export type Naming = { readonly id: string | null } | null;
+/** The copy being named: one by its id, a new one as null, and what had the focus before. */
+export type Naming = { readonly id: string | null; readonly from: HTMLElement | null } | null;
 
 /** Saved copies as pills along the top of a panel. */
 export function SavedPills(props: {
@@ -177,6 +202,7 @@ export function SavedPills(props: {
   noun: string;
   label: string;
   onNaming: (naming: Naming) => void;
+  focusRef: RefObject<HTMLElement | null>;
 }) {
   const { saved } = props;
   if (saved.views.length === 0) return null;
@@ -194,8 +220,9 @@ export function SavedPills(props: {
           applied={saved.applied?.id === id}
           changed={saved.applied?.id === id && saved.changed}
           onApply={() => saved.apply(id)}
-          onRename={() => props.onNaming({ id })}
+          onRename={(from) => props.onNaming({ id, from })}
           onDelete={() => saved.remove(id)}
+          focusAfterDelete={props.focusRef}
         />
       ))}
     </div>
@@ -208,38 +235,52 @@ export function SaveCopy(props: {
   noun: string;
   naming: Naming;
   onNaming: (naming: Naming) => void;
+  /** Takes the focus where the control that had it goes away. */
+  focusRef: RefObject<HTMLElement | null>;
 }) {
-  const { saved, noun, naming, onNaming } = props;
+  const { saved, noun, naming, onNaming, focusRef } = props;
   if (naming) {
+    const finish = () => {
+      (naming.from ?? focusRef.current)?.focus();
+      onNaming(null);
+    };
     return (
       <CopyName
         key={naming.id ?? "new"}
         noun={noun}
         name={saved.views.find(({ id }) => id === naming.id)?.name ?? ""}
-        onCancel={() => onNaming(null)}
+        onCancel={finish}
         onSave={(name) => {
           if (naming.id === null) saved.save(name);
           else saved.rename(naming.id, name);
-          onNaming(null);
+          finish();
         }}
       />
     );
   }
   if (saved.applied && saved.changed) {
     return (
-      <div className="flex items-center gap-1 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{saved.applied.name} has changes</span>
-        <Button size="xs" variant="outline" onClick={saved.update}>
+      <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+        <span className="max-w-full grow truncate">{saved.applied.name}</span>
+        <Button
+          size="xs"
+          variant="outline"
+          aria-label={`Update ${saved.applied.name}`}
+          onClick={() => {
+            saved.update();
+            focusRef.current?.focus();
+          }}
+        >
           Update
         </Button>
-        <Button size="xs" variant="ghost-muted" onClick={() => onNaming({ id: null })}>
+        <Button size="xs" variant="ghost-muted" onClick={() => onNaming({ id: null, from: null })}>
           Save as new
         </Button>
       </div>
     );
   }
   return saved.applied ? null : (
-    <Button size="xs" variant="ghost-muted" onClick={() => onNaming({ id: null })}>
+    <Button size="xs" variant="ghost-muted" onClick={() => onNaming({ id: null, from: null })}>
       <PlusIcon />
       Save {noun}
     </Button>

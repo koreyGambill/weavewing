@@ -15,7 +15,7 @@ it("keeps to one line, and counts the filters that do not fit", async () => {
   }));
   const pills = (width: number) => (
     <div style={{ width }}>
-      <SidebarFilterPills filters={filters} onMore={onMore} />
+      <SidebarFilterPills filters={filters} onMore={onMore} focusRef={{ current: null }} />
     </div>
   );
   await using screen = await render(pills(200));

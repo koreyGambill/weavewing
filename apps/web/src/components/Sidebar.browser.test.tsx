@@ -582,6 +582,8 @@ describe("sidebar computer filter", () => {
       routeThreadRef?: ScopedThreadRef;
       chosen?: readonly string[];
       desktop?: boolean;
+      laptopTags?: readonly string[];
+      deskNeedsYou?: boolean;
     } = {},
   ) {
     const projects = [
@@ -596,12 +598,14 @@ describe("sidebar computer filter", () => {
         id: laptopThreadId,
         projectId: projects[0]!.id,
         title: "Laptop thread",
+        tags: [...(options.laptopTags ?? [])],
       }),
       makeThreadFixture({
         environmentId: desk,
         id: deskThreadId,
         projectId: projects[1]!.id,
         title: "Desk thread",
+        hasPendingUserInput: options.deskNeedsYou === true,
       }),
     ]);
     const routeThreadRef = options.routeThreadRef ?? {
@@ -777,6 +781,46 @@ describe("sidebar computer filter", () => {
     await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
     expect(useUiStateStore.getState().sidebarEnvironmentScopeIds).toEqual([]);
     expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+  });
+
+  it("filters by the only label there is", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { laptopTags: ["urgent"] });
+    stack.defer(() => localStorage.removeItem("weave:sidebar:label-filter"));
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(filterRow("Labels").getByRole("button", { name: "urgent" }));
+    await expect.element(screen.getByText("Desk thread")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+  });
+
+  it("says that the filter hides a thread that needs you, and shows it", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { chosen: [laptop], deskNeedsYou: true });
+    await using screen = await render(sidebar());
+    await expect.element(screen.getByText("Laptop thread").first()).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "1 hidden thread needs you" }));
+    await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
+    await expect.element(screen.getByText("1 hidden thread needs you")).not.toBeInTheDocument();
+  });
+
+  it("lets go of a saved filter cleared from the empty list", async () => {
+    using stack = new DisposableStack();
+    const settings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(settings));
+    computerFixture(stack, { chosen: [laptop] });
+    await using screen = await render(sidebar());
+    await openFilter(screen);
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "beta" }));
+    await userEvent.click(page.getByRole("button", { name: "Save filter" }));
+    await userEvent.fill(page.getByRole("textbox", { name: "Name of the filter" }), "Nothing");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await userEvent.click(filterRow("Projects").getByRole("button", { name: "alpha" }));
+    await expect.element(page.getByRole("button", { name: "Save filter" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Nothing", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
   });
 
   it("goes back to a saved filter and leaves how the list looks alone", async () => {

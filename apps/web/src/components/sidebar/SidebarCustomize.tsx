@@ -3,7 +3,7 @@ import {
   SidebarGroupBy,
 } from "@weave/client-runtime/state/sidebar-grouping";
 import { ChevronDownIcon, EyeIcon, FolderPlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
-import { type RefObject, useState } from "react";
+import { type RefObject, useRef, useState } from "react";
 
 import { useSidebarList } from "../../hooks/useSidebarList";
 import { useSavedSidebarViews } from "../../hooks/useSavedSidebarViews";
@@ -39,8 +39,11 @@ export function SidebarCustomize(props: {
   onKeepOrder: () => void;
   /** Absent where the user may not create one. */
   onNewFolder: (() => void) | undefined;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const { triggerRef, onNewFolder } = props;
+  const { triggerRef, onNewFolder, open, onOpenChange: setOpen } = props;
+  const closeRef = useRef<HTMLButtonElement>(null);
   const { list, fields, choose, applyView, isChanged, setField, resetFields } = useSidebarList();
   const saved = useSavedSidebarViews({
     list,
@@ -51,7 +54,6 @@ export function SidebarCustomize(props: {
   });
   // The view being renamed, or null while a new one is being named.
   const [naming, setNaming] = useState<Naming>(null);
-  const [open, setOpen] = useState(false);
   const more = list.group === "arcs" || list.group === "none" ? null : list.group;
   const changed = SIDEBAR_FIELDS.some(({ id }) => isChanged(id));
   return (
@@ -77,7 +79,13 @@ export function SidebarCustomize(props: {
         padding="none"
         aria-label="Thread list options"
       >
-        <SavedPills saved={saved} noun="view" label="Saved views" onNaming={setNaming} />
+        <SavedPills
+          saved={saved}
+          noun="view"
+          label="Saved views"
+          onNaming={setNaming}
+          focusRef={closeRef}
+        />
         <div className="flex items-start gap-1 py-2 ps-3 pe-1.5">
           <div className="min-w-0 flex-1 space-y-1">
             <PanelChoice
@@ -184,6 +192,7 @@ export function SidebarCustomize(props: {
             ) : null}
           </div>
           <Button
+            ref={closeRef}
             size="icon-xs"
             variant="ghost-muted"
             aria-label="Close thread list options"
@@ -216,7 +225,13 @@ export function SidebarCustomize(props: {
               ))}
             </section>
           ))}
-          <SaveCopy saved={saved} noun="view" naming={naming} onNaming={setNaming} />
+          <SaveCopy
+            saved={saved}
+            noun="view"
+            naming={naming}
+            onNaming={setNaming}
+            focusRef={closeRef}
+          />
         </div>
       </PopoverPopup>
     </Popover>

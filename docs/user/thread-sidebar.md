@@ -85,7 +85,8 @@ The filter button, beside the eye, opens a panel that decides which threads the 
 open while you use the list, and says how many of your open threads are shown.
 
 - **Projects** and **Computers** can each have several on. **Arcs** and **Labels** have one at a
-  time. A row with only one possible value is left out.
+  time. With only one
+  project or computer, its row is left out.
 - Each row shows what is on and the five used last. Choose the number after them, such as **+12**,
   to search the rest. In the project list you can also pin a project, with its pin or `mod+shift+p`,
   and open its settings.
@@ -94,7 +95,12 @@ open while you use the list, and says how many of your open threads are shown.
 
 The filters that are on also sit in one line under the search field. Choose one to take it off, or
 the number at the end to see the rest. **Clear** in the panel takes them all off. The filter button
-is green while any filter is on, and threads a filter hides keep their places.
+is green while any filter is on, and threads a filter hides keep their places. When a hidden thread
+needs you, a line there says so; choose it to take the filters off and go to that thread.
+
+Opening a thread from outside the list, such as from a search or a link, takes off a project filter
+that would hide it. Reloading keeps your filters. A chosen project that you archived, or an arc that is done, no longer
+filters anything and is marked as unavailable until you take it off.
 
 **Save filter** keeps the filters that are on under a name. Choose a saved filter to go back to it,
 whatever view the list is in. Renaming, deleting, **Update** and **Save as new** work as they do for

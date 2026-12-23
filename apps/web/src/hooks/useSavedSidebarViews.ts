@@ -52,8 +52,6 @@ function savedCopies<Content>(input: {
       setSaved((current) => ({ ...current, appliedId: id }));
       input.onApply(view.content);
     },
-    /** Leaves the copy last applied, so changes are no longer measured against it. */
-    leave: () => setSaved((current) => ({ ...current, appliedId: null })),
     save: (name: string) => {
       const id = randomUUID();
       setSaved((current) => ({
@@ -126,6 +124,10 @@ export function useSavedSidebarViews(input: {
 
 const setFilters = (change: (current: SidebarSavedFilters) => SidebarSavedFilters) =>
   updateSidebarSetting("sidebarSavedFilters", (current) => change(current ?? NONE));
+
+/** Lets go of the saved filter last applied, so later choices are not taken for changes to it. */
+export const leaveSavedSidebarFilter = () =>
+  setFilters((current) => ({ ...current, appliedId: null }));
 
 export function useSavedSidebarFilters(input: {
   readonly filters: SidebarFilters;
