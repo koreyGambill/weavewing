@@ -167,6 +167,7 @@ import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
+  originalTaskRuns,
   isRestartContinuationSource,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
@@ -1175,17 +1176,26 @@ function legacyPullRequestLink(
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 
+/** A task settled within this of its report needs no separate written time. */
+const DELEGATED_REPORT_HELD_MS = 60_000;
+
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
+  const finishedAt = (task: OrchestrationV2Subagent | undefined) =>
+    task?.completedAt == null ? 0 : DateTime.toEpochMillis(task.completedAt);
   return taskIds
-    .map((taskId) => {
-      const task = tasks.find((candidate) => candidate.id === taskId);
+    .map((taskId) => ({ taskId, task: tasks.find((candidate) => candidate.id === taskId) }))
+    .toSorted((left, right) => finishedAt(right.task) - finishedAt(left.task))
+    .map(({ taskId, task }) => {
       const threadLabel = task?.title?.trim() || "Untitled";
       const status = task === undefined ? " reached a terminal state" : ` [${task.status}]`;
-      const label = `${threadLabel} (${taskId})${status}`;
+      // Always present: how long this message will wait in the parent's queue is unknown here.
+      const finished =
+        task?.completedAt == null ? "" : `, finished ${DateTime.formatIso(task.completedAt)}`;
+      const label = `${threadLabel} (${taskId})${status}${finished}`;
       if (task?.result != null) {
         const detail = `${label}:\n${subagentReportText(task.result, task.status)}`;
         const bytes = Buffer.byteLength(detail);
@@ -17441,14 +17451,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A task can end on a wake after its report, such as background work finishing. A wake that
   // writes no report, such as a bare reaction, falls back to the latest earlier one; the parent
-  // gets one message, never an interim status joined to a later report.
+  // gets one message, never an interim status joined to a later report. A run that did not
+  // succeed keeps its own outcome and carries the earlier report after it.
   const withEarlierTaskReport = Effect.fn("Orchestrator.withEarlierTaskReport")(function* (
     child: ProjectionRecords<"runs" | "messages" | "providerTurns">,
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
     resultRun: OrchestrationV2Run,
   ) {
     const latest = subagentResultForRun(projection, resultRun);
-    if (latest.messageId !== null) return latest;
+    const succeeded = resultRun.status === "completed";
+    if (succeeded && latest.messageId !== null) return { ...latest, reportRun: resultRun };
     const monitorRunIds = new Set(
       child.messages
         .filter((message) => message.notification?.source.kind === "monitor")
@@ -17468,7 +17480,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !monitorRunIds.has(run.id),
       )
       .toSorted((left, right) => right.ordinal - left.ordinal);
-    if (earlier.length === 0) return latest;
+    if (earlier.length === 0) return { ...latest, reportRun: resultRun };
     const earlierIds = earlier.map((run) => run.id);
     const records = yield* projectionStore.getThreadRecords(
       child.thread.id,
@@ -17482,15 +17494,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // Without provider turns the reports carry no model note; the result run's is added once.
     const report = earlier
-      .map((run) => subagentResultForRun({ ...records, providerTurns: [] }, run))
+      .map((run) => ({
+        ...subagentResultForRun({ ...records, providerTurns: [] }, run),
+        reportRun: run,
+      }))
       .find((candidate) => candidate.messageId !== null);
-    if (report === undefined) return latest;
+    if (report === undefined) return { ...latest, reportRun: resultRun };
+    if (!succeeded) {
+      const { completedAt } = report.reportRun;
+      const written = completedAt === null ? "" : `, written at ${DateTime.formatIso(completedAt)}`;
+      return {
+        ...latest,
+        reportRun: resultRun,
+        text: `${latest.text}\n\nEarlier report${written}:\n\n${report.text}`,
+      };
+    }
     const executedModel = latestProviderTurnForAttempt(
       projection.providerTurns,
       resultRun.activeAttemptId,
     )?.model;
     return {
       ...latest,
+      reportRun: report.reportRun,
       text:
         executedModel === undefined
           ? report.text
@@ -17682,13 +17707,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["claimed", "delivered", "acknowledged"].includes(reporter.completionDelivery?.state ?? "");
       if (cancelled && terminalStatus === "completed") outcome = terminalStatus = "interrupted";
       const now = yield* DateTime.now;
-      const result =
-        terminalStatus === "completed"
-          ? yield* withEarlierTaskReport(childControls, childProjection, {
-              ...childRun,
-              status: outcome,
-            })
-          : subagentResultForRun(childProjection, { ...childRun, status: outcome });
+      const result = yield* withEarlierTaskReport(childControls, childProjection, {
+        ...childRun,
+        status: outcome,
+      });
+      const writtenAt = result.reportRun.completedAt;
+      const resultText =
+        writtenAt !== null &&
+        DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
+          ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
+          : result.text;
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,
@@ -17702,7 +17730,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...task,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
-        result: result.text,
+        result: resultText,
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
@@ -17797,7 +17825,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 payload: {
                   ...parentTurnItem,
                   status: terminalStatus,
-                  result: result.text,
+                  result: resultText,
                   completedAt: now,
                   updatedAt: now,
                 },
@@ -17861,6 +17889,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
     // The child's own transfers hold every result it sent, far fewer than the parent's.
     const resultTransfers = [...contextTransfers];
+    const originalTaskId = childControls.thread.forkedFrom.nodeId;
+    // A follow-up's failed or empty run must not stand in for the original task's report.
+    const originalControls = {
+      ...childControls,
+      runs: originalTaskRuns(childControls, originalTaskId),
+    };
+    const originalResultRun = delegatedTaskProgress(originalControls).resultRun;
     for (const task of parent.subagents) {
       // A cancelled task does not wait for the work its cancel is stopping.
       const cancelled = task.cancelledRunId !== undefined;
@@ -17878,12 +17913,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ))
       )
         continue;
-      const resultTransfer = yield* finalizeAppOwnedSubagentTask(childControls, {
+      const taskControls = task.id === originalTaskId ? originalControls : childControls;
+      const resultTransfer = yield* finalizeAppOwnedSubagentTask(taskControls, {
         ...options,
         task,
         resultTransfers,
         childrenPending: progress.childrenPending,
-        ...(progress.resultRun === undefined ? {} : { resultRun: progress.resultRun }),
+        ...(originalResultRun === undefined ? {} : { resultRun: originalResultRun }),
       });
       if (resultTransfer !== undefined) resultTransfers.push(resultTransfer);
     }
@@ -20034,7 +20070,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["runs", "messages", "subagents", "providerThreads", "providerTurns", "attempts"],
         { messageRoles: ["user"] },
       );
-      if (taskId !== undefined) {
+      const { forkedFrom } = child.thread;
+      if (taskId !== undefined && !(forkedFrom?.type === "node" && forkedFrom.nodeId === taskId)) {
         const runs = delegatedTaskRuns(child, taskId);
         const run = delegatedTaskResultRun(runs);
         if (

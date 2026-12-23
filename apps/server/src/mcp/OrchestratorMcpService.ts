@@ -2285,8 +2285,8 @@ const make = Effect.gen(function* () {
       : { turnItems: [] };
     const childRun = delegatedTaskRun(childControls, task);
     const progress = delegatedTaskProgress(childControls);
-    const followupRuns =
-      childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
+    const taskRuns = delegatedTaskRuns(childControls, task.id);
+    const followupRuns = taskRuns.length === 0 ? undefined : taskRuns;
     const taskResultRun =
       followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
     const taskRunStatus = taskStatusForRun(taskResultRun);
