@@ -3,6 +3,7 @@ import { EnvironmentId, ThreadId } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
 
+import { requestConfirmDialog, subscribeConfirmDialogHost } from "../confirmDialog";
 import { render } from "../../test/render";
 import { threadHandoffStore } from "../threadHandoff";
 import { ThreadRouteView } from "./ThreadRouteView";
@@ -44,4 +45,19 @@ it("leaves the route alone while the next thread replaces an archived one", asyn
   await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/"));
   // Nothing was drawn for it, so nothing may count it as seen.
   expect(threadHandoffStore.getState().presentedKey).toBeNull();
+});
+
+it("answers a waiting confirmation with Cancel when another thread is chosen", async () => {
+  const target = { kind: "server", threadRef: archived } as const;
+  await using screen = await render(<ThreadRouteView target={target} openingRef={next} />, {
+    router: "/env-1/next",
+  });
+  await screen.rerender(<ThreadRouteView target={target} />);
+  const unsubscribe = subscribeConfirmDialogHost(() => {});
+  const answer = requestConfirmDialog("Rewind to this reply?");
+
+  await screen.rerender(<ThreadRouteView target={target} openingRef={next} />);
+
+  await expect(answer).resolves.toBe(false);
+  unsubscribe();
 });

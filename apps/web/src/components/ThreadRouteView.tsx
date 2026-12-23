@@ -1,3 +1,4 @@
+import { respondToConfirmDialog } from "../confirmDialog";
 import { isEditableFocused } from "../lib/editableFocus";
 import { useComposerHandleContext } from "../composerHandleContext";
 import { isThreadOpening, OutgoingConversationCheck, threadHandoffStore } from "../threadHandoff";
@@ -195,6 +196,8 @@ export function ThreadRouteView({
   useLayoutEffect(() => {
     if (!opening) return;
     retainThreadOverlaysForThread(null);
+    // The app-wide confirmation may ask about the outgoing thread, and would outlive it.
+    respondToConfirmDialog(false);
     const composer = composerHandleRef?.current ?? null;
     if (composerHandleRef) composerHandleRef.current = null;
     const focused = document.activeElement;
