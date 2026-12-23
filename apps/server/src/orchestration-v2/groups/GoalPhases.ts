@@ -20,7 +20,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
-import { goalPhases, latestBuildAt, type PhaseResult, type PhaseRun } from "./phaseTimeline.ts";
+import { goalPhases, type PhaseResult, type PhaseRun } from "./phaseTimeline.ts";
 import { readGoal, readGoalArc, readPhaseResults } from "./GroupStore.ts";
 
 /** Reads a goal's phases. Apart from `GroupService` because answers live in thread workspaces. */
@@ -283,9 +283,7 @@ export const layer = Layer.effect(
           for (const { thread_id } of deleted) asking.delete(thread_id);
           const answers = yield* readAnswers(goal, asking);
           const phases = goalPhases({ goal, runs, results, answers });
-          const built = latestBuildAt(results);
           return {
-            ...(built === undefined ? {} : { latestBuildAt: built }),
             phases: phases.slice(0, limit),
             earlier: Math.max(0, phases.length - limit),
             more,

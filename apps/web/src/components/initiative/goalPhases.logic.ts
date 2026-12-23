@@ -174,12 +174,17 @@ export function phaseVerdict(phase: GoalPhase, goalDone: boolean) {
     phase.findings.filter((finding) => finding.state === state).length;
   const unfixed = count("not_fixed");
   const earlier = phase.fromEarlier;
-  if (earlier && earlier.fixed + earlier.notFixed > 0 && !failsWithoutFinding(phase)) {
+  if (
+    earlier &&
+    earlier.fixed + earlier.fixedSince + earlier.notFixed > 0 &&
+    !failsWithoutFinding(phase)
+  ) {
     const left = unfixed + earlier.notFixed;
     return [
       phase.findings.length > 0 ? `${phase.findings.length} new` : "Nothing new",
       left > 0 && `${left} ${unfixedWords(goalDone).toLowerCase().replace(" yet", "")}`,
       earlier.fixed > 0 && `${earlier.fixed} earlier fixed`,
+      earlier.fixedSince > 0 && `${earlier.fixedSince} fixed since`,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -273,16 +278,6 @@ export const findingMark = ({
   checkedBy,
 }: Pick<GoalPhase["findings"][number], "state" | "settledBy" | "checkedBy">) =>
   state === "fixed" && settledBy !== null && checkedBy === undefined ? "claimed" : state;
-
-/** What reviewers of a phase said there of the findings they met, by number. */
-export const saidHere = ({ results }: Pick<GoalPhase, "results">) =>
-  new Map(
-    results.flatMap(({ report }) =>
-      (report.fixes ?? []).flatMap(({ finding, state }) =>
-        report.rechecked?.includes(finding) ? [[finding, state] as const] : [],
-      ),
-    ),
-  );
 
 /** Each result as an opened phase shows it, without the headline its row already has. */
 export function phaseDetails(phase: GoalPhase) {
@@ -399,14 +394,12 @@ export interface EvidenceItem {
   readonly thread: ScopedThreadRef | null;
   readonly contributor: GoalPhase["contributors"][number] | undefined;
   readonly replaced: Result["replaced"];
-  /** Older than the last build an agent reported. */
+  /** Unnamed and from before the last build that did not fail. */
   readonly beforeBuild: boolean;
 }
 
 /** Every result and shown picture of a goal's phases, newest first, and which of them still stand. */
-export function evidenceTimeline({ phases, latestBuildAt }: GoalPhases) {
-  const isBefore = (at: string) =>
-    latestBuildAt !== undefined && Date.parse(at) < Date.parse(latestBuildAt);
+export function evidenceTimeline({ phases }: Pick<GoalPhases, "phases">) {
   const items = phases.flatMap((phase): EvidenceItem[] => {
     const { contributors, results, corrected = [], startedAt, endedAt } = phase;
     const reported = [...results, ...corrected].map((result): EvidenceItem => {
@@ -435,7 +428,7 @@ export function evidenceTimeline({ phases, latestBuildAt }: GoalPhases) {
         thread,
         contributor: contributors.find((contributor) => isSameThread(contributor.thread, thread)),
         replaced,
-        beforeBuild: isBefore(at),
+        beforeBuild: result.beforeBuild === true,
       };
     });
     const named = new Set(
@@ -465,7 +458,7 @@ export function evidenceTimeline({ phases, latestBuildAt }: GoalPhases) {
               thread,
               contributor,
               replaced: undefined,
-              beforeBuild: isBefore(at),
+              beforeBuild: contributor.beforeBuild === true,
             },
           ];
     });
@@ -479,7 +472,12 @@ export function evidenceTimeline({ phases, latestBuildAt }: GoalPhases) {
 
 /** Why a piece of evidence no longer leads, as words around the time it was replaced. */
 export function evidenceNote({ replaced, beforeBuild }: EvidenceItem) {
-  if (replaced?.corrected) return { before: "Corrected by its agent", at: replaced.at, after: "" };
+  if (replaced?.corrected)
+    return {
+      before: replaced.corrected === "by_itself" ? "Corrected by its agent" : "Corrected",
+      at: replaced.at,
+      after: "",
+    };
   if (replaced)
     return {
       before: "Replaced",

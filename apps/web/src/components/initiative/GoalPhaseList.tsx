@@ -1,7 +1,6 @@
 import type {
   EnvironmentId,
   GoalEarlierFinding,
-  GoalFindingState,
   GoalPhase,
   GoalPhaseKind,
   ScopedThreadRef,
@@ -51,7 +50,6 @@ import {
   phaseTone,
   phaseVerdict,
   phaseWorkedMs,
-  saidHere,
   unfixedWords,
   workedLabel,
   type PhaseFile,
@@ -259,15 +257,13 @@ function FindingSince({
 
 /** How a finding from an earlier review stood here. Only a reviewer's own word is a check. */
 function FindingMet({
-  finding: { state, settledBy, checkedBy, later },
+  finding: { state, settledBy, checkedBy, later, said },
   phaseId,
-  said,
   goalDone,
   link,
 }: {
   finding: GoalEarlierFinding;
   phaseId: string;
-  said: GoalFindingState | undefined;
   goalDone: boolean;
   link: (id: string) => ReactNode;
 }) {
@@ -422,7 +418,6 @@ function Findings({ phase, phases, goalDone, onPhase }: PhaseContext & { phase: 
       </div>
     );
   }
-  const said = saidHere(phase);
   const heading = "pb-0.5 text-xs font-semibold";
   const listed = met.filter(({ state }) => state !== "left_out").length;
   return (
@@ -436,14 +431,10 @@ function Findings({ phase, phases, goalDone, onPhase }: PhaseContext & { phase: 
         <FindingRows
           label="From earlier reviews"
           findings={byMark(met)}
-          hidden={fromEarlier!.fixed + fromEarlier!.notFixed - listed}
+          hidden={fromEarlier!.fixed + fromEarlier!.fixedSince + fromEarlier!.notFixed - listed}
           goalDone={goalDone}
           renderWords={(finding) => (
-            <FindingMet
-              {...{ finding, goalDone, link }}
-              phaseId={phase.id}
-              said={said.get(finding.number)}
-            />
+            <FindingMet {...{ finding, goalDone, link }} phaseId={phase.id} />
           )}
         />
       </div>

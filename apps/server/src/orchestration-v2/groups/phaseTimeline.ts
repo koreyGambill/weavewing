@@ -34,6 +34,10 @@ export interface PhaseRun {
 
 export interface PhaseResult extends GoalPhaseResult {
   readonly runId: RunId | null;
+  /** When the turn that reported it began. */
+  readonly startedAt: string | null;
+  /** About a completion that the goal had already been reopened from. */
+  readonly outdated: boolean;
 }
 
 export interface PhaseAnswer {
@@ -73,10 +77,13 @@ const time = (at: string) => Date.parse(at);
 
 const sameWords = (text: string) => text.trim().replaceAll(/\s+/g, " ").toLowerCase();
 
+/** What a turn's report is about; a second one about the same replaces the first. */
+export const workOf = ({ kind, subject }: GoalEvidenceReport, runId: RunId) =>
+  `${kind}:${runId}:${sameWords(subject ?? "")}`;
+
 /**
- * The results that hold. A correction replaces what it corrects, and a turn that reports the same
- * kind of work on the same subject again replaces its earlier result. `replacedBy` leads from any other result to the
- * one that holds.
+ * The results that hold. A correction replaces what it corrects, and a turn's second report on the
+ * same work replaces its first. `replacedBy` leads from any other result to the one that holds.
  */
 function standingResults(results: readonly PhaseResult[]) {
   const sorted = results.toSorted((a, b) => a.sequence - b.sequence);
@@ -85,7 +92,7 @@ function standingResults(results: readonly PhaseResult[]) {
   for (const { sequence, runId, completion, report } of sorted) {
     if (report.correctsSequence !== undefined) replacedBy.set(report.correctsSequence, sequence);
     if (completion || runId === null) continue;
-    const work = `${report.kind}:${runId}:${sameWords(report.subject ?? "")}`;
+    const work = workOf(report, runId);
     const earlier = lastOfRun.get(work);
     if (earlier !== undefined) replacedBy.set(earlier, sequence);
     lastOfRun.set(work, sequence);
@@ -102,39 +109,69 @@ interface NumberedFinding {
   readonly raisedBy: number;
   /** The result that gave it its state, when a later one did. */
   settledBy: number | null;
-  /** The review or test that last said it is fixed. */
+  /** The review or test that said the last fix holds. */
   checkedBy: number | null;
+  /** When its last fix was reported. A turn that began before cannot have seen it. */
+  fixedAt: string | null;
+  /** Every reviewer's word on it that counts. */
+  readonly said: { readonly by: number; readonly state: "not_fixed" | "fixed" }[];
+  /** Whether anything was left to do, from each result on that changed it. */
+  readonly open: { readonly from: number; readonly open: boolean }[];
 }
 
 /**
  * A goal's findings by their stored number, each as the last result that holds left it. One raised
- * by a result that was replaced keeps its number but none of that result's marks.
+ * by a result that was replaced keeps its number but none of that result's marks. A late report on
+ * a completion moves nothing in a goal that was reopened since.
  */
 export function numberedFindings(results: readonly PhaseResult[]) {
   const findings = new Map<number, NumberedFinding>();
   const { replacedBy } = standingResults(results);
-  for (const { sequence, report } of results.toSorted((a, b) => a.sequence - b.sequence)) {
+  for (const result of results.toSorted((a, b) => a.sequence - b.sequence)) {
+    const { sequence, at, startedAt, outdated, report } = result;
     const holds = !replacedBy.has(sequence);
-    for (const { finding: number, state, reason } of holds ? (report.fixes ?? []) : []) {
+    for (const { finding: number, state, reason } of holds && !outdated
+      ? (report.fixes ?? [])
+      : []) {
       const known = findings.get(number);
       if (!known) continue;
-      if (known.finding.state !== state) {
+      const checked = report.rechecked?.includes(number) === true;
+      const { fixedAt } = known;
+      if (
+        checked &&
+        state === "fixed" &&
+        (startedAt === null || (fixedAt !== null && time(startedAt) <= time(fixedAt)))
+      )
+        continue;
+      const fixes = state === "fixed" && !isChecking(report.kind);
+      if (known.finding.state !== state || fixes) {
         known.finding = { text: known.finding.text, state };
         known.settledBy = sequence;
         known.checkedBy = null;
       }
+      if (fixes) known.fixedAt = at;
       if (reason) known.finding = { ...known.finding, reason };
-      if (state === "fixed" && report.rechecked?.includes(number)) known.checkedBy = sequence;
+      if (checked && state !== "left_out") known.said.push({ by: sequence, state });
+      if (checked && state === "fixed") known.checkedBy = sequence;
+      known.open.push({
+        from: sequence,
+        open: state === "not_fixed" || (state === "fixed" && known.checkedBy === null),
+      });
     }
     for (const { number, ...finding } of report.findings ?? [])
-      if (number !== undefined)
+      if (number !== undefined) {
+        const raised = holds ? finding : { text: finding.text, state: "not_fixed" as const };
         findings.set(number, {
           number,
-          finding: holds ? finding : { text: finding.text, state: "not_fixed" },
+          finding: raised,
           raisedBy: sequence,
           settledBy: null,
           checkedBy: null,
+          fixedAt: null,
+          said: [],
+          open: [{ from: sequence, open: raised.state === "not_fixed" }],
         });
+      }
   }
   return [...findings.values()].toSorted((a, b) => a.number - b.number);
 }
@@ -294,7 +331,10 @@ function continued(stretches: readonly Stretch[], run: Stretch) {
   return undefined;
 }
 
-function contributors({ runs, results, kind, reporter }: Stretch): GoalPhaseContributor[] {
+function contributors(
+  { runs, results, kind, reporter }: Stretch,
+  build: PhaseResult | undefined,
+): GoalPhaseContributor[] {
   if (reporter)
     return [
       {
@@ -336,6 +376,13 @@ function contributors({ runs, results, kind, reporter }: Stretch): GoalPhaseCont
       ),
       report: last.finalText === null ? null : reportStart(last.finalText),
       files: texts.flatMap(shownPictures).slice(-MAX_REPORT_PICTURES),
+      ...(build &&
+      own.every(
+        ({ id, endedAt }) =>
+          id !== build.runId && endedAt !== null && time(endedAt) < time(build.at),
+      )
+        ? { beforeBuild: true }
+        : {}),
     };
   });
 }
@@ -421,6 +468,8 @@ function landedChecks(goal: Group, reported: readonly PhaseResult[]): PhaseResul
             completion: false,
             at: check.recordedAt,
             runId: null,
+            startedAt: null,
+            outdated: false,
             thread:
               check.recordedBy.kind === "thread"
                 ? {
@@ -444,44 +493,49 @@ const MAX_EARLIER_FINDINGS = 40;
 
 /**
  * What earlier phases found, as a review met it: every finding that the review spoke about, and
- * those nobody had settled for good before. Undefined where no reviewer was asked about them.
+ * those nobody had settled for good when it reported. What came of one later is told apart.
+ * Undefined where no reviewer was asked about them.
  */
 function earlierFindings(
   { id, results }: Stretch,
   findings: readonly NumberedFinding[],
   phaseOf: (sequence: number) => string | undefined,
 ): GoalPhase["fromEarlier"] {
-  const asked = results
-    .filter(({ report }) => report.rechecked !== undefined)
-    .toSorted((a, b) => a.sequence - b.sequence);
+  const asked = results.filter(({ report }) => report.rechecked !== undefined);
   if (asked.length === 0) return undefined;
   const first = asked[0]!.sequence;
   const last = asked.at(-1)!.sequence;
   const spoken = new Set(asked.flatMap(({ report }) => report.rechecked ?? []));
-  const met = findings.filter(({ number, finding, raisedBy, settledBy, checkedBy }) => {
-    if (raisedBy >= last || phaseOf(raisedBy) === id) return false;
-    if (spoken.has(number)) return true;
-    if (finding.state === "left_out") return (settledBy ?? raisedBy) > first;
-    return finding.state === "not_fixed" || (settledBy !== null && (checkedBy ?? last) >= first);
-  });
-  const count = (state: GoalFinding["state"]) =>
-    met.filter(({ finding }) => finding.state === state).length;
+  const here = new Set(asked.map(({ sequence }) => sequence));
+  const met = findings.filter(
+    ({ number, raisedBy, open }) =>
+      raisedBy < last &&
+      phaseOf(raisedBy) !== id &&
+      (spoken.has(number) || (open.findLast(({ from }) => from < first) ?? open[0]!).open),
+  );
+  const isLater = ({ settledBy }: NumberedFinding) => settledBy !== null && settledBy > last;
+  const fixed = met.filter(({ finding }) => finding.state === "fixed");
+  const fixedSince = fixed.filter(isLater).length;
   const rank = ({ number, finding }: NumberedFinding) =>
     spoken.has(number) ? 0 : finding.state === "not_fixed" ? 1 : 2;
   return {
-    fixed: count("fixed"),
-    notFixed: count("not_fixed"),
+    fixed: fixed.length - fixedSince,
+    fixedSince,
+    notFixed: met.filter(({ finding }) => finding.state === "not_fixed").length,
     findings: met
       .toSorted((a, b) => rank(a) - rank(b) || a.number - b.number)
       .slice(0, MAX_EARLIER_FINDINGS)
-      .map(({ number, finding, settledBy, checkedBy }): GoalEarlierFinding => {
+      .map((met): GoalEarlierFinding => {
+        const { number, finding, settledBy, checkedBy } = met;
+        const said = met.said.findLast(({ by }) => here.has(by));
         const checked = checkedBy === null ? undefined : phaseOf(checkedBy);
         return {
           ...finding,
           number,
           settledBy: settledBy === null ? null : (phaseOf(settledBy) ?? null),
           ...(checked === undefined ? {} : { checkedBy: checked }),
-          later: settledBy !== null && settledBy > last,
+          later: isLater(met),
+          ...(said === undefined ? {} : { said: said.state }),
         };
       }),
   };
@@ -495,15 +549,20 @@ function newerOnSubject(results: readonly PhaseResult[]) {
     if (result.report.subject === undefined) continue;
     const subject = sameWords(result.report.subject);
     const older = last.get(subject);
+    // A late word on a finished version is no newer evidence than what the goal has gathered since.
+    if (older && result.outdated) continue;
     if (older) newer.set(older.sequence, result);
     last.set(subject, result);
   }
   return newer;
 }
 
-/** When an agent last reported a build. An unreported turn may have changed nothing. */
-export const latestBuildAt = (results: readonly PhaseResult[]) =>
-  standingResults(results).results.findLast(({ report }) => report.kind === "implementation")?.at;
+/** The last build an agent reported that may have changed something. */
+const latestBuild = (standing: readonly PhaseResult[]) =>
+  standing.findLast(
+    ({ outdated, report: { kind, result } }) =>
+      kind === "implementation" && !outdated && result !== "failed" && result !== "skipped",
+  );
 
 /**
  * A goal's phases, newest first, from its threads' turns, what those reported, and what the user
@@ -568,6 +627,8 @@ export function goalPhases(input: {
     previous.name ??= next.name;
     if (next.kind === "review") previous.kind = "review";
   }
+  // Turns that overlap may report in another order than they began, and the last report holds.
+  for (const { results: own } of stretches) own.sort((a, b) => a.sequence - b.sequence);
   const phaseBySequence = new Map(
     stretches.flatMap(({ id, results: own }) => own.map(({ sequence }) => [sequence, id] as const)),
   );
@@ -587,18 +648,33 @@ export function goalPhases(input: {
     ({ result }) => phaseOf(result.sequence),
   );
   const newer = newerOnSubject(results);
-  const shown = ({ runId: _runId, ...result }: PhaseResult, by?: PhaseResult, own = false) => ({
+  const build = latestBuild(results);
+  const shown = (
+    { runId, startedAt: _startedAt, outdated: _outdated, ...result }: PhaseResult,
+    by?: PhaseResult,
+    corrected?: "by_itself" | "by_another",
+  ): GoalPhaseResult => ({
     ...result,
     ...(by === undefined
       ? {}
       : {
           replaced: {
             at: by.at,
-            corrected: own,
+            ...(corrected === undefined ? {} : { corrected }),
             ...(by.report.result === undefined ? {} : { result: by.report.result }),
           },
         }),
+    ...(build &&
+    result.report.subject === undefined &&
+    runId !== build.runId &&
+    time(result.at) < time(build.at)
+      ? { beforeBuild: true }
+      : {}),
   });
+  const corrector = (result: PhaseResult, by: PhaseResult) =>
+    result.thread && by.thread && threadKey(result.thread) === threadKey(by.thread)
+      ? "by_itself"
+      : "by_another";
   return stretches.toReversed().map((stretch): GoalPhase => {
     const fromEarlier = earlierFindings(stretch, numbered, phaseOf);
     const before = corrected.get(stretch.id);
@@ -607,7 +683,7 @@ export function goalPhases(input: {
       kind: stretch.kind,
       startedAt: stretch.startedAt,
       endedAt: endOf(stretch),
-      contributors: contributors(stretch),
+      contributors: contributors(stretch, build),
       results: stretch.results.map((result) => shown(result, newer.get(result.sequence))),
       findings: (findings.get(stretch.id) ?? []).map(
         ({ number, finding, settledBy, checkedBy }) => {
@@ -624,7 +700,7 @@ export function goalPhases(input: {
       ...(fromEarlier === undefined ? {} : { fromEarlier }),
       ...(before === undefined
         ? {}
-        : { corrected: before.map(({ result, by }) => shown(result, by, true)) }),
+        : { corrected: before.map(({ result, by }) => shown(result, by, corrector(result, by))) }),
       answer: stretch.answer,
     };
   });

@@ -350,7 +350,9 @@ const decodePhaseResults = Schema.decodeUnknownEffect(
       at: IsoDateTime,
       actor: Schema.fromJsonString(GroupHistoryActor),
       runId: Schema.NullOr(RunId),
+      startedAt: Schema.NullOr(IsoDateTime),
       completion: Schema.BooleanFromBit,
+      outdated: Schema.BooleanFromBit,
       report: Schema.fromJsonString(GoalEvidenceReport),
     }),
   ),
@@ -365,10 +367,22 @@ export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(functio
   const rows = yield* sql`
     SELECT event.sequence, event.occurred_at AS "at", event.actor_json AS actor,
       json_extract(event.payload_json, '$.recordingTurn.runId') AS "runId",
+      COALESCE(json_extract(run.payload_json, '$.startedAt'), run.requested_at) AS "startedAt",
       json_extract(event.payload_json, '$.evidence.completionSequence') IS NOT NULL AS completion,
+      EXISTS (
+        SELECT 1 FROM orchestration_initiative_history AS since,
+          json_each(since.changes_json) AS change
+        WHERE since.initiative_id = history.initiative_id AND since.sequence < history.sequence
+          AND since.sequence > json_extract(event.payload_json, '$.evidence.completionSequence')
+          AND json_extract(change.value, '$.after.id') = ${goalId}
+          AND json_extract(change.value, '$.before.status') = 'done'
+          AND json_extract(change.value, '$.after.status') IS NOT 'done'
+      ) AS outdated,
       json_extract(event.payload_json, '$.evidence.report') AS report
     FROM orchestration_initiative_history AS history
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
+    LEFT JOIN orchestration_v2_projection_runs AS run
+      ON run.run_id = json_extract(event.payload_json, '$.recordingTurn.runId')
     WHERE history.initiative_id = ${arcId} AND history.changes_json = '[]'
       AND json_extract(event.payload_json, '$.evidence.goalId') = ${goalId}
     ORDER BY history.sequence

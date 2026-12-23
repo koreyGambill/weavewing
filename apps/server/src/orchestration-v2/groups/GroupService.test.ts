@@ -3718,6 +3718,69 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
     const late = yield* Effect.flip(dispatch("late", [completed], as(memberThread)));
     assert.equal(late.reason, "evidence-not-member");
     yield* dispatch("late-member", [completed], as(thirdThread));
+
+    // One turn's reports on two subjects both stand, so neither takes the other's numbers.
+    const raise = (id: string, subject: string, state: "fixed" | "not_fixed") =>
+      dispatch(
+        id,
+        [
+          {
+            type: "group.add-evidence",
+            groupId: goalId,
+            report: {
+              kind: "review",
+              summary: id,
+              subject,
+              findings: [{ text: "Same words", state }],
+            },
+          },
+        ],
+        as(thirdThread),
+        shared,
+      );
+    yield* raise("on-phones", "Phones", "not_fixed");
+    yield* raise("on-tablets", "Tablets", "fixed");
+    yield* raise("on-phones-again", "phones", "not_fixed");
+    const same = (yield* phases.read({ goalId })).phases
+      .flatMap(({ findings }) => findings)
+      .filter(({ text }) => text === "Same words");
+    assert.deepEqual(same.map(({ state }) => state).toSorted(), ["fixed", "not_fixed"]);
+
+    // Once the goal is open again, a late report on the version it finished settles nothing.
+    const open = same.find(({ state }) => state === "not_fixed")!.number;
+    const settle = (id: string) =>
+      dispatch(
+        id,
+        [{ ...completed, report: { ...plain, fixes: [{ finding: open, state: "fixed" }] } }],
+        as(thirdThread),
+      );
+    const stateOf = phases
+      .read({ goalId })
+      .pipe(
+        Effect.map(
+          (page) =>
+            page.phases.flatMap(({ findings }) => findings).find(({ number }) => number === open)!
+              .state,
+        ),
+      );
+    yield* dispatch("goal-open", [{ type: "group.set-status", groupId: goalId, status: "active" }]);
+    yield* settle("late-fix");
+    assert.equal(yield* stateOf, "not_fixed");
+    const again = yield* dispatch("goal-done-again", [
+      { type: "group.set-status", groupId: goalId, status: "done" },
+    ]);
+    yield* dispatch(
+      "fix-in-time",
+      [
+        {
+          ...completed,
+          completionSequence: again.sequence,
+          report: { ...plain, fixes: [{ finding: open, state: "fixed" }] },
+        },
+      ],
+      as(thirdThread),
+    );
+    assert.equal(yield* stateOf, "fixed");
   }).pipe(
     Effect.provide(
       GoalPhases.layer.pipe(

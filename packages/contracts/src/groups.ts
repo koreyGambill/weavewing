@@ -509,14 +509,16 @@ export const GoalPhaseResult = Schema.Struct({
   /** Reported for a finished goal, where a delivery without an outcome has always meant it is done. */
   completion: Schema.Boolean,
   report: GoalEvidenceReport,
-  /** What took its place: a newer report on its subject, or its own agent's correction. */
+  /** What took its place: a newer report on its subject, or a correction by the same thread or not. */
   replaced: Schema.optionalKey(
     Schema.Struct({
       at: IsoDateTime,
-      corrected: Schema.Boolean,
+      corrected: Schema.optionalKey(Schema.Literals(["by_itself", "by_another"])),
       result: GoalEvidenceReport.fields.result,
     }),
   ),
+  /** Unnamed and from an earlier turn than the last build that did not fail. */
+  beforeBuild: Schema.optionalKey(Schema.Boolean),
 });
 export type GoalPhaseResult = typeof GoalPhaseResult.Type;
 
@@ -537,6 +539,8 @@ export const GoalPhaseContributor = Schema.Struct({
   report: Schema.NullOr(Schema.Struct({ text: Schema.String, partial: Schema.Boolean })),
   /** Pictures shown in its last messages. */
   files: Schema.Array(GoalResultFile),
+  /** All its turns here ended before the last build that did not fail. */
+  beforeBuild: Schema.optionalKey(Schema.Boolean),
 });
 export type GoalPhaseContributor = typeof GoalPhaseContributor.Type;
 
@@ -565,6 +569,8 @@ export const GoalEarlierFinding = Schema.Struct({
   ...GoalPhaseFinding.fields,
   /** It got its state only after this review. */
   later: Schema.Boolean,
+  /** What this review last said of it, unless a newer fix came after the review began. */
+  said: Schema.optionalKey(Schema.Literals(["not_fixed", "fixed"])),
 });
 export type GoalEarlierFinding = typeof GoalEarlierFinding.Type;
 
@@ -586,6 +592,8 @@ export const GoalPhase = Schema.Struct({
     Schema.Struct({
       findings: Schema.Array(GoalEarlierFinding),
       fixed: NonNegativeInt,
+      /** Fixed only after this review. */
+      fixedSince: NonNegativeInt,
       notFixed: NonNegativeInt,
     }),
   ),
@@ -603,8 +611,6 @@ export const GoalPhases = Schema.Struct({
   phases: Schema.Array(GoalPhase),
   earlier: NonNegativeInt,
   more: Schema.Boolean,
-  /** When an agent last reported a build; what is older was made from an earlier version. */
-  latestBuildAt: Schema.optionalKey(IsoDateTime),
 });
 export type GoalPhases = typeof GoalPhases.Type;
 

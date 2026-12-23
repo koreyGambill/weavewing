@@ -2782,6 +2782,12 @@ it.effect("counts, lists first and opens the exact approval a helper's helper wa
       expect(actions.elements()[0]!.getAttribute("aria-label")).toBe(
         "Review: Deployer wants your approval",
       );
+      // Now and You both name the thread, each with its symbol.
+      const named = strip
+        .getByText("Deployer wants your approval", { exact: true })
+        .elements()
+        .filter((element) => element.closest("dl"));
+      expect(named.map((element) => element.querySelector("svg") !== null)).toEqual([true, true]);
       await actions.first().click();
       await expect
         .poll(() => document.activeElement?.id, { timeout: 5000 })
@@ -3293,7 +3299,9 @@ it.effect(
         expect(first.element().querySelector('[role="status"]')).toBeNull();
 
         await goalLine("Other goal").click();
-        await expect.element(strip.getByRole("link", { name: "Worker 0" })).toBeVisible();
+        const running = strip.getByRole("link", { name: "Worker 0" });
+        await expect.element(running).toBeVisible();
+        expect(running.element().querySelector("svg")).not.toBeNull();
         await expect.element(strip.getByText(/^Keyboard paging works/)).toBeVisible();
         // Changing tabs must not move the tabs.
         const more = strip.getByRole("tablist", { name: "About Other goal", exact: true });
@@ -3563,9 +3571,10 @@ it.effect("tells checked fixes from claimed ones, and current evidence from what
           findings: [{ number: 3, text: "No search", state: "not_fixed", settledBy: null }],
           fromEarlier: {
             fixed: 2,
+            fixedSince: 0,
             notFixed: 0,
             findings: [
-              { ...met, number: 1, text: "Late order", checkedBy: "again" },
+              { ...met, number: 1, text: "Late order", checkedBy: "again", said: "fixed" },
               { ...met, number: 2, text: "Two warnings" },
             ],
           },
@@ -3576,7 +3585,7 @@ it.effect("tells checked fixes from claimed ones, and current evidence from what
               thread: phone.thread,
               completion: false,
               report: { kind: "test", subject: "Ten orders", summary: "One came late" },
-              replaced: { at: later, corrected: false, result: "passed" },
+              replaced: { at: later, result: "passed" },
             },
             {
               sequence: 5,

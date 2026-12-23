@@ -173,12 +173,13 @@ it("counts what is new apart from what earlier reviews found, without what is ze
     fixed: number,
     notFixed: number,
     report: Partial<GoalEvidenceReport> = { result: "passed" },
+    fixedSince = 0,
   ) =>
     phaseVerdict(
       phase({
         results: [result("a", report)],
         findings: findings(...states),
-        fromEarlier: { findings: [], fixed, notFixed },
+        fromEarlier: { findings: [], fixed, fixedSince, notFixed },
       }),
       false,
     );
@@ -188,6 +189,9 @@ it("counts what is new apart from what earlier reviews found, without what is ze
   expect(read([], 0, 2)).toBe("Nothing new · 2 not fixed");
   expect(read(["not_fixed"], 3, 1)).toBe("1 new · 2 not fixed · 3 earlier fixed");
   expect(read([], 0, 0)).toBe("Passed");
+  expect(read([], 2, 0, { result: "passed" }, 1)).toBe(
+    "Nothing new · 2 earlier fixed · 1 fixed since",
+  );
   // A plain no is not hidden behind the fixes.
   expect(read([], 4, 0, { result: "failed" })).toBe("Failed");
 });
@@ -206,6 +210,7 @@ it("settles a review that only found an old fix wanting once that is fixed", () 
         fromEarlier: {
           findings: [{ number: 1, text: "Gap", state, settledBy: "build", later: true }],
           fixed: 0,
+          fixedSince: 0,
           notFixed: 1,
         },
       }),
@@ -253,22 +258,17 @@ it("keeps every piece of evidence, and under Latest only what nothing newer over
     ...more,
   });
   const read = evidenceTimeline({
-    earlier: 0,
-    more: false,
-    latestBuildAt: clock(5),
     phases: [
       phase({
         results: [
           piece(6, { kind: "test", subject: "Ten orders", result: "passed" }),
           piece(5, { summary: "Built it" }),
-          piece(4, { summary: "Unnamed" }),
-          piece(
-            3,
-            { subject: "Ten orders" },
-            { replaced: { at: clock(6), corrected: false, result: "passed" } },
-          ),
+          piece(4, { summary: "Unnamed" }, { beforeBuild: true }),
+          piece(3, { subject: "Ten orders" }, { replaced: { at: clock(6), result: "passed" } }),
         ],
-        corrected: [piece(7, { summary: "Typo" }, { replaced: { at: clock(8), corrected: true } })],
+        corrected: [
+          piece(7, { summary: "Typo" }, { replaced: { at: clock(8), corrected: "by_itself" } }),
+        ],
         contributors: [contributor("a", { files: [{ name: "After", path: "/tmp/after.png" }] })],
         endedAt: clock(6),
       }),
@@ -286,9 +286,9 @@ it("keeps every piece of evidence, and under Latest only what nothing newer over
     "From before the latest build||",
     `Replaced|${clock(6)}| by a newer one, which passed`,
   ]);
-  // Without a reported build, age alone says nothing.
-  const phases = [phase({ results: [piece(1, { summary: "Old" })] })];
-  expect(evidenceTimeline({ phases, earlier: 0, more: false }).earlier).toEqual([]);
+  const other = piece(1, {}, { replaced: { at: clock(2), corrected: "by_another" } });
+  const [taken] = evidenceTimeline({ phases: [phase({ corrected: [other] })] }).earlier;
+  expect(evidenceNote(taken!)?.before).toBe("Corrected");
 });
 
 it("reads a result whose finding has no number", () => {

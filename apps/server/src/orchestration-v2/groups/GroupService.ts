@@ -60,7 +60,13 @@ import {
   validateGoalEvidence,
 } from "./GroupStore.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
-import { openFindings, recordedStages, withFindingNumbers, withRechecks } from "./phaseTimeline.ts";
+import {
+  openFindings,
+  recordedStages,
+  withFindingNumbers,
+  withRechecks,
+  workOf,
+} from "./phaseTimeline.ts";
 import {
   renderGoalCurationContext,
   renderGoalStanding,
@@ -402,12 +408,13 @@ const make = Effect.gen(function* () {
                     ...(files === undefined ? {} : { files }),
                   },
                   results.filter(
-                    ({ sequence, runId, completion }) =>
+                    ({ sequence, runId, completion, report: earlier }) =>
                       sequence === report.correctsSequence ||
                       (completionSequence === undefined &&
                         !completion &&
                         runId !== null &&
-                        runId === recordingTurn?.runId),
+                        runId === recordingTurn?.runId &&
+                        workOf(earlier, runId) === workOf(report, runId)),
                   ),
                   report.findings?.length ? yield* readHighestFinding(sql, groupId) : 0,
                 ),
