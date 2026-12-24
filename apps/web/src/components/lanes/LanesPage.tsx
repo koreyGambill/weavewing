@@ -16,6 +16,7 @@ import { emptyMessage, unreachable } from "../initiative/arcPage.logic";
 import { keepArcViews, type ArcView, type createArcViews } from "../initiative/arcView.logic";
 import type { InitiativeSection } from "../initiative/initiativeBrowser.logic";
 import { useGoalRequestScope } from "../initiative/state";
+import { settingsScopeEnvironmentLabels } from "../settings/settingsScopeAxis";
 import { SidebarNeedLine, useThreadStates } from "../sidebar/SidebarArcs";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadOpenLink } from "../ThreadOpenLink";
@@ -100,8 +101,13 @@ export function LanesPage({
   const [choice, setChoice] = useLanesChoice();
   const page = useRef<HTMLDivElement>(null);
 
-  const label = (id: EnvironmentId) =>
-    environments.find(({ environmentId }) => environmentId === id)?.label;
+  const label = (id: EnvironmentId) => {
+    const environment = environments.find(({ environmentId }) => environmentId === id);
+    if (!environment) return undefined;
+    // Two servers can share a name, and then each says what tells it apart.
+    const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+    return secondary ? `${primary} · ${secondary}` : primary;
+  };
   const sources = connected.flatMap(({ environmentId, state }) => {
     const projection =
       state.kind === "readable" ? AsyncResult.getOrElse(state.result, () => null) : null;
@@ -498,7 +504,7 @@ function ThreadSections({
       <Sections
         {...{ layout, context, fold }}
         searched={query !== ""}
-        sections={states.map(({ of: thread, state, running, need }): Section => ({
+        sections={states.map(({ of: thread, state, running, need, lastKnown }): Section => ({
           key: keyOf(thread),
           name: thread.title,
           cards: byThread.get(keyOf(thread))!,
@@ -517,7 +523,7 @@ function ThreadSections({
                 className="text-sm font-semibold"
                 wraps={layout.beside}
               />
-              {state && <WorkStatusMark status={state} size="xs" />}
+              {state && <WorkStatusMark status={state} size="xs" lastKnown={lastKnown} />}
               {need && !layout.narrow && !layout.beside && (
                 <SidebarNeedLine need={need} className="ps-1" />
               )}
@@ -605,7 +611,7 @@ function Conversations({
         </span>
       </h3>
       <ul className="-mx-1.5 grid grid-cols-[repeat(auto-fill,minmax(min(100%,16rem),1fr))] gap-x-2">
-        {states.map(({ of: thread, state, running, need }) => (
+        {states.map(({ of: thread, state, running, need, lastKnown }) => (
           <li key={laneKey(thread.environmentId, thread.id)} className="min-w-0">
             <ThreadOpenLink
               thread={scopeThreadRef(thread.environmentId, thread.id)}
@@ -627,7 +633,7 @@ function Conversations({
               </span>
               {state && (
                 <span className="flex h-5 shrink-0 items-center">
-                  <WorkStatusMark status={state} size="xs" />
+                  <WorkStatusMark status={state} size="xs" lastKnown={lastKnown} />
                 </span>
               )}
             </ThreadOpenLink>
