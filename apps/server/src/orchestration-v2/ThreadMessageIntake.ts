@@ -17,7 +17,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { pageAnswerBelongsToThread } from "@weave/shared/attachmentIds";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
@@ -95,7 +95,7 @@ function withOwnPageAnswers(
     if (
       !("pageAttachmentId" in record) ||
       threadId === undefined ||
-      !pageAnswerBelongsToThread(record.pageAttachmentId, threadId)
+      !attachmentBelongsToThread(record.pageAttachmentId, threadId)
     )
       return [];
     const text = stripHtmlRenderAnswerText(record.text);

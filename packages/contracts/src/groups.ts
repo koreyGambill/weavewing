@@ -119,19 +119,35 @@ export const GroupTrackerLink = Schema.Struct({
 });
 export type GroupTrackerLink = typeof GroupTrackerLink.Type;
 
-/** Attribution comes from the authenticated transport or the parent of an inherited membership. */
-export const GroupMembershipActor = Schema.Union([
+const GroupPersonOrThread = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("user") }),
   Schema.Struct({ kind: Schema.Literal("thread"), ...ScopedThreadRef.fields }),
 ]);
+/**
+ * Attribution comes from the authenticated transport or the parent of an inherited membership.
+ * `program` names an outside program that called without a thread. Its kind is `system`, because
+ * clients that predate it refuse a whole snapshot over a kind they do not know.
+ */
+export const GroupMembershipActor = Schema.Union([
+  ...GroupPersonOrThread.members,
+  Schema.Struct({ kind: Schema.Literal("system"), program: TrimmedNonEmptyString }),
+]);
 export type GroupMembershipActor = typeof GroupMembershipActor.Type;
 
-/** A group history event records the initiating user or agent, including automatic thread changes. */
+/** A group history event records who initiated it. `system` without a program is Weavewing itself. */
 export const GroupHistoryActor = Schema.Union([
-  ...GroupMembershipActor.members,
-  Schema.Struct({ kind: Schema.Literal("system") }),
+  ...GroupPersonOrThread.members,
+  Schema.Struct({
+    kind: Schema.Literal("system"),
+    program: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
 ]);
 export type GroupHistoryActor = typeof GroupHistoryActor.Type;
+/** What people read for a `system` actor. A program picks its name, so the label says what it is. */
+export const systemActorLabel = (
+  { program }: Extract<GroupHistoryActor, { kind: "system" }>,
+  withoutProgram: string,
+) => (program === undefined ? withoutProgram : `${program} (outside program)`);
 
 export const GoalDecisionId = Schema.String.check(Schema.isUUID()).pipe(
   Schema.brand("GoalDecisionId"),
@@ -225,7 +241,7 @@ export const GroupDocumentLink = Schema.Struct({
 
 export type GroupDocumentLink = typeof GroupDocumentLink.Type;
 
-export const GroupConfirmation = Schema.Struct({ at: IsoDateTime, by: GroupMembershipActor });
+export const GroupConfirmation = Schema.Struct({ at: IsoDateTime, by: GroupPersonOrThread });
 export type GroupConfirmation = typeof GroupConfirmation.Type;
 
 export const GoalCheckId = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("GoalCheckId"));
@@ -934,6 +950,7 @@ export const GroupCommandResult = Schema.Struct({
   summaryRevision: Schema.optionalKey(PositiveInt),
   restoredQuestions: Schema.optionalKey(Schema.String),
   checkReporting: Schema.optionalKey(Schema.String),
+  ticketReminder: Schema.optionalKey(Schema.String),
 });
 export type GroupCommandResult = typeof GroupCommandResult.Type;
 
@@ -1050,6 +1067,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "document-link-already-attached",
     "document-link-limit",
     "document-link-scope",
+    "document-not-found",
     "external-document-unavailable",
     "document-link-user-controlled",
     "decision-conflict",
@@ -1077,6 +1095,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "reorganize-linked",
     "reorganize-delegated",
     "reorganize-above-caller",
+    "program-not-allowed",
     "command-id-conflict",
     "storage",
   ]),
@@ -1138,6 +1157,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return `An arc or goal can hold at most ${MAX_GROUP_DOCUMENT_LINKS} document links.`;
       case "external-document-unavailable":
         return "The external Markdown file is unavailable or in an unsupported location on the hosting machine.";
+      case "document-not-found":
+        return "No readable file has that path in the project folder or the worktrees of the threads on this work. Check the path.";
       case "document-link-scope":
         return "The document link requires an arc or goal and a source within its scope.";
       case "document-link-user-controlled":
@@ -1196,6 +1217,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "A delegated helper cannot reorganize arcs and folders. Report the change to your lead, who can make it.";
       case "reorganize-above-caller":
         return "This affects an arc whose lead runs in broader modes than this thread. Ask the user to make the change, or have that lead make it.";
+      case "program-not-allowed":
+        return "An outside program can only add or remove threads, and not an arc's lead or a thread that watches. Run this from a Weavewing thread, or ask the user.";
       case "command-id-conflict":
         return "This command id has already been used for a different change.";
       case "storage":

@@ -670,6 +670,10 @@ with a choice can differ from the one who recorded it. Choosing **Edit**,
 If someone else changes the same decision, review the latest version before
 saving your draft. On a phone you can read current decisions.
 
+When an agent marks a goal done while a linked Bitwing ticket is still open, Weavewing reminds the
+agent to close the ticket or ask you. A ticket that several goals link comes up when the last of them is
+done. Weavewing never closes a ticket itself.
+
 **Completion report**, under **Evidence**, preserves the goal's note from the moment the goal was
 marked done. **Recorded facts** shows who marked it done, when, and which
 tickets were linked then. **Decisions at completion** shows the choices in

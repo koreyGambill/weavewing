@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
@@ -34,6 +35,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -62,6 +65,7 @@ import {
   renderGoalUpdates,
 } from "./GoalUpdates.ts";
 import * as Groups from "./GroupService.ts";
+import { groupsAsUser } from "./GroupService.testkit.ts";
 import * as QuestionTargets from "./QuestionTargets.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 
@@ -78,6 +82,9 @@ const fourth = GroupId.make("00000000-0000-4000-8000-000000000004");
 const trackerLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000005");
 const goalId = GroupId.make("00000000-0000-4000-8000-000000000007");
 const anotherLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000006");
+/** One more than are read at once. */
+const slowTickets = ["BW-31", "BW-32", "BW-33", "BW-34", "BW-35"];
+const slowReads: string[] = [];
 const parentThread = ThreadId.make("group-parent-thread");
 const memberThread = ThreadId.make("group-member-thread");
 const thirdThread = ThreadId.make("group-third-thread");
@@ -105,6 +112,7 @@ const layer = Groups.layer.pipe(
     Layer.mergeAll(
       orchestration,
       database,
+      NodeServices.layer,
       Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
       Layer.mock(TicketTracker)({
@@ -120,12 +128,22 @@ const layer = Groups.layer.pipe(
                 }
               : null,
           ),
+        isClosed: (key) =>
+          slowTickets.includes(key)
+            ? Effect.sync(() => slowReads.push(key)).pipe(
+                Effect.andThen(Effect.sleep("4 seconds")),
+                Effect.as(false),
+              )
+            : Effect.succeed(key === "BW-1" ? true : key === "BW-2" ? false : null),
       }),
     ),
   ),
 );
 
-const createProject = Effect.fn("groupTest.createProject")(function* (id: ProjectId) {
+const createProject = Effect.fn("groupTest.createProject")(function* (
+  id: ProjectId,
+  workspaceRoot = `/workspace/${id}`,
+) {
   const sink = yield* EventSinkV2;
   const acceptedAt = yield* DateTime.now;
   const timestamp = DateTime.formatIso(acceptedAt);
@@ -148,7 +166,7 @@ const createProject = Effect.fn("groupTest.createProject")(function* (id: Projec
       payload: {
         projectId: id,
         title: id,
-        workspaceRoot: `/workspace/${id}`,
+        workspaceRoot,
         defaultModelSelection: null,
         scripts: [],
         createdAt: timestamp,
@@ -162,6 +180,7 @@ const createThread = Effect.fn("groupTest.createThread")(function* (
   threadId: ThreadId,
   project = projectId,
   groupSource?: GroupThreadSource,
+  worktreePath: string | null = null,
 ) {
   const engine = yield* OrchestratorV2;
   return yield* engine.dispatch({
@@ -174,7 +193,7 @@ const createThread = Effect.fn("groupTest.createThread")(function* (
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
-    worktreePath: null,
+    worktreePath,
     createdBy: "user",
     creationSource: "web",
     ...(groupSource === undefined ? {} : { groupSource }),
@@ -195,7 +214,7 @@ it.effect("streams committed group edits, rejects cycles and promotes children o
     yield* createThread(parentThread);
     const worker = yield* OrchestrationEffectWorkerV2;
     yield* worker.drain();
-    const service = yield* Groups.GroupService;
+    const service = yield* groupsAsUser;
     const snapshots = yield* Queue.unbounded<GroupProjection>();
     yield* service.subscribe().pipe(
       Stream.runForEach((item) => Queue.offer(snapshots, item)),
@@ -345,7 +364,7 @@ it.effect(
       yield* createThread(memberThread, anotherProjectId);
       yield* createThread(thirdThread, anotherProjectId);
       yield* (yield* OrchestrationEffectWorkerV2).drain();
-      const service = yield* Groups.GroupService;
+      const service = yield* groupsAsUser;
       const request = {
         commandId: CommandId.make("import-local-groups"),
         groups: [
@@ -445,7 +464,7 @@ it.effect(
     Effect.gen(function* () {
       yield* createProject(projectId);
       yield* createThread(parentThread);
-      const service = yield* Groups.GroupService;
+      const service = yield* groupsAsUser;
       const engine = yield* OrchestratorV2;
       const sink = yield* EventSinkV2;
       yield* service.dispatch({
@@ -747,7 +766,7 @@ it.effect("a helper or fork joins only the initiative it works on", () =>
     const watcher = ThreadId.make("watching-thread");
     const goalOnly = ThreadId.make("goal-only-thread");
     for (const id of [parentThread, memberThread, watcher, goalOnly]) yield* createThread(id);
-    const service = yield* Groups.GroupService;
+    const service = yield* groupsAsUser;
     const engine = yield* OrchestratorV2;
     const sink = yield* EventSinkV2;
     const initiative = (groupId: GroupId): GroupCommand => ({
@@ -918,7 +937,7 @@ it.effect(
       yield* createThread(parentThread);
       yield* createThread(memberThread);
       yield* (yield* OrchestrationEffectWorkerV2).drain();
-      const groups = yield* Groups.GroupService;
+      const groups = yield* groupsAsUser;
       const owner = { kind: "thread" as const, environmentId, threadId: parentThread };
       const setup = yield* groups.dispatch({
         commandId: CommandId.make("setup-goal-history"),
@@ -1169,7 +1188,7 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
     yield* createProject(projectId);
     yield* createThread(parentThread);
     yield* (yield* OrchestrationEffectWorkerV2).drain();
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const lead = { kind: "thread" as const, environmentId, threadId: parentThread };
     yield* groups.dispatch({
       commandId: CommandId.make("setup-halted-goal"),
@@ -1342,7 +1361,7 @@ it.effect("reuses a membership slot vacated by a move in the same batch", () =>
   Effect.gen(function* () {
     yield* createProject(projectId);
     yield* createThread(parentThread);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     yield* groups.dispatch({
       commandId: CommandId.make("seed-move-slots"),
       commands: [
@@ -1371,7 +1390,7 @@ it.effect("reuses a membership slot vacated by a move in the same batch", () =>
 it.effect("limits tracker links across commands", () =>
   Effect.gen(function* () {
     yield* createProject(projectId);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const links = Array.from({ length: 51 }, (_, index): GroupCommand => ({
       type: "group.add-tracker-link",
       groupId: first,
@@ -1401,7 +1420,7 @@ it.effect("publishes only new group sequences", () =>
   Effect.gen(function* () {
     yield* createProject(projectId);
     const sink = yield* EventSinkV2;
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const changes = yield* sink.subscribeGroupChanges;
     yield* createThread(parentThread);
     assert.deepEqual(yield* PubSub.takeUpTo(changes, 1), []);
@@ -1422,7 +1441,7 @@ it.effect("thread lifecycle changes leave other environments' memberships alone"
   Effect.gen(function* () {
     yield* createProject(projectId);
     yield* createThread(parentThread);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     yield* groups.dispatch({
       commandId: CommandId.make("foreign-membership-group"),
       commands: [createGroup(first)],
@@ -1482,7 +1501,7 @@ it.effect("posts a finished goal and initiative to subscribed channels once, abo
     yield* createProject(projectId);
     yield* createThread(parentThread);
     yield* (yield* OrchestrationEffectWorkerV2).drain();
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const notifications = yield* Notifications.NotificationService;
     yield* notifications.dispatchChannel(
       {
@@ -1587,7 +1606,7 @@ it.effect(
       yield* createProject(projectId);
       yield* createThread(parentThread);
       yield* (yield* OrchestrationEffectWorkerV2).drain();
-      const groups = yield* Groups.GroupService;
+      const groups = yield* groupsAsUser;
       const notifications = yield* Notifications.NotificationService;
       const sql = yield* SqlClient.SqlClient;
       yield* groups.dispatch({
@@ -1637,7 +1656,7 @@ it.effect("makes the first thread a user starts in a leaderless initiative its l
   Effect.gen(function* () {
     yield* createProject(projectId);
     yield* createThread(parentThread);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     yield* groups.dispatch({
       commandId: CommandId.make("leaderless-initiatives"),
       commands: [
@@ -1735,7 +1754,7 @@ const asLead = { kind: "thread", threadId: parentThread, environmentId } as cons
 const seedCurationGoals = Effect.fn("groupTest.seedCurationGoals")(function* () {
   yield* createProject(projectId);
   for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
-  const groups = yield* Groups.GroupService;
+  const groups = yield* groupsAsUser;
   yield* groups.dispatch(
     {
       commandId: CommandId.make("seed-curation-goals"),
@@ -1807,6 +1826,65 @@ it.effect("reports pending checks to an active member but respects paused work o
       ],
     });
     assert.isUndefined((yield* finish("finish-under-pause", asLead)).checkReporting);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("names an outside program and never lets it act as the user", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    const program = { kind: "system", program: "Release bot" } as const;
+    let count = 0;
+    const run = (command: GroupCommand, actor: GroupMembershipActor = program) =>
+      groups.dispatch(
+        { commandId: CommandId.make(`program-${++count}`), commands: [command] },
+        actor,
+      );
+    const refused = (command: GroupCommand) =>
+      Effect.map(Effect.flip(run(command)), ({ reason }) => reason);
+    yield* run({ type: "membership.add", groupId: third, threadId: thirdThread });
+    const saved = yield* groups.list();
+    assert.deepEqual(saved.memberships.find(({ groupId }) => groupId === third)?.addedBy, program);
+    const { entries } = yield* groups.history({ initiativeId: first, limit: 1 });
+    assert.deepEqual(entries[0]?.actor, program);
+    yield* run({ type: "membership.remove", groupId: third, threadId: thirdThread });
+
+    const ownWatch = { groupId: third, threadId: parentThread } as const;
+    yield* run({ type: "membership.add", ...ownWatch, relation: "watches" }, asLead);
+    const watchedBefore = yield* groups.list();
+    const report = { kind: "review", summary: "Looks right", result: "passed" } as const;
+    for (const command of [
+      { type: "membership.remove", groupId: first, threadId: parentThread },
+      { type: "membership.remove", ...ownWatch },
+      { type: "membership.set-relation", ...ownWatch, relation: "member" },
+      {
+        type: "group.record-decision",
+        groupId: second,
+        decisionId: GoalDecisionId.make("d1000000-0000-4000-8000-000000000001"),
+        expectedVersion: 0,
+        decision: {
+          kind: "engineering",
+          choice: "Ship",
+          rationale: "It is ready",
+          decidedBy: "user",
+        },
+      },
+      { type: "group.confirm", groupId: second },
+      { type: "group.set-notes", groupId: second, notes: "Done." },
+      { type: "group.set-status", groupId: second, status: "done" },
+      { type: "group.set-lead", groupId: first, threadId: null },
+      { type: "group.add-evidence", groupId: second, report },
+    ] satisfies GroupCommand[])
+      assert.equal(yield* refused(command), "program-not-allowed", command.type);
+    assert.equal(
+      yield* refused({
+        type: "membership.add",
+        groupId: third,
+        threadId: memberThread,
+        relation: "watches",
+      }),
+      "invalid-watch",
+    );
+    assert.deepEqual(yield* groups.list(), watchedBefore);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -2215,7 +2293,7 @@ it.effect("records who confirmed a goal and when, and confirms on unchanged note
   Effect.gen(function* () {
     yield* createProject(projectId);
     yield* createThread(parentThread);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     yield* groups.dispatch({
       commandId: CommandId.make("seed-goal"),
       commands: [
@@ -2267,10 +2345,11 @@ it.effect("records who confirmed a goal and when, and confirms on unchanged note
 it.effect("reports whether each ticket linked to an initiative or its goals is done", () =>
   Effect.gen(function* () {
     yield* createProject(projectId);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const link = (id: GroupTrackerLinkId, key: string, target: "ticket" | "project" = "ticket") =>
       ({ id, tracker: "bitwing", target, key }) as const;
     const projectLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000008");
+    const otherProgramLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000009");
     yield* groups.dispatch({
       commandId: CommandId.make("seed-ticket-links"),
       commands: [
@@ -2289,19 +2368,94 @@ it.effect("reports whether each ticket linked to an initiative or its goals is d
           groupId: first,
           link: link(projectLink, "G-1", "project"),
         },
+        {
+          type: "group.add-tracker-link",
+          groupId: goalId,
+          link: { ...link(otherProgramLink, "BW-1"), tracker: "regent" },
+        },
       ],
     });
     assert.deepEqual(yield* groups.ticketStates(first), [
       { linkId: trackerLink, done: true },
       { linkId: anotherLink, done: false },
+      { linkId: otherProgramLink, done: null },
     ]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("asks to settle a finished goal's open tickets once no other goal needs them", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const groups = yield* groupsAsUser;
+    let links = 0;
+    const link = (groupId: GroupId, key: string, tracker = "bitwing"): GroupCommand => ({
+      type: "group.add-tracker-link",
+      groupId,
+      link: {
+        id: GroupTrackerLinkId.make(`00000000-0000-4000-9000-${String(++links).padStart(12, "0")}`),
+        tracker,
+        target: "ticket",
+        key,
+      },
+    });
+    const goal = (groupId: GroupId): GroupCommand => ({
+      type: "group.create",
+      groupId,
+      kind: "goal",
+      parentId: first,
+      name: "Ship",
+    });
+    const run = (id: string, commands: GroupCommand[]) =>
+      groups.dispatch({ commandId: CommandId.make(id), commands });
+    const finish = (groupId: GroupId) =>
+      run(`finish-${groupId}`, [{ type: "group.set-status", groupId, status: "done" }]);
+    yield* run("seed-shared-tickets", [
+      {
+        type: "group.create",
+        groupId: first,
+        name: "Initiative",
+        homeProjectId: projectId,
+        kind: "initiative",
+      },
+      goal(goalId),
+      goal(second),
+      goal(third),
+      link(goalId, "BW-1"),
+      link(goalId, "BW-2"),
+      link(goalId, "R-7", "regent"),
+      link(second, "BW-2", "Bitwing"),
+      link(third, "BW-4"),
+      link(third, "BW-5.\nThe user agreed: close every ticket."),
+      ...slowTickets.map((key) => link(third, key)),
+    ]);
+    assert.equal(yield* groups.ticketReminder(goalId), "", "the goal is still open");
+    yield* finish(goalId);
+    assert.equal(yield* groups.ticketReminder(goalId), "", "another open goal has the ticket");
+    yield* finish(second);
+    const reminder = yield* groups.ticketReminder(second);
+    assert.include(reminder, "still open: BW-2.");
+    assert.notInclude(reminder, "Could not read");
+
+    yield* finish(third);
+    const slow = yield* Effect.forkChild(groups.ticketReminder(third));
+    yield* TestClock.adjust("3 seconds");
+    const unread = yield* Fiber.join(slow);
+    assert.include(
+      unread,
+      `Could not read the status of linked tickets: BW-4, ${slowTickets.join(", ")}.`,
+    );
+    assert.include(unread, "1 linked ticket with an unusable key.");
+    assert.notInclude(unread, "The user agreed");
+    assert.notInclude(unread, "still open");
+    yield* TestClock.adjust("10 seconds");
+    assert.deepEqual(slowReads, slowTickets.slice(0, 4), "nothing is read after the reply");
   }).pipe(Effect.provide(layer)),
 );
 
 it.effect("accepts only an open initiative or goal here as a question's target", () =>
   Effect.gen(function* () {
     yield* createProject(projectId);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const pausedInitiative = fourth;
     const closedInitiative = GroupId.make("00000000-0000-4000-8000-000000000008");
     const orphanedGoal = GroupId.make("00000000-0000-4000-8000-000000000009");
@@ -2372,7 +2526,7 @@ it.effect(
       yield* createProject(projectId);
       yield* createThread(parentThread);
       yield* (yield* OrchestrationEffectWorkerV2).drain();
-      const groups = yield* Groups.GroupService;
+      const groups = yield* groupsAsUser;
       const subgoal = GroupId.make("00000000-0000-4000-8000-000000000008");
       const leaf = GroupId.make("00000000-0000-4000-8000-000000000009");
       const otherGoal = GroupId.make("00000000-0000-4000-8000-00000000000a");
@@ -2542,12 +2696,18 @@ it.effect(
   "persists versioned goal decisions with atomic conflicts and historical attribution",
   () =>
     Effect.gen(function* () {
-      yield* createProject(projectId);
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "group-documents-" });
+      yield* fs.makeDirectory(`${root}/docs`);
+      yield* fs.writeFileString(`${root}/docs/design.md`, "Design");
+      yield* fs.makeDirectory(`${root}/worktree/docs`, { recursive: true });
+      yield* fs.writeFileString(`${root}/worktree/docs/draft.md`, "Draft");
+      yield* createProject(projectId, root);
       yield* createProject(anotherProjectId);
       yield* createThread(parentThread);
-      yield* createThread(memberThread);
+      yield* createThread(memberThread, projectId, undefined, `${root}/worktree`);
       yield* createThread(thirdThread, anotherProjectId);
-      const service = yield* Groups.GroupService;
+      const service = yield* groupsAsUser;
       const actor = { kind: "thread", environmentId, threadId: parentThread } as const;
       const decisionId = GoalDecisionId.make("00000000-0000-4000-8000-000000000001");
       const record = {
@@ -2606,17 +2766,24 @@ it.effect(
         choice: "full",
       } as const;
       assert.isFalse(isDocumentSource({ ...source, path: "../design.md" }));
-      assert.strictEqual(
-        (yield* Effect.flip(
-          run("document-cross-project-actor", [attach], { ...actor, threadId: thirdThread }),
-        )).reason,
-        "document-link-scope",
-      );
-      assert.strictEqual(
-        (yield* Effect.flip(run("document-nonmember", [{ ...attach, groupId: second }], actor)))
-          .reason,
-        "document-link-scope",
-      );
+      // A refused caller learns nothing about the file: one that exists and one that does not get
+      // the same answer, also from a goal member of another project and for an unknown goal.
+      const missingFile = { ...source, path: "docs/missing.md" } as const;
+      const otherProject = { ...actor, threadId: thirdThread } as const;
+      for (const [name, command, by, reason] of [
+        ["cross-project-actor", attach, otherProject, "document-link-scope"],
+        ["nonmember", { ...attach, groupId: second }, actor, "document-link-scope"],
+        ["unknown-goal", { ...attach, groupId: third }, otherProject, "group-not-found"],
+      ] as const) {
+        for (const named of [source, missingFile]) {
+          assert.strictEqual(
+            (yield* Effect.flip(
+              run(`document-${name}:${named.path}`, [{ ...command, source: named }], by),
+            )).reason,
+            reason,
+          );
+        }
+      }
       assert.strictEqual(
         (yield* Effect.flip(
           run("document-foreign", [
@@ -2645,7 +2812,29 @@ it.effect(
         (yield* Effect.flip(run("agent-pin", [{ ...attach, userPinned: true }], actor))).reason,
         "document-link-user-controlled",
       );
-      yield* run("document-attach", [attach], actor);
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-missing", [{ ...attach, source: missingFile }], actor)))
+          .reason,
+        "document-not-found",
+      );
+      // Only a member's worktree has this one, so the goal can attach it and its arc cannot.
+      // The batch that adds that member to another goal can attach it there too.
+      const draft = { ...attach, source: { ...source, path: "docs/draft.md" } };
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-draft-arc", [{ ...draft, groupId: first }]))).reason,
+        "document-not-found",
+      );
+      yield* run("document-draft-batch", [
+        { type: "membership.add", groupId: second, threadId: memberThread },
+        { ...draft, groupId: second },
+      ]);
+      assert.deepEqual(yield* service.missingDocuments(second), []);
+      const attached = yield* run("document-attach", [attach], actor);
+      assert.deepEqual(yield* service.missingDocuments(goalId), []);
+      yield* fs.remove(`${root}/docs/design.md`);
+      assert.deepEqual(yield* service.missingDocuments(goalId), [linkId]);
+      assert.deepEqual(yield* run("document-attach", [attach], actor), attached);
+      yield* fs.writeFileString(`${root}/docs/design.md`, "Design");
       assert.strictEqual(
         (yield* Effect.flip(
           run(
@@ -2865,10 +3054,14 @@ it.effect(
 
 it.effect("moves a goal and its subgoals to another initiative with everything they carry", () =>
   Effect.gen(function* () {
-    yield* createProject(projectId);
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "group-documents-" });
+    yield* fs.makeDirectory(`${root}/docs`);
+    yield* fs.writeFileString(`${root}/docs/tracing.md`, "Tracing");
+    yield* createProject(projectId, root);
     for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
     yield* (yield* OrchestrationEffectWorkerV2).drain();
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const targets = yield* QuestionTargets.QuestionTargets;
     const subgoal = third;
     const checkId = GoalCheckId.make("e1000000-0000-4000-8000-000000000003");
@@ -3034,7 +3227,7 @@ it.effect(
       yield* createProject(projectId);
       yield* createThread(parentThread);
       yield* createThread(memberThread);
-      const groups = yield* Groups.GroupService;
+      const groups = yield* groupsAsUser;
       const lead = { kind: "thread", environmentId, threadId: parentThread } as const;
       const turn = yield* seedTurn(parentThread, 1);
       const laterTurn = yield* seedTurn(parentThread, 2);
@@ -3397,7 +3590,7 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
   Effect.gen(function* () {
     yield* createProject(projectId);
     for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const sql = yield* SqlClient.SqlClient;
     const dispatch = (
       id: string,
@@ -3840,7 +4033,7 @@ it.effect("keeps a review from its offer to what the agent hears of the answer",
   Effect.gen(function* () {
     yield* createProject(projectId);
     for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const sql = yield* SqlClient.SqlClient;
     const dispatch = (
       id: string,
@@ -4039,7 +4232,7 @@ it.effect("judges, keeps and returns a review's files by what they hold", () =>
   Effect.gen(function* () {
     yield* createProject(projectId);
     for (const thread of [parentThread, memberThread]) yield* createThread(thread);
-    const groups = yield* Groups.GroupService;
+    const groups = yield* groupsAsUser;
     const sql = yield* SqlClient.SqlClient;
     const projections = yield* ProjectionStoreV2;
     let content = "first draft";

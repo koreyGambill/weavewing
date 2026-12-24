@@ -7,8 +7,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ProcessRunner from "../processRunner.ts";
 import { WingTools } from "../wingTools/WingTools.ts";
+import { isBitwingKey } from "./bitwingKey.ts";
 
-const bitwingKey = /^BW-\d+$/;
 const State = Schema.Struct({
   name: Schema.String,
   label: Schema.String,
@@ -55,6 +55,8 @@ export class TicketTracker extends Context.Service<
   {
     /** Null means the provider or ticket is unavailable. */
     readonly get: (key: string, fresh?: boolean) => Effect.Effect<TicketData | null>;
+    /** Reads only whether the ticket is closed, past the cache. Null when that is unavailable. */
+    readonly isClosed: (key: string) => Effect.Effect<boolean | null>;
   }
 >()("weave/ticketTracker/TicketTracker") {}
 
@@ -74,14 +76,17 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.orElseSucceed(() => null));
   });
-  const lookup = Effect.fn("TicketTracker.lookup")(function* (
-    key: string,
-  ): Effect.fn.Return<TicketData | null> {
+  const readTicket = Effect.fn("TicketTracker.readTicket")(function* (key: string) {
     const result = yield* run(["ticket", "show", "-i", key, "-o", "json"]);
     if (result === null || result.code !== 0) return null;
     const decoded = decodeTicket(result.stdout);
-    if (Option.isNone(decoded) || decoded.value.id !== key) return null;
-    const ticket = decoded.value;
+    return Option.isNone(decoded) || decoded.value.id !== key ? null : decoded.value;
+  });
+  const lookup = Effect.fn("TicketTracker.lookup")(function* (
+    key: string,
+  ): Effect.fn.Return<TicketData | null> {
+    const ticket = yield* readTicket(key);
+    if (ticket === null) return null;
     const definition = yield* run(["ticket", "contract", "show", "-i", key, "-o", "json"]);
     const workflow = definition?.code === 0 ? decodeContract(definition.stdout) : Option.none();
     const status = yield* run(["serve", "status", "-o", "json"]);
@@ -127,11 +132,15 @@ const make = Effect.gen(function* () {
   const cache = yield* Cache.make({ capacity: 256, timeToLive: "30 seconds", lookup });
   return TicketTracker.of({
     get: Effect.fn("TicketTracker.get")(function* (key, fresh = false) {
-      if (!bitwingKey.test(key)) return null;
+      if (!isBitwingKey(key)) return null;
       // Checked before the cache, so turning Bitwing off takes effect at once and caches nothing.
       if ((yield* wingTools.bitwingInvocation) === null) return null;
       if (fresh) yield* Cache.invalidate(cache, key);
       return yield* Cache.get(cache, key);
+    }),
+    isClosed: Effect.fn("TicketTracker.isClosed")(function* (key) {
+      const ticket = isBitwingKey(key) ? yield* readTicket(key) : null;
+      return ticket === null ? null : (ticket.workflow_metadata.terminal ?? false);
     }),
   });
 });

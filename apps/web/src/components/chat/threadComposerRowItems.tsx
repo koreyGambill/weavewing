@@ -106,7 +106,8 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
     waiting > 0 ? `${waiting} waiting` : null,
     flagged > 0 ? `${flagged} flagged` : null,
   ].filter((part) => part !== null);
-  const label = `Collaboration${counts.length > 0 ? ` (${counts.join(", ")})` : ""}`;
+  // The side panel's button is named Collaboration, so this one says what it opens.
+  const label = `Collaboration quick look${counts.length > 0 ? ` (${counts.join(", ")})` : ""}`;
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="flex" />}>

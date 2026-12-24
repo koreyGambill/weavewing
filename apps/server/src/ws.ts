@@ -2117,7 +2117,7 @@ export const layerWsRpc = (
             ),
         [WS_METHODS.groupsAttachExternalDocument]: attachExternalDocument,
         [WS_METHODS.groupsDispatch]: (input) =>
-          groups.dispatch(input, undefined, undefined, undefined, {
+          groups.dispatch(input, { kind: "user" }, undefined, undefined, {
             identify: identifyReviewFiles(goalPictures, threadWorkspace, true),
           }),
         [WS_METHODS.groupsImport]: (input) => groups.importGroups(input),
@@ -2125,6 +2125,7 @@ export const layerWsRpc = (
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),
         [WS_METHODS.groupsOpenGoals]: ({ leadThreadId }) => groups.openGoals(leadThreadId),
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),
+        [WS_METHODS.groupsMissingDocuments]: ({ groupId }) => groups.missingDocuments(groupId),
         [WS_METHODS.groupsGoalPhases]: (input) => goalPhases.read(input),
         [WS_METHODS.groupsGoalReviews]: ({ goalId }) => groups.reviews(goalId),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>

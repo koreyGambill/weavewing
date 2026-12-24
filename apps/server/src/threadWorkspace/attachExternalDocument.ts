@@ -63,6 +63,7 @@ export const attachExternalDocument = Effect.fn("attachExternalDocument")(functi
     { ...input, locator, choice: "reference", homeProject: group.homeProject },
     groups,
     registry.value,
+    { kind: "user" },
   );
 });
 
@@ -74,7 +75,7 @@ export const registerExternalDocument = Effect.fn("registerExternalDocument")(fu
   },
   groups: GroupService["Service"],
   registry: ExternalDocumentRegistry["Service"],
-  actor?: GroupMembershipActor,
+  actor: GroupMembershipActor,
 ) {
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;

@@ -192,6 +192,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.groupsHistory]: "orchestration",
   [WS_METHODS.groupsOpenGoals]: "orchestration",
   [WS_METHODS.groupsTicketStates]: "orchestration",
+  [WS_METHODS.groupsMissingDocuments]: "orchestration",
   [WS_METHODS.groupsGoalPhases]: "orchestration",
   [WS_METHODS.groupsGoalReviews]: "orchestration",
   [WS_METHODS.threadsChangeFolder]: "orchestration",

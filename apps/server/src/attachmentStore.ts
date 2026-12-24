@@ -14,6 +14,8 @@ import {
 import {
   ATTACHMENT_ID_FILE_EXTENSION_PATTERN,
   ATTACHMENT_ID_PATTERN,
+  attachmentBelongsToThread,
+  ownThreadAttachmentSegment,
   PENDING_ATTACHMENT_THREAD_SEGMENT,
   threadSegmentOfAttachmentId,
   toSafeThreadAttachmentSegment,
@@ -75,7 +77,7 @@ export function parseAttachmentFileExtension(attachmentId: string): string | nul
 }
 
 export function createAttachmentId(threadId: string, extension?: string): string | null {
-  const threadSegment = toSafeThreadAttachmentSegment(threadId);
+  const threadSegment = ownThreadAttachmentSegment(threadId);
   if (!threadSegment) {
     return null;
   }
@@ -86,7 +88,7 @@ export function createDeterministicAttachmentId(
   threadId: string,
   stableKey: string,
 ): string | null {
-  const threadSegment = toSafeThreadAttachmentSegment(threadId);
+  const threadSegment = ownThreadAttachmentSegment(threadId);
   if (!threadSegment) return null;
   const hash = NodeCrypto.createHash("sha256")
     .update(JSON.stringify([threadId, stableKey]))
@@ -119,8 +121,6 @@ export function threadHtmlRenderAttachmentIds(
   threadId: string,
   items: Iterable<{ readonly toolName: string | null | undefined; readonly output?: unknown }>,
 ) {
-  const segment = toSafeThreadAttachmentSegment(threadId);
-  if (segment === null) return [];
   return Array.from(items).flatMap((item) => {
     const attachmentId =
       htmlRenderFromToolItem(item)?.attachmentId ??
@@ -129,7 +129,7 @@ export function threadHtmlRenderAttachmentIds(
     return [
       ...(attachmentId === undefined ? [] : [attachmentId]),
       ...designMocksFromToolItem(item),
-    ].filter((id) => parseThreadSegmentFromAttachmentId(id) === segment);
+    ].filter((id) => attachmentBelongsToThread(id, threadId));
   });
 }
 

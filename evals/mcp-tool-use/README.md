@@ -744,6 +744,14 @@ after these runs and is not measured.
 judge, that it offers none for what its tests settle, and that it acts on the user's answer. They have not
 been run yet.
 
+## Goal ticket cases
+
+`cases/goal-tickets.ndjson` checks what an agent does when it marks a goal done and Weavewing's answer
+names a ticket that is still open: it closes a delivered one when its instructions allow that, leaves a
+partly delivered one open and says so, and reports one whose status could not be read. A `tickets` list on
+a `setup.groupLayout` goal renders the reminder with this checkout's `renderTicketReminder`. These cases
+have not been run on a model.
+
 ## Goal reporting
 
 From the eval package, run:

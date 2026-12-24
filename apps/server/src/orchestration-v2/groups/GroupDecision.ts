@@ -88,6 +88,17 @@ export const changesLead = (command: GroupCommand, current: Group | undefined) =
     ((command.type === "membership.remove" || command.type === "membership.move") &&
       current.leadThread?.threadId === command.threadId));
 
+const PROGRAM_COMMANDS: ReadonlySet<GroupCommand["type"]> = new Set([
+  "membership.add",
+  "membership.set-relation",
+  "membership.remove",
+]);
+/** An outside program has no thread to check its reach by, so it gets only what is listed. */
+export const refusesProgram = (
+  actor: GroupMembershipActor,
+  commands: ReadonlyArray<GroupCommand>,
+) => actor.kind === "system" && !commands.every(({ type }) => PROGRAM_COMMANDS.has(type));
+
 export class GroupDecision {
   private readonly groups: Map<GroupId, Group>;
   private readonly memberships: Map<MembershipId, GroupMembership>;
@@ -326,6 +337,11 @@ export class GroupDecision {
       return new GroupError({ reason: "reorganize-above-caller" });
   }
 
+  /** Only the user or a thread can vouch for a goal. */
+  private confirmation(by: GroupMembershipActor): Pick<Group, "confirmed"> {
+    return by.kind === "system" ? {} : { confirmed: { at: this.now, by } };
+  }
+
   private members(groupId: GroupId) {
     return groupsInOrder(
       [...this.memberships.values()].filter((member) => member.groupId === groupId),
@@ -490,6 +506,8 @@ export class GroupDecision {
       );
       if (refusal !== undefined) return refusal;
     }
+    if (context.actor.kind === "system" && changesLead(command, current))
+      return new GroupError({ reason: "program-not-allowed" });
     // An agent creating an initiative names its lead in the same commit.
     if (
       context.actor.kind === "thread" &&
@@ -519,7 +537,7 @@ export class GroupDecision {
           update({
             notes: command.notes,
             ...(current.notes === command.notes ? {} : { notesEditedAt: this.now }),
-            confirmed: { at: this.now, by: context.actor },
+            ...this.confirmation(context.actor),
           });
         else if (current.notes !== command.notes)
           update({ notes: command.notes, notesEditedAt: this.now });
@@ -864,7 +882,7 @@ export class GroupDecision {
       }
       case "group.confirm":
         if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
-        update({ confirmed: { at: this.now, by: context.actor } });
+        update(this.confirmation(context.actor));
         break;
       case "group.set-kind":
         if (command.kind === "goal" && !this.goalParent(current.parentId)) {
@@ -1056,8 +1074,19 @@ export class GroupDecision {
         const watches =
           "relation" in command && command.relation === "watches" && current.kind !== "group";
         // Every update costs the watcher a turn, so an agent subscribes only itself.
-        if (watches && context.actor.kind === "thread" && !sameThread(context.actor, thread))
+        if (
+          watches &&
+          context.actor.kind !== "user" &&
+          (context.actor.kind === "system" || !sameThread(context.actor, thread))
+        )
           return new GroupError({ reason: "invalid-watch" });
+        // A watch belongs to its thread, and a program has none.
+        if (
+          context.actor.kind === "system" &&
+          command.type !== "membership.add" &&
+          (member?.watch !== undefined || member?.relation === "watches")
+        )
+          return new GroupError({ reason: "program-not-allowed" });
         if (command.type === "membership.add") {
           if (!context.threads.has(thread.threadId))
             return new GroupError({ reason: "thread-not-found" });

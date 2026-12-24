@@ -518,7 +518,7 @@ it("leaves snoozed and discussed items to Collaboration, below the composer", as
   await expect.element(taskArea.getByText("1 discussing")).toBeVisible();
 
   // Collaboration counts only what waits on the user, so the snoozed and discussed items leave it.
-  const collaboration = page.getByRole("button", { name: "Collaboration (1 waiting)" });
+  const collaboration = page.getByRole("button", { name: "Collaboration quick look (1 waiting)" });
   await vi.waitFor(() => expect(collaboration.element().textContent).toBe("1"));
   await collaboration.click();
   // It opens in the quick look, in place of Tasks, and the panel keeps the history.
@@ -964,7 +964,7 @@ it("opens a thread with only flags on Flagged, with a quiet signal and the flag'
   await using _app = await mountApp(flagged.id);
 
   // A flag holds up no agent: no button above the composer and no number below it.
-  const collaboration = page.getByRole("button", { name: "Collaboration (1 flagged)" });
+  const collaboration = page.getByRole("button", { name: "Collaboration quick look (1 flagged)" });
   await expect.element(collaboration).toBeVisible();
   expect(collaboration.element().textContent).toBe("");
   expect(document.querySelector(ITEMS_ROW)).toBeNull();
@@ -1009,7 +1009,9 @@ it("offers a full flag list's older flags instead of calling Flagged empty", asy
   // Nothing is open, so the control stays plain and Collaboration opens on Questions.
   const collaboration = () =>
     document.querySelector<HTMLElement>('[data-composer-row-item="collaboration"] button');
-  await vi.waitFor(() => expect(collaboration()?.getAttribute("aria-label")).toBe("Collaboration"));
+  await vi.waitFor(() =>
+    expect(collaboration()?.getAttribute("aria-label")).toBe("Collaboration quick look"),
+  );
   await userEvent.click(collaboration()!);
   const collaborationArea = area("Collaboration in this thread");
   await collaborationArea.getByRole("tab", { name: /^Flagged/ }).click();
@@ -1182,7 +1184,7 @@ it("counts every Collaboration tab, zero included, and adds history only on requ
   using _environment = installFakeEnvironment([withHistory, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using _app = await mountApp();
-  const collaboration = page.getByRole("button", { name: /^Collaboration \(/ });
+  const collaboration = page.getByRole("button", { name: /^Collaboration quick look \(/ });
   await collaboration.click();
   const collaborationArea = area("Collaboration in this thread");
   for (const name of [/^Questions\s*1$/, /^Answers\s*0$/, /^Tasks\s*1$/, /^Flagged\s*0$/])
@@ -1267,7 +1269,7 @@ it("shows earlier questions from the workspace after the last waiting row leaves
   const stack = page.elementLocator(
     composer.element().closest<HTMLElement>("[data-chat-composer-stack]")!,
   );
-  const opener = stack.getByRole("button", { name: "Collaboration", exact: true });
+  const opener = stack.getByRole("button", { name: "Collaboration quick look", exact: true });
   await expect.element(opener).toBeVisible();
   await opener.click();
   const popup = area("Collaboration in this thread");

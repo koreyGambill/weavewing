@@ -125,6 +125,18 @@ export const groupTicketStates = createEnvironmentGuardedRpcQueryAtomFamily(conn
   refreshTrigger: ({ environmentId }) => groupProjectionQueryAtom(environmentId),
 });
 
+/** Document links of an arc or goal whose file is gone, read again when any arc or goal changes. */
+export const groupMissingDocuments = createEnvironmentGuardedRpcQueryAtomFamily(
+  connectionAtomRuntime,
+  {
+    label: "groups:missing-documents",
+    tag: WS_METHODS.groupsMissingDocuments,
+    staleTimeMs: 0,
+    idleTtlMs: 0,
+    refreshTrigger: ({ environmentId }) => groupProjectionQueryAtom(environmentId),
+  },
+);
+
 export function useInitiativesEnabled() {
   return useClientSettings((settings) => settings.initiativesEnabled);
 }

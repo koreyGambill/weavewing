@@ -9,6 +9,7 @@ import {
   type GroupCommand,
   type GroupCommandResult,
   type Group,
+  type GroupDocumentLinkId,
   type GroupId,
   type GroupHistoryInput,
   type GroupHistoryPage,
@@ -20,9 +21,14 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
+import { isNetworkPath } from "@weave/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -38,6 +44,7 @@ import {
   type ChannelEventInput,
 } from "../../notifications/NotificationService.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
+import { ExternalDocumentRegistry } from "../../threadWorkspace/externalDocumentRegistry.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { recordGoalUpdates, recordReviewAnswer } from "./GoalUpdates.ts";
@@ -50,7 +57,7 @@ import {
   type GoalReviewCommand,
   type SeenFile,
 } from "./goalReviews.ts";
-import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
+import { changesLead, GroupDecision, refusesProgram, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
   readGroupHistory,
@@ -82,6 +89,9 @@ import {
   renderGoalStanding,
   type GoalCurationContext,
 } from "./goalCurationContext.ts";
+import { isBitwingTicket, renderTicketReminder, ticketsToSettle } from "./ticketReminder.ts";
+
+const TICKET_WAIT = "3 seconds";
 
 /** The arc a goal is in, through any goals above it. */
 function arcOf(groups: ReadonlyArray<Group>, goal: Group) {
@@ -147,13 +157,14 @@ export class GroupService extends Context.Service<
   GroupService,
   {
     /**
-     * The server resolves `recordingRunId`, the actor's active run, never a client. It stays out of
+     * Only a caller the app authenticated as its user may pass the user as `actor`. The server
+     * resolves `recordingRunId`, the actor's active run, never a client. It stays out of
      * the retry digest, so a retry from a later run still matches. `files` stores a report's
      * pictures once nothing refuses it, and is the only way for a stored copy to get into one.
      */
     readonly dispatch: (
       input: GroupDispatchInput,
-      actor?: GroupMembershipActor,
+      actor: GroupMembershipActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
       files?: GoalFiles,
@@ -182,6 +193,15 @@ export class GroupService extends Context.Service<
     /** Every review the goal was offered, also once it is done or dropped. */
     readonly reviews: (goalId: GroupId) => Effect.Effect<GoalReviews, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
+    /**
+     * Asks an agent to settle the tickets a finished goal leaves open. Empty with none. A tracker
+     * that does not answer in time counts as unreadable, so this never waits long.
+     */
+    readonly ticketReminder: (goalId: GroupId) => Effect.Effect<string, GroupError>;
+    /** The arc's or goal's document links whose file is gone or cannot be read. */
+    readonly missingDocuments: (
+      groupId: GroupId,
+    ) => Effect.Effect<ReadonlyArray<typeof GroupDocumentLinkId.Type>, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
   }
@@ -293,7 +313,11 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const identity = yield* ServerEnvironmentIdentity;
   const tracker = yield* TicketTracker;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const externalDocuments = yield* Effect.serviceOption(ExternalDocumentRegistry);
   const environmentId = yield* identity.getEnvironmentId;
+  const scope = yield* Effect.scope;
 
   const list = Effect.fn("GroupService.list")(function* (
     threadId?: ThreadId,
@@ -401,11 +425,79 @@ const make = Effect.gen(function* () {
     return { goal, arc, entry, reviews };
   });
 
+  const readable = Effect.fn("GroupService.readable")((file: string) =>
+    fs.access(file, { readable: true }).pipe(
+      Effect.andThen(fs.stat(file)),
+      Effect.map(({ type }) => type === "File"),
+      Effect.orElseSucceed(() => false),
+    ),
+  );
+
+  /** Whether each path is missing from the project folder and from the worktrees of the group's leads and members. */
+  const missingProjectFiles = Effect.fn("GroupService.missingProjectFiles")(function* (
+    { groups, memberships }: GroupProjection,
+    groupId: GroupId,
+    projectId: ProjectId,
+  ) {
+    const byId = new Map(groups.map((group) => [group.id, group]));
+    const threads = memberships.flatMap(({ groupId: id, relation, thread }) =>
+      id === groupId && relation === "member" ? [thread] : [],
+    );
+    for (let group = byId.get(groupId); group !== undefined;) {
+      if (group.leadThread !== null) threads.push(group.leadThread);
+      group = group.parentId === null ? undefined : byId.get(group.parentId);
+    }
+    const ids = threads.flatMap((thread) =>
+      thread.environmentId === environmentId ? [thread.threadId] : [],
+    );
+    const folders = (yield* sql<{ readonly folder: string }>`
+      SELECT workspace_root AS folder FROM projection_projects
+      WHERE deleted_at IS NULL AND project_id = ${projectId}
+      UNION
+      SELECT json_extract(payload_json, '$.worktreePath') AS folder
+      FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND project_id = ${projectId}
+        AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(ids)}))
+        AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
+    `).map(({ folder }) => folder);
+    // Without a folder this server can look in, nothing says the file is missing.
+    const unknown = folders.length === 0 || folders.some(isNetworkPath);
+    return Effect.fn("GroupService.missingProjectFile")(function* (file: string) {
+      if (unknown) return false;
+      const found = yield* Effect.forEach(folders, (folder) => readable(path.join(folder, file)), {
+        concurrency: 4,
+      });
+      return !found.includes(true);
+    });
+  }, Effect.mapError(storageError));
+
+  /**
+   * Whether the request attaches a project file that is not there. A request that also changes who
+   * works on what is not judged, because the file may be in the worktree of a thread it adds.
+   */
+  const attachesMissingFile = Effect.fn("GroupService.attachesMissingFile")(function* ({
+    commands,
+  }: GroupDispatchInput) {
+    const attached = commands.flatMap((command) =>
+      command.type === "group.attach-document" ? [command] : [],
+    );
+    if (attached.length === 0 || attached.length < commands.length) return false;
+    const projection = yield* list();
+    for (const { groupId, source } of attached) {
+      if (source.kind !== "project" || source.environmentId !== environmentId) continue;
+      const isMissing = yield* missingProjectFiles(projection, groupId, source.projectId);
+      if (yield* isMissing(source.path)) return true;
+    }
+    return false;
+  });
+
   const mutations = yield* Semaphore.make(1);
   const commitGroupChange: typeof sink.commitGroupChange = (change) =>
     mutations.withPermit(sink.commitGroupChange(change));
   const commit = Effect.fn("GroupService.commit")(
     function* (input: typeof GroupRequest.Type, recordingRunId?: RunId, access: GoalFiles = {}) {
+      // Read before the transaction, and told only to a caller whose request is otherwise allowed.
+      const missingFile = input.type === "dispatch" && (yield* attachesMissingFile(input.request));
       const requestBytes = new TextEncoder().encode(yield* encodeRequest(input));
       const requestDigest = Hex.encode(yield* digest.digest(Digest.sha256, requestBytes));
       const commandId = input.request.commandId;
@@ -689,6 +781,7 @@ const make = Effect.gen(function* () {
 
           const decisionFailure = decision.validateDecisionChanges();
           if (decisionFailure !== undefined) return yield* decisionFailure;
+          if (missingFile) return yield* new GroupError({ reason: "document-not-found" });
           const waitOutcomes = decision.settleWaits();
           const after = decision.snapshot();
           const completedGoal =
@@ -793,11 +886,57 @@ const make = Effect.gen(function* () {
       return yield* Effect.forEach(
         links,
         (link) =>
-          tracker
-            .get(link.key)
-            .pipe(Effect.map((ticket) => ({ linkId: link.id, done: ticket?.terminal ?? null }))),
+          (isBitwingTicket(link) ? tracker.get(link.key) : Effect.succeed(null)).pipe(
+            Effect.map((ticket) => ({ linkId: link.id, done: ticket?.terminal ?? null })),
+          ),
         { concurrency: 4 },
       );
+    }),
+    ticketReminder: Effect.fn("GroupService.ticketReminder")(function* (goalId: GroupId) {
+      const keys = ticketsToSettle((yield* list()).groups, goalId);
+      if (keys.length === 0) return "";
+      const closed = new Map<string, boolean>();
+      const lookups = yield* Effect.forEach(
+        keys,
+        (key) =>
+          tracker.isClosed(key).pipe(
+            Effect.map((isClosed) => {
+              if (isClosed !== null) closed.set(key, isClosed);
+            }),
+          ),
+        { concurrency: 4, discard: true },
+      ).pipe(Effect.forkIn(scope));
+      // Stopped in the service's scope, because the caller must not wait for a process to end.
+      yield* Fiber.await(lookups).pipe(
+        Effect.timeoutOption(TICKET_WAIT),
+        Effect.ensuring(Fiber.interrupt(lookups).pipe(Effect.forkIn(scope))),
+      );
+      return renderTicketReminder(
+        keys.filter((key) => closed.get(key) === false),
+        keys.filter((key) => !closed.has(key)),
+      );
+    }),
+    missingDocuments: Effect.fn("GroupService.missingDocuments")(function* (groupId: GroupId) {
+      const projection = yield* list();
+      const group = projection.groups.find(({ id }) => id === groupId);
+      if (!group?.documentLinks?.length || group.homeProject.environmentId !== environmentId)
+        return [];
+      const isMissing = yield* missingProjectFiles(
+        projection,
+        groupId,
+        group.homeProject.projectId,
+      );
+      const missing = yield* Effect.forEach(
+        group.documentLinks,
+        Effect.fn("GroupService.missingDocument")(function* ({ id, source }) {
+          if (source.kind === "project") return (yield* isMissing(source.path)) ? [id] : [];
+          if (source.kind === "artifact" || Option.isNone(externalDocuments)) return [];
+          const registered = yield* externalDocuments.value.resolve(source, groupId, id);
+          return registered === undefined || (yield* readable(registered.locator.path)) ? [] : [id];
+        }),
+        { concurrency: 4 },
+      );
+      return missing.flat();
     }),
     validateGoalAssignment: Effect.fn("GroupService.validateGoalAssignment")((goalId: GroupId) =>
       requireOpenGoal(sql, goalId).pipe(Effect.mapError(storageError)),
@@ -847,11 +986,13 @@ const make = Effect.gen(function* () {
     }),
     dispatch: Effect.fn("GroupService.dispatch")(function* (
       request: GroupDispatchInput,
-      actor: GroupMembershipActor = userActor,
+      actor: GroupMembershipActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
       files?: GoalFiles,
     ) {
+      if (refusesProgram(actor, request.commands))
+        return yield* new GroupError({ reason: "program-not-allowed" });
       if (
         request.commands.some(
           (command) =>
