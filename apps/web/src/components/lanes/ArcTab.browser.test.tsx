@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import {
   EnvironmentId,
+  GoalReviewId,
   GroupId,
   GroupMembershipId,
   ProjectId,
@@ -64,6 +65,11 @@ const state = (id: number, lanes: GoalLaneState["lanes"], ...roots: string[]): G
   roots: roots.map((root) => ThreadId.make(root)),
 });
 
+const REVIEW = {
+  id: GoalReviewId.make("00000000-0000-4000-8000-000000000008"),
+  question: "Does the refund page read well?",
+  offeredAt: at,
+};
 /** What the server sends: new as a whole each time. */
 const groupsWith = (...memberships: GroupMembership[]) => [
   {
@@ -73,7 +79,11 @@ const groupsWith = (...memberships: GroupMembership[]) => [
       result: AsyncResult.success({
         sequence: 1,
         memberships,
-        groups: [group(1, "Orders", null), group(2, "Warn drivers", 1), group(3, "Refunds", 1)],
+        groups: [
+          group(1, "Orders", null),
+          group(2, "Warn drivers", 1),
+          { ...group(3, "Refunds", 1), openReviews: [REVIEW] },
+        ],
       }),
     },
   },
@@ -261,4 +271,15 @@ it("moves a goal when only its links change, to and from a thread on another com
   await screen.getByRole("button", { name: "Unlink" }).click();
   await expect.element(goalIn("No open thread")).toBeVisible();
   await expect.element(goalIn("Thread laptop")).not.toBeInTheDocument();
+});
+
+it("shows an offered review on its card without asking for the user", async () => {
+  using _choice = remembered("lanes");
+  await using screen = await render(<Tab />);
+  const card = screen.getByRole("article").filter({ hasText: "Refunds" });
+  await expect.element(card).toHaveTextContent("RefundsNobody has started it");
+  // Its press opens the review, and not the goal under it.
+  await card.getByRole("button", { name: "1 review offered, open" }).click();
+  await expect.element(card).toBeVisible();
+  await expect.element(card.getByRole("img", { name: "Needs you" })).not.toBeInTheDocument();
 });

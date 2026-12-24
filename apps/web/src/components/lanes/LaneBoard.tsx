@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { contributorName } from "../initiative/goalPhases.logic";
+import { ReviewMark } from "../initiative/ReviewMark";
 import { RelativeTime } from "../RelativeTime";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadOpenLink } from "../ThreadOpenLink";
@@ -145,6 +146,10 @@ function Card({
             <WorkStatusMark status={mark} text={WORK_STATUS[mark].word} size="xs" decorative />
           </span>
         )}
+        {/* Above the card's own press. It waits for nobody, so it moves and colours nothing here. */}
+        <span className="relative z-10 flex h-4 shrink-0 items-center empty:hidden">
+          <ReviewMark environmentId={environmentId} goals={[goal]} goalId={goal.id} />
+        </span>
         <span className="line-clamp-2 min-w-0 wrap-anywhere">
           <SaidText line={line} text={says.text} />
         </span>
