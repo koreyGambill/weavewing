@@ -4893,6 +4893,17 @@ const make = Effect.gen(function* () {
                   ),
                 );
               } else {
+                const { source: named } = input;
+                if (named.kind === "artifact" && named.thread.threadId === parent.thread.id) {
+                  const { artifacts } = yield* threadWorkspace
+                    .get({ threadId: parent.thread.id })
+                    .pipe(Effect.mapError(threadManagementFailure));
+                  if (!artifacts.some(({ id }) => id === named.id))
+                    return yield* failure(
+                      "invalid_request",
+                      `This thread has no artifact with the id "${named.id}".`,
+                    );
+                }
                 source = {
                   type: "group.attach-document",
                   groupId,

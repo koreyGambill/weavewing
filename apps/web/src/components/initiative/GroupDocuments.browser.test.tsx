@@ -16,10 +16,19 @@ import { GroupDocuments } from "./GroupDocuments";
 vi.mock("../../state/environments", () => ({
   usePrimaryEnvironmentId: () => localId,
 }));
-const { change } = vi.hoisted(() => ({ change: vi.fn() }));
-vi.mock("./state", () => ({
-  useGoalMutation: () => ({ allowed: true, pending: false, change }),
+const { change, documents } = vi.hoisted(() => ({
+  change: vi.fn(),
+  documents: { missing: [] as string[] },
 }));
+vi.mock("./state", async () => {
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  return {
+    useGoalMutation: () => ({ allowed: true, pending: false, change }),
+    groupMissingDocuments: Object.assign(() => Atom.make(AsyncResult.success(documents.missing)), {
+      permissionAtom: () => Atom.make(true),
+    }),
+  };
+});
 
 const server = vi.hoisted(() => ({
   capabilities: {} as { designDocumentCreation?: boolean },
@@ -75,6 +84,7 @@ function setupDocuments(capabilities: typeof server.capabilities, writeAllowed: 
   server.create.mockReset();
   server.attach.mockReset();
   change.mockReset();
+  documents.missing = [];
 }
 
 const localId = EnvironmentId.make(PRIMARY_LOCAL_ENVIRONMENT_ID);
@@ -222,6 +232,13 @@ it("offers Save for the local group and clears the pending state after cancel, e
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("says on a document's row that its file is missing", async () => {
+  setupDocuments({}, false);
+  documents.missing = [group.documentLinks![0]!.id];
+  await using screen = await render(<GroupDocuments environmentId={localId} group={group} />);
+  await expect.element(screen.getByRole("listitem").getByText(/File missing/)).toBeVisible();
 });
 
 it("manages a legacy external document without showing its opaque identifier", async () => {

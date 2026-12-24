@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
@@ -79,6 +80,7 @@ const services = Layer.mergeAll(
         { databaseLayer: database, runEffectWorker: false },
       ),
       database,
+      NodeServices.layer,
       Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
       Layer.mock(TicketTracker)({ get: () => Effect.succeed(null) }),

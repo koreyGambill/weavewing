@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
@@ -30,6 +31,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -95,6 +97,7 @@ const layer = Groups.layer.pipe(
     Layer.mergeAll(
       orchestration,
       database,
+      NodeServices.layer,
       Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
       Layer.mock(TicketTracker)({
@@ -115,7 +118,10 @@ const layer = Groups.layer.pipe(
   ),
 );
 
-const createProject = Effect.fn("groupTest.createProject")(function* (id: ProjectId) {
+const createProject = Effect.fn("groupTest.createProject")(function* (
+  id: ProjectId,
+  workspaceRoot = `/workspace/${id}`,
+) {
   const sink = yield* EventSinkV2;
   const acceptedAt = yield* DateTime.now;
   const timestamp = DateTime.formatIso(acceptedAt);
@@ -138,7 +144,7 @@ const createProject = Effect.fn("groupTest.createProject")(function* (id: Projec
       payload: {
         projectId: id,
         title: id,
-        workspaceRoot: `/workspace/${id}`,
+        workspaceRoot,
         defaultModelSelection: null,
         scripts: [],
         createdAt: timestamp,
@@ -152,6 +158,7 @@ const createThread = Effect.fn("groupTest.createThread")(function* (
   threadId: ThreadId,
   project = projectId,
   groupSource?: GroupThreadSource,
+  worktreePath: string | null = null,
 ) {
   const engine = yield* OrchestratorV2;
   return yield* engine.dispatch({
@@ -164,7 +171,7 @@ const createThread = Effect.fn("groupTest.createThread")(function* (
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
-    worktreePath: null,
+    worktreePath,
     createdBy: "user",
     creationSource: "web",
     ...(groupSource === undefined ? {} : { groupSource }),
@@ -2532,10 +2539,16 @@ it.effect(
   "persists versioned goal decisions with atomic conflicts and historical attribution",
   () =>
     Effect.gen(function* () {
-      yield* createProject(projectId);
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "group-documents-" });
+      yield* fs.makeDirectory(`${root}/docs`);
+      yield* fs.writeFileString(`${root}/docs/design.md`, "Design");
+      yield* fs.makeDirectory(`${root}/worktree/docs`, { recursive: true });
+      yield* fs.writeFileString(`${root}/worktree/docs/draft.md`, "Draft");
+      yield* createProject(projectId, root);
       yield* createProject(anotherProjectId);
       yield* createThread(parentThread);
-      yield* createThread(memberThread);
+      yield* createThread(memberThread, projectId, undefined, `${root}/worktree`);
       yield* createThread(thirdThread, anotherProjectId);
       const service = yield* Groups.GroupService;
       const actor = { kind: "thread", environmentId, threadId: parentThread } as const;
@@ -2635,7 +2648,33 @@ it.effect(
         (yield* Effect.flip(run("agent-pin", [{ ...attach, userPinned: true }], actor))).reason,
         "document-link-user-controlled",
       );
-      yield* run("document-attach", [attach], actor);
+      assert.strictEqual(
+        (yield* Effect.flip(
+          run(
+            "document-missing",
+            [{ ...attach, source: { ...source, path: "docs/missing.md" } }],
+            actor,
+          ),
+        )).reason,
+        "document-not-found",
+      );
+      // Only a member's worktree has this one, so the goal can attach it and its arc cannot.
+      const draft = { ...attach, source: { ...source, path: "docs/draft.md" } };
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-draft-arc", [{ ...draft, groupId: first }]))).reason,
+        "document-not-found",
+      );
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-draft-pin", [{ ...draft, userPinned: true }], actor)))
+          .reason,
+        "document-link-user-controlled",
+      );
+      const attached = yield* run("document-attach", [attach], actor);
+      assert.deepEqual(yield* service.missingDocuments(goalId), []);
+      yield* fs.remove(`${root}/docs/design.md`);
+      assert.deepEqual(yield* service.missingDocuments(goalId), [linkId]);
+      assert.deepEqual(yield* run("document-attach", [attach], actor), attached);
+      yield* fs.writeFileString(`${root}/docs/design.md`, "Design");
       assert.strictEqual(
         (yield* Effect.flip(
           run(
@@ -2855,7 +2894,11 @@ it.effect(
 
 it.effect("moves a goal and its subgoals to another initiative with everything they carry", () =>
   Effect.gen(function* () {
-    yield* createProject(projectId);
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "group-documents-" });
+    yield* fs.makeDirectory(`${root}/docs`);
+    yield* fs.writeFileString(`${root}/docs/tracing.md`, "Tracing");
+    yield* createProject(projectId, root);
     for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
     yield* (yield* OrchestrationEffectWorkerV2).drain();
     const groups = yield* Groups.GroupService;

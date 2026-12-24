@@ -8,6 +8,7 @@ import {
   type GroupCommand,
   type GroupCommandResult,
   type Group,
+  type GroupDocumentLinkId,
   type GroupId,
   type GroupHistoryInput,
   type GroupHistoryPage,
@@ -19,9 +20,13 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
+import { isNetworkPath } from "@weave/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -37,6 +42,7 @@ import {
   type ChannelEventInput,
 } from "../../notifications/NotificationService.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
+import { ExternalDocumentRegistry } from "../../threadWorkspace/externalDocumentRegistry.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { recordGoalUpdates } from "./GoalUpdates.ts";
@@ -163,6 +169,10 @@ export class GroupService extends Context.Service<
     /** A goal's wanted text, status and recorded stages in words that keep the three apart. */
     readonly goalStanding: (goal: Group) => Effect.Effect<string, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
+    /** The arc's or goal's document links whose file is gone or cannot be read. */
+    readonly missingDocuments: (
+      groupId: GroupId,
+    ) => Effect.Effect<ReadonlyArray<typeof GroupDocumentLinkId.Type>, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
   }
@@ -274,6 +284,9 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const identity = yield* ServerEnvironmentIdentity;
   const tracker = yield* TicketTracker;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const externalDocuments = yield* Effect.serviceOption(ExternalDocumentRegistry);
   const environmentId = yield* identity.getEnvironmentId;
 
   const list = Effect.fn("GroupService.list")(function* (
@@ -335,6 +348,90 @@ const make = Effect.gen(function* () {
     };
     yield* validateGoalEvidence(sql, initiativeId, evidence, environmentId, results);
     return { initiativeId, evidence, results };
+  });
+
+  const readable = Effect.fn("GroupService.readable")((file: string) =>
+    fs.access(file, { readable: true }).pipe(
+      Effect.andThen(fs.stat(file)),
+      Effect.map(({ type }) => type === "File"),
+      Effect.orElseSucceed(() => false),
+    ),
+  );
+
+  /** Whether each path is missing from the project folder and from the worktrees of the group's leads and members. */
+  const missingProjectFiles = Effect.fn("GroupService.missingProjectFiles")(function* (
+    { groups, memberships }: GroupProjection,
+    groupId: GroupId,
+    projectId: ProjectId,
+  ) {
+    const byId = new Map(groups.map((group) => [group.id, group]));
+    const threads = memberships.flatMap(({ groupId: id, relation, thread }) =>
+      id === groupId && relation === "member" ? [thread] : [],
+    );
+    for (let group = byId.get(groupId); group !== undefined;) {
+      if (group.leadThread !== null) threads.push(group.leadThread);
+      group = group.parentId === null ? undefined : byId.get(group.parentId);
+    }
+    const ids = threads.flatMap((thread) =>
+      thread.environmentId === environmentId ? [thread.threadId] : [],
+    );
+    const folders = (yield* sql<{ readonly folder: string }>`
+      SELECT workspace_root AS folder FROM projection_projects
+      WHERE deleted_at IS NULL AND project_id = ${projectId}
+      UNION
+      SELECT json_extract(payload_json, '$.worktreePath') AS folder
+      FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND project_id = ${projectId}
+        AND thread_id IN (SELECT value FROM json_each(${yield* encodeIds(ids)}))
+        AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
+    `).map(({ folder }) => folder);
+    // Without a folder this server can look in, nothing says the file is missing.
+    const unknown = folders.length === 0 || folders.some(isNetworkPath);
+    return Effect.fn("GroupService.missingProjectFile")(function* (file: string) {
+      if (unknown) return false;
+      const found = yield* Effect.forEach(folders, (folder) => readable(path.join(folder, file)), {
+        concurrency: 4,
+      });
+      return !found.includes(true);
+    });
+  }, Effect.mapError(storageError));
+
+  /** Refuses a new document link to a file that is not there. A retry of a saved one still succeeds. */
+  const checkDocuments = Effect.fn("GroupService.checkDocuments")(function* (
+    { commandId, commands }: GroupDispatchInput,
+    actor: GroupMembershipActor,
+  ) {
+    const attached = commands.flatMap((command) =>
+      command.type === "group.attach-document" &&
+      command.source.kind === "project" &&
+      command.source.environmentId === environmentId
+        ? [{ groupId: command.groupId, source: command.source }]
+        : [],
+    );
+    if (attached.length === 0) return;
+    const recorded = yield* sql`
+      SELECT 1 FROM orchestration_group_events WHERE command_id = ${commandId}
+    `.pipe(Effect.mapError(storageError));
+    if (recorded.length > 0) return;
+    const projection = yield* list();
+    for (const { groupId, source } of attached) {
+      const group = projection.groups.find(({ id }) => id === groupId);
+      const outsider =
+        actor.kind === "thread" &&
+        !projection.memberships.some(
+          (link) =>
+            link.groupId === groupId &&
+            link.relation === "member" &&
+            link.thread.threadId === actor.threadId &&
+            link.thread.environmentId === actor.environmentId,
+        );
+      // The decision refuses these for their scope, without saying whether the file exists.
+      if (group !== undefined && (outsider || group.homeProject.projectId !== source.projectId))
+        continue;
+      const isMissing = yield* missingProjectFiles(projection, groupId, source.projectId);
+      if (yield* isMissing(source.path))
+        return yield* new GroupError({ reason: "document-not-found" });
+    }
   });
 
   const mutations = yield* Semaphore.make(1);
@@ -658,6 +755,28 @@ const make = Effect.gen(function* () {
         { concurrency: 4 },
       );
     }),
+    missingDocuments: Effect.fn("GroupService.missingDocuments")(function* (groupId: GroupId) {
+      const projection = yield* list();
+      const group = projection.groups.find(({ id }) => id === groupId);
+      if (!group?.documentLinks?.length || group.homeProject.environmentId !== environmentId)
+        return [];
+      const isMissing = yield* missingProjectFiles(
+        projection,
+        groupId,
+        group.homeProject.projectId,
+      );
+      const missing = yield* Effect.forEach(
+        group.documentLinks,
+        Effect.fn("GroupService.missingDocument")(function* ({ id, source }) {
+          if (source.kind === "project") return (yield* isMissing(source.path)) ? [id] : [];
+          if (source.kind === "artifact" || Option.isNone(externalDocuments)) return [];
+          const registered = yield* externalDocuments.value.resolve(source, groupId, id);
+          return registered === undefined || (yield* readable(registered.locator.path)) ? [] : [id];
+        }),
+        { concurrency: 4 },
+      );
+      return missing.flat();
+    }),
     validateGoalAssignment: Effect.fn("GroupService.validateGoalAssignment")((goalId: GroupId) =>
       requireOpenGoal(sql, goalId).pipe(Effect.mapError(storageError)),
     ),
@@ -714,6 +833,7 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* new GroupError({ reason: "document-link-scope" });
+      yield* checkDocuments(request, actor);
       return yield* commit({ type: "dispatch", request, actor }, recordingRunId, keepFiles);
     }),
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
