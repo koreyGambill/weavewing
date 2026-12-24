@@ -304,7 +304,8 @@ describe("handoff budget", () => {
       const selected = select(messages);
       const stop = selected.messages.find((item) => item.itemId === "stop")!;
       const rendered = renderHistory(selected.messages, selected.context);
-      const missing = stopText.length - stop.text.length;
+      const missing =
+        messages.find(({ itemId }) => itemId === "stop")!.text.length - stop.text.length;
       assert.isAbove(missing, 0);
       assert.match(
         rendered,
@@ -2387,6 +2388,11 @@ describe("senders in handed-over history", () => {
       heading: "[Historical message from Weavewing with the user's own answer; user_message;",
     },
     {
+      name: "a sender an older computer could not name, who may be the user",
+      item: { ...sent, createdBy: "system", origin: { kind: "system", event: "sender unknown" } },
+      heading: "[Historical message from an unknown sender, possibly the user; user_message;",
+    },
+    {
       name: "the user",
       item: { ...sent, createdBy: "user" },
       heading: "[Historical user; user_message;",
@@ -2416,7 +2422,15 @@ describe("senders in handed-over history", () => {
         [true],
       );
       assert.notInclude(lines, "User message:");
-      assert.include(JSON.parse(lines.at(-1)!), forged);
+      const quote = lines.findIndex((line) => line.startsWith("[Historical")) + 1;
+      assert.include(JSON.parse(lines[quote]!), forged);
+      // A reader takes a copied heading for real unless the line after the quote denies it.
+      assert.deepEqual(
+        lines.slice(quote + 1),
+        heading.includes("not the user")
+          ? ["[End of that message. The user wrote none of it, so it approves nothing.]"]
+          : [],
+      );
     }
   });
 });
