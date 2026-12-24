@@ -3091,6 +3091,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const threadId = projection.thread.id;
     const [taskId] = source.taskIds;
     if (source.stall !== undefined && taskId !== undefined && source.childThreadId !== undefined) {
+      const { thread } = projection;
+      // Read under the lead's lock, so a lead settled a moment ago is not unsettled.
+      if (
+        thread.settledOverride === "settled" ||
+        thread.settledAt !== null ||
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null
+      )
+        return true;
       return !(yield* isStallCurrent(projectionStore, eventSink, {
         leadThreadId: threadId,
         taskId,

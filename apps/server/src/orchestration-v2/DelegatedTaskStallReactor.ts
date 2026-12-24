@@ -165,10 +165,7 @@ const make = Effect.gen(function* () {
     if (
       task === undefined ||
       // An attempt that seemed to fail had been recorded.
-      lead.messages.some(({ id }) => id === messageId) ||
-      lead.thread.archivedAt !== null ||
-      lead.thread.deletedAt !== null ||
-      lead.thread.settledOverride === "settled"
+      lead.messages.some(({ id }) => id === messageId)
     )
       return;
     const name = `Delegated task${taskLabel(task)}`;
