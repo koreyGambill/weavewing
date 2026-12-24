@@ -1949,9 +1949,14 @@ describe("orchestrator MCP toolkit", () => {
           const left = yield* invoke(
             "weave_thread_group_update",
             { ...link, action: "remove" },
-            program,
+            { ...program, client: { ...program.client, label: "\u3164 \u2800" } },
           );
           expect(left.isError).not.toBe(true);
+          const byNameless = yield* groups.history({ initiativeId: groupId, limit: 1 });
+          expect(byNameless.entries[0]?.actor).toEqual({
+            kind: "system",
+            program: "Unnamed program",
+          });
           yield* groups.dispatch({
             ...assignOtherLead,
             commandId: CommandId.make("restore-other-goal-lead"),

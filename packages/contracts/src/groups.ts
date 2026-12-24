@@ -1053,7 +1053,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
       case "reorganize-above-caller":
         return "This affects an arc whose lead runs in broader modes than this thread. Ask the user to make the change, or have that lead make it.";
       case "program-not-allowed":
-        return "An outside program can only add or remove threads and record its own decisions. Run this from a Weavewing thread, or ask the user.";
+        return "An outside program can only add or remove threads, and not an arc's lead or a thread that watches. Run this from a Weavewing thread, or ask the user.";
       case "command-id-conflict":
         return "This command id has already been used for a different change.";
       case "storage":

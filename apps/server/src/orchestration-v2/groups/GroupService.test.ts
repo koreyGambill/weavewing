@@ -1824,35 +1824,33 @@ it.effect("names an outside program and never lets it act as the user", () =>
       );
     const refused = (command: GroupCommand) =>
       Effect.map(Effect.flip(run(command)), ({ reason }) => reason);
-    const decide = (id: string, decidedBy: "user" | "agent", expectedVersion = 0) =>
-      ({
-        type: "group.record-decision",
-        groupId: second,
-        decisionId: GoalDecisionId.make(`d1000000-0000-4000-8000-00000000000${id}`),
-        expectedVersion,
-        decision: { kind: "engineering", choice: "Ship", rationale: "It is ready", decidedBy },
-      }) as const;
-
-    yield* run(decide("1", "agent"));
     yield* run({ type: "membership.add", groupId: third, threadId: thirdThread });
     const saved = yield* groups.list();
-    const goal = saved.groups.find(({ id }) => id === second);
-    assert.deepEqual(goal?.decisions?.[0]?.recordedBy, program);
     assert.deepEqual(saved.memberships.find(({ groupId }) => groupId === third)?.addedBy, program);
-    const { entries } = yield* groups.history({ initiativeId: first, limit: 2 });
-    assert.deepEqual(
-      entries.map(({ actor }) => actor),
-      [program, program],
-    );
+    const { entries } = yield* groups.history({ initiativeId: first, limit: 1 });
+    assert.deepEqual(entries[0]?.actor, program);
+    yield* run({ type: "membership.remove", groupId: third, threadId: thirdThread });
 
-    yield* run(decide("1", "agent", 1));
-    yield* run(decide("2", "agent"), asLead);
-    const leadsDecision = decide("2", "agent", 1);
+    const ownWatch = { groupId: third, threadId: parentThread } as const;
+    yield* run({ type: "membership.add", ...ownWatch, relation: "watches" }, asLead);
+    const watchedBefore = yield* groups.list();
     const report = { kind: "review", summary: "Looks right", result: "passed" } as const;
     for (const command of [
-      decide("3", "user"),
-      leadsDecision,
-      { ...leadsDecision, type: "group.withdraw-decision" },
+      { type: "membership.remove", groupId: first, threadId: parentThread },
+      { type: "membership.remove", ...ownWatch },
+      { type: "membership.set-relation", ...ownWatch, relation: "member" },
+      {
+        type: "group.record-decision",
+        groupId: second,
+        decisionId: GoalDecisionId.make("d1000000-0000-4000-8000-000000000001"),
+        expectedVersion: 0,
+        decision: {
+          kind: "engineering",
+          choice: "Ship",
+          rationale: "It is ready",
+          decidedBy: "user",
+        },
+      },
       { type: "group.confirm", groupId: second },
       { type: "group.set-notes", groupId: second, notes: "Done." },
       { type: "group.set-status", groupId: second, status: "done" },
@@ -1869,6 +1867,7 @@ it.effect("names an outside program and never lets it act as the user", () =>
       }),
       "invalid-watch",
     );
+    assert.deepEqual(yield* groups.list(), watchedBefore);
   }).pipe(Effect.provide(layer)),
 );
 

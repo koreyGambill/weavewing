@@ -1518,8 +1518,11 @@ function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][
 
 /** A program chose its own name, so nothing in it may hide or break the line it is shown on. */
 const programName = ({ client }: Pick<McpInvocationScope, "client">) => {
-  const name = withoutInvisibleCharacters(client?.label ?? "").replaceAll(/\s+/g, " ");
-  return Array.from(name.trim()).slice(0, 100).join("").trim() || "Unnamed program";
+  const label = withoutInvisibleCharacters(client?.label ?? "").replaceAll(/\s+/g, " ");
+  const name = Array.from(label.trim()).slice(0, 100).join("").trim();
+  // U+2800 is a Braille pattern without dots, which Unicode counts as a visible symbol.
+  const isVisible = /[^\s\u2800\p{Default_Ignorable_Code_Point}\p{C}\p{M}]/u.test(name);
+  return isVisible ? name : "Unnamed program";
 };
 
 const decodeFindings = Schema.decodeUnknownEffect(

@@ -92,8 +92,6 @@ const PROGRAM_COMMANDS: ReadonlySet<GroupCommand["type"]> = new Set([
   "membership.add",
   "membership.set-relation",
   "membership.remove",
-  "group.record-decision",
-  "group.withdraw-decision",
 ]);
 /** An outside program has no thread to check its reach by, so it gets only what is listed. */
 export const refusesProgram = (
@@ -508,6 +506,8 @@ export class GroupDecision {
       );
       if (refusal !== undefined) return refusal;
     }
+    if (context.actor.kind === "system" && changesLead(command, current))
+      return new GroupError({ reason: "program-not-allowed" });
     // An agent creating an initiative names its lead in the same commit.
     if (
       context.actor.kind === "thread" &&
@@ -853,13 +853,6 @@ export class GroupDecision {
         }
         const content = command.type === "group.record-decision" ? command.decision : previous;
         if (content === undefined) return new GroupError({ reason: "decision-conflict" });
-        if (
-          context.actor.kind === "system" &&
-          (content.decidedBy === "user" ||
-            (previous !== undefined &&
-              !NodeUtil.isDeepStrictEqual(previous.recordedBy, context.actor)))
-        )
-          return new GroupError({ reason: "program-not-allowed" });
         if (previous === undefined && decisions.length >= MAX_GOAL_DECISIONS) {
           return new GroupError({ reason: "decision-limit" });
         }
@@ -1082,6 +1075,13 @@ export class GroupDecision {
           (context.actor.kind === "system" || !sameThread(context.actor, thread))
         )
           return new GroupError({ reason: "invalid-watch" });
+        // A watch belongs to its thread, and a program has none.
+        if (
+          context.actor.kind === "system" &&
+          command.type !== "membership.add" &&
+          (member?.watch !== undefined || member?.relation === "watches")
+        )
+          return new GroupError({ reason: "program-not-allowed" });
         if (command.type === "membership.add") {
           if (!context.threads.has(thread.threadId))
             return new GroupError({ reason: "thread-not-found" });

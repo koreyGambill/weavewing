@@ -13,14 +13,13 @@ import {
 } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { goalFlagIndex, goalFlags, type GoalFlag } from "@weave/client-runtime/state/thread-flags";
-import {
-  systemActorLabel,
-  type EnvironmentId,
-  type Group,
-  type GroupId,
-  type GroupProjection,
-  type GroupTrackerLink,
-  type ScopedThreadRef,
+import type {
+  EnvironmentId,
+  Group,
+  GroupId,
+  GroupProjection,
+  GroupTrackerLink,
+  ScopedThreadRef,
 } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -587,7 +586,7 @@ function GoalNote(props: { readonly goal: Group }) {
                   ? "Recorded by a user"
                   : decision.recordedBy.kind === "thread"
                     ? "Recorded by an agent"
-                    : systemActorLabel(decision.recordedBy, "Transferred record")}
+                    : "Transferred record"}
                 {decision.source?.questionRef && ` · ${decision.source.questionRef}`}
               </Text>
             </View>
