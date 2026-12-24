@@ -2,7 +2,9 @@ import {
   isReactionOnlyAssistantText,
   parseAssistantReactions,
 } from "@weave/shared/messageReactions";
+import { deliveryFromToolItem } from "@weave/shared/toolOutput";
 import type {
+  EnvironmentId,
   EventId,
   MessageId,
   ModelSelection,
@@ -197,6 +199,53 @@ export function withExecutedModelNote(
     executedModel === requestedModel
     ? result
     : `Requested model ${requestedModel}; the provider reported running ${executedModel}.\n\n${parseAssistantReactions(result).body}`;
+}
+
+const MAX_LISTED_DELIVERIES = 20;
+const DELIVERY_TITLE_MAX_LENGTH = 120;
+
+/**
+ * The result of a task whose helper wrote no report but handed something over through a tool: what
+ * it is, and how its parent opens it. Undefined when none of the calls delivered anything.
+ */
+export function deliveredResultText(
+  items: ReadonlyArray<{
+    readonly id: string;
+    readonly toolName: string | null;
+    readonly input?: unknown;
+    readonly output?: unknown;
+  }>,
+  from: { readonly threadId: ThreadId; readonly environmentId?: EnvironmentId },
+): string | undefined {
+  // A document written several times is one delivery, opened at its latest version.
+  const lines = new Map<string, string>();
+  for (const item of items) {
+    const delivery = deliveryFromToolItem(item);
+    if (delivery === undefined) continue;
+    const { artifact, kind, path, title } = delivery;
+    const name = title?.replace(/\s+/gu, " ").trim() ?? "";
+    const characters = Array.from(name);
+    const label =
+      characters.length <= DELIVERY_TITLE_MAX_LENGTH
+        ? name
+        : `${characters.slice(0, DELIVERY_TITLE_MAX_LENGTH - 1).join("")}…`;
+    const open =
+      artifact !== undefined && from.environmentId === undefined
+        ? `artifact_read with threadId ${artifact.threadId} and id ${artifact.id}`
+        : `weave_thread_read with ${from.environmentId === undefined ? "" : `environmentId ${from.environmentId}, `}threadId ${from.threadId} and itemId ${item.id}`;
+    const key = artifact === undefined ? item.id : `${artifact.threadId}:${artifact.id}`;
+    lines.delete(key);
+    lines.set(
+      key,
+      `- ${kind}${label === "" ? "" : ` ${JSON.stringify(label)}`}${path === undefined ? "" : `, saved at ${JSON.stringify(path)}`}. Open it: ${open}`,
+    );
+  }
+  return lines.size === 0
+    ? undefined
+    : [
+        "The helper wrote no report, but delivered:",
+        ...[...lines.values()].slice(-MAX_LISTED_DELIVERIES),
+      ].join("\n");
 }
 
 /** What a task records in place of an empty answer: only a message that asked for no reply is done. */

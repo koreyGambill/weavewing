@@ -146,6 +146,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_NO_RESULT,
+  deliveredResultText,
   subagentEndedWithoutResult,
   subagentResultForRun,
   taskResultText,
@@ -2415,15 +2416,32 @@ const make = Effect.gen(function* () {
       messages: [...childControls.messages, ...resultRecords.messages],
       turnItems: resultRecords.turnItems,
     };
-    // After an empty last turn the task records an earlier turn's report, so none is missing yet.
-    const awaitsRecord =
+    const wroteNothing =
       task.result === null &&
       taskWorkState === "result_available" &&
       taskResultRun !== undefined &&
+      subagentResultForRun(childProjection, taskResultRun).text === SUBAGENT_NO_RESULT;
+    // After an empty last turn the task records an earlier turn's report, so none is missing yet.
+    const awaitsRecord =
+      wroteNothing &&
       (followupRuns ?? childControls.runs).some(
         (run) => run.ordinal < taskResultRun.ordinal && !monitorRunIds.has(run.id),
-      ) &&
-      subagentResultForRun(childProjection, taskResultRun).text === SUBAGENT_NO_RESULT;
+      );
+    const delivered =
+      wroteNothing && !awaitsRecord
+        ? deliveredResultText(
+            (yield* threadManagement
+              .getThreadRecords(task.childThreadId, ["turnItems"], {
+                turnItemRunIds: [taskResultRun.id],
+                turnItemTypes: ["dynamic_tool"],
+                turnItemStatuses: ["completed"],
+              })
+              .pipe(Effect.mapError(threadManagementFailure))).turnItems.flatMap((item) =>
+              item.type === "dynamic_tool" ? [item] : [],
+            ),
+            { threadId: task.childThreadId },
+          )
+        : undefined;
     const workState =
       task.result !== null
         ? "result_available"
@@ -2453,7 +2471,8 @@ const make = Effect.gen(function* () {
       task.result !== null
         ? task.result
         : taskResultRun !== undefined && isTerminalTaskStatus(status)
-          ? taskResultText(task, subagentResultForRun(childProjection, taskResultRun).text)
+          ? (delivered ??
+            taskResultText(task, subagentResultForRun(childProjection, taskResultRun).text))
           : null;
     const resultTransfers = childControls.contextTransfers.filter(
       (transfer) =>

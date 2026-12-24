@@ -235,6 +235,7 @@ import {
   makeSubagentChildThread,
   subagentResultForRun,
   SUBAGENT_NO_RESULT,
+  deliveredResultText,
   subagentEndedWithoutResult,
   subagentReportText,
   taskResultText,
@@ -1227,10 +1228,9 @@ export function delegatedCompletionWakeDetail(
     .toSorted((left, right) => finishedAt(right.task) - finishedAt(left.task))
     .map(({ taskId, task }) => {
       const threadLabel = oneLine(task?.title?.trim() || "Untitled");
-      const outcome =
-        task !== undefined && subagentEndedWithoutResult(task.status, task.result)
-          ? "ended without a result"
-          : task?.status;
+      const withoutResult =
+        task !== undefined && subagentEndedWithoutResult(task.status, task.result);
+      const outcome = withoutResult ? "ended without a result" : task?.status;
       const status = outcome === undefined ? " reached a terminal state" : ` [${outcome}]`;
       // Always present: how long this message will wait in the parent's queue is unknown here.
       const finished =
@@ -1245,7 +1245,9 @@ export function delegatedCompletionWakeDetail(
           return detail;
         }
       }
-      return `${label}. Use task_status with taskId ${taskId} to read the result.`;
+      return withoutResult
+        ? `${label}.`
+        : `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
 }
@@ -17836,12 +17838,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { ...childRun, status: outcome },
       );
       const writtenAt = result.reportRun.completedAt;
+      const delivered =
+        result.text === SUBAGENT_NO_RESULT
+          ? deliveredResultText(
+              (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+                turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
+                  (run) => run.id,
+                ),
+                turnItemTypes: ["dynamic_tool"],
+                turnItemStatuses: ["completed"],
+              })).turnItems.flatMap((item) => (item.type === "dynamic_tool" ? [item] : [])),
+              { threadId: childThreadId },
+            )
+          : undefined;
       const resultText =
         result.text !== SUBAGENT_NO_RESULT &&
         writtenAt !== null &&
         DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
           ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
-          : taskResultText(task, result.text);
+          : (delivered ?? taskResultText(task, result.text));
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,

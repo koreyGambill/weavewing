@@ -29,11 +29,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import {
+  SUBAGENT_NO_RESULT,
+  deliveredResultText,
   subagentReportText,
   taskResultText,
   withExecutedModelNote,
@@ -54,9 +57,46 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
+import { isDeliveryToolName } from "@weave/shared/toolOutput";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
+
+/** Each delivery is read whole, and a page can take many reads, so only the latest are. */
+const MAX_READ_DELIVERIES = 20;
+const decodeToolCall = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      toolName: Schema.String,
+      input: Schema.optional(Schema.Unknown),
+      output: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
+
+/** A task's runs there before `runId` that can hold its report. A restart cancels the run it cuts. */
+function earlierTaskRuns(
+  recentRuns: ReadonlyArray<OrchestratorMcpThreadRun>,
+  runId: RunId | null,
+  earlier: { readonly runIds: ReadonlyArray<RunId>; readonly andBetween: boolean },
+): ReadonlySet<RunId> {
+  const ordinalOf = (id: RunId | null) => recentRuns.find((run) => run.runId === id)?.ordinal;
+  const last = ordinalOf(runId);
+  const first = Math.min(...earlier.runIds.map((id) => ordinalOf(id) ?? Infinity));
+  const between = recentRuns.filter(
+    (run) => earlier.andBetween && last !== undefined && run.ordinal >= first && run.ordinal < last,
+  );
+  const unfit = new Set(
+    recentRuns
+      .filter((run) => run.status !== "completed" && run.status !== "cancelled")
+      .map((run) => run.runId),
+  );
+  return new Set(
+    [...earlier.runIds, ...between.map((run) => run.runId)].filter(
+      (id) => id !== runId && !unfit.has(id),
+    ),
+  );
+}
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -619,11 +659,74 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.asVoid);
 
+  /** An item's text there, read on from where the page cut it. */
+  const wholeText = Effect.fn("RemoteDelegation.wholeText")(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    item: OrchestratorMcpThreadTimelineItem,
+  ) {
+    let text = item.text ?? "";
+    let textOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
+    while (textOffset !== null) {
+      const rest = yield* forwarding.readThread(scope, remote.environmentId, {
+        threadId: remote.threadId,
+        itemId: item.itemId,
+        textOffset,
+        maxCharsPerItem: 20_000,
+      });
+      const part = rest.items[0];
+      if (part === undefined) break;
+      text += part.text ?? "";
+      textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
+    }
+    return text;
+  });
+
+  /** What the task's runs there handed over through tools, for a helper that wrote no report. */
+  const deliveredThere = Effect.fn("RemoteDelegation.deliveredThere")(function* (
+    scope: ThreadScope,
+    remote: OrchestrationV2RemoteTaskChild,
+    runIds: ReadonlySet<RunId | null>,
+  ) {
+    const found: Array<OrchestratorMcpThreadTimelineItem> = [];
+    let afterPosition: number | undefined;
+    while (true) {
+      const read = yield* forwarding.readThread(scope, remote.environmentId, {
+        threadId: remote.threadId,
+        view: "activity",
+        limit: 100,
+        // Enough for the tool's name, which leads the item; only a delivery is read whole.
+        maxCharsPerItem: 300,
+        ...(afterPosition === undefined ? {} : { afterPosition }),
+      });
+      for (const item of read.items) {
+        const toolName = /^\{\s*"toolName": "([^"]+)"/.exec(item.text ?? "")?.[1];
+        if (
+          item.type === "dynamic_tool" &&
+          item.status === "completed" &&
+          item.runId !== null &&
+          runIds.has(item.runId) &&
+          toolName !== undefined &&
+          isDeliveryToolName(toolName)
+        )
+          found.push(item);
+      }
+      if (!read.hasMore || read.nextPosition === null) break;
+      afterPosition = read.nextPosition;
+    }
+    const calls = yield* Effect.forEach(found.slice(-MAX_READ_DELIVERIES), (item) =>
+      wholeText(scope, remote, item).pipe(
+        Effect.map(decodeToolCall),
+        Effect.map(Option.map((call) => ({ id: item.itemId, ...call }))),
+      ),
+    );
+    return deliveredResultText(calls.flatMap(Option.toArray), remote);
+  });
+
   /**
-   * The last reply `runId` gave on the task's thread there, which is its
-   * result, read whole however long it is. A failed run prefers its error
-   * from the activity view over an earlier reply, without taking another run's.
-   * Led by a note when its provider reported running another model than it asked for.
+   * The last report `runId` wrote there, read whole and led by a note when another model ran it. A
+   * failed run prefers its own error. An acknowledgement is no report: a finished run falls back to
+   * the task's `earlier` runs, then to what its tools delivered.
    */
   const lastReply = Effect.fn("RemoteDelegation.lastReply")(function* (
     scope: ThreadScope,
@@ -631,11 +734,23 @@ const make = Effect.gen(function* () {
     runId: RunId | null,
     failed = false,
     probeSuccess = true,
+    earlier: {
+      readonly runIds: ReadonlyArray<RunId>;
+      /** Whether every run between those and `runId` is the task's too. */
+      readonly andBetween: boolean;
+    } = { runIds: [], andBetween: false },
   ) {
     let reply: OrchestratorMcpThreadTimelineItem | undefined;
     let error: OrchestratorMcpThreadTimelineItem | undefined;
     let afterPosition: number | undefined;
+    let earlierReply: OrchestratorMcpThreadTimelineItem | undefined;
+    let acknowledgement: OrchestratorMcpThreadTimelineItem | undefined;
+    let earlierRuns: ReadonlySet<RunId> | undefined;
     let run: OrchestratorMcpThreadRun | undefined;
+    const isReply = (item: OrchestratorMcpThreadTimelineItem) =>
+      item.type === "assistant_message" && (runId === null || item.runId === runId);
+    const isReport = (item: OrchestratorMcpThreadTimelineItem) =>
+      item.textTruncated || subagentReportText(item.text ?? "") !== SUBAGENT_NO_RESULT;
     let remainingItems = 0;
     let tailProbed = false;
     while (true) {
@@ -650,10 +765,17 @@ const make = Effect.gen(function* () {
         ...(afterPosition === undefined ? {} : { afterPosition }),
       });
       run ??= read.recentRuns.find((candidate) => candidate.runId === runId);
-      reply =
+      const ownRuns = (earlierRuns ??= earlierTaskRuns(read.recentRuns, runId, earlier));
+      reply = read.items.findLast((item) => isReply(item) && isReport(item)) ?? reply;
+      acknowledgement = read.items.findLast(isReply) ?? acknowledgement;
+      earlierReply =
         read.items.findLast(
-          (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
-        ) ?? reply;
+          (item) =>
+            item.type === "assistant_message" &&
+            item.runId !== null &&
+            ownRuns.has(item.runId) &&
+            isReport(item),
+        ) ?? earlierReply;
       if (failed) {
         error =
           read.items.findLast(
@@ -674,9 +796,7 @@ const make = Effect.gen(function* () {
               afterPosition: tailPosition,
             })
             .pipe(Effect.orElseSucceed(() => undefined));
-          const tailReply = tail?.items.findLast(
-            (item) => item.type === "assistant_message" && (runId === null || item.runId === runId),
-          );
+          const tailReply = tail?.items.findLast((item) => isReply(item) && isReport(item));
           if (tail && !tail.hasMore && tailReply !== undefined) {
             reply = tailReply;
             break;
@@ -686,27 +806,18 @@ const make = Effect.gen(function* () {
       afterPosition = read.nextPosition;
       remainingItems = read.thread.itemCount - afterPosition - 1;
     }
-    reply = error ?? reply;
+    const report =
+      error === undefined && reply === undefined && earlierReply === undefined && probeSuccess
+        ? yield* deliveredThere(scope, remote, new Set([runId, ...(earlierRuns ?? [])]))
+        : undefined;
+    reply = error ?? reply ?? earlierReply ?? acknowledgement;
     const executedModel = run?.executedModel ?? undefined;
+    if (report !== undefined) return { text: report, executedModel };
     if (reply === undefined) return { text: undefined, executedModel };
-    let text = reply.text ?? "";
-    let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
-    while (textOffset !== null) {
-      const rest = yield* forwarding.readThread(scope, remote.environmentId, {
-        threadId: remote.threadId,
-        itemId: reply.itemId,
-        textOffset,
-        maxCharsPerItem: 20_000,
-      });
-      const part = rest.items[0];
-      if (part === undefined) break;
-      text += part.text ?? "";
-      textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
-    }
-    const report = subagentReportText(text, run?.status);
+    const written = subagentReportText(yield* wholeText(scope, remote, reply), run?.status);
     return {
       text:
-        run === undefined ? report : withExecutedModelNote(report, run.model, run.executedModel),
+        run === undefined ? written : withExecutedModelNote(written, run.model, run.executedModel),
       executedModel,
     };
   });
@@ -912,6 +1023,14 @@ const make = Effect.gen(function* () {
       resultRun.runId,
       resultRun.status === "failed",
       resultRun.status === "completed",
+      {
+        // A run that did not succeed reports its own outcome.
+        runIds:
+          resultRun.status === "completed"
+            ? [...(remote.runId === undefined ? [] : [remote.runId]), waited.runId]
+            : [],
+        andBetween: !sharedThread,
+      },
     );
     yield* complete(
       parentThreadId,

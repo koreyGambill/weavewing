@@ -43,6 +43,12 @@ const DECISION_RECORD_TOOL = new RegExp(
   `^${WEAVE_TOOL_PREFIX}decision_record${WEAVE_TOOL_SUFFIX}$`,
   "i",
 );
+const ARTIFACT_WRITE_TOOL = new RegExp(
+  `^${WEAVE_TOOL_PREFIX}artifact_write${WEAVE_TOOL_SUFFIX}$`,
+  "i",
+);
+// The name the Codex adapter gives its native image generation.
+const IMAGE_GENERATION_TOOL_NAME = "image_gen.imagegen";
 // Review tools have no presentation entry, so the Weave server prefix is matched here.
 const LIST_WRITE_TOOL = new RegExp(
   `^${WEAVE_TOOL_PREFIX}list_(?:update|rewrite)${WEAVE_TOOL_SUFFIX}$`,
@@ -544,19 +550,23 @@ export function flagIdFromToolItem(item: {
   return output?.isError ? undefined : output?.flagId;
 }
 
+function successfulToolData(output: unknown): Record<PropertyKey, unknown> | undefined {
+  const budget: ResultReadBudget = {
+    remainingBytes: MAX_PARSED_BYTES,
+    remainingNodes: MAX_ENVELOPE_NODES,
+    exceeded: false,
+  };
+  const result = readResult(output, budget);
+  return result.failed || budget.exceeded ? undefined : result.data;
+}
+
 /** The thread-owned file `preview_recording_stop` stored for the agent. */
 export function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
   if (resolveWeaveMcpToolId(item.toolName) !== "preview_recording_stop") return undefined;
-  const budget: ResultReadBudget = {
-    remainingBytes: MAX_PARSED_BYTES,
-    remainingNodes: MAX_ENVELOPE_NODES,
-    exceeded: false,
-  };
-  const result = readResult(item.output, budget);
-  return result.failed || budget.exceeded ? undefined : boundedId(result.data?.id);
+  return boundedId(successfulToolData(item.output)?.id);
 }
 
 /** Accept app references only when server and tool match the item, so tools cannot impersonate another app source. */
@@ -570,6 +580,79 @@ export function mcpAppFromToolItem(item: {
       item.toolName === claudeMcpToolName(app.server, app.tool))
     ? app
     : undefined;
+}
+
+/** Something a tool call handed over in place of words: a page, a document, a picture or files. */
+export interface ToolDelivery {
+  readonly kind:
+    | "page"
+    | "document"
+    | "design choices"
+    | "recording"
+    | "picture"
+    | "files"
+    | "message";
+  readonly title?: string;
+  /** Where a picture was saved on the agent's machine. */
+  readonly path?: string;
+  /** Set for a document, which its own tool opens. */
+  readonly artifact?: { readonly id: string; readonly threadId: string };
+}
+
+const DELIVERY_TOOL_IDS: ReadonlySet<string> = new Set([
+  HTML_RENDER_TOOL_NAME,
+  "design_ask",
+  "preview_recording_stop",
+  "weave_thread_send_attachments",
+  SEND_TO_USER_TOOL_NAME,
+]);
+
+/** Whether a tool of this name can deliver something; `deliveryFromToolItem` tells whether it did. */
+export const isDeliveryToolName = (toolName: string): boolean =>
+  toolName === IMAGE_GENERATION_TOOL_NAME ||
+  toolName === OPENCODE_CODE_MODE_TOOL_NAME ||
+  ARTIFACT_WRITE_TOOL.test(toolName) ||
+  DELIVERY_TOOL_IDS.has(resolveWeaveMcpToolId(toolName) ?? "");
+
+/** What a finished tool call delivered; undefined when it failed or delivers nothing. */
+export function deliveryFromToolItem(item: {
+  readonly toolName: string | null | undefined;
+  readonly input?: unknown;
+  readonly output?: unknown;
+}): ToolDelivery | undefined {
+  const page = htmlRenderFromToolItem(item);
+  if (page !== undefined) return { kind: "page", title: page.title };
+  const app = mcpAppFromToolItem(item);
+  if (app !== undefined) return { kind: "page", title: app.tool };
+  if (designMocksFromToolItem(item).length > 0) return { kind: "design choices" };
+  if (previewRecordingIdFromToolItem(item) !== undefined) return { kind: "recording" };
+  const message = sentMessageFromToolItem(item);
+  if (message !== undefined) return { kind: "message", title: message };
+  if (item.toolName == null) return undefined;
+  if (item.toolName === IMAGE_GENERATION_TOOL_NAME) {
+    const path = successfulToolData(item.output)?.savedPath;
+    return typeof path === "string" ? { kind: "picture", path } : undefined;
+  }
+  if (ARTIFACT_WRITE_TOOL.test(item.toolName)) {
+    const data = successfulToolData(item.output);
+    const id = boundedId(data?.id);
+    const threadId = boundedId(data?.threadId);
+    if (id === undefined || threadId === undefined) return undefined;
+    return {
+      kind: "document",
+      ...(typeof data?.title === "string" ? { title: data.title } : {}),
+      artifact: { id, threadId },
+    };
+  }
+  if (resolveWeaveMcpToolId(item.toolName) === "weave_thread_send_attachments") {
+    if (boundedId(successfulToolData(item.output)?.messageId) === undefined) return undefined;
+    const files = Predicate.isObject(item.input) ? item.input.attachments : undefined;
+    const names = (Array.isArray(files) ? files : []).flatMap((file: unknown) =>
+      Predicate.isObject(file) && typeof file.name === "string" ? [file.name] : [],
+    );
+    return { kind: "files", ...(names.length === 0 ? {} : { title: names.join(", ") }) };
+  }
+  return undefined;
 }
 
 // A superset of every needle below, so most outputs are rejected by this single scan.

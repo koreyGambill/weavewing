@@ -1755,6 +1755,19 @@ describe("OrchestratorMcpService provider resolution", () => {
               ? [{ id: nestedId, status: ready ? "completed" : "running" }]
               : [],
           nodes: [{ id: childRootId, runId: childRunId }],
+          turnItems:
+            wake === "nested child completion"
+              ? [
+                  {
+                    id: "item:page",
+                    type: "dynamic_tool",
+                    status: "completed",
+                    runId: childRunId,
+                    toolName: "mcp__weave__html_render",
+                    output: { htmlRender: { attachmentId: "page", title: "Chart", height: 300 } },
+                  },
+                ]
+              : [],
           runtimeRequests:
             ready && !terminal
               ? [
@@ -1853,12 +1866,13 @@ describe("OrchestratorMcpService provider resolution", () => {
         const result = yield* Fiber.join(waiting);
         assert.isFalse(result.waitTimedOut);
         if (terminal) {
-          // The child's own runs here end with no text at all.
+          // The child's own runs here end with no text at all; one of them rendered a page.
           assert.equal(
             result.status,
-            wake === "parent completion" ? "completed" : "ended_without_result",
+            wake === "child run completion" ? "ended_without_result" : "completed",
           );
           if (wake === "parent completion") assert.equal(result.summary, "done");
+          if (wake === "nested child completion") assert.include(result.summary, '- page "Chart"');
         } else {
           assert.equal(result.status, "running");
           if (wake === "child question") assert.isTrue(result.hasPendingQuestion);
