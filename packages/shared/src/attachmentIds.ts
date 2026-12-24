@@ -1,3 +1,6 @@
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
+
 // Attachment ids are `<thread segment>-<uuid>[-<extension>]`, so an id names the thread that owns it.
 export const ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS = 80;
 export const PENDING_ATTACHMENT_THREAD_SEGMENT = "pending";
@@ -11,19 +14,34 @@ export const ATTACHMENT_ID_PATTERN = new RegExp(
   "i",
 );
 
-export function toSafeThreadAttachmentSegment(threadId: string): string | null {
-  const segment = threadId
+const THREAD_HASH_CHARS = 16;
+
+const safeThreadId = (threadId: string) =>
+  threadId
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/gi, "-")
     .replace(/-+/g, "-")
-    .replace(/^[-_]+|[-_]+$/g, "")
-    .slice(0, ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS)
-    .replace(/[-_]+$/g, "");
+    .replace(/^[-_]+|[-_]+$/g, "");
+
+const cut = (segment: string, length: number) => segment.slice(0, length).replace(/[-_]+$/g, "");
+
+/** The thread's id made safe for a file name and cut. Delegated threads of one parent can share it. */
+export function toSafeThreadAttachmentSegment(threadId: string): string | null {
+  const segment = cut(safeThreadId(threadId), ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS);
   if (segment.length === 0) {
     return null;
   }
   return segment === PENDING_ATTACHMENT_THREAD_SEGMENT ? "_pending" : segment;
+}
+
+/** The segment new attachment ids carry. One that would be cut ends in a hash of the full thread id. */
+export function ownThreadAttachmentSegment(threadId: string): string | null {
+  const safe = safeThreadId(threadId);
+  if (safe.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS)
+    return toSafeThreadAttachmentSegment(threadId);
+  const hash = bytesToHex(sha256(utf8ToBytes(threadId))).slice(0, THREAD_HASH_CHARS);
+  return `${cut(safe, ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS - THREAD_HASH_CHARS - 1)}-${hash}`;
 }
 
 /** The owning thread's segment of a canonical attachment id, or null when it is not one. */
@@ -31,8 +49,15 @@ export function threadSegmentOfAttachmentId(attachmentId: string): string | null
   return attachmentId.match(ATTACHMENT_ID_PATTERN)?.[1]?.toLowerCase() ?? null;
 }
 
-/** Whether a page answer's page is one of this thread's attachments, the only place it may go. */
-export function pageAnswerBelongsToThread(pageAttachmentId: string, threadId: string): boolean {
-  const segment = toSafeThreadAttachmentSegment(threadId);
-  return segment !== null && threadSegmentOfAttachmentId(pageAttachmentId) === segment;
+/**
+ * Whether the thread owns the attachment. Older ids of a long thread id carry only its cut segment,
+ * which cannot tell delegated siblings apart, so every sibling still counts as an owner of those.
+ */
+export function attachmentBelongsToThread(attachmentId: string, threadId: string): boolean {
+  const segment = threadSegmentOfAttachmentId(attachmentId);
+  return (
+    segment !== null &&
+    (segment === ownThreadAttachmentSegment(threadId) ||
+      segment === toSafeThreadAttachmentSegment(threadId))
+  );
 }

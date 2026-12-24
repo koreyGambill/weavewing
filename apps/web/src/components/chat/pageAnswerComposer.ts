@@ -5,7 +5,7 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 
-import { pageAnswerBelongsToThread } from "@weave/shared/attachmentIds";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
 import { createContext, use } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
@@ -91,7 +91,7 @@ export function useStagePageAnswer(
       }
     }
     // A fork shows its parent's pages, whose answers the server would drop from this thread.
-    if (!pageAnswerBelongsToThread(page.attachmentId, threadRef.threadId))
+    if (!attachmentBelongsToThread(page.attachmentId, threadRef.threadId))
       return refuse(notAdded, "This page came from another thread, so its answers go there.");
     if (!canSend)
       return refuse(notAdded, "This connection can read this thread but not send to it.");

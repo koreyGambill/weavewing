@@ -107,11 +107,8 @@ import {
   trackedAskContextForMessage,
 } from "@weave/shared/composerContextReferences";
 import { migrateAnnotations } from "./ThreadMarks.ts";
-import {
-  parseAttachmentFileExtension,
-  parseThreadSegmentFromAttachmentId,
-  toSafeThreadAttachmentSegment,
-} from "../attachmentStore.ts";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
+import { parseAttachmentFileExtension } from "../attachmentStore.ts";
 import {
   citedDiscussNotes,
   questionDeliveries,
@@ -2386,7 +2383,6 @@ const make = Effect.gen(function* () {
     designAsk: Effect.fn("ThreadWorkspace.designAsk")(function* (input) {
       const current = yield* read(input.threadId);
       const now = DateTime.formatIso(yield* DateTime.now);
-      const ownSegment = toSafeThreadAttachmentSegment(input.threadId);
       const questions = [...current.questions];
       for (const choice of input.choices) {
         if (choice.targetGroupId !== undefined) yield* requireTarget(choice.targetGroupId);
@@ -2434,8 +2430,7 @@ const make = Effect.gen(function* () {
           choice.options.some(
             (option) =>
               option.mockAttachmentId !== undefined &&
-              (ownSegment === null ||
-                parseThreadSegmentFromAttachmentId(option.mockAttachmentId) !== ownSegment ||
+              (!attachmentBelongsToThread(option.mockAttachmentId, input.threadId) ||
                 parseAttachmentFileExtension(option.mockAttachmentId) !== "html"),
           )
         )

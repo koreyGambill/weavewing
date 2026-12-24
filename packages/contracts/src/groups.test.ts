@@ -1,8 +1,10 @@
 import { expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
+import { ScopedThreadRef } from "./environment.ts";
 import {
   Group,
   GroupDispatchInput,
+  GroupHistoryActor,
   ExternalGroupDocumentPath,
   GroupImportInput,
   GroupProjection,
@@ -14,6 +16,15 @@ const groupId = "b7791526-2ede-42c7-b157-7bc3f92b78cf";
 const validDispatch = Schema.is(GroupDispatchInput);
 const decodeGroup = Schema.decodeUnknownSync(Group);
 const decodeProjection = Schema.decodeUnknownSync(GroupProjection);
+const encodeActor = Schema.encodeSync(GroupHistoryActor);
+const decodeActor = Schema.decodeUnknownSync(GroupHistoryActor);
+const decodePreviousActor = Schema.decodeUnknownSync(
+  Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("user") }),
+    Schema.Struct({ kind: Schema.Literal("thread"), ...ScopedThreadRef.fields }),
+    Schema.Struct({ kind: Schema.Literal("system") }),
+  ]),
+);
 
 it("accepts bounded tracker links with HTTP URLs", () => {
   const link = { id: groupId, tracker: "linear", key: "EX-1", target: "ticket" };
@@ -25,6 +36,13 @@ it("accepts bounded tracker links with HTTP URLs", () => {
     expect(valid({ ...link, [field]: "x".repeat(513) })).toBe(false);
   }
   expect(valid({ ...link, url: "https://example.test/" + "x".repeat(512) })).toBe(false);
+});
+
+it("writes an outside program so that clients which predate it still read the actor", () => {
+  const program = { kind: "system", program: "Release bot" } as const;
+  const written = encodeActor(program);
+  expect(decodePreviousActor(written)).toEqual({ kind: "system" });
+  expect(decodeActor(written)).toEqual(program);
 });
 
 it("bounds command and import sizes", () => {

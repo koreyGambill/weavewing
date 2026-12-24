@@ -1,4 +1,9 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@weave/contracts";
+import {
+  systemActorLabel,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { useState } from "react";
 import { toServerClock } from "@weave/client-runtime/clock";
@@ -135,6 +140,8 @@ function AssignmentRow({
               thread={{ environmentId: adder.environmentId, threadId: adder.threadId }}
               title={adderTitle!}
             />
+          ) : link.addedBy.kind === "system" ? (
+            systemActorLabel(link.addedBy, "Weavewing")
           ) : (
             "you"
           )}

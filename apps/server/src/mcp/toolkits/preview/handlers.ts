@@ -22,12 +22,12 @@ import {
   type PreviewAutomationStatus,
   type PreviewTabId,
 } from "@weave/contracts";
+import { ownThreadAttachmentSegment } from "@weave/shared/attachmentIds";
 
 import {
   parseAttachmentUuid,
   parseAttachmentFileExtension,
   PENDING_ATTACHMENT_THREAD_SEGMENT,
-  toSafeThreadAttachmentSegment,
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -142,7 +142,7 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
   const config = yield* ServerConfig.ServerConfig;
   const uuid = parseAttachmentUuid(artifact.uploadedAttachmentId);
   const extension = parseAttachmentFileExtension(artifact.uploadedAttachmentId);
-  const threadSegment = toSafeThreadAttachmentSegment(threadId);
+  const threadSegment = ownThreadAttachmentSegment(threadId);
   const pendingId = `${PENDING_ATTACHMENT_THREAD_SEGMENT}-${uuid}-${extension}`;
   if (!uuid || !extension || !threadSegment || artifact.uploadedAttachmentId !== pendingId) {
     return yield* new PreviewAutomationRecordingTransferError({

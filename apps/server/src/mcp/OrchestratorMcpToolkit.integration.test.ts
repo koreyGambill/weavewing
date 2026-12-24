@@ -23,6 +23,7 @@ import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
+import { groupsAsUser } from "../orchestration-v2/groups/GroupService.testkit.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { quotedText } from "@weave/provider-core/server/quotedText";
@@ -37,6 +38,7 @@ import {
   CommandId,
   GoalCheckId,
   EnvironmentId,
+  GroupTrackerLinkId,
   isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
@@ -426,7 +428,7 @@ describe("orchestrator MCP toolkit", () => {
               NotificationService.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
             ),
             Layer.provide(SqlitePersistence.layerMemory),
-            Layer.provide(Layer.mock(TicketTracker)({ get: () => Effect.succeed(null) })),
+            Layer.provide(Layer.mock(TicketTracker)({ isClosed: () => Effect.succeed(null) })),
             Layer.provide(
               Layer.succeed(ServerEnvironmentIdentity, {
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:mcp-replay")),
@@ -551,7 +553,7 @@ describe("orchestrator MCP toolkit", () => {
 
         const goalId = resumeGoalId;
         if (label === "distinct") {
-          const groups = yield* Groups.GroupService;
+          const groups = yield* groupsAsUser;
           const sink = yield* EventSinkV2;
           const acceptedAt = yield* DateTime.now;
           const timestamp = DateTime.formatIso(acceptedAt);
@@ -631,6 +633,21 @@ describe("orchestrator MCP toolkit", () => {
             path: "docs/design.md",
           };
           const attach = { action: "attach_document", groupId, linkId, source, choice: "full" };
+          const missingDocument = yield* invoke("weave_thread_group_update", attach);
+          expect(missingDocument.isError).toBe(true);
+          expect(JSON.stringify(missingDocument.content)).toContain("Check the path.");
+          const missingArtifact = yield* invoke("weave_thread_group_update", {
+            ...attach,
+            source: {
+              kind: "artifact",
+              thread: { environmentId: invocation.environmentId, threadId: parentThreadId },
+              id: "missing",
+            },
+          });
+          expect(JSON.stringify(missingArtifact.content)).toContain("no artifact");
+          const projectFiles = yield* FileSystem.FileSystem;
+          yield* projectFiles.makeDirectory(`${cwd}/docs`, { recursive: true });
+          yield* projectFiles.writeFileString(`${cwd}/docs/design.md`, "Design");
           expect((yield* invoke("weave_thread_group_update", attach)).isError).not.toBe(true);
           const documentRead = yield* invoke("weave_group_list", { groupId });
           expect(documentRead.structuredContent).not.toHaveProperty("notes");
@@ -1621,6 +1638,21 @@ describe("orchestrator MCP toolkit", () => {
             })).isError,
           ).not.toBe(true);
           expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          yield* groups.dispatch({
+            commandId: CommandId.make("link-goal-ticket"),
+            commands: [
+              {
+                type: "group.add-tracker-link",
+                groupId: goalId,
+                link: {
+                  id: GroupTrackerLinkId.make("7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b11"),
+                  tracker: "bitwing",
+                  target: "ticket",
+                  key: "BW-1",
+                },
+              },
+            ],
+          });
           const done = yield* invoke("weave_thread_group_update", finish);
           expect(done.isError).not.toBe(true);
           const retriedDone = yield* invoke("weave_thread_group_update", finish);
@@ -1628,6 +1660,7 @@ describe("orchestrator MCP toolkit", () => {
             checkReporting: expect.stringContaining(
               `Goal ${goalId} was marked done with 4 unresolved checks`,
             ),
+            ticketReminder: expect.stringContaining("BW-1"),
           });
           expect(
             (yield* invoke("weave_thread_group_update", {
@@ -1908,6 +1941,39 @@ describe("orchestrator MCP toolkit", () => {
           const removed = yield* invoke("weave_thread_group_update", { groupId, action: "remove" });
           expect(removed.isError).not.toBe(true);
           expect((yield* groups.list()).groups[0]?.leadThread).toBeNull();
+          const program = {
+            ...invocation,
+            thread: undefined,
+            client: {
+              sessionId: "program",
+              label: " Release\u202e\nbot ",
+              access: "full-access" as const,
+            },
+          };
+          const byProgram = { kind: "system", program: "Release bot" };
+          const link = { groupId, threadId: parentThreadId };
+          const joined = yield* invoke(
+            "weave_thread_group_update",
+            { ...link, action: "add" },
+            program,
+          );
+          expect(joined.isError).not.toBe(true);
+          const byOutsider = yield* groups.history({ initiativeId: groupId, limit: 1 });
+          expect(byOutsider.entries[0]).toMatchObject({
+            actor: byProgram,
+            changes: [{ entity: "membership", after: { addedBy: byProgram } }],
+          });
+          const left = yield* invoke(
+            "weave_thread_group_update",
+            { ...link, action: "remove" },
+            { ...program, client: { ...program.client, label: "\u3164 \u2800" } },
+          );
+          expect(left.isError).not.toBe(true);
+          const byNameless = yield* groups.history({ initiativeId: groupId, limit: 1 });
+          expect(byNameless.entries[0]?.actor).toEqual({
+            kind: "system",
+            program: "Unnamed program",
+          });
           yield* groups.dispatch({
             ...assignOtherLead,
             commandId: CommandId.make("restore-other-goal-lead"),
@@ -2201,7 +2267,7 @@ describe("orchestrator MCP toolkit", () => {
         ).pipe(Effect.orDie);
         expect(delegatedStart.childRunId).not.toBeNull();
         if (label === "distinct") {
-          const groups = yield* Groups.GroupService;
+          const groups = yield* groupsAsUser;
           const child = delegatedStart.childThreadId;
           expect(child).not.toBeNull();
           expect((yield* groups.list()).memberships).toEqual(
@@ -2313,7 +2379,7 @@ describe("orchestrator MCP toolkit", () => {
           );
 
         if (label === "distinct") {
-          const groups = yield* Groups.GroupService;
+          const groups = yield* groupsAsUser;
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const helperId = localChild(delegated.childThreadId);

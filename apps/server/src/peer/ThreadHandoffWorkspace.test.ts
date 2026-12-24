@@ -4976,18 +4976,25 @@ it.layer(
         );
         const groupService = Context.get(services, Groups.GroupService);
         const localCheckId = GoalCheckId.make(id(62));
-        yield* groupService.dispatch({
-          commandId: CommandId.make("verify-transferred-goal"),
-          commands: [
-            {
-              type: "group.record-check",
-              groupId: active.id,
-              checkId: localCheckId,
-              expectedVersion: 0,
-              check: { kind: "verification", title: "Destination verification", status: "pending" },
-            },
-          ],
-        });
+        yield* groupService.dispatch(
+          {
+            commandId: CommandId.make("verify-transferred-goal"),
+            commands: [
+              {
+                type: "group.record-check",
+                groupId: active.id,
+                checkId: localCheckId,
+                expectedVersion: 0,
+                check: {
+                  kind: "verification",
+                  title: "Destination verification",
+                  status: "pending",
+                },
+              },
+            ],
+          },
+          { kind: "user" },
+        );
         const verified = (yield* readGroupProjection(targetSql)).groups.find(
           ({ id }) => id === active.id,
         );
@@ -4997,10 +5004,13 @@ it.layer(
         );
         assert.deepEqual(verified?.sourceCheckSnapshots, active.sourceCheckSnapshots);
 
-        yield* groupService.dispatch({
-          commandId: CommandId.make("resume-transferred-goal"),
-          commands: [{ type: "group.set-status", groupId: paused.id, status: "active" }],
-        });
+        yield* groupService.dispatch(
+          {
+            commandId: CommandId.make("resume-transferred-goal"),
+            commands: [{ type: "group.set-status", groupId: paused.id, status: "active" }],
+          },
+          { kind: "user" },
+        );
         assert.include(
           questionsInContext(yield* readGroupProjection(targetSql)),
           "Paused transfer question",
