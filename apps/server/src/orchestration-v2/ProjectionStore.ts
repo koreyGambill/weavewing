@@ -10873,18 +10873,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WHERE link_request.thread_id = t.thread_id
                 AND link_request.type = 'link_request' AND link_request.status = 'waiting'
             )
-            -- One list for the whole read, from the index of unsettled provider threads. A lookup
-            -- per thread reads the row of every provider thread there is, each from its own page.
-            OR t.thread_id IN (
-              SELECT provider_thread.thread_id
-              FROM orchestration_v2_projection_provider_threads provider_thread
-                INDEXED BY orchestration_v2_projection_provider_threads_unsettled_idx
-              WHERE (provider_thread.status = 'active'
-                  OR CASE WHEN json_valid(provider_thread.payload_json)
-                    THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
-                    ELSE 0 END)
+            OR EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_provider_threads provider_thread
+              WHERE provider_thread.thread_id = t.thread_id
                 AND json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
-                AND provider_thread.thread_id IS NOT NULL
             )
             OR EXISTS (
               SELECT 1 FROM json_each(t.payload_json, '$.pullRequests') link
