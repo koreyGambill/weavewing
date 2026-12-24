@@ -33,7 +33,6 @@ import {
   inlineHistoryBudget,
   isToolOutputKind,
   renderHistory,
-  repeatingLast,
   selectHistory,
   selectRecentHistory,
 } from "@weave/provider-core/server/handoffBudget";
@@ -122,12 +121,19 @@ export function inputHeading(messages: ReadonlyArray<SentMessage>): string {
       : messageHeading(messages[0]);
 }
 
-/** The provider prompt for a turn that carries inline context ahead of the message that started it. */
+/**
+ * The provider prompt for a turn that carries inline context ahead of the message that started it.
+ * Nothing stands between `repeat` and that message.
+ */
 export const withInlineContext = (
   context: string,
   inputText: string,
   heading: string = USER_HEADING,
-): string => (context === "" ? inputText : `${context}\n\n${heading}\n${inputText}`);
+  repeat = "",
+): string =>
+  [context, repeat, context === "" && repeat === "" ? inputText : `${heading}\n${inputText}`]
+    .filter((part) => part !== "")
+    .join("\n\n");
 
 const HandoffApprovalBinding = Schema.Struct({
   planId: Schema.String,
@@ -233,7 +239,7 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
     }
     return envelopes.length === 0 && delivered.size === 0
       ? 0
-      : historyCost(repeatingLast([...delivered.values()]), envelopes.join("\n"));
+      : historyCost([...delivered.values()], envelopes.join("\n"));
   },
 );
 
@@ -458,7 +464,6 @@ const prepareContextHandoffSelection = Effect.fn("orchestrationV2.prepareContext
         omittedItems: totalUnlistedOmissions + priorOmittedIds.size,
         omittedItemIds: [...priorOmittedIds],
         budget: carry.mode === "recent" ? Math.min(limit, carry.tokens) : limit,
-        repeatLast: true,
       });
       return historyCost(selected.messages, selected.context) > limit
         ? undefined

@@ -299,42 +299,6 @@ function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): str
   );
 }
 
-/** Long enough for an instruction; a longer message is repeated by its beginning and end. */
-const MAX_REPEATED_CHARS = 2_000;
-
-/** What to repeat of a user's message: their words, shortened when long, or null when it has none. */
-function repeatedWords(message: OrchestrationV2HistoricalMessage): string | null {
-  const text =
-    bringsUsersAnswer(message.origin) && message.text.startsWith("<weave_origin ")
-      ? usersWords(message.text)
-      : message.text;
-  if (text === "") return null;
-  const missing = message.shortened?.chars ?? 0;
-  if (text.length <= MAX_REPEATED_CHARS) return quotedBody(text, message.shortened);
-  const part = shortenText(
-    text,
-    MAX_REPEATED_CHARS / BYTES_PER_TOKEN,
-    (candidate) => candidate.text.length <= MAX_REPEATED_CHARS,
-  );
-  return (
-    part && quotedBody(part.text, { at: part.shortened.at, chars: part.shortened.chars + missing })
-  );
-}
-
-/**
- * The user's last message once more, as the last thing before their new one. Read only in the
- * history, a stop is easily taken for lifted by a vague "go on".
- */
-function repeatedAtEnd(messages: ReadonlyArray<OrchestrationV2HistoricalMessage>): string[] {
-  const last = messages.findLast((message) => message.repeatedAtEnd);
-  const words = last === undefined ? null : repeatedWords(last);
-  return words === null
-    ? []
-    : [
-        `[End of the history. The user's last message in it, repeated because it still holds unless their new message clearly changes it:]\n${words}`,
-      ];
-}
-
 export function historyResponseItems(
   messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
   context: string,
@@ -360,11 +324,6 @@ export function historyResponseItems(
         },
       ],
     })),
-    ...repeatedAtEnd(messages).map((text) => ({
-      type: "message",
-      role: "user" as const,
-      content: [{ type: "input_text", text }],
-    })),
   ];
 }
 
@@ -372,9 +331,7 @@ export function renderHistory(
   messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
   context: string,
 ): string {
-  return [context, ...messages.map(renderHistoricalMessage), ...repeatedAtEnd(messages)].join(
-    "\n\n",
-  );
+  return [context, ...messages.map(renderHistoricalMessage)].join("\n\n");
 }
 
 /** Estimated tokens of the larger of the injected and inline forms of a history. */
@@ -402,24 +359,12 @@ const CONVERSATION_KINDS = new Set([
   "handoff",
 ]);
 
-/** The same messages with the user's last one marked for repeating, unless it ends them anyway. */
-export function repeatingLast(
-  messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
-): ReadonlyArray<OrchestrationV2HistoricalMessage> {
-  const last = messages.findLastIndex(isFromUser);
-  return last === -1 || last === messages.length - 1
-    ? messages
-    : messages.with(last, { ...messages[last]!, repeatedAtEnd: true });
-}
-
 interface HistorySelectionInput {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
   readonly coverage: string;
   readonly omittedItems?: number;
   readonly omittedItemIds?: ReadonlyArray<string>;
   readonly budget: number;
-  /** Repeats the user's last message after the history, for an agent that goes on from it. */
-  readonly repeatLast?: boolean;
 }
 
 /** The larger of a message's injected and inline forms, with what joins it to the next. */
@@ -493,11 +438,9 @@ function selectWithin(
     input.omittedItems ?? 0,
     priorOmittedIds.slice(-MAX_LISTED_OMITTED_ITEMS),
   );
-  const repeating = input.repeatLast === true ? repeatingLast(messages) : messages;
-  const everything = [repeating, messages].find((all) => historyCost(all, whole) <= input.budget);
-  if (everything !== undefined)
+  if (historyCost(messages, whole) <= input.budget)
     return {
-      messages: everything,
+      messages,
       omittedItemIds: [],
       context: whole,
       omittedItems: input.omittedItems ?? 0,
@@ -521,12 +464,8 @@ function selectWithin(
       widestIds.length === 0 ? [] : omittedIds.slice(-widestIds.length),
     );
   const userMessages = messages.filter(isFromUser).length;
-  const repeatCost = jsonTokens(repeatedAtEnd(repeating)) + 32;
-  // Where room is short, the history itself needs it more.
-  const repeats = repeating !== messages && repeatCost <= input.budget / 16;
   let remaining =
     input.budget -
-    (repeats ? repeatCost : 0) -
     // Reserve the counters, notes and ID list at maximum width so the final context cannot exceed the budget.
     historyCost([], rankedContextFor(messages.length, maxOmitted, widestIds, userMessages)) -
     (userMessages === 0 ? 0 : jsonTokens(missingUserMessagesNote(userMessages, "later")));
@@ -577,9 +516,7 @@ function selectWithin(
     .filter((_, index) => !selected.has(index))
     .map((message) => message.itemId);
   const omittedItems = maxOmitted - selected.size;
-  const all = messages.flatMap((_, index) => selected.get(index) ?? []);
-  const kept =
-    repeats && selected.has(messages.findLastIndex(isFromUser)) ? repeatingLast(all) : all;
+  const kept = messages.flatMap((_, index) => selected.get(index) ?? []);
   const shortenedItems = kept.filter((message) => message.shortened !== undefined).length;
   return {
     messages: kept,

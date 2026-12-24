@@ -108,6 +108,8 @@ import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+const REPEAT = "\n\n[The user's last message before this switch,";
+
 const threadId = ThreadId.make("thread:provider-switch");
 const projectId = ProjectId.make("project:provider-switch");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
@@ -1367,8 +1369,16 @@ describe("context carry on a provider switch", () => {
         // What the destination received, as the route sends it.
         const delivered: ContextHandoffRenderedPayload = codexInjects
           ? { route: "native", items: result.injected as ReturnType<typeof historyResponseItems> }
-          : { route: "inline", context: sent.slice(0, sent.lastIndexOf("\n\nUser message:\n")) };
+          : { route: "inline", context: sent.slice(0, sent.lastIndexOf(REPEAT)) };
         if (codexInjects) assert.notInclude(sent, "ANSWER-6 ");
+        // In both forms the last thing before the new message, and not part of the approved history.
+        assert.isTrue(
+          sent.endsWith(
+            `clearly changes it:]\n${quotedText("Request 6")}\n\nUser message:\nSwitch 1`,
+          ),
+          sent.slice(-300),
+        );
+        assert.notInclude(JSON.stringify(delivered), REPEAT.trim());
         const deliveredDigest = yield* fingerprintHandoffPayload(
           { planId: "plan-a", threadId: carryThreadId, target: CODEX_MODEL_SELECTION },
           deliveredItemIds(record),
@@ -1488,7 +1498,7 @@ describe("context carry on a provider switch", () => {
         const deliveredDigest = yield* fingerprintHandoffPayload(
           { planId: "consent-a", threadId: carryThreadId, target: CODEX_MODEL_SELECTION },
           deliveredItemIds(record),
-          { route: "inline", context: sent.slice(0, sent.lastIndexOf("\n\nUser message:\n")) },
+          { route: "inline", context: sent.slice(0, sent.lastIndexOf(REPEAT)) },
         ).pipe(Effect.provide(Digest.layerWebCrypto));
         assert.equal(first?.outcome === "ready" ? first.payloadDigest : undefined, deliveredDigest);
       }),

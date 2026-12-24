@@ -115,6 +115,14 @@ fork, merge-back, rewind-summary and side-chat records deliver as they did befor
 Every delivered item is a heading that names its sender, then its text as one `quotedText` line,
 the format the chat replay after a compaction uses, so no item can pass for a message from the user. A line after the quote says again when the user did not write it. A summary names its writer and is quoted the same way.
 
+After a provider switch, the user's last message is repeated right before their new one
+(`switchRepeat`), because a model that reads a stop only in the history can take a vague "go on" for
+lifting it. The repeat is part of the turn's prompt, not of the history, so it is measured with the
+prompt and stands last in the injected and the inline form. Only a message the user typed in this
+thread is repeated. When their last one is an answer to a card or a review, attachments alone, or was
+imported or inherited, nothing is. Summaries, folder and machine moves, forks and merge-backs repeat
+nothing.
+
 - `messages` uses `selectHistory`: the user's newest messages in a share reserved for them, the
   latest request and answer and the first request, then conversation newest first, then tool output
   newest first. A message from the user is never kept when a newer one is missing, since that one
