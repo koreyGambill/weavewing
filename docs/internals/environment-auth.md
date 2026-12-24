@@ -51,6 +51,15 @@ above its ceiling. Inside MCP the credential sets the limits and tool
 parameters only pick targets; see
 [threadAccess](../../apps/server/src/mcp/threadAccess.ts).
 
+`/mcp` checks a credential once per request, and a call such as
+`weave_thread_wait` can stay open for a long time. So each client request is
+[raced against its session ending](../../apps/server/src/mcp/McpHttpServer.ts):
+when the session is revoked or expires, the call answers 401 and its tool is
+interrupted. A revocation made in the server reaches the call at once. One
+written by another process, such as `weavewing auth session revoke`, publishes
+nothing to the server, so a running call rereads its session every five
+seconds.
+
 These clients have no calling thread, so `/mcp` does not offer them tools that
 act as one, such as `request_secret` or `delegate_task`. Hiding is only
 discovery: the handlers still refuse such a call with

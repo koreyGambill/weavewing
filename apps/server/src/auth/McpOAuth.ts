@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSessionId,
   LEGACY_MCP_PEER_LINK_SOFTWARE_ID,
   MCP_PEER_LINK_SOFTWARE_ID,
   EnvironmentId,
@@ -23,6 +24,7 @@ import {
 import { DEFAULT_HOSTED_APP_URL } from "@weave/shared/hostedApp";
 import { encodeOAuthScope } from "@weave/shared/oauthScope";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -42,6 +44,7 @@ import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import * as SessionStore from "./SessionStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import {
   base64UrlDecodeUtf8,
@@ -676,6 +679,9 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(McpOAuth, make);
 
+/** How often a running /mcp call rereads its session, to see a revocation another process wrote. */
+export const MCP_SESSION_RECHECK_INTERVAL = Duration.seconds(5);
+
 export const layerMcpClientAuthenticator = Layer.effect(
   McpHttpServer.McpClientAuthenticator,
   Effect.gen(function* () {
@@ -689,7 +695,27 @@ export const layerMcpClientAuthenticator = Layer.effect(
         ),
       ),
     );
+    const sessions = yield* SessionStore.SessionStore;
     return McpHttpServer.McpClientAuthenticator.of({
+      awaitInvalidation: Effect.fn("McpHttpServer.McpClientAuthenticator.awaitInvalidation")(
+        function* (sessionId) {
+          const invalidated = sessions
+            .awaitInvalidation(AuthSessionId.make(sessionId))
+            .pipe(Effect.as(true));
+          const recheck = Effect.sleep(MCP_SESSION_RECHECK_INTERVAL).pipe(Effect.as(false));
+          // `weavewing auth session revoke` writes the row from another process, which wakes
+          // nothing here. Each restart of the wait rereads the row, so it starts over on a timer.
+          while (!(yield* Effect.raceFirst(invalidated, recheck))) {
+            // Still valid; wait again.
+          }
+        },
+        // A lookup that fails leaves the request to finish: the next one is verified again anyway.
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not watch an MCP client session for revocation.", {
+            cause,
+          }).pipe(Effect.andThen(Effect.never)),
+        ),
+      ),
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {
           return environmentAuth.authenticateMcpClient(request).pipe(

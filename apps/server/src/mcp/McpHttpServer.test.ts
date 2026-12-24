@@ -20,16 +20,26 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
+import {
+  HttpBody,
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServer,
+  HttpServerResponse,
+} from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ProjectService from "../project/ProjectService.ts";
@@ -43,6 +53,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -1500,6 +1511,138 @@ it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected cr
     ),
   );
 });
+
+it.effect.each([{ by: "this server" as const }, { by: "another process" as const }])(
+  "cuts off a client's call that is still running when $by revokes its session",
+  ({ by }) => {
+    const layerAuth = Layer.mergeAll(EnvironmentAuth.layer, McpSessionRegistry.layer).pipe(
+      Layer.provideMerge(
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(environmentId),
+        }),
+      ),
+      Layer.provideMerge(Sqlite.layerMemory),
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provideMerge(ServerEnvironment.layerIdentity),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-mcp-revoke-test-" })),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const issued = yield* auth.issueMcpClientSession({
+          label: "MCP revoke test",
+          access: "read-only",
+          peerLink: false,
+          client: { deviceType: "bot" },
+        });
+        const started = yield* Deferred.make<void>();
+        const interrupted = yield* Deferred.make<void>();
+        const WaitToolkit = Toolkit.make(
+          Tool.make("wait", {
+            description: "Waits until interrupted.",
+            success: Schema.Struct({ ok: Schema.Boolean }),
+            failure: OrchestratorMcpFailure,
+            failureMode: "return",
+            dependencies: [McpInvocationContext.McpInvocationContext],
+          }),
+        );
+        yield* HttpRouter.serve(
+          McpHttpServer.layerMcpTransport(
+            McpHttpServer.toolkitRegistration(
+              WaitToolkit,
+              McpToolAccess.toLayer(WaitToolkit, {
+                wait: McpToolAccess.reads(() =>
+                  Deferred.succeed(started, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                    Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+                  ),
+                ),
+              }),
+            ),
+          ).pipe(
+            Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+            Layer.provide(ServerSettings.layerTest()),
+          ),
+          { disableListenLog: true, disableLogger: true },
+        ).pipe(Layer.build);
+        const httpClient = yield* HttpClient.HttpClient;
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${issued.token}`,
+        };
+        const initialize = yield* httpClient.post("/mcp", {
+          headers,
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"revoke-test","version":"1.0.0"}}}`,
+            "application/json",
+          ),
+        });
+        expect(initialize.status).toBe(200);
+        const waiting = yield* httpClient
+          .post("/mcp", {
+            headers: {
+              ...headers,
+              "mcp-session-id": initialize.headers["mcp-session-id"]!,
+              "mcp-protocol-version": "2025-06-18",
+            },
+            body: HttpBody.text(
+              `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"wait","arguments":{}}}`,
+              "application/json",
+            ),
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(started);
+
+        if (by === "this server") {
+          yield* auth.revokeSession(issued.sessionId);
+        } else {
+          // `weavewing auth session revoke` writes the row and publishes nothing to this server.
+          const repository = yield* AuthSessions.AuthSessionRepository;
+          yield* repository.revoke({ sessionId: issued.sessionId, revokedAt: yield* DateTime.now });
+        }
+
+        // The call never finishes by itself, so an answer here can only be the cut-off.
+        const response = yield* Effect.raceFirst(
+          Fiber.join(waiting),
+          TestClock.adjust(McpOAuth.MCP_SESSION_RECHECK_INTERVAL).pipe(
+            Effect.andThen(TestClock.withLive(Effect.sleep("10 millis"))),
+            Effect.forever,
+          ),
+        );
+        expect(response.status).toBe(401);
+        expect(yield* response.json).toMatchObject({ error: "invalid_mcp_credential" });
+        yield* Deferred.await(interrupted);
+      }),
+    ).pipe(Effect.provide(layerAuth.pipe(Layer.provideMerge(NodeHttpServer.layerTest))));
+  },
+);
+
+it.effect("stops a response that is still streaming when its session is revoked", () =>
+  Effect.gen(function* () {
+    const revoked = yield* Deferred.make<void>();
+    const response = yield* McpHttpServer.cutOffWhen(Deferred.await(revoked))(
+      Effect.succeed(
+        HttpServerResponse.stream(
+          Stream.make(new TextEncoder().encode("first")).pipe(Stream.concat(Stream.never)),
+          { contentType: "text/event-stream" },
+        ),
+      ),
+    );
+    if (response.body._tag !== "Stream") return expect.fail("Expected a streamed body.");
+    expect(response.body.contentType).toBe("text/event-stream");
+    const reading = yield* Stream.runCollect(Stream.orDie(response.body.stream)).pipe(
+      Effect.map((chunks) => chunks.map((chunk) => new TextDecoder().decode(chunk))),
+      Effect.forkChild,
+    );
+
+    yield* Deferred.succeed(revoked, undefined);
+
+    // The source never ends, so the stream ending can only be the cut-off.
+    expect(yield* Fiber.join(reading)).toEqual(["first"]);
+  }),
+);
 
 it.effect("gives outside clients an upload URL on the origin their request reached", () =>
   Effect.scoped(
