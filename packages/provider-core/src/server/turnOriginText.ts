@@ -31,11 +31,13 @@ export function messageSender(message: SentMessage): string | null {
     : null;
 }
 
+/** Whether a message brings words of the user's, though Weavewing sends it. */
+export const bringsUsersAnswer = (origin: TurnOrigin | undefined): boolean =>
+  origin?.kind === "system" && origin.event === REVIEW_ANSWER_EVENT;
+
 /** A sender with "not the user", except where the message brings the user's own review answer. */
 export const deniedSender = (sender: string, origin: TurnOrigin | undefined) =>
-  origin?.kind === "system" && origin.event === REVIEW_ANSWER_EVENT
-    ? sender
-    : `${sender}, not the user`;
+  bringsUsersAnswer(origin) ? sender : `${sender}, not the user`;
 
 /** Who sent a message, as its heading or a retold line says it, or null for the user. */
 export function senderLabel(message: SentMessage): string | null {

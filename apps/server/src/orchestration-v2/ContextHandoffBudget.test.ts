@@ -268,13 +268,22 @@ describe("handoff budget", () => {
       sender: "another agent",
     });
     const stopText = `STOP do not deploy ${"w ".repeat(13_000)}until I say so`;
-    const history = (reports: number, answerChars = 20) => [
+    const reviewAnswer = { kind: "system" as const, event: "review answer" };
+    const stops = {
+      typed: message("stop", "user", stopText),
+      "in a review answer": {
+        ...message("stop", "user", renderTurnOriginText(reviewAnswer, stopText, null)),
+        origin: reviewAnswer,
+        sender: "Weavewing with the user's own answer",
+      },
+    };
+    const history = (reports: number, answerChars = 20, stop = stops.typed) => [
       message("first", "user", "First task"),
       message("yes", "user", "Yes, deploy it"),
       ...Array.from({ length: 12 }, (_, i) =>
         message(`old:${i}`, "user", `Old ${i} ${"w ".repeat(950)}`),
       ),
-      message("stop", "user", stopText),
+      stop,
       ...Array.from({ length: reports }, (_, i) => report(`report:${i}`, 14_000)),
       message("answer", "assistant", "a ".repeat(answerChars / 2)),
       message("latest", "user", "What is next?"),
@@ -286,11 +295,13 @@ describe("handoff budget", () => {
       { name: "four reports", messages: history(4) },
       { name: "five reports", messages: history(5) },
       { name: "a long answer", messages: history(1, 60_000) },
+      { name: "it in a review answer", messages: history(4, 20, stops["in a review answer"]) },
     ])("shortens a long correction instead of dropping it, with $name", ({ messages }) => {
       const selected = select(messages);
       const stop = selected.messages.find((item) => item.itemId === "stop")!;
       const rendered = renderHistory(selected.messages, selected.context);
-      const missing = stopText.length - stop.text.length;
+      const missing =
+        messages.find((item) => item.itemId === "stop")!.text.length - stop.text.length;
       assert.isAbove(missing, 0);
       assert.match(
         rendered,
