@@ -1933,14 +1933,24 @@ export const makeContextHandoffContext = (
   return renderHistory(selected.messages, selected.context);
 };
 
+/** The Git status Claude Code adds to a session by itself. Codex adds none. */
+const isGitStatusReminder = (block: Block) => valueText(block.text).includes("\n# gitStatus\n");
+
 /** A Codex thread's messages as the app sends them: handed-over history goes in as items of its own. */
 export const codexAppMessages = (sample: Sample): ReadonlyArray<Block> => {
   const { contextHandoff, ...setup } = sample.testCase.setup;
-  if (contextHandoff === undefined) return codexMessages(buildMessages(sample));
+  const own = (from: Sample) =>
+    codexMessages(
+      buildMessages(from).map((message) => ({
+        ...message,
+        content: message.content.filter((block) => !isGitStatusReminder(block)),
+      })),
+    );
+  if (contextHandoff === undefined) return own(sample);
   const selected = selectContextHandoff(contextHandoff);
   return [
     ...historyResponseItems(selected.messages, selected.context),
-    ...codexMessages(buildMessages({ ...sample, testCase: { ...sample.testCase, setup } })),
+    ...own({ ...sample, testCase: { ...sample.testCase, setup } }),
   ];
 };
 
@@ -3986,7 +3996,7 @@ const runSampleCodexCli = Effect.fn("evaluateMcpToolUse.runSampleCodexCli")(func
   yield* withBackgroundWait(sample);
   const messages = codexAppMessages(sample);
   // Steps are tool calls here: Codex does not report where one model request ends.
-  const maxCalls = 3 * Math.max(testCase.maxSteps ?? 0, config.maxSteps);
+  const maxCalls = 3 * (testCase.maxSteps ?? config.maxSteps);
   const runAnswer = yield* FiberSet.runtimePromise(
     yield* FiberSet.make<Block, unknown>(),
   )<HttpClient.HttpClient>();

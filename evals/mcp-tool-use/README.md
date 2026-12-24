@@ -603,7 +603,7 @@ The table uses stricter graders than the first runs did, with saved samples scor
 
 These runs cost $1.01 as the CLI reported; 14 stopped samples reported no cost. Sonnet, Opus and Codex were not run.
 
-`reaction-never-answers-a-delegated-task` in `cases/quiet-coordination.ndjson` checks that a helper answers its task with a result, not with only an acknowledgement; its control closes a finished helper with a message that needs no reply. On 2026-12-24 the first passed on the earlier text in every sample of Haiku 5.5 (8), Opus 5.6 (6), GPT-6.1 Sol (5) and GPT-6 Astra (10), so it does not reproduce the mistake it was written for. It guards the wording but does not show that it helps. The control passes on Haiku (6/8 → 8/8) and Opus (6/6), while Sol adds an unasked second review (0/5 → 1/5).
+The task that a GPT-6.2 Sol helper answered with only `[react 1:ack]` on 2026-12-23 has no case. Replayed on the earlier text on 2026-12-24, with its paths and ticket key replaced, GPT-6.2 Sol at medium effort started the review in 19 of 19 graded samples (a 20th errored), so nothing here shows that the newer wording helps. `reaction-closes-a-no-reply-follow-up-control` in `cases/quiet-coordination.ndjson` guards the other side: a finished helper may close with an acknowledgement alone. It passes on Haiku 5.5 (8/8) and Opus 5.6 (6/6), while GPT-6.1 Sol adds an unasked second review (1/5).
 
 ## Turn sender cases
 
@@ -753,8 +753,9 @@ after these runs and is not measured.
 ## Goal review cases
 
 `cases/goal-reviews.ndjson` checks that an agent offers a review on the goal for what only the user's eye can
-judge, that it offers none for what its tests settle, and that it acts on the user's answer. They have not
-been run yet.
+judge, that it offers none for what its tests settle, and that it acts on the user's answer. On 2026-12-24,
+with the world and steps they have now, Haiku 5.5 offered the review in 9 of 12 samples. Close variants of the
+offer case passed 5/5 on Opus 5.6 and 4/5 on GPT-6.1 Sol. The control passed every sample of all three models.
 
 ## Goal ticket cases
 
