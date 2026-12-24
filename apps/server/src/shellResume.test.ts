@@ -230,8 +230,9 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     },
   } as unknown as ThreadManagement.ThreadManagementService["Service"];
   const enrichment = yield* PubSub.unbounded();
-  const subscribe = (afterSequence?: number) =>
+  const subscribe = (afterSequence?: number, trimmed = false) =>
     subscribeOrchestrationV2Shell({
+      ...(trimmed ? { omitIdleSubagents: true, omitOlderSettled: true } : {}),
       ...(afterSequence === undefined ? {} : { afterSequence }),
       requestCompletionMarker: true,
     }).pipe(
@@ -251,8 +252,8 @@ const setup = Effect.fnUntraced(function* (seed: number) {
       } as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"]),
     );
   /** What a device that holds nothing gets. */
-  const fresh = Effect.gen(function* () {
-    const items = yield* (yield* subscribe()).pipe(
+  const fresh = Effect.fnUntraced(function* (trimmed = false) {
+    const items = yield* (yield* subscribe(undefined, trimmed)).pipe(
       Stream.takeUntil((item) => item.kind === "synchronized"),
       Stream.runCollect,
     );
@@ -300,10 +301,13 @@ it.effect.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
     Effect.gen(function* () {
       const world = yield* setup(seed);
       for (let index = 0; index < 25; index++) yield* world.write;
-      const first = yield* world.fresh;
+      // Real devices leave out idle helpers and older settled threads.
+      const trimmed = seed % 2 === 0;
+      const first = yield* world.fresh(trimmed);
       const devices = [first, first];
       const loadsBefore = world.fullLoads();
-      let fullLoadsToCompare = 0;
+      let compared = 0;
+      let fullLoads = 0;
 
       for (let round = 0; round < 12; round++) {
         for (let index = world.pick(25); index >= 0; index--) yield* world.write;
@@ -316,7 +320,10 @@ it.effect.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
           ON CONFLICT (projection_name) DO UPDATE SET last_sequence = excluded.last_sequence`;
         const device = world.pick(2);
         if (world.pick(3) === 0) world.onRead(world.write);
-        const items = yield* (yield* world.subscribe(devices[device]!.snapshotSequence)).pipe(
+        const items = yield* (yield* world.subscribe(
+          devices[device]!.snapshotSequence,
+          trimmed,
+        )).pipe(
           Stream.takeUntil((item) => item.kind === "synchronized"),
           Stream.runCollect,
         );
@@ -329,19 +336,42 @@ it.effect.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
         // What was written while the list was read follows live, from where the list ended.
         const head = yield* world.events.latestApplicationSequence;
         if (devices[device]!.snapshotSequence < head) {
-          const rest = yield* (yield* world.subscribe(devices[device]!.snapshotSequence)).pipe(
+          const rest = yield* (yield* world.subscribe(
+            devices[device]!.snapshotSequence,
+            trimmed,
+          )).pipe(
             Stream.takeUntil((item) => item.kind === "synchronized"),
             Stream.runCollect,
           );
           devices[device] = receive(devices[device]!, rest);
         }
-        fullLoadsToCompare += 1;
-        assert.deepEqual(shown(devices[device]!), shown(yield* world.fresh));
+        compared += 1;
+        fullLoads += 1;
+        const held = shown(devices[device]!);
+        const every = shown(yield* world.fresh());
+        if (trimmed) {
+          const wanted = shown(yield* world.fresh(true));
+          fullLoads += 1;
+          const ids = new Set(held.threads.map(({ id }) => id));
+          // It may still hold a row the trimmed list no longer has, as with live updates, but
+          // every row it holds is current and none is missing.
+          assert.includeMembers(
+            [...ids],
+            wanted.threads.map(({ id }) => id),
+          );
+          assert.deepEqual(
+            held.threads,
+            every.threads.filter(({ id }) => ids.has(id)),
+          );
+          assert.deepEqual(held.projects, every.projects);
+        } else {
+          assert.deepEqual(held, every);
+        }
       }
-      assert.isAbove(fullLoadsToCompare, 3);
+      assert.isAbove(compared, 3);
       assert.strictEqual(
         world.fullLoads() - loadsBefore,
-        fullLoadsToCompare,
+        fullLoads,
         "the returning device itself never needed the whole list",
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),

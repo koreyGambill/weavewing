@@ -43,6 +43,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -572,7 +573,21 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           );
           yield* decodeShellResumable(decoded(fleetShellResumeHttp));
           const fleetShellResume = { http: fleetShellResumeHttp, rows: 0 };
-          // A cursor too old to replay gets the snapshot in the same answer.
+          // A cursor too old to replay still resumes while the server knows which threads changed.
+          yield* decodeShellResumable(
+            decoded(yield* get(`/api/orchestration/shell?${clientShellResumeQuery(sequence)}`)),
+          );
+          // An event it did not write itself stands for a restart: now it gets the snapshot.
+          yield* (yield* SqlClient.SqlClient)`
+            INSERT INTO orchestration_events (
+              event_id, aggregate_kind, stream_id, stream_version, event_type,
+              occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+            ) VALUES (
+              'transfer:written-elsewhere', 'thread', ${THREAD_ID}, 1000000,
+              'provider-session.detached', '2026-06-04T00:00:00.000Z', 'server',
+              ${JSON.stringify({ providerSessionId: "elsewhere", detachedAt: "2026-06-04T00:00:00.000Z" })},
+              '{}', 2
+            )`;
           const staleShellReload = yield* readShell(clientShellResumeQuery(sequence));
           assert.equal(staleShellReload.rows, fleetShell.rows);
           // When that request fails, the socket tells the client to reload, with no snapshot.
