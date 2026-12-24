@@ -502,12 +502,18 @@ const ReviewFact = TrimmedNonEmptyString.check(Schema.isMaxLength(160));
 const MAX_REVIEW_FACTS = 6;
 const MAX_REVIEW_FILES = 12;
 const MAX_REVIEW_RESULTS = 6;
+/** `digest` is of the content when offered, by which the same thing is known under any name. */
+export const GoalReviewFile = Schema.Struct({
+  ...GoalResultFile.fields,
+  digest: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+});
+export type GoalReviewFile = typeof GoalReviewFile.Type;
 /** What an agent asks the user's eye for, with what there is to look at. */
 export const GoalReviewOffer = Schema.Struct({
   question: GoalReviewQuestion,
   /** Why only the user can answer it. */
   why: Schema.optionalKey(ReviewWhy),
-  files: Schema.Array(GoalResultFile).check(Schema.isMaxLength(MAX_REVIEW_FILES)),
+  files: Schema.Array(GoalReviewFile).check(Schema.isMaxLength(MAX_REVIEW_FILES)),
   /** Results from the goal's page, as they were when offered. */
   results: Schema.Array(
     Schema.Struct({

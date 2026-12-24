@@ -1,4 +1,4 @@
-import type { GoalResultFile, ThreadId } from "@weave/contracts";
+import type { GoalResultFile, GoalReviewFile, ThreadId } from "@weave/contracts";
 import { isNetworkPath } from "@weave/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -10,7 +10,10 @@ import * as Hex from "effect/encoding/Hex";
 
 import { openMediaFile, readMediaFileHeader } from "../../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../../attachmentPaths.ts";
-import { createDeterministicAttachmentId } from "../../attachmentStore.ts";
+import {
+  createDeterministicAttachmentId,
+  resolveAttachmentPathById,
+} from "../../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../../config.ts";
 import { isImageBytes } from "../../htmlRender/imageBytes.ts";
@@ -31,6 +34,12 @@ export class GoalPictures extends Context.Service<
       readonly files: ReadonlyArray<GoalResultFile>;
       readonly mayRead: boolean;
     }) => Effect.Effect<ReadonlyArray<GoalResultFile>>;
+    /** Adds the digest of each file's content, where the caller may read it and it is at hand. */
+    readonly identify: (input: {
+      readonly files: ReadonlyArray<GoalResultFile>;
+      readonly mayRead: boolean;
+    }) => Effect.Effect<ReadonlyArray<GoalReviewFile>>;
+    readonly digestText: (text: string) => Effect.Effect<string>;
   }
 >()("weave/orchestration-v2/groups/GoalPictures") {}
 
@@ -65,7 +74,49 @@ export const layer = Layer.effect(
       return attachmentId;
     }, Effect.scoped);
 
+    const sha256 = (bytes: Uint8Array) =>
+      digest.digest(Digest.sha256, bytes).pipe(Effect.map(Hex.encode));
+    /** `file` is a resolved path, so what was checked is what is read. */
+    const digestOf = Effect.fn("GoalPictures.digestOf")(function* (file: string) {
+      const opened = yield* openMediaFile(file);
+      if (!opened || opened.info.size > BigInt(MAX_PICTURE_BYTES)) return undefined;
+      return yield* sha256(yield* readMediaFileHeader(file, opened, Number(opened.info.size)));
+    }, Effect.scoped);
+    /** Where a file's content is: the kept copy, or its own place when the caller may read that. */
+    const contentOf = Effect.fn("GoalPictures.contentOf")(function* (
+      { attachmentId, path: named }: GoalResultFile,
+      mayRead: boolean,
+    ) {
+      const kept =
+        attachmentId === undefined
+          ? null
+          : resolveAttachmentPathById({ attachmentsDir, attachmentId });
+      if (kept !== null) return yield* fileSystem.realPath(kept);
+      if (!mayRead || named === undefined || !path.isAbsolute(named) || isNetworkPath(named))
+        return undefined;
+      const file = yield* fileSystem.realPath(named);
+      return (yield* isServerInternalPath(file)) ? undefined : file;
+    });
+
     return GoalPictures.of({
+      digestText: Effect.fn("GoalPictures.digestText")((text: string) =>
+        sha256(new TextEncoder().encode(text)).pipe(Effect.orDie),
+      ),
+      identify: Effect.fn("GoalPictures.identify")(({ files, mayRead }) =>
+        Effect.forEach(
+          files,
+          (file) =>
+            contentOf(file, mayRead).pipe(
+              Effect.flatMap((content) =>
+                content === undefined ? Effect.undefined : digestOf(content),
+              ),
+              Effect.map((known) => (known === undefined ? file : { ...file, digest: known })),
+              // A file that is gone or unreadable is still offered, only without its digest.
+              Effect.orElseSucceed(() => file),
+            ),
+          { concurrency: 4 },
+        ),
+      ),
       keep: Effect.fn("GoalPictures.keep")(({ threadId, files, mayRead }) =>
         Effect.forEach(
           files,
@@ -73,6 +124,7 @@ export const layer = Layer.effect(
             const source = file.path;
             if (
               !mayRead ||
+              file.attachmentId !== undefined ||
               source === undefined ||
               !path.isAbsolute(source) ||
               isNetworkPath(source) ||

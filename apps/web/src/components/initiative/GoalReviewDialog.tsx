@@ -13,14 +13,13 @@ import { flushSync } from "react-dom";
 import { useAssetUrlState } from "../../assets/assetUrls";
 import { cn, randomUUID } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
-import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Textarea } from "../ui/textarea";
 import { GoalAge } from "./GoalAnswers";
 import { ContributorLink, PhaseDocument } from "./GoalPhaseList";
 import { isPicture, type PhaseFile } from "./goalPhases.logic";
-import { pictureResource } from "./GoalPictureGallery";
+import { pictureResource, PictureViewer } from "./GoalPictureGallery";
 import {
   answerLabel,
   EMPTY_DRAFT,
@@ -60,7 +59,7 @@ function Pin({
   const place = { left: `${pin.x * 100}%`, top: `${pin.y * 100}%` };
   if (!onMove)
     return (
-      <span aria-hidden className={look} style={place}>
+      <span aria-hidden className={cn(look, "pointer-events-none")} style={place}>
         {number}
       </span>
     );
@@ -100,6 +99,7 @@ function Stage({
   environmentId,
   pins,
   marking,
+  onLook,
   onPin,
   onMove,
   onRemove,
@@ -108,6 +108,7 @@ function Stage({
   environmentId: EnvironmentId;
   pins: ReviewDraft["pins"];
   marking: boolean;
+  onLook: () => void;
   onPin: (x: number, y: number) => void;
   onMove: (at: number, pin: ReviewDraft["pins"][number]) => void;
   onRemove: (at: number) => void;
@@ -116,7 +117,6 @@ function Stage({
   const resource = pictureResource(file);
   const url = useAssetUrlState(environmentId, resource);
   const [broken, setBroken] = useState(false);
-  const [large, setLarge] = useState(false);
   function onPointerDown(event: PointerEvent<HTMLSpanElement>) {
     if (event.button !== 0) return;
     if (!marking) return;
@@ -142,7 +142,7 @@ function Stage({
       ) : (
         url._tag === "Success" && (
           <span
-            className={cn("relative block w-fit", marking ? "cursor-crosshair" : "cursor-zoom-in")}
+            className={cn("relative block w-fit", marking && "cursor-crosshair")}
             onPointerDown={onPointerDown}
           >
             <img
@@ -151,8 +151,15 @@ function Stage({
               draggable={false}
               className="block max-h-[34dvh] sm:max-h-[min(26rem,46dvh)] max-w-full select-none"
               onError={() => setBroken(true)}
-              onClick={() => !marking && setLarge(true)}
             />
+            {!marking && (
+              <button
+                type="button"
+                aria-label={`Look at ${file.name} closely`}
+                className="absolute inset-0 cursor-zoom-in outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={onLook}
+              />
+            )}
             {pins.map(
               (pin, at) =>
                 pin.file === index && (
@@ -167,26 +174,6 @@ function Stage({
             )}
           </span>
         )
-      )}
-      {large && resource && (
-        <ExpandedImageDialog
-          preview={{
-            index: 0,
-            images: [
-              {
-                src: null,
-                name: file.name,
-                actionsSource: {
-                  kind: "image",
-                  name: file.name,
-                  src: null,
-                  asset: { environmentId, resource },
-                },
-              },
-            ],
-          }}
-          onClose={() => setLarge(false)}
-        />
       )}
     </div>
   );
@@ -350,6 +337,7 @@ function ReviewBody({
   const pictures = files.flatMap((file, index) => (isPicture(file) ? [{ file, index }] : []));
   const documents = files.filter((file) => !isPicture(file));
   const [shown, setShown] = useState(pictures[0]?.index);
+  const [large, setLarge] = useState(false);
   const picture = pictures.find(({ index }) => index === shown);
   const facts = reviewFacts(offer);
   const isOpen = review.state === "open";
@@ -399,6 +387,7 @@ function ReviewBody({
               key={picture.index}
               {...{ picture, environmentId, pins }}
               marking={isOpen && draft.marking}
+              onLook={() => setLarge(true)}
               onPin={addPin}
               onMove={(at, pin) => change({ ...draft, pins: draft.pins.with(at, pin) })}
               onRemove={(at) => change({ ...draft, pins: draft.pins.toSpliced(at, 1) })}
@@ -419,6 +408,17 @@ function ReviewBody({
               </span>
             </div>
           </div>
+        )}
+        {large && (
+          <PictureViewer
+            files={pictures.map(({ file }) => file)}
+            index={Math.max(
+              0,
+              pictures.findIndex(({ index }) => index === shown),
+            )}
+            environmentId={environmentId}
+            onClose={() => setLarge(false)}
+          />
         )}
         {documents.length > 0 && (
           <ul aria-label="Documents" className="flex flex-wrap gap-x-4 gap-y-1">

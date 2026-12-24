@@ -553,6 +553,18 @@ A review lists its new findings first, then what earlier reviews had found. A fi
 only when a reviewer whose turn began after the fix said so. Until then it has a grey tick, because only the agent that made it says that
 it works. A review from before reviewers were asked about this shows only its own findings.
 
+An agent can offer you a **review** when only your eye can judge something, such as how a page reads. A
+purple eye marks the goal, with a number for more than one. A review never waits for you: the work goes on,
+and the goal does not count as needing you. Under **You**, choose **Review** to open it, or **No need** to
+dismiss it. An opened review shows its question, the pictures, and what the agent says is proven and what
+is not. Press a picture to see it large. Answer **Looks good**, or choose **Something is off**, press the
+picture to set numbered pins, and write what is wrong. The agent gets your words exactly as you wrote them.
+It is not told about **No need**. The rest of the arc's reviews follow one another.
+
+The same review does not come back after you answered it, not from another agent or under another file name.
+It takes something new to look at, such as a changed picture or document, or a result with another outcome.
+Only you can answer a review. Answered and withdrawn ones stay under **Decisions**, also when the goal is done.
+
 **Evidence** is a timeline of the results and pictures from the phases, newest first, above the goal's
 checks. Nothing leaves it. An agent can name what a piece of evidence shows, such as "Phone screens".
 Newer evidence with that name moves the older piece from **Latest** to **Earlier**, which says when it was

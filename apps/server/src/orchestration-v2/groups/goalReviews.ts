@@ -8,7 +8,7 @@ import {
   GroupId,
   IsoDateTime,
   MAX_OPEN_GOAL_REVIEWS,
-  type GoalResultFile,
+  type GoalReviewFile,
   type Group,
   type GroupCommand,
   type GroupMembershipActor,
@@ -113,13 +113,22 @@ export const readGoalReviews = Effect.fn("goalReviews.read")(function* (
 const sameWords = (text: string) => text.trim().replaceAll(/\s+/g, " ").toLowerCase();
 const refuse = (reason: GroupError["reason"]) => new GroupError({ reason });
 
-/** What a review shows, so that the same things under other words are known again. */
-const evidenceOf = ({ files, results }: Pick<GoalReviewOffer, "files" | "results">) => [
-  ...files.map(({ attachmentId, artifactId, path, name }) =>
-    attachmentId !== undefined ? attachmentId : (artifactId ?? path ?? name),
-  ),
-  ...results.map(({ sequence }) => `result:${sequence}`),
-];
+/**
+ * Whether two files are the same thing to look at. Their content decides, whoever offers it and
+ * whatever it is called; where either could not be read, only the place it lies in can.
+ */
+const isSameFile = (a: GoalReviewFile, b: GoalReviewFile) =>
+  a.digest !== undefined && b.digest !== undefined
+    ? a.digest === b.digest
+    : (a.path !== undefined && a.path === b.path) ||
+      (a.attachmentId !== undefined && a.attachmentId === b.attachmentId) ||
+      (a.artifactId !== undefined && a.artifactId === b.artifactId);
+
+type ShownResult = GoalReviewOffer["results"][number];
+/** A result told again in the same words is nothing new; another outcome is. */
+const isSameResult = (a: ShownResult, b: ShownResult) =>
+  a.sequence === b.sequence ||
+  (a.kind === b.kind && a.result === b.result && sameWords(a.headline) === sameWords(b.headline));
 
 /** One question, because the user answers with one press. */
 function isOneQuestion(text: string) {
@@ -131,14 +140,16 @@ function isOneQuestion(text: string) {
  * to look at, and what they waved away does not return under another question.
  */
 function alreadyAnswered(offer: GoalReviewOffer, reviews: readonly GoalReview[]) {
-  const shows = evidenceOf(offer);
-  return reviews.some((review) => {
-    if (review.state !== "answered") return false;
-    const seen = new Set(evidenceOf(review.offer));
-    if (!shows.every((key) => seen.has(key))) return false;
+  const showsSomething = offer.files.length + offer.results.length > 0;
+  return reviews.some(({ state, answer, offer: past }) => {
+    if (state !== "answered") return false;
+    const isKnown =
+      offer.files.every((file) => past.files.some((seen) => isSameFile(file, seen))) &&
+      offer.results.every((result) => past.results.some((seen) => isSameResult(result, seen)));
+    if (!isKnown) return false;
     return (
-      sameWords(review.offer.question) === sameWords(offer.question) ||
-      (review.answer?.kind === "no_need" && shows.length > 0)
+      sameWords(past.question) === sameWords(offer.question) ||
+      (answer?.kind === "no_need" && showsSomething)
     );
   });
 }
@@ -146,7 +157,7 @@ function alreadyAnswered(offer: GoalReviewOffer, reviews: readonly GoalReview[])
 /** Turns the results an offer names into what the user sees of them, with their files. */
 const resolveOffer = Effect.fn("goalReviews.resolveOffer")(function* (
   command: Extract<GoalReviewCommand, { type: "group.offer-review" }>,
-  files: ReadonlyArray<GoalResultFile>,
+  kept: ReadonlyArray<GoalReviewFile> | undefined,
   results: readonly PhaseResult[],
 ) {
   const question = command.offer.question.trim();
@@ -156,11 +167,17 @@ const resolveOffer = Effect.fn("goalReviews.resolveOffer")(function* (
     return result === undefined ? refuse("review-result") : Effect.succeed(result);
   });
   const { why, proven = [], unproven = [] } = command.offer;
-  const all = [...files, ...named.flatMap(({ report }) => report.files ?? [])];
+  const all: ReadonlyArray<GoalReviewFile> = kept ?? [
+    ...(command.offer.files ?? []),
+    ...named.flatMap(({ report }) => report.files ?? []),
+  ];
+  const files = all.filter(
+    (file, index) => !all.slice(0, index).some((earlier) => isSameFile(file, earlier)),
+  );
   return {
     question,
     ...(why === undefined ? {} : { why }),
-    files: all.slice(0, 12),
+    files: files.slice(0, 12),
     results: named.map(({ sequence, report }) => ({
       sequence,
       kind: report.kind,
@@ -182,7 +199,8 @@ export const decideReview = Effect.fn("goalReviews.decide")(function* (input: {
   readonly goal: Group;
   readonly leads: boolean;
   readonly mayReport: boolean;
-  readonly files: ReadonlyArray<GoalResultFile>;
+  /** The offer's files with their copies and digests, once the server has taken them. */
+  readonly kept?: ReadonlyArray<GoalReviewFile> | undefined;
   readonly results: readonly PhaseResult[];
   readonly reviews: readonly GoalReview[];
 }) {
@@ -214,7 +232,7 @@ export const decideReview = Effect.fn("goalReviews.decide")(function* (input: {
   if (!input.mayReport) return yield* refuse("evidence-not-member");
   if (goal.status === "dropped") return yield* refuse("review-goal-dropped");
   if (review !== undefined) return yield* refuse("review-closed");
-  const offer = yield* resolveOffer(command, input.files, input.results);
+  const offer = yield* resolveOffer(command, input.kept, input.results);
   const open = reviews.filter(({ state }) => state === "open");
   if (open.some((other) => sameWords(other.offer.question) === sameWords(offer.question)))
     return yield* refuse("review-open");
@@ -223,10 +241,22 @@ export const decideReview = Effect.fn("goalReviews.decide")(function* (input: {
   return { goalId, reviewId, change: { type: "offered" as const, offer } };
 });
 
-/** What the goal itself says of its reviews after a step: only the open ones, by their question. */
-export function openReviewsAfter(goal: Group, { reviewId, change }: GoalReviewEntry, now: string) {
-  const others = (goal.openReviews ?? []).filter(({ id }) => id !== reviewId);
-  return change.type === "offered"
-    ? [...others, { id: reviewId, question: change.offer.question, offeredAt: now }]
-    : others;
+/**
+ * What the goal itself says of its reviews after a step: only the open ones, by their question. It
+ * comes from the history, because a server from before reviews drops it when it edits the goal.
+ */
+export function openReviewsAfter(
+  reviews: readonly GoalReview[],
+  { reviewId, change }: GoalReviewEntry,
+  now: string,
+) {
+  const others = reviews.flatMap(({ id, state, offer, offeredAt }) =>
+    state === "open" && id !== reviewId ? [{ id, question: offer.question, offeredAt }] : [],
+  );
+  return [
+    ...others.toReversed(),
+    ...(change.type === "offered"
+      ? [{ id: reviewId, question: change.offer.question, offeredAt: now }]
+      : []),
+  ];
 }

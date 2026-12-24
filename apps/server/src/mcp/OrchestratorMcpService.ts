@@ -1610,6 +1610,27 @@ const make = Effect.gen(function* () {
   ): GroupService.KeepFiles | undefined =>
     goalPictures &&
     ((files) => goalPictures.keep({ threadId, files, mayRead: runtimeMode === "full-access" }));
+  /** Keeps a review's pictures and notes what every file holds, an artifact's text included. */
+  const identifyFiles =
+    (threadId: ThreadId, runtimeMode: string): GroupService.KeepFiles =>
+    (files) =>
+      Effect.gen(function* () {
+        const keep = keepPictures(threadId, runtimeMode);
+        if (keep === undefined || goalPictures === undefined) return files;
+        const kept = yield* goalPictures.identify({
+          files: yield* keep(files),
+          mayRead: runtimeMode === "full-access",
+        });
+        return yield* Effect.forEach(kept, (file) =>
+          file.artifactId === undefined
+            ? Effect.succeed(file)
+            : threadWorkspace.artifactRead({ threadId, id: file.artifactId }).pipe(
+                Effect.flatMap(({ content }) => goalPictures.digestText(content)),
+                Effect.map((digest) => ({ ...file, digest })),
+                Effect.orElseSucceed(() => file),
+              ),
+        );
+      });
   const requireGroups = Effect.fromOption(groupService).pipe(
     Effect.mapError(() =>
       failure("orchestration_error", "Arcs, goals and folders are unavailable."),
@@ -4651,7 +4672,7 @@ const make = Effect.gen(function* () {
           { kind: "thread", threadId: scope.thread.threadId, environmentId: scope.environmentId },
           undefined,
           callerRecordingRunId(scope, parent),
-          keepPictures(parent.thread.id, limits.runtimeMode),
+          identifyFiles(parent.thread.id, limits.runtimeMode),
         )
         .pipe(
           Effect.mapError((cause) =>

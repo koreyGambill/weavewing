@@ -738,6 +738,12 @@ recorded nothing in its one sample of the other case. Reviewers put the revision
 which keeps it from ever replacing anything, so the request now says to leave it out. That sentence came
 after these runs and is not measured.
 
+## Goal review cases
+
+`cases/goal-reviews.ndjson` checks that an agent offers a review on the goal for what only the user's eye can
+judge, that it offers none for what its tests settle, and that it acts on the user's answer. They have not
+been run yet.
+
 ## Goal reporting
 
 From the eval package, run:

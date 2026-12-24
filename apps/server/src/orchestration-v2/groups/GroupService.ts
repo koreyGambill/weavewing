@@ -4,7 +4,7 @@ import {
   GroupImportInput,
   GroupMembershipActor,
   GroupMembershipId,
-  type GoalResultFile,
+  type GoalReviewFile,
   type GoalReviews,
   type GroupCommand,
   type GroupCommandResult,
@@ -132,7 +132,7 @@ function completionCheckReporting(
   return `Goal ${goalId} was marked done with ${remaining} unresolved ${remaining === 1 ? "check" : "checks"}. Read weave_group_list by goalId and mention any gaps in your reply. Use add_evidence with this completion sequence for later results. Do not reopen the goal solely to report them.`;
 }
 
-type ReportFiles = ReadonlyArray<GoalResultFile>;
+type ReportFiles = ReadonlyArray<GoalReviewFile>;
 export type KeepFiles = (files: ReportFiles) => Effect.Effect<ReportFiles>;
 
 export class GroupService extends Context.Service<
@@ -382,11 +382,11 @@ const make = Effect.gen(function* () {
         before.memberships.some(
           (link) => link.groupId === groupId && link.relation === "member" && isActor(link.thread),
         ),
-      files: kept ?? offers?.files ?? [],
+      kept,
       results: offers?.results?.length ? yield* readPhaseResults(sql, arc.id, groupId) : [],
       reviews,
     });
-    return { goal, arc, entry, review: reviews.find(({ id }) => id === command.reviewId) };
+    return { goal, arc, entry, reviews };
   });
 
   const mutations = yield* Semaphore.make(1);
@@ -410,9 +410,9 @@ const make = Effect.gen(function* () {
           files = yield* keepFiles(command.report.files);
         }
         const offer = commands.find((item) => item.type === "group.offer-review");
-        if (offer?.offer.files !== undefined && recorded.length === 0) {
-          yield* checkReview(yield* list(), commands, offer, input.actor);
-          files = yield* keepFiles(offer.offer.files);
+        if (offer !== undefined && recorded.length === 0) {
+          const { entry } = yield* checkReview(yield* list(), commands, offer, input.actor);
+          if (entry.change.type === "offered") files = yield* keepFiles(entry.change.offer.files);
         }
       }
       const result = yield* commitGroupChange(
@@ -503,7 +503,7 @@ const make = Effect.gen(function* () {
           const reviewed =
             input.type === "dispatch" ? input.request.commands.find(isReviewCommand) : undefined;
           if (input.type === "dispatch" && reviewed !== undefined) {
-            const { goal, arc, entry, review } = yield* checkReview(
+            const { goal, arc, entry, reviews } = yield* checkReview(
               before,
               input.request.commands,
               reviewed,
@@ -521,10 +521,11 @@ const make = Effect.gen(function* () {
               review: {
                 initiativeId: arc.id,
                 entry,
-                open: openReviewsAfter(goal, entry, now),
+                open: openReviewsAfter(reviews, entry, now),
               },
               ...recording,
             });
+            const review = reviews.find(({ id }) => id === entry.reviewId);
             if (entry.change.type === "answered" && review !== undefined)
               yield* recordReviewAnswer(
                 sql,
