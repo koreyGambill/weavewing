@@ -8051,6 +8051,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         plan.find((detail) => detail.startsWith(`SEARCH ${alias} `)) ?? "";
       assert.include(lookup("item"), "turn_items_shell_pending_idx");
       assert.include(lookup("link_request"), "turn_items_waiting_link_idx");
+      // One pass over the few unsettled provider threads, not a row read for each thread listed.
+      assert.equal(lookup("provider_thread"), "");
+      assert.isTrue(
+        plan.some((detail) =>
+          /^SCAN provider_thread USING INDEX \w*provider_threads_unsettled_idx/.test(detail),
+        ),
+        plan.join("\n"),
+      );
     }),
   );
 
@@ -13027,6 +13035,114 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* syncPullRequests("unwatched", [link]);
       assert.deepEqual((yield* store.getThreadShell(threadId))?.pendingBackgroundTasks, []);
       assert.equal(yield* phase, "completed");
+    }),
+  );
+
+  it.effect("the shell index finds the background work that a lookup per thread finds", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const at = DateTime.makeUnsafe("2026-12-24T12:00:00.000Z");
+      const task = { taskId: "watch", kind: "monitor" as const, awaited: true as const };
+      const addThread = (name: string, archivedAt: DateTime.Utc | null = null) => {
+        const threadId = ThreadId.make(`thread:background-work:${name}`);
+        return store
+          .apply({
+            id: EventId.make(`event:background-work:${name}`),
+            type: "thread.created",
+            threadId,
+            occurredAt: at,
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: threadId,
+              projectId: ProjectId.make("project:background-work"),
+              title: name,
+              providerInstanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: at,
+              updatedAt: at,
+              archivedAt,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          })
+          .pipe(Effect.as(threadId));
+      };
+      const addSession = (
+        threadId: ThreadId,
+        status: "active" | "idle",
+        work: { readonly pendingBackgroundTasks?: ReadonlyArray<typeof task> },
+        name = "",
+      ) =>
+        store.apply({
+          id: EventId.make(`event:${threadId}:session${name}`),
+          type: "provider-thread.updated",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: at,
+          payload: {
+            id: ProviderThreadId.make(`provider-${threadId}${name}`),
+            driver,
+            providerInstanceId,
+            providerSessionId: null,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status,
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            ...work,
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+      const withWork: Array<ThreadId> = [];
+      for (const status of ["active", "idle"] as const) {
+        yield* addSession(yield* addThread(`${status}-unset`), status, {});
+        yield* addSession(yield* addThread(`${status}-none`), status, {
+          pendingBackgroundTasks: [],
+        });
+        const working = yield* addThread(`${status}-task`);
+        yield* addSession(working, status, { pendingBackgroundTasks: [task] });
+        withWork.push(working);
+      }
+      yield* addThread("no-session");
+      yield* addSession(yield* addThread("archived", at), "idle", {
+        pendingBackgroundTasks: [task],
+      });
+      const second = yield* addThread("second-session");
+      yield* addSession(second, "active", { pendingBackgroundTasks: [] });
+      yield* addSession(second, "idle", { pendingBackgroundTasks: [task, task] }, ":2");
+      withWork.push(second);
+
+      const lookedUp = (yield* sql<{ readonly thread_id: string }>`
+        SELECT t.thread_id FROM orchestration_v2_projection_threads t
+        WHERE t.project_id = 'project:background-work' AND t.archived_at IS NULL
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_provider_threads provider_thread
+            WHERE provider_thread.thread_id = t.thread_id
+              AND json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+          )
+      `).map((row) => row.thread_id);
+      const live = (yield* store.listActiveShellIndex())
+        .filter((entry) => entry.projectId === "project:background-work" && entry.mayBeLive)
+        .map((entry) => entry.id);
+      assert.sameMembers(live, lookedUp);
+      assert.sameMembers(live, withWork);
     }),
   );
 
