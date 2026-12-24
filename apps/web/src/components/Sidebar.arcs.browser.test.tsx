@@ -7,6 +7,7 @@ import {
   type GroupProjection,
   IsoDateTime,
   RuntimeRequestId,
+  WS_METHODS,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
@@ -24,11 +25,13 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
+  answerStream,
   dispatchedCommands,
   emitThreadShell,
   ENVIRONMENT_ID,
   type FakeDriver,
   type FakeThread,
+  goOffline,
   installFakeEnvironment,
   PROJECT_ID,
   publishGroups,
@@ -580,6 +583,45 @@ it("shows a blocked goal on its thread's row, and on the arc once no row or symb
   await expect
     .element(page.getByRole("button", { name: /^Open Thread loose, blocked/ }))
     .toBeVisible();
+});
+
+it("keeps the arcs, folders and marks of a computer that stops answering, and asks nothing there", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountArcs(stack, { blockedGoal: "with thread", markedGoals: 1, nested: true });
+  const arc = page.getByTestId("sidebar-arc-heading").filter({ hasText: /^Led arc/ });
+  await expect.element(arc.getByRole("img", { name: "2 need you" })).toBeVisible();
+
+  const offline = stack.use(await act(() => goOffline()));
+  await expect
+    .element(arc.getByRole("img", { name: "1 blocked, last known", exact: true }))
+    .toBeVisible();
+  const why = /isn't answering, so this is the last known state/;
+  await expect
+    .element(arc.getByRole("button", { name: "Led arc" }))
+    .toHaveAccessibleDescription(why);
+  await expect
+    .element(page.getByRole("button", { name: "Shelf", exact: true }))
+    .toHaveAccessibleDescription(why);
+  await expect
+    .element(
+      page.getByRole("img", { name: "Blocked: Waits for the app store (last known)" }).first(),
+    )
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("img", { name: "State unknown, its computer is offline" }).first())
+    .toBeVisible();
+  expect(document.querySelector("[data-sidebar-needs]")).toBeNull();
+  expect(document.querySelector('[data-work-status="needs you"]')).toBeNull();
+
+  // Back, but silent about its groups: the lead asks again, and the goal's old mark still counts no more.
+  using _silent = answerStream(WS_METHODS.groupsSubscribe);
+  offline[Symbol.dispose]();
+  await expect
+    .element(arc.getByRole("img", { name: "1 needs you", exact: true }), { timeout: 10_000 })
+    .toBeVisible();
+  await expect
+    .element(arc.getByRole("button", { name: "Led arc" }))
+    .toHaveAccessibleDescription(why);
 });
 
 it("marks an arc whose blocked goal has no thread", async () => {

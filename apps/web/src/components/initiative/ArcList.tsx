@@ -35,6 +35,7 @@ const passOn = () => {};
 /** One arc and, while it is open, its goals in the order they are recorded in. */
 export const ArcBranch = memo(function ArcBranch({
   view,
+  computer,
   open,
   matching,
   finishedShown,
@@ -50,6 +51,8 @@ export const ArcBranch = memo(function ArcBranch({
   onFocusRow,
 }: {
   view: ArcView;
+  /** Its computer in as few letters as tell it apart; absent while there is one. */
+  computer: string | undefined;
   open: boolean;
   /** The goals a search found, finished ones among them; null while nothing is searched. */
   matching: ReadonlySet<string> | null;
@@ -117,9 +120,10 @@ export const ArcBranch = memo(function ArcBranch({
             {environmentLabel && <p>On {environmentLabel}</p>}
           </TooltipPopup>
         </Tooltip>
-        {/* Only what the name leaves free. */}
-        <span className="min-w-0 flex-1 basis-0 truncate text-2xs leading-6 text-muted-foreground">
-          {environmentLabel}
+        {/* Only what the arc's name leaves free. One that does not fit wraps out of sight whole. */}
+        <span className="flex h-6 min-w-0 flex-1 basis-0 flex-wrap overflow-hidden text-2xs leading-6 text-muted-foreground">
+          <span className="h-6 w-0" />
+          <span className="whitespace-nowrap">{computer}</span>
         </span>
         {doubt && (
           <Tooltip>

@@ -4,10 +4,15 @@ import {
   type EnvironmentId,
   type GroupProjection,
 } from "@weave/contracts";
+import { keepLastKnownGroups } from "@weave/client-runtime/goals";
+import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
+import { sessionDeniesScope } from "@weave/client-runtime/state/session";
 import { knownGroups } from "@weave/client-runtime/thread-activity";
 import { createGroupEnvironmentAtoms } from "@weave/client-runtime/state/groups";
 import { createEnvironmentRpcSubscriptionAtomFamily } from "@weave/client-runtime/state/runtime";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSummaries } from "./presentation";
 import { environmentSession, sessionHasScope } from "./session";
@@ -49,6 +54,26 @@ export const groupProjectionsAtom = Atom.make((get) => {
     if (snapshot !== null) result.set(environmentId, snapshot);
   }
   return result;
+});
+
+/**
+ * Those of the sidebar, which keeps the last known groups of a computer that stops answering, so its
+ * rows stay where they are over a short interruption. Only in memory, and until access is refused.
+ */
+export const sidebarGroupProjectionsAtom = Atom.make((get) => {
+  const before = get.self<ReadonlyMap<EnvironmentId, GroupProjection>>();
+  const connected = get(environmentSummaries.connectedEnvironmentIdsAtom);
+  const now = [...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))].map((id) => {
+    const session = get(environmentSession.sessionStateAtom(id));
+    if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return [id, "refused"] as const;
+    const state = connected.includes(id) ? get(groupReadStateAtom(id)) : null;
+    const answer = state?.kind === "readable" ? state.result : null;
+    return [id, answer?._tag === "Success" ? answer.value : null] as const;
+  });
+  return keepLastKnownGroups(
+    Option.getOrElse(before, () => new Map()),
+    now,
+  );
 });
 
 export const connectedGroupReadStatesAtom = Atom.make((get) =>

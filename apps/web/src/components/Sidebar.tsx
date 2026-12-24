@@ -181,7 +181,6 @@ import { openInitiative } from "./initiative/openInitiative";
 import { openThreadQuestions } from "./questions/openThreadQuestions";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
-  useEnvironmentIdentities,
   useConnectedEnvironmentIds,
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
@@ -297,7 +296,7 @@ import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchProject";
 import { useCatalogEnvironmentIds, useEnvironments } from "../state/environments";
-import { settingsScopeEnvironmentLabel } from "./settings/settingsScopeAxis";
+import { settingsScopeEnvironmentLabels } from "./settings/settingsScopeAxis";
 import { isEnvironmentOnThisComputer } from "../connection/desktopLocal";
 import { EnvironmentAccentDot } from "./EnvironmentAccent";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -1316,15 +1315,11 @@ function isOptimisticDropReleased(input: {
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
 function useSidebarLookups(fixedProjectOrder: boolean) {
   const projects = useProjects();
-  const environments = useEnvironmentIdentities();
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   // Rows read from the unsorted ones: what they show of a project must not change with its place.
   const unsortedGroups = useUnsortedProjectGroups({ fixedOrder: fixedProjectOrder });
   const projectGroups = useSortedProjectGroups(unsortedGroups, { fixedOrder: fixedProjectOrder });
-  const environmentLabelById = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
-  );
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
   );
@@ -1349,7 +1344,6 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
     projects,
     serverConfigs,
     projectGroups,
-    environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
     presentedProjectByKey,
@@ -1420,7 +1414,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projects,
     serverConfigs,
     projectGroups,
-    environmentLabelById,
     providerEntriesByEnvironment,
     projectByKey,
     presentedProjectByKey,
@@ -1541,15 +1534,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       setPersistedEnvironmentScopeIds(prunedEnvironmentScopeIds);
     }
   }, [prunedEnvironmentScopeIds, setPersistedEnvironmentScopeIds]);
-  const computerFilterServers = filterEnvironments.map((environment) => ({
-    environmentId: environment.environmentId,
-    label: settingsScopeEnvironmentLabel(environment, filterEnvironments),
-    computer: serverConfigs.get(environment.environmentId)?.hostname ?? null,
-    onThisComputer:
-      window.desktopBridge === undefined
-        ? null
-        : isEnvironmentOnThisComputer(environment.entry.target, true),
-  }));
+  const computerFilterServers = filterEnvironments.map((environment) => {
+    const { primary, secondary, short } = settingsScopeEnvironmentLabels(
+      environment,
+      filterEnvironments,
+    );
+    return {
+      environmentId: environment.environmentId,
+      label: secondary ? `${primary} · ${secondary}` : primary,
+      /** What tells it from a server with the same name; empty while its name is its own. */
+      distinction: short,
+      computer: serverConfigs.get(environment.environmentId)?.hostname ?? null,
+      onThisComputer:
+        window.desktopBridge === undefined
+          ? null
+          : isEnvironmentOnThisComputer(environment.entry.target, true),
+    };
+  });
+  const environmentLabelById = new Map(
+    computerFilterServers.map((server) => [server.environmentId, server.label]),
+  );
+  const environmentDistinctionById = new Map(
+    // Threads of this app's own server need no telling apart; those that look like them do.
+    computerFilterServers.map((server) => [
+      server.environmentId,
+      server.environmentId === primaryEnvironmentId ? "" : server.distinction,
+    ]),
+  );
   const computerLocalityById = new Map(
     computerFilterServers.map((server) => [server.environmentId, server.onThisComputer]),
   );
@@ -1828,7 +1839,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const groupRecords = Array.from(serverGroups.projections.values()).flatMap(
     (projection) => projection.groups,
   );
-  const groupRecordsById = new Map<string, Group>(groupRecords.map((group) => [group.id, group]));
+  const groupRecordsById = new Map<string, Group>(
+    // The first with an id counts, as it does in the list.
+    groupRecords.toReversed().map((group) => [group.id, group]),
+  );
   const [storedInitiativeFilter, setInitiativeFilter] = useLocalStorage(
     INITIATIVE_FILTER_KEY,
     null,
@@ -5451,6 +5465,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             environmentMachine={
                               environmentMachineById.get(thread.environmentId) ?? "server"
+                            }
+                            environmentDistinction={
+                              environmentDistinctionById.get(thread.environmentId) ?? ""
                             }
                             scratchMachineLabel={scratchMachineLabelFor(thread)}
                             waitingCardsEnabled={waitingCardsEnvironmentIds.includes(

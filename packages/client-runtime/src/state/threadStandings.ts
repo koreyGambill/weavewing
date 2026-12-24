@@ -4,7 +4,7 @@ import { Atom } from "effect/reactivity";
 import { scopedThreadKey } from "../environment/index.ts";
 import { createArcReader } from "../goals/arcReader.ts";
 import { groupKey } from "../goals/goalRequests.ts";
-import { initiativesByThread, openGoalsByThread } from "../goals/goals.ts";
+import { initiativesByThread, isLastKnown, openGoalsByThread } from "../goals/goals.ts";
 import {
   arcAttention,
   NO_ATTENTION,
@@ -48,7 +48,10 @@ const sameList =
     left.length === right.length && left.every((item, index) => same(item, right[index]!));
 
 const sameGoal = (left: ThreadGoal, right: ThreadGoal) =>
-  left.id === right.id && left.status === right.status && left.statusReason === right.statusReason;
+  left.id === right.id &&
+  left.status === right.status &&
+  left.statusReason === right.statusReason &&
+  isLastKnown(left) === isLastKnown(right);
 const sameArc = (left: ThreadArc, right: ThreadArc) =>
   left.id === right.id && left.status === right.status && left.name === right.name;
 

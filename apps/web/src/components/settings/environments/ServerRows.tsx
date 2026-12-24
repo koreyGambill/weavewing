@@ -90,6 +90,7 @@ export function LocalServerRow({
     <EnvironmentRow
       kind={resolveEnvironmentMachineKind(serverConfig)}
       label={environment.label}
+      distinction={server.distinction}
       subtitle={
         <span className="flex min-w-0 items-center gap-1.5">
           {isDefault ? (

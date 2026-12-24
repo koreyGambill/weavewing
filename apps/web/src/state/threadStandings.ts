@@ -5,7 +5,7 @@ import type { ThreadActivity } from "@weave/client-runtime/thread-activity";
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
-import { groupProjectionsAtom } from "./groups";
+import { sidebarGroupProjectionsAtom } from "./groups";
 import { liveShellEnvironmentIdsAtom } from "./shell";
 import { waitingCardsEnvironmentIdsAtom } from "./threadQuestions";
 import { environmentThreadShells } from "./threads";
@@ -13,7 +13,7 @@ import { environmentThreadShells } from "./threads";
 export const threadStandings = createThreadStandingAtoms({
   threadShellsAtom: environmentThreadShells.steadyThreadShellsAtom,
   liveEnvironmentIdsAtom: liveShellEnvironmentIdsAtom,
-  projectionsAtom: groupProjectionsAtom,
+  projectionsAtom: sidebarGroupProjectionsAtom,
   waitingCardsEnvironmentIdsAtom,
 });
 
