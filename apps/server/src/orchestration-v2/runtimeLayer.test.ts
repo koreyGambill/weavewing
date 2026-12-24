@@ -15,6 +15,7 @@ import {
   XwingEnvironmentId,
   compactionOverrideAtGeneration,
   type ApplicationStoredEvent,
+  ChatAttachmentId,
   CheckpointId,
   CheckpointRef,
   CommandId,
@@ -60,7 +61,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { createAttachmentId } from "../attachmentStore.ts";
+import { createAttachmentId, toSafeThreadAttachmentSegment } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ServerConfig from "../config.ts";
@@ -728,6 +729,14 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           }) as const;
         const shared = storedFile("shared");
         const dropped = storedFile("dropped");
+        const borrowed = {
+          ...storedFile("borrowed"),
+          id: createAttachmentId(ThreadId.make("queued-edit-other-thread"))!,
+        };
+        yield* fileSystem.writeFileString(
+          path.join(config.attachmentsDir, `${borrowed.id}.png`),
+          "bytes",
+        );
         const filePath = (file: typeof shared) =>
           path.join(config.attachmentsDir, `${file.id}.png`);
         yield* fileSystem.writeFileString(filePath(shared), "bytes");
@@ -830,7 +839,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           name: "queued",
           ordinal: 2,
           status: "queued",
-          attachments: [shared, dropped],
+          attachments: [shared, dropped, borrowed],
         });
         yield* orchestrator.dispatch({
           type: "queued-run.edit",
@@ -843,6 +852,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         yield* worker.drain();
 
         assert.isFalse(yield* fileSystem.exists(filePath(dropped)));
+        assert.isTrue(yield* fileSystem.exists(filePath(borrowed)));
         assert.equal(yield* fileSystem.readFileString(filePath(shared)), "bytes");
 
         if (fork !== "no fork") {
@@ -1272,6 +1282,99 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       assert.deepEqual(yield* mocksOnDisk, [true, true, false]);
       yield* deleteThread(forkThreadId);
       assert.deepEqual(yield* mocksOnDisk, [false, false, false]);
+    }),
+  );
+
+  it.effect("deleting a thread keeps files another thread owns or still shows", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const projectId = ProjectId.make("shared-file-project");
+      yield* projects.create({
+        commandId: CommandId.make("shared-file-project"),
+        projectId,
+        title: "Shared files",
+        workspaceRoot: "/work/shared-file",
+      });
+      const createThread = Effect.fnUntraced(function* (name: string) {
+        const threadId = ThreadId.make(name);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`shared-file-create:${name}`),
+          threadId,
+          projectId,
+          title: "Shared files",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        return threadId;
+      });
+      const store = Effect.fnUntraced(function* (id: string) {
+        yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
+        yield* fileSystem.writeFileString(`${attachmentsDir}/${id}.png`, "x");
+        return id;
+      });
+      const deleteThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+        yield* orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`shared-file-delete:${threadId}`),
+          threadId,
+        });
+        yield* worker.drain();
+      });
+      const kept = (id: string) => fileSystem.exists(`${attachmentsDir}/${id}.png`);
+      const send = (threadId: ThreadId, files: ReadonlyArray<string>) =>
+        writeHtmlRenderRun({ threadId, key: `shared-file:${threadId}`, ordinal: 1, files });
+
+      const owner = yield* createThread("shared-file-owner");
+      const borrower = yield* createThread("shared-file-borrower");
+      const forked = yield* createThread("shared-file-forked");
+      const fork = ThreadId.make("shared-file-fork");
+      const file = yield* store(createAttachmentId(owner, "png")!);
+      const own = yield* store(createAttachmentId(borrower, "png")!);
+      yield* send(owner, [file]);
+      yield* send(borrower, [file, own]);
+      const shown = yield* send(forked, [file]);
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("shared-file-fork"),
+        sourceThreadId: forked,
+        targetThreadId: fork,
+        sourcePoint: { type: "run", runId: shown.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* deleteThread(borrower);
+      assert.deepEqual([yield* kept(file), yield* kept(own)], [true, false]);
+      yield* deleteThread(forked);
+      yield* deleteThread(owner);
+      assert.isTrue(yield* kept(file), "a live fork still shows the message that holds the file");
+      yield* deleteThread(fork);
+      assert.isFalse(yield* kept(file), "nothing shows the file and its owner is gone");
+
+      // Ids of helpers of one parent were once cut to the same segment.
+      const parent = `thread:delegated-task:${"p".repeat(90)}`;
+      const helper = yield* createThread(`${parent}:one`);
+      const sibling = yield* createThread(`${parent}:two`);
+      const segment = toSafeThreadAttachmentSegment(helper)!;
+      assert.equal(segment, toSafeThreadAttachmentSegment(sibling));
+      const old = yield* store(`${segment}-00000000-0000-4000-8000-000000000001`);
+      const current = yield* store(createAttachmentId(helper, "png")!);
+      const unknown = yield* store("thread-gone-00000000-0000-4000-8000-000000000002");
+      yield* send(helper, [old, current, unknown]);
+      yield* deleteThread(helper);
+      assert.deepEqual(
+        [yield* kept(old), yield* kept(current), yield* kept(unknown)],
+        [true, false, true],
+      );
     }),
   );
 
@@ -3867,6 +3970,8 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
   readonly ordinal: number;
   /** Publishes the page as a design_ask mock instead of an html_render page. */
   readonly designMock?: true;
+  /** Ids of the files its user message carries. */
+  readonly files?: ReadonlyArray<string>;
 }) {
   const eventSink = yield* EventSink.EventSinkV2;
   const now = yield* DateTime.now;
@@ -3917,7 +4022,13 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
           nodeId: null,
           role: "user",
           text: "Publish a page",
-          attachments: [],
+          attachments: (input.files ?? []).map((id) => ({
+            type: "image" as const,
+            id: ChatAttachmentId.make(id),
+            name: "plan.png",
+            mimeType: "image/png",
+            sizeBytes: 1,
+          })),
           streaming: false,
           createdBy: "user",
           creationSource: "web",

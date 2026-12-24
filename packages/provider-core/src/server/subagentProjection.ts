@@ -2,7 +2,9 @@ import {
   isReactionOnlyAssistantText,
   parseAssistantReactions,
 } from "@weave/shared/messageReactions";
+import { deliveryFromToolItem } from "@weave/shared/toolOutput";
 import type {
+  EnvironmentId,
   EventId,
   MessageId,
   ModelSelection,
@@ -14,6 +16,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderRef,
   OrchestrationV2Run,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
@@ -181,18 +184,84 @@ export function makeSubagentConversationArtifacts(input: {
   return { message, turnItem };
 }
 
+/** What a delegated task records when its turn completed with no text, or with only a reaction. */
+export const SUBAGENT_NO_RESULT = "Child task ended without a result.";
+
 /** A delegated result, led by a note when the provider reported running another model than requested. */
 export function withExecutedModelNote(
   result: string,
   requestedModel: string,
   executedModel: string | null | undefined,
 ): string {
-  return isReactionOnlyAssistantText(result) ||
+  return result === SUBAGENT_NO_RESULT ||
+    isReactionOnlyAssistantText(result) ||
     executedModel == null ||
     executedModel === requestedModel
     ? result
     : `Requested model ${requestedModel}; the provider reported running ${executedModel}.\n\n${parseAssistantReactions(result).body}`;
 }
+
+const MAX_LISTED_DELIVERIES = 20;
+const DELIVERY_TITLE_MAX_LENGTH = 120;
+
+/**
+ * The result of a task whose helper wrote no report but handed something over through a tool: what
+ * it is, and how its parent opens it. Undefined when none of the calls delivered anything.
+ */
+export function deliveredResultText(
+  items: ReadonlyArray<{
+    readonly id: string;
+    readonly toolName: string | null;
+    readonly input?: unknown;
+    readonly output?: unknown;
+  }>,
+  from: { readonly threadId: ThreadId; readonly environmentId?: EnvironmentId },
+): string | undefined {
+  // A document written several times is one delivery, opened at its latest version.
+  const lines = new Map<string, string>();
+  for (const item of items) {
+    const delivery = deliveryFromToolItem(item);
+    if (delivery === undefined) continue;
+    const { artifact, kind, path, title } = delivery;
+    const name = title?.replace(/\s+/gu, " ").trim() ?? "";
+    const characters = Array.from(name);
+    const label =
+      characters.length <= DELIVERY_TITLE_MAX_LENGTH
+        ? name
+        : `${characters.slice(0, DELIVERY_TITLE_MAX_LENGTH - 1).join("")}…`;
+    const open =
+      artifact !== undefined && from.environmentId === undefined
+        ? `artifact_read with threadId ${artifact.threadId} and id ${artifact.id}`
+        : `weave_thread_read with ${from.environmentId === undefined ? "" : `environmentId ${from.environmentId}, `}threadId ${from.threadId} and itemId ${item.id}`;
+    const key = artifact === undefined ? item.id : `${artifact.threadId}:${artifact.id}`;
+    lines.delete(key);
+    lines.set(
+      key,
+      `- ${kind}${label === "" ? "" : ` ${JSON.stringify(label)}`}${path === undefined ? "" : `, saved at ${JSON.stringify(path)}`}. Open it: ${open}`,
+    );
+  }
+  return lines.size === 0
+    ? undefined
+    : [
+        "The helper wrote no report, but delivered:",
+        ...[...lines.values()].slice(-MAX_LISTED_DELIVERIES),
+      ].join("\n");
+}
+
+/** What a task records in place of an empty answer: only a message that asked for no reply is done. */
+export const taskResultText = (
+  task: Pick<OrchestrationV2Subagent, "replyExpected">,
+  result: string,
+): string =>
+  result === SUBAGENT_NO_RESULT && task.replyExpected === false
+    ? "Child task completed. The message asked for no reply."
+    : result;
+
+/** Whether a task's turn completed but left its parent no result to read. */
+export const subagentEndedWithoutResult = (status: string, result: string | null): boolean =>
+  status === "completed" &&
+  result !== null &&
+  subagentReportText(result, status) === SUBAGENT_NO_RESULT;
 
 /** A child completion always carries a report or explains that none was supplied. */
 export function subagentReportText(text: string, status = "completed"): string {
@@ -200,7 +269,7 @@ export function subagentReportText(text: string, status = "completed"): string {
   return body.trim()
     ? body
     : status === "completed"
-      ? "Child task completed without an assistant result."
+      ? SUBAGENT_NO_RESULT
       : `Child task ended with status ${status}.`;
 }
 
@@ -276,7 +345,7 @@ export function subagentResultForRun(
     message?.text ??
     turnItem?.text ??
     (run.status === "completed"
-      ? "Child task completed without an assistant result."
+      ? SUBAGENT_NO_RESULT
       : `Child task ended with status ${run.status}.`);
   const text = options.requireReport ? subagentReportText(rawText, run.status) : rawText;
   const executedModel = latestProviderTurnForAttempt(

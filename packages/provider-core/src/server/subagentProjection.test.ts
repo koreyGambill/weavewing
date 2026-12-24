@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   delegatedTaskProgress,
   subagentThreadTitle,
+  deliveredResultText,
   withExecutedModelNote,
 } from "./subagentProjection.ts";
 
@@ -67,4 +68,34 @@ it("holds a completed delegated turn until its checkpoint settles", () => {
     state: "result_available",
     resultRun: run,
   });
+});
+
+it("names what a helper delivered through its tools, and how to open it", () => {
+  const threadId = ThreadId.make("thread:helper");
+  const artifact = { threadId, id: "doc-1", title: "Plan" };
+  const items = [
+    { id: "i1", toolName: "mcp__weave__artifact_write", output: artifact },
+    {
+      id: "i2",
+      toolName: "mcp__weave__weave_thread_send_attachments",
+      input: { attachments: [{ name: "before.png" }, { name: "after.png" }] },
+      output: { threadId: "thread:lead", messageId: "message:files" },
+    },
+    { id: "i3", toolName: "image_gen.imagegen", output: { savedPath: "/work/logo.png" } },
+    {
+      id: "i4",
+      toolName: "mcp__weave__artifact_write",
+      output: { ...artifact, title: "Plan\nv2" },
+    },
+    { id: "i5", toolName: "mcp__weave__html_render", output: { isError: true, error: "No page" } },
+    { id: "i6", toolName: "mcp__other__artifact_write", output: artifact },
+    { id: "i7", toolName: "mcp__weave__weave_thread_read", output: artifact },
+  ];
+  expect(deliveredResultText(items, { threadId })?.split("\n")).toEqual([
+    "The helper wrote no report, but delivered:",
+    '- files "before.png, after.png". Open it: weave_thread_read with threadId thread:helper and itemId i2',
+    '- picture, saved at "/work/logo.png". Open it: weave_thread_read with threadId thread:helper and itemId i3',
+    '- document "Plan v2". Open it: artifact_read with threadId thread:helper and id doc-1',
+  ]);
+  expect(deliveredResultText(items.slice(4), { threadId })).toBeUndefined();
 });

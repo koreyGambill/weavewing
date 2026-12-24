@@ -214,6 +214,7 @@ import {
   type ActiveThreadListEntry,
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
+  type ThreadWaitingEntry,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
@@ -233,7 +234,11 @@ import {
   endRunlessRootTurns,
   makeSubagentChildThread,
   subagentResultForRun,
+  SUBAGENT_NO_RESULT,
+  deliveredResultText,
+  subagentEndedWithoutResult,
   subagentReportText,
+  taskResultText,
   withExecutedModelNote,
   delegatedTaskProgress,
   subagentThreadTitle,
@@ -713,6 +718,10 @@ export interface OrchestratorV2Shape {
   readonly getShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, OrchestratorV2Error>;
+  readonly listThreadWaiting: () => Effect.Effect<
+    ReadonlyArray<ThreadWaitingEntry>,
+    OrchestratorV2Error
+  >;
   readonly listActiveSubagentThreadIds: () => Effect.Effect<
     ReadonlyArray<ThreadId>,
     OrchestratorV2Error
@@ -741,6 +750,7 @@ export interface OrchestratorV2Shape {
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, OrchestrationV2ThreadLinkMetadata>, OrchestratorV2Error>;
+  readonly getRemovableAttachmentIds: ProjectionStoreV2["Service"]["getRemovableAttachmentIds"];
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, OrchestratorV2Error>;
@@ -1218,7 +1228,10 @@ export function delegatedCompletionWakeDetail(
     .toSorted((left, right) => finishedAt(right.task) - finishedAt(left.task))
     .map(({ taskId, task }) => {
       const threadLabel = oneLine(task?.title?.trim() || "Untitled");
-      const status = task === undefined ? " reached a terminal state" : ` [${task.status}]`;
+      const withoutResult =
+        task !== undefined && subagentEndedWithoutResult(task.status, task.result);
+      const outcome = withoutResult ? "ended without a result" : task?.status;
+      const status = outcome === undefined ? " reached a terminal state" : ` [${outcome}]`;
       // Always present: how long this message will wait in the parent's queue is unknown here.
       const finished =
         task?.completedAt == null ? "" : `, finished ${DateTime.formatIso(task.completedAt)}`;
@@ -1232,7 +1245,9 @@ export function delegatedCompletionWakeDetail(
           return detail;
         }
       }
-      return `${label}. Use task_status with taskId ${taskId} to read the result.`;
+      return withoutResult
+        ? `${label}.`
+        : `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
 }
@@ -12315,7 +12330,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         origin: {
           kind: "thread",
           event: "message",
-          reply: "not expected",
           title: parentProjection.thread.title,
           threadId: command.parentThreadId,
           environmentId: yield* environmentIdentity.getEnvironmentId,
@@ -12490,6 +12504,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       driver: adapter.driver,
       id: taskId,
       originalTaskId: original.id,
+      replyExpected:
+        command.origin.kind === "thread" && command.origin.reply === "not expected"
+          ? false
+          : undefined,
       runId: owner.id,
       parentNodeId: owner.rootNodeId,
       providerInstanceId: run.providerInstanceId,
@@ -12690,6 +12708,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: null,
         childThreadId: null,
         remoteChild: command.remoteChild,
+        ...(command.replyExpected === undefined ? {} : { replyExpected: command.replyExpected }),
         nativeTaskRef: null,
         prompt: command.task,
         title: command.title ?? null,
@@ -17819,11 +17838,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { ...childRun, status: outcome },
       );
       const writtenAt = result.reportRun.completedAt;
+      const delivered =
+        result.text === SUBAGENT_NO_RESULT
+          ? deliveredResultText(
+              (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+                turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
+                  (run) => run.id,
+                ),
+                turnItemTypes: ["dynamic_tool"],
+                turnItemStatuses: ["completed"],
+              })).turnItems.flatMap((item) => (item.type === "dynamic_tool" ? [item] : [])),
+              { threadId: childThreadId },
+            )
+          : undefined;
       const resultText =
+        result.text !== SUBAGENT_NO_RESULT &&
         writtenAt !== null &&
         DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
           ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
-          : result.text;
+          : (delivered ?? taskResultText(task, result.text));
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,
@@ -20583,6 +20616,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getShellSnapshot: Effect.fn("OrchestratorV2.getShellSnapshot")(function (options) {
       return projectionStore.getShellSnapshot(options).pipe(Effect.mapError(shellProjectionError));
     }),
+    listThreadWaiting: Effect.fn("OrchestratorV2.listThreadWaiting")(function () {
+      return projectionStore.listThreadWaiting().pipe(Effect.mapError(shellProjectionError));
+    }),
     listActiveSubagentThreadIds: Effect.fn("OrchestratorV2.listActiveSubagentThreadIds")(
       function () {
         return projectionStore
@@ -20624,6 +20660,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadLinkMetadata(threadIds)
         .pipe(Effect.mapError(shellProjectionError));
     }),
+    getRemovableAttachmentIds: projectionStore.getRemovableAttachmentIds,
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));
     }),

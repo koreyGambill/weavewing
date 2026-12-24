@@ -187,6 +187,7 @@ export const OrchestratorMcpDelegatedTaskStatus = Schema.Literals([
   "running",
   "waiting",
   "completed",
+  "ended_without_result",
   "failed",
   "cancelled",
   "interrupted",
@@ -195,6 +196,7 @@ export type OrchestratorMcpDelegatedTaskStatus = typeof OrchestratorMcpDelegated
 
 export const OrchestratorMcpTerminalDelegatedTaskStatus = Schema.Literals([
   "completed",
+  "ended_without_result",
   "failed",
   "cancelled",
   "interrupted",
@@ -371,7 +373,10 @@ export type OrchestratorMcpTaskCancelInput = typeof OrchestratorMcpTaskCancelInp
 
 export const OrchestratorMcpTaskCancelResult = Schema.Struct({
   taskId: NodeId,
-  status: Schema.Literals(["cancel_requested", "completed", "failed", "cancelled", "interrupted"]),
+  status: Schema.Literals([
+    "cancel_requested",
+    ...OrchestratorMcpTerminalDelegatedTaskStatus.literals,
+  ]),
 });
 export type OrchestratorMcpTaskCancelResult = typeof OrchestratorMcpTaskCancelResult.Type;
 

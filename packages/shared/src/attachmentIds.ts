@@ -50,14 +50,19 @@ export function threadSegmentOfAttachmentId(attachmentId: string): string | null
 }
 
 /**
- * Whether the thread owns the attachment. Older ids of a long thread id carry only its cut segment,
- * which cannot tell delegated siblings apart, so every sibling still counts as an owner of those.
+ * Every segment that marks an attachment id as the thread's. Older ids of a long thread id carry
+ * only its cut segment, which delegated siblings share.
+ */
+export const attachmentOwnerSegments = (threadId: string): ReadonlyArray<string | null> => [
+  ownThreadAttachmentSegment(threadId),
+  toSafeThreadAttachmentSegment(threadId),
+];
+
+/**
+ * Whether the thread owns the attachment. An older id that delegated siblings share belongs to
+ * every one of them.
  */
 export function attachmentBelongsToThread(attachmentId: string, threadId: string): boolean {
   const segment = threadSegmentOfAttachmentId(attachmentId);
-  return (
-    segment !== null &&
-    (segment === ownThreadAttachmentSegment(threadId) ||
-      segment === toSafeThreadAttachmentSegment(threadId))
-  );
+  return segment !== null && attachmentOwnerSegments(threadId).includes(segment);
 }

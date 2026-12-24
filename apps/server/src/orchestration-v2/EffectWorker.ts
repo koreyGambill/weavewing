@@ -702,7 +702,10 @@ export const layerExecutor: Layer.Layer<
                   : [],
               );
               yield* resourceCleanup.cleanupAttachments(
-                request.attachmentIds.filter((id) => !referenced.has(id)),
+                yield* projectionStore.getRemovableAttachmentIds(
+                  effect.threadId,
+                  request.attachmentIds.filter((id) => !referenced.has(id)),
+                ),
               );
             }).pipe(
               Effect.mapError(

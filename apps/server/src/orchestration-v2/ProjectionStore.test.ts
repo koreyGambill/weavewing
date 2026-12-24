@@ -3519,6 +3519,59 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.deepEqual(yield* expectSameIds({ familyOf: id("missing") }), []);
     yield* expectSameIds();
 
+    // The storage cleanup reads the threads with a worktree and all above them, whose shells tell
+    // whether a subagent's worktree is finished.
+    yield* createThread({ name: "top" });
+    yield* createThread({ name: "middle", parent: "top", root: "top", archived: true });
+    yield* createThread({
+      name: "leaf",
+      parent: "middle",
+      root: "top",
+      worktreePath: "/repo/.weave/worktrees/leaf",
+    });
+    yield* createThread({ name: "beside", parent: "top", root: "top" });
+    const everyShell = yield* store.getShellSnapshot();
+    const kept = yield* store.getShellSnapshot({ withWorktree: true });
+    const isKept = (thread: { readonly id: ThreadId }) =>
+      ["root", "child", "other", "other-child", "top", "middle", "leaf"].some(
+        (name) => id(name) === thread.id,
+      );
+    assert.deepEqual(kept.threads, everyShell.threads.filter(isKept));
+    assert.deepEqual(kept.archivedThreads, everyShell.archivedThreads.filter(isKept));
+    assert.lengthOf([...kept.threads, ...kept.archivedThreads], 7);
+
+    // The waiting reconcile sees each thread as its shell would show it.
+    const db = yield* SqlClient.SqlClient;
+    const question = { kind: "question", ref: "Q1", key: "q1", title: "Which one?" };
+    const counts = { question: 1, task: 0, discussing: 0 };
+    for (const [name, fields] of [
+      ["child", { waiting: [{ ...question, state: "open" }], waitingCounts: counts }],
+      ["archived-child", { waiting: [{ ...question, state: "open" }], waitingCounts: counts }],
+      ["grandchild", { waiting: [{ ...question, state: "dismissed" }], waitingCounts: counts }],
+      ["leaf", { waiting: [{ ...question, state: "open" }] }],
+      ["beside", { waiting: [], waitingCounts: counts }],
+    ] as const) {
+      yield* db`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_patch(payload_json, ${encodeUnknownJsonString(fields)})
+        WHERE thread_id = ${id(name)}`;
+    }
+    const withWaiting = yield* store.getShellSnapshot();
+    const waitingTrace = traceSqlStatements();
+    const entries = yield* store.listThreadWaiting().pipe(Effect.withTracer(waitingTrace.tracer));
+    assert.deepEqual(
+      entries.map((entry) => ({ ...entry })),
+      [...withWaiting.threads, ...withWaiting.archivedThreads].map((thread) => ({
+        id: thread.id,
+        updatedAt: thread.updatedAt,
+        listsWaiting: (thread.waiting?.length ?? 0) > 0,
+      })),
+    );
+    assert.deepEqual(
+      entries.flatMap((entry) => (entry.listsWaiting ? [entry.id] : [])),
+      [id("child"), id("archived-child")],
+    );
+    assert.lengthOf(waitingTrace.statements, 1);
+
     // Includes another root's idle child on the same path, which a shell may leave out.
     const { statements, tracer } = traceSqlStatements();
     const onWorktree = yield* store
@@ -7998,6 +8051,83 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         plan.find((detail) => detail.startsWith(`SEARCH ${alias} `)) ?? "";
       assert.include(lookup("item"), "turn_items_shell_pending_idx");
       assert.include(lookup("link_request"), "turn_items_waiting_link_idx");
+    }),
+  );
+
+  it.effect("finds recovery work without looking up every settled run, session or task", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const queryOf = Effect.fnUntraced(function* (kind: ProjectionStore.ProjectionRecoveryKind) {
+        const { statements, tracer } = traceSqlStatements();
+        yield* projectionStore.getRecoveryThreadIds(kind).pipe(Effect.withTracer(tracer));
+        return statements.at(-1)!;
+      });
+      const planOf = Effect.fnUntraced(function* (kind: ProjectionStore.ProjectionRecoveryKind) {
+        const rows = yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${yield* queryOf(kind)}`,
+        );
+        return rows.map((row) => row.detail.replaceAll("orchestration_v2_projection_", ""));
+      });
+
+      const queued = yield* planOf("queued-runs");
+      assert.isTrue(
+        queued.some((detail) => /^SEARCH runs .*runs_recovery_idx/.test(detail)),
+        queued.join("\n"),
+      );
+
+      const runtime = yield* planOf("runtime");
+      const starting = (prefix: string) => runtime.filter((detail) => detail.startsWith(prefix));
+      // One pass finds the completed runs whose checkpoint is pending; no index holds that.
+      assert.lengthOf(starting("SCAN runs"), 1);
+      assert.lengthOf(starting("SEARCH runs USING COVERING INDEX runs_recovery_idx"), 1);
+      assert.lengthOf(
+        starting("SCAN sessions USING INDEX provider_sessions_provider_status_idx"),
+        2,
+      );
+      assert.lengthOf(starting("SCAN subagents USING INDEX subagents_settled_idx"), 1);
+
+      const results = yield* planOf("subagent-results");
+      assert.include(results, "SCAN context_transfers");
+      assert.isFalse(
+        results.some((detail) => /^SEARCH (context_transfers|task) /.test(detail)),
+        results.join("\n"),
+      );
+
+      // Finished children without a delivered result, beside as many results of other threads:
+      // twice as many of both may cost twice the work, not four times.
+      const resultsQuery = yield* queryOf("subagent-results");
+      const copyPath = "file:/recovery-growth?vfs=memdb";
+      using copy = new NodeSqlite.DatabaseSync(copyPath);
+      yield* sql`VACUUM INTO ${copyPath}`;
+      const numbers = (from: number, to: number) =>
+        `WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i + 1 FROM n WHERE i < ${to - 1})`;
+      const stepsUpTo = (from: number, to: number) => {
+        copy.exec(`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          ) ${numbers(from, to)}
+          SELECT 'growth:child:' || i, 'growth', '', '', '', '', '', '', json_object(
+            'lineage', json_object('relationshipToParent', 'subagent', 'parentThreadId', 'parent'),
+            'forkedFrom', json_object('type', 'node')) FROM n;
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+          ) ${numbers(from, to)}
+          SELECT 'growth:run:' || i, 'growth:child:' || i, 1, '', 'completed', '', '{}' FROM n;
+          INSERT INTO orchestration_v2_projection_context_transfers (
+            context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at,
+            payload_json
+          ) ${numbers(from, to)}
+          SELECT 'growth:transfer:' || i, 'growth:other:' || i, 'parent', 'subagent_result', '', '',
+            '{}' FROM n;`);
+        const statement = copy.prepare(resultsQuery);
+        const found = statement.all().filter((row) => String(row.thread_id).startsWith("growth:"));
+        assert.lengthOf(found, to);
+        return statement.stat("vmStep");
+      };
+      const steps = stepsUpTo(0, 400);
+      assert.isAtMost(stepsUpTo(400, 800), steps * 2.5);
     }),
   );
 
