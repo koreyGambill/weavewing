@@ -12,6 +12,7 @@ import contract from "./fixtures/contract.json" with { type: "json" };
 
 const harness = Effect.gen(function* () {
   let reads = 0;
+  let commands = 0;
   let output = JSON.stringify(ticket);
   let missing = false;
   let invocation: { command: string; env: Record<string, string> } | null = {
@@ -30,6 +31,7 @@ const harness = Effect.gen(function* () {
             cause: new Error("ENOENT"),
           }),
         );
+      commands++;
       spawned = input.command;
       spawnedEnv = input.env;
       if (input.args[0] === "ticket" && input.args[1] === "show") reads++;
@@ -57,6 +59,7 @@ const harness = Effect.gen(function* () {
   return {
     tracker: Context.get(context, TicketTracker.TicketTracker),
     reads: () => reads,
+    commands: () => commands,
     output: (value: string) => {
       output = value;
     },
@@ -111,6 +114,26 @@ it.effect("parses Bitwing state labels and workflow dispositions from CLI fixtur
     expect(cancelled?.workflow?.find((step) => step.stage === "acme/app / Release")?.done).toBe(
       false,
     );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("tells whether a ticket is closed from one command, past the cache", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    yield* h.tracker.get("BW-42");
+    h.output(
+      JSON.stringify({
+        ...ticket,
+        workflow_metadata: { ...ticket.workflow_metadata, terminal: true },
+      }),
+    );
+    const before = h.commands();
+    expect(yield* h.tracker.isClosed("BW-42")).toBe(true);
+    expect(h.commands() - before).toBe(1);
+    h.output("not json");
+    expect(yield* h.tracker.isClosed("BW-42")).toBeNull();
+    expect(yield* h.tracker.isClosed("BW-42\nBW-43")).toBeNull();
+    expect(h.commands() - before).toBe(2);
   }).pipe(Effect.scoped),
 );
 

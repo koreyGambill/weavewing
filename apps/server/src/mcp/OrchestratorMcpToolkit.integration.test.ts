@@ -427,7 +427,7 @@ describe("orchestrator MCP toolkit", () => {
               NotificationService.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
             ),
             Layer.provide(SqlitePersistence.layerMemory),
-            Layer.provide(Layer.mock(TicketTracker)({ get: () => Effect.succeed(null) })),
+            Layer.provide(Layer.mock(TicketTracker)({ isClosed: () => Effect.succeed(null) })),
             Layer.provide(
               Layer.succeed(ServerEnvironmentIdentity, {
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:mcp-replay")),

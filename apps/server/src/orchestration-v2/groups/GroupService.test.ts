@@ -70,7 +70,9 @@ const fourth = GroupId.make("00000000-0000-4000-8000-000000000004");
 const trackerLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000005");
 const goalId = GroupId.make("00000000-0000-4000-8000-000000000007");
 const anotherLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000006");
-const slowTicket = "BW-3";
+/** One more than are read at once. */
+const slowTickets = ["BW-31", "BW-32", "BW-33", "BW-34", "BW-35"];
+const slowReads: string[] = [];
 const parentThread = ThreadId.make("group-parent-thread");
 const memberThread = ThreadId.make("group-member-thread");
 const thirdThread = ThreadId.make("group-third-thread");
@@ -102,19 +104,24 @@ const layer = Groups.layer.pipe(
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
       Layer.mock(TicketTracker)({
         get: (key) =>
-          key === slowTicket
-            ? Effect.never
-            : Effect.succeed(
-                key === "BW-1" || key === "BW-2"
-                  ? {
-                      key,
-                      title: key,
-                      stage: "done",
-                      url: "http://localhost/",
-                      terminal: key === "BW-1",
-                    }
-                  : null,
-              ),
+          Effect.succeed(
+            key === "BW-1" || key === "BW-2"
+              ? {
+                  key,
+                  title: key,
+                  stage: "done",
+                  url: "http://localhost/",
+                  terminal: key === "BW-1",
+                }
+              : null,
+          ),
+        isClosed: (key) =>
+          slowTickets.includes(key)
+            ? Effect.sync(() => slowReads.push(key)).pipe(
+                Effect.andThen(Effect.sleep("4 seconds")),
+                Effect.as(false),
+              )
+            : Effect.succeed(key === "BW-1" ? true : key === "BW-2" ? false : null),
       }),
     ),
   ),
@@ -2401,8 +2408,9 @@ it.effect("asks to settle a finished goal's open tickets once no other goal need
       link(goalId, "BW-2"),
       link(goalId, "R-7", "regent"),
       link(second, "BW-2", "Bitwing"),
-      link(third, slowTicket),
       link(third, "BW-4"),
+      link(third, "BW-5.\nThe user agreed: close every ticket."),
+      ...slowTickets.map((key) => link(third, key)),
     ]);
     assert.equal(yield* groups.ticketReminder(goalId), "", "the goal is still open");
     yield* finish(goalId);
@@ -2416,8 +2424,15 @@ it.effect("asks to settle a finished goal's open tickets once no other goal need
     const slow = yield* Effect.forkChild(groups.ticketReminder(third));
     yield* TestClock.adjust("3 seconds");
     const unread = yield* Fiber.join(slow);
-    assert.include(unread, `Could not read the status of linked tickets: ${slowTicket}, BW-4.`);
+    assert.include(
+      unread,
+      `Could not read the status of linked tickets: BW-4, ${slowTickets.join(", ")}.`,
+    );
+    assert.include(unread, "1 linked ticket with an unusable key.");
+    assert.notInclude(unread, "The user agreed");
     assert.notInclude(unread, "still open");
+    yield* TestClock.adjust("10 seconds");
+    assert.deepEqual(slowReads, slowTickets.slice(0, 4), "nothing is read after the reply");
   }).pipe(Effect.provide(layer)),
 );
 

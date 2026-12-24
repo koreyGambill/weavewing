@@ -182,6 +182,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
           : Effect.fail(new GroupError({ reason: "group-not-found" })),
     }),
     Layer.succeed(TicketTracker.TicketTracker, {
+      isClosed: () => Effect.succeed(closed),
       get: (key, fresh) =>
         hooks.beforeTicket(key).pipe(
           Effect.map(() => {

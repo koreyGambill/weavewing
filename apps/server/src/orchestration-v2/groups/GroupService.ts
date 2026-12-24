@@ -285,6 +285,7 @@ const make = Effect.gen(function* () {
   const identity = yield* ServerEnvironmentIdentity;
   const tracker = yield* TicketTracker;
   const environmentId = yield* identity.getEnvironmentId;
+  const scope = yield* Effect.scope;
 
   const list = Effect.fn("GroupService.list")(function* (
     threadId?: ThreadId,
@@ -672,18 +673,21 @@ const make = Effect.gen(function* () {
       const keys = ticketsToSettle((yield* list()).groups, goalId);
       if (keys.length === 0) return "";
       const closed = new Map<string, boolean>();
-      // Detached, because interrupting a lookup would wait for its process to stop.
       const lookups = yield* Effect.forEach(
         keys,
         (key) =>
-          tracker.get(key, true).pipe(
-            Effect.map((ticket) => {
-              if (ticket?.terminal !== undefined) closed.set(key, ticket.terminal);
+          tracker.isClosed(key).pipe(
+            Effect.map((isClosed) => {
+              if (isClosed !== null) closed.set(key, isClosed);
             }),
           ),
         { concurrency: 4, discard: true },
-      ).pipe(Effect.forkDetach);
-      yield* Fiber.await(lookups).pipe(Effect.timeoutOption(TICKET_WAIT));
+      ).pipe(Effect.forkIn(scope));
+      // Stopped in the service's scope, because the caller must not wait for a process to end.
+      yield* Fiber.await(lookups).pipe(
+        Effect.timeoutOption(TICKET_WAIT),
+        Effect.ensuring(Fiber.interrupt(lookups).pipe(Effect.forkIn(scope))),
+      );
       return renderTicketReminder(
         keys.filter((key) => closed.get(key) === false),
         keys.filter((key) => !closed.has(key)),

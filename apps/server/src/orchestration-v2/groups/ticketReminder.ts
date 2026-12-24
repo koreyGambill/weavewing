@@ -1,4 +1,5 @@
 import type { Group, GroupId, GroupTrackerLink } from "@weave/contracts";
+import { isBitwingKey } from "../../ticketTracker/bitwingKey.ts";
 
 /** Other programs link their own records, whose keys mean nothing to Bitwing. */
 export const isBitwingTicket = ({ tracker, target }: GroupTrackerLink) =>
@@ -31,11 +32,16 @@ export function renderTicketReminder(
   open: ReadonlyArray<string>,
   unreadable: ReadonlyArray<string>,
 ): string {
+  // Whoever adds a link writes its key, so any other text must stay out of an agent's instructions.
+  const named = unreadable.filter(isBitwingKey);
+  const unusable = unreadable.length - named.length;
   return [
     open.length > 0 &&
       `Linked tickets still open: ${open.join(", ")}. Should they be closed? Compare each with what was delivered. Close it if that is clear and your instructions allow it; otherwise ask the user.`,
-    unreadable.length > 0 &&
-      `Could not read the status of linked tickets: ${unreadable.join(", ")}. Check them, or tell the user their status is unknown.`,
+    named.length > 0 &&
+      `Could not read the status of linked tickets: ${named.join(", ")}. Check them, or tell the user their status is unknown.`,
+    unusable > 0 &&
+      `${unusable} linked ${unusable === 1 ? "ticket" : "tickets"} with an unusable key. Tell the user.`,
   ]
     .filter((line) => line !== false)
     .join("\n");
