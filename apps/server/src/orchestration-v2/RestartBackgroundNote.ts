@@ -182,6 +182,41 @@ export function runOutcome(
     : run.status;
 }
 
+const STOPPED_WORK_KIND = {
+  shell: "command",
+  monitor: "monitor",
+  subagent: "subagent",
+  task: "background task",
+} as const satisfies Record<Work["kind"], string>;
+
+/**
+ * A task's result, led by the server stop that ended it when nothing continued it. Its background
+ * work goes by kind only: the recorded label can be a whole command.
+ */
+export function serverStoppedTaskResult(
+  run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
+  turnStopped: boolean,
+  result: string,
+): string {
+  const stopped =
+    run.status === "completed" || run.status === "cancelled"
+      ? (run.restartCancelledBackgroundWork ?? []).filter(isAwaitedWork)
+      : [];
+  if (!turnStopped && stopped.length === 0) return result;
+  const names = Object.entries(STOPPED_WORK_KIND).flatMap(([kind, name]) => {
+    const count = stopped.filter((work) => work.kind === kind).length;
+    return count === 0 ? [] : [count === 1 ? `a ${name}` : `${count} ${name}s`];
+  });
+  return [
+    turnStopped
+      ? "The Weave server stopped this task's turn before it finished, and the task was not continued."
+      : "The Weave server stopped background work this task was waiting for, and the task was not continued.",
+    ...(names.length === 0 ? [] : [`Background work recorded as stopped: ${names.join(", ")}.`]),
+    "",
+    result,
+  ].join("\n");
+}
+
 /** Unstarted runs have no lost work to continue, except prepared continuations carrying a source run. */
 export function neverStarted(
   run: Pick<OrchestrationV2Run, "startedAt" | "restartContinuationOfRunId">,

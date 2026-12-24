@@ -7517,6 +7517,40 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         continuationPending: true,
         now,
       });
+      const ids = yield* IdAllocator.IdAllocatorV2.pipe(Effect.provide(IdAllocator.layer));
+      yield* (yield* EventSink.EventSinkV2).write({
+        commandId: reconcileCommandId("restart-declined-notice"),
+        events: [
+          {
+            id: EventId.make("event:restart-declined-child:notice"),
+            type: "turn-item.updated",
+            threadId: child.childThreadId,
+            runId: child.childRunId,
+            occurredAt: now,
+            payload: {
+              id: ids.derive.runSignalTurnItem({
+                runId: child.childRunId,
+                signal: "server-recovery",
+              }),
+              type: "system_notice",
+              threadId: child.childThreadId,
+              runId: child.childRunId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: "Server restarted",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              message: "Cancelled because the server restarted.",
+            },
+          },
+        ],
+      });
       yield* orchestrator.recoverDelegatedTasks;
       const held = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(held.subagents.find((row) => row.id === child.taskId)?.status, "running");
@@ -7531,6 +7565,10 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       const settled = yield* orchestrator.getThreadProjection(threadId);
       const task = settled.subagents.find((row) => row.id === child.taskId);
       assert.equal(task?.status, "cancelled");
+      assert.equal(
+        task?.result,
+        "The Weave server stopped this task's turn before it finished, and the task was not continued.\n\nChild task ended with status cancelled.",
+      );
       assert.equal(task?.completionDelivery?.state, "claimed");
 
       // The parent's Stop committed, but the restart cut the effect that stops its children.
@@ -7620,7 +7658,10 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         completionWake: "always",
         continuationPending: true,
         runStatus: "completed",
-        lostWork: [{ kind: "monitor", label: "Gate attempt 9", awaited: true }],
+        lostWork: [
+          { kind: "shell", label: "/opt/hunter2 test", awaited: true },
+          { kind: "monitor", label: "Gate attempt 9", awaited: true },
+        ],
         now,
       });
       yield* orchestrator.recoverDelegatedTasks;
@@ -7637,7 +7678,10 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       const settled = yield* orchestrator.getThreadProjection(threadId);
       const task = settled.subagents.find((row) => row.id === child.taskId);
       assert.equal(task?.status, "interrupted");
-      assert.equal(task?.result, "Child task ended with status interrupted.");
+      assert.equal(
+        task?.result,
+        "The Weave server stopped background work this task was waiting for, and the task was not continued.\nBackground work recorded as stopped: a command, a monitor.\n\nChild task ended with status interrupted.",
+      );
       assert.equal(task?.completionDelivery?.state, "claimed");
     }),
   );

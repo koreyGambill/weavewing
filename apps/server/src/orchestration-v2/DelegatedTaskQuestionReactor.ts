@@ -1,9 +1,13 @@
 import {
   CommandId,
   MessageId,
+  type NodeId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type RunId,
   type RuntimeRequestId,
   type ThreadId,
 } from "@weave/contracts";
@@ -19,6 +23,21 @@ import * as KeyedLock from "@weave/shared/KeyedLock";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+
+/** The task a helper's run works on; without that run, the task of its latest one. */
+export function delegatedTaskIdForRun(
+  helper: Pick<OrchestrationV2AppThread, "forkedFrom">,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  runId: RunId | undefined,
+): NodeId | undefined {
+  const run =
+    runs.find((candidate) => candidate.id === runId) ??
+    runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
+  return (
+    run?.delegatedTaskId ??
+    (helper.forkedFrom?.type === "node" ? helper.forkedFrom.nodeId : undefined)
+  );
+}
 
 export class DelegatedTaskQuestionReactor extends Context.Service<
   DelegatedTaskQuestionReactor,
@@ -188,12 +207,7 @@ const make = Effect.gen(function* () {
       }
       const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"]);
       const { runs } = yield* projections.getThreadRecords(child.id, ["runs"]);
-      const run =
-        runs.find((run) => run.id === event.runId) ??
-        runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
-      const taskId =
-        run?.delegatedTaskId ??
-        (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
+      const taskId = delegatedTaskIdForRun(child, runs, event.runId);
       const task = parent.subagents.find(
         (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
       );

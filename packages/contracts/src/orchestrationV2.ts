@@ -1919,6 +1919,18 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       kind: Schema.Literal("delegated_task"),
       taskIds: Schema.Array(NodeId),
       childThreadId: Schema.optional(ThreadId),
+      /** What `childThreadId` waits in, checked again when the message starts. */
+      stall: Schema.optional(
+        Schema.Union([
+          Schema.Struct({ type: Schema.Literal("approval"), requestId: RuntimeRequestId }),
+          Schema.Struct({
+            type: Schema.Literal("silence"),
+            runId: RunId,
+            /** The last event before the silence. */
+            sequence: NonNegativeInt,
+          }),
+        ]),
+      ),
     }),
     Schema.Struct({
       kind: Schema.Literal("background_task"),

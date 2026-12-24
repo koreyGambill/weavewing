@@ -171,9 +171,11 @@ import {
   delegatedTaskRuns,
   originalTaskRuns,
   isRestartContinuationSource,
+  serverStoppedTaskResult,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
+import { isStallCurrent } from "./delegatedTaskStall.ts";
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
@@ -767,7 +769,7 @@ export interface OrchestratorV2Shape {
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
   /** Unbounded, for workers that resume from a stored cursor. */
   readonly streamDomainEventsFrom: (input: {
-    readonly eventType: OrchestrationV2DomainEvent["type"];
+    readonly eventType?: OrchestrationV2DomainEvent["type"];
     readonly afterSequence: number;
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly latestDomainEventSequence: Effect.Effect<number, OrchestratorV2Error>;
@@ -3074,6 +3076,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
   });
 
+  const isStallNotice = (
+    notification: OrchestrationV2ThreadProjection["messages"][number]["notification"],
+  ) => notification?.source.kind === "delegated_task" && notification.source.stall !== undefined;
+
   const isStaleQuestionWake = Effect.fn("Orchestrator.isStaleQuestionWake")(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "subagents">,
     messageId: MessageId,
@@ -3083,6 +3089,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return false;
     const source = notification.source;
     const threadId = projection.thread.id;
+    const [taskId] = source.taskIds;
+    if (source.stall !== undefined && taskId !== undefined && source.childThreadId !== undefined) {
+      const { thread } = projection;
+      // Read under the lead's lock, so a lead settled a moment ago is not unsettled.
+      if (
+        thread.settledOverride === "settled" ||
+        thread.settledAt !== null ||
+        thread.archivedAt !== null ||
+        thread.deletedAt !== null
+      )
+        return true;
+      return !(yield* isStallCurrent(projectionStore, eventSink, {
+        leadThreadId: threadId,
+        taskId,
+        childThreadId: source.childThreadId,
+        stall: source.stall,
+      }).pipe(
+        Effect.retry({ times: 2 }),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      ));
+    }
     const task =
       projection.subagents.find((candidate) => source.taskIds.includes(candidate.id)) ??
       // Command projections omit settled tasks whose result was already handed over.
@@ -3129,7 +3156,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.logWarning("Failed to check a queued task question wake", {
                 runId: run.id,
                 cause,
-              }).pipe(Effect.as(false)),
+                // A question can wait unverified; an outdated stall would mislead, so it is dropped.
+              }).pipe(Effect.as(isStallNotice(message.notification))),
           }),
         ))
       )
@@ -17857,6 +17885,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
           ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
           : (delivered ?? taskResultText(task, result.text));
+      const restartNotices =
+        childRun.status === "cancelled" && !cancelled
+          ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+              turnItemRunIds: [childRun.id],
+              turnItemTypes: ["system_notice"],
+            })).turnItems
+          : [];
+      const recoveryNoticeId = idAllocator.derive.runSignalTurnItem({
+        runId: childRun.id,
+        signal: "server-recovery",
+      });
+      const settledText = cancelled
+        ? resultText
+        : serverStoppedTaskResult(
+            childRun,
+            restartNotices.some((item) => item.id === recoveryNoticeId),
+            resultText,
+          );
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,
@@ -17870,7 +17916,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...task,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
-        result: resultText,
+        result: settledText,
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
@@ -17965,7 +18011,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 payload: {
                   ...parentTurnItem,
                   status: terminalStatus,
-                  result: resultText,
+                  result: settledText,
                   completedAt: now,
                   updatedAt: now,
                 },

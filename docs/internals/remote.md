@@ -217,6 +217,12 @@ internal command reuses the parent half of a local finalize, so the parent
 wakes the same way. Open remote tasks are followed again at startup, which is
 also what keeps restart recovery from treating them as abandoned provider work.
 
+The parent hears only how a remote task ended. Messages about a task that waits
+for an approval or has gone silent
+([`DelegatedTaskStallReactor`](../../apps/server/src/orchestration-v2/DelegatedTaskStallReactor.ts))
+come from events in the child's thread, which stay on the linked machine, so
+they cover local children only.
+
 The link is routing, not isolation: an agent the link starts runs as the
 receiving environment's user. **A full-access link is therefore not fenced**:
 its agents can already do anything that user can, so the fence would only stop

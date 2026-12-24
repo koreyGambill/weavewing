@@ -1,0 +1,269 @@
+import {
+  CommandId,
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+  MessageId,
+  type OrchestrationV2StoredEvent,
+  ProviderRequestKind,
+  type RunId,
+  type ThreadId,
+} from "@weave/contracts";
+import { approvalAction, waitingApprovals } from "@weave/shared/waitingApprovals";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import { forkParked } from "../serverActivation.ts";
+import {
+  type DelegatedTaskStall,
+  isHelperActivity,
+  isRunningRun,
+  taskLabel,
+} from "./delegatedTaskStall.ts";
+import { delegatedTaskIdForRun } from "./DelegatedTaskQuestionReactor.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+
+/** Long enough for a user who is looking at the approval to answer it first. */
+const APPROVAL_WAIT_MS = 30_000;
+/** A foreground command may run ten minutes without an event, and healthy ones rarely run longer. */
+const SILENCE_MS = 15 * 60_000;
+const RETRY_MS = 30_000;
+const MAX_ATTEMPTS = 5;
+const MAX_CONCURRENT = 3;
+
+interface Watch {
+  readonly threadId: ThreadId;
+  readonly runId: RunId | undefined;
+  readonly stall: DelegatedTaskStall;
+  /** What it waits to do, or what was recorded last, by kind only: the rest can hold secrets. */
+  readonly action: string;
+  readonly since: DateTime.Utc;
+  /** On the monotonic clock; infinite once handled. */
+  dueAt: number;
+  attempts: number;
+}
+
+const isApprovalKind = Schema.is(ProviderRequestKind);
+
+const monotonicMs = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n));
+
+/** Tells a lead once when a helper waits for an approval or its running turn has gone silent. */
+export class DelegatedTaskStallReactor extends Context.Service<
+  DelegatedTaskStallReactor,
+  {
+    readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    readonly observe: (stored: OrchestrationV2StoredEvent) => Effect.Effect<void>;
+    /** Tells the leads what is due now; what fails is due again later. */
+    readonly tellDue: Effect.Effect<void>;
+  }
+>()("weave/orchestration-v2/DelegatedTaskStallReactor") {}
+
+const make = Effect.gen(function* () {
+  const engine = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  // In memory only: a server stop ends every turn and approval these describe.
+  const watches = new Map<string, Watch>();
+  /** Threads of a provider's own subagents, whose events are their helper's activity too. */
+  const nativeOwners = new Map<ThreadId, ThreadId>();
+  const changed = yield* Queue.sliding<void>(1);
+  const slots = yield* Semaphore.make(MAX_CONCURRENT);
+
+  // Activity only moves a watch later, so the timer needs a nudge just for a new or handled one.
+  const setWatch = (key: string, watch: Omit<Watch, "attempts">) => {
+    const waiting = (watches.get(key)?.dueAt ?? Infinity) !== Infinity;
+    watches.set(key, { ...watch, attempts: 0 });
+    return waiting ? Effect.void : Effect.asVoid(Queue.offer(changed, undefined));
+  };
+
+  const recordedKind = (event: OrchestrationV2StoredEvent["event"]) => {
+    if (event.type !== "turn-item.updated") return undefined;
+    const { type, status } = event.payload;
+    if (type === "user_message" || type === "notification") return undefined;
+    const kind = type === "command_execution" ? "command" : type.replaceAll("_", " ");
+    return `${kind} (${isOrchestrationV2WorkActive(status) ? "still running" : "finished"})`;
+  };
+
+  // Runs for every domain event and reads nothing, so it cannot fail.
+  const observe: DelegatedTaskStallReactor["Service"]["observe"] = Effect.fnUntraced(function* ({
+    event,
+    sequence,
+  }) {
+    const now = yield* monotonicMs;
+    const threadId = nativeOwners.get(event.threadId) ?? event.threadId;
+    const key = `silence:${threadId}`;
+    const previous = watches.get(key);
+    let runId = previous?.runId;
+    if (
+      (event.type === "run.created" || event.type === "run.updated") &&
+      event.threadId === threadId
+    ) {
+      if (isRunningRun(event.payload)) runId = event.payload.id;
+      else if (runId === event.payload.id) {
+        runId = undefined;
+        watches.delete(key);
+        for (const [native, owner] of nativeOwners)
+          if (owner === threadId) nativeOwners.delete(native);
+      }
+    }
+    if (runId !== undefined && isHelperActivity(event)) {
+      yield* setWatch(key, {
+        threadId,
+        runId,
+        stall: { type: "silence", runId, sequence },
+        action:
+          recordedKind(event) ??
+          (previous?.runId === runId ? previous.action : "the start of its turn"),
+        since: event.occurredAt,
+        dueAt: now + SILENCE_MS,
+      });
+      if (
+        event.type === "subagent.updated" &&
+        event.payload.origin === "provider_native" &&
+        event.payload.childThreadId !== null
+      )
+        nativeOwners.set(event.payload.childThreadId, threadId);
+    }
+    if (event.type !== "runtime-request.updated") return;
+    const requestKey = `approval:${event.payload.id}`;
+    const request = event.payload;
+    if (waitingApprovals([request]).length === 0 || !isApprovalKind(request.kind))
+      watches.delete(requestKey);
+    else if (!watches.has(requestKey))
+      yield* setWatch(requestKey, {
+        threadId: event.threadId,
+        runId: event.runId,
+        stall: { type: "approval", requestId: event.payload.id },
+        action: approvalAction({ requestKind: request.kind }),
+        since: event.occurredAt,
+        dueAt: now + APPROVAL_WAIT_MS,
+      });
+  });
+
+  const tell = Effect.fn("DelegatedTaskStallReactor.tell")(function* (key: string, watch: Watch) {
+    watch.attempts += 1;
+    const { stall } = watch;
+    let helper = yield* projections.getThread(watch.threadId);
+    while (isProviderNativeSubagentThread(helper) && helper.lineage.parentThreadId !== null)
+      helper = yield* projections.getThread(helper.lineage.parentThreadId);
+    const leadThreadId = helper.lineage.parentThreadId;
+    if (helper.lineage.relationshipToParent !== "subagent" || leadThreadId === null) return;
+    const { runs } = yield* projections.getThreadRecords(helper.id, ["runs"], {
+      runStatuses: ["preparing", "starting", "running"],
+    });
+    const taskId = delegatedTaskIdForRun(helper, runs, watch.runId);
+    if (taskId === undefined) return;
+    const messageId = MessageId.make(
+      `message:delegated-task-stall:${key}${stall.type === "silence" ? `:${stall.sequence}` : ""}`,
+    );
+    const lead = yield* projections.getThreadRecords(leadThreadId, ["subagents", "messages"], {
+      subagentIds: [taskId],
+      messageIds: [messageId],
+    });
+    const task = lead.subagents.find(({ id }) => id === taskId);
+    if (
+      task === undefined ||
+      // An attempt that seemed to fail had been recorded.
+      lead.messages.some(({ id }) => id === messageId)
+    )
+      return;
+    const name = `Delegated task${taskLabel(task)}`;
+    const since = `${DateTime.formatIso(watch.since).slice(11, 16)} UTC`;
+    const text =
+      stall.type === "approval"
+        ? `${name} (taskId ${taskId}) has waited since ${since} for the user to let it ${watch.action}. The request is open in thread ${watch.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.`
+        : `${name} (taskId ${taskId}) is still running, but nothing has happened in it since ${since}. The last thing recorded: ${watch.action}. It may be in a long command or stuck: read thread ${watch.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.`;
+    // Sending checks that the stall is still current, and so does the start of a queued message.
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "system", event: `subagent ${stall.type}` },
+      // A rejected command id stays rejected, so each attempt has its own.
+      commandId: CommandId.make(`server:${messageId}:${watch.attempts}`),
+      threadId: leadThreadId,
+      messageId,
+      text,
+      notification: {
+        source: { kind: "delegated_task", taskIds: [taskId], childThreadId: watch.threadId, stall },
+        outcome: "updated",
+        summary: `${name} ${stall.type === "approval" ? "waits for your approval" : "has gone silent"}`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  });
+
+  const tellDue = Effect.gen(function* () {
+    const now = yield* monotonicMs;
+    const due = [...watches].filter(([, watch]) => watch.dueAt <= now);
+    for (const [, watch] of due) watch.dueAt = Infinity;
+    yield* Effect.forEach(
+      due,
+      ([key, watch]) =>
+        slots.withPermit(tell(key, watch)).pipe(
+          Effect.catchCause((cause) =>
+            Effect.gen(function* () {
+              const givesUp = watch.attempts >= MAX_ATTEMPTS;
+              yield* Effect.logWarning("telling a lead about a stalled delegated task failed", {
+                threadId: watch.threadId,
+                attempts: watch.attempts,
+                givesUp,
+                cause,
+              });
+              if (givesUp) return;
+              watch.dueAt = (yield* monotonicMs) + RETRY_MS;
+              yield* Queue.offer(changed, undefined);
+            }),
+          ),
+        ),
+      { concurrency: "unbounded", discard: true },
+    );
+  });
+
+  const start: DelegatedTaskStallReactor["Service"]["start"] = Effect.fn(
+    "DelegatedTaskStallReactor.start",
+  )(function* () {
+    let cursor: number | undefined;
+    yield* forkParked(
+      Effect.gen(function* () {
+        cursor ??= yield* engine.latestDomainEventSequence;
+        yield* engine.streamDomainEventsFrom({ afterSequence: cursor }).pipe(
+          Stream.runForEach((stored) =>
+            Effect.andThen(
+              observe(stored),
+              Effect.sync(() => (cursor = stored.sequence)),
+            ),
+          ),
+        );
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("delegated task stall event stream stopped; resuming it", { cause }),
+        ),
+        Effect.repeat(Schedule.spaced("5 seconds")),
+      ),
+    );
+    yield* forkParked(
+      Effect.gen(function* () {
+        const next = Math.min(...[...watches.values()].map(({ dueAt }) => dueAt));
+        const wait = Math.max(0, next - (yield* monotonicMs));
+        const nudge = Queue.take(changed);
+        yield* wait === Infinity ? nudge : Effect.timeoutOption(nudge, wait);
+        // Forked, so a lead whose dispatch lock is busy delays only its own message.
+        yield* Effect.forkChild(tellDue, { startImmediately: true });
+      }).pipe(Effect.forever),
+    );
+  });
+
+  return { start, observe, tellDue } satisfies DelegatedTaskStallReactor["Service"];
+});
+
+export const layer = Layer.effect(DelegatedTaskStallReactor, make);

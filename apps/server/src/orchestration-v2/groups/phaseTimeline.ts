@@ -85,7 +85,7 @@ export const workOf = ({ kind, subject }: GoalEvidenceReport, runId: RunId) =>
  * The results that hold. A correction replaces what it corrects, and a turn's second report on the
  * same work replaces its first. `replacedBy` leads from any other result to the one that holds.
  */
-function standingResults(results: readonly PhaseResult[]) {
+export function standingResults(results: readonly PhaseResult[]) {
   const sorted = results.toSorted((a, b) => a.sequence - b.sequence);
   const replacedBy = new Map<number, number>();
   const lastOfRun = new Map<string, number>();
@@ -253,7 +253,7 @@ const STAGES = [
 ] as const;
 
 /** Whether a result says its work is there. A turn's delivery counts only when it says it worked. */
-const succeeded = ({ completion, report: { kind, result } }: PhaseResult) =>
+export const succeeded = ({ completion, report: { kind, result } }: PhaseResult) =>
   result === "passed" ||
   result === "partial" ||
   (result === undefined && (completion || !isLanding(kind)));
