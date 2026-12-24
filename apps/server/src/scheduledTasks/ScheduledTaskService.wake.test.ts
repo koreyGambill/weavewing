@@ -68,6 +68,7 @@ const fixture = Effect.gen(function* () {
   const sends = yield* Ref.make<ThreadManagementService.ThreadManagementSendInput[]>([]);
   const landed = yield* Ref.make(false);
   const sendFails = yield* Ref.make(false);
+  const inUse = yield* Ref.make<ReadonlyArray<string>>([]);
   const outcomeReads = yield* Ref.make(0);
   const scheduler: Scheduler.Scheduler["Service"] = {
     register: <E, R>(name: string, run: Effect.Effect<void, E, R>) =>
@@ -84,6 +85,8 @@ const fixture = Effect.gen(function* () {
     Layer.succeed(Scheduler.Scheduler, scheduler),
     Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
     Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getRemovableAttachmentIds: (_threadId, ids) =>
+        Ref.get(inUse).pipe(Effect.map((used) => ids.filter((id) => !used.includes(id)))),
       streamDomainEvents: Stream.fromPubSub(events).pipe(Stream.map((stored) => stored.event)),
       streamDomainEventsFrom: ({ eventType, afterSequence }) =>
         Stream.fromPubSub(events).pipe(
@@ -149,6 +152,7 @@ const fixture = Effect.gen(function* () {
     publish,
     landed,
     sendFails,
+    inUse,
     outcomeReads,
     layer: ScheduledTaskService.layer.pipe(Layer.provide(dependencies)),
   };
@@ -472,17 +476,23 @@ it.effect(
         expect(yield* fs.exists(`${cancelledFile.filePath}.txt`)).toBe(false);
 
         const threadDeletedFile = yield* stageClaimed("thread-delete.txt");
+        const sharedFile = yield* stageClaimed("shown-elsewhere.txt");
         yield* service.upsert(
           yield* decode({
             ...input,
             commandId: "thread-delete",
             schedule: { type: "once", runAt: "1970-01-01T00:15:00Z" },
-            message: { text: "Gone with thread", attachments: [threadDeletedFile.attachment] },
+            message: {
+              text: "Gone with thread",
+              attachments: [threadDeletedFile.attachment, sharedFile.attachment],
+            },
           }),
         );
+        yield* Ref.set(f.inUse, [sharedFile.attachment.id]);
         yield* service.deleteForThread(ThreadId.make(input.threadId));
         expect(yield* fs.exists(threadDeletedFile.filePath)).toBe(false);
         expect(yield* fs.exists(`${threadDeletedFile.filePath}.txt`)).toBe(false);
+        expect(yield* fs.exists(sharedFile.filePath)).toBe(true);
       }).pipe(Effect.provide(f.layer));
     }).pipe(
       Effect.provide(

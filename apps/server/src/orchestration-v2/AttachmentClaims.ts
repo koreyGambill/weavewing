@@ -6,6 +6,7 @@ import {
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
 import { remapComposerContextAttachments } from "@weave/shared/composerContextReferences";
 import { isSvgAttachment } from "@weave/shared/image";
 
@@ -81,6 +82,26 @@ export function attachmentIsPendingUpload(attachment: ChatAttachment): boolean {
   return parseThreadSegmentFromAttachmentId(attachment.id) === PENDING_ATTACHMENT_THREAD_SEGMENT;
 }
 
+/**
+ * A message may name only a pending upload or a file its own thread stores. A missing thread id
+ * means a new thread, which stores none yet.
+ */
+export const refuseForeignAttachments = Effect.fn("AttachmentClaims.refuseForeignAttachments")(
+  function* (threadId: string | undefined, attachments: ReadonlyArray<ChatAttachment>) {
+    const foreign = attachments.find(
+      (attachment) =>
+        !attachmentIsPendingUpload(attachment) &&
+        parseThreadSegmentFromAttachmentId(attachment.id) !== null &&
+        (threadId === undefined || !attachmentBelongsToThread(attachment.id, threadId)),
+    );
+    if (foreign !== undefined) {
+      return yield* new AttachmentClaimError({
+        message: `Attachment '${foreign.name}' cannot be sent: it belongs to another thread. Attach the file again.`,
+      });
+    }
+  },
+);
+
 /** Checks draft uploads without claiming them or extending their lifetime. */
 export const validateDraftUploads = Effect.fn("AttachmentClaims.validateDraftUploads")(function* (
   attachments: ReadonlyArray<ChatAttachment>,
@@ -142,6 +163,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
         message: "Duplicate attachment ids are not allowed.",
       });
     }
+    yield* refuseForeignAttachments(input.threadId, input.attachments);
     if (!input.attachments.some(attachmentIsPendingUpload)) {
       return { attachments: input.attachments, claimedPaths: [] } satisfies ClaimedAttachments;
     }

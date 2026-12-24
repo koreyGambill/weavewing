@@ -699,17 +699,29 @@ export const layer = Layer.effect(
       ) {
         return Effect.void;
       }
-      const paths = message.attachments.flatMap((attachment) => {
-        if (!attachmentBelongsToThread(attachment.id, threadId)) return [];
-        const path = resolveAttachmentPath({
-          attachmentsDir: serverConfig.value.attachmentsDir,
-          attachment,
-        });
-        return path === null ? [] : [path];
-      });
-      return releaseClaimedAttachments(paths).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem.value),
-      );
+      const { attachmentsDir } = serverConfig.value;
+      const own = message.attachments.filter(({ id }) => attachmentBelongsToThread(id, threadId));
+      return threadManagement
+        .getRemovableAttachmentIds(
+          threadId,
+          own.map(({ id }) => id),
+        )
+        .pipe(
+          Effect.flatMap((removable) =>
+            releaseClaimedAttachments(
+              own.flatMap((attachment) => {
+                const path = removable.includes(attachment.id)
+                  ? resolveAttachmentPath({ attachmentsDir, attachment })
+                  : null;
+                return path === null ? [] : [path];
+              }),
+            ),
+          ),
+          Effect.provideService(FileSystem.FileSystem, fileSystem.value),
+          Effect.catch((cause) =>
+            Effect.logWarning("Kept a scheduled message's files, whose use is unknown.", { cause }),
+          ),
+        );
     };
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.

@@ -636,6 +636,10 @@ const launchResolved = Effect.fnUntraced(function* (input: ThreadLaunch.ThreadLa
         )
       : Effect.void;
   yield* AttachmentClaims.validateAttachmentLimits(input.initialMessage?.attachments ?? []);
+  yield* AttachmentClaims.refuseForeignAttachments(
+    input.threadId,
+    input.initialMessage?.attachments ?? [],
+  );
   if (!input.initialMessage?.attachments.some(AttachmentClaims.attachmentIsPendingUpload)) {
     return yield* launches.launch(input).pipe(Effect.tap(record));
   }

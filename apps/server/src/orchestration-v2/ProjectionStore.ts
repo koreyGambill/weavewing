@@ -132,6 +132,7 @@ import {
 
 import { MCP_APP_OUTPUT_KEY } from "@weave/shared/mcpApp";
 import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
+import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
@@ -569,6 +570,15 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadAttachmentIds: (
     threadId: ThreadId,
     options?: { readonly includeShownByLiveFork?: boolean },
+  ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
+  /**
+   * Of files that `threadId` no longer needs, the ones that may be removed: no other live thread
+   * owns them, and no message or answer still shown holds them. A file whose owner cannot be told
+   * is left out.
+   */
+  readonly getRemovableAttachmentIds: (
+    threadId: ThreadId,
+    attachmentIds: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
   readonly getThreadHistoryPage: (
     threadId: ThreadId,
@@ -7538,6 +7548,78 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
+    /** Which of these files a message or answer holds in a live thread, or in history a live fork shows. */
+    const shownAttachmentIds = Effect.fn("ProjectionStore.shownAttachmentIds")(function* (
+      attachmentIds: ReadonlyArray<string>,
+    ) {
+      type Holder = { id: string; thread_id: ThreadId; deleted: number; ordinal: number };
+      const holder = sql.literal(`
+        SELECT DISTINCT json_extract(attachment.value, '$.id') AS id, thread.thread_id,
+          thread.deleted_at IS NOT NULL AS deleted, COALESCE(run.ordinal, -1) AS ordinal
+      `);
+      // Only a sent message or an answer carries a file its sender chose.
+      const [messages, answers] = yield* Effect.all([
+        sql<Holder>`
+          ${holder}
+          FROM orchestration_v2_projection_messages AS message
+          JOIN json_each(message.payload_json, '$.attachments') AS attachment
+          JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = message.run_id
+          WHERE message.role = 'user'
+            AND json_array_length(message.payload_json, '$.attachments') > 0
+            AND json_extract(attachment.value, '$.id') IN ${sql.in(attachmentIds)}
+        `,
+        sql<Holder>`
+          ${holder}
+          FROM orchestration_v2_projection_threads AS thread
+          CROSS JOIN orchestration_v2_projection_turn_items AS item
+            ON item.thread_id = thread.thread_id AND item.type = 'user_input_request'
+          JOIN json_each(item.payload_json, '$.questionAnswer.attachmentsByQuestionId') AS question
+          JOIN json_each(question.value) AS attachment
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          WHERE json_extract(attachment.value, '$.id') IN ${sql.in(attachmentIds)}
+        `,
+      ]);
+      const shown = new Set<string>();
+      for (const row of [...messages, ...answers]) {
+        if (shown.has(row.id)) continue;
+        const through =
+          row.deleted === 0
+            ? row.ordinal
+            : (yield* lastRunsShownByLiveForks(row.thread_id, row.thread_id)).with_fork;
+        if (through !== null && row.ordinal <= through) shown.add(row.id);
+      }
+      return shown;
+    });
+
+    const getRemovableAttachmentIds: ProjectionStoreV2Shape["getRemovableAttachmentIds"] =
+      Effect.fn("ProjectionStore.getRemovableAttachmentIds")(
+        function* (threadId, attachmentIds) {
+          if (attachmentIds.length === 0) return [];
+          const threads = yield* sql<{ thread_id: ThreadId; deleted: number }>`
+            SELECT thread_id, deleted_at IS NOT NULL AS deleted
+            FROM orchestration_v2_projection_threads
+          `;
+          const live = new Set<string | null>();
+          const known = new Set<string | null>();
+          for (const thread of threads) {
+            for (const segment of attachmentOwnerSegments(thread.thread_id)) {
+              known.add(segment);
+              if (thread.deleted === 0 && thread.thread_id !== threadId) live.add(segment);
+            }
+          }
+          const shown = yield* shownAttachmentIds(attachmentIds);
+          return [...new Set(attachmentIds)].filter((id) => {
+            const segment = threadSegmentOfAttachmentId(id);
+            return known.has(segment) && !live.has(segment) && !shown.has(id);
+          });
+        },
+        (effect, threadId) =>
+          effect.pipe(
+            Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+          ),
+      );
+
     const getScheduledMessageIds = Effect.fn("ProjectionStore.getScheduledMessageIds")(
       function* (threadId: ThreadId) {
         const rows = yield* sql<{ message_id: string }>`
@@ -11084,6 +11166,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       searchThread: readOnReader(searchThread),
       searchThreadStream,
       getThreadAttachmentIds: readOnReader(getThreadAttachmentIds),
+      getRemovableAttachmentIds: readOnReader(getRemovableAttachmentIds),
     } satisfies ProjectionStoreV2Shape;
   }),
 );
