@@ -3,10 +3,10 @@ import { assert, it } from "@effect/vitest";
 
 import { makeRecentChanges } from "./recentChanges.ts";
 
-const change = (sequence: number, id: string, type = "node.updated", payload: object = {}) =>
+const change = (sequence: number, id: string, type = "node.updated") =>
   ({
     sequence,
-    event: { type, threadId: ThreadId.make(id), payload },
+    event: { type, threadId: ThreadId.make(id) },
   }) as unknown as ApplicationStoredEvent;
 
 it("names each thread that changed once, oldest first, up to the newest event", () => {
@@ -52,34 +52,13 @@ it("keeps the 200 newest changes and does not answer for older ones", () => {
   assert.strictEqual(answer?.changes[0]?.sequence, 49_801);
 });
 
-it("notices when the settled threads may have moved", () => {
-  const listed = { relationshipToParent: null };
-  const settled = { settledOverride: "settled", lineage: listed };
-  const moved = (type: string, payload: object) => {
-    const recent = makeRecentChanges();
-    recent.record(change(1, "a"));
-    recent.record(change(2, "a", type, payload));
-    return recent.since(1)?.settledMoved;
-  };
-  assert.deepEqual(
-    {
-      settled: moved("thread.settled", settled),
-      unsettled: moved("thread.unsettled", { settledOverride: "active", lineage: listed }),
-      archivedSettled: moved("thread.archived", settled),
-      visitedSettled: moved("thread.visited", settled),
-      archivedOpen: moved("thread.archived", { settledOverride: null, lineage: listed }),
-      settledHelper: moved("thread.settled", {
-        settledOverride: "settled",
-        lineage: { relationshipToParent: "subagent" },
-      }),
-    },
-    {
-      settled: true,
-      unsettled: true,
-      archivedSettled: true,
-      visitedSettled: false,
-      archivedOpen: false,
-      settledHelper: false,
-    },
-  );
+it("starts over after events that could still be taken back", () => {
+  const recent = makeRecentChanges();
+  recent.record(change(1, "a"));
+  recent.forget();
+  assert.isNull(recent.since(0));
+  assert.isNull(recent.since(1));
+  recent.record(change(2, "b"));
+  assert.isNull(recent.since(0));
+  assert.lengthOf(recent.since(1)?.changes ?? [], 1);
 });

@@ -64,14 +64,13 @@ export type ShellResumePlan =
     };
 
 /**
- * How a shell cursor can catch up, or null when only a snapshot will do. The socket resume and the
- * HTTP snapshot's `resumeFrom` ask the same question. A client that the route tells to resume and
- * the socket then refuses, because the server restarted in between, is sent back for a snapshot.
+ * How a shell cursor can catch up, or null when only a snapshot will do. Either way the client ends
+ * up where staying connected would have left it, so one that left out older settled threads keeps
+ * its snapshot's cut, and pages and counts from there.
  */
 export const planShellResume = Effect.fnUntraced(function* (
   events: ShellResumeEvents,
   afterSequence: number,
-  options: { readonly omitOlderSettled: boolean },
 ): Effect.fn.Return<ShellResumePlan | null, OrchestrationEventStoreError> {
   const through = yield* events.latestApplicationSequence;
   const replay: ShellResumePlan = { kind: "replay", through };
@@ -81,11 +80,7 @@ export const planShellResume = Effect.fnUntraced(function* (
   if (yield* canReplayShell(events, afterSequence, through)) return replay;
   // What commits after this is replayed from there by the live stream.
   const recent = yield* events.recentChangesSince(afterSequence);
-  if (recent === null) return null;
-  // Such a list holds only the newest settled threads and counts the rest. When one moves, a thread
-  // that did not change can enter the list, and the counts change.
-  if (options.omitOlderSettled && recent.settledMoved) return null;
-  return { kind: "changes", through: recent.through, changes: recent.changes };
+  return recent && { kind: "changes", through: recent.through, changes: recent.changes };
 });
 
 const canReplayShell = Effect.fnUntraced(function* (
@@ -118,12 +113,11 @@ const canReplayShell = Effect.fnUntraced(function* (
 export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(input: {
   readonly events: ShellResumeEvents;
   readonly resumeFrom: number | undefined;
-  readonly omitOlderSettled: boolean;
   readonly loadSnapshot: Effect.Effect<A, E, R>;
 }) {
   if (
     input.resumeFrom !== undefined &&
-    (yield* planShellResume(input.events, input.resumeFrom, input)) !== null
+    (yield* planShellResume(input.events, input.resumeFrom)) !== null
   ) {
     return { resumable: true as const };
   }

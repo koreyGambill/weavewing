@@ -883,8 +883,6 @@ it.effect("plans how a returning client catches up", () =>
     const plan = (input: {
       readonly cursor: number;
       readonly known: boolean;
-      readonly settledMoved?: boolean;
-      readonly omitOlderSettled?: boolean;
       readonly payloadBytes?: number;
       readonly prunedThrough?: number;
     }) =>
@@ -895,17 +893,11 @@ it.effect("plans how a returning client catches up", () =>
           getReplayStats: () =>
             Effect.succeed({ eventCount: 1, rawPayloadBytes: input.payloadBytes ?? 1 }),
           recentChangesSince: () =>
-            Effect.succeed(
-              input.known
-                ? { changes: [], through: 20_000, settledMoved: input.settledMoved === true }
-                : null,
-            ),
+            Effect.succeed(input.known ? { changes: [], through: 20_000 } : null),
         },
         input.cursor,
-        { omitOlderSettled: input.omitOlderSettled !== false },
       ).pipe(Effect.map((result) => result?.kind ?? "full list"));
     const known = true;
-    const settledMoved = true;
 
     assert.deepEqual(
       yield* Effect.all({
@@ -913,13 +905,6 @@ it.effect("plans how a returning client catches up", () =>
         shortGap: plan({ cursor: 19_000, known }),
         longGap: plan({ cursor: 3_283, known }),
         longGapUnknown: plan({ cursor: 3_283, known: false }),
-        longGapSettledMoved: plan({ cursor: 3_283, known, settledMoved }),
-        longGapSettledMovedWholeList: plan({
-          cursor: 3_283,
-          known,
-          settledMoved,
-          omitOlderSettled: false,
-        }),
         shortGapWithHugeEvents: plan({ cursor: 19_500, known, payloadBytes: 9 * 1024 * 1024 }),
         shortGapPruned: plan({ cursor: 19_500, known, prunedThrough: 19_800 }),
         cursorOfAnotherDatabase: plan({ cursor: 20_001, known }),
@@ -929,8 +914,6 @@ it.effect("plans how a returning client catches up", () =>
         shortGap: "replay",
         longGap: "changes",
         longGapUnknown: "full list",
-        longGapSettledMoved: "full list",
-        longGapSettledMovedWholeList: "changes",
         shortGapWithHugeEvents: "changes",
         shortGapPruned: "changes",
         cursorOfAnotherDatabase: "full list",

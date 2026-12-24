@@ -1,7 +1,11 @@
 import {
+  CommandId,
   EventId,
+  isListedThreadLineage,
+  isOlderSettledThreadShell,
   type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
+  OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   ProjectId,
@@ -14,14 +18,20 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import type * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { applyShellStreamEvents } from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
 import * as EventStore from "./orchestration-v2/EventStore.ts";
+import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "./orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
@@ -29,7 +39,14 @@ import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { subscribeOrchestrationV2Shell } from "./ws.ts";
 
-const layerTest = EventSink.layer.pipe(
+const layerTest = Layer.merge(
+  EventSink.layer,
+  ProviderReplayHarness.layerWithRegistry(
+    { name: "shell-resume" },
+    ProviderAdapterRegistry.layerFromAdapters([]),
+    { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+  ),
+).pipe(
   Layer.provideMerge(Layer.mergeAll(EventStore.layer, ProjectionStore.layer, ProjectStore.layer)),
   Layer.provideMerge(OrchestrationEventStore.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -46,6 +63,31 @@ const randomFrom = (seed: number) => {
   };
 };
 
+/** Values for what a command asks for besides its thread, by field name. */
+const commandFields: Record<string, (pick: (below: number) => number) => unknown> = {
+  reason: () => "user",
+  scope: () => "thread",
+  snoozedUntil: () => "2099-01-01T00:00:00.000Z",
+  snapshotAt: () => DateTime.makeUnsafe("2098-01-01T00:00:00.000Z"),
+  enabled: (pick) => pick(2) === 0,
+  tagged: (pick) => pick(2) === 0,
+  tag: (pick) => `Tag ${pick(3)}`,
+  group: (pick) => (pick(3) === 0 ? null : `Folder ${pick(3)}`),
+  orderKey: (pick) => `a${pick(9)}`,
+  visitedAt: () => "2026-12-02T00:00:00.000Z",
+  runtimeMode: () => "full-access",
+  interactionMode: () => "default",
+  modelSelection: (pick) => ({ instanceId: providerInstanceId, model: `gpt-${pick(9)}` }),
+};
+/** Every command about one thread that those values can fill, from the list of commands itself. */
+const threadCommands = OrchestrationV2Command.members.flatMap((member) => {
+  const { type, commandId, threadId, ...rest } = member.fields as Record<string, Schema.Top>;
+  const name = (type?.ast as SchemaAST.Literal | undefined)?.literal;
+  if (typeof name !== "string" || !name.startsWith("thread.") || !commandId || !threadId) return [];
+  const needed = Object.keys(rest).filter((field) => !SchemaAST.isOptional(rest[field]!.ast));
+  return needed.every((field) => field in commandFields) ? [{ name, needed }] : [];
+});
+
 const setup = Effect.fnUntraced(function* (seed: number) {
   const pick = randomFrom(seed);
   const sql = yield* SqlClient.SqlClient;
@@ -53,8 +95,9 @@ const setup = Effect.fnUntraced(function* (seed: number) {
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projectIds = [0, 1, 2].map((index) => ProjectId.make(`project-${index}`));
-  const threads = new Map<ThreadId, OrchestrationV2AppThread>();
+  const threadIds: Array<ThreadId> = [];
   const removedProjects = new Set<ProjectId>();
   let step = 0;
   let markers = 0;
@@ -108,12 +151,7 @@ const setup = Effect.fnUntraced(function* (seed: number) {
 
   const event = (
     thread: OrchestrationV2AppThread,
-    type:
-      | "thread.created"
-      | "thread.metadata-updated"
-      | "thread.deleted"
-      | "thread.archived"
-      | "thread.unsettled",
+    type: "thread.created" | "thread.metadata-updated",
   ) => ({
     id: EventId.make(`event-${step}`),
     type,
@@ -149,18 +187,47 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     deletedAt: null,
     ...fields,
   });
-  const writeThread = Effect.fnUntraced(function* () {
+  const create = Effect.fnUntraced(function* (
+    id: ThreadId,
+    fields: Partial<OrchestrationV2AppThread> = {},
+  ) {
     step += 1;
+    const created = newThread(id, projectIds[pick(projectIds.length)]!, fields);
+    threadIds.push(id);
+    yield* sink.write({ events: [event(created, "thread.created")] });
+  }, Effect.orDie);
+  const change = Effect.fnUntraced(function* (
+    id: ThreadId,
+    fields: Partial<OrchestrationV2AppThread>,
+  ) {
+    step += 1;
+    const next = { ...(yield* store.getThread(id)), ...fields, updatedAt: now() };
+    yield* sink.write({ events: [event(next, "thread.metadata-updated")] });
+  }, Effect.orDie);
+  /** Runs a real command. One the thread refuses in its state changes nothing. */
+  const command = Effect.fnUntraced(function* (
+    name: string,
+    threadId: ThreadId,
+    fields: object = {},
+  ) {
+    step += 1;
+    const { needed } = threadCommands.find((entry) => entry.name === name)!;
+    yield* orchestrator
+      .dispatch({
+        type: name,
+        commandId: CommandId.make(`command-${step}`),
+        threadId,
+        ...Object.fromEntries(needed.map((field) => [field, commandFields[field]!(pick)])),
+        ...fields,
+      } as OrchestrationV2Command)
+      .pipe(Effect.ignore);
+  });
+  const writeThread = Effect.fnUntraced(function* () {
     const id = ThreadId.make(`thread-${pick(60)}`);
-    const at = now();
-    const current = threads.get(id);
-    const projectId = projectIds[pick(projectIds.length)]!;
-    if (current === undefined || current.deletedAt !== null) {
-      if (current !== undefined) return;
-      const parent = pick(3) === 0 ? [...threads.keys()][0] : undefined;
-      const created = newThread(
+    if (!threadIds.includes(id)) {
+      const parent = pick(3) === 0 ? threadIds[0] : undefined;
+      return yield* create(
         id,
-        projectId,
         parent === undefined
           ? {}
           : {
@@ -171,78 +238,36 @@ const setup = Effect.fnUntraced(function* (seed: number) {
               },
             },
       );
-      threads.set(id, created);
-      yield* sink.write({ events: [event(created, "thread.created")] });
-      return;
     }
-    const changes: ReadonlyArray<Partial<OrchestrationV2AppThread>> = [
-      { title: `Title ${step}` },
-      { archivedAt: at },
-      { archivedAt: null },
-      { projectId },
-      { snoozedUntil: DateTime.add(at, { hours: 1 }), snoozedAt: at },
-      { snoozedUntil: null, snoozedAt: null },
-      { settledOverride: "settled", settledAt: at },
-      { settledOverride: null, settledAt: null },
-      { pinnedAt: at },
-      { sidebarGroup: `Folder ${pick(3)}` },
-      { deletedAt: at },
-    ];
-    const change = changes[pick(changes.length)]!;
-    const next = { ...current, ...change, updatedAt: at };
-    threads.set(id, next);
-    yield* sink.write({
-      events: [
-        event(
-          next,
-          change.settledOverride === null
-            ? "thread.unsettled"
-            : change.deletedAt
-              ? "thread.deleted"
-              : change.archivedAt
-                ? "thread.archived"
-                : "thread.metadata-updated",
-        ),
-      ],
-    });
+    if (pick(5) === 0) {
+      return yield* change(id, { title: `Title ${step}`, projectId: projectIds[pick(3)]! });
+    }
+    const { name } = threadCommands[pick(threadCommands.length)]!;
+    // A settle may be dated before the newest settled threads.
+    const early = name === "thread.settle" && pick(2) === 0;
+    yield* command(
+      name,
+      id,
+      early ? { settledAt: DateTime.add(start, { minutes: -pick(60) }) } : {},
+    );
   });
-  const change = Effect.fnUntraced(function* (
-    id: ThreadId,
-    fields: Partial<OrchestrationV2AppThread>,
-    type: Parameters<typeof event>[1] = "thread.metadata-updated",
-  ) {
-    step += 1;
-    const next = { ...threads.get(id)!, ...fields, updatedAt: now() };
-    threads.set(id, next);
-    yield* sink.write({ events: [event(next, type)] });
-  }, Effect.orDie);
-  const create = Effect.fnUntraced(function* (
-    id: ThreadId,
-    fields: Partial<OrchestrationV2AppThread> = {},
-  ) {
-    step += 1;
-    const created = newThread(id, projectIds[pick(projectIds.length)]!, fields);
-    threads.set(id, created);
-    yield* sink.write({ events: [event(created, "thread.created")] });
-  }, Effect.orDie);
   /** A write that is taken back, whose sequence numbers the next one gets again. */
   const rollBack = (count: number) =>
-    Effect.suspend(() => {
-      const current = [...threads.values()];
-      return sql.withTransaction(
+    Effect.suspend(() =>
+      sql.withTransaction(
         events
           .appendAgentEvents({
             events: Array.from({ length: count }, (_, index) => ({
               ...event(
-                { ...current[index % current.length]!, title: "never happened" },
+                newThread(threadIds[index % threadIds.length]!, projectIds[0]!, {}),
                 "thread.metadata-updated",
               ),
               id: EventId.make(`rolled-back-${step}-${index}`),
             })),
           })
           .pipe(Effect.andThen(Effect.fail("rolled back" as const))),
-      );
-    }).pipe(Effect.ignore);
+      ),
+    ).pipe(Effect.ignore);
 
   const write = Effect.suspend((): Effect.Effect<void> => {
     const kind = pick(12);
@@ -314,6 +339,8 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     rollBack,
     create,
     change,
+    command,
+    store,
     sql,
     events,
     subscribe,
@@ -348,6 +375,12 @@ const receive = (
     held,
   );
 
+/** Live updates leave out a row that was sent moments ago and changed only its `updatedAt`. */
+const withoutUpdateTimes = (snapshot: OrchestrationV2ShellSnapshot) => ({
+  ...shown(snapshot),
+  threads: byId(snapshot.threads).map(({ updatedAt: _, ...thread }) => thread),
+});
+
 const MARKER = ThreadId.make("marker");
 const BUSY = ThreadId.make("busy");
 type World = Effect.Success<ReturnType<typeof setup>>;
@@ -380,6 +413,28 @@ const connect = Effect.fnUntraced(function* (
   );
 });
 
+/** A device whose connection never drops. `after` waits until a marker has come through it. */
+const stayConnected = Effect.fnUntraced(function* (
+  world: World,
+  first: OrchestrationV2ShellSnapshot,
+  trimmed: boolean,
+) {
+  const state = yield* SubscriptionRef.make(first);
+  yield* (yield* world.subscribe(first.snapshotSequence, trimmed)).pipe(
+    Stream.runForEach((item) => SubscriptionRef.update(state, (held) => receive(held, [item]))),
+    Effect.forkScoped,
+  );
+  return (sequence: number) =>
+    SubscriptionRef.changes(state).pipe(
+      Stream.filter((held) => held.snapshotSequence >= sequence),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+});
+
+const isSettled = (thread: OrchestrationV2ShellSnapshot["threads"][number]) =>
+  isListedThreadLineage(thread.lineage) && thread.settledOverride === "settled";
+
 const assertCurrent = Effect.fnUntraced(function* (
   world: World,
   held: OrchestrationV2ShellSnapshot,
@@ -392,30 +447,32 @@ const assertCurrent = Effect.fnUntraced(function* (
     assert.deepEqual(mine.threads, every.threads);
     return;
   }
-  const wanted = yield* world.fresh(true);
   const ids = new Set(mine.threads.map(({ id }) => id));
-  assert.includeMembers(
-    [...ids],
-    wanted.threads.map(({ id }) => id),
-    "no thread is missing",
-  );
   assert.deepEqual(
     mine.threads,
     every.threads.filter(({ id }) => ids.has(id)),
     "every thread held is current",
   );
-  assert.deepEqual(held.olderSettled?.before, wanted.olderSettled?.before);
-  assert.sameDeepMembers(
-    [...(held.olderSettled?.counts ?? [])],
-    [...(wanted.olderSettled?.counts ?? [])],
+  const { before } = held.olderSettled!;
+  const beforeMs = DateTime.toEpochMillis(DateTime.makeUnsafe(before));
+  const isOlder = (thread: (typeof held.threads)[number]) =>
+    isOlderSettledThreadShell(thread, beforeMs);
+  const missing = (yield* world.fresh(true)).threads.filter(({ id }) => !ids.has(id));
+  assert.isTrue(missing.every(isOlder), "a thread it lacks is on a page below its cut");
+  // The sidebar lists what it holds above the cut and asks the server for the count below it.
+  const { counts } = yield* world.store.listOlderSettledThreads({
+    before: { settledAt: before },
+    limit: 0,
+  });
+  assert.strictEqual(
+    counts.reduce((sum, { count }) => sum + count, 0),
+    every.threads.filter(isOlder).length,
   );
-  // As with live updates, it may keep a helper that went idle, never another thread too many.
-  const wantedIds = new Set(wanted.threads.map(({ id }) => id));
-  for (const thread of mine.threads) {
-    if (!wantedIds.has(thread.id)) {
-      assert.strictEqual(thread.lineage.relationshipToParent, "subagent", thread.id);
-    }
-  }
+  assert.sameMembers(
+    held.threads.filter((thread) => isSettled(thread) && !isOlder(thread)).map(({ id }) => id),
+    every.threads.filter((thread) => isSettled(thread) && !isOlder(thread)).map(({ id }) => id),
+    "every settled thread above its cut is held",
+  );
 });
 
 const settledLongAgo = Effect.fnUntraced(function* (world: World, count: number) {
@@ -430,7 +487,7 @@ const settledLongAgo = Effect.fnUntraced(function* (world: World, count: number)
 });
 
 it.live.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
-  "a returning device ends up with what a full load shows (seed %i)",
+  "a returning device ends up where one that stayed connected is (seed %i)",
   (seed) =>
     Effect.gen(function* () {
       const world = yield* setup(seed);
@@ -439,8 +496,8 @@ it.live.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
       yield* settledLongAgo(world, 40);
       for (let index = 0; index < 25; index++) yield* world.write;
       const first = yield* world.fresh(trimmed);
+      const connected = yield* stayConnected(world, first, trimmed);
       const devices = [first, first];
-      let reloaded = 0;
 
       for (let round = 0; round < 12; round++) {
         for (let index = world.pick(5); index >= 0; index--) yield* world.write;
@@ -449,50 +506,79 @@ it.live.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
           world.onRead(world.change(BUSY, { title: `While reading ${round}` }));
         }
         const items = yield* connect(world, devices[device]!, trimmed);
-        if (items[0]?.kind === "snapshot") reloaded += 1;
+        assert.notStrictEqual(items[0]?.kind, "snapshot");
         // The connection may drop partway; what was received stays, and the next round goes on.
         const received = world.pick(4) === 0 ? world.pick(items.length) : items.length;
-        devices[device] = receive(devices[device]!, items.slice(0, received));
-        if (received === items.length) yield* assertCurrent(world, devices[device]!, trimmed);
+        const held = receive(devices[device]!, items.slice(0, received));
+        devices[device] = held;
+        if (received < items.length) continue;
+        yield* assertCurrent(world, held, trimmed);
+        const other = yield* connected(held.snapshotSequence);
+        assert.deepEqual(withoutUpdateTimes(held), withoutUpdateTimes(other));
+        assert.deepEqual(held.olderSettled, other.olderSettled);
       }
-      // Without a settled thread that moves, no device needs the whole list again.
-      yield* world.change(MARKER, { title: "Nothing settled moves" });
-      const items = yield* connect(world, devices[0]!, trimmed);
-      devices[0] = receive(devices[0]!, items);
-      yield* assertCurrent(world, devices[0], trimmed);
-      yield* world.change(MARKER, { title: "Nothing settled moves again" });
-      const last = yield* connect(world, devices[0], trimmed);
-      assert.notInclude(
-        last.map(({ kind }) => kind),
-        "snapshot",
-      );
-      yield* assertCurrent(world, receive(devices[0], last), trimmed);
-      if (!trimmed) assert.strictEqual(reloaded, 0);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
-it.live("a thread takes the place of an archived one among the newest settled", () =>
+it.live("the random changes include every command that moves a settled or an open thread", () =>
   Effect.gen(function* () {
     const world = yield* setup(1);
-    yield* settledLongAgo(world, 30);
-    const held = yield* world.fresh(true);
-    const next = ThreadId.make("thread-25");
-    assert.notInclude(
-      held.threads.map(({ id }) => id),
-      next,
+    const moving = new Set<string>();
+    for (const { name } of threadCommands) {
+      for (const settled of [true, false]) {
+        const id = ThreadId.make(`${name}-${settled}`);
+        yield* world.create(id, settled ? { settledOverride: "settled", settledAt: start } : {});
+        yield* world.command(name, id);
+        const now = yield* world.store.getThreadShell(id);
+        if ((now !== null && now.archivedAt === null && isSettled(now)) !== settled) {
+          moving.add(name);
+        }
+      }
+    }
+    assert.includeMembers(
+      [...moving],
+      [
+        "thread.settle",
+        "thread.auto-settle",
+        "thread.unsettle",
+        "thread.pin",
+        "thread.archive",
+        "thread.delete",
+      ],
     );
-    yield* world.change(
-      ThreadId.make("thread-3"),
-      { archivedAt: DateTime.add(start, { hours: 1 }) },
-      "thread.archived",
-    );
-    const now = receive(held, yield* connect(world, held, true));
-    assert.include(
-      now.threads.map(({ id }) => id),
-      next,
-    );
-    yield* assertCurrent(world, now, true);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live.each(["thread.pin", "thread.archive"])(
+  "%s on one of the 25 newest settled threads sends only that thread",
+  (name) =>
+    Effect.gen(function* () {
+      const world = yield* setup(1);
+      yield* settledLongAgo(world, 30);
+      const held = yield* world.fresh(true);
+      const moved = ThreadId.make("thread-3");
+      yield* world.command(name, moved);
+      const items = yield* connect(world, held, true);
+      assert.deepEqual(
+        items.map((item) =>
+          item.kind === "thread.updated"
+            ? item.thread.id
+            : item.kind === "thread.removed"
+              ? item.threadId
+              : item.kind,
+        ),
+        [moved, "synchronized", MARKER],
+      );
+      const now = receive(held, items);
+      assert.lengthOf(now.threads.filter(isSettled), 24);
+      yield* assertCurrent(world, now, true);
+      // The 26th is not sent. It heads the page the sidebar reads next.
+      const page = yield* world.store.listOlderSettledThreads({
+        before: { settledAt: now.olderSettled!.before },
+        limit: 1,
+      });
+      assert.deepEqual(page.threadIds, [ThreadId.make("thread-25")]);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
 it.live("a rolled-back write leaves no trace in what a returning device gets", () =>

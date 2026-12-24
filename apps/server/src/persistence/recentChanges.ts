@@ -1,5 +1,4 @@
 import {
-  isListedThreadLineage,
   type ApplicationProjectEvent,
   type ApplicationStoredEvent,
   type ThreadId,
@@ -15,26 +14,10 @@ export interface RecentChanges {
   readonly changes: ReadonlyArray<RecentChange>;
   /** The newest event they cover. */
   readonly through: number;
-  /** Whether a thread entered or left the settled ones, or one of those changed. */
-  readonly settledMoved: boolean;
 }
 
 /** Reading this many changed threads costs about as much as reading the whole list. */
 const CHANGES_KEPT = 200;
-
-function movesSettled(stored: ApplicationStoredEvent): boolean {
-  if ("aggregateKind" in stored) return false;
-  const { event } = stored;
-  if (event.type === "thread.unsettled") return true;
-  return (
-    event.type.startsWith("thread.") &&
-    event.type !== "thread.visited" &&
-    event.type !== "thread.marked-unread" &&
-    "settledOverride" in event.payload &&
-    event.payload.settledOverride === "settled" &&
-    isListedThreadLineage(event.payload.lineage)
-  );
-}
 
 /**
  * Remembers which threads and projects changed last, one entry each, so a client that was away for
@@ -47,7 +30,6 @@ export function makeRecentChanges() {
   /** Every change after this sequence is remembered. */
   let completeAfter = Number.POSITIVE_INFINITY;
   let through = -1;
-  let settledMovedAt = 0;
 
   /** Takes events that have committed, in commit order. */
   const record = (stored: ApplicationStoredEvent) => {
@@ -72,7 +54,6 @@ export function makeRecentChanges() {
           }
         : { sequence, event: { threadId: stored.event.threadId } },
     );
-    if (movesSettled(stored)) settledMovedAt = sequence;
     if (latest.size > CHANGES_KEPT) {
       const [oldest, { sequence: forgotten }] = latest.entries().next().value!;
       latest.delete(oldest);
@@ -92,7 +73,6 @@ export function makeRecentChanges() {
       : {
           changes: [...latest.values()].filter(({ sequence }) => sequence > afterSequence),
           through,
-          settledMoved: settledMovedAt > afterSequence,
         };
 
   return { record, forget, since };
