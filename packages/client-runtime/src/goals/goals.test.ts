@@ -21,6 +21,8 @@ import {
   goalStripCounts,
   initiativeGoalTree,
   initiativeRequests,
+  isLastKnown,
+  keepLastKnownGroups,
   threadGoals,
   subgoalFinishOffer,
   subgoalProgress,
@@ -1126,4 +1128,28 @@ describe("thread goals", () => {
     );
     expect(threadGoals(done, helper, subagent)).toBeNull();
   });
+});
+
+it("keeps the groups of a computer that says nothing as last known, and drops them once it refuses", () => {
+  const groups = [{ status: "needs_you" }, { status: "blocked" }];
+  const said = { sequence: 1, groups, memberships: [] } as unknown as GroupProjection;
+  const answered = keepLastKnownGroups(new Map(), [[environmentId, said]]);
+  expect(answered.get(environmentId)).toBe(said);
+
+  const silent = keepLastKnownGroups(answered, [[environmentId, null]]);
+  const kept = silent.get(environmentId)!;
+  expect(kept.groups.every(isLastKnown)).toBe(true);
+  // The user may have answered by now, but what held a goal up is still the best guess.
+  expect(kept.groups.map(({ status }) => status)).toEqual(["active", "blocked"]);
+  // The same object while nothing changes, so no arc is worked out again.
+  expect(keepLastKnownGroups(silent, [[environmentId, null]]).get(environmentId)).toBe(kept);
+  // Reconnected, but the answer is still the one from before.
+  expect(keepLastKnownGroups(silent, [[environmentId, said]]).get(environmentId)).toBe(kept);
+  const anew = { ...said };
+  expect(keepLastKnownGroups(silent, [[environmentId, anew]]).get(environmentId)).toBe(anew);
+
+  const refused = keepLastKnownGroups(silent, [[environmentId, "refused"]]);
+  expect(refused.size).toBe(0);
+  expect(keepLastKnownGroups(refused, [[environmentId, null]]).size).toBe(0);
+  expect(keepLastKnownGroups(silent, []).size).toBe(0);
 });

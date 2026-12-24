@@ -6,7 +6,7 @@ import { type DragEvent, memo } from "react";
 import { cn } from "~/lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useNeeds } from "./SidebarArcs";
-import { sidebarFolderStatus } from "./sidebarArcs.logic";
+import { onlyLastKnown, sidebarFolderStatus } from "./sidebarArcs.logic";
 import { isProjectFolderDrag } from "./sidebarFolderDrag";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -139,7 +139,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         {holdsOpenThread ? <span className="sr-only">, holds the open thread</span> : null}
         {status ? (
           <span className="flex shrink-0">
-            <WorkStatusMark status={status} decorative />
+            <WorkStatusMark status={status} decorative lastKnown={onlyLastKnown(symbols, status)} />
             <span className="sr-only">, {WORK_STATUS[status].word.toLowerCase()}</span>
           </span>
         ) : null}

@@ -597,6 +597,46 @@ const initiativesByThreadCache = new WeakMap<
   ReadonlyMap<string, readonly Group[]>
 >();
 
+/** Whether the group is from before its computer stopped answering for its groups. */
+export const isLastKnown = (group: object) => "lastKnown" in group;
+
+/** The answer that last known groups were made from. */
+const answerOf = new WeakMap<GroupProjection, GroupProjection>();
+
+/** The groups as they last stood. What asked for the user then may be answered by now. */
+const lastKnownGroups = (projection: GroupProjection): GroupProjection => {
+  const known = {
+    ...projection,
+    groups: projection.groups.map((group) => ({
+      ...group,
+      lastKnown: true,
+      status: group.status === "needs_you" ? "active" : group.status,
+    })),
+  };
+  answerOf.set(known, projection);
+  return known;
+};
+
+/**
+ * What each computer says of its groups now, or where it says nothing (null) the ones it had, marked
+ * as last known. An answer from before it went silent is no new one: a subscription still holds it
+ * after a reconnect. One that refuses, or is no longer listed, loses them.
+ */
+export function keepLastKnownGroups(
+  before: ReadonlyMap<EnvironmentId, GroupProjection>,
+  now: Iterable<readonly [EnvironmentId, GroupProjection | "refused" | null]>,
+): ReadonlyMap<EnvironmentId, GroupProjection> {
+  const result = new Map<EnvironmentId, GroupProjection>();
+  for (const [environmentId, said] of now) {
+    const kept = before.get(environmentId);
+    if (said === "refused") continue;
+    if (said !== null && (!kept || answerOf.get(kept) !== said)) result.set(environmentId, said);
+    else if (kept)
+      result.set(environmentId, kept.groups.some(isLastKnown) ? kept : lastKnownGroups(kept));
+  }
+  return result;
+}
+
 /** Open initiatives each thread leads or is a member of, keyed by `scopedThreadKey`. */
 export function initiativesByThread(
   projection: GroupProjection,

@@ -1,5 +1,7 @@
 import { FolderIcon, FolderOpenIcon } from "lucide-react";
 
+import { LAST_KNOWN } from "@weave/client-runtime/work-status";
+
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
@@ -16,11 +18,14 @@ const DOT = LENGTH / 20;
 export function SidebarArcMark({
   goals,
   status,
+  lastKnown = false,
   onClick,
 }: {
   goals: ArcGoals;
   /** How the arc is going, in words. */
   status: readonly string[];
+  /** Drawn without its color, as its computer does not answer. */
+  lastKnown?: boolean | undefined;
   onClick: () => void;
 }) {
   const counted = goals.total > 0;
@@ -38,7 +43,14 @@ export function SidebarArcMark({
           fill="none"
           stroke="currentColor"
           strokeWidth="2"
-          className={cn("size-4 shrink-0", complete ? "text-success" : "text-sidebar-arc-name")}
+          className={cn(
+            "size-4 shrink-0",
+            lastKnown
+              ? "text-sidebar-muted-foreground"
+              : complete
+                ? "text-success"
+                : "text-sidebar-arc-name",
+          )}
         >
           <circle
             {...ring}
@@ -62,14 +74,17 @@ export function SidebarArcMark({
 }
 
 /** A folder's mark, open or closed as the folder is. */
-export function SidebarFolderMark({ open }: { open: boolean }) {
+export function SidebarFolderMark({ open, lastKnown }: { open: boolean; lastKnown: boolean }) {
   const Icon = open ? FolderOpenIcon : FolderIcon;
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="flex shrink-0" />}>
-        <Icon aria-hidden className="size-3.5" />
+        <Icon aria-hidden className={cn("size-3.5", lastKnown && "opacity-60")} />
       </TooltipTrigger>
-      <TooltipPopup side="top">Folder: keeps arcs and threads together.</TooltipPopup>
+      <TooltipPopup side="top">
+        <p>Folder: keeps arcs and threads together.</p>
+        {lastKnown ? <p>{LAST_KNOWN}</p> : null}
+      </TooltipPopup>
     </Tooltip>
   );
 }

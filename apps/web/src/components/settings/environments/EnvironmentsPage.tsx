@@ -145,6 +145,7 @@ function OtherServerRow({
   return (
     <SavedBackendListRow
       environment={server.environment}
+      distinction={server.distinction}
       removingEnvironmentId={removingEnvironmentId}
       onSetEnabled={onSetEnabled}
       onRemove={onRemove}
@@ -214,8 +215,10 @@ function OtherServers({
     }
   };
   const requestRemove = async (environment: EnvironmentPresentation) => {
+    const { environmentId } = environment;
+    const named = allServers.find((server) => server.input.environmentId === environmentId);
     const confirmed = await (requestConfirmDialog(
-      `Remove ${environment.label} from this device?\nThis forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
+      `Remove ${named?.input.label ?? environment.label} from this device?\nThis forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
     if (confirmed) await remove(environment);

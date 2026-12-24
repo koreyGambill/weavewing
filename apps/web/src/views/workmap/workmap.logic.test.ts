@@ -144,6 +144,7 @@ function build(
     threads,
     activities: activitiesOf(threads),
     questionsOn: [home, remote],
+    live: new Set([home, remote]),
     groups: new Map(),
     scope: null,
     showSettled: false,
@@ -449,6 +450,21 @@ describe("buildWorkmap thread state", () => {
     );
   });
 
+  it("says neither that a thread out of reach asks nor that it has news", () => {
+    const ended = { status: "completed", completedAt: "2026-01-01T02:00:00.000Z" } as never;
+    const threads = [
+      thread("ended", { runtime: null, latestRun: ended, lastVisitedAt: time }),
+      thread("asks", { runtime: null, waitingCounts: { question: 2, task: 0 } }),
+    ];
+    const away = build(threads, { activities: activitiesOf(threads, []), live: new Set() });
+    for (const title of ["ended", "asks"])
+      expect(row(away, title)).toMatchObject({
+        state: "unknown",
+        status: "open",
+        openQuestions: 0,
+      });
+  });
+
   it("counts open questions from the rows when the server sent no counts", () => {
     const model = build([
       thread("t", {
@@ -481,6 +497,7 @@ it("marks an idle thread with what holds its goal up, and only while the goal is
     ),
     activities: new Map(),
     questionsOn: [],
+    live: new Set([home]),
     groups: projection(
       [arc, ...goals],
       goals.map((entry) => member(entry, entry.name)),
