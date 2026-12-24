@@ -15,6 +15,7 @@ import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { connectedGroupReadStatesAtom } from "../../state/groups";
+import { settingsScopeEnvironmentLabels } from "../settings/settingsScopeAxis";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
@@ -47,7 +48,16 @@ const SIDE_BY_SIDE_REM = 44;
 export function ArcPage(props: ArcPageProps) {
   const enabled = useInitiativesEnabled();
   const connected = useAtomValue(enabled ? connectedGroupReadStatesAtom : noConnections);
-  const { environments, isReady } = useEnvironments();
+  const { environments: all, isReady } = useEnvironments();
+  // Two servers can share a name, and then each says what tells it apart.
+  const environments = all.map((environment) => {
+    const { primary, secondary, short } = settingsScopeEnvironmentLabels(environment, all);
+    return {
+      ...environment,
+      label: secondary ? `${primary} · ${secondary}` : primary,
+      shortLabel: short || primary,
+    };
+  });
   const threads = useThreadShells(enabled);
   const scope = useGoalRequestScope();
   const [readViews] = useState(createArcViews);
@@ -114,7 +124,7 @@ function ArcPanes({
   /** The same arcs as their lines show them. */
   views: readonly ArcView[];
   connected: ReadStates;
-  environments: readonly EnvironmentPresentation[];
+  environments: ReadonlyArray<EnvironmentPresentation & { readonly shortLabel: string }>;
   /** False until every computer this app knows is listed. */
   knowsComputers: boolean;
   threads: readonly EnvironmentThreadShell[];
@@ -419,6 +429,12 @@ function ArcPanes({
                 )}
                 <ArcBranch
                   view={view}
+                  computer={
+                    view.section.environmentLabel &&
+                    environments.find(
+                      ({ environmentId }) => environmentId === view.section.environmentId,
+                    )?.shortLabel
+                  }
                   open={isOpen(view.section.key)}
                   matching={matching?.get(view.section.key) ?? null}
                   finishedShown={finishedShown.has(view.section.key)}

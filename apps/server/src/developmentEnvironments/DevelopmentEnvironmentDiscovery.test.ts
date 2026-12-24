@@ -148,36 +148,29 @@ it.effect(
           Layer.mergeAll(
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThread: (threadId) => Effect.succeed(threads.get(threadId)!),
-              getShellSnapshot: () =>
-                Effect.succeed({
-                  schemaVersion: 2,
-                  snapshotSequence: 0,
-                  threads: [],
-                  archivedThreads: [],
-                }),
-              listAppOwnedChildThreadIds: (threadId) =>
-                Effect.succeed(threadId === id ? [childId] : []),
-              getThreadRecords: (threadId) =>
-                Effect.succeed({
-                  thread: threads.get(threadId)!,
-                  providerThreads: providers.get(threadId)!,
-                  runs: [],
-                  attempts: [],
-                  nodes: [],
-                  subagents: [],
-                  providerSessions: [],
-                  providerTurns: [],
-                  runtimeRequests: [],
-                  messages: [],
-                  plans: [],
-                  turnItems: [],
-                  checkpointScopes: [],
-                  checkpoints: [],
-                  contextHandoffs: [],
-                  contextTransfers: [],
-                  visibleTurnItems: [],
-                  updatedAt: now,
-                }),
+              // Reads for a single thread stay unmocked: a family can hold a thousand threads.
+              listThreadIds: () => Effect.succeed([]),
+              getParentThreadIds: (threadIds) =>
+                Effect.succeed(
+                  new Map(
+                    threadIds.map((threadId) => [
+                      threadId,
+                      threads.get(threadId)!.lineage.parentThreadId,
+                    ]),
+                  ),
+                ),
+              getAppOwnedChildThreadIds: (threadIds) =>
+                Effect.succeed(threadIds.includes(id) ? new Map([[id, [childId]]]) : new Map()),
+              listNativeThreads: (threadIds) =>
+                Effect.succeed(
+                  threadIds.flatMap((threadId) =>
+                    providers.get(threadId)!.map(({ driver, nativeThreadRef }) => ({
+                      threadId,
+                      driver,
+                      nativeId: nativeThreadRef?.nativeId ?? null,
+                    })),
+                  ),
+                ),
             }),
             Layer.mock(Orchestrator.OrchestratorV2)({
               dispatch: (command) =>

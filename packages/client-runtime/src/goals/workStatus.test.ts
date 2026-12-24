@@ -105,6 +105,13 @@ describe("a thread's status", () => {
       { needsYou: true, activity: "working", ...goals("blocked") },
       "needs you",
     ],
+    ["never needs you from a computer out of reach", { needsYou: true, live: false }, "open"],
+    ["claims no new reply from a computer out of reach", { finished: true, live: false }, "open"],
+    [
+      "keeps what held a thread up on a computer out of reach",
+      { finished: true, live: false, ...goals("paused") },
+      "paused",
+    ],
   ])("%s", (_, thread, status) => {
     expect(threadWorkStatus({ ...quiet, ...thread })).toBe(status);
   });

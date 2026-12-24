@@ -9,6 +9,7 @@ import type { SidebarDropVerb } from "../Sidebar.logic";
 import {
   type SidebarDropBlock,
   type SidebarFiling,
+  onlyLastKnown,
   sidebarFolderStatus,
   type SidebarGroupChange,
 } from "./sidebarArcs.logic";
@@ -93,7 +94,7 @@ export const SidebarThreadGroupHeader = memo(function SidebarThreadGroupHeader(p
         {holdsOpenThread ? <span className="sr-only">, holds the open thread</span> : null}
         {status ? (
           <span className="flex shrink-0">
-            <WorkStatusMark status={status} decorative />
+            <WorkStatusMark status={status} decorative lastKnown={onlyLastKnown(symbols, status)} />
             <span className="sr-only">, {WORK_STATUS[status].word.toLowerCase()}</span>
           </span>
         ) : null}
