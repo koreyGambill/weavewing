@@ -1352,6 +1352,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   /** A follow-up's original delegated task: the one its child thread was created for. */
   originalTaskId: Schema.optional(NodeId),
+  /** False for a follow-up whose message asked for no reply: a bare acknowledgement completes it. */
+  replyExpected: Schema.optional(Schema.Literal(false)),
   /** Tasks of one parent run that share this name report their results together. */
   completionGroup: Schema.optional(TrimmedNonEmptyString),
   delegateRole: Schema.optional(OrchestrationV2DelegateRole),
@@ -4718,6 +4720,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     driver: ProviderDriverKind,
     modelSelection: ModelSelection,
     remoteChild: OrchestrationV2RemoteTaskChild,
+    replyExpected: OrchestrationV2Subagent.fields.replyExpected,
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     completionGroup: Schema.optional(TrimmedNonEmptyString),
     delegateRole: Schema.optional(OrchestrationV2DelegateRole),

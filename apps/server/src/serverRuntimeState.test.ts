@@ -326,6 +326,22 @@ describe("server ownership", () => {
             (spy) => Effect.sync(() => spy.mockRestore()),
           );
         }
+        const stat = yield* Effect.acquireRelease(
+          Effect.sync(() => vi.spyOn(NodeFS.promises, "stat")),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+        // The clock does not wait for the disk, so each step awaits the stat it started.
+        const runNextCheck = Effect.gen(function* () {
+          const before = stat.mock.calls.length;
+          yield* TestClock.adjust("5 seconds");
+          assert.deepEqual(
+            stat.mock.calls.slice(before).map(([file]) => file),
+            [lockPath],
+          );
+          const started = stat.mock.results[before]!.value as Promise<unknown>;
+          yield* Effect.promise(() => Promise.allSettled([started]));
+          yield* TestClock.adjust(0);
+        });
         yield* ServerOwnership.acquireServerOwnership(statePath);
         if (operation === "unlink") {
           yield* fs.remove(lockPath);
@@ -335,17 +351,21 @@ describe("server ownership", () => {
         }
         if (operation === "stat error") {
           yield* fs.chmod(root, 0);
-          yield* TestClock.adjust("15 seconds").pipe(
+          yield* Effect.repeat(runNextCheck, { times: 2 }).pipe(
             Effect.ensuring(fs.chmod(root, 0o700).pipe(Effect.orDie)),
           );
           assert.deepEqual(warnings, [
             [`Cannot check server ownership lock at ${lockPath} (EACCES).`],
           ]);
-          yield* TestClock.adjust("5 seconds");
+          yield* runNextCheck;
           assert.deepEqual(messages, []);
           yield* fs.remove(lockPath);
         }
-        yield* TestClock.adjust("5 seconds");
+        if (operation === "during acquisition" || operation === "first acquisition") {
+          yield* TestClock.adjust("5 seconds");
+        } else {
+          yield* runNextCheck;
+        }
         const expected =
           operation === "unchanged"
             ? []
@@ -358,8 +378,12 @@ describe("server ownership", () => {
         if (operation !== "unchanged") {
           yield* fs.remove(`${lockPath}-journal`, { force: true });
           yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+          const checks = stat.mock.calls.length;
+          yield* TestClock.adjust("15 seconds");
+          assert.lengthOf(stat.mock.calls, checks);
+        } else {
+          yield* Effect.repeat(runNextCheck, { times: 2 });
         }
-        yield* TestClock.adjust("15 seconds");
         assert.deepEqual(messages, expected);
         assert.lengthOf(warnings, operation === "stat error" ? 1 : 0);
       }).pipe(

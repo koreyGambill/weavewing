@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 
 import {
+  createAttachmentId,
   createPendingAttachmentId,
   parseThreadSegmentFromAttachmentId,
   sweepStalePendingAttachments,
@@ -24,6 +25,7 @@ import * as ServerConfig from "../config.ts";
 import {
   attachmentIsPendingUpload,
   claimPendingAttachments,
+  refuseForeignAttachments,
   releaseClaimedAttachments,
 } from "./AttachmentClaims.ts";
 
@@ -134,6 +136,35 @@ describe("AttachmentClaims", () => {
         entry.startsWith("pending-"),
       );
       expect(pendingFiles).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("refuses another thread's file and accepts the thread's own", () =>
+    Effect.gen(function* () {
+      const image = (threadId: string): ChatAttachment => ({
+        type: "image",
+        id: ChatAttachmentId.make(createAttachmentId(threadId)!),
+        name: "plan.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+      });
+      const pending = yield* stagePendingUpload({
+        name: "new.png",
+        bytes: new Uint8Array([1]),
+        mimeType: "image/png",
+      });
+      const [own, foreign] = [image("thread-b"), image("thread-a")];
+      const claim = (attachments: ReadonlyArray<ChatAttachment>) =>
+        claimPendingAttachments({ threadId: "thread-b", attachments });
+      for (const attachments of [[foreign], [pending, own, foreign]]) {
+        const refused = yield* claim(attachments).pipe(Effect.flip);
+        expect(refused.message).toContain("belongs to another thread");
+      }
+      expect((yield* claim([own])).attachments).toEqual([own]);
+      const newThread = yield* refuseForeignAttachments(undefined, [own]).pipe(Effect.flip);
+      expect(newThread.message).toContain("belongs to another thread");
+      const config = yield* ServerConfig.ServerConfig;
+      expect(NodeFS.readdirSync(config.attachmentsDir)).toHaveLength(1);
     }).pipe(Effect.provide(layerTest)),
   );
 

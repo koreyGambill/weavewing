@@ -100,7 +100,9 @@ interface TimelineEntry {
   readonly id: TurnItemId;
   readonly runId: RunId;
   readonly text: string;
-  readonly type: "assistant_message" | "error";
+  readonly type: "assistant_message" | "error" | "dynamic_tool";
+  /** The call of a `dynamic_tool` item. */
+  readonly tool?: { readonly toolName: string; readonly input: unknown; readonly output: unknown };
 }
 
 interface BoxThread {
@@ -445,63 +447,63 @@ const boxToolkitLayer = (thread: BoxThread) => {
         const laterError = yield* Ref.get(thread.laterError);
         const restart = yield* Ref.get(thread.restart);
         // One item per page, with errors available only in the activity view.
-        const replies = (
-          (yield* Ref.get(thread.timeline)) ?? [
-            ...(reply === null
-              ? []
-              : [
-                  {
-                    id: TurnItemId.make("item:reply"),
-                    runId,
-                    text: reply,
-                    type: "assistant_message",
-                  },
-                ]),
-            ...(error === null
-              ? []
-              : [{ id: TurnItemId.make("item:error"), runId, text: error, type: "error" }]),
-            ...(later === null
-              ? []
-              : [
-                  {
-                    id: TurnItemId.make("item:later-reply"),
-                    runId: boxLaterRunId,
-                    text: later,
-                    type: "assistant_message",
-                  },
-                ]),
-            ...(laterError === null
-              ? []
-              : [
-                  {
-                    id: TurnItemId.make("item:later-error"),
-                    runId: boxLaterRunId,
-                    text: laterError,
-                    type: "error",
-                  },
-                ]),
-            ...(queued === null
-              ? []
-              : [
-                  {
-                    id: TurnItemId.make("item:queued-reply"),
-                    runId: boxQueuedRunId,
-                    text: queued,
-                    type: "assistant_message",
-                  },
-                ]),
-            ...(restart === null
-              ? []
-              : [
-                  {
-                    id: TurnItemId.make("item:restarted-reply"),
-                    runId: continuationOf(restart.of),
-                    text: restart.reply,
-                    type: "assistant_message",
-                  },
-                ]),
-          ]
-        ).map((entry, position) => ({ ...entry, position }));
+        const recorded: ReadonlyArray<TimelineEntry> = [
+          ...(reply === null
+            ? []
+            : [
+                {
+                  id: TurnItemId.make("item:reply"),
+                  runId,
+                  text: reply,
+                  type: "assistant_message" as const,
+                },
+              ]),
+          ...(error === null
+            ? []
+            : [{ id: TurnItemId.make("item:error"), runId, text: error, type: "error" as const }]),
+          ...(later === null
+            ? []
+            : [
+                {
+                  id: TurnItemId.make("item:later-reply"),
+                  runId: boxLaterRunId,
+                  text: later,
+                  type: "assistant_message" as const,
+                },
+              ]),
+          ...(laterError === null
+            ? []
+            : [
+                {
+                  id: TurnItemId.make("item:later-error"),
+                  runId: boxLaterRunId,
+                  text: laterError,
+                  type: "error" as const,
+                },
+              ]),
+          ...(queued === null
+            ? []
+            : [
+                {
+                  id: TurnItemId.make("item:queued-reply"),
+                  runId: boxQueuedRunId,
+                  text: queued,
+                  type: "assistant_message" as const,
+                },
+              ]),
+          ...(restart === null
+            ? []
+            : [
+                {
+                  id: TurnItemId.make("item:restarted-reply"),
+                  runId: continuationOf(restart.of),
+                  text: restart.reply,
+                  type: "assistant_message" as const,
+                },
+              ]),
+        ];
+        const entries = (yield* Ref.get(thread.timeline)) ?? recorded;
+        const replies = entries.map((entry, position) => ({ ...entry, position }));
         const visible =
           options.itemId === undefined
             ? replies.filter(
@@ -512,7 +514,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
           .filter((entry) => entry.position > (options.afterPosition ?? -1))
           .slice(0, yield* Ref.get(thread.pageSize));
         return {
-          items: matching.map(({ id, runId: itemRunId, text, position, type }) => ({
+          items: matching.map(({ id, runId: itemRunId, text, position, type, tool }) => ({
             position,
             visibility: "local" as const,
             sourceThreadId: threadId,
@@ -534,12 +536,14 @@ const boxToolkitLayer = (thread: BoxThread) => {
               updatedAt: DateTime.makeUnsafe(0),
               ...(type === "error"
                 ? { type, failure: { message: text } }
-                : {
-                    type: "assistant_message" as const,
-                    messageId: MessageId.make(`message:${id}`),
-                    text,
-                    streaming: false,
-                  }),
+                : type === "dynamic_tool"
+                  ? { type, ...tool }
+                  : {
+                      type: "assistant_message" as const,
+                      messageId: MessageId.make(`message:${id}`),
+                      text,
+                      streaming: false,
+                    }),
             } as never,
           })),
           totalItems: replies.length,
@@ -1677,11 +1681,13 @@ it.effect.each(["report", "[react 1:ack]", "[quiet]"])(
         const task = yield* taskResult(a, taskId);
         expect(task?.status).toBe("completed");
         expect(task?.result).toBe(
-          `Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\n${answer === "report" ? long : "Child task completed without an assistant result."}`,
+          answer === "report"
+            ? `Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\n${long}`
+            : "Child task ended without a result.",
         );
         const status = yield* a.call("task_status", { taskId });
         expect(status.structuredContent).toMatchObject({
-          status: "completed",
+          status: answer === "report" ? "completed" : "ended_without_result",
           executedModel: "gpt-5.4-mini",
         });
         // Every wait was for the run the launch started.
@@ -2703,6 +2709,126 @@ it.effect.each([
         });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  {
+    name: "a report before its acknowledgement",
+    entries: [
+      { text: "The review found one bug.", type: "assistant_message" as const },
+      { text: "[react 1:ack]", type: "assistant_message" as const },
+    ],
+    result: "The review found one bug.",
+  },
+  {
+    name: "a page and an acknowledgement",
+    entries: [
+      {
+        text: "",
+        type: "dynamic_tool" as const,
+        tool: {
+          toolName: "weave.html_render",
+          // Longer than one read, so what the tool answered is on a later one.
+          input: { title: "Retry chart", html: "x".repeat(30_000) },
+          output: { htmlRender: { attachmentId: "page-1", title: "Retry chart", height: 300 } },
+        },
+      },
+      { text: "[react 1:ack]", type: "assistant_message" as const },
+    ],
+    result: `The helper wrote no report, but delivered:\n- page "Retry chart". Open it: weave_thread_read with environmentId ${box.environmentId}, threadId THREAD and itemId item:0`,
+  },
+])("a task there that ends with an acknowledgement keeps $name", ({ entries, result }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(
+        thread.timeline,
+        entries.map((entry, index) => ({
+          ...entry,
+          id: TurnItemId.make(`item:${index}`),
+          runId: boxRunId,
+        })),
+      );
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
+        status: "completed",
+        result: result.replace("THREAD", delegated.remoteChild.threadId),
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a task there keeps the report it wrote before a wake that wrote nothing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.nested, true);
+      yield* Ref.set(thread.reply, "The review found one bug.");
+      yield* Ref.set(thread.laterReply, "[quiet]");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* Deferred.succeed(thread.nestedSettled, undefined);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({
+        status: "completed",
+        result: "The review found one bug.",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a bare acknowledgement completes a follow-up there that asked for no reply", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.reply, "All green.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* taskResult(a, delegated.taskId);
+      const sent = yield* a.call("weave_thread_send", {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "Thanks, nothing more to do.",
+        reply: false,
+      });
+      const { taskId } = sent.structuredContent as { taskId: NodeId };
+      yield* Ref.set(thread.laterReply, "[react 1:ack]");
+      yield* Deferred.succeed(thread.laterFinished, undefined);
+      yield* taskResult(a, taskId);
+      const status = yield* a.call("task_status", { taskId });
+      expect(status.structuredContent).toMatchObject({
+        status: "completed",
+        summary: "Child task completed. The message asked for no reply.",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a follow-up sent after the parent's own run ended is still a task", () =>

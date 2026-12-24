@@ -60,14 +60,13 @@ const make = Effect.gen(function* () {
   );
 
   const reconcile = Effect.gen(function* () {
-    const [stored, snapshot] = yield* Effect.all(
-      [threadWorkspace.waitingThreads, orchestrator.getShellSnapshot()],
+    const [stored, threads] = yield* Effect.all(
+      [threadWorkspace.waitingThreads, orchestrator.listThreadWaiting()],
       { concurrency: 2 },
     );
-    const shells = [...snapshot.threads, ...snapshot.archivedThreads];
-    const mirrored = shells.filter((thread) => (thread.waiting?.length ?? 0) > 0);
+    const mirrored = threads.filter((thread) => thread.listsWaiting);
     const activity = new Map(
-      shells.map((thread) => [thread.id, DateTime.toEpochMillis(thread.updatedAt)] as const),
+      threads.map((thread) => [thread.id, DateTime.toEpochMillis(thread.updatedAt)] as const),
     );
     // The threads people are most likely looking at come first; each rebuild waits on file and
     // database reads, so requests run between them.

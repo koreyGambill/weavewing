@@ -6,6 +6,7 @@ import {
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
 import { remapComposerContextAttachments } from "@weave/shared/composerContextReferences";
 import { isSvgAttachment } from "@weave/shared/image";
 
@@ -81,6 +82,34 @@ export function attachmentIsPendingUpload(attachment: ChatAttachment): boolean {
   return parseThreadSegmentFromAttachmentId(attachment.id) === PENDING_ATTACHMENT_THREAD_SEGMENT;
 }
 
+/** Whether a stored file is another thread's. A new thread, which has no id yet, stores none. */
+export const isForeignAttachment = (threadId: string | undefined, attachment: ChatAttachment) =>
+  !attachmentIsPendingUpload(attachment) &&
+  parseThreadSegmentFromAttachmentId(attachment.id) !== null &&
+  (threadId === undefined || !attachmentBelongsToThread(attachment.id, threadId));
+
+/**
+ * A message may name only a pending upload, a file its own thread stores, or, for an edit, a file
+ * the message already carries.
+ */
+export const refuseForeignAttachments = Effect.fn("AttachmentClaims.refuseForeignAttachments")(
+  function* (
+    threadId: string | undefined,
+    attachments: ReadonlyArray<ChatAttachment>,
+    alreadyCarried?: ReadonlySet<string>,
+  ) {
+    const foreign = attachments.find(
+      (attachment) =>
+        isForeignAttachment(threadId, attachment) && alreadyCarried?.has(attachment.id) !== true,
+    );
+    if (foreign !== undefined) {
+      return yield* new AttachmentClaimError({
+        message: `Attachment '${foreign.name}' cannot be sent: it belongs to another thread. Attach the file again.`,
+      });
+    }
+  },
+);
+
 /** Checks draft uploads without claiming them or extending their lifetime. */
 export const validateDraftUploads = Effect.fn("AttachmentClaims.validateDraftUploads")(function* (
   attachments: ReadonlyArray<ChatAttachment>,
@@ -132,6 +161,8 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
   function* (input: {
     readonly threadId: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
+    /** Files the edited message already carries, which it may keep whoever stores them. */
+    readonly alreadyCarried?: ReadonlySet<string> | undefined;
   }) {
     yield* validateAttachmentLimits(input.attachments);
     if (
@@ -142,6 +173,7 @@ export const claimPendingAttachments = Effect.fn("AttachmentClaims.claimPendingA
         message: "Duplicate attachment ids are not allowed.",
       });
     }
+    yield* refuseForeignAttachments(input.threadId, input.attachments, input.alreadyCarried);
     if (!input.attachments.some(attachmentIsPendingUpload)) {
       return { attachments: input.attachments, claimedPaths: [] } satisfies ClaimedAttachments;
     }

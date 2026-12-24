@@ -269,7 +269,7 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
                 prompt === delegatedPrompt
                   ? environmentId
                   : EnvironmentId.make("environment:mcp-replay"),
-              reply: prompt === delegatedPrompt ? "not expected" : "expected",
+              ...(prompt === delegatedPrompt ? {} : { reply: "expected" as const }),
             },
             prompt === delegatedPrompt ? prompt : quotedText(prompt),
             environmentId,

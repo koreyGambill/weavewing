@@ -16,6 +16,7 @@ import {
   AttachmentClaimError,
   attachmentIsPendingUpload,
   claimedAttachment,
+  refuseForeignAttachments,
   withClaimedAttachments,
 } from "./AttachmentClaims.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -114,7 +115,8 @@ export const asClaimed = Effect.fn("ProviderSwitchConsent.asClaimed")(function* 
   command: SwitchCommand,
 ) {
   const config = yield* ServerConfig.ServerConfig;
-  // A missing or expired upload refuses the send here, before any destination is prepared.
+  // An unusable file refuses the send here, before any destination is prepared.
+  yield* refuseForeignAttachments(command.threadId, command.attachments);
   const attachments = yield* Effect.forEach(command.attachments, (attachment) => {
     if (!attachmentIsPendingUpload(attachment)) return Effect.succeed(attachment);
     const claim = planAttachmentClaim({
