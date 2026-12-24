@@ -3,11 +3,8 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The dev CLI uses the workspace filename hash and generates a local environment ID.
 import * as NodeCrypto from "node:crypto";
 import { ThreadWorkspace, type ThreadDesignOption } from "@weave/contracts";
-import { toSafeThreadAttachmentSegment } from "@weave/shared/attachmentIds";
-import {
-  parseAttachmentFileExtension,
-  parseThreadSegmentFromAttachmentId,
-} from "../src/attachmentStore.ts";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
+import { parseAttachmentFileExtension } from "../src/attachmentStore.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The default home is picked with a synchronous exists check.
@@ -444,16 +441,14 @@ const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
     return yield* leadError("its workspace belongs to a different thread.")();
   }
 
-  const segment = toSafeThreadAttachmentSegment(threadId);
   const mocks: Array<LeadFile> = [];
   const copied = new Set<string>();
   // A pending question needs its pages; a settled one only shows "No picture" without them.
   const copyMock = Effect.fn("copyLeadMock")(function* (id: string | undefined, required: boolean) {
     if (id === undefined || copied.has(id)) return id;
     if (
-      segment === null ||
       !/^[a-zA-Z0-9_-]+$/.test(id) ||
-      parseThreadSegmentFromAttachmentId(id) !== segment ||
+      !attachmentBelongsToThread(id, threadId) ||
       parseAttachmentFileExtension(id) !== "html"
     ) {
       return undefined;

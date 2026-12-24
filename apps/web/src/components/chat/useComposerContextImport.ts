@@ -45,7 +45,7 @@ import { readComposerImageBytes } from "./composerAttachmentFiles";
 import { randomUUID } from "~/lib/utils";
 import { readPreparedConnection } from "~/state/session";
 import { resolveAssetUrl } from "~/assets/assetUrls";
-import { pageAnswerBelongsToThread } from "@weave/shared/attachmentIds";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
 import { stripHtmlRenderAnswerText } from "@weave/shared/htmlRender";
 import { toKindScopedComposerContextId } from "@weave/shared/composerContextReferences";
 import { toastManager } from "../ui/toast";
@@ -316,7 +316,7 @@ export function useComposerContextImport(input: {
           typeof composerDraftTarget === "string" ||
           (sourceEnvironmentId !== null &&
             sourceEnvironmentId !== composerDraftTarget.environmentId) ||
-          !pageAnswerBelongsToThread(record.pageAttachmentId, composerDraftTarget.threadId)
+          !attachmentBelongsToThread(record.pageAttachmentId, composerDraftTarget.threadId)
         )
           continue;
         // A pasted answer is cleaned as the page's own is, and one left with no text is dropped.
