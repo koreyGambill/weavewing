@@ -98,13 +98,15 @@ const harness = Effect.fn("test.waitingItemsHarness")(function* (
             providerTurns: [],
           }) as never,
       ),
-    getShellSnapshot: () =>
-      Effect.sync(() => ({
-        schemaVersion: 1,
-        snapshotSequence: 1,
-        threads: [...threads.values()] as never,
-        archivedThreads: [],
-      })),
+    // Full shells stay unmocked: listing them reads the history of every thread there is.
+    listThreadWaiting: () =>
+      Effect.sync(() =>
+        [...threads.values()].map((thread) => ({
+          id: thread.id,
+          updatedAt: thread.updatedAt,
+          listsWaiting: (thread.waiting?.length ?? 0) > 0,
+        })),
+      ),
     streamDomainEvents: Stream.empty,
     // Agents record these answers in turns no user message started.
     getCurrentUserMessageId: () => Effect.succeed(null),

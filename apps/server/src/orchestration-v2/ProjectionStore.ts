@@ -32,7 +32,7 @@ import type {
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
 } from "@weave/contracts";
-import { USER_TURN_AGE_LIMIT, waitingDisplayRows } from "@weave/contracts";
+import { USER_TURN_AGE_LIMIT, WaitingItemSummary, waitingDisplayRows } from "@weave/contracts";
 import {
   latestRootProviderFailure,
   latestExecutedRun,
@@ -515,6 +515,14 @@ export interface ShellSnapshotOptions {
   readonly withWorktree?: boolean;
 }
 
+/** A thread's place in the waiting reconcile, without building its shell. */
+export interface ThreadWaitingEntry {
+  readonly id: ThreadId;
+  readonly updatedAt: DateTime.Utc;
+  /** True when the thread's shell lists a waiting item. */
+  readonly listsWaiting: boolean;
+}
+
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
 export interface ActiveShellIndexEntry extends Pick<
   OrchestrationV2ThreadShell,
@@ -710,6 +718,11 @@ export interface ProjectionStoreV2Shape {
   readonly listThreadIds: (
     options?: Pick<ShellSnapshotOptions, "familyOf">,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /** Every thread that is not deleted, active before archived and each in shell order. */
+  readonly listThreadWaiting: () => Effect.Effect<
+    ReadonlyArray<ThreadWaitingEntry>,
+    ProjectionStoreV2Error
+  >;
   readonly listActiveSubagentThreadIds: () => Effect.Effect<
     ReadonlyArray<ThreadId>,
     ProjectionStoreV2Error
@@ -1591,6 +1604,9 @@ const decodePullRequestThread = Schema.decodeUnknownEffect(
 
 const decodeThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
+);
+const decodeWaitingItems = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(WaitingItemSummary)),
 );
 const decodeRunPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema),
@@ -10648,6 +10664,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listThreadWaiting = Effect.fn("ProjectionStore.listThreadWaiting")(function* () {
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly updated_at: string;
+        readonly waiting: string | null;
+      }>`
+        SELECT thread_id, updated_at,
+          CASE WHEN json_array_length(payload_json, '$.waiting') > 0
+            AND json_type(payload_json, '$.waitingCounts') IS NOT NULL
+            THEN json_extract(payload_json, '$.waiting') END AS waiting
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+        ORDER BY archived_at IS NOT NULL, updated_at ASC, thread_id ASC
+      `;
+      return yield* Effect.forEach(rows, (row) =>
+        Effect.map(
+          row.waiting === null ? Effect.succeed([]) : decodeWaitingItems(row.waiting),
+          (waiting): ThreadWaitingEntry => ({
+            id: ThreadId.make(row.thread_id),
+            updatedAt: DateTime.makeUnsafe(row.updated_at),
+            listsWaiting: waitingDisplayRows(waiting).length > 0,
+          }),
+        ),
+      );
+    }, Effect.mapError(shellSnapshotReadError));
+
     const listActiveSubagentThreadIds = Effect.fn("ProjectionStore.listActiveSubagentThreadIds")(
       function* () {
         const rows = yield* sql<{ readonly thread_id: string }>`
@@ -11042,6 +11084,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getShellSnapshot: readOnReader(getShellSnapshot),
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
       listThreadIds: readOnReader(listThreadIds),
+      listThreadWaiting: readOnReader(listThreadWaiting),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),

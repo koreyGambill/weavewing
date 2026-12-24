@@ -3540,6 +3540,38 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.deepEqual(kept.archivedThreads, everyShell.archivedThreads.filter(isKept));
     assert.lengthOf([...kept.threads, ...kept.archivedThreads], 7);
 
+    // The waiting reconcile sees each thread as its shell would show it.
+    const db = yield* SqlClient.SqlClient;
+    const question = { kind: "question", ref: "Q1", key: "q1", title: "Which one?" };
+    const counts = { question: 1, task: 0, discussing: 0 };
+    for (const [name, fields] of [
+      ["child", { waiting: [{ ...question, state: "open" }], waitingCounts: counts }],
+      ["archived-child", { waiting: [{ ...question, state: "open" }], waitingCounts: counts }],
+      ["grandchild", { waiting: [{ ...question, state: "dismissed" }], waitingCounts: counts }],
+      ["leaf", { waiting: [{ ...question, state: "open" }] }],
+      ["beside", { waiting: [], waitingCounts: counts }],
+    ] as const) {
+      yield* db`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_patch(payload_json, ${encodeUnknownJsonString(fields)})
+        WHERE thread_id = ${id(name)}`;
+    }
+    const withWaiting = yield* store.getShellSnapshot();
+    const waitingTrace = traceSqlStatements();
+    const entries = yield* store.listThreadWaiting().pipe(Effect.withTracer(waitingTrace.tracer));
+    assert.deepEqual(
+      entries.map((entry) => ({ ...entry })),
+      [...withWaiting.threads, ...withWaiting.archivedThreads].map((thread) => ({
+        id: thread.id,
+        updatedAt: thread.updatedAt,
+        listsWaiting: (thread.waiting?.length ?? 0) > 0,
+      })),
+    );
+    assert.deepEqual(
+      entries.flatMap((entry) => (entry.listsWaiting ? [entry.id] : [])),
+      [id("child"), id("archived-child")],
+    );
+    assert.lengthOf(waitingTrace.statements, 1);
+
     // Includes another root's idle child on the same path, which a shell may leave out.
     const { statements, tracer } = traceSqlStatements();
     const onWorktree = yield* store
