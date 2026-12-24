@@ -47,6 +47,7 @@ import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { GoalPage } from "./GoalPage";
 import { GoalRequestSummary } from "./GoalRequestList";
 import { LiveElapsed, ThreadLink } from "./GoalAssignments";
+import { ReviewMark } from "./ReviewMark";
 import { useArchivedGoalThreads, useGoalMutation, useLiveShellEnvironments } from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
@@ -606,6 +607,7 @@ export function GoalRow({
               {/* An opened goal answers in full below, so its summary would only repeat it. */}
               {!line.expanded && (
                 <>
+                  <ReviewMark environmentId={environmentId} goals={[goal]} goalId={groupId} />
                   <GoalRequestSummary {...{ status, requests, doubts }} />
                   {!hideSummary && (
                     <Tooltip>

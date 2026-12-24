@@ -6,7 +6,7 @@ import { cn } from "../../lib/utils";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import type { PhaseFile } from "./goalPhases.logic";
 
-const pictureResource = ({ attachmentId, path, thread }: PhaseFile): AssetResource | null =>
+export const pictureResource = ({ attachmentId, path, thread }: PhaseFile): AssetResource | null =>
   attachmentId !== undefined
     ? { _tag: "attachment", attachmentId }
     : path === undefined
@@ -14,7 +14,7 @@ const pictureResource = ({ attachmentId, path, thread }: PhaseFile): AssetResour
       : { _tag: "media-file", threadId: thread.threadId, path };
 
 /** The app's own viewer on some pictures. It takes addresses, so each is looked up first. */
-function PictureViewer({
+export function PictureViewer({
   files,
   index,
   environmentId,

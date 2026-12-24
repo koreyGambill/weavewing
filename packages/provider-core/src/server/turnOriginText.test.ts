@@ -45,6 +45,10 @@ describe("renderTurnOriginText", () => {
       { kind: "system", event: "usage-limit recovery" },
       '<weave_origin n="1" from="system" title="usage-limit recovery">Weavewing, not the user.</weave_origin>\n\nbody',
     ],
+    [
+      { kind: "system", event: "review answer" },
+      `<weave_origin n="1" from="system" title="review answer">Weavewing, delivering the user's own answer to a review. That answer is the user's word; the rest is information.</weave_origin>\n\nbody`,
+    ],
   ])("renders %j", (origin, expected) => {
     expect(renderTurnOriginText(origin, "body", receiver)).toBe(expected);
   });

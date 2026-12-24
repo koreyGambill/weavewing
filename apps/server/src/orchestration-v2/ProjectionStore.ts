@@ -5540,23 +5540,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               `;
             case "subagent-results":
               return sql`
-                -- NOT IN over these pairs would reread them all for each child without a result.
-                WITH delivered AS MATERIALIZED (
-                  SELECT source_thread_id, target_thread_id
-                  FROM orchestration_v2_projection_context_transfers
-                  WHERE type = 'subagent_result'
-                )
                 SELECT child.thread_id FROM orchestration_v2_projection_threads AS child
                 WHERE CASE WHEN json_valid(child.payload_json) THEN
                   json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                   AND json_extract(child.payload_json, '$.lineage.parentThreadId') IS NOT NULL
                   AND json_extract(child.payload_json, '$.forkedFrom.type') = 'node'
                   ELSE 0 END
-                  -- Tasks and delivered results are each read once, in table order. Looking them up
-                  -- child by child reads as many scattered pages as there are children.
+                  -- Both lookups stay inside small indexes. The rows lie scattered over the file, so
+                  -- each one read costs a disk read of its own.
                   AND (child.thread_id IN (
                     SELECT requested.thread_id
                     FROM orchestration_v2_projection_subagents AS task
+                      INDEXED BY orchestration_v2_projection_subagents_without_result_idx
                     CROSS JOIN orchestration_v2_projection_runs AS requested
                       ON requested.thread_id = task.child_thread_id
                     WHERE CASE WHEN json_valid(task.payload_json)
@@ -5569,8 +5564,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         ELSE 0 END
                   ) OR (
                     NOT EXISTS (
-                      SELECT 1 FROM delivered
-                      WHERE delivered.source_thread_id = child.thread_id
+                      SELECT 1 FROM orchestration_v2_projection_context_transfers AS delivered
+                        INDEXED BY orchestration_v2_projection_context_transfers_subagent_result_idx
+                      WHERE delivered.type = 'subagent_result'
+                        AND delivered.source_thread_id = child.thread_id
                         AND delivered.target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
                     )
                     -- The original task still waits for the latest unheld work.
@@ -5609,6 +5606,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WITH pending_provider_threads AS MATERIALIZED (
                   SELECT provider_thread_id, thread_id, owner_node_id
                   FROM orchestration_v2_projection_provider_threads
+                    INDEXED BY orchestration_v2_projection_provider_threads_unsettled_idx
                   WHERE status = 'active'
                     OR CASE WHEN json_valid(payload_json)
                       THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
@@ -5618,6 +5616,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE status IN ('preparing', 'starting', 'running', 'waiting') AND ${isUnfinishedRun}
                 UNION
                 SELECT thread_id FROM orchestration_v2_projection_runs
+                  INDEXED BY orchestration_v2_projection_runs_checkpoint_pending_idx
                 WHERE CASE WHEN status = 'completed' AND json_valid(payload_json)
                     THEN json_extract(payload_json, '$.checkpointPending') IS 1
                     ELSE 0 END
@@ -5671,20 +5670,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 -- A delegated task's provider thread belongs to its child thread.
                 WHERE subagents.origin = 'provider_native'
                 UNION
-                SELECT subagents.child_thread_id FROM orchestration_v2_projection_subagents AS subagents
-                WHERE subagents.child_thread_id IS NOT NULL
+                -- Start from the few live nodes, not from every task there ever was.
+                SELECT node.thread_id FROM orchestration_v2_projection_nodes AS node
+                  ${LIVE_NODES_INDEX}
+                WHERE node.status IN ('pending', 'starting', 'running', 'waiting')
+                  AND node.run_id IS NULL
+                  AND node.kind = 'root_turn'
                   AND EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_nodes AS node
-                      ${LIVE_NODES_INDEX}
-                    WHERE node.thread_id = subagents.child_thread_id
-                      AND node.status IN ('pending', 'starting', 'running', 'waiting')
-                      AND node.run_id IS NULL
-                      AND node.kind = 'root_turn'
+                    SELECT 1 FROM orchestration_v2_projection_subagents AS subagents
+                    WHERE subagents.child_thread_id = node.thread_id
                   )
                 UNION
                 -- No native subagent outlives the provider process that ran it.
                 SELECT thread_id FROM orchestration_v2_projection_subagents
-                  INDEXED BY orchestration_v2_projection_subagents_settled_idx
+                  INDEXED BY orchestration_v2_projection_subagents_live_native_idx
                 WHERE origin = 'provider_native'
                   AND status IN ('pending', 'running', 'waiting')
                 UNION
@@ -7506,25 +7505,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return candidates.filter((id) => !retained.has(id));
     });
 
+    /** Every picture kept with a report on a goal or an offered review, by the thread that shows it. */
+    const goalPictures = sql.literal(`(
+      SELECT json_extract(file.value, '$.attachmentId') AS id,
+        json_extract(event.actor_json, '$.threadId') AS thread_id,
+        writer.deleted_at IS NULL AS live
+      FROM orchestration_group_events AS event
+      JOIN json_each(COALESCE(
+        json_extract(event.payload_json, '$.evidence.report.files'),
+        json_extract(event.payload_json, '$.review.change.offer.files')
+      )) AS file
+      LEFT JOIN orchestration_v2_projection_threads AS writer
+        ON writer.thread_id = json_extract(event.actor_json, '$.threadId')
+      WHERE instr(event.payload_json, '"attachmentId"') > 0
+        AND json_extract(file.value, '$.attachmentId') IS NOT NULL
+    )`);
+
     /**
-     * Pictures kept with what the thread reported on goals, which no message or item holds. One that
-     * another thread's report shows too stays until that thread is deleted as well.
+     * Pictures kept with what the thread reported on goals or offered for review, which no message or
+     * item holds. One that another thread shows there too stays until that is deleted as well.
      */
     const goalPictureIds = Effect.fn("ProjectionStore.goalPictureIds")(function* (
       threadId: ThreadId,
     ) {
       const rows = yield* sql<{ id: string }>`
-        SELECT json_extract(file.value, '$.attachmentId') AS id
-        FROM orchestration_group_events AS event
-        JOIN json_each(event.payload_json, '$.evidence.report.files') AS file
-        LEFT JOIN orchestration_v2_projection_threads AS writer
-          ON writer.thread_id = json_extract(event.actor_json, '$.threadId')
-        WHERE instr(event.payload_json, '"attachmentId"') > 0
-          AND json_extract(file.value, '$.attachmentId') IS NOT NULL
-        GROUP BY id
-        HAVING SUM(json_extract(event.actor_json, '$.threadId') IS ${threadId}) > 0
-          AND SUM(json_extract(event.actor_json, '$.threadId') IS NOT ${threadId}
-            AND writer.deleted_at IS NULL) = 0
+        SELECT picture.id FROM ${goalPictures} AS picture
+        GROUP BY picture.id
+        HAVING SUM(picture.thread_id IS ${threadId}) > 0
+          AND SUM(picture.thread_id IS NOT ${threadId} AND picture.live) = 0
       `;
       return rows.map(({ id }) => id);
     });
@@ -7583,7 +7591,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
-    /** Which of these files a message or answer holds in a live thread, or in history a live fork shows. */
+    /**
+     * Which of these files a message or answer holds in a live thread, or in history a live fork
+     * shows, and which a live thread shows on a goal.
+     */
     const shownAttachmentIds = Effect.fn("ProjectionStore.shownAttachmentIds")(function* (
       attachmentIds: ReadonlyArray<string>,
     ) {
@@ -7593,7 +7604,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           thread.deleted_at IS NOT NULL AS deleted, COALESCE(run.ordinal, -1) AS ordinal
       `);
       // Only a sent message or an answer carries a file its sender chose.
-      const [messages, answers] = yield* Effect.all([
+      const [pictures, messages, answers] = yield* Effect.all([
+        sql<{ id: string }>`
+          SELECT DISTINCT picture.id FROM ${goalPictures} AS picture
+          WHERE picture.live AND picture.id IN ${sql.in(attachmentIds)}
+        `,
         sql<Holder>`
           ${holder}
           FROM orchestration_v2_projection_messages AS message
@@ -7615,7 +7630,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           WHERE json_extract(attachment.value, '$.id') IN ${sql.in(attachmentIds)}
         `,
       ]);
-      const shown = new Set<string>();
+      const shown = new Set(pictures.map(({ id }) => id));
       for (const row of [...messages, ...answers]) {
         if (shown.has(row.id)) continue;
         const through =

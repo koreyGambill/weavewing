@@ -835,6 +835,11 @@ export class GroupDecision {
         this.checkChanges.set(current.id, changes);
         break;
       }
+      case "group.offer-review":
+      case "group.withdraw-review":
+      case "group.answer-review":
+        // Each stands alone and is decided with the goal's reviews at hand.
+        return new GroupError({ reason: "evidence-conflict" });
       case "group.record-decision":
       case "group.withdraw-decision": {
         if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });

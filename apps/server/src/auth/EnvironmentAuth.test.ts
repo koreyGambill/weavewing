@@ -1,6 +1,11 @@
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { authScopeResponse, AuthStandardClientScopes, EnvironmentId } from "@weave/contracts";
+import {
+  authScopeResponse,
+  AuthStandardClientScopes,
+  EnvironmentId,
+  mcpClientScopes,
+} from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1273,6 +1278,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           },
         ]);
       }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect.each(["read-only", "approval-required", "full-access"] as const)(
+      "keeps a %s outside agent off the connection on which the user acts",
+      (access) =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessions = yield* SessionStore.SessionStore;
+          const agent = yield* sessions.issue({
+            subject: "mcp-client:agent",
+            method: "bearer-access-token",
+            scopes: mcpClientScopes(access),
+          });
+          const ticket = yield* sessions.issueWebSocketToken(agent.sessionId);
+          const headers = { host: "192.168.1.50:3773", upgrade: "websocket" };
+          for (const attempt of [
+            { url: `/ws?wsTicket=${ticket.token}`, headers },
+            { url: "/ws", headers: { ...headers, authorization: `Bearer ${agent.token}` } },
+          ]) {
+            const refused = yield* Effect.flip(
+              serverAuth.authenticateWebSocketUpgrade(
+                { method: "GET", cookies: {}, ...attempt } as never,
+                "rpc",
+              ),
+            );
+            expect(refused._tag).toBe("ServerAuthInvalidCredentialError");
+          }
+          expect((yield* listAttempts).attempts.map(({ detail }) => detail)).toContain(
+            "MCP client sessions are only accepted by the MCP endpoint.",
+          );
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("names the session when its ticket is used on the wrong route", () =>

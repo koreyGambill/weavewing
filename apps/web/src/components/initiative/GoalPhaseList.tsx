@@ -447,7 +447,7 @@ export function ContributorLink({
   contributor: { thread, glyphSeed, subagent, title },
   quiet = false,
 }: {
-  contributor: Contributor;
+  contributor: Pick<Contributor, "thread" | "glyphSeed" | "subagent" | "title">;
   quiet?: boolean;
 }) {
   return (

@@ -37,6 +37,8 @@ import {
 import { GoalEvidenceTimeline } from "./GoalEvidenceTimeline";
 import { GoalDoubtList } from "./GoalRequestList";
 import { GroupDocuments } from "./GroupDocuments";
+import { openReviewsOf } from "./goalReviews";
+import { PastReviews } from "./GoalReviewDialog";
 import { goalPhasesQuery, type useGoalMutation } from "./state";
 import { TrackerLink } from "./TrackerLink";
 
@@ -340,7 +342,7 @@ export function GoalPage({
             statusAt={goal.notesEditedAt}
             reason={goalReason(goal) ? reason : null}
           />
-          {(!brief.closed || brief.asks.length > 0) && (
+          {(!brief.closed || brief.asks.length > 0 || openReviewsOf(goal).length > 0) && (
             <GoalYou
               {...{ row, brief, environmentId, everyAsk }}
               onlyWaiting
@@ -452,6 +454,13 @@ export function GoalPage({
         )}
         {tab === "Decisions" && (
           <>
+            <PastReviews
+              {...{ environmentId }}
+              goalId={groupId}
+              goal={goal.name}
+              arc={{ id: initiative.id, name: initiative.name }}
+              heading={<p className="pb-1 font-semibold">Reviews</p>}
+            />
             <Answers phases={phases} />
             {earlier}
             <GoalDecisions {...{ goal, environmentId, threads }} />

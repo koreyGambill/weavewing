@@ -28,7 +28,7 @@ import * as Schema from "effect/Schema";
 import { handoffCoverage, historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { quotedText } from "@weave/provider-core/server/quotedText";
-import { messageSender } from "@weave/provider-core/server/turnOriginText";
+import { senderLabel } from "@weave/provider-core/server/turnOriginText";
 import { createOrchestrationV2TurnItemVisibility } from "@weave/shared/orchestrationV2Timeline";
 import { inheritedForkStartOrdinal, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
@@ -409,10 +409,8 @@ export const readHandoffSources = Effect.fn("orchestrationV2.contextHandoff.read
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   const line = (label: string, text: string) => `- ${label}: ${quotedText(compactText(text))}`;
   switch (item.type) {
-    case "user_message": {
-      const sender = messageSender(item);
-      return line(sender === null ? "User" : `Message from ${sender}, not the user`, item.text);
-    }
+    case "user_message":
+      return line(senderLabel(item) ?? "User", item.text);
     case "assistant_message":
       return line("Assistant", item.text);
     case "command_execution":

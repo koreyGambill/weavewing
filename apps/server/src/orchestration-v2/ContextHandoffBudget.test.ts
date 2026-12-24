@@ -2249,6 +2249,16 @@ describe("senders in handed-over history", () => {
       heading: "[Historical message from a scheduled task, not the user; user_message;",
     },
     {
+      name: "Weavewing's own news",
+      item: { ...sent, createdBy: "agent", origin: { kind: "system", event: "goal update" } },
+      heading: "[Historical message from Weavewing, not the user; user_message;",
+    },
+    {
+      name: "the user's answer to a review",
+      item: { ...sent, createdBy: "agent", origin: { kind: "system", event: "review answer" } },
+      heading: "[Historical message from Weavewing with the user's own answer; user_message;",
+    },
+    {
       name: "the user",
       item: { ...sent, createdBy: "user" },
       heading: "[Historical user; user_message;",

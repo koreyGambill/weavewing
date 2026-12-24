@@ -11,6 +11,6 @@ export const groupsAsUser = Effect.map(GroupService, (service) => ({
     actor: Parameters<Dispatch>[1] = { kind: "user" },
     registeredExternalId?: Parameters<Dispatch>[2],
     recordingRunId?: Parameters<Dispatch>[3],
-    keepFiles?: Parameters<Dispatch>[4],
-  ) => service.dispatch(input, actor, registeredExternalId, recordingRunId, keepFiles),
+    files?: Parameters<Dispatch>[4],
+  ) => service.dispatch(input, actor, registeredExternalId, recordingRunId, files),
 }));

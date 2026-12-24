@@ -326,6 +326,21 @@ export const SourceCheckSnapshot = Schema.Struct({
 export type SourceCheckSnapshot = typeof SourceCheckSnapshot.Type;
 
 /** Group metadata. A null parent places the group at the root of its home project. */
+export const GoalReviewId = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("GoalReviewId"));
+export type GoalReviewId = typeof GoalReviewId.Type;
+const GoalReviewQuestion = TrimmedNonEmptyString.check(Schema.isMaxLength(200));
+const ReviewWhy = TrimmedNonEmptyString.check(Schema.isMaxLength(400));
+export const MAX_OPEN_GOAL_REVIEWS = 10;
+/** Over a goal's whole life, whatever became of them, because each may keep pictures. */
+export const MAX_GOAL_REVIEWS = 100;
+/** An offered review as the goal lists it. The rest is read once it is opened. */
+export const OpenGoalReview = Schema.Struct({
+  id: GoalReviewId,
+  question: GoalReviewQuestion,
+  offeredAt: IsoDateTime,
+});
+export type OpenGoalReview = typeof OpenGoalReview.Type;
+
 export const Group = Schema.Struct({
   id: GroupId,
   name: GroupName,
@@ -363,6 +378,8 @@ export const Group = Schema.Struct({
   trackerLinks: Schema.Array(GroupTrackerLink).check(Schema.isMaxLength(MAX_GROUP_TRACKER_LINKS)),
   /** Changes with every report on the goal, so an open page knows to read its phases again. */
   reportedSequence: Schema.optionalKey(NonNegativeInt),
+  /** Offers for the user's eye that nobody has answered. They never wait for the user. */
+  openReviews: Schema.optionalKey(Schema.Array(OpenGoalReview)),
   /** When and by whom a goal was last confirmed or updated. Absent until the first one. */
   confirmed: Schema.optionalKey(GroupConfirmation),
   createdAt: IsoDateTime,
@@ -498,6 +515,80 @@ export const GoalEvidence = Schema.Struct({
   report: GoalEvidenceReport,
 });
 export type GoalEvidence = typeof GoalEvidence.Type;
+
+const ReviewFact = TrimmedNonEmptyString.check(Schema.isMaxLength(160));
+const MAX_REVIEW_FACTS = 6;
+const MAX_REVIEW_FILES = 12;
+const MAX_REVIEW_RESULTS = 6;
+/** `digest` is of the content when offered, by which the same thing is known under any name. */
+export const GoalReviewFile = Schema.Struct({
+  ...GoalResultFile.fields,
+  /** Whose file it is, when a result of another thread brought it. */
+  thread: Schema.optionalKey(ScopedThreadRef),
+  digest: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+});
+export type GoalReviewFile = typeof GoalReviewFile.Type;
+/** What an agent asks the user's eye for, with what there is to look at. */
+export const GoalReviewOffer = Schema.Struct({
+  question: GoalReviewQuestion,
+  /** Why only the user can answer it. */
+  why: Schema.optionalKey(ReviewWhy),
+  files: Schema.Array(GoalReviewFile).check(Schema.isMaxLength(MAX_REVIEW_FILES)),
+  /** Results from the goal's page, as they were when offered. */
+  results: Schema.Array(
+    Schema.Struct({
+      sequence: PositiveInt,
+      kind: GoalEvidenceReport.fields.kind,
+      headline: Schema.String,
+      result: GoalEvidenceReport.fields.result,
+    }),
+  ).check(Schema.isMaxLength(MAX_REVIEW_RESULTS)),
+  proven: Schema.Array(ReviewFact).check(Schema.isMaxLength(MAX_REVIEW_FACTS)),
+  unproven: Schema.Array(ReviewFact).check(Schema.isMaxLength(MAX_REVIEW_FACTS)),
+});
+export type GoalReviewOffer = typeof GoalReviewOffer.Type;
+
+const Share = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+/** A spot on one of the review's files, from its left and top edges, and what is off there. */
+export const GoalReviewPin = Schema.Struct({
+  file: NonNegativeInt,
+  x: Share,
+  y: Share,
+  note: Schema.String.check(Schema.isMaxLength(1_000)),
+});
+export type GoalReviewPin = typeof GoalReviewPin.Type;
+export const MAX_GOAL_REVIEW_PINS = 20;
+
+export const GoalReviewAnswer = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("good") }),
+  Schema.Struct({
+    kind: Schema.Literal("off"),
+    pins: Schema.Array(GoalReviewPin).check(Schema.isMaxLength(MAX_GOAL_REVIEW_PINS)),
+    note: Schema.String.check(Schema.isMaxLength(4_000)),
+  }),
+  Schema.Struct({ kind: Schema.Literal("no_need") }),
+]);
+export type GoalReviewAnswer = typeof GoalReviewAnswer.Type;
+
+export const GoalReview = Schema.Struct({
+  id: GoalReviewId,
+  offeredAt: IsoDateTime,
+  offeredBy: Schema.Struct({
+    thread: ScopedThreadRef,
+    title: Schema.String,
+    glyphSeed: Schema.NullOr(NonNegativeInt),
+    subagent: Schema.Boolean,
+  }),
+  offer: GoalReviewOffer,
+  state: Schema.Literals(["open", "answered", "withdrawn"]),
+  closedAt: Schema.NullOr(IsoDateTime),
+  answer: Schema.NullOr(GoalReviewAnswer),
+});
+export type GoalReview = typeof GoalReview.Type;
+export const GoalReviewsInput = Schema.Struct({ goalId: GroupId });
+export type GoalReviewsInput = typeof GoalReviewsInput.Type;
+export const GoalReviews = Schema.Struct({ reviews: Schema.Array(GoalReview) });
+export type GoalReviews = typeof GoalReviews.Type;
 
 /** How many of a goal's newest phases a page holds until earlier ones are asked for. */
 export const GOAL_PHASE_PAGE = 20;
@@ -635,6 +726,29 @@ const MembershipTarget = { ...GroupTarget, threadId: ThreadId };
 const OptionalPosition = { order: Schema.optionalKey(NonNegativeInt) };
 
 /** Positions are zero-based insertion indices. An omitted position appends to the destination. */
+/** From an agent. The server takes the files' copies and the results' words. */
+export const GoalReviewOfferCommand = Schema.Struct({
+  type: Schema.Literal("group.offer-review"),
+  ...GroupTarget,
+  reviewId: GoalReviewId,
+  offer: Schema.Struct({
+    question: Schema.String.check(Schema.isMaxLength(200)),
+    why: Schema.optionalKey(ReviewWhy),
+    files: Schema.optionalKey(
+      Schema.Array(GoalResultFile).check(Schema.isMaxLength(MAX_REVIEW_FILES)),
+    ),
+    results: Schema.optionalKey(
+      Schema.Array(PositiveInt).check(Schema.isMaxLength(MAX_REVIEW_RESULTS)),
+    ),
+    proven: Schema.optionalKey(GoalReviewOffer.fields.proven),
+    unproven: Schema.optionalKey(GoalReviewOffer.fields.unproven),
+  }),
+});
+export const GoalReviewWithdrawCommand = Schema.Struct({
+  type: Schema.Literal("group.withdraw-review"),
+  ...GroupTarget,
+  reviewId: GoalReviewId,
+});
 export const GroupCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("group.create"),
@@ -657,6 +771,15 @@ export const GroupCommand = Schema.Union([
     type: Schema.Literal("group.set-purpose"),
     ...GroupTarget,
     purpose: GoalPurpose,
+  }),
+  GoalReviewOfferCommand,
+  GoalReviewWithdrawCommand,
+  /** From the user alone. */
+  Schema.Struct({
+    type: Schema.Literal("group.answer-review"),
+    ...GroupTarget,
+    reviewId: GoalReviewId,
+    answer: GoalReviewAnswer,
   }),
   Schema.Struct({
     type: Schema.Literal("group.record-check"),
@@ -927,6 +1050,19 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "finding-needs-check",
     "evidence-not-member",
     "evidence-attachment",
+    "review-question",
+    "review-result",
+    "review-open",
+    "review-answered",
+    "review-limit",
+    "review-total",
+    "review-goal-dropped",
+    "review-not-found",
+    "review-closed",
+    "review-not-yours",
+    "review-user-only",
+    "review-agent-only",
+    "review-empty",
     "document-link-conflict",
     "document-link-already-attached",
     "document-link-limit",
@@ -985,6 +1121,32 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Only a review or test reports findings. Use fixes for findings this work settled.";
       case "evidence-not-member":
         return "Only a thread that belongs to this goal, or its arc's lead, can report on it.";
+      case "review-question":
+        return 'question is missing or is not one question. Say in one question what you need the user\'s eye for, ending with a question mark, such as "Does an opened review read clearly?".';
+      case "review-result":
+        return "This goal has no result with that sequence. Use the sequence that add_evidence returned.";
+      case "review-open":
+        return "This question is already offered and still open. Withdraw it first to offer it anew.";
+      case "review-answered":
+        return "The user already answered this. Offer it again only with new evidence, such as a new picture or result.";
+      case "review-limit":
+        return `A goal can have at most ${MAX_OPEN_GOAL_REVIEWS} open reviews. Withdraw one that no longer matters.`;
+      case "review-total":
+        return `This goal was already offered ${MAX_GOAL_REVIEWS} reviews, withdrawn ones included, and takes no more. Ask the user in your reply instead.`;
+      case "review-goal-dropped":
+        return "This goal was dropped, so nothing on it needs a review.";
+      case "review-not-found":
+        return "Could not find that review on this goal.";
+      case "review-closed":
+        return "That review was already answered or withdrawn.";
+      case "review-not-yours":
+        return "Only the thread that offered a review, or the arc's lead, can withdraw it.";
+      case "review-user-only":
+        return "Only the user can answer a review.";
+      case "review-agent-only":
+        return "Only an agent can offer or withdraw a review.";
+      case "review-empty":
+        return "Say what is off, on the picture or below it.";
       case "evidence-attachment":
         return "Name a report's files by their path, not by a stored copy.";
       case "document-link-conflict":

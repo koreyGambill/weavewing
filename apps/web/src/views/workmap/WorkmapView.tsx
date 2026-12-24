@@ -66,6 +66,7 @@ import { goalBrief, goalWorkStatus, goalWorkStatusText } from "@weave/client-run
 import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import { WorkStatusMark, workStatusTextClass } from "../../components/WorkStatusMark";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import { ReviewMark } from "../../components/initiative/ReviewMark";
 import { initiativeGoals } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupProjectionsAtom } from "../../state/groups";
@@ -1003,6 +1004,7 @@ function GoalRow({
             <span aria-hidden>{WORK_STATUS[standing.status].word}</span>
           </span>
         ) : null}
+        <ReviewMark environmentId={environmentId} goals={[goal]} />
         {requests.length ? (
           <Badge variant="warning" size="sm">
             {requests.length} {requests.length === 1 ? "question" : "questions"}
