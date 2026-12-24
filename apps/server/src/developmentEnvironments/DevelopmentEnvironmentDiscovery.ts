@@ -160,7 +160,10 @@ export const make = Effect.fn("DevelopmentEnvironmentDiscovery.make")(function* 
         for (const id of wave) {
           const parent = waveParents.get(id) ?? null;
           parents.set(id, parent);
-          if (parent !== null) children.set(parent, [...(children.get(parent) ?? []), id]);
+          if (parent === null) continue;
+          const siblings = children.get(parent);
+          if (siblings === undefined) children.set(parent, [id]);
+          else siblings.push(id);
         }
         found = new Set(
           wave

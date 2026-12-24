@@ -269,6 +269,11 @@ parentPort.on("message", (request) => {
       let rows = [];
       let bytes = 0;
       let pendingBatch = false;
+      // Cancelled before it began, so skip the first step: a sum does all its work there.
+      if (Atomics.load(control, CANCELLED) === 1) {
+        parentPort.postMessage({ id, rows });
+        return;
+      }
       iterator = statement.iterate(...params);
       for (const row of iterator) {
         // Leaving the loop resets the statement, so the connection and its transaction carry on.

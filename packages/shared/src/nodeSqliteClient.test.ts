@@ -633,18 +633,28 @@ it.effect("stops a cancelled read between rows and gives its reader back", () =>
   ),
 );
 
-it.effect("sends no read behind a cancelled one that is still running", () =>
+it.effect("sends no read behind a cancelled one, which never begins if its worker had not", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {
-      const { fiber, worker } = yield* startOnReader(sql.unsafe(slowSum));
-      let ended = false;
-      worker.once("message", () => (ended = true));
+      const endlessSum = `SELECT SUM(x) FROM (${endlessRows})`;
+      const fiber = yield* Effect.forkChild(SqliteClient.readOnly(sql.unsafe(endlessSum)), {
+        startImmediately: true,
+      });
+      const worker = startedWorkers.at(-1)!;
+      const post = worker.postMessage.bind(worker);
+      const request = yield* Effect.promise(
+        () =>
+          new Promise<unknown>((resolve) => {
+            worker.postMessage = resolve;
+          }),
+      );
       yield* Fiber.interrupt(fiber);
+      // The held worker still owes its reply, so this read goes to another one.
       assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
-      assert.isFalse(ended);
-      // The slot comes back once the worker has replied.
+      worker.postMessage = post;
+      post(request);
+      // Once begun, the sum would never end and its reader would never come back.
       assert.deepEqual(yield* useEveryReader(sql), [1, 1, 1, 1]);
-      assert.isTrue(ended);
     }),
   ),
 );
