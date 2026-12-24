@@ -109,6 +109,9 @@ import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const REPEAT = "\n\n[The user's last message before this switch,";
+/** The new turn's prompt after an injected history: the user's last message, then the new one. */
+const promptAfterSwitch = (last: string, current: string) =>
+  `${REPEAT.trim()} repeated because it still holds unless their new message clearly changes it:]\n${quotedText(last)}\n\nUser message:\n${current}`;
 
 const threadId = ThreadId.make("thread:provider-switch");
 const projectId = ProjectId.make("project:provider-switch");
@@ -5332,7 +5335,18 @@ describe("orchestration v2 provider switching", () => {
           );
         } else {
           assert.equal(handoff.delivery?.status, "injected");
-          assert.equal((yield* Ref.get(capturedTurns)).at(-1)!.text, current);
+          assert.equal(
+            (yield* Ref.get(capturedTurns)).at(-1)!.text,
+            // A command goes alone, and a retry's history no longer comes from the switch only.
+            scenario.startsWith("compact") || scenario.includes("retry")
+              ? current
+              : promptAfterSwitch(
+                  scenario === "large-current-input"
+                    ? "New source constraint"
+                    : "Original request with constraints",
+                  current,
+                ),
+          );
           assert.include(
             yield* encodeJson(yield* Ref.get(injectedHistory)),
             "Original request with constraints",
@@ -6160,7 +6174,7 @@ describe("orchestration v2 provider switching", () => {
         assert.include(deliveredHistory, partialResponse);
         assert.include(deliveredHistory, `run-status=${status}`);
         if (native) {
-          assert.equal(delivered.text, "Continue");
+          assert.equal(delivered.text, promptAfterSwitch(originalPrompt, "Continue"));
           assert.notInclude(deliveredHistory, '"text":"Continue"');
           assert.include(deliveredHistory, '"role":"assistant"');
           assert.include(deliveredHistory, '"role":"user"');
