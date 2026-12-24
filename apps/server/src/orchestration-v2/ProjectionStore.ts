@@ -5506,7 +5506,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           kind === "runtime"
             ? (yield* sql<{ readonly provider_instance_id: string }>`
               SELECT DISTINCT provider_instance_id FROM orchestration_v2_projection_provider_sessions
-                INDEXED BY orchestration_v2_projection_provider_sessions_provider_status_idx
               WHERE driver IN ('codex', 'opencode') AND status NOT IN ('stopped', 'error')
                 AND provider_instance_id IS NOT NULL
             `).map(({ provider_instance_id }) =>
