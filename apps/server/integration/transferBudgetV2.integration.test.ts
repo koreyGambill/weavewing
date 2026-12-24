@@ -180,8 +180,7 @@ const layerManagement = Layer.unwrap(
       getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
       getShellSnapshot: (options) => projections.getShellSnapshot(options).pipe(Effect.orDie),
       listActiveShellIndex: () => projections.listActiveShellIndex().pipe(Effect.orDie),
-      listActiveSubagentThreadIds: () =>
-        projections.listActiveSubagentThreadIds().pipe(Effect.orDie),
+      listSubagentThreadIds: () => projections.listSubagentThreadIds().pipe(Effect.orDie),
       readShellSnapshot: (options) =>
         projections.readShellSnapshot(options).pipe(Effect.map(Effect.orDie), Effect.orDie),
       streamStoredEventsFrom: (input) =>

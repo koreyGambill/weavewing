@@ -724,10 +724,7 @@ export interface OrchestratorV2Shape {
     ReadonlyArray<ThreadWaitingEntry>,
     OrchestratorV2Error
   >;
-  readonly listActiveSubagentThreadIds: () => Effect.Effect<
-    ReadonlyArray<ThreadId>,
-    OrchestratorV2Error
-  >;
+  readonly listSubagentThreadIds: () => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
   readonly countThreads: () => Effect.Effect<number, OrchestratorV2Error>;
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -20665,13 +20662,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     listThreadWaiting: Effect.fn("OrchestratorV2.listThreadWaiting")(function () {
       return projectionStore.listThreadWaiting().pipe(Effect.mapError(shellProjectionError));
     }),
-    listActiveSubagentThreadIds: Effect.fn("OrchestratorV2.listActiveSubagentThreadIds")(
-      function () {
-        return projectionStore
-          .listActiveSubagentThreadIds()
-          .pipe(Effect.mapError(shellProjectionError));
-      },
-    ),
+    listSubagentThreadIds: Effect.fn("OrchestratorV2.listSubagentThreadIds")(function () {
+      return projectionStore.listSubagentThreadIds().pipe(Effect.mapError(shellProjectionError));
+    }),
     countThreads: Effect.fn("OrchestratorV2.countThreads")(function () {
       return projectionStore.countThreads().pipe(Effect.mapError(shellProjectionError));
     }),

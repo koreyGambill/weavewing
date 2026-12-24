@@ -1448,7 +1448,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         return yield* fromSnapshot;
       }
 
-      subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
+      subagentThreadIds = new Set(yield* threadManagement.listSubagentThreadIds());
 
       const loaded = yield* loadProjectMetadataSnapshot(highWater);
       // Read before replying: the range is budgeted above, and a prune pass during the read
