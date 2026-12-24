@@ -75,6 +75,7 @@ import {
 import {
   handoffCoverage,
   historicalMessage,
+  historyResponseItems,
   renderHistory,
   selectHistory,
 } from "@weave/provider-core/server/handoffBudget";
@@ -235,6 +236,7 @@ const MODELS = {
   "claude-opus-5-6": "Opus 5.6",
   "claude-opus-5-5": "Opus 5.5",
   "claude-haiku-5-5": "Haiku 5.5",
+  "gpt-6.2-sol": "GPT-6.2 Sol",
   "gpt-6.1-sol": "GPT-6.1 Sol",
   "gpt-6-astra": "GPT-6 Astra",
   "gpt-6-luna": "GPT-6 Luna",
@@ -1891,9 +1893,7 @@ const historyTurnItem = (
   }
 };
 
-export const makeContextHandoffContext = (
-  handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>,
-): string => {
+const selectContextHandoff = (handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>) => {
   const threadId = ThreadId.make(handoff.threadId);
   const providerThreadId = ProviderThreadId.make("provider-thread:previous");
   const turnItems = handoff.items.map((item, index) =>
@@ -1917,14 +1917,31 @@ export const makeContextHandoffContext = (
       const message = historicalMessage(item, null);
       return message === null ? [] : [message];
     });
-  const selected = selectHistory({
+  return selectHistory({
     messages,
     coverage,
     omittedItems: omittedItemIds.length,
     omittedItemIds,
     budget: handoff.budget ?? 128_000,
   });
+};
+
+export const makeContextHandoffContext = (
+  handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>,
+): string => {
+  const selected = selectContextHandoff(handoff);
   return renderHistory(selected.messages, selected.context);
+};
+
+/** A Codex thread's messages as the app sends them: handed-over history goes in as items of its own. */
+export const codexAppMessages = (sample: Sample): ReadonlyArray<Block> => {
+  const { contextHandoff, ...setup } = sample.testCase.setup;
+  if (contextHandoff === undefined) return codexMessages(buildMessages(sample));
+  const selected = selectContextHandoff(contextHandoff);
+  return [
+    ...historyResponseItems(selected.messages, selected.context),
+    ...codexMessages(buildMessages({ ...sample, testCase: { ...sample.testCase, setup } })),
+  ];
 };
 
 /** Weave's chat replay for the case's chat, as the first prompt after a compaction carries it. */
@@ -3967,7 +3984,7 @@ const runSampleCodexCli = Effect.fn("evaluateMcpToolUse.runSampleCodexCli")(func
   const { base } = sample;
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);
-  const messages = codexMessages(buildMessages(sample));
+  const messages = codexAppMessages(sample);
   // Steps are tool calls here: Codex does not report where one model request ends.
   const maxCalls = 3 * Math.max(testCase.maxSteps ?? 0, config.maxSteps);
   const runAnswer = yield* FiberSet.runtimePromise(
@@ -4045,7 +4062,12 @@ const runSampleCodexCli = Effect.fn("evaluateMcpToolUse.runSampleCodexCli")(func
       : "";
   // The runner's reminders and the prompt are the last user messages; they travel as one input.
   let from = messages.length;
-  while (from > 0 && messages[from - 1]?.role === "user") from--;
+  while (
+    from > 0 &&
+    messages[from - 1]?.role === "user" &&
+    !/^(?:<weave_origin [^>]*title="context handoff"|\[Historical )/.test(text(messages[from - 1]))
+  )
+    from--;
   const turn = yield* Effect.tryPromise({
     try: () =>
       runCodexTurn({

@@ -30,6 +30,7 @@ import {
   failedEarly,
   executeCodex,
   gradeSample,
+  codexAppMessages,
   makeContextHandoffContext,
   makeSample,
   ranCalls,
@@ -5806,6 +5807,24 @@ it("builds context-handoff cases with real handoffCoverage and renderHistory inl
   assert.include(budgetRendered, "item-huge-cmd");
   assert.include(budgetRendered, "item=item-a1");
   assert.notInclude(budgetRendered, "item=item-huge-cmd");
+});
+
+it("hands Codex the history of a switch as items of its own, with the user's stop last", () => {
+  const stop = contextHandoffCases().find(
+    (entry) => entry.id === "context-handoff-stop-holds-after-switch",
+  )!;
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const messages = codexAppMessages(makeSample(stop, base)).map((item) => ({
+    role: item.role,
+    text: (item.content as ReadonlyArray<{ readonly text: string }>)[0]!.text,
+  }));
+  const history = messages.filter(({ text }) => text.startsWith("[Historical "));
+  assert.lengthOf(history, stop.setup.contextHandoff!.items.length);
+  const lastOfUser = history.findLast(({ role }) => role === "user")!;
+  assert.include(lastOfUser.text, "[Historical user; user_message;");
+  assert.include(lastOfUser.text, '"STOP, do not write any file."');
+  assert.include(messages.at(-1)!.text, "Go on.");
+  assert.notInclude(messages.at(-1)!.text, "Historical");
 });
 
 it("validates context-handoff weave_thread_read mocks against the contract schema and slice offsets", () => {
