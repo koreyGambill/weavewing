@@ -166,15 +166,23 @@ export function renderTurnOriginText(
   return `<weave_origin ${header}>${statement}</weave_origin>\n\n${text}`;
 }
 
+/**
+ * The header `renderTurnOriginText` put ahead of a message, or "". Whoever changes such a text keeps
+ * the header first: without it, one the sender wrote would pass for it.
+ */
+export function turnOriginHeader(text: string, origin: TurnOrigin | undefined): string {
+  if (origin === undefined || origin.kind === "user" || !text.startsWith("<weave_origin "))
+    return "";
+  const end = "</weave_origin>\n\n";
+  const boundary = text.indexOf(end);
+  return boundary === -1 ? "" : text.slice(0, boundary + end.length);
+}
+
 export function withTurnOriginPrefix(
   text: string,
   origin: TurnOrigin | undefined,
   wrap: (body: string) => string,
 ): string {
-  if (origin === undefined || origin.kind === "user" || !text.startsWith("<weave_origin "))
-    return wrap(text);
-  const boundary = text.indexOf("</weave_origin>\n\n");
-  if (boundary === -1) return wrap(text);
-  const bodyStart = boundary + "</weave_origin>\n\n".length;
-  return text.slice(0, bodyStart) + wrap(text.slice(bodyStart));
+  const header = turnOriginHeader(text, origin);
+  return header + wrap(text.slice(header.length));
 }

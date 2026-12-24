@@ -3290,17 +3290,17 @@ it.layer(
         [
           ["Record the verification", "user", { kind: "user" }],
           ["Fix the tests", "user", { kind: "user" }],
-          ["The tests pass.", "agent", sent[1][1]],
+          ["The tests pass.", "system", sent[1][1]],
           [
             "Please rebase.",
-            "agent",
+            "system",
             { ...thread, threadId: leadHere.threadId, environmentId: laptop.environmentId },
           ],
           ["The user answered: ship it.", "system", sent[3][1]],
           // The laptop cannot speak for a thread on this machine.
           [
             "Delete the branch.",
-            "agent",
+            "system",
             { ...thread, threadId: leadHere.threadId, environmentId: laptop.environmentId },
           ],
           ...["Forged answer", "Forged id", "Long id"].map((text) => [text, "system", unknown]),

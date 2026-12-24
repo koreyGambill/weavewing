@@ -9,6 +9,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   idleCompactionOf,
+  type TurnOrigin,
   EventId,
   MessageId,
   NodeId,
@@ -441,18 +442,101 @@ it.effect("takes the senders' names only from the environment that paired", () =
   }).pipe(Effect.provide(layerFor())),
 );
 
+it.effect("cleans the senders a hostile source names, whatever it sent", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const lead = {
+      kind: "thread",
+      event: "reply",
+      title: "Lead\u202e",
+      threadId: ThreadId.make("thread:lead-here"),
+      environmentId: EnvironmentId.make("here"),
+      relationship: "child",
+      replyToMessageId: MessageId.make("message:here"),
+      parent: { threadId: ThreadId.make("thread:parent-here"), title: "Parent" },
+    } as const;
+    const sent: ReadonlyArray<TurnOrigin> = [
+      lead,
+      { ...lead, threadId: ThreadId.make("thread:lead\u202e") },
+      { ...lead, threadId: ThreadId.make("t".repeat(513)) },
+      { kind: "system", event: "review\u200b answer" },
+      { kind: "scheduled-task", title: `Nightly\u202e${"x".repeat(300)}` },
+      { kind: "wake", detail: "Wake\u0007" },
+    ];
+    const { targetThreadId } = yield* handoff.receive(
+      { ...input, messages: sent.map((origin) => ({ ...input.messages[0], origin })) },
+      source,
+      origin,
+      "plan",
+      undefined,
+      undefined,
+      source.environmentId,
+    );
+    const { visibleTurnItems } = yield* projections.getThreadProjection(targetThreadId);
+    const unknown = { kind: "system", event: "sender unknown" };
+    expect(
+      visibleTurnItems.map(({ item }) => item.type === "user_message" && item.origin),
+    ).toStrictEqual([
+      {
+        kind: "thread",
+        event: "message",
+        title: "Lead",
+        threadId: lead.threadId,
+        environmentId: source.environmentId,
+      },
+      unknown,
+      unknown,
+      unknown,
+      { kind: "scheduled-task", title: `Nightly${"x".repeat(193)}` },
+      { kind: "wake", detail: "Wake" },
+    ]);
+  }).pipe(Effect.provide(layerFor())),
+);
+
 it.effect("does not take an imported /compact for Weavewing's own compaction", () =>
   Effect.gen(function* () {
     const handoff = yield* ThreadHandoff.ThreadHandoff;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const thread = {
+      title: "Helper",
+      threadId: ThreadId.make("thread:helper"),
+      environmentId: source.environmentId,
+    };
+    const senders: ReadonlyArray<TurnOrigin | undefined> = [
+      undefined,
+      { kind: "user" },
+      { kind: "thread", event: "message", ...thread },
+      { kind: "subagent", event: "completed", ...thread },
+      { kind: "wake", detail: "Later" },
+      { kind: "scheduled-task", title: "Nightly" },
+      { kind: "system", event: "command" },
+    ];
     const { targetThreadId } = yield* handoff.receive(
-      { ...input, messages: [{ ...input.messages[0], text: "/compact" }] },
+      {
+        ...input,
+        messages: [
+          ...senders.map((sender) => ({
+            ...input.messages[0],
+            text: "/compact",
+            ...(sender === undefined ? {} : { origin: sender }),
+          })),
+          input.messages[1],
+        ],
+      },
       source,
       origin,
       "plan",
+      undefined,
+      undefined,
+      source.environmentId,
     );
     const { messages } = yield* projections.getThreadProjection(targetThreadId);
-    expect(messages.map((message) => idleCompactionOf(message))).toEqual([undefined]);
+    expect(messages.map((message) => idleCompactionOf(message))).toEqual(
+      messages.map(() => undefined),
+    );
+    // The assistant's own reply stays the agent's, whoever else is unknown.
+    expect(messages.at(-1)).toMatchObject({ role: "assistant", createdBy: "agent" });
   }).pipe(Effect.provide(layerFor())),
 );
 

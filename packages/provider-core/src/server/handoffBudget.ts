@@ -8,6 +8,7 @@ import {
   messageSender,
   usersWords,
   renderTurnOriginText,
+  turnOriginHeader,
   withTurnOriginPrefix,
 } from "./turnOriginText.ts";
 import type {
@@ -267,8 +268,6 @@ const isFromUser = (message: OrchestrationV2HistoricalMessage) =>
     bringsUsersAnswer(message.origin) ||
     isUnknownSender(message.origin));
 
-const ORIGIN_END = "</weave_origin>\n\n";
-
 /** Where `chars` characters were left out of a text, as an offset into what remains. */
 export type ShortenedText = NonNullable<OrchestrationV2HistoricalMessage["shortened"]>;
 
@@ -496,25 +495,28 @@ function selectWithin(
     },
     shorten: (index, limit) => {
       const whole = messages[index]!;
-      const message = bringsUsersAnswer(whole.origin)
-        ? { ...whole, text: usersWords(whole.text) }
-        : isUnknownSender(whole.origin)
-          ? // Its line still names the sender; a cut inside the header would break the header.
-            { ...whole, text: whole.text.slice(whole.text.indexOf(ORIGIN_END) + ORIGIN_END.length) }
-          : whole;
+      const header = turnOriginHeader(whole.text, whole.origin);
+      const body = whole.text.slice(header.length);
+      const words = bringsUsersAnswer(whole.origin) ? usersWords(body) : body;
+      const withWords = (part: { readonly text: string; readonly shortened?: ShortenedText }) => ({
+        ...whole,
+        ...part,
+        text: header + part.text,
+      });
       const room = Math.min(limit, remaining);
-      if (message !== whole) {
+      if (words !== body) {
+        if (words === "") return false;
+        const message = withWords({ text: words });
         const cost = messageCost(message);
-        if (message.text === "") return false;
         if (cost <= room) return keep(index, message, cost);
       }
       const part = shortenText(
-        message.text,
+        words,
         room,
-        (candidate) => messageCost({ ...message, ...candidate }) <= room,
+        (candidate) => messageCost(withWords(candidate)) <= room,
       );
       if (part === null) return false;
-      const shortened = { ...message, ...part };
+      const shortened = withWords(part);
       return keep(index, shortened, messageCost(shortened));
     },
     noteMissing: (index, count) =>

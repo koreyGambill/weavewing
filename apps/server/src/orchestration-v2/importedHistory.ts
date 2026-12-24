@@ -61,10 +61,10 @@ export function importedMessageEvents(input: {
   const fromUser =
     input.message.role === "user" && (origin === undefined || origin.kind === "user");
   const sent = {
-    // An agent-created "/compact" from this server would count as Weavewing's own.
+    // Not "agent" for another sender's: such a "/compact" would count as Weavewing's own.
     createdBy: fromUser
       ? ("user" as const)
-      : origin?.kind === "system"
+      : input.message.role === "user"
         ? ("system" as const)
         : ("agent" as const),
     ...(input.message.role === "user" && origin !== undefined ? { origin } : {}),
