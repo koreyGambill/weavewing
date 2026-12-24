@@ -511,6 +511,8 @@ export interface ShellSnapshotOptions {
   readonly familyOf?: ThreadId;
   readonly worktreePath?: string;
   readonly threadIds?: ReadonlyArray<ThreadId>;
+  /** Only threads that have a worktree, and the threads above them. */
+  readonly withWorktree?: boolean;
 }
 
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
@@ -9246,6 +9248,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         familyOf,
         worktreePath,
         threadIds,
+        withWorktree = false,
         listedOnly = false,
         includeDeleted = false,
       }: ShellSnapshotOptions & {
@@ -9618,7 +9621,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ? sql``
                 : sql` AND CASE WHEN json_valid(t.payload_json)
                     THEN json_extract(t.payload_json, '$.worktreePath') END = ${worktreePath}`
-            }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}
+            }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
+              withWorktree
+                ? sql` AND t.thread_id IN (
+                    WITH RECURSIVE kept(thread_id) AS (
+                      SELECT thread_id FROM orchestration_v2_projection_threads
+                      WHERE CASE WHEN json_valid(payload_json)
+                        THEN json_extract(payload_json, '$.worktreePath') END IS NOT NULL
+                      UNION
+                      SELECT json_extract(child.payload_json, '$.lineage.parentThreadId')
+                      FROM kept
+                      JOIN orchestration_v2_projection_threads AS child
+                        ON child.thread_id = kept.thread_id
+                    )
+                    SELECT thread_id FROM kept
+                  )`
+                : sql``
+            }
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
 

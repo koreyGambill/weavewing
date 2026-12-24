@@ -3519,6 +3519,27 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.deepEqual(yield* expectSameIds({ familyOf: id("missing") }), []);
     yield* expectSameIds();
 
+    // The storage cleanup reads the threads with a worktree and all above them, whose shells tell
+    // whether a subagent's worktree is finished.
+    yield* createThread({ name: "top" });
+    yield* createThread({ name: "middle", parent: "top", root: "top", archived: true });
+    yield* createThread({
+      name: "leaf",
+      parent: "middle",
+      root: "top",
+      worktreePath: "/repo/.weave/worktrees/leaf",
+    });
+    yield* createThread({ name: "beside", parent: "top", root: "top" });
+    const everyShell = yield* store.getShellSnapshot();
+    const kept = yield* store.getShellSnapshot({ withWorktree: true });
+    const isKept = (thread: { readonly id: ThreadId }) =>
+      ["root", "child", "other", "other-child", "top", "middle", "leaf"].some(
+        (name) => id(name) === thread.id,
+      );
+    assert.deepEqual(kept.threads, everyShell.threads.filter(isKept));
+    assert.deepEqual(kept.archivedThreads, everyShell.archivedThreads.filter(isKept));
+    assert.lengthOf([...kept.threads, ...kept.archivedThreads], 7);
+
     // Includes another root's idle child on the same path, which a shell may leave out.
     const { statements, tracer } = traceSqlStatements();
     const onWorktree = yield* store

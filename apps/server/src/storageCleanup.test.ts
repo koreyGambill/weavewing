@@ -419,9 +419,10 @@ const cleanupFixture = (
           ),
       } as unknown as ProjectStore.ProjectStoreV2["Service"]),
       Effect.provideService(ProjectionStore.ProjectionStoreV2, {
-        getShellSnapshot: (input?: { location?: string }) =>
+        getShellSnapshot: (input?: { location?: string; withWorktree?: boolean }) =>
           Effect.sync(() => {
             snapshotReads++;
+            expect(input?.withWorktree).toBe(true);
             const visible = threads.filter((thread) => thread.deletedAt === null);
             return {
               threads:
