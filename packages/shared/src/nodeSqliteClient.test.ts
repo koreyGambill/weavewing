@@ -438,6 +438,23 @@ it.effect("finishes a write already sent to the writer before its caller is inte
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("finishes a write that returns rows when its caller is interrupted", () =>
+  Effect.gen(function* () {
+    const { filename } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const write = yield* Effect.forkChild(
+        sql`WITH RECURSIVE n(x) AS (SELECT 10 UNION ALL SELECT x + 1 FROM n WHERE x < 50009)
+          INSERT INTO counters (id, value) SELECT x, x FROM n RETURNING id`,
+        { startImmediately: true },
+      );
+      yield* eventLoopTurn;
+      yield* Fiber.interrupt(write);
+      assert.deepEqual(yield* sql`SELECT COUNT(*) FROM counters WHERE id >= 10`.values, [[50_000]]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("lets the writer commit while a read-only transaction is open", () =>
   withReaderClient((sql) =>
     Effect.gen(function* () {
@@ -559,6 +576,120 @@ it.effect("gives a queued read the first reader that frees up", () =>
       assert.equal(maskedRan, 2);
     }),
   ),
+);
+
+// A row for every number and no last one, so only a cancelled query ends.
+const endlessRows =
+  "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT x FROM n";
+// Returns its one row after a while, and has nothing between rows to stop it at.
+const slowSum =
+  "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 3000000) SELECT SUM(x) FROM n";
+
+/** Starts a query on a reader and waits until its worker has it. */
+const startOnReader = <A, E, R>(read: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const workersBefore = startedWorkers.length;
+    const fiber = yield* Effect.forkChild(SqliteClient.readOnly(read), { startImmediately: true });
+    assert.equal(startedWorkers.length, workersBefore + 1);
+    const worker = startedWorkers.at(-1)!;
+    // The first reply says the worker is ready, and its query follows in the same turn.
+    yield* Effect.promise(() => new Promise((resolve) => worker.once("message", resolve)));
+    yield* eventLoopTurn;
+    return { fiber, worker };
+  });
+
+/** Holds every reader at once, which waits forever if a slot was never given back. */
+const useEveryReader = (sql: SqlClient.SqlClient) =>
+  Effect.gen(function* () {
+    let open = 0;
+    const allOpen = yield* Deferred.make<void>();
+    const counts = yield* Effect.forEach(
+      [0, 1, 2, 3],
+      () =>
+        sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const count = yield* countEntries(sql);
+              if (++open === 4) yield* Deferred.succeed(allOpen, undefined);
+              yield* Deferred.await(allOpen);
+              return count;
+            }),
+          )
+          .pipe(SqliteClient.readOnly),
+      { concurrency: 4 },
+    );
+    return counts;
+  });
+
+it.effect("stops a cancelled read between rows and gives its reader back", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const { fiber } = yield* startOnReader(sql.unsafe(endlessRows));
+      yield* Fiber.interrupt(fiber);
+      // A statement left open would keep its reader on the old snapshot.
+      yield* sql`INSERT INTO entries VALUES ('second')`;
+      assert.deepEqual(yield* useEveryReader(sql), [2, 2, 2, 2]);
+    }),
+  ),
+);
+
+it.effect("sends no read behind a cancelled one that is still running", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const { fiber, worker } = yield* startOnReader(sql.unsafe(slowSum));
+      let ended = false;
+      worker.once("message", () => (ended = true));
+      yield* Fiber.interrupt(fiber);
+      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
+      assert.isFalse(ended);
+      // The slot comes back once the worker has replied.
+      assert.deepEqual(yield* useEveryReader(sql), [1, 1, 1, 1]);
+      assert.isTrue(ended);
+    }),
+  ),
+);
+
+it.effect("gives back the slot of a cancelled read whose reader stops", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const { fiber, worker } = yield* startOnReader(sql.unsafe(slowSum));
+      yield* Fiber.interrupt(fiber);
+      yield* Effect.promise(() => worker.terminate());
+      assert.deepEqual(yield* useEveryReader(sql), [1, 1, 1, 1]);
+    }),
+  ),
+);
+
+it.effect(
+  "keeps a read-only transaction on its snapshot after a statement in it is cancelled",
+  () =>
+    withReaderClient((sql) =>
+      Effect.gen(function* () {
+        const cancelled = yield* Deferred.make<void>();
+        const writer = yield* Effect.forkChild(
+          Deferred.await(cancelled).pipe(
+            Effect.andThen(sql`INSERT INTO entries VALUES ('second')`),
+          ),
+        );
+        const counts = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const before = yield* countEntries(sql);
+              const statement = yield* Effect.forkChild(sql.unsafe(endlessRows), {
+                startImmediately: true,
+              });
+              yield* eventLoopTurn;
+              yield* Fiber.interrupt(statement);
+              yield* Deferred.succeed(cancelled, undefined);
+              yield* Fiber.join(writer);
+              return [before, yield* countEntries(sql)];
+            }),
+          )
+          .pipe(SqliteClient.readOnly);
+        assert.deepEqual(counts, [1, 1]);
+        assert.deepEqual(yield* useEveryReader(sql), [2, 2, 2, 2]);
+      }),
+    ),
 );
 
 // regression: #19226 read-only transactions run on the separate reader connection

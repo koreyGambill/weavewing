@@ -196,6 +196,10 @@ const hasLargeBinding = (params: ReadonlyArray<unknown>): boolean => {
 // A reader refuses a database outside WAL mode with this code; retrying cannot change that.
 const NOT_WAL = "ERR_SQLITE_NOT_WAL";
 
+// Slots of the memory a request shares with its worker.
+const RECEIVED = 0;
+const CANCELLED = 1;
+
 // Inline worker source also runs in bundles and single-executable builds without module files.
 const workerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -225,6 +229,8 @@ try {
 } catch (error) {
   parentPort.postMessage({ type: "unavailable", ...describe(error) });
 }
+const RECEIVED = ${RECEIVED};
+const CANCELLED = ${CANCELLED};
 const statements = new Map();
 const prepare = (sql, cached) => {
   if (!cached) return db.prepare(sql);
@@ -247,7 +253,7 @@ parentPort.on("message", (request) => {
     parentPort.close();
     return;
   }
-  const { id, sql, params, cached, values, raw, safeIntegers, received, savepoints } = request;
+  const { id, sql, params, cached, values, raw, safeIntegers, control, savepoints } = request;
   let operation = "open";
   let iterator;
   try {
@@ -265,6 +271,11 @@ parentPort.on("message", (request) => {
       let pendingBatch = false;
       iterator = statement.iterate(...params);
       for (const row of iterator) {
+        // Leaving the loop resets the statement, so the connection and its transaction carry on.
+        if (Atomics.load(control, CANCELLED) === 1) {
+          rows = [];
+          break;
+        }
         let rowBytes = 0;
         for (const key in row) {
           const value = row[key];
@@ -273,8 +284,8 @@ parentPort.on("message", (request) => {
         }
         if (rows.length > 0 && (rows.length >= 16384 || bytes + rowBytes > 8 * 1024 * 1024)) {
           // Build the next batch during receipt, but allow only one unacknowledged message.
-          if (pendingBatch) Atomics.wait(received, 0, 0);
-          Atomics.store(received, 0, 0);
+          if (pendingBatch) Atomics.wait(control, RECEIVED, 0);
+          Atomics.store(control, RECEIVED, 0);
           parentPort.postMessage({ id, rows, more: true });
           rows = [];
           bytes = 0;
@@ -283,7 +294,7 @@ parentPort.on("message", (request) => {
         rows.push(row);
         bytes += rowBytes;
       }
-      if (pendingBatch) Atomics.wait(received, 0, 0);
+      if (pendingBatch) Atomics.wait(control, RECEIVED, 0);
       parentPort.postMessage({ id, rows });
     } else {
       const result = statement.run(...params);
@@ -361,6 +372,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly role: "reader" | "writer";
   readonly readOnly: boolean;
   readonly onReply?: () => void;
+  /** Called for a cancelled read still in the worker, with a promise that settles once it ended. */
+  readonly onAbandon?: (ended: Promise<void>) => void;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
   const readOnly = options.readOnly;
@@ -397,9 +410,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       number,
       {
         readonly endsTransaction: boolean;
-        readonly received: Int32Array;
+        readonly control: Int32Array;
         readonly rows: Array<unknown>;
-        readonly resume: (reply: WorkerReply) => void;
+        resume: (reply: WorkerReply) => void;
       }
     >();
     const stop = (message: string) => {
@@ -426,8 +439,8 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       if (request === undefined) return;
       if ("rows" in reply && reply.more) {
         for (const row of reply.rows) request.rows.push(row);
-        Atomics.store(request.received, 0, 1);
-        Atomics.notify(request.received, 0);
+        Atomics.store(request.control, RECEIVED, 1);
+        Atomics.notify(request.control, RECEIVED);
         return;
       }
       pending.delete(reply.id);
@@ -457,10 +470,10 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
         const reply = Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
           const id = nextRequestId++;
-          const received = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+          const control = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
           pending.set(id, {
             endsTransaction,
-            received,
+            control,
             rows: [],
             resume: (reply) =>
               resume(
@@ -476,13 +489,24 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             safeIntegers,
             ...input,
             cached,
-            received,
+            control,
             savepoints: [...pendingSavepoints],
           };
           // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
           worker.postMessage(message);
           // An unsent savepoint must stay queued, or its rollback would target an older sibling's.
           pendingSavepoints.length = 0;
+          return Effect.sync(() => {
+            const abandoned = pending.get(id);
+            if (abandoned === undefined) return;
+            Atomics.store(control, CANCELLED, 1);
+            // The worker's exit also resumes it, so this always settles.
+            options.onAbandon?.(
+              new Promise((ended) => {
+                abandoned.resume = () => ended();
+              }),
+            );
+          });
         });
         // A posted write runs to the end, as it did on the event loop; the caller and its lock
         // must not move on while the worker is still applying it. Reads stay cancellable.
@@ -612,8 +636,17 @@ const startFailure = (error: SqlError) => {
 
 // A reader that cannot start turns off the whole pool, so routing never picks a dead slot, until
 // one background retry starts it again.
-const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavailable: boolean }) {
-  const acquire = yield* makeWorkerConnection({ filename, role: "reader", readOnly: true });
+const makeReader = Effect.fnUntraced(function* (
+  filename: string,
+  pool: { unavailable: boolean },
+  onAbandon: (ended: Promise<void>) => void,
+) {
+  const acquire = yield* makeWorkerConnection({
+    filename,
+    role: "reader",
+    readOnly: true,
+    onAbandon,
+  });
   const scope = yield* Effect.scope;
   const context = yield* Effect.context<never>();
 
@@ -947,16 +980,21 @@ const make = Effect.fn("makeWithDatabase")(function* (
   const readerPool = { unavailable: false };
   const readers =
     options.readerWorker && isFileDatabase
-      ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
-          Effect.map(
-            Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
+      ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () => {
+          const abandoned: Array<Promise<void>> = [];
+          return Effect.map(
+            Effect.all([
+              makeReader(options.filename, readerPool, (ended) => abandoned.push(ended)),
+              Semaphore.make(1),
+            ]),
             ([acquire, lock]) => ({
               acquire,
               lock,
               claimed: false,
+              abandoned,
             }),
-          ),
-        )
+          );
+        })
       : [];
   // One permit per slot, so a queued read waits for any reader, not one it picked while all were busy.
   const readerAdmission = yield* Semaphore.make(readers.length);
@@ -988,12 +1026,26 @@ const make = Effect.fn("makeWithDatabase")(function* (
           // Holding a permit leaves a slot idle; the lowest wins, so idle slots never start a worker.
           const reader = readers.find((slot) => !slot.claimed)!;
           reader.claimed = true;
-          const release = Effect.andThen(
+          const free = Effect.andThen(
             Effect.sync(() => {
               reader.claimed = false;
             }),
             readerAdmission.release(1),
           );
+          // The next read would queue behind a cancelled one in this worker while others idle.
+          const release = Effect.suspend(() => {
+            const ended = reader.abandoned.splice(0);
+            return ended.length === 0
+              ? free
+              : Effect.asVoid(
+                  Effect.forkDetach(
+                    Effect.andThen(
+                      Effect.promise(() => Promise.all(ended)),
+                      free,
+                    ),
+                  ),
+                );
+          });
           return Effect.as(claimed(release), reader);
         }),
       );
