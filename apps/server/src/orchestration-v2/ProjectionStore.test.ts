@@ -7865,6 +7865,82 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         decodeThreadHistoryCursor(ownPages[0].nextCursor!).p,
         73 * 4 - 1 + 1 + (oldest - 1) - 1,
       );
+
+      // One long run on each side of the fork's boundary, and one far above it, fold their work.
+      for (const [threadId, first, last] of [
+        [sourceId, 101, 280],
+        [forkId, 9, 200],
+        [forkId, 701, 900],
+      ] as const) {
+        const runId = runIdOf(threadId, (first - 1) / 4 + 1);
+        yield* sql`
+          UPDATE orchestration_v2_projection_turn_items
+          SET run_id = ${runId}, type = 'command_execution', payload_json = json_set(payload_json,
+            '$.runId', ${runId}, '$.type', 'command_execution',
+            '$.input', 'echo', '$.output', 'ok', '$.exitCode', 0)
+          WHERE thread_id = ${threadId} AND ordinal > ${first} AND ordinal <= ${last}`;
+      }
+      yield* sql`INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES (
+          'event:fork-own-page:folded', 'thread', ${forkId}, 1, 'turn-item.updated',
+          ${DateTime.formatIso(forkedAt)}, 'user', '{}', '{}', 2
+        )`;
+      type HistoryRows = OrchestrationV2ThreadHistoryPage["items"];
+      const newest = buildBoundedThreadProjection(
+        yield* projectionStore.getThreadSnapshotWindow(forkId, {
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+          deferWork: true,
+        }),
+      );
+      const pages: Array<HistoryRows> = [newest.projection.visibleTurnItems];
+      for (let cursor = newest.historyCursor; cursor !== null;) {
+        const page = yield* projectionStore.getThreadHistoryPage(
+          forkId,
+          cursor,
+          undefined,
+          false,
+          "deferred",
+        );
+        pages.unshift(page.items);
+        cursor = page.nextCursor;
+      }
+      // A folded group shows as its first row; its own pages hold the rest.
+      const foldedSizes: Array<number> = [];
+      const walked = yield* Effect.forEach(pages.flat(), (row) =>
+        Effect.gen(function* () {
+          const group = row.item.deferredWork;
+          if (group === undefined) return [row];
+          foldedSizes.push(group.itemCount);
+          const work: Array<HistoryRows> = [];
+          for (let cursor: string | null = group.cursor; cursor !== null;) {
+            const page: OrchestrationV2ThreadHistoryPage =
+              yield* projectionStore.getThreadHistoryPage(
+                forkId,
+                cursor,
+                row.sourceItemId,
+                false,
+                "work",
+              );
+            work.unshift(page.items);
+            cursor = page.nextCursor;
+          }
+          return work.flat();
+        }),
+      );
+      const full = yield* projectionStore.getTimelinePage(forkId, {
+        view: "activity",
+        limit: 5_000,
+      });
+      assert.isAbove(pages.length, 3);
+      assert.deepEqual(foldedSizes, [179, 191, 199]);
+      const identities = (rows: HistoryRows) =>
+        rows.map((row) => [row.sourceThreadId, row.sourceItemId, row.visibility]);
+      // Folding turned the unsent message of the fork into work, so all of its rows show.
+      assert.lengthOf(full.items, 73 * 4 - 1 + 1 + 300 * 4);
+      assert.deepEqual(identities(walked.flat()), identities(full.items));
     }),
   );
 
