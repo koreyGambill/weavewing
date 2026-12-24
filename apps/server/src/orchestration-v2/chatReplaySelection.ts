@@ -16,6 +16,11 @@ import {
   shortenText,
 } from "@weave/provider-core/server/handoffBudget";
 import {
+  bringsUsersAnswer,
+  messageSender,
+  usersWords,
+} from "@weave/provider-core/server/turnOriginText";
+import {
   projectComposerContextForProvider,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@weave/shared/composerContextReferences";
@@ -29,6 +34,8 @@ export interface ChatReplayMessage {
   readonly role: "user" | "assistant";
   readonly at: DateTime.Utc;
   readonly text: string;
+  /** Who sent it, when it is not the speaker: Weavewing, with the user's answer to a review. */
+  readonly sender?: string;
   /** Set when the middle of a long message was left out of `text`. */
   readonly shortened?: ShortenedText;
 }
@@ -50,9 +57,9 @@ export function renderChatReplayMessages(
   messages: ReadonlyArray<ChatReplayMessage>,
   gap: ChatReplayGap = NO_GAP,
 ): string {
-  const lines = messages.map(({ role, at, text, shortened }) => {
+  const lines = messages.map(({ role, at, text, sender, shortened }) => {
     const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
-    return `\n${role === "user" ? "User" : "Assistant"} ${time}: ${quotedBody(text, shortened)}`;
+    return `\n${sender ?? (role === "user" ? "User" : "Assistant")} ${time}: ${quotedBody(text, shortened)}`;
   });
   const note = gap.count === 0 ? "" : missingUserMessagesNote(gap.count, "earlier", gap.atLeast);
   return note + lines.join("");
@@ -128,6 +135,7 @@ function hasNamedPath(text: string): boolean {
 
 interface Candidate {
   readonly message: ChatReplayMessage;
+  /** It names what it answers, so it needs no message before it. */
   readonly answersQuestionCard: boolean;
 }
 
@@ -188,7 +196,13 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
     };
   }
   if (item.status === "cancelled" || item.status === "failed") return null;
-  if (item.type !== "user_message" || item.textOmitted || !isOrdinaryUserPrompt(item)) return null;
+  if (item.type !== "user_message" || item.textOmitted) return null;
+  if (bringsUsersAnswer(item.origin))
+    return {
+      message: { ...said, role: "user", text: item.text, sender: messageSender(item)! },
+      answersQuestionCard: true,
+    };
+  if (!isOrdinaryUserPrompt(item)) return null;
   const sent = sentMessageContext(item);
   const records = questionRecords(sent.records);
   // Other references and attachments are not replayed; their markers say what was referenced.
@@ -280,7 +294,17 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const keepShortened = (unit: ReadonlyArray<number>) => {
     if (input.budgetTokens <= 0) return false;
     const index = unit[0]!;
-    const { message } = candidates[index]!;
+    const whole = candidates[index]!.message;
+    // Of a review answer only the user's words are shortened, and they go whole if they fit.
+    const message = whole.sender === undefined ? whole : { ...whole, text: usersWords(whole.text) };
+    if (message !== whole) {
+      if (message.text === "") return false;
+      const words = new Map(shortened).set(index, message);
+      if (fits(messagesOf([...kept, ...unit], words))) {
+        shortened.set(index, message);
+        return keep(unit);
+      }
+    }
     const now = messagesOf(kept);
     const freeTokens = input.budgetTokens - costOf(now);
     const freeChars = maxChars - charsOf(now);

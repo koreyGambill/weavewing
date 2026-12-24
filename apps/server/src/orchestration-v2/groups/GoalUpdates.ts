@@ -14,6 +14,7 @@ import {
   type GroupProjection,
   type ThreadId,
 } from "@weave/contracts";
+import { markUsersWords } from "@weave/provider-core/server/turnOriginText";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -527,13 +528,6 @@ function actorText({ by, byTitle }: GoalUpdate) {
 
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
-/** Marks every line as the user's, so nothing around their words can pass for them. */
-const userWords = (text: string) =>
-  text
-    .trim()
-    .split(/\r\n|[\n\r\u2028\u2029]/)
-    .map((line) => `> ${line}`);
-
 /** The user's answer to a review. Only their own words stand behind a mark; names are quoted. */
 function reviewLines({ goal, review }: GoalUpdate): string[] {
   if (review === undefined) return [];
@@ -560,10 +554,10 @@ function reviewLines({ goal, review }: GoalUpdate): string[] {
       const where = shown?.path ? ` (${quote(shown.path, 1_024)})` : "";
       return [
         `${index + 1}. On ${quote(shown?.name ?? "a picture", 255)}${where}, ${percent(x)} from the left and ${percent(y)} from the top:`,
-        ...userWords(note),
+        ...markUsersWords(note),
       ];
     }),
-    ...(answer.note.trim() === "" ? [] : ["In general:", ...userWords(answer.note)]),
+    ...(answer.note.trim() === "" ? [] : ["In general:", ...markUsersWords(answer.note)]),
   ];
 }
 

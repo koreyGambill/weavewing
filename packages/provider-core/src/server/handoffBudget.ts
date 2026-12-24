@@ -5,6 +5,7 @@ import {
   deniedSender,
   helperReportsText,
   messageSender,
+  usersWords,
   renderTurnOriginText,
   withTurnOriginPrefix,
 } from "./turnOriginText.ts";
@@ -281,13 +282,6 @@ export const missingUserMessagesNote = (
 ): string =>
   `\n[${atLeast ? "at least " : ""}${count} ${side} message${count === 1 ? "" : "s"} from the user missing here]`;
 
-/** Where a message was shortened, counted from the start of its body instead of its origin tag. */
-const shortenedWithin = (
-  { text, shortened }: OrchestrationV2HistoricalMessage,
-  body: string,
-): ShortenedText | undefined =>
-  shortened && { ...shortened, at: Math.max(0, shortened.at - (text.length - body.length)) };
-
 /** The sender and references on one line, then what they wrote as one quoted line. */
 function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
   const sender = historicalSender(message);
@@ -297,7 +291,7 @@ function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): str
     message.text,
     message.origin,
     (body) =>
-      `[Historical ${from}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${quotedBody(body, shortenedWithin(message, body))}${message.missingUserMessagesAfter === undefined ? "" : missingUserMessagesNote(message.missingUserMessagesAfter, "later")}`,
+      `[Historical ${from}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${quotedBody(body, message.shortened)}${message.missingUserMessagesAfter === undefined ? "" : missingUserMessagesNote(message.missingUserMessagesAfter, "later")}`,
   );
 }
 
@@ -406,7 +400,10 @@ interface HistoryRanking {
   readonly has: (index: number) => boolean;
   /** Keeps an item whole when it costs at most `limit`. */
   readonly add: (index: number, limit?: number) => boolean;
-  /** Keeps the beginning and end of an item, as much as `limit` allows. */
+  /**
+   * Keeps the beginning and end of an item, as much as `limit` allows. Of a review answer it keeps
+   * only the user's words, whole if they fit.
+   */
   readonly shorten: (index: number, limit: number) => boolean;
   /** Says after item `index` that `count` later messages from the user are missing. */
   readonly noteMissing: (index: number, count: number) => void;
@@ -489,8 +486,16 @@ function selectWithin(
       return cost <= room && keep(index, message, cost);
     },
     shorten: (index, limit) => {
-      const message = messages[index]!;
+      const whole = messages[index]!;
+      const message = bringsUsersAnswer(whole.origin)
+        ? { ...whole, text: usersWords(whole.text) }
+        : whole;
       const room = Math.min(limit, remaining);
+      if (message !== whole) {
+        const cost = messageCost(message);
+        if (message.text === "") return false;
+        if (cost <= room) return keep(index, message, cost);
+      }
       const part = shortenText(
         message.text,
         room,

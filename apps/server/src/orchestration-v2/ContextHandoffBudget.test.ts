@@ -51,6 +51,7 @@ import {
   type ContextHandoffProposal,
 } from "./ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import { reviewAnswerText } from "./testkit/reviewAnswer.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeHandoff = Schema.decodeUnknownSync(OrchestrationV2ContextHandoff);
@@ -272,7 +273,11 @@ describe("handoff budget", () => {
     const stops = {
       typed: message("stop", "user", stopText),
       "in a review answer": {
-        ...message("stop", "user", renderTurnOriginText(reviewAnswer, stopText, null)),
+        ...message(
+          "stop",
+          "user",
+          renderTurnOriginText(reviewAnswer, reviewAnswerText(stopText), null),
+        ),
         origin: reviewAnswer,
         sender: "Weavewing with the user's own answer",
       },
@@ -295,13 +300,11 @@ describe("handoff budget", () => {
       { name: "four reports", messages: history(4) },
       { name: "five reports", messages: history(5) },
       { name: "a long answer", messages: history(1, 60_000) },
-      { name: "it in a review answer", messages: history(4, 20, stops["in a review answer"]) },
     ])("shortens a long correction instead of dropping it, with $name", ({ messages }) => {
       const selected = select(messages);
       const stop = selected.messages.find((item) => item.itemId === "stop")!;
       const rendered = renderHistory(selected.messages, selected.context);
-      const missing =
-        messages.find((item) => item.itemId === "stop")!.text.length - stop.text.length;
+      const missing = stopText.length - stop.text.length;
       assert.isAbove(missing, 0);
       assert.match(
         rendered,
@@ -339,6 +342,33 @@ describe("handoff budget", () => {
           );
         assert.isAtMost(historyCost(selected.messages, selected.context), budget);
       }
+    });
+
+    it("keeps the user's own words of a long review answer, whatever the budget", () => {
+      let shortened = 0;
+      for (let budget = 700; budget < 40_000; budget += 137) {
+        const messages = history(1, 20, stops["in a review answer"]);
+        const selected = select(messages, budget);
+        const kept = new Set<string>(selected.messages.map((item) => item.itemId));
+        const rendered = renderHistory(selected.messages, selected.context);
+        assert.equal(
+          rendered.split("<weave_origin ").length,
+          rendered.split("</weave_origin>").length,
+          `${budget}`,
+        );
+        if (!kept.has("stop")) {
+          assert.isFalse(kept.has("yes"), `${budget}`);
+          continue;
+        }
+        assert.include(rendered, "STOP do not deploy", `${budget}`);
+        assert.include(rendered, "until I say so", `${budget}`);
+        if (selected.shortenedItems === 0) continue;
+        shortened++;
+        // Nothing of Weavewing's is left inside what now stands as the user's words.
+        assert.include(rendered, '\n"STOP do not deploy', `${budget}`);
+        assert.notInclude(rendered, "may we do that now?", `${budget}`);
+      }
+      assert.isAbove(shortened, 0);
     });
 
     it("shortens without splitting a character", () => {
