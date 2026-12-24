@@ -5035,6 +5035,19 @@ export const ThreadHandoffMessage = Schema.Struct({
 });
 export type ThreadHandoffMessage = typeof ThreadHandoffMessage.Type;
 
+/**
+ * A message as linked servers send it in a handoff blob. `origin` says who sent a user-role
+ * message; older sources omit it, and older destinations ignore it. One this server cannot read
+ * counts as omitted, so a newer source's conversation still lands.
+ */
+export const ThreadHandoffLinkedMessage = Schema.Struct({
+  ...ThreadHandoffMessage.fields,
+  origin: Schema.optionalKey(
+    Schema.UndefinedOr(TurnOrigin).pipe(Schema.catchDecoding(() => Effect.succeedSome(undefined))),
+  ),
+});
+export type ThreadHandoffLinkedMessage = typeof ThreadHandoffLinkedMessage.Type;
+
 /** A conversation sent inline, as `weave_thread_transfer` carries it for peers without blobs. */
 export const ThreadHandoffConversation = Schema.Struct({
   title: Schema.String,

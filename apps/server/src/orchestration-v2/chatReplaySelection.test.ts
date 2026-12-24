@@ -612,3 +612,41 @@ describe("the user's answer to a review", () => {
     assert.isAbove(shortened, 0);
   });
 });
+
+describe("a sender nobody recorded", () => {
+  const moved = (slot: number, text: string) => ({
+    ...user(0, slot, text, {
+      createdBy: "system",
+      creationSource: "server",
+      origin: { kind: "system", event: "sender unknown" },
+    }),
+    runId: null,
+  });
+
+  it("replays under its own label, and never lets an older yes outlive its long stop", () => {
+    const stop = moved(3, `STOP do not deploy ${"w ".repeat(9_000)}until I say so`);
+    const items = [moved(1, "Yes, deploy it"), moved(2, "/compact"), stop];
+    let shortened = 0;
+    for (const priority of ["user_first", "chronological"] as const)
+      for (let budget = 80; budget < 9_000; budget += 61) {
+        const selection = select(items, budget, priority);
+        const rendered = renderChatReplayMessages(selection.messages, selection.gap);
+        assert.equal(selection.userMessages.available, 2);
+        if (!selection.messages.some(({ itemId }) => itemId === stop.id)) {
+          assert.notInclude(rendered, "Yes, deploy it", `${budget}`);
+          assert.include(
+            rendered,
+            "[2 earlier messages from the user or an unknown sender missing here]",
+          );
+          continue;
+        }
+        assert.include(
+          rendered,
+          'an unknown sender, possibly the user 2026-12-17 00:00: "STOP do not deploy',
+        );
+        assert.include(rendered, "until I say so", `${budget}`);
+        if (selection.messages.some((message) => message.shortened !== undefined)) shortened++;
+      }
+    assert.isAbove(shortened, 0);
+  });
+});

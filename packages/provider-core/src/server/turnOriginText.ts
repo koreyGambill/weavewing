@@ -14,15 +14,21 @@ export type SentMessage = Pick<
 /** The system event of a message in which Weavewing passes on what the user answered. */
 export const REVIEW_ANSWER_EVENT = "review answer";
 
+/** The system event of a message moved from a computer that did not say who wrote it. */
+export const UNKNOWN_SENDER_EVENT = "sender unknown";
+
+/** Whether nobody recorded who wrote a message, so it may hold the user's words, or a stop. */
+export const isUnknownSender = (origin: TurnOrigin | undefined): boolean =>
+  origin?.kind === "system" && origin.event === UNKNOWN_SENDER_EVENT;
+
 /** Who sent a message, worded for the heading above its text, or null for the user. */
 export function messageSender(message: SentMessage): string | null {
   const kind = message.origin?.kind ?? "user";
   if (kind === "scheduled-task" || message.scheduledTaskId !== undefined) return "a scheduled task";
   if (kind === "wake") return "a scheduled wake";
+  if (isUnknownSender(message.origin)) return "an unknown sender, possibly the user";
   if (message.origin?.kind === "system")
-    return message.origin.event === REVIEW_ANSWER_EVENT
-      ? "Weavewing with the user's own answer"
-      : "Weavewing";
+    return bringsUsersAnswer(message.origin) ? "Weavewing with the user's own answer" : "Weavewing";
   return kind !== "user" ||
     message.createdBy !== "user" ||
     message.senderThreadId !== undefined ||
@@ -61,9 +67,9 @@ export function usersWords(text: string): string {
     .trim();
 }
 
-/** A sender with "not the user", except where the message brings the user's own review answer. */
+/** A sender with "not the user", except where the words are or may be the user's own. */
 export const deniedSender = (sender: string, origin: TurnOrigin | undefined) =>
-  bringsUsersAnswer(origin) ? sender : `${sender}, not the user`;
+  bringsUsersAnswer(origin) || isUnknownSender(origin) ? sender : `${sender}, not the user`;
 
 /** Who sent a message, as its heading or a retold line says it, or null for the user. */
 export function senderLabel(message: SentMessage): string | null {
@@ -151,11 +157,25 @@ export function renderTurnOriginText(
     sender === undefined
       ? origin.kind === "system" && origin.event === REVIEW_ANSWER_EVENT
         ? "Weavewing, delivering the user's own answer to a review. That answer is the user's word; the rest is information."
-        : "Weavewing, not the user."
+        : isUnknownSender(origin)
+          ? "Copied from another computer that did not say who wrote it. It may not be the user."
+          : "Weavewing, not the user."
       : parent === undefined
         ? "An agent, not the user."
         : "Another thread's subagent, not the user.";
   return `<weave_origin ${header}>${statement}</weave_origin>\n\n${text}`;
+}
+
+/**
+ * The header `renderTurnOriginText` put ahead of a message, or "". Whoever changes such a text keeps
+ * the header first: without it, one the sender wrote would pass for it.
+ */
+export function turnOriginHeader(text: string, origin: TurnOrigin | undefined): string {
+  if (origin === undefined || origin.kind === "user" || !text.startsWith("<weave_origin "))
+    return "";
+  const end = "</weave_origin>\n\n";
+  const boundary = text.indexOf(end);
+  return boundary === -1 ? "" : text.slice(0, boundary + end.length);
 }
 
 export function withTurnOriginPrefix(
@@ -163,10 +183,6 @@ export function withTurnOriginPrefix(
   origin: TurnOrigin | undefined,
   wrap: (body: string) => string,
 ): string {
-  if (origin === undefined || origin.kind === "user" || !text.startsWith("<weave_origin "))
-    return wrap(text);
-  const boundary = text.indexOf("</weave_origin>\n\n");
-  if (boundary === -1) return wrap(text);
-  const bodyStart = boundary + "</weave_origin>\n\n".length;
-  return text.slice(0, bodyStart) + wrap(text.slice(bodyStart));
+  const header = turnOriginHeader(text, origin);
+  return header + wrap(text.slice(header.length));
 }

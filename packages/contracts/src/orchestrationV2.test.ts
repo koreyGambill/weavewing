@@ -28,6 +28,8 @@ import {
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
   OrchestrationV2ProviderTurn,
+  ThreadHandoffLinkedMessage,
+  ThreadHandoffMessage,
 } from "./orchestrationV2.ts";
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
@@ -1122,4 +1124,22 @@ it("accepts Git object IDs as workspace revision metadata", () => {
   expect(isTarget(target("abc123"))).toBe(false);
   expect(isTarget(target("z".repeat(40)))).toBe(false);
   expect(isTarget(target("a".repeat(40) + "\n"))).toBe(false);
+});
+
+const decodeLinkedMessage = Schema.decodeUnknownSync(ThreadHandoffLinkedMessage);
+/** What a server without the sender field decodes. */
+const decodeOlderMessage = Schema.decodeUnknownSync(ThreadHandoffMessage);
+
+describe("ThreadHandoffLinkedMessage", () => {
+  const message = { role: "user", text: "Ship it", createdAt: "2026-01-01T00:00:00.000Z" };
+  const origin = { kind: "system", event: "review answer" };
+
+  it("adds a sender that older servers ignore and newer kinds of which it survives", () => {
+    expect(decodeLinkedMessage({ ...message, origin })).toEqual({ ...message, origin });
+    expect(decodeLinkedMessage(message)).toEqual(message);
+    expect(
+      decodeLinkedMessage({ ...message, origin: { kind: "a later kind" } }).origin,
+    ).toBeUndefined();
+    expect(decodeOlderMessage({ ...message, origin })).toEqual(message);
+  });
 });
