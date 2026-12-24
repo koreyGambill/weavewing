@@ -3,7 +3,7 @@ import { cn } from "../../lib/utils";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { openReviews, openReviewsOf } from "./goalReviews";
+import { openReviews, openReviewsOf, useArcReviewCount } from "./goalReviews";
 import { useGoalMutation } from "./state";
 
 /** An offered review's one symbol: outlined, because unlike a question it waits for nobody. */
@@ -29,17 +29,36 @@ export const reviewsLabel = (count: number) =>
 
 /** How many reviews a goal or an arc offers. A press opens them, unless it sits in a button. */
 export function ReviewMark({
-  environmentId,
   goals,
-  goalId,
+  ...props
+}: ReviewTarget & { goals: readonly Pick<Group, "openReviews" | "status">[] }) {
+  return (
+    <ReviewCount
+      {...props}
+      count={goals.reduce((total, goal) => total + openReviewsOf(goal).length, 0)}
+    />
+  );
+}
+
+/** The same for a list that knows only the arc, such as the sidebar. */
+export function ArcReviewMark({
+  environmentId,
   arcId,
 }: {
   environmentId: EnvironmentId;
-  goals: readonly Pick<Group, "openReviews" | "status">[];
+  arcId: GroupId;
+}) {
+  const count = useArcReviewCount(environmentId, arcId);
+  return <ReviewCount {...{ environmentId, arcId, count }} />;
+}
+
+interface ReviewTarget {
+  environmentId: EnvironmentId;
   goalId?: GroupId;
   arcId?: GroupId;
-}) {
-  const count = goals.reduce((total, goal) => total + openReviewsOf(goal).length, 0);
+}
+
+function ReviewCount({ environmentId, count, goalId, arcId }: ReviewTarget & { count: number }) {
   if (count === 0) return null;
   const opens = goalId !== undefined || arcId !== undefined;
   const body = (

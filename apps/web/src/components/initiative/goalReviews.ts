@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import {
   WS_METHODS,
@@ -114,6 +115,21 @@ const goalReviewsVersionAtom = Atom.family((key: string) => {
     return JSON.stringify(goal?.openReviews?.map(({ id }) => id) ?? []);
   });
 });
+
+const arcReviewCountAtom = Atom.family((key: string) => {
+  const [environmentId, arcId] = JSON.parse(key) as [EnvironmentId, GroupId];
+  return Atom.make((get) => {
+    const projection = AsyncResult.getOrElse(
+      get(groupProjectionQueryAtom(environmentId)),
+      () => null,
+    );
+    return reviewQueue(environmentId, projection?.groups ?? [], { arcId }).length;
+  });
+});
+
+/** How many reviews the goals of an arc offer. A number, so nothing else about them redraws it. */
+export const useArcReviewCount = (environmentId: EnvironmentId, arcId: GroupId) =>
+  useAtomValue(arcReviewCountAtom(JSON.stringify([environmentId, arcId])));
 
 /** Every review of a goal, read again whenever one is offered, answered or taken back. */
 export const goalReviewsQuery = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {

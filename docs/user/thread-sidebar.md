@@ -554,7 +554,8 @@ only when a reviewer whose turn began after the fix said so. Until then it has a
 it works. A review from before reviewers were asked about this shows only its own findings.
 
 An agent can offer you a **review** when only your eye can judge something, such as how a page reads. A
-purple eye marks the goal, with a number for more than one. A review never waits for you: the work goes on,
+purple eye marks the goal, and its arc in the sidebar, with a number for more than one; press it to open them.
+A review never waits for you: the work goes on,
 and the goal does not count as needing you. Under **You**, choose **Review** to open it, or **No need** to
 dismiss it. An opened review shows its question, the pictures, and what the agent says is proven and what
 is not. Press a picture to see it large. Answer **Looks good**, or choose **Something is off**, press the
