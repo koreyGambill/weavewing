@@ -523,7 +523,8 @@ function eventText({ event, result, status, wait }: GoalUpdate) {
 function actorText({ by, byTitle }: GoalUpdate) {
   if (by.kind === "user") return "the user";
   if (by.kind === "system") return "Weavewing";
-  return `thread ${quote(byTitle ?? "Untitled", MAX_NAME_CHARS)} (${by.threadId})`;
+  // On one line, since a line of its own could pass for the user's words.
+  return `thread ${quote(byTitle ?? "Untitled", MAX_NAME_CHARS)} (${by.threadId.replace(/\s+/g, " ")})`;
 }
 
 const percent = (share: number) => `${Math.round(share * 100)}%`;
