@@ -8078,19 +8078,35 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const runtime = yield* planOf("runtime");
       const starting = (prefix: string) => runtime.filter((detail) => detail.startsWith(prefix));
-      // One pass finds the completed runs whose checkpoint is pending; no index holds that.
-      assert.lengthOf(starting("SCAN runs"), 1);
       assert.lengthOf(starting("SEARCH runs USING COVERING INDEX runs_recovery_idx"), 1);
       assert.lengthOf(
         starting("SCAN sessions USING INDEX provider_sessions_provider_status_idx"),
         2,
       );
-      assert.lengthOf(starting("SCAN subagents USING INDEX subagents_settled_idx"), 1);
+      // The server answers nobody before these reads end, and in an old database each row they
+      // read is a disk read of its own. A full pass may only walk an index of unfinished work.
+      const passes = (plan: ReadonlyArray<string>) =>
+        plan.flatMap((detail) =>
+          /^SCAN (runs|provider_threads|subagents|node|task|delivered|context_transfers)\b/.test(
+            detail,
+          )
+            ? [detail.replace("COVERING ", "")]
+            : [],
+        );
+      assert.sameMembers(passes(runtime), [
+        "SCAN provider_threads USING INDEX provider_threads_unsettled_idx",
+        "SCAN runs USING INDEX runs_checkpoint_pending_idx",
+        "SCAN node USING INDEX nodes_live_idx",
+        "SCAN subagents USING INDEX subagents_live_native_idx",
+      ]);
 
       const results = yield* planOf("subagent-results");
-      assert.include(results, "SCAN context_transfers");
-      assert.isFalse(
-        results.some((detail) => /^SEARCH (context_transfers|task) /.test(detail)),
+      assert.sameMembers(passes(results), ["SCAN task USING INDEX subagents_without_result_idx"]);
+      assert.deepEqual(
+        results.filter((detail) => /^SEARCH delivered\b/.test(detail)),
+        [
+          "SEARCH delivered USING COVERING INDEX context_transfers_subagent_result_idx (source_thread_id=? AND target_thread_id=?)",
+        ],
         results.join("\n"),
       );
 
