@@ -86,6 +86,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as GoalUpdateDelivery from "./groups/GoalUpdateDelivery.ts";
+import * as GoalLanes from "./groups/GoalLanes.ts";
 import * as GoalPhases from "./groups/GoalPhases.ts";
 import * as GroupService from "./groups/GroupService.ts";
 import * as QuestionTargets from "./groups/QuestionTargets.ts";
@@ -640,6 +641,7 @@ export const layerProduction = Layer.mergeAll(
       Layer.mergeAll(layerOrchestratorProvided, layerThreadManagementProvided, layerEventSink),
     ),
   ),
+  GoalLanes.layer.pipe(Layer.provide(ServerEnvironment.layerIdentity)),
   GoalPhases.layer.pipe(
     Layer.provide(Layer.merge(layerThreadWorkspaceProvided, ServerEnvironment.layerIdentity)),
   ),

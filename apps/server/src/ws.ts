@@ -153,6 +153,7 @@ import * as DesignDocumentFiles from "./threadWorkspace/DesignDocumentFiles.ts";
 import { attachExternalDocument } from "./threadWorkspace/attachExternalDocument.ts";
 import { ExternalDocumentRegistry } from "./threadWorkspace/externalDocumentRegistry.ts";
 import { ServerEnvironmentIdentity } from "./environment/ServerEnvironment.ts";
+import * as GoalLanes from "./orchestration-v2/groups/GoalLanes.ts";
 import * as GoalPhases from "./orchestration-v2/groups/GoalPhases.ts";
 import * as GroupService from "./orchestration-v2/groups/GroupService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
@@ -1565,6 +1566,7 @@ export const layerWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const groups = yield* GroupService.GroupService;
       const goalPhases = yield* GoalPhases.GoalPhases;
+      const goalLanes = yield* GoalLanes.GoalLanes;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
@@ -2121,6 +2123,7 @@ export const layerWsRpc = (
         [WS_METHODS.groupsOpenGoals]: ({ leadThreadId }) => groups.openGoals(leadThreadId),
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),
         [WS_METHODS.groupsGoalPhases]: (input) => goalPhases.read(input),
+        [WS_METHODS.groupsGoalLanes]: () => goalLanes.read,
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           command.type === "thread.transfer"
             ? Option.match(threadHandoff, {

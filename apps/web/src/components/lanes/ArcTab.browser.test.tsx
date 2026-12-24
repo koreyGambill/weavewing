@@ -1,0 +1,176 @@
+import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import {
+  EnvironmentId,
+  GroupId,
+  ProjectId,
+  ThreadId,
+  type GoalLaneState,
+  type Group,
+} from "@weave/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { useState } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import "~/index.css";
+import { render } from "../../../test/render";
+
+const HERE = EnvironmentId.make("here");
+const at = "2026-12-01T00:00:00.000Z";
+const idOf = (id: number) => GroupId.make(`00000000-0000-4000-8000-00000000000${id}`);
+const group = (id: number, name: string, parent: number | null): Group => ({
+  id: idOf(id),
+  name,
+  parentId: parent === null ? null : idOf(parent),
+  homeProject: { environmentId: HERE, projectId: ProjectId.make("project") },
+  kind: parent === null ? "initiative" : "goal",
+  order: id,
+  notes: "",
+  notesEditedAt: null,
+  status: null,
+  statusChangedAt: null,
+  leadThread: null,
+  briefRef: null,
+  trackerLinks: [],
+  createdAt: at,
+  updatedAt: at,
+});
+const thread = (id: string) =>
+  ({
+    environmentId: HERE,
+    id: ThreadId.make(id),
+    title: `Thread ${id}`,
+    archivedAt: null,
+    settledOverride: null,
+    snoozedUntil: null,
+    createdAt: at,
+    updatedAt: at,
+    latestRun: null,
+    runtime: null,
+    hasQueuedRun: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    lineage: { parentThreadId: null, rootThreadId: id },
+    waiting: [],
+  }) as unknown as EnvironmentThreadShell;
+const state = (id: number, lanes: GoalLaneState["lanes"], ...roots: string[]): GoalLaneState => ({
+  goalId: idOf(id),
+  lanes,
+  last: null,
+  unfixed: 0,
+  running: [],
+  roots: roots.map((root) => ThreadId.make(root)),
+});
+
+vi.mock(import("../../state/groups"), async (original) => ({
+  ...(await original()),
+  connectedGroupReadStatesAtom: Atom.make([
+    {
+      environmentId: HERE,
+      state: {
+        kind: "readable",
+        result: AsyncResult.success({
+          sequence: 1,
+          memberships: [],
+          groups: [group(1, "Orders", null), group(2, "Warn drivers", 1), group(3, "Refunds", 1)],
+        }),
+      },
+    },
+  ]) as never,
+}));
+vi.mock(import("../../state/entities"), async (original) => ({
+  ...(await original()),
+  useThreadShells: () => [thread("one"), thread("two"), thread("talk")],
+}));
+vi.mock(import("../initiative/state"), async (original) => ({
+  ...(await original()),
+  useInitiativesEnabled: () => true,
+  useGoalRequestScope: () => ({ live: new Set([HERE]), questionsOn: [HERE] }),
+}));
+vi.mock(import("../initiative/ArcPage"), () => ({
+  ArcPage: ({ section }) => <p>Arc page of {section?.split(":")[4] || "the list"}</p>,
+}));
+vi.mock(import("./lanesState"), async (original) => ({
+  ...(await original()),
+  goalLanesAtom: Atom.make({
+    states: new Map([
+      [`${HERE}:${idOf(2)}`, state(2, ["build", "review"], "one", "two")],
+      [`${HERE}:${idOf(3)}`, state(3, [])],
+    ]),
+    loading: false,
+    failed: [],
+  }),
+}));
+
+import { arcSection, type ArcSection } from "../initiative/arcSection";
+// After the values above, which the mocked modules read as they load.
+const { ArcTab } = await import("./ArcTab");
+
+function Tab({ first = null }: { first?: ArcSection | null }) {
+  const [section, setSection] = useState(first);
+  const [linked, setLinked] = useState(first !== null);
+  return (
+    <div style={{ width: 1000, height: 800, display: "flex" }}>
+      <ArcTab
+        inHistory={false}
+        section={section}
+        onSection={setSection}
+        onLinkShown={linked ? () => setLinked(false) : undefined}
+      />
+    </div>
+  );
+}
+
+/** Starts from what this browser remembers of the Arc tab, and forgets it afterwards. */
+function remembered(shows: "list" | "lanes") {
+  const key = "weave:arc-lanes";
+  localStorage.setItem(key, JSON.stringify({ shows, view: "arcs", open: {} }));
+  return { [Symbol.dispose]: () => localStorage.removeItem(key) };
+}
+
+it("opens a goal from the lanes and returns to them as they were", async () => {
+  using _choice = remembered("list");
+  await using screen = await render(<Tab />);
+  await expect.element(screen.getByText("Arc page of the list")).toBeVisible();
+  await screen.getByRole("button", { name: "Lanes" }).click();
+  await screen.getByRole("button", { name: "All goals" }).click();
+  await screen.getByRole("button", { name: "Warn drivers" }).click();
+  await expect.element(screen.getByText(`Arc page of ${idOf(2)}`)).toBeVisible();
+  await screen.getByRole("button", { name: "Lanes" }).click();
+  await expect
+    .element(screen.getByRole("button", { name: "All goals" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect.element(screen.getByRole("button", { name: "Warn drivers" })).toBeVisible();
+});
+
+it("puts a goal under both its threads, and apart what has no thread or no goal", async () => {
+  using _choice = remembered("list");
+  await using screen = await render(<Tab />);
+  await screen.getByRole("button", { name: "Lanes" }).click();
+  await screen.getByRole("button", { name: "By thread" }).click();
+  for (const name of ["Thread one", "Thread two"])
+    await expect
+      .element(screen.getByRole("region", { name }).getByRole("button", { name: "Warn drivers" }))
+      .toBeVisible();
+  const orphans = screen.getByRole("region", { name: "No open thread" });
+  await expect
+    .element(
+      orphans
+        .getByRole("region", { name: "No stage yet" })
+        .getByRole("button", { name: "Refunds" }),
+    )
+    .toBeVisible();
+  await expect
+    .element(
+      screen
+        .getByRole("region", { name: "Conversations" })
+        .getByRole("link", { name: "Thread talk" }),
+    )
+    .toBeVisible();
+});
+
+it("shows the list for an arc that a link asks for, until the lanes are wanted again", async () => {
+  using _choice = remembered("lanes");
+  await using screen = await render(<Tab first={arcSection(HERE, idOf(1))} />);
+  await expect.element(screen.getByText("Arc page of the list")).toBeVisible();
+  await screen.getByRole("button", { name: "Lanes" }).click();
+  await expect.element(screen.getByRole("button", { name: "Warn drivers" })).toBeVisible();
+});
