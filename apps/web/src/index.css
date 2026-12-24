@@ -731,6 +731,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
   initial-value: 0;
 }
 
+/* Says something only when what it is about takes long. */
+@utility animate-lanes-late {
+  animation: lanes-late 0s 1.5s both;
+}
+@keyframes lanes-late {
+  from {
+    display: none;
+  }
+}
+
 @layer base {
   :where([data-timeline-row-id]) *::highlight(weave-assistant-citation) {
     background-color: color-mix(

@@ -92,6 +92,31 @@ describe("goalLane", () => {
       );
   });
 
+  it("is not carried further by a delivery that is partial or about a completion since reopened", () => {
+    const review = said(1, 1, { kind: "review", ...passed });
+    const late = {
+      ...said(2, 2, { kind: "install", ...passed }),
+      completion: true,
+      outdated: true,
+    };
+    assert.deepEqual(lane({ results: [review, late] }).lanes, ["review"]);
+    assert.equal(lane({ results: [review, late] }).last?.kind, "review");
+    const partly = said(2, 2, { kind: "install", result: "partial" });
+    assert.deepEqual(lanes({ results: [review, partly] }), ["review"]);
+    const landed = said(2, 2, { kind: "landing", ...passed });
+    assert.deepEqual(lanes({ results: [landed, { ...partly, sequence: 3, at: at(3) }] }), [
+      "landed",
+    ]);
+  });
+
+  it("stays in review past a landing until every finding is settled", () => {
+    const review = said(1, 1, { kind: "review", findings: [gap] });
+    const landed = said(2, 2, { kind: "landing", ...passed });
+    assert.deepEqual(lanes({ results: [review, landed] }), ["review"]);
+    const settled = said(3, 3, { kind: "other", fixes: [{ finding: 1, state: "fixed" }] });
+    assert.deepEqual(lanes({ results: [review, landed, settled] }), ["landed"]);
+  });
+
   it("believes a correction over the result it corrects", () => {
     const wrong = said(2, 2, { kind: "landing", ...passed });
     const right = said(3, 3, { kind: "landing", result: "failed", correctsSequence: 2 });

@@ -29,7 +29,7 @@ export const GoalLaneState = Schema.Struct({
       kind: Schema.NullOr(GoalEvidenceReport.fields.kind),
     }),
   ),
-  /** The topmost threads of those that work or worked on it. */
+  /** The threads of this computer that work or worked on it, themselves or through helpers. */
   roots: Schema.Array(ThreadId),
 });
 export type GoalLaneState = typeof GoalLaneState.Type;

@@ -43,7 +43,6 @@ const decodeLinks = Schema.decodeUnknownEffect(
     Schema.Struct({
       goalId: GroupId,
       threadId: ThreadId,
-      rootId: ThreadId,
       role: Schema.NullOr(OrchestrationV2DelegateRole),
       runId: Schema.NullOr(RunId),
       endedAt: Schema.NullOr(IsoDateTime),
@@ -58,13 +57,15 @@ const decodeResults = Schema.decodeUnknownEffect(
       sequence: Schema.Number,
       at: IsoDateTime,
       runId: Schema.NullOr(RunId),
-      rootId: Schema.NullOr(ThreadId),
+      threadId: Schema.NullOr(ThreadId),
       startedAt: Schema.NullOr(IsoDateTime),
       completionOf: Schema.NullOr(Schema.Number),
       report: Schema.fromJsonString(GoalEvidenceReport),
     }),
   ),
 );
+
+const encodeThreadIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(ThreadId)));
 
 export const layer = Layer.effect(
   GoalLanes,
@@ -82,8 +83,6 @@ export const layer = Layer.effect(
     /** Every thread linked to a goal, and its newest turn where that began or went on since. */
     const readLinks = sql`
       SELECT link.group_id AS "goalId", link.thread_id AS "threadId",
-        COALESCE(json_extract(thread.payload_json, '$.lineage.rootThreadId'), link.thread_id)
-          AS "rootId",
         COALESCE(json_extract(thread.payload_json, '$.delegateRole'),
           json_extract(thread.payload_json, '$.delegatedFrom.role')) AS role,
         run.run_id AS "runId", run.completed_at AS "endedAt"
@@ -110,7 +109,7 @@ export const layer = Layer.effect(
     const readResults = sql`
       SELECT goal.group_id AS "goalId", history.initiative_id AS "arcId", event.sequence,
         event.occurred_at AS "at", run.run_id AS "runId",
-        json_extract(thread.payload_json, '$.lineage.rootThreadId') AS "rootId",
+        run.thread_id AS "threadId",
         COALESCE(json_extract(run.payload_json, '$.startedAt'), run.requested_at) AS "startedAt",
         json_extract(event.payload_json, '$.evidence.completionSequence') AS "completionOf",
         json_extract(event.payload_json, '$.evidence.report') AS report
@@ -120,8 +119,6 @@ export const layer = Layer.effect(
         ON goal.group_id = json_extract(event.payload_json, '$.evidence.goalId')
       LEFT JOIN orchestration_v2_projection_runs AS run
         ON run.run_id = json_extract(event.payload_json, '$.recordingTurn.runId')
-      LEFT JOIN orchestration_v2_projection_threads AS thread
-        ON thread.thread_id = run.thread_id AND thread.deleted_at IS NULL
       WHERE history.changes_json = '[]'
         AND COALESCE(json_extract(goal.payload_json, '$.status'), '') NOT IN ('done', 'dropped')
       ORDER BY history.sequence
@@ -136,6 +133,26 @@ export const layer = Layer.effect(
         AND json_extract(change.value, '$.after.status') IS NOT 'done'
     `.pipe(NodeSqliteClient.readOnly);
 
+    /**
+     * The thread that each of these helps, however many helpers are between them. A fork is a thread
+     * of its own, so the walk ends there and not at the thread it was forked from.
+     */
+    const readTops = Effect.fnUntraced(function* (threadIds: ReadonlySet<ThreadId>) {
+      return yield* sql<{ readonly id: ThreadId; readonly top: ThreadId }>`
+        WITH RECURSIVE up(id, at) AS (
+          SELECT value, value FROM json_each(${yield* encodeThreadIds([...threadIds])})
+          UNION
+          SELECT up.id, json_extract(thread.payload_json, '$.lineage.parentThreadId')
+          FROM up JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = up.at
+          WHERE json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        )
+        SELECT up.id, up.at AS top
+        FROM up JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = up.at
+        WHERE thread.deleted_at IS NULL
+          AND json_extract(thread.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+      `.pipe(NodeSqliteClient.readOnly);
+    });
+
     return GoalLanes.of({
       read: Effect.gen(function* () {
         const [groups, links, results] = yield* Effect.all([readGroups, readLinks, readResults]);
@@ -148,6 +165,11 @@ export const layer = Layer.effect(
         const reopened = results.some(({ completionOf }) => completionOf !== null)
           ? Map.groupBy(yield* readReopened, ({ goalId }) => goalId)
           : new Map<GroupId, { readonly sequence: number }[]>();
+        const tops = new Map(
+          (yield* readTops(
+            new Set([...links, ...results].flatMap(({ threadId }) => threadId ?? [])),
+          )).map(({ id, top }) => [id, top]),
+        );
         const linksOf = Map.groupBy(links, ({ goalId }) => goalId);
         const resultsOf = Map.groupBy(results, ({ goalId }) => goalId);
         const openGoals = Map.groupBy(
@@ -198,10 +220,11 @@ export const layer = Layer.effect(
                   ),
                 }),
                 roots: [
-                  ...new Set([
-                    ...linked.map(({ rootId }) => rootId),
-                    ...told.flatMap(({ rootId }) => rootId ?? []),
-                  ]),
+                  ...new Set(
+                    [...linked, ...told].flatMap(({ threadId }) =>
+                      threadId === null ? [] : (tops.get(threadId) ?? []),
+                    ),
+                  ),
                 ],
               };
             }),

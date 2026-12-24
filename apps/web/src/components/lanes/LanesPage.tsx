@@ -36,6 +36,8 @@ import {
   laneKey,
   LANES,
   openAtFirst,
+  worksElsewhere,
+  type GoalLanesRead,
   type LaneBoard,
   type LaneCard,
 } from "./lanes.logic";
@@ -146,7 +148,7 @@ export function LanesPage({
   }, [ready, scrolledTo]);
 
   const query = place.search.trim().toLowerCase();
-  const arcs = arcsWithCards(views, read.states);
+  const arcs = arcsWithCards(views, read);
   const every = arcs.flatMap(({ cards }) => cards);
   const matching = query === "" ? every : every.filter((card) => cardMatches(card, query));
   const byKey = new Map(
@@ -227,8 +229,16 @@ export function LanesPage({
         className="min-h-0 flex-1 overflow-y-auto px-3 pt-2.5 pb-10 [scrollbar-gutter:stable]"
       >
         {read.failed.map((id) => (
-          <Unanswered key={id} environmentId={id} label={label(id)} />
+          <Unanswered key={id} environmentId={id} label={label(id)} lastKnown={false} />
         ))}
+        {read.lastKnown.map((id) => (
+          <Unanswered key={id} environmentId={id} label={label(id)} lastKnown />
+        ))}
+        {read.checking.length > 0 && (
+          <p role="status" className="animate-lanes-late pb-1.5 text-xs text-muted-foreground">
+            Still checking how far these goals are. Until then they stand as last known.
+          </p>
+        )}
         {!ready ? (
           room !== null && <LoadingLanes narrow={narrow} />
         ) : (
@@ -282,7 +292,7 @@ export function LanesPage({
 }
 
 /** Every arc with its cards, the finished arcs last. An arc keeps its colour as others come. */
-function arcsWithCards(views: readonly ArcView[], states: Parameters<typeof arcCards>[2]) {
+function arcsWithCards(views: readonly ArcView[], { states, lastKnown }: GoalLanesRead) {
   const hues = new Map(
     views
       .toSorted((a, b) =>
@@ -295,7 +305,8 @@ function arcsWithCards(views: readonly ArcView[], states: Parameters<typeof arcC
     ...views.filter(({ section }) => section.closed),
   ].map((view) => {
     const hue = hues.get(view.section.key) ?? 0;
-    return { view, hue, cards: arcCards(view, hue, states) };
+    const old = lastKnown.includes(view.section.environmentId);
+    return { view, hue, cards: arcCards(view, hue, states, old) };
   });
 }
 
@@ -476,7 +487,7 @@ function ThreadSections({
   fold: Folding;
 }) {
   const waitingCards = new Set<string>(useAtomValue(waitingCardsEnvironmentIdsAtom));
-  const byThread = cardsByThread(cards);
+  const byThread = cardsByThread(cards, context.threads);
   const open = threads
     .filter(isOpenThread)
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -490,11 +501,18 @@ function ThreadSections({
   const rows = finishedShown ? [...busy, ...finished] : busy;
   const states = useThreadStates(rows, waitingCards);
   const shown = new Set(working.map(keyOf));
-  const homeless = cards.filter(
-    ({ environmentId, goal, state }) =>
-      !goalFinished(goal.status) &&
-      !(state?.roots ?? []).some((root) => shown.has(laneKey(environmentId, root))),
-  );
+  const placed = new Set([...byThread].flatMap(([key, own]) => (shown.has(key) ? own : [])));
+  const homeless = cards.filter((card) => !goalFinished(card.goal.status) && !placed.has(card));
+  const groups = [
+    {
+      name: "On another computer",
+      cards: homeless.filter((card) => worksElsewhere(card, context.threads)),
+    },
+    {
+      name: "No open thread",
+      cards: homeless.filter((card) => !worksElsewhere(card, context.threads)),
+    },
+  ].filter((group) => group.cards.length > 0);
   const talks = open.filter(
     (thread) =>
       !byThread.has(keyOf(thread)) && (query === "" || thread.title.toLowerCase().includes(query)),
@@ -551,21 +569,18 @@ function ThreadSections({
           </Button>
         </div>
       )}
-      {homeless.length > 0 && (
+      {groups.length > 0 && (
         <Sections
           {...{ layout, context, fold }}
           searched={query !== ""}
-          sections={[
-            {
-              key: "no-open-thread",
-              name: "No open thread",
-              cards: homeless,
-              heading: (
-                <span className="text-sm font-semibold text-muted-foreground">No open thread</span>
-              ),
-              open: null,
-            },
-          ]}
+          sections={groups.map((group) => ({
+            ...group,
+            key: group.name,
+            heading: (
+              <span className="text-sm font-semibold text-muted-foreground">{group.name}</span>
+            ),
+            open: null,
+          }))}
         />
       )}
       {talks.length > 0 && <Conversations threads={talks} context={context} />}
@@ -672,9 +687,12 @@ function LoadingLanes({ narrow }: { narrow: boolean }) {
 function Unanswered({
   environmentId,
   label,
+  lastKnown,
 }: {
   environmentId: EnvironmentId;
   label: string | undefined;
+  /** An earlier answer still shows. */
+  lastKnown: boolean;
 }) {
   const refresh = useAtomRefresh(goalLanesQuery({ environmentId, input: {} }));
   return (
@@ -682,8 +700,8 @@ function Unanswered({
       role="status"
       className="flex flex-wrap items-center gap-x-2 py-1 text-xs text-muted-foreground"
     >
-      Could not read how far the goals {label ? `on ${label} ` : ""}are, so they stand without a
-      stage.
+      Could not read how far the goals {label ? `on ${label} ` : ""}are, so they stand{" "}
+      {lastKnown ? "as last known" : "without a stage"}.
       <Button size="xs" variant="ghost-muted" onClick={refresh}>
         Retry
       </Button>

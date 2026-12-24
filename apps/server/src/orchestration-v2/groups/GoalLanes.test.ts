@@ -30,12 +30,18 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
     const group = (id: string, parentId: string | null, status: string | null = "active") =>
       sql`INSERT INTO orchestration_group_projection (group_id, payload_json) VALUES (${id},
         ${json({ id, kind: parentId === null ? "initiative" : "goal", parentId, status })})`;
-    const thread = (id: string, root: string, delegateRole?: string, deletedAt?: string) =>
+    const thread = (
+      id: string,
+      parent: string | null = null,
+      delegateRole?: string,
+      deletedAt?: string,
+      relationshipToParent = parent && "subagent",
+    ) =>
       sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title,
           default_provider, runtime_mode, interaction_mode, created_at, updated_at, deleted_at,
           payload_json)
         VALUES (${id}, 'project', ${id}, 'codex', 'full-access', 'default', ${at(0)}, ${at(0)},
-          ${deletedAt ?? null}, ${json({ delegateRole, lineage: { rootThreadId: root } })})`;
+          ${deletedAt ?? null}, ${json({ delegateRole, lineage: { rootThreadId: "lead", parentThreadId: parent, relationshipToParent } })})`;
     const member = (goal: string, threadId: string, relation = "member", createdAt = at(1)) =>
       sql`INSERT INTO orchestration_group_membership_projection VALUES (
         ${`${goal}:${threadId}`}, ${goal}, ${threadId}, ${environmentId},
@@ -64,11 +70,14 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
     yield* group(DONE, ARC, "done");
     yield* group(DROPPED, ARC, "dropped");
     yield* group(MOVED, OTHER_ARC);
-    yield* thread("lead", "lead");
+    yield* thread("lead");
+    // A fork shares the root of the thread it came from, and is a thread of its own.
+    yield* thread("fork", "lead", undefined, undefined, "fork");
+    yield* thread("fork-helper", "fork");
     yield* thread("builder", "lead", "implementation");
-    yield* thread("reviewer", "second", "review");
-    yield* thread("watcher", "watcher");
-    yield* thread("gone", "gone", "review", at(1));
+    yield* thread("reviewer", "fork-helper", "review");
+    yield* thread("watcher");
+    yield* thread("gone", null, "review", at(1));
     yield* member(PARENT, "builder");
     yield* member(PARENT, "reviewer");
     yield* member(PARENT, "watcher", "watches");
@@ -89,7 +98,7 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
     assert.deepEqual<unknown>(
       goals.map(({ goalId, lanes, running, roots }) => [goalId, lanes, running, roots.toSorted()]),
       [
-        [PARENT, ["review"], [{ threadId: "reviewer", kind: "review" }], ["lead", "second"]],
+        [PARENT, ["review"], [{ threadId: "reviewer", kind: "review" }], ["fork", "lead"]],
         [CHILD, ["landed"], [], ["lead"]],
         [DONE, ["done"], [], ["lead"]],
         [MOVED, [], [], ["lead"]],

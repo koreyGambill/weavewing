@@ -80,6 +80,7 @@ function Card({
   const hue = arcHue(card.hue);
   const done = goal.status === "done";
   const running = state?.running ?? [];
+  const { lastKnown } = card;
   const mark: WorkStatus | null = MARKED.has(line.status)
     ? line.status
     : says.tone === "work"
@@ -122,6 +123,7 @@ function Card({
               className={cn(
                 "cursor-pointer text-start text-sm leading-5 outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset",
                 done ? "text-muted-foreground" : "font-medium",
+                lastKnown && "text-muted-foreground",
               )}
             />
           }
@@ -192,7 +194,7 @@ function Card({
                     threadId={threadId}
                     seed={shell?.glyphSeed}
                     className="size-4"
-                    working
+                    working={!lastKnown}
                     decorative
                     tight
                   />
@@ -431,7 +433,7 @@ export function FoldedLanes({ board, narrow }: { board: LaneBoard; narrow: boole
           {lane !== "done" &&
             cards
               .slice(0, MAX_DOTS)
-              .map(({ key, hue, line }) => (
+              .map(({ key, hue, line, lastKnown }) => (
                 <span
                   key={key}
                   className={cn(
@@ -440,7 +442,9 @@ export function FoldedLanes({ board, narrow }: { board: LaneBoard; narrow: boole
                       ? "bg-warning"
                       : line.status === "blocked"
                         ? "bg-destructive"
-                        : arcHue(hue).dot,
+                        : lastKnown
+                          ? "bg-muted-foreground/60"
+                          : arcHue(hue).dot,
                   )}
                 />
               ))}

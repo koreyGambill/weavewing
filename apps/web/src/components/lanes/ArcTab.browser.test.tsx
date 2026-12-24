@@ -7,6 +7,7 @@ import {
   type GoalLaneState,
   type Group,
 } from "@weave/contracts";
+import { useAtomSet } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -88,19 +89,29 @@ vi.mock(import("../initiative/state"), async (original) => ({
 vi.mock(import("../initiative/ArcPage"), () => ({
   ArcPage: ({ section }) => <p>Arc page of {section?.split(":")[4] || "the list"}</p>,
 }));
+const lanesAtom = Atom.make<GoalLanesRead>({
+  states: new Map([
+    [
+      `${HERE}:${idOf(2)}`,
+      {
+        ...state(2, ["build", "review"], "one", "two"),
+        last: { kind: "implementation", at, reported: true },
+      },
+    ],
+    [`${HERE}:${idOf(3)}`, state(3, [])],
+  ]),
+  loading: false,
+  failed: [],
+  lastKnown: [],
+  checking: [],
+});
 vi.mock(import("./lanesState"), async (original) => ({
   ...(await original()),
-  goalLanesAtom: Atom.make({
-    states: new Map([
-      [`${HERE}:${idOf(2)}`, state(2, ["build", "review"], "one", "two")],
-      [`${HERE}:${idOf(3)}`, state(3, [])],
-    ]),
-    loading: false,
-    failed: [],
-  }),
+  goalLanesAtom: lanesAtom,
 }));
 
 import { arcSection, type ArcSection } from "../initiative/arcSection";
+import type { GoalLanesRead } from "./lanes.logic";
 // After the values above, which the mocked modules read as they load.
 const { ArcTab } = await import("./ArcTab");
 
@@ -173,4 +184,32 @@ it("shows the list for an arc that a link asks for, until the lanes are wanted a
   await expect.element(screen.getByText("Arc page of the list")).toBeVisible();
   await screen.getByRole("button", { name: "Lanes" }).click();
   await expect.element(screen.getByRole("button", { name: "Warn drivers" })).toBeVisible();
+});
+
+function Refresh() {
+  const read = useAtomSet(lanesAtom);
+  return (
+    <>
+      <button onClick={() => read((lanes) => ({ ...lanes, lastKnown: [HERE] }))}>Fails</button>
+      <button onClick={() => read((lanes) => ({ ...lanes, lastKnown: [] }))}>Works</button>
+    </>
+  );
+}
+
+it("says that the lanes are as last known after a refresh failed, until one works", async () => {
+  using _choice = remembered("lanes");
+  await using screen = await render(
+    <>
+      <Refresh />
+      <Tab />
+    </>,
+  );
+  const card = screen.getByRole("region", { name: "Orders" });
+  await expect.element(card.getByText("Built", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Fails" }).click();
+  await expect.element(card.getByText("Last known: built")).toBeVisible();
+  await expect.element(screen.getByText(/so they stand as last known/)).toBeVisible();
+  await screen.getByRole("button", { name: "Works" }).click();
+  await expect.element(card.getByText("Built", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText(/as last known/)).not.toBeInTheDocument();
 });

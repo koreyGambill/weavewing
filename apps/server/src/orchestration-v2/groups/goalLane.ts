@@ -22,7 +22,7 @@ export interface LaneRun {
   readonly shared: boolean;
 }
 
-/** What is known to have happened. `delivered` is only for a delivery that worked. */
+/** What is known to have happened. `delivered` is only for a delivery that worked in full. */
 interface Step {
   readonly kind: Kind;
   readonly result: GoalEvidenceReport["result"];
@@ -67,7 +67,7 @@ function checkSteps(checks: readonly GoalCheck[]) {
 
 /**
  * Where a goal stands. Whoever works on it now says so first. When nobody does, it is as far as
- * its last delivery, unless something was built or found since. Nothing is guessed from a goal
+ * its last delivery, unless something was built since. An open finding keeps it in review. Nothing is guessed from a goal
  * that no agent with a known job has worked on: it gets no lane.
  */
 export function goalLane({
@@ -83,6 +83,8 @@ export function goalLane({
 }): Pick<GoalLaneState, "lanes" | "last" | "unfixed" | "running"> {
   const standing = standingResults(results).results;
   const reported = Map.groupBy(standing, ({ runId }) => runId);
+  // A late word on a completion says nothing about a goal that was opened again since.
+  const current = standing.filter(({ outdated }) => !outdated);
   const kindOf = (run: LaneRun) =>
     reported.get(run.id)?.findLast(({ report }) => WORK_LANE[report.kind])?.report.kind ?? run.role;
   const counted = runs.filter((run) => !run.shared || reported.has(run.id));
@@ -92,12 +94,15 @@ export function goalLane({
 
   const steps = [
     ...checkSteps(checks),
-    ...standing.map((result): Step => ({
+    ...current.map((result): Step => ({
       kind: result.report.kind,
       result: result.report.result,
       at: result.at,
       reported: true,
-      delivered: DELIVERY_LANE[result.report.kind] !== undefined && succeeded(result),
+      delivered:
+        DELIVERY_LANE[result.report.kind] !== undefined &&
+        result.report.result !== "partial" &&
+        succeeded(result),
     })),
     ...counted.flatMap(({ id, role, endedAt }): Step[] =>
       role === null || endedAt === null || reported.has(id)
@@ -115,12 +120,7 @@ export function goalLane({
   const deliveries = steps.filter(
     ({ delivered, at }) => delivered && (!built || time(at) >= time(built.at)),
   );
-  const delivered = deliveries.at(-1);
-  const at = new Map(results.map((result) => [result.sequence, result.at]));
   const unfixed = numberedFindings(results).filter(({ finding }) => finding.state === "not_fixed");
-  const found = unfixed.some(
-    ({ raisedBy }) => !delivered || time(at.get(raisedBy)!) > time(delivered.at),
-  );
 
   const lanes = new Set<GoalLane>();
   if (status === "done") lanes.add("done");
@@ -129,8 +129,8 @@ export function goalLane({
       const lane = kind && WORK_LANE[kind];
       if (lane) lanes.add(lane);
     }
-    if (found) lanes.add("review");
-    if (lanes.size === 0 && delivered)
+    if (unfixed.length > 0) lanes.add("review");
+    if (lanes.size === 0 && deliveries.length > 0)
       lanes.add(deliveries.some(({ kind }) => DELIVERY_LANE[kind] === "live") ? "live" : "landed");
     if (lanes.size === 0) {
       const lane = steps.map(({ kind }) => WORK_LANE[kind]).findLast((lane) => lane !== undefined);

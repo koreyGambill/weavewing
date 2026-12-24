@@ -1,5 +1,8 @@
 import type { ArcLine } from "../initiative/arcView.logic";
 import { EnvironmentId, type GoalLane, type GoalLaneState } from "@weave/contracts";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 import {
   cardsByThread,
@@ -8,7 +11,10 @@ import {
   laneBoard,
   laneKey,
   laneSpan,
+  lanesRead,
+  lanesVersion,
   openAtFirst,
+  worksElsewhere,
   type LaneCard,
 } from "./lanes.logic";
 
@@ -30,7 +36,13 @@ function card(
     environmentId,
     hue: 0,
     goal: { id, name: id, status: lanes.includes("done") ? "done" : "active", updatedAt: at },
-    line: { status, note, row: { assignments: linked ? [{ relation: "member" }] : [] } },
+    line: {
+      status,
+      note,
+      row: {
+        assignments: linked ? [{ relation: "member", link: { thread: { environmentId } } }] : [],
+      },
+    },
     state: { lanes, last: null, unfixed: 0, running: [], roots: [], ...state },
     ...laneSpan(lanes),
   } as unknown as LaneCard;
@@ -87,14 +99,97 @@ it("says what stops a goal, else who is on it, else what came last", () => {
 });
 
 it("shows a goal under each of the threads that work on it", () => {
-  const byThread = cardsByThread([
-    card("shared", ["build"], { roots: ["one", "two"] as unknown as GoalLaneState["roots"] }),
-    card("alone", ["build"]),
-  ]);
+  const byThread = cardsByThread(
+    [
+      card("shared", ["build"], { roots: ["one", "two"] as unknown as GoalLaneState["roots"] }),
+      card("alone", ["build"]),
+    ],
+    new Map(),
+  );
   expect([...byThread].map(([key, cards]) => [key, keys(cards)])).toEqual([
     [laneKey(environmentId, "one"), ["shared"]],
     [laneKey(environmentId, "two"), ["shared"]],
   ]);
+});
+
+it("follows helpers to their thread, also on another computer", () => {
+  const there = EnvironmentId.make("there");
+  const shell = (
+    parentThreadId: string | null,
+    relationshipToParent: string | null,
+    more = {},
+  ) => ({
+    lineage: { parentThreadId, relationshipToParent },
+    ...more,
+  });
+  const threads = new Map([
+    [laneKey(there, "lead"), shell(null, null)],
+    [laneKey(there, "helper"), shell("lead", "subagent")],
+    [laneKey(there, "fork"), shell("lead", "fork")],
+    // Handed over from this computer, so it helps a thread here.
+    [
+      laneKey(there, "sent"),
+      shell(null, null, { delegatedFrom: { environmentId, threadId: "here" } }),
+    ],
+    [laneKey(environmentId, "here"), shell(null, null)],
+  ]) as unknown as Parameters<typeof cardsByThread>[1];
+  const remote = (id: string, threadId: string) => {
+    const goal = card(id, ["build"]);
+    const link = { thread: { environmentId: there, threadId } };
+    return {
+      ...goal,
+      line: { ...goal.line, row: { assignments: [{ relation: "member", link }] } },
+    } as unknown as LaneCard;
+  };
+  const cards = [
+    remote("one", "helper"),
+    remote("two", "fork"),
+    remote("three", "sent"),
+    remote("four", "unseen"),
+  ];
+  const byThread = cardsByThread(cards, threads);
+  expect(keys(byThread.get(laneKey(there, "lead")) ?? [])).toEqual(["one"]);
+  expect(keys(byThread.get(laneKey(there, "fork")) ?? [])).toEqual(["two"]);
+  expect(keys(byThread.get(laneKey(environmentId, "here")) ?? [])).toEqual(["three"]);
+  expect(keys(cards.filter((goal) => worksElsewhere(goal, threads)))).toEqual(["four"]);
+});
+
+it("asks for the lanes again when a queued turn starts, and not while it goes on", () => {
+  const version = (latestRun: object) =>
+    lanesVersion(
+      environmentId,
+      {
+        groups: [],
+        memberships: [{ id: "link", updatedAt: at, thread: { environmentId, threadId: "a" } }],
+      } as never,
+      [
+        { environmentId, id: "a", latestRun: { runId: "run", completedAt: null, ...latestRun } },
+      ] as never,
+    );
+  const queued = version({ status: "queued", startedAt: null });
+  const preparing = version({ status: "preparing", startedAt: null });
+  const running = version({ status: "running", startedAt: at });
+  expect(preparing).not.toBe(queued);
+  expect(version({ status: "waiting", startedAt: at })).toBe(running);
+  expect(version({ status: "completed", startedAt: at, completedAt: at })).not.toBe(running);
+});
+
+it("keeps the last answer when a newer one cannot be read, and says so", () => {
+  const goal = { goalId: "goal", lanes: ["build"] } as unknown as GoalLaneState;
+  const answered = AsyncResult.success({ goals: [goal] });
+  const failed = AsyncResult.failureWithPrevious(Cause.fail("offline"), {
+    previous: Option.some(answered),
+  });
+  const read = (result: typeof answered | typeof failed) => lanesRead([{ environmentId, result }]);
+  expect(read(answered)).toMatchObject({ lastKnown: [], checking: [], failed: [] });
+  expect(read(AsyncResult.waiting(answered))).toMatchObject({
+    lastKnown: [],
+    checking: [environmentId],
+  });
+  for (const result of [failed, AsyncResult.waiting(failed)]) {
+    const { states, lastKnown, loading } = read(result);
+    expect([[...states.values()], lastKnown, loading]).toEqual([[goal], [environmentId], false]);
+  }
 });
 
 it("opens the first sections that still have work", () => {
