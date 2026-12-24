@@ -378,6 +378,7 @@ const cleanupFixture = (
     let statusCommands = 0;
     let gitInspections = 0;
     let snapshotReads = 0;
+    let wholeSnapshotReads = 0;
     let terminalListener: ((event: TerminalMetadataStreamEvent) => Effect.Effect<void>) | undefined;
     let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
     const activated = yield* Deferred.make<void>();
@@ -422,7 +423,7 @@ const cleanupFixture = (
         getShellSnapshot: (input?: { location?: string; withWorktree?: boolean }) =>
           Effect.sync(() => {
             snapshotReads++;
-            expect(input?.withWorktree).toBe(true);
+            if (input?.withWorktree !== true) wholeSnapshotReads++;
             const visible = threads.filter((thread) => thread.deletedAt === null);
             return {
               threads:
@@ -642,6 +643,7 @@ const cleanupFixture = (
       fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
       snapshotReads: () => snapshotReads,
+      wholeSnapshotReads: () => wholeSnapshotReads,
       sessionLiveChecks: () => sessionLiveChecks,
       activate: (domainEvents: Stream.Stream<OrchestrationV2DomainEvent>) => {
         events = domainEvents;
@@ -1870,6 +1872,8 @@ describe("deleted thread worktrees", () => {
         Effect.sync(() => fixture.setSessionLive(false)),
       );
       expect(reads).toBeGreaterThan(0);
+      // Threads without a worktree cost a history read each and own nothing to clean.
+      expect(fixture.wholeSnapshotReads()).toBe(0);
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
     }).pipe(Effect.provide(cleanupTestLayer)),
   );
