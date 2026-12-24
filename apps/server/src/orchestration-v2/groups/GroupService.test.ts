@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
+  ChatAttachmentId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -4375,5 +4376,108 @@ it.effect("judges, keeps and returns a review's files by what they hold", () =>
     yield* offer(5, parentThread, "", [report.sequence]);
     const { reviews } = yield* groups.reviews(goalId);
     assert.equal(reviews[0]!.offer.files[0]!.thread?.threadId, memberThread);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps a deleted thread's picture while another thread's review shows it", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    for (const thread of [parentThread, memberThread]) yield* createThread(thread);
+    const groups = yield* groupsAsUser;
+    const sql = yield* SqlClient.SqlClient;
+    const projections = yield* ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const image = ChatAttachmentId.make(createAttachmentId(memberThread, "png")!);
+    let sent = 0;
+    const dispatch = (command: GroupCommand, actor?: GroupMembershipActor) =>
+      groups.dispatch(
+        { commandId: CommandId.make(`removable-${++sent}`), commands: [command] },
+        actor,
+        undefined,
+        undefined,
+        {
+          keep: (files) => Effect.succeed(files.map((file) => ({ ...file, attachmentId: image }))),
+        },
+      );
+    yield* groups.dispatch({
+      commandId: CommandId.make("removable-setup"),
+      commands: [
+        {
+          type: "group.create",
+          groupId: first,
+          kind: "initiative",
+          homeProjectId: projectId,
+          name: "Arc",
+        },
+        { type: "membership.add", groupId: first, threadId: parentThread },
+        { type: "group.set-lead", groupId: first, threadId: parentThread },
+        { type: "group.create", groupId: goalId, parentId: first, kind: "goal", name: "Goal" },
+        { type: "membership.add", groupId: goalId, threadId: memberThread },
+      ],
+    });
+    // The member's own message carries the picture too, so the list alone does not protect it.
+    yield* projections.apply({
+      id: EventId.make("removable-message"),
+      type: "message.updated",
+      threadId: memberThread,
+      occurredAt: now,
+      payload: {
+        id: MessageId.make("removable-message"),
+        threadId: memberThread,
+        runId: null,
+        nodeId: null,
+        role: "user",
+        text: "Look",
+        attachments: [
+          { type: "image", id: image, name: "a.png", mimeType: "image/png", sizeBytes: 1 },
+        ],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const as = (threadId: ThreadId) => ({ kind: "thread" as const, threadId, environmentId });
+    const report = yield* dispatch(
+      {
+        type: "group.add-evidence",
+        groupId: goalId,
+        report: {
+          kind: "implementation",
+          summary: "Built",
+          files: [{ name: "a.png", path: "/tmp/a.png" }],
+        },
+      },
+      as(memberThread),
+    );
+    const reviewId = GoalReviewId.make("00000000-0000-4000-8000-000000000901");
+    yield* dispatch(
+      {
+        type: "group.offer-review",
+        groupId: goalId,
+        reviewId,
+        offer: { question: "Is it clear?", results: [report.sequence] },
+      },
+      as(parentThread),
+    );
+    // The list is made while the thread still lives, as the real deletion does.
+    const remove = Effect.fnUntraced(function* (thread: ThreadId) {
+      const listed = yield* projections.getThreadAttachmentIds(thread);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET deleted_at = ${DateTime.formatIso(now)} WHERE thread_id = ${thread}`;
+      return { listed, removed: yield* projections.getRemovableAttachmentIds(thread, listed) };
+    });
+    const whileOpen = yield* remove(memberThread);
+    assert.deepEqual(whileOpen, { listed: [image], removed: [] });
+    yield* dispatch({
+      type: "group.answer-review",
+      groupId: goalId,
+      reviewId,
+      answer: { kind: "good" },
+    });
+    assert.deepEqual((yield* remove(memberThread)).removed, []);
+    // It goes with the last thread that shows it.
+    assert.deepEqual((yield* remove(parentThread)).removed, [image]);
   }).pipe(Effect.provide(layer)),
 );

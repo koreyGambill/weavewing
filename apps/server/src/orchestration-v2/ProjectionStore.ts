@@ -7505,6 +7505,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return candidates.filter((id) => !retained.has(id));
     });
 
+    /** Every picture kept with a report on a goal or an offered review, by the thread that shows it. */
+    const goalPictures = sql.literal(`(
+      SELECT json_extract(file.value, '$.attachmentId') AS id,
+        json_extract(event.actor_json, '$.threadId') AS thread_id,
+        writer.deleted_at IS NULL AS live
+      FROM orchestration_group_events AS event
+      JOIN json_each(COALESCE(
+        json_extract(event.payload_json, '$.evidence.report.files'),
+        json_extract(event.payload_json, '$.review.change.offer.files')
+      )) AS file
+      LEFT JOIN orchestration_v2_projection_threads AS writer
+        ON writer.thread_id = json_extract(event.actor_json, '$.threadId')
+      WHERE instr(event.payload_json, '"attachmentId"') > 0
+        AND json_extract(file.value, '$.attachmentId') IS NOT NULL
+    )`);
+
     /**
      * Pictures kept with what the thread reported on goals or offered for review, which no message or
      * item holds. One that another thread shows there too stays until that is deleted as well.
@@ -7513,20 +7529,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId: ThreadId,
     ) {
       const rows = yield* sql<{ id: string }>`
-        SELECT json_extract(file.value, '$.attachmentId') AS id
-        FROM orchestration_group_events AS event
-        JOIN json_each(COALESCE(
-          json_extract(event.payload_json, '$.evidence.report.files'),
-          json_extract(event.payload_json, '$.review.change.offer.files')
-        )) AS file
-        LEFT JOIN orchestration_v2_projection_threads AS writer
-          ON writer.thread_id = json_extract(event.actor_json, '$.threadId')
-        WHERE instr(event.payload_json, '"attachmentId"') > 0
-          AND json_extract(file.value, '$.attachmentId') IS NOT NULL
-        GROUP BY json_extract(file.value, '$.attachmentId')
-        HAVING SUM(json_extract(event.actor_json, '$.threadId') IS ${threadId}) > 0
-          AND SUM(json_extract(event.actor_json, '$.threadId') IS NOT ${threadId}
-            AND writer.deleted_at IS NULL) = 0
+        SELECT picture.id FROM ${goalPictures} AS picture
+        GROUP BY picture.id
+        HAVING SUM(picture.thread_id IS ${threadId}) > 0
+          AND SUM(picture.thread_id IS NOT ${threadId} AND picture.live) = 0
       `;
       return rows.map(({ id }) => id);
     });
@@ -7585,7 +7591,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
-    /** Which of these files a message or answer holds in a live thread, or in history a live fork shows. */
+    /**
+     * Which of these files a message or answer holds in a live thread, or in history a live fork
+     * shows, and which a live thread shows on a goal.
+     */
     const shownAttachmentIds = Effect.fn("ProjectionStore.shownAttachmentIds")(function* (
       attachmentIds: ReadonlyArray<string>,
     ) {
@@ -7595,7 +7604,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           thread.deleted_at IS NOT NULL AS deleted, COALESCE(run.ordinal, -1) AS ordinal
       `);
       // Only a sent message or an answer carries a file its sender chose.
-      const [messages, answers] = yield* Effect.all([
+      const [pictures, messages, answers] = yield* Effect.all([
+        sql<{ id: string }>`
+          SELECT DISTINCT picture.id FROM ${goalPictures} AS picture
+          WHERE picture.live AND picture.id IN ${sql.in(attachmentIds)}
+        `,
         sql<Holder>`
           ${holder}
           FROM orchestration_v2_projection_messages AS message
@@ -7617,7 +7630,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           WHERE json_extract(attachment.value, '$.id') IN ${sql.in(attachmentIds)}
         `,
       ]);
-      const shown = new Set<string>();
+      const shown = new Set(pictures.map(({ id }) => id));
       for (const row of [...messages, ...answers]) {
         if (shown.has(row.id)) continue;
         const through =
