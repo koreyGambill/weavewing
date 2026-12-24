@@ -56,7 +56,10 @@ export const isStallCurrent = Effect.fn("delegatedTaskStall.isStallCurrent")(fun
       lead.runs.some((run) => run.id === task.runId && isRunningRun(run));
     return !waitedOn && request !== undefined && waitingApprovals([request]).length > 0;
   }
-  const helper = yield* projections.getThreadRecords(childThreadId, ["runs", "subagents"]);
+  const helper = yield* projections.getThreadRecords(childThreadId, ["runs", "subagents"], {
+    runIds: [stall.runId],
+    omitSettledSubagents: true,
+  });
   if (
     !helper.runs.some((run) => run.id === stall.runId && isRunningRun(run)) ||
     // It waits for a helper of its own, whose silence is reported to it.
@@ -76,9 +79,11 @@ export const isStallCurrent = Effect.fn("delegatedTaskStall.isStallCurrent")(fun
     ),
   ];
   for (const threadId of threadIds) {
-    const { runtimeRequests } = yield* projections.getThreadRecords(threadId, ["runtimeRequests"]);
+    const { runtimeRequests } = yield* projections.getThreadRecords(threadId, ["runtimeRequests"], {
+      runtimeRequestStatuses: ["pending"],
+    });
     // An approval or question has a message of its own.
-    if (runtimeRequests.some((request) => request.status === "pending")) return false;
+    if (runtimeRequests.length > 0) return false;
     const latest = yield* events.latestSequence({ threadId });
     if (latest <= stall.sequence) continue;
     const activity = yield* events.stream({ threadId, afterSequence: stall.sequence }).pipe(

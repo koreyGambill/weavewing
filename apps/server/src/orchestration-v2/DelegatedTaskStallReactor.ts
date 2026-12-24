@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -36,6 +37,8 @@ const APPROVAL_WAIT_MS = 30_000;
 /** A foreground command may run ten minutes without an event, and healthy ones rarely run longer. */
 const SILENCE_MS = 15 * 60_000;
 const RETRY_MS = 30_000;
+const MAX_ATTEMPTS = 5;
+const MAX_CONCURRENT = 3;
 
 interface Watch {
   readonly threadId: ThreadId;
@@ -72,6 +75,7 @@ const make = Effect.gen(function* () {
   /** Threads of a provider's own subagents, whose events are their helper's activity too. */
   const nativeOwners = new Map<ThreadId, ThreadId>();
   const changed = yield* Queue.sliding<void>(1);
+  const slots = yield* Semaphore.make(MAX_CONCURRENT);
 
   // Activity only moves a watch later, so the timer needs a nudge just for a new or handled one.
   const setWatch = (key: string, watch: Omit<Watch, "attempts">) => {
@@ -145,13 +149,16 @@ const make = Effect.gen(function* () {
   });
 
   const tell = Effect.fn("DelegatedTaskStallReactor.tell")(function* (key: string, watch: Watch) {
+    watch.attempts += 1;
     const { stall } = watch;
     let helper = yield* projections.getThread(watch.threadId);
     while (isProviderNativeSubagentThread(helper) && helper.lineage.parentThreadId !== null)
       helper = yield* projections.getThread(helper.lineage.parentThreadId);
     const leadThreadId = helper.lineage.parentThreadId;
     if (helper.lineage.relationshipToParent !== "subagent" || leadThreadId === null) return;
-    const { runs } = yield* projections.getThreadRecords(helper.id, ["runs"]);
+    const { runs } = yield* projections.getThreadRecords(helper.id, ["runs"], {
+      runStatuses: ["preparing", "starting", "running"],
+    });
     const taskId = delegatedTaskIdForRun(helper, runs, watch.runId);
     if (taskId === undefined) return;
     const messageId = MessageId.make(
@@ -174,7 +181,6 @@ const make = Effect.gen(function* () {
       stall.type === "approval"
         ? `${name} (taskId ${taskId}) has waited since ${since} for the user to let it ${watch.action}. The request is open in thread ${watch.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.`
         : `${name} (taskId ${taskId}) is still running, but nothing has happened in it since ${since}. The last thing recorded: ${watch.action}. It may be in a long command or stuck: read thread ${watch.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.`;
-    watch.attempts += 1;
     // Sending checks that the stall is still current, and so does the start of a queued message.
     yield* engine.dispatch({
       type: "message.dispatch",
@@ -203,13 +209,17 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(
       due,
       ([key, watch]) =>
-        tell(key, watch).pipe(
+        slots.withPermit(tell(key, watch)).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
+              const givesUp = watch.attempts >= MAX_ATTEMPTS;
               yield* Effect.logWarning("telling a lead about a stalled delegated task failed", {
                 threadId: watch.threadId,
+                attempts: watch.attempts,
+                givesUp,
                 cause,
               });
+              if (givesUp) return;
               watch.dueAt = (yield* monotonicMs) + RETRY_MS;
               yield* Queue.offer(changed, undefined);
             }),
