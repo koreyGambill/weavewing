@@ -21,8 +21,8 @@ export function useTallEnoughToFold(enabled = true, minimumHeightRem = DEFAULT_M
       const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
       setTallEnough(content.offsetHeight >= minimumHeightRem * remPx);
     };
-    // Measured here too: waiting for the observer would paint one unfolded frame.
-    measure();
+    // The observer also reports the first height, before the paint. Reading it here would lay out
+    // the whole page again for every round of rows the message list mounts.
     return observeResize(content, measure);
   }, [enabled, minimumHeightRem]);
   return { ref, tallEnough: enabled && tallEnough };

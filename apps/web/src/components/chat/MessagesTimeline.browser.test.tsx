@@ -1186,6 +1186,50 @@ describe("MessagesTimeline messages", () => {
     expect(long!.offsetHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
   });
 
+  it("opens at the end of long folded messages without moving afterwards", async () => {
+    setup();
+    const props = baseProps();
+    const lines = Array.from({ length: 60 }, (_, index) => `Line ${index}`).join("\n");
+    const entries = Array.from({ length: 24 }, (_, index) =>
+      message(lines, index % 2 ? { role: "assistant" } : {}, `long-${index}`),
+    );
+    // What each frame painted, once the list shows its rows.
+    const painted: { fromEnd: number; lastRowTop: number; unfolded: number }[] = [];
+    let recording = true;
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      const viewport = props.listRef.current?.getScrollableNode();
+      const last = viewport?.querySelector<HTMLElement>('[data-timeline-row-id="entry-long-23"]');
+      if (!viewport || !last?.checkVisibility({ opacityProperty: true })) return;
+      painted.push({
+        fromEnd: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+        lastRowTop: last.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+        unfolded: viewport.querySelectorAll('[data-user-message-collapsed="false"]').length,
+      });
+    };
+    const record = () => {
+      if (!recording) return;
+      port2.postMessage(null);
+      // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records what each frame painted; the test waits on the record
+      requestAnimationFrame(record);
+    };
+    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records what each frame painted; the test waits on the record
+    requestAnimationFrame(record);
+    await using _screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries} />,
+    );
+    await vi.waitFor(() => expect(painted.length).toBeGreaterThan(20));
+    recording = false;
+    port1.close();
+
+    expect(document.querySelector('[data-user-message-collapsed="true"]')).not.toBeNull();
+    const wrong = painted.filter(
+      ({ fromEnd, lastRowTop, unfolded }) =>
+        fromEnd > 1 || unfolded > 0 || Math.abs(lastRowTop - painted[0]!.lastRowTop) > 1,
+    );
+    expect(wrong).toEqual([]);
+  });
+
   it("keeps the first and last message headings reachable from either end", async () => {
     setup();
     const props = baseProps();
