@@ -5530,6 +5530,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               `;
             case "subagent-results":
               return sql`
+                -- NOT IN over these pairs would reread them all for each child without a result.
+                WITH delivered AS MATERIALIZED (
+                  SELECT source_thread_id, target_thread_id
+                  FROM orchestration_v2_projection_context_transfers
+                  WHERE type = 'subagent_result'
+                )
                 SELECT child.thread_id FROM orchestration_v2_projection_threads AS child
                 WHERE CASE WHEN json_valid(child.payload_json) THEN
                   json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
@@ -5552,12 +5558,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         THEN json_extract(requested.payload_json, '$.delegatedTaskId') = task.subagent_id
                         ELSE 0 END
                   ) OR (
-                    (child.thread_id, json_extract(child.payload_json, '$.lineage.parentThreadId')) NOT IN (
-                      SELECT source_thread_id, target_thread_id
-                      FROM orchestration_v2_projection_context_transfers
-                      -- A NULL here would make NOT IN drop every thread.
-                      WHERE type = 'subagent_result'
-                        AND source_thread_id IS NOT NULL AND target_thread_id IS NOT NULL
+                    NOT EXISTS (
+                      SELECT 1 FROM delivered
+                      WHERE delivered.source_thread_id = child.thread_id
+                        AND delivered.target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
                     )
                     -- The original task still waits for the latest unheld work.
                     AND (SELECT status FROM orchestration_v2_projection_runs

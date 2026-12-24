@@ -8058,11 +8058,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
-      const planOf = Effect.fnUntraced(function* (kind: ProjectionStore.ProjectionRecoveryKind) {
+      const queryOf = Effect.fnUntraced(function* (kind: ProjectionStore.ProjectionRecoveryKind) {
         const { statements, tracer } = traceSqlStatements();
         yield* projectionStore.getRecoveryThreadIds(kind).pipe(Effect.withTracer(tracer));
+        return statements.at(-1)!;
+      });
+      const planOf = Effect.fnUntraced(function* (kind: ProjectionStore.ProjectionRecoveryKind) {
         const rows = yield* sql.unsafe<{ readonly detail: string }>(
-          `EXPLAIN QUERY PLAN ${statements.at(-1)}`,
+          `EXPLAIN QUERY PLAN ${yield* queryOf(kind)}`,
         );
         return rows.map((row) => row.detail.replaceAll("orchestration_v2_projection_", ""));
       });
@@ -8090,6 +8093,41 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         results.some((detail) => /^SEARCH (context_transfers|task) /.test(detail)),
         results.join("\n"),
       );
+
+      // Finished children without a delivered result, beside as many results of other threads:
+      // twice as many of both may cost twice the work, not four times.
+      const resultsQuery = yield* queryOf("subagent-results");
+      const copyPath = "file:/recovery-growth?vfs=memdb";
+      using copy = new NodeSqlite.DatabaseSync(copyPath);
+      yield* sql`VACUUM INTO ${copyPath}`;
+      const numbers = (from: number, to: number) =>
+        `WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i + 1 FROM n WHERE i < ${to - 1})`;
+      const stepsUpTo = (from: number, to: number) => {
+        copy.exec(`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          ) ${numbers(from, to)}
+          SELECT 'growth:child:' || i, 'growth', '', '', '', '', '', '', json_object(
+            'lineage', json_object('relationshipToParent', 'subagent', 'parentThreadId', 'parent'),
+            'forkedFrom', json_object('type', 'node')) FROM n;
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+          ) ${numbers(from, to)}
+          SELECT 'growth:run:' || i, 'growth:child:' || i, 1, '', 'completed', '', '{}' FROM n;
+          INSERT INTO orchestration_v2_projection_context_transfers (
+            context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at,
+            payload_json
+          ) ${numbers(from, to)}
+          SELECT 'growth:transfer:' || i, 'growth:other:' || i, 'parent', 'subagent_result', '', '',
+            '{}' FROM n;`);
+        const statement = copy.prepare(resultsQuery);
+        const found = statement.all().filter((row) => String(row.thread_id).startsWith("growth:"));
+        assert.lengthOf(found, to);
+        return statement.stat("vmStep");
+      };
+      const steps = stepsUpTo(0, 400);
+      assert.isAtMost(stepsUpTo(400, 800), steps * 2.5);
     }),
   );
 
