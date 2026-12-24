@@ -22,6 +22,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -671,6 +672,34 @@ it.effect("recovers terminal subagent results until their cross-thread transfer 
       new Set([archivedChild, children[4]!]),
     );
     assert.deepEqual(yield* projections.getUnreadableThreadIds(), []);
+
+    const runId = RunId.make(`run:${completed}:1`);
+    const readable = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id = ${runId}
+    `;
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{broken'
+      WHERE run_id = ${runId}`;
+    const warnings: Array<unknown> = [];
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(message);
+    });
+    assert.deepEqual(
+      new Set(
+        yield* projections
+          .getRecoveryThreadIds("subagent-results")
+          .pipe(Effect.provide(Logger.layer([logger]))),
+      ),
+      new Set([archivedChild, children[4]!]),
+    );
+    assert.deepEqual(warnings, [
+      [
+        "Subagent recovery skipped unreadable runs; their results may stay pending",
+        { runs: [{ threadId: completed, runId }] },
+      ],
+    ]);
+    yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = ${readable[0]!.payload_json}
+      WHERE run_id = ${runId}`;
+
     yield* sql`
       UPDATE orchestration_v2_projection_context_transfers SET payload_json = '{}'
       WHERE context_transfer_id = ${transferId}

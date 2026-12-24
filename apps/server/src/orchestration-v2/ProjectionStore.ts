@@ -5446,6 +5446,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 }),
               )
             : [];
+        const isSubagentChild = sql`
+          CASE WHEN json_valid(child.payload_json) THEN
+            json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+            AND json_extract(child.payload_json, '$.lineage.parentThreadId') IS NOT NULL
+            AND json_extract(child.payload_json, '$.forkedFrom.type') = 'node'
+            ELSE 0 END`;
+        if (kind === "subagent-results") {
+          const unreadable = yield* sql<{ readonly thread_id: string; readonly run_id: string }>`
+            SELECT run.thread_id, run.run_id FROM orchestration_v2_projection_threads AS child
+            JOIN orchestration_v2_projection_runs AS run ON run.thread_id = child.thread_id
+            WHERE ${isSubagentChild} AND child.deleted_at IS NULL AND NOT json_valid(run.payload_json)
+          `;
+          if (unreadable.length > 0) {
+            yield* Effect.logWarning(
+              "Subagent recovery skipped unreadable runs; their results may stay pending",
+              { runs: unreadable.map((run) => ({ threadId: run.thread_id, runId: run.run_id })) },
+            );
+          }
+        }
         const candidates = (() => {
           switch (kind) {
             case "queued-runs":
@@ -5471,11 +5490,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             case "subagent-results":
               return sql`
                 SELECT child.thread_id FROM orchestration_v2_projection_threads AS child
-                WHERE CASE WHEN json_valid(child.payload_json) THEN
-                  json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                  AND json_extract(child.payload_json, '$.lineage.parentThreadId') IS NOT NULL
-                  AND json_extract(child.payload_json, '$.forkedFrom.type') = 'node'
-                  ELSE 0 END
+                WHERE ${isSubagentChild}
                   AND (EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS requested
                     JOIN orchestration_v2_projection_subagents AS task
