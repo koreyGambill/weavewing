@@ -88,10 +88,11 @@ vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
   useThreadShells: () => THREADS,
 }));
+const SCOPE = { live: new Set([HERE, LAPTOP]), questionsOn: [HERE, LAPTOP] };
 vi.mock(import("../initiative/state"), async (original) => ({
   ...(await original()),
   useInitiativesEnabled: () => true,
-  useGoalRequestScope: () => ({ live: new Set([HERE]), questionsOn: [HERE] }),
+  useGoalRequestScope: () => SCOPE,
 }));
 vi.mock(import("../initiative/ArcPage"), () => ({
   ArcPage: ({ section }) => <p>Arc page of {section?.split(":")[4] || "the list"}</p>,
@@ -241,6 +242,7 @@ function Links() {
   );
 }
 
+// Both computers answer in full, so an idle link changes nothing that a kept arc view compares.
 it("moves a goal when only its links change, to and from a thread on another computer", async () => {
   using _choice = remembered("lanes");
   await using screen = await render(
