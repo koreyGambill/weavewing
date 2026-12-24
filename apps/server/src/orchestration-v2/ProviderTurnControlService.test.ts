@@ -225,7 +225,7 @@ it.effect(
           getShellSnapshot: () => Effect.die("unused getShellSnapshot"),
           listThreadIds: () => Effect.die("unused listThreadIds"),
           listThreadWaiting: () => Effect.die("unused listThreadWaiting"),
-          listSubagentThreadIds: () => Effect.die("unused listSubagentThreadIds"),
+          listActiveSubagentThreadIds: () => Effect.die("unused listActiveSubagentThreadIds"),
           countThreads: () => Effect.die("unused countThreads"),
           listActiveShellIndex: () => Effect.die("unused listActiveShellIndex"),
           listActiveThreads: () => Effect.die("unused listActiveThreads"),

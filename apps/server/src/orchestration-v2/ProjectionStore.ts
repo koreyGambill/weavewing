@@ -733,8 +733,7 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<ThreadWaitingEntry>,
     ProjectionStoreV2Error
   >;
-  /** Archived and deleted ones too, so the list comes from a small index alone. */
-  readonly listSubagentThreadIds: () => Effect.Effect<
+  readonly listActiveSubagentThreadIds: () => Effect.Effect<
     ReadonlyArray<ThreadId>,
     ProjectionStoreV2Error
   >;
@@ -10792,19 +10791,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       );
     }, Effect.mapError(shellSnapshotReadError));
 
-    const listSubagentThreadIds = Effect.fn("ProjectionStore.listSubagentThreadIds")(function* () {
-      const rows = yield* sql<{ readonly thread_id: string }>`
+    const listActiveSubagentThreadIds = Effect.fn("ProjectionStore.listActiveSubagentThreadIds")(
+      function* () {
+        const rows = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id
         FROM orchestration_v2_projection_threads
-          INDEXED BY orchestration_v2_projection_threads_subagent_result_idx
-        WHERE CASE WHEN json_valid(payload_json) THEN
-          json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
-          AND json_extract(payload_json, '$.lineage.parentThreadId') IS NOT NULL
-          AND json_extract(payload_json, '$.forkedFrom.type') = 'node'
-          ELSE 0 END
+        WHERE deleted_at IS NULL
+          AND archived_at IS NULL
+          AND json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent'
       `;
-      return rows.map((row) => ThreadId.make(row.thread_id));
-    }, Effect.mapError(shellSnapshotReadError));
+        return rows.map((row) => ThreadId.make(row.thread_id));
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
 
     const countThreads = Effect.fn("ProjectionStore.countThreads")(function* () {
       const rows = yield* sql<{ readonly count: number }>`
@@ -11195,7 +11194,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
       listThreadIds: readOnReader(listThreadIds),
       listThreadWaiting: readOnReader(listThreadWaiting),
-      listSubagentThreadIds: readOnReader(listSubagentThreadIds),
+      listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),

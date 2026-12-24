@@ -439,7 +439,7 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
       Effect.provideService(ThreadManagement.ThreadManagementService, {
         ensureLegacyTranscript: () => Effect.void,
         getShellSnapshot: () => Effect.die("shell resume must not load a full snapshot"),
-        listSubagentThreadIds: () => Effect.succeed([]),
+        listActiveSubagentThreadIds: () => Effect.succeed([]),
         streamStoredEventsFrom: (
           input: Parameters<
             ThreadManagement.ThreadManagementService["Service"]["streamStoredEventsFrom"]
@@ -593,7 +593,7 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
           ),
         ),
         Effect.provideService(ThreadManagement.ThreadManagementService, {
-          listSubagentThreadIds: () => Effect.succeed([]),
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
           getShellSnapshot: (options?: { readonly threadIds?: ReadonlyArray<string> }) =>
             Effect.suspend(() => {
               shellReads.push(options?.threadIds);
@@ -817,7 +817,7 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
       requestCompletionMarker: true,
     }).pipe(
       Effect.provideService(ThreadManagement.ThreadManagementService, {
-        listSubagentThreadIds: () => Effect.succeed([]),
+        listActiveSubagentThreadIds: () => Effect.succeed([]),
       } as unknown as ThreadManagement.ThreadManagementService["Service"]),
       Effect.provideService(ProjectStore.ProjectStoreV2, {
         ...projects,
@@ -2815,7 +2815,7 @@ it.effect.each([
           getThreadSnapshot: () => Effect.die("snapshot"),
           listActiveShellIndex: () => Effect.die("snapshot"),
           readShellSnapshot: () => Effect.die("snapshot"),
-          listSubagentThreadIds: () => Effect.die("replay"),
+          listActiveSubagentThreadIds: () => Effect.die("replay"),
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
         Effect.provideService(ProjectStore.ProjectStoreV2, {
           listShells: () => Effect.succeed([]),
@@ -2886,7 +2886,7 @@ it.effect.each(["thread", "shell"] as const)(
           getThreadSnapshot: () => Effect.die("snapshot"),
           listActiveShellIndex: () => Effect.die("snapshot"),
           readShellSnapshot: () => Effect.die("snapshot"),
-          listSubagentThreadIds: () => Effect.succeed([]),
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
         Effect.provideService(ProjectStore.ProjectStoreV2, {
           listShells: () => Effect.succeed([]),
@@ -3006,7 +3006,7 @@ it.effect.each([
           getThreadSnapshot: () => Effect.die("snapshot"),
           listActiveShellIndex: () => Effect.die("snapshot"),
           readShellSnapshot: () => Effect.die("snapshot"),
-          listSubagentThreadIds: () => Effect.succeed([]),
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
           streamStoredEventsFrom: () => Stream.empty,
         } as unknown as ThreadManagement.ThreadManagementService["Service"]),
         Effect.provideService(ProjectStore.ProjectStoreV2, {

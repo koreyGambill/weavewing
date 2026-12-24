@@ -1469,7 +1469,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       if (plan === null) return yield* fromSnapshot;
       const highWater = plan.through;
 
-      subagentThreadIds = new Set(yield* threadManagement.listSubagentThreadIds());
+      subagentThreadIds = new Set(yield* threadManagement.listActiveSubagentThreadIds());
 
       const loaded = yield* loadProjectMetadataSnapshot(highWater);
       const replayed =

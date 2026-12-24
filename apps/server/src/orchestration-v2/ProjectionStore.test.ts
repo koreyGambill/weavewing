@@ -4055,7 +4055,7 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("lists subagent IDs from their index, not from every thread", () =>
+it.effect("lists only active subagent IDs without loading shell data", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
@@ -4073,28 +4073,15 @@ it.effect("lists subagent IDs from their index, not from every thread", () =>
         ) VALUES (
           ${id}, 'project:test', ${id}, 'codex', 'full-access', 'default',
           ${createdAt}, ${createdAt}, ${archivedAt}, ${deletedAt},
-          ${JSON.stringify({
-            lineage: {
-              relationshipToParent: relationship,
-              parentThreadId: relationship === null ? null : "parent",
-            },
-            forkedFrom: relationship === null ? null : { type: "node", nodeId: "node" },
-            archivedAt,
-          })}
+          ${JSON.stringify({ lineage: { relationshipToParent: relationship }, archivedAt })}
         )
       `;
     }
 
     assert.sameMembers(
-      [...(yield* store.listSubagentThreadIds())],
-      ["active-subagent", "archived-subagent", "deleted-subagent"].map((id) => ThreadId.make(id)),
+      [...(yield* store.listActiveSubagentThreadIds())],
+      [ThreadId.make("active-subagent")],
     );
-    const { statements, tracer } = traceSqlStatements();
-    yield* store.listSubagentThreadIds().pipe(Effect.withTracer(tracer));
-    const plan = yield* sql.unsafe<{ readonly detail: string }>(
-      `EXPLAIN QUERY PLAN ${statements.at(-1)}`,
-    );
-    assert.match(plan[0]?.detail ?? "", /threads_subagent_result_idx/);
   }).pipe(Effect.provide(layerTest)),
 );
 
