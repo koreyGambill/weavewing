@@ -7,7 +7,7 @@ import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import type { PhaseFile } from "./goalPhases.logic";
 
-const pictureResource = ({ attachmentId, path, thread }: PhaseFile): AssetResource | null =>
+export const pictureResource = ({ attachmentId, path, thread }: PhaseFile): AssetResource | null =>
   attachmentId !== undefined
     ? { _tag: "attachment", attachmentId }
     : path === undefined

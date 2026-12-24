@@ -5,6 +5,7 @@ import {
   GoalDecisionInput,
   GoalEvidenceReport,
   GoalFindingState,
+  GoalReviewId,
   GoalStatus,
   GoalStatusReason,
   Group,
@@ -795,6 +796,22 @@ const GoalReportInput = Schema.Struct({
   ),
   files: Schema.optionalKey(Schema.Array(Schema.String)),
 });
+
+/** Plain types: the server says what is missing in words an agent can act on. */
+export const OrchestratorMcpGoalReviewInput = Schema.Struct({
+  action: Schema.Literals(["offer", "withdraw"]),
+  goalId: GroupId,
+  question: Schema.optionalKey(Schema.String),
+  why: Schema.optionalKey(Schema.String),
+  files: Schema.optionalKey(Schema.Array(Schema.String)),
+  results: Schema.optionalKey(Schema.Array(Schema.Int)),
+  proven: Schema.optionalKey(Schema.Array(Schema.String)),
+  unproven: Schema.optionalKey(Schema.Array(Schema.String)),
+  reviewId: Schema.optionalKey(Schema.String),
+});
+export type OrchestratorMcpGoalReviewInput = typeof OrchestratorMcpGoalReviewInput.Type;
+export const OrchestratorMcpGoalReviewResult = Schema.Struct({ reviewId: GoalReviewId });
+export type OrchestratorMcpGoalReviewResult = typeof OrchestratorMcpGoalReviewResult.Type;
 
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   Schema.Struct({

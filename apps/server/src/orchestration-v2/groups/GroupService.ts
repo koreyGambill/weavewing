@@ -5,6 +5,7 @@ import {
   GroupMembershipActor,
   GroupMembershipId,
   type GoalResultFile,
+  type GoalReviews,
   type GroupCommand,
   type GroupCommandResult,
   type Group,
@@ -39,7 +40,15 @@ import {
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
-import { recordGoalUpdates } from "./GoalUpdates.ts";
+import { recordGoalUpdates, recordReviewAnswer } from "./GoalUpdates.ts";
+import {
+  decideReview,
+  GOAL_REVIEW_EVENT,
+  isReviewCommand,
+  openReviewsAfter,
+  readGoalReviews,
+  type GoalReviewCommand,
+} from "./goalReviews.ts";
 import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
@@ -162,6 +171,8 @@ export class GroupService extends Context.Service<
     readonly phaseReportContext: (threadId: ThreadId) => Effect.Effect<string, GroupError>;
     /** A goal's wanted text, status and recorded stages in words that keep the three apart. */
     readonly goalStanding: (goal: Group) => Effect.Effect<string, GroupError>;
+    /** Every review the goal was offered, also once it is done or dropped. */
+    readonly reviews: (goalId: GroupId) => Effect.Effect<GoalReviews, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
@@ -337,6 +348,47 @@ const make = Effect.gen(function* () {
     return { initiativeId, evidence, results };
   });
 
+  /** Decides a review's next step. Every way to offer, withdraw or answer one passes here. */
+  const checkReview = Effect.fn("GroupService.checkReview")(function* (
+    before: GroupProjection,
+    commands: ReadonlyArray<GroupCommand>,
+    command: GoalReviewCommand,
+    actor: GroupMembershipActor,
+    kept?: ReportFiles,
+  ) {
+    if (commands.length !== 1) return yield* new GroupError({ reason: "evidence-conflict" });
+    const { groupId } = command;
+    const goal = before.groups.find(({ id }) => id === groupId);
+    if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId)
+      return yield* new GroupError({ reason: "group-not-found" });
+    const arc = arcOf(before.groups, goal);
+    if (arc === undefined) return yield* new GroupError({ reason: "goal-requires-initiative" });
+    const isActor = (thread: ScopedThreadRef | null) =>
+      actor.kind === "thread" &&
+      thread?.threadId === actor.threadId &&
+      thread.environmentId === actor.environmentId;
+    const leads = isActor(arc.leadThread);
+    const offers = command.type === "group.offer-review" ? command.offer : undefined;
+    if (offers?.files?.some(({ attachmentId }) => attachmentId !== undefined))
+      return yield* new GroupError({ reason: "evidence-attachment" });
+    const reviews = yield* readGoalReviews(sql, groupId);
+    const entry = yield* decideReview({
+      command,
+      actor,
+      goal,
+      leads,
+      mayReport:
+        leads ||
+        before.memberships.some(
+          (link) => link.groupId === groupId && link.relation === "member" && isActor(link.thread),
+        ),
+      files: kept ?? offers?.files ?? [],
+      results: offers?.results?.length ? yield* readPhaseResults(sql, arc.id, groupId) : [],
+      reviews,
+    });
+    return { goal, arc, entry, review: reviews.find(({ id }) => id === command.reviewId) };
+  });
+
   const mutations = yield* Semaphore.make(1);
   const commitGroupChange: typeof sink.commitGroupChange = (change) =>
     mutations.withPermit(sink.commitGroupChange(change));
@@ -356,6 +408,11 @@ const make = Effect.gen(function* () {
         if (command?.report.files !== undefined && recorded.length === 0) {
           yield* checkEvidence(yield* list(), commands, command, input.actor);
           files = yield* keepFiles(command.report.files);
+        }
+        const offer = commands.find((item) => item.type === "group.offer-review");
+        if (offer?.offer.files !== undefined && recorded.length === 0) {
+          yield* checkReview(yield* list(), commands, offer, input.actor);
+          files = yield* keepFiles(offer.offer.files);
         }
       }
       const result = yield* commitGroupChange(
@@ -442,6 +499,49 @@ const make = Effect.gen(function* () {
               });
               return { committed: true, sequence };
             }
+          }
+          const reviewed =
+            input.type === "dispatch" ? input.request.commands.find(isReviewCommand) : undefined;
+          if (input.type === "dispatch" && reviewed !== undefined) {
+            const { goal, arc, entry, review } = yield* checkReview(
+              before,
+              input.request.commands,
+              reviewed,
+              input.actor,
+              files,
+            );
+            const now = DateTime.formatIso(yield* DateTime.now);
+            const sequence = yield* recordGroupChange(sql, {
+              type: GOAL_REVIEW_EVENT,
+              command: { id: commandId, requestDigest },
+              before,
+              after: before,
+              now,
+              actor: input.actor,
+              review: {
+                initiativeId: arc.id,
+                entry,
+                open: openReviewsAfter(goal, entry, now),
+              },
+              ...recording,
+            });
+            if (entry.change.type === "answered" && review !== undefined)
+              yield* recordReviewAnswer(
+                sql,
+                {
+                  before,
+                  after: before,
+                  sequence,
+                  now,
+                  actor: input.actor,
+                  environmentId,
+                  outcomes: [],
+                },
+                goal,
+                review,
+                entry.change.answer,
+              );
+            return { committed: true, sequence };
           }
           const priorLeads = new Map(before.groups.map((group) => [group.id, group.leadThread]));
           const threadIds =
@@ -693,6 +793,12 @@ const make = Effect.gen(function* () {
         ...(checks ? { unchecked } : {}),
       });
     }, Effect.mapError(storageError)),
+    reviews: Effect.fn("GroupService.reviews")((goalId: GroupId) =>
+      readGoalReviews(sql, goalId).pipe(
+        Effect.map((reviews) => ({ reviews })),
+        Effect.mapError(storageError),
+      ),
+    ),
     goalStanding: Effect.fn("GroupService.goalStanding")(function* (goal: Group) {
       const results = yield* resultsOf(goal.id);
       const now = DateTime.toEpochMillis(yield* DateTime.now);

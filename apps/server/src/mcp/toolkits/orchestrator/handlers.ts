@@ -206,6 +206,13 @@ const handlers = {
       return yield* service.listGroups(scope, input);
     }),
   ),
+  weave_goal_review: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.goalReview(scope, input);
+    }),
+  ),
   weave_thread_group_update: McpToolAccess.writesThreads(
     (input) => {
       if (input.action === "create_initiative")

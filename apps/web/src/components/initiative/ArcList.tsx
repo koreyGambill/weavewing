@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
 import { goalFinished } from "@weave/client-runtime/goals";
+import type { EnvironmentId } from "@weave/contracts";
 import { WORK_STATUS } from "@weave/client-runtime/work-status";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { memo, useId, type ReactNode } from "react";
@@ -17,6 +18,8 @@ import { arcProgress } from "./arcPage.logic";
 import { listedGoals, type ArcLine, type ArcView, type GoalNote } from "./arcView.logic";
 import { GoalAge } from "./GoalAnswers";
 import type { InitiativeSection } from "./initiativeBrowser.logic";
+import { openReviewsOf } from "./goalReviews";
+import { ReviewMark, reviewsLabel } from "./ReviewMark";
 import { groupTimeline } from "./state";
 
 /** Names a row in the list, for focus: an arc's own, or a line under it. */
@@ -131,6 +134,11 @@ export const ArcBranch = memo(function ArcBranch({
           </Tooltip>
         )}
         <span className="flex h-6 min-w-0 shrink-0 items-center gap-1.5">
+          <ReviewMark
+            environmentId={section.environmentId}
+            goals={rows.map(({ goal }) => goal)}
+            arcId={initiative.id}
+          />
           <ArcMarks
             needsYou={asks}
             atLeast={unsure && asks > 0}
@@ -176,6 +184,7 @@ export const ArcBranch = memo(function ArcBranch({
                 key={goal.id}
                 {...rowProps(goal.id)}
                 {...line}
+                environmentId={section.environmentId}
                 detailed={detailed}
                 selected={goal.id === selected}
                 onPress={() => onGoal(section, goal.id)}
@@ -269,13 +278,14 @@ function ArcDigest({ view, progress }: { view: ArcView; progress: string }) {
 }
 
 function GoalLine({
+  environmentId,
   row,
   status,
   statusText,
   note,
   detailed,
   ...rowProps
-}: ArcLine & { detailed: boolean } & Pick<
+}: ArcLine & { environmentId: EnvironmentId; detailed: boolean } & Pick<
     RowProps,
     "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress"
   >) {
@@ -284,7 +294,11 @@ function GoalLine({
     <Row
       {...rowProps}
       level={depth + 2}
-      label={`${goal.name}, ${WORK_STATUS[status].word.toLowerCase()}`}
+      label={[
+        goal.name,
+        WORK_STATUS[status].word.toLowerCase(),
+        ...(openReviewsOf(goal).length > 0 ? [reviewsLabel(openReviewsOf(goal).length)] : []),
+      ].join(", ")}
       note={note && <NoteLine note={note} detailed={detailed} />}
     >
       <span className="flex h-5 items-center">
@@ -297,6 +311,7 @@ function GoalLine({
           goalFinished(goal.status) && "text-muted-foreground",
         )}
       />
+      <ReviewMark environmentId={environmentId} goals={[goal]} goalId={goal.id} />
     </Row>
   );
 }
