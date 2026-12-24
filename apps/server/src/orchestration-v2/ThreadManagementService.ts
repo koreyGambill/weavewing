@@ -29,6 +29,7 @@ import {
   type OrchestrationV2SetThreadToolOverridesInput,
   type OrchestrationV2SetThreadToolOverridesResult,
   type ModelSelection,
+  type TurnOrigin,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
   type OrchestrationV2GetTurnItemResult,
@@ -61,6 +62,7 @@ import {
   rewindToReplyThreadRefusal,
 } from "@weave/shared/orchestrationV2RewindToReply";
 import { AgentScope } from "@weave/shared/AgentScope";
+import { bringsUsersAnswer } from "@weave/provider-core/server/turnOriginText";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -111,6 +113,10 @@ export interface ThreadManagementProvenance {
   readonly creationSource: OrchestrationV2CreationSource;
 }
 
+/** Only the server's own review path passes on a review answer, so a client's claim to is dropped. */
+export const clientOrigin = (origin: TurnOrigin): TurnOrigin =>
+  bringsUsersAnswer(origin) ? { kind: "user" } : origin;
+
 export function withCreationProvenance(
   command: OrchestrationV2Command,
   provenance: ThreadManagementProvenance,
@@ -139,7 +145,7 @@ export function withCreationProvenance(
         advisoryOnly: _advisoryOnly,
         ...rest
       } = command;
-      return { ...rest, ...provenance };
+      return { ...rest, origin: clientOrigin(command.origin), ...provenance };
     }
     case "thread.fork": {
       // Only the server's rewind with a summary attaches one, after the agent wrote it.

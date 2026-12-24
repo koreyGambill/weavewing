@@ -35,6 +35,32 @@ export function messageSender(message: SentMessage): string | null {
 export const bringsUsersAnswer = (origin: TurnOrigin | undefined): boolean =>
   origin?.kind === "system" && origin.event === REVIEW_ANSWER_EVENT;
 
+const USERS_LINE = "> ";
+
+/** The user's own words inside a message that Weavewing writes: every line is marked as theirs. */
+export const markUsersWords = (text: string): ReadonlyArray<string> =>
+  text
+    .trim()
+    .split(/\r\n|[\n\r\u2028\u2029]/)
+    .map((line) => `${USERS_LINE}${line}`);
+
+/**
+ * The words `markUsersWords` marked, without anything Weavewing wrote around them, or "" when there
+ * are none. Weavewing's own lines never start with the mark.
+ */
+export function usersWords(text: string): string {
+  let marked = false;
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      const gap = marked ? [""] : [];
+      marked = line.startsWith(USERS_LINE);
+      return marked ? [line.slice(USERS_LINE.length)] : gap;
+    })
+    .join("\n")
+    .trim();
+}
+
 /** A sender with "not the user", except where the message brings the user's own review answer. */
 export const deniedSender = (sender: string, origin: TurnOrigin | undefined) =>
   bringsUsersAnswer(origin) ? sender : `${sender}, not the user`;

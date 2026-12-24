@@ -2426,7 +2426,9 @@ export const layerWsRpc = (
                           ? {}
                           : {
                               initialMessage: {
-                                origin: input.initialMessage.origin,
+                                origin: ThreadManagementService.clientOrigin(
+                                  input.initialMessage.origin,
+                                ),
                                 ...(input.initialMessage.messageId === undefined
                                   ? {}
                                   : { messageId: input.initialMessage.messageId }),

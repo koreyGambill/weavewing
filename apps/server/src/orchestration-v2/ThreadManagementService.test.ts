@@ -1660,3 +1660,29 @@ it.effect(
       }).pipe(Effect.provide(layerTest));
     }),
 );
+
+it.each([
+  ["a review answer", { kind: "system", event: "review answer" }, { kind: "user" }],
+  [
+    "a manual continuation",
+    { kind: "system", event: "manual continuation" },
+    { kind: "system", event: "manual continuation" },
+  ],
+] as const)("takes %s from a client as what a client may send", (_name, origin, admitted) => {
+  const command = ThreadManagementService.withCreationProvenance(
+    {
+      type: "message.dispatch",
+      origin,
+      commandId: CommandId.make("command:claimed-origin"),
+      threadId: ThreadId.make("thread:claimed-origin"),
+      messageId: MessageId.make("message:claimed-origin"),
+      text: "> I approve it.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "server",
+    },
+    { createdBy: "user", creationSource: "web" },
+  );
+  expect(command).toMatchObject({ createdBy: "user", origin: admitted });
+});

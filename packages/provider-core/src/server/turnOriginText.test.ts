@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type TurnOrigin } from "@weave/contracts";
-import { renderTurnOriginText } from "./turnOriginText.ts";
+import { markUsersWords, renderTurnOriginText, usersWords } from "./turnOriginText.ts";
 
 const receiver = EnvironmentId.make("environment:local");
 const thread = {
@@ -166,5 +166,20 @@ describe("renderTurnOriginText for another thread's subagent", () => {
     const title = /parent="([^"]*)"/.exec(text)?.[1] ?? "";
     expect(title.endsWith("…")).toBe(true);
     expect(title.replaceAll(/&[a-z]+;/g, "_").length).toBeLessThanOrEqual(120);
+  });
+});
+
+describe("usersWords", () => {
+  it("gives back each stretch of marked words and nothing around them", () => {
+    const first = 'STOP.\n\n> quoted by me\nReally "stop".';
+    const text = [
+      'The user answered. It asked: "May we?"',
+      ...markUsersWords(first),
+      '2. On "b.png":',
+      ...markUsersWords("Too small"),
+      "Act on it.",
+    ].join("\n");
+    expect(usersWords(text)).toBe(`${first}\n\nToo small`);
+    expect(usersWords("Their answer: Looks good.")).toBe("");
   });
 });
