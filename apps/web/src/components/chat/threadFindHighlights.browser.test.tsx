@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import "~/index.css";
 import { render } from "../../../test/render";
 
 import { collectThreadFindRanges, useThreadFindHighlights } from "./threadFindHighlights";
@@ -58,4 +59,27 @@ it("paints every match when one row has more matches than a call can take as arg
   expect(CSS.highlights.get("weave-thread-find")?.size).toBe(count - 1);
   expect(CSS.highlights.get("weave-thread-find-active")?.size).toBe(1);
   expect(onActiveRange.mock.lastCall?.[0]?.startOffset).toBe((count - 1) * 3);
+});
+
+it.each([
+  "weave-thread-find",
+  "weave-thread-find-active",
+  "weave-bookmark",
+  "weave-comment",
+  "weave-comment-active",
+  "weave-assistant-citation-comment",
+])("styles %s in the thread's rows, and costs the rest of the app nothing", async (name) => {
+  await using screen = await render(
+    <>
+      <div data-timeline-row-id="row">
+        <p>In a row</p>
+      </div>
+      <p>Elsewhere</p>
+    </>,
+  );
+  const [inRow, elsewhere] = [...screen.container.querySelectorAll("p")].map(
+    (text) => getComputedStyle(text, `::highlight(${name})`).backgroundColor,
+  );
+  expect(inRow).not.toBe("rgba(0, 0, 0, 0)");
+  expect(elsewhere).toBe("rgba(0, 0, 0, 0)");
 });
