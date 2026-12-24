@@ -31,6 +31,16 @@ export function messageSender(message: SentMessage): string | null {
     : null;
 }
 
+/** Who sent a message, as its heading or a retold line says it, or null for the user. */
+export function senderLabel(message: SentMessage): string | null {
+  const sender = messageSender(message);
+  if (sender === null) return null;
+  const { origin } = message;
+  // Its body tells the user's answer from the rest, so the label must not deny it.
+  const bringsAnswer = origin?.kind === "system" && origin.event === REVIEW_ANSWER_EVENT;
+  return `Message from ${sender}${bringsAnswer ? "" : ", not the user"}`;
+}
+
 /**
  * A message of finished helpers' reports as an agent reads it. The thread shows a lone report plain,
  * so it is quoted only here; reports that share a message are stored as block quotes.

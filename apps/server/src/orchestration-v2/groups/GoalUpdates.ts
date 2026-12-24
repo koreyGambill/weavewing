@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { WaitOutcome } from "./GroupDecision.ts";
 import { quote } from "./goalCurationContext.ts";
+import type { SeenFile } from "./goalReviews.ts";
 import { initiativeLeadPredicate } from "./GroupStore.ts";
 
 const MAX_LINES = 20;
@@ -68,7 +69,7 @@ const GoalUpdate = Schema.Struct({
       files: Schema.Array(GoalResultFile),
       /** The thread that offered it, when it is not the one being told. */
       offeredBy: Schema.optionalKey(Schema.String),
-      /** Files that held something else when the user answered than when they were offered. */
+      /** Files that were gone or held something else when the user answered than when offered. */
       changed: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
@@ -337,7 +338,7 @@ export const recordReviewAnswer = Effect.fn("GoalUpdates.recordReviewAnswer")(fu
   goal: Group,
   review: GoalReview,
   answer: GoalReviewAnswer,
-  seen: ReadonlyArray<{ readonly file: number; readonly digest: string }>,
+  seen: ReadonlyArray<SeenFile>,
 ) {
   if (answer.kind === "no_need") return;
   const changed = seen.flatMap(({ file, digest }) => {
@@ -352,8 +353,12 @@ export const recordReviewAnswer = Effect.fn("GoalUpdates.recordReviewAnswer")(fu
           WHERE thread_id = ${thread.threadId} AND deleted_at IS NULL AND archived_at IS NULL
         `
       : [];
+  const working = alive.length > 0 ? [] : yield* workingThreads(sql, goal, commit);
+  // With nobody there, it waits with the thread that asked.
   const recipients =
-    alive.length > 0 ? [thread.threadId] : yield* workingThreads(sql, goal, commit);
+    working.length > 0 || thread.environmentId !== commit.environmentId
+      ? working
+      : [thread.threadId];
   const path = lineage(commit.after.groups, goal.id);
   const payload = yield* encodeUpdate({
     ...PLAIN,
@@ -367,7 +372,7 @@ export const recordReviewAnswer = Effect.fn("GoalUpdates.recordReviewAnswer")(fu
       question: review.offer.question,
       answer,
       files: review.offer.files,
-      ...(alive.length > 0 ? {} : { offeredBy: review.offeredBy.title }),
+      ...(working.length > 0 ? { offeredBy: review.offeredBy.title } : {}),
       ...(changed.length > 0 ? { changed } : {}),
     },
   });
@@ -379,8 +384,8 @@ export const recordReviewAnswer = Effect.fn("GoalUpdates.recordReviewAnswer")(fu
 });
 
 /**
- * Gives the answers a closed thread was never told to whoever works on the goal now. Returns whether
- * anybody took one.
+ * Gives the answers a closed thread was never told to whoever works on the goal now. Those that
+ * nobody can take are returned as `waiting`, for when the thread is opened or somebody joins.
  */
 export const passOnAnswers = Effect.fn("GoalUpdates.passOnAnswers")(function* (
   sql: SqlClient.SqlClient,
@@ -390,7 +395,8 @@ export const passOnAnswers = Effect.fn("GoalUpdates.passOnAnswers")(function* (
   const [thread] = yield* sql<{ readonly title: string }>`
     SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ${closed}
   `;
-  let passed = false;
+  let passedOn = false;
+  const waiting: number[] = [];
   for (const { id, update } of yield* readGoalUpdates(sql, closed)) {
     const goal = after.groups.find((group) => group.id === update.goal.id);
     if (update.review === undefined || goal === undefined) continue;
@@ -399,16 +405,23 @@ export const passOnAnswers = Effect.fn("GoalUpdates.passOnAnswers")(function* (
       review: { offeredBy: thread?.title ?? "A deleted thread", ...update.review },
     });
     const { environmentId } = goal.homeProject;
-    for (const threadId of yield* workingThreads(sql, goal, { after, environmentId })) {
+    const takers = yield* workingThreads(sql, goal, { after, environmentId });
+    if (takers.length === 0) waiting.push(id);
+    for (const threadId of takers) {
+      // Several threads can be owed one answer, and its commit tells it from every other.
       yield* sql`
         INSERT INTO orchestration_goal_updates (thread_id, sequence, occurred_at, payload_json)
         SELECT ${threadId}, sequence, occurred_at, ${payload}
-        FROM orchestration_goal_updates WHERE update_id = ${id}
+        FROM orchestration_goal_updates AS owed WHERE update_id = ${id} AND NOT EXISTS (
+          SELECT 1 FROM orchestration_goal_updates AS own
+          WHERE own.thread_id = ${threadId} AND own.sequence = owed.sequence
+            AND json_extract(own.payload_json, '$.review') IS NOT NULL
+        )
       `;
-      passed = true;
+      passedOn = true;
     }
   }
-  return passed;
+  return { passedOn, waiting };
 });
 
 const waitIsOver = ({ how }: EndedWait) => how === "done" || how === "reported";
@@ -534,7 +547,7 @@ function reviewLines({ goal, review }: GoalUpdate): string[] {
     changed.length === 0
       ? []
       : [
-          `Changed between the offer and this answer, so check which version it is about: ${changed.map((name) => quote(name, 255)).join(", ")}.`,
+          `Changed or gone between the offer and this answer, so check which version it is about: ${changed.map((name) => quote(name, 255)).join(", ")}.`,
         ];
   if (answer.kind !== "off") return [heading, ...since, "Their answer: Looks good."];
   return [

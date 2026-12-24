@@ -1364,6 +1364,85 @@ it.effect("an answer reaches whoever works on the goal when its thread closes be
   }).pipe(Effect.provide(layer)),
 );
 
+const setArchived = Effect.fn("goalUpdateTest.setArchived")(function* (
+  threadId: ThreadId,
+  type: "thread.archive" | "thread.unarchive",
+) {
+  const engine = yield* OrchestratorV2;
+  yield* engine.dispatch({ type, commandId: CommandId.make(`${type}:${++commands}`), threadId });
+});
+
+it.effect.each(["the thread opens again", "somebody joins the goal"])(
+  "an answer that nobody could take waits until %s",
+  (how) =>
+    Effect.gen(function* () {
+      yield* setup;
+      yield* offerReview(1);
+      yield* offerReview(2);
+      yield* answerReview(1, "Too small.");
+      yield* setArchived(worker, "thread.archive");
+      yield* setArchived(lead, "thread.archive");
+      // The second is answered when both are already closed.
+      yield* answerReview(2, "Too slow.");
+      yield* deliver;
+      yield* deliver;
+      for (const threadId of [worker, lead, other]) assert.deepEqual(yield* messages(threadId), []);
+
+      const taker = how === "the thread opens again" ? worker : other;
+      if (taker === worker) yield* setArchived(worker, "thread.unarchive");
+      else yield* change([{ type: "membership.add", groupId: exporter, threadId: other }]);
+      yield* deliver;
+      yield* deliver;
+      const [told, ...more] = yield* messages(taker);
+      assert.lengthOf(more, 0);
+      assert.include(told, "> Too small.");
+      assert.include(told, "> Too slow.");
+      assert.include(told, taker === worker ? "your review" : 'that thread "worker" offered');
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("opening a thread again sends its waiting answer without another change", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const engine = yield* OrchestratorV2;
+    yield* offerReview(1);
+    yield* setArchived(worker, "thread.archive");
+    yield* setArchived(lead, "thread.archive");
+    yield* answerReview(1, "Too small.");
+    const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
+    yield* delivery.start();
+    yield* TestClock.adjust(HOUR);
+    const sent = yield* engine.streamDomainEvents.pipe(
+      Stream.filter((event) => event.type === "message.updated" && event.threadId === worker),
+      Stream.runHead,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* setArchived(worker, "thread.unarchive");
+    yield* Fiber.join(sent);
+    assert.include((yield* messages(worker))[0], "> Too small.");
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("an answer owed to two threads reaches the second once when the first closes", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* offerReview(1);
+    yield* setArchived(worker, "thread.archive");
+    yield* change([
+      { type: "membership.add", groupId: exporter, threadId: lead },
+      { type: "membership.add", groupId: exporter, threadId: other },
+    ]);
+    yield* answerReview(1, "Too small.");
+    yield* setArchived(other, "thread.archive");
+    yield* deliver;
+    yield* endTurns(lead);
+    yield* deliver;
+    const told = yield* messages(lead);
+    assert.lengthOf(told, 1);
+    assert.lengthOf(told[0]!.split("> Too small."), 2);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("long answers come in several messages, each whole", () =>
   Effect.gen(function* () {
     yield* setup;

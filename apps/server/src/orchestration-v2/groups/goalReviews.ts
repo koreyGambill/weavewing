@@ -23,6 +23,13 @@ import type * as SqlClient from "effect/sql/SqlClient";
 
 import type { PhaseResult } from "./phaseTimeline.ts";
 
+const SeenFile = Schema.Struct({
+  file: NonNegativeInt,
+  /** Null when it was gone or could not be read. */
+  digest: Schema.NullOr(Schema.String),
+});
+export type SeenFile = typeof SeenFile.Type;
+
 /** One step of a review, kept in the goal's event history. */
 export const GoalReviewEntry = Schema.Struct({
   goalId: GroupId,
@@ -34,9 +41,7 @@ export const GoalReviewEntry = Schema.Struct({
       type: Schema.Literal("answered"),
       answer: GoalReviewAnswer,
       /** What the offer's files held when the user answered, for those that can change. */
-      seen: Schema.optionalKey(
-        Schema.Array(Schema.Struct({ file: NonNegativeInt, digest: Schema.String })),
-      ),
+      seen: Schema.optionalKey(Schema.Array(SeenFile)),
     }),
   ]),
 });

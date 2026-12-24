@@ -20,7 +20,7 @@ import {
   helperReportsText,
   messageSender,
   renderTurnOriginText,
-  REVIEW_ANSWER_EVENT,
+  senderLabel,
   type SentMessage,
 } from "@weave/provider-core/server/turnOriginText";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
@@ -45,12 +45,8 @@ type HelperReports = Pick<OrchestrationV2ConversationMessage, "delegatedCompleti
 
 /** Names who sent a message, for the line right above its text. */
 function messageHeading(message: SentMessage): string {
-  const sender = messageSender(message);
-  if (sender === null) return USER_HEADING;
-  const { origin } = message;
-  // Its body tells the user's answer from the rest, so the heading must not deny it.
-  const bringsAnswer = origin?.kind === "system" && origin.event === REVIEW_ANSWER_EVENT;
-  return `Message from ${sender}${bringsAnswer ? "" : ", not the user"}:`;
+  const label = senderLabel(message);
+  return label === null ? USER_HEADING : `${label}:`;
 }
 
 const isFromUser = (message: SentMessage) => messageSender(message) === null;

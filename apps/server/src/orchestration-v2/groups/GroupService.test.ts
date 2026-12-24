@@ -4050,7 +4050,10 @@ it.effect("judges, keeps and returns a review's files by what they hold", () =>
             file.path?.endsWith(".png") ? { ...file, attachmentId: `copy of ${content}` } : file,
           ),
         ),
-      identify: (named) => Effect.succeed(named.map((file) => ({ ...file, digest: content }))),
+      identify: (named) =>
+        Effect.succeed(
+          named.map((file) => (content === "gone" ? file : { ...file, digest: content })),
+        ),
     };
     let sent = 0;
     const dispatch = (command: GroupCommand, actor?: GroupMembershipActor) =>
@@ -4134,9 +4137,14 @@ it.effect("judges, keeps and returns a review's files by what they hold", () =>
     });
     assert.include(
       yield* told(memberThread),
-      'Changed between the offer and this answer, so check which version it is about: "plan.md".',
+      'Changed or gone between the offer and this answer, so check which version it is about: "plan.md".',
     );
-    assert.notInclude(yield* told(parentThread), "Changed between");
+    assert.notInclude(yield* told(parentThread), "Changed or gone");
+    yield* offer(6, memberThread, "/tmp/removed.md");
+    content = "gone";
+    yield* answer(6, "good");
+    assert.include(yield* told(memberThread), 'which version it is about: "removed.md".');
+    content = "third draft";
 
     // A result's artifact stays with the thread that reported it.
     const report = yield* dispatch(

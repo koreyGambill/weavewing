@@ -48,6 +48,7 @@ import {
   openReviewsAfter,
   readGoalReviews,
   type GoalReviewCommand,
+  type SeenFile,
 } from "./goalReviews.ts";
 import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
 import {
@@ -410,7 +411,7 @@ const make = Effect.gen(function* () {
       const commandId = input.request.commandId;
       let finished: ReadonlyArray<ChannelEventInput> = [];
       let files: ReportFiles | undefined;
-      let seen: ReadonlyArray<{ readonly file: number; readonly digest: string }> = [];
+      let seen: ReadonlyArray<SeenFile> = [];
       const { keep = Effect.succeed, identify = Effect.succeed } = access;
       if (input.type === "dispatch" && (access.keep ?? access.identify) !== undefined) {
         const { commands } = input.request;
@@ -437,17 +438,16 @@ const make = Effect.gen(function* () {
           }
         }
         const answered = commands.find((item) => item.type === "group.answer-review");
-        if (answered !== undefined && recorded.length === 0) {
+        if (answered !== undefined && access.identify && recorded.length === 0) {
           const review = (yield* readGoalReviews(sql, answered.groupId)).find(
             ({ id }) => id === answered.reviewId,
           );
-          const changeable = (review?.offer.files ?? []).flatMap((file, index) =>
-            file.digest === undefined || file.attachmentId !== undefined ? [] : [{ file, index }],
+          const changeable = (review?.offer.files ?? []).flatMap(({ digest, ...file }, index) =>
+            digest === undefined || file.attachmentId !== undefined ? [] : [{ file, index }],
           );
+          // Asked without the old digest, so one that cannot be read now comes back with none.
           const now = yield* identify(changeable.map(({ file }) => file));
-          seen = now.flatMap(({ digest }, at) =>
-            digest === undefined ? [] : [{ file: changeable[at]!.index, digest }],
-          );
+          seen = now.map(({ digest = null }, at) => ({ file: changeable[at]!.index, digest }));
         }
       }
       const result = yield* commitGroupChange(

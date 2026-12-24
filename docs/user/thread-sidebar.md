@@ -562,7 +562,8 @@ is not. Press a picture to see it large. Answer **Looks good**, or choose **Some
 picture to set numbered pins, and write what is wrong. The agent gets your words exactly as you wrote them.
 It is not told about **No need**. The rest of the arc's reviews follow one another, and the arrows go back
 and forward between them. If the agent's thread is closed before it hears your answer, the answer goes to whoever
-works on the goal. If a document changed between the offer and your answer, the agent is told that too.
+works on the goal, or waits until somebody does or the thread is opened again. If a document changed or was removed
+between the offer and your answer, the agent is told that too.
 
 You can close a review and come back: what you wrote stays until you answer or reload the page. If the review
 ends elsewhere while you have it open, it says so, and **Copy my notes** keeps what you wrote.

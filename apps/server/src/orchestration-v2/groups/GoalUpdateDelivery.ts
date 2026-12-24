@@ -181,16 +181,19 @@ const make = Effect.gen(function* () {
 
   /**
    * A closed thread cannot be told anything, so its watches end where everyone can see it, and what
-   * the user answered it goes to whoever works on the goal.
+   * the user answered it goes to whoever works on the goal, or waits until somebody does.
    */
   const retire = Effect.fn("GoalUpdateDelivery.retire")(function* (threadId: ThreadId) {
     let passedOn = false;
     yield* endWatches(
       Effect.gen(function* () {
         const projection = yield* readGroupProjection(sql);
-        passedOn = yield* passOnAnswers(sql, threadId, projection);
+        const answers = yield* passOnAnswers(sql, threadId, projection);
+        passedOn = answers.passedOn;
+        const waiting = yield* encodeNumbers(answers.waiting);
         yield* sql`DELETE FROM orchestration_goal_updates
-          WHERE thread_id = ${threadId} AND delivery_id IS NULL`;
+          WHERE thread_id = ${threadId} AND delivery_id IS NULL
+            AND update_id NOT IN (SELECT value FROM json_each(${waiting}))`;
         return projection.memberships.flatMap(({ thread, watch }) =>
           thread.threadId === threadId && watch !== undefined ? [watch.id] : [],
         );
@@ -432,6 +435,7 @@ const make = Effect.gen(function* () {
         Stream.runForEach(engine.streamDomainEvents, (event) =>
           following.has(event.threadId) &&
           (event.type === "thread.unsnoozed" ||
+            event.type === "thread.unarchived" ||
             event.type === "runtime-request.updated" ||
             (event.type === "turn-item.updated" && event.payload.type === "secret_request") ||
             (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)))
