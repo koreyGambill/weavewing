@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
+  type TurnOrigin,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -13,6 +14,8 @@ export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning";
   readonly text: string;
   readonly createdAt: string;
+  /** Who sent a user-role message; absent, the user wrote it. */
+  readonly origin?: TurnOrigin;
 }
 
 export function importedMessageEvents(input: {
@@ -54,8 +57,15 @@ export function importedMessageEvents(input: {
       turnItemEvent({ ...common, type: "reasoning", text: input.message.text, streaming: false }),
     ];
   }
+  const { origin } = input.message;
+  const fromUser =
+    input.message.role === "user" && (origin === undefined || origin.kind === "user");
+  const sent = {
+    createdBy: fromUser ? ("user" as const) : ("agent" as const),
+    ...(input.message.role === "user" && origin !== undefined ? { origin } : {}),
+  };
   const message: OrchestrationV2ConversationMessage = {
-    createdBy: input.message.role === "user" ? "user" : "agent",
+    ...sent,
     creationSource: "server",
     id: messageId,
     threadId: input.threadId,
@@ -72,7 +82,7 @@ export function importedMessageEvents(input: {
     input.message.role === "user"
       ? {
           ...common,
-          createdBy: "user",
+          ...sent,
           creationSource: "server",
           type: "user_message",
           messageId,

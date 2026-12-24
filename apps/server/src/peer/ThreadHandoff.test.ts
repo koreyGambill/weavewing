@@ -75,6 +75,7 @@ import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { stopHoldsQueuedMessage } from "../orchestration-v2/NotificationMailbox.ts";
 import { threadHasHeldQueuedRun, threadUnchangedSince } from "../orchestration-v2/threadWork.ts";
+import { historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 import * as XwingEnvironmentPull from "./XwingEnvironmentPull.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
@@ -392,10 +393,14 @@ it.effect("imports portable dialogue once and fences retries to the sending link
       interactionMode: "plan",
     });
     expect(projection.visibleTurnItems.map(({ item }) => item)).toMatchObject([
-      { type: "user_message", text: input.messages[0].text, runId: null },
+      { type: "user_message", text: input.messages[0].text, runId: null, createdBy: "agent" },
       { type: "assistant_message", text: input.messages[1].text, runId: null },
     ]);
     expect(projection.runs).toEqual([]);
+    // The source named no sender, so nothing here says that the user wrote it.
+    expect(historicalMessage(projection.visibleTurnItems[0]!.item, null)?.sender).toBe(
+      "an unknown sender, possibly the user",
+    );
     expect(yield* projections.getThreadShell(first.targetThreadId)).toMatchObject({
       continuedFrom: { ...source, environmentLabel: origin.label },
     });
@@ -495,9 +500,14 @@ it.effect("archives only after the linked server accepts the conversation", () =
   // delivery would differ.
   let holds: "sent" | "older" = "older";
   const remoteThread = ThreadId.make("arrived");
+  // The thread came from a source that named no senders, and moves on saying so.
+  const sentMessages = [
+    { ...input.messages[0], origin: { kind: "system", event: "sender unknown" } },
+    input.messages[1],
+  ];
   const conversation = {
     title: source.title,
-    history: historyOf(input.messages),
+    history: historyOf(sentMessages),
     modelSelection: project.defaultModelSelection,
     runtimeMode: "approval-required",
   };
@@ -532,7 +542,7 @@ it.effect("archives only after the linked server accepts the conversation", () =
               uploads.findLast(({ url }) => url === `http://laptop.test${link.relativeUrl}`)!.bytes,
             ).toString("utf8"),
           );
-        expect(unpacked(historyLink)).toEqual(input.messages);
+        expect(unpacked(historyLink)).toEqual(sentMessages);
         expect(unpacked(recordsLink)).toEqual({
           questions: [],
           checklist: { items: [], summaryNotes: "", childPreamble: "" },

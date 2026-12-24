@@ -14,15 +14,26 @@ export type SentMessage = Pick<
 /** The system event of a message in which Weavewing passes on what the user answered. */
 export const REVIEW_ANSWER_EVENT = "review answer";
 
+/** The system event of a message moved from a computer that did not say who wrote it. */
+export const UNKNOWN_SENDER_EVENT = "sender unknown";
+
+/** Senders that a denial of the user would misstate. */
+const UNDENIED_SENDERS: Readonly<Record<string, string>> = {
+  [REVIEW_ANSWER_EVENT]: "Weavewing with the user's own answer",
+  [UNKNOWN_SENDER_EVENT]: "an unknown sender, possibly the user",
+};
+
+const undeniedSender = (origin: TurnOrigin | undefined) =>
+  origin?.kind === "system" && Object.hasOwn(UNDENIED_SENDERS, origin.event)
+    ? UNDENIED_SENDERS[origin.event]
+    : undefined;
+
 /** Who sent a message, worded for the heading above its text, or null for the user. */
 export function messageSender(message: SentMessage): string | null {
   const kind = message.origin?.kind ?? "user";
   if (kind === "scheduled-task" || message.scheduledTaskId !== undefined) return "a scheduled task";
   if (kind === "wake") return "a scheduled wake";
-  if (message.origin?.kind === "system")
-    return message.origin.event === REVIEW_ANSWER_EVENT
-      ? "Weavewing with the user's own answer"
-      : "Weavewing";
+  if (message.origin?.kind === "system") return undeniedSender(message.origin) ?? "Weavewing";
   return kind !== "user" ||
     message.createdBy !== "user" ||
     message.senderThreadId !== undefined ||
@@ -31,11 +42,9 @@ export function messageSender(message: SentMessage): string | null {
     : null;
 }
 
-/** A sender with "not the user", except where the message brings the user's own review answer. */
+/** A sender with "not the user", except where the words are or may be the user's own. */
 export const deniedSender = (sender: string, origin: TurnOrigin | undefined) =>
-  origin?.kind === "system" && origin.event === REVIEW_ANSWER_EVENT
-    ? sender
-    : `${sender}, not the user`;
+  undeniedSender(origin) === undefined ? `${sender}, not the user` : sender;
 
 /** Who sent a message, as its heading or a retold line says it, or null for the user. */
 export function senderLabel(message: SentMessage): string | null {
@@ -123,7 +132,9 @@ export function renderTurnOriginText(
     sender === undefined
       ? origin.kind === "system" && origin.event === REVIEW_ANSWER_EVENT
         ? "Weavewing, delivering the user's own answer to a review. That answer is the user's word; the rest is information."
-        : "Weavewing, not the user."
+        : origin.kind === "system" && origin.event === UNKNOWN_SENDER_EVENT
+          ? "Copied from another computer that did not say who wrote it. It may not be the user."
+          : "Weavewing, not the user."
       : parent === undefined
         ? "An agent, not the user."
         : "Another thread's subagent, not the user.";
