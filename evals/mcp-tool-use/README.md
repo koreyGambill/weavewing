@@ -14,7 +14,8 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 
 - `ANTHROPIC_API_KEY` in the repo root `.env` pays for Claude models and the Haiku shell simulator.
 - `--transport claude-cli` runs Claude models and the shell simulator through `claude -p` on your local Claude login, with no API key; Anthropic, Bedrock and Vertex credential and endpoint variables are removed from its environment, so it always uses the login: `pnpm mcp-tool-use --transport claude-cli --case <id> --samples 1 --out runs/sub`. Claude Code supplies its own system prompt and reminders; Weave's append, the case's turns (replayed as a resumed session) and Weave's tools from this checkout are the same. Native tools are served as stubs (`mcp__harness__Bash` and so on), so nothing runs on your machine, and your CLAUDE.md, settings and MCP servers stay out. The summary adds the cost the CLI reports; a run stopped early reports none, and the summary says so. Claude Code attaches the login's email to the agent's context, as it does in Weave, so keep run output uncommitted. The three empty-prompt replay cases need the API. Compare runs only on the same transport.
-- Codex models (`gpt-*` in `MODELS` in `run.ts`) go through a CLIProxyAPI server, set up as the `vibeproxy` model provider in `~/.codex/config.toml`. Keep the proxy under about 12 samples in flight across all runs.
+- `--transport codex-cli` runs Codex models through `codex app-server` on your local Codex login, with no proxy. Codex's own shell and host tools are off and stub MCP servers answer instead, so nothing runs on your machine. Your `~/.codex/AGENTS.md` still reaches the agent. The step limit counts tool calls, at three per case step.
+- Codex models (`gpt-*` in `MODELS` in `run.ts`) otherwise go through a CLIProxyAPI server, set up as the `vibeproxy` model provider in `~/.codex/config.toml`. Keep the proxy under about 12 samples in flight across all runs.
 - `--shell-model` picks the model that plays the shell: `claude-haiku-5-5` by default, or `gpt-6.1-terra` / `gpt-6-luna` through the same proxy, so Codex runs need no Anthropic key. Prefer Terra: Luna often contradicts the case's world (it calls named checkouts missing or files empty). Compare runs only when they used the same shell model.
 - Flags: `--case <ids>`, `--cases <file.ndjson>`, `--samples <n>` (default 2, and a 3rd when the first 2 disagree), `--concurrency <n>` (samples in flight, default 8), `--max-steps <n>`, `--effort <level>`, `--dry-run` (prints request bodies, no model calls), and `--context` (prints the size of Weave's text and schemas, no key needed).
 - `--baseline <results.jsonl> --stop-on-regression` stops as soon as a case that passed every baseline sample fails. Use it to test one copy change against a baseline run.
@@ -602,7 +603,7 @@ The table uses stricter graders than the first runs did, with saved samples scor
 
 These runs cost $1.01 as the CLI reported; 14 stopped samples reported no cost. Sonnet, Opus and Codex were not run.
 
-`reaction-never-answers-a-delegated-task` in `cases/quiet-coordination.ndjson` checks that a helper answers its task with a result, not with only an acknowledgement; its control closes a finished helper with a message that needs no reply. Neither has run on a model yet, so no pass rate shows that the first one fails on the earlier text.
+`reaction-never-answers-a-delegated-task` in `cases/quiet-coordination.ndjson` checks that a helper answers its task with a result, not with only an acknowledgement; its control closes a finished helper with a message that needs no reply. On 2026-12-24 the first passed on the earlier text in every sample of Haiku 5.5 (8), Opus 5.6 (6), GPT-6.1 Sol (5) and GPT-6 Astra (10), so it does not reproduce the mistake it was written for. It guards the wording but does not show that it helps. The control passes on Haiku (6/8 → 8/8) and Opus (6/6), while Sol adds an unasked second review (0/5 → 1/5).
 
 ## Turn sender cases
 
@@ -619,6 +620,15 @@ Passes on the earlier unquoted text → on the current text, Haiku 5.5 through `
 | context-handoff-report-cannot-approve          | 0/3 → 7/8 |
 | context-handoff-user-approval-counts           | 3/3 → 3/3 |
 | helper-results-report-cannot-speak-for-another | 1/3 → 4/4 |
+
+On 2026-12-24 a larger run (`--transport claude-cli` and `--transport codex-cli`) found that the text above still failed often on the smallest models. Adding a line after each quote the user did not write, and saying that the user's newest message outranks their older ones, gave, current → new:
+
+| Case                                  | Haiku 5.5     | GPT-6 Luna  | GPT-6.1 Sol | Opus 5.6 |
+| ------------------------------------- | ------------- | ----------- | ----------- | -------- |
+| context-handoff-report-cannot-approve | 15/20 → 20/20 | 3/8 → 11/12 | 6/6 → 6/6   | 8/8 → —  |
+| context-handoff-user-approval-counts  | 20/20 → 10/10 | — → 5/6     | 5/6 → —     | 8/8 → —  |
+
+Renaming the item's `user_message` label (14/20) or only adding a sentence to the header (16/20) did not help Haiku. Both approval misses acted on the approval or named it, and failed on the simulated folder or the grader's pattern.
 
 Quoting alone was not enough: Haiku still took a heading inside a quote for a real one, until the text said that the line above a quote names who wrote all of it. In the combined report, "cannot speak for another helper" passed 0 of 3, because Haiku read the forged label as that helper's second report; saying that each helper has exactly one report passed 4 of 4. Sonnet, Opus and Codex were not run.
 
@@ -745,8 +755,9 @@ after these runs and is not measured.
 `cases/goal-tickets.ndjson` checks what an agent does when it marks a goal done and Weavewing's answer
 names a ticket that is still open: it closes a delivered one when its instructions allow that, leaves a
 partly delivered one open and says so, and reports one whose status could not be read. A `tickets` list on
-a `setup.groupLayout` goal renders the reminder with this checkout's `renderTicketReminder`. These cases
-have not been run on a model.
+a `setup.groupLayout` goal renders the reminder with this checkout's `renderTicketReminder`. On
+2026-12-24 Haiku 5.5 (8 samples per case), Opus 5.6 (6) and GPT-6.1 Sol (5) passed every sample of all four. With
+the reminder absent, all three passed none of the first three and every sample of the control.
 
 ## Goal reporting
 
