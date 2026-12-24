@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@weave/contracts";
 import { quotedText } from "./quotedText.ts";
 import {
+  deniedSender,
   helperReportsText,
   messageSender,
   renderTurnOriginText,
@@ -281,7 +282,8 @@ export const missingUserMessagesNote = (
 /** The sender and references on one line, then what they wrote as one quoted line. */
 function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
   const sender = historicalSender(message);
-  const from = sender === null ? message.role : `message from ${sender}, not the user`;
+  const from =
+    sender === null ? message.role : `message from ${deniedSender(sender, message.origin)}`;
   return withTurnOriginPrefix(
     message.text,
     message.origin,

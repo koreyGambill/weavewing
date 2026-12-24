@@ -31,14 +31,16 @@ export function messageSender(message: SentMessage): string | null {
     : null;
 }
 
+/** A sender with "not the user", except where the message brings the user's own review answer. */
+export const deniedSender = (sender: string, origin: TurnOrigin | undefined) =>
+  origin?.kind === "system" && origin.event === REVIEW_ANSWER_EVENT
+    ? sender
+    : `${sender}, not the user`;
+
 /** Who sent a message, as its heading or a retold line says it, or null for the user. */
 export function senderLabel(message: SentMessage): string | null {
   const sender = messageSender(message);
-  if (sender === null) return null;
-  const { origin } = message;
-  // Its body tells the user's answer from the rest, so the label must not deny it.
-  const bringsAnswer = origin?.kind === "system" && origin.event === REVIEW_ANSWER_EVENT;
-  return `Message from ${sender}${bringsAnswer ? "" : ", not the user"}`;
+  return sender === null ? null : `Message from ${deniedSender(sender, message.origin)}`;
 }
 
 /**

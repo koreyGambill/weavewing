@@ -1850,6 +1850,12 @@ it.effect("names an outside program and never lets it act as the user", () =>
 
     const ownWatch = { groupId: third, threadId: parentThread } as const;
     yield* run({ type: "membership.add", ...ownWatch, relation: "watches" }, asLead);
+    const reviewId = (n: number) => GoalReviewId.make(`00000000-0000-4000-8000-00000000080${n}`);
+    const offered = { groupId: second, reviewId: reviewId(1) } as const;
+    yield* run(
+      { type: "group.offer-review", ...offered, offer: { question: "Is it clear?" } },
+      asLead,
+    );
     const watchedBefore = yield* groups.list();
     const report = { kind: "review", summary: "Looks right", result: "passed" } as const;
     for (const command of [
@@ -1873,6 +1879,20 @@ it.effect("names an outside program and never lets it act as the user", () =>
       { type: "group.set-status", groupId: second, status: "done" },
       { type: "group.set-lead", groupId: first, threadId: null },
       { type: "group.add-evidence", groupId: second, report },
+      {
+        type: "group.offer-review",
+        groupId: second,
+        reviewId: reviewId(2),
+        offer: { question: "Is it fast?" },
+      },
+      { type: "group.withdraw-review", ...offered },
+      { type: "group.answer-review", ...offered, answer: { kind: "good" } },
+      { type: "group.answer-review", ...offered, answer: { kind: "no_need" } },
+      {
+        type: "group.answer-review",
+        ...offered,
+        answer: { kind: "off", pins: [], note: "Ship it anyway." },
+      },
     ] satisfies GroupCommand[])
       assert.equal(yield* refused(command), "program-not-allowed", command.type);
     assert.equal(

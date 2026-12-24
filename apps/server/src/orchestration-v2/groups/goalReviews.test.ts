@@ -98,6 +98,12 @@ it.effect("lets nobody but the user answer", () =>
       assert.equal(yield* decide(answer({ kind }), agent("a"), open), "review-user-only");
       assert.equal(yield* decide(answer({ kind }), { kind: "user" }, open), "answered");
     }
+    // The review's own rules refuse an outside program too, should it ever get this far.
+    const program = { kind: "system", program: "Release bot" } as const;
+    assert.equal(yield* decide(answer({ kind: "good" }), program, open), "review-user-only");
+    assert.equal(yield* decide(offer("Fast?"), program), "review-agent-only");
+    const withdraw = { type: "group.withdraw-review", groupId: goal.id, reviewId: id(1) } as const;
+    assert.equal(yield* decide(withdraw, program, open), "review-agent-only");
     const empty = { kind: "off", pins: [{ file: 0, x: 0, y: 0, note: " " }], note: "" } as const;
     assert.equal(yield* decide(answer(empty), { kind: "user" }, open), "review-empty");
     const nowhere = { ...empty, pins: [{ file: 1, x: 0, y: 0, note: "Here" }] };
