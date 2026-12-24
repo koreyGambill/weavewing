@@ -654,7 +654,8 @@ it("counts an arc's offered reviews apart from what it needs, and opens them", a
     .toBeVisible();
   const arc = heading.getByRole("button", { name: "Led arc", exact: true });
   expect(arc.element().getAttribute("aria-description")).not.toMatch(/review/i);
-  await eye.click();
+  // Rows still settle at the start, and the sidebar ignores a pointer on one that just moved.
+  await act(() => (eye.element() as HTMLElement).click());
   await expect.element(page.getByRole("dialog").getByText("Review 1 of 2")).toBeVisible();
   await userEvent.keyboard("{Escape}");
   // The press did not fold the arc.
