@@ -178,6 +178,7 @@ import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./context
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
+  STALL_NOTICE_MESSAGE_PREFIX,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -3084,6 +3085,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return false;
     const source = notification.source;
     const threadId = projection.thread.id;
+    // Its reactor withdraws one that is answered or active again; this covers tasks that ended
+    // while the server was down.
+    if (messageId.startsWith(STALL_NOTICE_MESSAGE_PREFIX)) {
+      const { subagents } = yield* projectionStore
+        .getThreadRecords(threadId, ["subagents"], { subagentIds: source.taskIds })
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      return (
+        subagents.length > 0 && subagents.every((task) => !isOrchestrationV2WorkActive(task.status))
+      );
+    }
     const task =
       projection.subagents.find((candidate) => source.taskIds.includes(candidate.id)) ??
       // Command projections omit settled tasks whose result was already handed over.
