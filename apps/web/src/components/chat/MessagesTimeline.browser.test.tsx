@@ -1496,6 +1496,31 @@ describe("MessagesTimeline messages", () => {
     });
   });
 
+  it("opens at the end with the view filled and few rows beyond it", async () => {
+    setup();
+    const replies = Array.from({ length: 40 }, (_, index) =>
+      message(`Reply ${index}\n\n${"line\n\n".repeat(4)}`, { role: "assistant" }, `r-${index}`),
+    );
+    let mounted = 0;
+    const observer = new MutationObserver(() => {
+      mounted = Math.max(mounted, document.querySelectorAll("[data-timeline-row-id]").length);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    await using screen = await renderTimeline(replies);
+    const rows = () =>
+      [...screen.container.querySelectorAll("[data-timeline-row-id]")].map((row) =>
+        row.getBoundingClientRect(),
+      );
+    const view = screen.container.getBoundingClientRect();
+    const inView = () => rows().filter((row) => row.bottom > view.top && row.top < view.bottom);
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("Reply 39");
+      expect(Math.min(...inView().map((row) => row.top))).toBeLessThanOrEqual(view.top);
+    });
+    observer.disconnect();
+    expect(mounted - inView().length).toBeLessThanOrEqual(4);
+  });
+
   it("keeps rows in item order after a reload or thread switch, before any timer runs", async () => {
     setup();
     // NVDA's browse mode keeps the first DOM order it reads, so a timer that sorts rows later is too late.
