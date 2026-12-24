@@ -99,6 +99,8 @@ const runSequence = (
     readonly replies?: Readonly<Record<number, string>>;
     readonly nativeRetry?: "tight" | "fresh-usage";
     readonly userFirst?: boolean;
+    /** Acknowledges prompts, except these runs', which end before the provider reads them. */
+    readonly unreadRunOrdinals?: ReadonlySet<number>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -117,6 +119,12 @@ const runSequence = (
         capturedTurns,
         nativeThreadGeneration,
         refuseStarts,
+        ...(options.unreadRunOrdinals === undefined
+          ? {}
+          : {
+              unreadRunOrdinals: options.unreadRunOrdinals,
+              failedRunOrdinals: options.unreadRunOrdinals,
+            }),
         ...(options.nativeRetry !== undefined
           ? {
               injectedHistory,
@@ -367,6 +375,21 @@ it.effect("does not replay again after the turn that carried it is restarted", (
     assert.lengthOf(turns, 4);
     assert.include(turns[2]!, "<weave_chat_replay>");
     assert.equal(turns[3], "turn-4 Continue.");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("replays again after a prompt the provider never read, then no more", () =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [...SEQUENCE, { kind: "send", text: "turn-5 Continue." }],
+      "unread",
+      { unreadRunOrdinals: new Set([3]) },
+    );
+    assert.deepEqual(
+      turns.map((turn) => turn.includes("<weave_chat_replay>")),
+      [false, false, true, true, false],
+    );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

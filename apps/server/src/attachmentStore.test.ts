@@ -3,6 +3,9 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { ChatAttachmentId } from "@weave/contracts";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -15,7 +18,10 @@ import {
   parseThreadSegmentFromAttachmentId,
   sweepStalePendingAttachments,
   threadHtmlRenderAttachmentIds,
+  toSafeThreadAttachmentSegment,
 } from "./attachmentStore.ts";
+
+const isChatAttachmentId = Schema.is(ChatAttachmentId);
 
 describe("attachmentStore", () => {
   it("derives stable attachment ids for idempotent message retries", () => {
@@ -57,6 +63,26 @@ describe("attachmentStore", () => {
     expect(dotted).not.toBe(dashed);
     expect(dotted && parseThreadSegmentFromAttachmentId(dotted)).toBe("thread-a");
     expect(dashed && parseThreadSegmentFromAttachmentId(dashed)).toBe("thread-a");
+  });
+
+  it("tells delegated siblings' files apart while an old id still opens for its thread", () => {
+    const parent = `thread:delegated-task:command%3Amcp%3A${"a".repeat(36)}%3Adelegate-task%3A`;
+    const [first, second] = [`${parent}first`, `${parent}second`];
+    const sharedSegment = toSafeThreadAttachmentSegment(first)!;
+    expect(toSafeThreadAttachmentSegment(second)).toBe(sharedSegment);
+
+    const created = [
+      createAttachmentId(first, "html")!,
+      createDeterministicAttachmentId(first, "k")!,
+    ];
+    for (const id of created) {
+      expect(isChatAttachmentId(id)).toBe(true);
+      expect(attachmentBelongsToThread(id, first)).toBe(true);
+      expect(attachmentBelongsToThread(id, second)).toBe(false);
+    }
+    const old = `${sharedSegment}-00000000-0000-4000-8000-000000000001-html`;
+    expect(attachmentBelongsToThread(old, first)).toBe(true);
+    expect(attachmentBelongsToThread(old, "thread-1")).toBe(false);
   });
 
   it("parses exact thread segments from attachment ids without prefix collisions", () => {

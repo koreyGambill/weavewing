@@ -19,13 +19,14 @@ import { useState } from "react";
 import { readPrimaryEnvironmentTarget } from "../../environments/primary/target";
 import { randomUUID } from "../../lib/utils";
 import { groupEnvironment } from "../../state/groups";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { useGoalMutation } from "./state";
+import { groupMissingDocuments, useGoalMutation } from "./state";
 
 const isDocumentSource = Schema.is(GroupDocumentSource);
 const isExternalPath = Schema.is(ExternalGroupDocumentPath);
@@ -95,6 +96,12 @@ export function GroupDocuments({
   const [adding, setAdding] = useState(false);
   const [path, setPath] = useState("");
   const links = group.documentLinks ?? [];
+  const canRead = useAtomValue(groupMissingDocuments.permissionAtom(environmentId));
+  const missing = useEnvironmentQuery(
+    canRead && links.length > 0
+      ? groupMissingDocuments({ environmentId, input: { groupId: group.id } })
+      : null,
+  ).data;
   const source = { ...group.homeProject, kind: "project", path: path.trim() } as const;
   const external = source.path.startsWith("/") || source.path.startsWith("~/");
   const externalClosed = group.status === "done" || group.status === "dropped";
@@ -320,6 +327,11 @@ export function GroupDocuments({
                       ? `Full text pinned · ${choiceLabels[choice]} when unpinned`
                       : `${link.userChoice === undefined ? "Agent choice" : "Your choice"} · ${choiceLabels[choice]}`}
                   </span>
+                  {missing?.includes(link.id) && (
+                    <span className="block text-destructive">
+                      File missing. It was moved, deleted or can’t be read.
+                    </span>
+                  )}
                 </div>
                 {canEdit && (
                   <Menu>

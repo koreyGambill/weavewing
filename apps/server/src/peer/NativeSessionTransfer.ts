@@ -411,10 +411,7 @@ const make = Effect.gen(function* () {
   const canonicalCheckout = Effect.fn("NativeSessionTransfer.canonicalCheckout")(function* (
     cwd: string,
   ) {
-    const resolved =
-      platform === "linux"
-        ? cwd
-        : yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
+    const resolved = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
     return platform === "darwin" ? resolved.normalize("NFC") : resolved;
   });
 

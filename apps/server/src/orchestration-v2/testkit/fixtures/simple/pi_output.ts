@@ -36,16 +36,17 @@ export function assertPiSettledTokenUsage(
       ? [field(entry.frame, "data")]
       : [],
   );
-  // A turn keeps its first streamed input count; Pi's settled stats are cumulative.
-  const firstInputs: Array<unknown> = [];
+  // A turn keeps its first streamed input counts; Pi's settled stats are cumulative.
+  const firstInputs: Array<{ readonly input: number; readonly cached: unknown }> = [];
   let awaitingFirstInput = false;
   for (const entry of transcript.entries) {
     if (entry.type === "expect_outbound" && field(entry.frame, "type") === "prompt") {
       awaitingFirstInput = true;
     } else if (awaitingFirstInput && entry.type === "emit_inbound") {
-      const input = field(field(entry.frame, "usage"), "input");
+      const usage = field(entry.frame, "usage");
+      const input = field(usage, "input");
       if (typeof input === "number" && input > 0) {
-        firstInputs.push(input);
+        firstInputs.push({ input, cached: field(usage, "cacheRead") });
         awaitingFirstInput = false;
       }
     }
@@ -61,7 +62,8 @@ export function assertPiSettledTokenUsage(
       usedTokens: field(contextUsage, "tokens"),
       maxTokens: field(contextUsage, "contextWindow"),
       inputTokens: field(tokens, "input"),
-      firstInputTokens: firstInputs[index],
+      firstInputTokens: firstInputs[index]?.input,
+      firstCachedInputTokens: firstInputs[index]?.cached,
       cachedInputTokens: field(tokens, "cacheRead"),
       outputTokens: field(tokens, "output"),
     });

@@ -37,6 +37,7 @@ const REVIEWED_MEDIA_SINKS = {
   "apps/web/src/components/chat/ComposerStashMenu.tsx": "stashed data URLs",
   "apps/web/src/components/chat/MarkdownFileLink.tsx": "signed asset route",
   "apps/web/src/components/chat/QueuedRunsControl.tsx": "attachment thumbnails",
+  "apps/web/src/components/chat/SentContextBlocks.tsx": "the sent message's attachments",
   "apps/web/src/components/chat/SnapShotAttachmentDetails.tsx": "captured data URLs",
   "apps/web/src/components/chat/TimelineToolActivityIcon.tsx": "inline data favicons only",
   "apps/web/src/components/chat/TimelineWorkEntryRow.tsx": "tool output images via asset route",
@@ -48,6 +49,7 @@ const REVIEWED_MEDIA_SINKS = {
   "apps/web/src/components/files/AudioPreview.tsx": "signed asset route",
   "apps/web/src/components/files/extendedDocumentPreview.ts": "markup for sandboxed DocumentPages",
   "apps/web/src/components/files/NotebookPreview.tsx": "notebook data URLs",
+  "apps/web/src/components/initiative/GoalPictureGallery.tsx": "signed asset route",
   "apps/web/src/components/media/AttachmentImage.tsx": "attachments",
   "apps/web/src/components/media/mediaContent.ts": "comment only",
   "apps/web/src/components/media/MediaVideoPlayer.tsx": "sources its callers gate",
@@ -55,6 +57,10 @@ const REVIEWED_MEDIA_SINKS = {
   "apps/web/src/components/ProjectFavicon.tsx": "project favicons from the environment",
   "apps/web/src/components/pullRequest/pullRequestPresentation.tsx":
     "forge avatars (GitHub allowed)",
+  "apps/web/src/components/questions/NoteImageGlyphs.tsx":
+    "local composer files and sent attachments",
+  "apps/web/src/components/questions/VisualGridOptions.tsx":
+    "SVG data URLs, which load nothing as images",
   "apps/web/src/components/settings/MicrophoneTest.tsx": "local recording",
   "apps/web/src/components/settings/ProjectFaviconThumbnail.tsx": "project favicons",
   "apps/web/src/components/settings/ThemeSearchSection.tsx": "results of a user's Open VSX search",

@@ -3,17 +3,14 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The dev CLI uses the workspace filename hash and generates a local environment ID.
 import * as NodeCrypto from "node:crypto";
 import { ThreadWorkspace, type ThreadDesignOption } from "@weave/contracts";
-import { toSafeThreadAttachmentSegment } from "@weave/shared/attachmentIds";
-import {
-  parseAttachmentFileExtension,
-  parseThreadSegmentFromAttachmentId,
-} from "../src/attachmentStore.ts";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
+import { parseAttachmentFileExtension } from "../src/attachmentStore.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The default home is picked with a synchronous exists check.
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
+import * as HostProcess from "@weave/shared/HostProcess";
 import { resolveWorktreeWeaveHome } from "@weave/shared/devHome";
 import { defaultHomeDirName } from "@weave/shared/weaveHome";
 import * as Console from "effect/Console";
@@ -444,16 +441,14 @@ const readLeadWorkspace = Effect.fn("readLeadWorkspace")(function* (
     return yield* leadError("its workspace belongs to a different thread.")();
   }
 
-  const segment = toSafeThreadAttachmentSegment(threadId);
   const mocks: Array<LeadFile> = [];
   const copied = new Set<string>();
   // A pending question needs its pages; a settled one only shows "No picture" without them.
   const copyMock = Effect.fn("copyLeadMock")(function* (id: string | undefined, required: boolean) {
     if (id === undefined || copied.has(id)) return id;
     if (
-      segment === null ||
       !/^[a-zA-Z0-9_-]+$/.test(id) ||
-      parseThreadSegmentFromAttachmentId(id) !== segment ||
+      !attachmentBelongsToThread(id, threadId) ||
       parseAttachmentFileExtension(id) !== "html"
     ) {
       return undefined;
@@ -882,10 +877,14 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  const homeDirName = defaultHomeDirName((relative) =>
-    NodeFS.existsSync(path.join(NodeOS.homedir(), relative)),
+  const home = yield* HostProcess.HomeDirectory;
+  const sharedHome = path.resolve(
+    options.sharedHome ??
+      path.join(
+        home,
+        defaultHomeDirName((relative) => NodeFS.existsSync(path.join(home, relative))),
+      ),
   );
-  const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), homeDirName));
   const sourcePath = path.resolve(
     input.source ?? path.join(sharedHome, "userdata", "statev2.sqlite"),
   );

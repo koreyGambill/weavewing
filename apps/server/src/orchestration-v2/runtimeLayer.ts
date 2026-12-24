@@ -89,6 +89,7 @@ import * as GoalUpdateDelivery from "./groups/GoalUpdateDelivery.ts";
 import * as GoalLanes from "./groups/GoalLanes.ts";
 import * as GoalPhases from "./groups/GoalPhases.ts";
 import * as GroupService from "./groups/GroupService.ts";
+import * as ExternalDocumentRegistry from "../threadWorkspace/externalDocumentRegistry.ts";
 import * as QuestionTargets from "./groups/QuestionTargets.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -368,7 +369,9 @@ const layerTextGenerationProvided = TextGeneration.layer.pipe(
   Layer.provide(ProviderInstallationGate.layer),
 );
 const layerGroupServiceProvided = GroupService.layer.pipe(
-  Layer.provide(Layer.merge(layerEventSink, layerTicketTrackerProvided)),
+  Layer.provide(
+    Layer.mergeAll(layerEventSink, layerTicketTrackerProvided, ExternalDocumentRegistry.layer),
+  ),
 );
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(

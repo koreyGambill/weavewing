@@ -16,6 +16,7 @@ import {
   GoalFinding,
   GoalFindingUpdate,
   MAX_GOAL_RESULT_FILES,
+  withoutInvisibleCharacters,
   isIndefiniteThreadSnooze,
   GOAL_WAIT_OVER_HINT,
   CommandId,
@@ -1514,6 +1515,15 @@ function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][
     ...(waitsForGoalId === undefined ? {} : { waitsForGoalId }),
   };
 }
+
+/** A program chose its own name, so nothing in it may hide or break the line it is shown on. */
+const programName = ({ client }: Pick<McpInvocationScope, "client">) => {
+  const label = withoutInvisibleCharacters(client?.label ?? "").replaceAll(/\s+/g, " ");
+  const name = Array.from(label.trim()).slice(0, 100).join("").trim();
+  // U+2800 is a Braille pattern without dots, which Unicode counts as a visible symbol.
+  const isVisible = /[^\s\u2800\p{Default_Ignorable_Code_Point}\p{C}\p{M}]/u.test(name);
+  return isVisible ? name : "Unnamed program";
+};
 
 const decodeFindings = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -4893,6 +4903,17 @@ const make = Effect.gen(function* () {
                   ),
                 );
               } else {
+                const { source: named } = input;
+                if (named.kind === "artifact" && named.thread.threadId === parent.thread.id) {
+                  const { artifacts } = yield* threadWorkspace
+                    .get({ threadId: parent.thread.id })
+                    .pipe(Effect.mapError(threadManagementFailure));
+                  if (!artifacts.some(({ id }) => id === named.id))
+                    return yield* failure(
+                      "invalid_request",
+                      `This thread has no artifact with the id "${named.id}".`,
+                    );
+                }
                 source = {
                   type: "group.attach-document",
                   groupId,
@@ -4990,7 +5011,6 @@ const make = Effect.gen(function* () {
           );
           yield* assertLiveCallerForOtherThread(scope, parent, target);
           yield* assertTargetWithinLimits(limits, target.thread);
-          // Without a calling thread the change would count as the user's, who may subscribe anyone.
           if (parent === undefined && "relation" in input && input.relation === "watches")
             return yield* failure("target_required", "Watch from a Weavewing thread.");
           switch (input.action) {
@@ -5043,7 +5063,7 @@ const make = Effect.gen(function* () {
         });
         const actor =
           scope.thread === undefined
-            ? undefined
+            ? { kind: "system" as const, program: programName(scope) }
             : {
                 kind: "thread" as const,
                 threadId: scope.thread.threadId,
@@ -5053,7 +5073,7 @@ const make = Effect.gen(function* () {
           input.action === "set_status" &&
           input.status === "active" &&
           scope.capabilities.has("questions")
-            ? actor?.threadId
+            ? scope.thread?.threadId
             : undefined;
         const wasPaused =
           resumeThreadId !== undefined &&
@@ -5080,6 +5100,18 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        if (input.action === "set_status" && input.status === "done") {
+          const ticketReminder = yield* service
+            .ticketReminder(groupId)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not read a finished goal's tickets", { cause }).pipe(
+                  Effect.as(""),
+                ),
+              ),
+            );
+          return ticketReminder === "" ? result : { ...result, ticketReminder };
+        }
         if (!wasPaused || resumeThreadId === undefined) return result;
         // Read the committed state: a retry of an earlier resume changes nothing.
         const restoredQuestions = yield* Effect.all([

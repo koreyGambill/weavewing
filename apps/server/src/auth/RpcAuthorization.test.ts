@@ -77,6 +77,9 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.threadDefaultContextItem)).toBe(
       AuthFilesystemReadScope,
     );
+    expect(requiredScopeForRpcMethod(WS_METHODS.groupsMissingDocuments)).toBe(
+      requiredScopeForRpcMethod(WS_METHODS.projectsReadFile),
+    );
     for (const method of [
       ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff,
       ORCHESTRATION_V2_WS_METHODS.rewindWithSummary,

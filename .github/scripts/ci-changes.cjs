@@ -16,7 +16,7 @@ const INERT = [
 // does not, but repinning it must run release smoke, which stages the archive in the
 // release lockfile fixture; routing it through this every-package path matches mobile.
 const RUNS_EVERYTHING = [
-  /^packages\/shared\/src\/(HostProcess|testing\/(longTempDir|providerEnv))\.ts$/,
+  /^packages\/shared\/src\/(HostProcess|testing\/(longTempDir|providerEnv|realDataGuard))\.ts$/,
   /^apps\/mobile\/deps\//,
   /^apps\/web\/deps\//,
 ];

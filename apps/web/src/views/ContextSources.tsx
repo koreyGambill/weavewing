@@ -1,7 +1,7 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { goalInitiative } from "@weave/client-runtime/goals";
 import { questionCorrectionChains } from "@weave/client-runtime/state/thread-questions";
-import { type ScopedThreadRef } from "@weave/contracts";
+import { systemActorLabel, type ScopedThreadRef } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 
 import { openInitiative } from "../components/initiative/openInitiative";
@@ -117,7 +117,7 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
                   {group.leadThread && scopedThreadKey(group.leadThread) === key
                     ? " · Lead thread"
                     : link
-                      ? ` · ${link.relation === "watches" ? "Watch added" : "Linked"} by ${link.addedBy.kind === "user" ? "a person" : link.addedBy.kind === "thread" ? "a thread" : "the transfer"}`
+                      ? ` · ${link.relation === "watches" ? "Watch added" : "Linked"} by ${link.addedBy.kind === "user" ? "a person" : link.addedBy.kind === "thread" ? "a thread" : systemActorLabel(link.addedBy, "the transfer")}`
                       : ""}
                 </p>
               </li>
