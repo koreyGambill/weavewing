@@ -1,12 +1,14 @@
 import {
   CommandId,
+  isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
   type OrchestrationV2StoredEvent,
+  ProviderRequestKind,
   type RunId,
   type ThreadId,
 } from "@weave/contracts";
-import { waitingApprovals } from "@weave/shared/waitingApprovals";
+import { approvalAction, waitingApprovals } from "@weave/shared/waitingApprovals";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -14,16 +16,15 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
 import {
-  approvalKind,
   type DelegatedTaskStall,
   isHelperActivity,
   isRunningRun,
-  lastActionKind,
   taskLabel,
 } from "./delegatedTaskStall.ts";
 import { delegatedTaskIdForRun } from "./DelegatedTaskQuestionReactor.ts";
@@ -40,11 +41,15 @@ interface Watch {
   readonly threadId: ThreadId;
   readonly runId: RunId | undefined;
   readonly stall: DelegatedTaskStall;
+  /** What it waits to do, or what was recorded last, by kind only: the rest can hold secrets. */
+  readonly action: string;
   readonly since: DateTime.Utc;
   /** On the monotonic clock; infinite once handled. */
   dueAt: number;
   attempts: number;
 }
+
+const isApprovalKind = Schema.is(ProviderRequestKind);
 
 const monotonicMs = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n));
 
@@ -75,6 +80,14 @@ const make = Effect.gen(function* () {
     return waiting ? Effect.void : Effect.asVoid(Queue.offer(changed, undefined));
   };
 
+  const recordedKind = (event: OrchestrationV2StoredEvent["event"]) => {
+    if (event.type !== "turn-item.updated") return undefined;
+    const { type, status } = event.payload;
+    if (type === "user_message" || type === "notification") return undefined;
+    const kind = type === "command_execution" ? "command" : type.replaceAll("_", " ");
+    return `${kind} (${isOrchestrationV2WorkActive(status) ? "still running" : "finished"})`;
+  };
+
   // Runs for every domain event and reads nothing, so it cannot fail.
   const observe: DelegatedTaskStallReactor["Service"]["observe"] = Effect.fnUntraced(function* ({
     event,
@@ -83,7 +96,8 @@ const make = Effect.gen(function* () {
     const now = yield* monotonicMs;
     const threadId = nativeOwners.get(event.threadId) ?? event.threadId;
     const key = `silence:${threadId}`;
-    let runId = watches.get(key)?.runId;
+    const previous = watches.get(key);
+    let runId = previous?.runId;
     if (
       (event.type === "run.created" || event.type === "run.updated") &&
       event.threadId === threadId
@@ -101,6 +115,9 @@ const make = Effect.gen(function* () {
         threadId,
         runId,
         stall: { type: "silence", runId, sequence },
+        action:
+          recordedKind(event) ??
+          (previous?.runId === runId ? previous.action : "the start of its turn"),
         since: event.occurredAt,
         dueAt: now + SILENCE_MS,
       });
@@ -113,12 +130,15 @@ const make = Effect.gen(function* () {
     }
     if (event.type !== "runtime-request.updated") return;
     const requestKey = `approval:${event.payload.id}`;
-    if (waitingApprovals([event.payload]).length === 0) watches.delete(requestKey);
+    const request = event.payload;
+    if (waitingApprovals([request]).length === 0 || !isApprovalKind(request.kind))
+      watches.delete(requestKey);
     else if (!watches.has(requestKey))
       yield* setWatch(requestKey, {
         threadId: event.threadId,
         runId: event.runId,
         stall: { type: "approval", requestId: event.payload.id },
+        action: approvalAction({ requestKind: request.kind }),
         since: event.occurredAt,
         dueAt: now + APPROVAL_WAIT_MS,
       });
@@ -151,25 +171,12 @@ const make = Effect.gen(function* () {
       lead.thread.settledOverride === "settled"
     )
       return;
-    const { turnItems } = yield* projections.getThreadRecords(
-      watch.threadId,
-      ["turnItems"],
-      stall.type === "approval"
-        ? { turnItemTypes: ["approval_request"] }
-        : { turnItemRunIds: [stall.runId] },
-    );
     const name = `Delegated task${taskLabel(task)}`;
     const since = `${DateTime.formatIso(watch.since).slice(11, 16)} UTC`;
-    const request = turnItems.find(
-      (item): item is Extract<typeof item, { readonly type: "approval_request" }> =>
-        item.type === "approval_request" &&
-        stall.type === "approval" &&
-        item.requestId === stall.requestId,
-    );
     const text =
       stall.type === "approval"
-        ? `${name} (taskId ${taskId}) has waited since ${since} for the user to let it ${approvalKind(request)}. The request is open in thread ${watch.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.`
-        : `${name} (taskId ${taskId}) is still running, but nothing has happened in it since ${since}. The last thing recorded is ${lastActionKind(turnItems)}. It may be in a long command or stuck: read thread ${watch.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.`;
+        ? `${name} (taskId ${taskId}) has waited since ${since} for the user to let it ${watch.action}. The request is open in thread ${watch.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.`
+        : `${name} (taskId ${taskId}) is still running, but nothing has happened in it since ${since}. The last thing recorded: ${watch.action}. It may be in a long command or stuck: read thread ${watch.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.`;
     watch.attempts += 1;
     // Sending checks that the stall is still current, and so does the start of a queued message.
     yield* engine.dispatch({

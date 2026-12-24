@@ -11,7 +11,6 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
 } from "@weave/contracts";
-import { programSuffix } from "./delegatedTaskStall.ts";
 import { subagentHoldsCompletion } from "@weave/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { latestRootProviderFailure, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
@@ -192,7 +191,7 @@ const STOPPED_WORK_KIND = {
 
 /**
  * A task's result, led by the server stop that ended it when nothing continued it. Its background
- * work goes by kind and program: the recorded label can be a whole command.
+ * work goes by kind only: the recorded label can be a whole command.
  */
 export function serverStoppedTaskResult(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
@@ -204,13 +203,9 @@ export function serverStoppedTaskResult(
       ? (run.restartCancelledBackgroundWork ?? []).filter(isAwaitedWork)
       : [];
   if (!turnStopped && stopped.length === 0) return result;
-  const work = stopped.map(
-    ({ kind, label }) =>
-      `${STOPPED_WORK_KIND[kind]}${kind === "shell" || kind === "monitor" ? programSuffix(label) : ""}`,
-  );
-  const names = [...new Set(work)].map((name) => {
-    const count = work.filter((other) => other === name).length;
-    return count === 1 ? name : `${name} x${count}`;
+  const names = Object.entries(STOPPED_WORK_KIND).flatMap(([kind, name]) => {
+    const count = stopped.filter((work) => work.kind === kind).length;
+    return count === 0 ? [] : [count === 1 ? `a ${name}` : `${count} ${name}s`];
   });
   return [
     turnStopped
