@@ -597,13 +597,14 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           );
           yield* decodeShellResumable(decoded(fleetShellResumeHttp));
           const fleetShellResume = { http: fleetShellResumeHttp, rows: 0 };
-          // A cursor too old to replay gets the snapshot in the same answer.
-          const staleShellReload = yield* readShell(clientShellResumeQuery(sequence));
+          // A cursor that cannot resume, as from a database since restored, gets the snapshot at once.
+          const unknownCursor = fleetShell.snapshotSequence + 1;
+          const staleShellReload = yield* readShell(clientShellResumeQuery(unknownCursor));
           assert.equal(staleShellReload.rows, fleetShell.rows);
           // When that request fails, the socket tells the client to reload, with no snapshot.
           const staleShellResume = yield* open({
             shell: true,
-            afterSequence: sequence,
+            afterSequence: unknownCursor,
             httpSnapshotFallback: true,
           });
           assert.deepEqual(staleShellResume.kinds, ["snapshot-required"]);
