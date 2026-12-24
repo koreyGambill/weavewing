@@ -36,6 +36,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import type * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import type { OrchestrationEventStoreError } from "../persistence/Errors.ts";
 import type { RecentChange } from "../persistence/recentChanges.ts";
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
@@ -48,12 +49,9 @@ const SHELL_RESUME_MAX_GAP = 1_000;
 // Row counts do not bound large tool payloads; sum stored JSON bytes in SQL and snapshot above budget.
 const SHELL_REPLAY_PAYLOAD_BUDGET_BYTES = 8 * 1024 * 1024;
 
-/** Reading this many changed threads costs about as much as reading the whole list. */
-const SHELL_RESUME_MAX_CHANGES = 200;
-
 type ShellResumeEvents = Pick<
   OrchestrationEventStore.OrchestrationEventStore["Service"],
-  "prunedThroughSequence" | "getReplayStats" | "latestApplicationSequence" | "recentChangesBetween"
+  "prunedThroughSequence" | "getReplayStats" | "latestApplicationSequence" | "recentChangesSince"
 >;
 
 export type ShellResumePlan =
@@ -73,17 +71,21 @@ export type ShellResumePlan =
 export const planShellResume = Effect.fnUntraced(function* (
   events: ShellResumeEvents,
   afterSequence: number,
-) {
+  options: { readonly omitOlderSettled: boolean },
+): Effect.fn.Return<ShellResumePlan | null, OrchestrationEventStoreError> {
   const through = yield* events.latestApplicationSequence;
   const replay: ShellResumePlan = { kind: "replay", through };
   // A cursor at the head missed nothing, even where pruning has passed the head.
   if (afterSequence === through) return replay;
   if (afterSequence > through) return null;
   if (yield* canReplayShell(events, afterSequence, through)) return replay;
-  const changes = yield* events.recentChangesBetween({ afterSequence, through });
-  return changes === null || changes.length > SHELL_RESUME_MAX_CHANGES
-    ? null
-    : ({ kind: "changes", through, changes } satisfies ShellResumePlan);
+  // What commits after this is replayed from there by the live stream.
+  const recent = yield* events.recentChangesSince(afterSequence);
+  if (recent === null) return null;
+  // Such a list holds only the newest settled threads and counts the rest. When one moves, a thread
+  // that did not change can enter the list, and the counts change.
+  if (options.omitOlderSettled && recent.settledMoved) return null;
+  return { kind: "changes", through: recent.through, changes: recent.changes };
 });
 
 const canReplayShell = Effect.fnUntraced(function* (
@@ -116,11 +118,12 @@ const canReplayShell = Effect.fnUntraced(function* (
 export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(input: {
   readonly events: ShellResumeEvents;
   readonly resumeFrom: number | undefined;
+  readonly omitOlderSettled: boolean;
   readonly loadSnapshot: Effect.Effect<A, E, R>;
 }) {
   if (
     input.resumeFrom !== undefined &&
-    (yield* planShellResume(input.events, input.resumeFrom)) !== null
+    (yield* planShellResume(input.events, input.resumeFrom, input)) !== null
   ) {
     return { resumable: true as const };
   }

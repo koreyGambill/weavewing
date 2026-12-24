@@ -880,13 +880,11 @@ describe("omitUnchangedWaitingRows", () => {
 
 it.effect("plans how a returning client catches up", () =>
   Effect.gen(function* () {
-    const change = (sequence: number) => ({
-      sequence,
-      event: { threadId: ThreadId.make(`thread-${sequence}`) },
-    });
     const plan = (input: {
       readonly cursor: number;
-      readonly known: ReadonlyArray<ReturnType<typeof change>> | null;
+      readonly known: boolean;
+      readonly settledMoved?: boolean;
+      readonly omitOlderSettled?: boolean;
       readonly payloadBytes?: number;
       readonly prunedThrough?: number;
     }) =>
@@ -896,20 +894,32 @@ it.effect("plans how a returning client catches up", () =>
           prunedThroughSequence: Effect.succeed(input.prunedThrough ?? 0),
           getReplayStats: () =>
             Effect.succeed({ eventCount: 1, rawPayloadBytes: input.payloadBytes ?? 1 }),
-          recentChangesBetween: () => Effect.succeed(input.known),
+          recentChangesSince: () =>
+            Effect.succeed(
+              input.known
+                ? { changes: [], through: 20_000, settledMoved: input.settledMoved === true }
+                : null,
+            ),
         },
         input.cursor,
+        { omitOlderSettled: input.omitOlderSettled !== false },
       ).pipe(Effect.map((result) => result?.kind ?? "full list"));
-    const known = [change(19_000), change(20_000)];
-    const many = Array.from({ length: 201 }, (_, index) => change(19_000 + index));
+    const known = true;
+    const settledMoved = true;
 
     assert.deepEqual(
       yield* Effect.all({
-        nothingMissed: plan({ cursor: 20_000, known: null }),
+        nothingMissed: plan({ cursor: 20_000, known: false }),
         shortGap: plan({ cursor: 19_000, known }),
         longGap: plan({ cursor: 3_283, known }),
-        longGapBeforeTheServerStarted: plan({ cursor: 3_283, known: null }),
-        longGapWithManyChanges: plan({ cursor: 3_283, known: many }),
+        longGapUnknown: plan({ cursor: 3_283, known: false }),
+        longGapSettledMoved: plan({ cursor: 3_283, known, settledMoved }),
+        longGapSettledMovedWholeList: plan({
+          cursor: 3_283,
+          known,
+          settledMoved,
+          omitOlderSettled: false,
+        }),
         shortGapWithHugeEvents: plan({ cursor: 19_500, known, payloadBytes: 9 * 1024 * 1024 }),
         shortGapPruned: plan({ cursor: 19_500, known, prunedThrough: 19_800 }),
         cursorOfAnotherDatabase: plan({ cursor: 20_001, known }),
@@ -918,8 +928,9 @@ it.effect("plans how a returning client catches up", () =>
         nothingMissed: "replay",
         shortGap: "replay",
         longGap: "changes",
-        longGapBeforeTheServerStarted: "full list",
-        longGapWithManyChanges: "full list",
+        longGapUnknown: "full list",
+        longGapSettledMoved: "full list",
+        longGapSettledMovedWholeList: "changes",
         shortGapWithHugeEvents: "changes",
         shortGapPruned: "changes",
         cursorOfAnotherDatabase: "full list",

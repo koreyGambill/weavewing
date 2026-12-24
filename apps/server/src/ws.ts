@@ -1465,7 +1465,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                 enrichment: enrichmentRefreshes,
               });
             });
-      const plan = yield* planShellResume(applicationEvents, input.afterSequence);
+      const plan = yield* planShellResume(applicationEvents, input.afterSequence, {
+        omitOlderSettled: input.omitOlderSettled === true,
+      });
       if (plan === null) return yield* fromSnapshot;
       const highWater = plan.through;
 

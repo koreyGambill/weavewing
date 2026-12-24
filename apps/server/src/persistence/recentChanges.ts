@@ -1,84 +1,93 @@
-import type { ApplicationProjectEvent, ThreadId } from "@weave/contracts";
+import {
+  isListedThreadLineage,
+  type ApplicationProjectEvent,
+  type ApplicationStoredEvent,
+  type ThreadId,
+} from "@weave/contracts";
 
-/** The last event this process wrote about one thread or project, without its body. */
+/** The last event about one thread or project, without its body. */
 export type RecentChange =
   | { readonly sequence: number; readonly event: { readonly threadId: ThreadId } }
   | Pick<ApplicationProjectEvent, "sequence" | "aggregateKind" | "aggregateId" | "type">;
 
-/** Far more than one transaction writes, and than commits between reading the head and asking. */
-const REPLACED_KEPT = 4_096;
+export interface RecentChanges {
+  /** Oldest first. */
+  readonly changes: ReadonlyArray<RecentChange>;
+  /** The newest event they cover. */
+  readonly through: number;
+  /** Whether a thread entered or left the settled ones, or one of those changed. */
+  readonly settledMoved: boolean;
+}
+
+/** Reading this many changed threads costs about as much as reading the whole list. */
+const CHANGES_KEPT = 200;
+
+function movesSettled(stored: ApplicationStoredEvent): boolean {
+  if ("aggregateKind" in stored) return false;
+  const { event } = stored;
+  if (event.type === "thread.unsettled") return true;
+  return (
+    event.type.startsWith("thread.") &&
+    event.type !== "thread.visited" &&
+    event.type !== "thread.marked-unread" &&
+    "settledOverride" in event.payload &&
+    event.payload.settledOverride === "settled" &&
+    isListedThreadLineage(event.payload.lineage)
+  );
+}
 
 /**
- * Remembers which threads and projects changed since this process first wrote an event. One entry
- * each, so a client that was away for thousands of events can be told the few things to read again.
- * Whatever it cannot vouch for it answers with null.
+ * Remembers which threads and projects changed last, one entry each, so a client that was away for
+ * thousands of events can be told the few things to read again. Whatever it cannot vouch for it
+ * answers with null.
  */
 export function makeRecentChanges() {
+  /** The one that changed longest ago comes first. */
   const latest = new Map<string, RecentChange>();
-  /** What the newest writes replaced, oldest first, to look behind one or take it back. */
-  let replaced: Array<{
-    readonly sequence: number;
-    readonly key: string;
-    readonly previous: RecentChange | undefined;
-  }> = [];
-  /** Every event after this sequence is remembered. Null until the first write. */
-  let completeAfter: number | null = null;
-  let lastWritten = 0;
+  /** Every change after this sequence is remembered. */
+  let completeAfter = Number.POSITIVE_INFINITY;
+  let through = -1;
+  let settledMovedAt = 0;
 
-  const forget = (before: number) => {
-    latest.clear();
-    replaced = [];
-    completeAfter = before;
+  /** Takes events that have committed, in commit order. */
+  const record = (stored: ApplicationStoredEvent) => {
+    const { sequence } = stored;
+    if (sequence !== through + 1) {
+      // Events in between were not reported here, so nothing before this one is certain.
+      latest.clear();
+      completeAfter = sequence - 1;
+    }
+    through = sequence;
+    const project = "aggregateKind" in stored;
+    const key = project ? `project:${stored.aggregateId}` : `thread:${stored.event.threadId}`;
+    latest.delete(key);
+    latest.set(
+      key,
+      project
+        ? {
+            sequence,
+            aggregateKind: stored.aggregateKind,
+            aggregateId: stored.aggregateId,
+            type: stored.type,
+          }
+        : { sequence, event: { threadId: stored.event.threadId } },
+    );
+    if (movesSettled(stored)) settledMovedAt = sequence;
+    if (latest.size > CHANGES_KEPT) {
+      const [oldest, { sequence: forgotten }] = latest.entries().next().value!;
+      latest.delete(oldest);
+      completeAfter = forgotten;
+    }
   };
 
-  /** Call right after the insert, before its transaction commits. */
-  const record = (change: RecentChange) => {
-    const { sequence } = change;
-    // A rollback gives its numbers back, so the changes it had made never happened.
-    while (replaced.length > 0 && replaced.at(-1)!.sequence >= sequence) {
-      const { key, previous } = replaced.pop()!;
-      if (previous === undefined) latest.delete(key);
-      else latest.set(key, previous);
-      lastWritten = sequence - 1;
-    }
-    // Any other step is an event that something else wrote, about a thread unknown here.
-    if (completeAfter === null || sequence !== lastWritten + 1) forget(sequence - 1);
-    const key =
-      "aggregateKind" in change
-        ? `project:${change.aggregateId}`
-        : `thread:${change.event.threadId}`;
-    replaced.push({ sequence, key, previous: latest.get(key) });
-    if (replaced.length > 2 * REPLACED_KEPT) replaced = replaced.slice(-REPLACED_KEPT);
-    latest.set(key, change);
-    lastWritten = sequence;
-  };
+  const since = (afterSequence: number): RecentChanges | null =>
+    afterSequence < completeAfter || afterSequence > through
+      ? null
+      : {
+          changes: [...latest.values()].filter(({ sequence }) => sequence > afterSequence),
+          through,
+          settledMoved: settledMovedAt > afterSequence,
+        };
 
-  /** What changed after one sequence up to `through`, a committed one, oldest first. */
-  const between = (input: {
-    readonly afterSequence: number;
-    readonly through: number;
-  }): ReadonlyArray<RecentChange> | null => {
-    const { afterSequence, through } = input;
-    if (completeAfter === null || afterSequence < completeAfter || through > lastWritten) {
-      return null;
-    }
-    // Newer writes may still roll back, and hide what their threads did up to `through`.
-    const asOfThrough = new Map<string, RecentChange | undefined>();
-    let index = replaced.length;
-    while (index > 0 && replaced[index - 1]!.sequence > through) {
-      index -= 1;
-      asOfThrough.set(replaced[index]!.key, replaced[index]!.previous);
-    }
-    if (index === 0 && through < lastWritten && (replaced[0]?.sequence ?? 0) > through + 1) {
-      return null;
-    }
-    const changes: Array<RecentChange> = [];
-    for (const [key, newest] of latest) {
-      const change = asOfThrough.has(key) ? asOfThrough.get(key) : newest;
-      if (change !== undefined && change.sequence > afterSequence) changes.push(change);
-    }
-    return changes.sort((left, right) => left.sequence - right.sequence);
-  };
-
-  return { record, between };
+  return { record, since };
 }

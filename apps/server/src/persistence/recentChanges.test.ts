@@ -1,87 +1,85 @@
-import { ThreadId } from "@weave/contracts";
+import { type ApplicationStoredEvent, ThreadId } from "@weave/contracts";
 import { assert, it } from "@effect/vitest";
 
 import { makeRecentChanges } from "./recentChanges.ts";
 
-/** Repeatable, so a failing round can be run again by its seed. */
-const randomFrom = (seed: number) => {
-  let state = seed;
-  return (below: number) => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
-    return Math.floor((state / 2_147_483_648) * below);
+const change = (sequence: number, id: string, type = "node.updated", payload: object = {}) =>
+  ({
+    sequence,
+    event: { type, threadId: ThreadId.make(id), payload },
+  }) as unknown as ApplicationStoredEvent;
+
+it("names each thread that changed once, oldest first, up to the newest event", () => {
+  const recent = makeRecentChanges();
+  const since = (sequence: number) => {
+    const answer = recent.since(sequence);
+    return (
+      answer && [
+        answer.through,
+        ...answer.changes.map((entry) =>
+          "event" in entry ? `${entry.event.threadId}@${entry.sequence}` : "",
+        ),
+      ]
+    );
   };
-};
+  assert.isNull(since(0), "nothing published yet");
+  for (const [sequence, id] of [
+    [101, "a"],
+    [102, "b"],
+    [103, "a"],
+  ] as const) {
+    recent.record(change(sequence, id));
+  }
+  assert.deepEqual(since(100), [103, "b@102", "a@103"]);
+  assert.deepEqual(since(102), [103, "a@103"]);
+  assert.deepEqual(since(103), [103]);
+  assert.isNull(since(99), "from before the first event published here");
+  assert.isNull(since(104), "newer than anything published here");
 
-it.each(Array.from({ length: 40 }, (_, seed) => seed))(
-  "names every change a client missed, whatever is rolled back or dropped midway (seed %i)",
-  (seed) => {
-    const pick = randomFrom(seed + 1);
-    const changes = makeRecentChanges();
-    const threads = Array.from({ length: 12 }, (_, index) => ThreadId.make(`thread-${index}`));
-    let head = 500;
-    let answered = 0;
-    let unanswered = 0;
-    /** What a client still has to hear about: threads changed after the state it holds. */
-    const clients = [0, 1, 2].map(() => ({ cursor: head, missed: new Set<ThreadId>() }));
+  recent.record(change(105, "c"));
+  assert.isNull(since(103), "nobody reported event 104");
+  assert.deepEqual(since(104), [105, "c@105"]);
+});
 
-    for (let step = 0; step < 600; step++) {
-      const written = Array.from({ length: 1 + pick(4) }, () => threads[pick(threads.length)]!);
-      const rolledBack = pick(5) === 0;
-      written.forEach((threadId, index) =>
-        changes.record({ sequence: head + 1 + index, event: { threadId } }),
-      );
-      const ask = (client: (typeof clients)[number]) => {
-        const answer = changes.between({ afterSequence: client.cursor, through: head });
-        if (answer === null) {
-          unanswered += 1;
-          return;
-        }
-        answered += 1;
-        // Exactly what was missed: a rolled-back write changed nothing.
-        assert.sameMembers(
-          answer.map((change) => ("event" in change ? change.event.threadId : null)),
-          [...client.missed],
-        );
-        const named = answer.map((change) => ("event" in change ? change.event.threadId : null));
-        // The connection may drop after any item; the client then holds that item's sequence.
-        const received = pick(answer.length + 1);
-        for (const [index, change] of answer.slice(0, received).entries()) {
-          assert.isAbove(change.sequence, client.cursor);
-          assert.isAtMost(change.sequence, head);
-          client.cursor = change.sequence;
-          client.missed.delete(named[index]!);
-        }
-        if (received === answer.length) client.cursor = head;
-      };
-      // Before the commit, and before a rollback is noticed.
-      ask(clients[pick(clients.length)]!);
-      if (!rolledBack) {
-        for (const threadId of written) {
-          head += 1;
-          for (const client of clients) client.missed.add(threadId);
-        }
-      }
-      ask(clients[pick(clients.length)]!);
-    }
-    assert.strictEqual(answered, 1_200 - unanswered);
-    assert.isBelow(unanswered, 10);
-  },
-);
+it("keeps the 200 newest changes and does not answer for older ones", () => {
+  const recent = makeRecentChanges();
+  for (let sequence = 1; sequence <= 50_000; sequence++) {
+    recent.record(change(sequence, `thread-${sequence % 300}`));
+  }
+  assert.isNull(recent.since(49_799));
+  const answer = recent.since(49_800);
+  assert.lengthOf(answer?.changes ?? [], 200);
+  assert.strictEqual(answer?.changes[0]?.sequence, 49_801);
+});
 
-it("does not answer for what it did not see", () => {
-  const changes = makeRecentChanges();
-  const write = (sequence: number, id: string) =>
-    changes.record({ sequence, event: { threadId: ThreadId.make(id) } });
-  const between = (afterSequence: number, through: number) =>
-    changes.between({ afterSequence, through })?.map(({ sequence }) => sequence) ?? null;
-
-  assert.isNull(between(0, 0));
-  write(101, "a");
-  write(102, "b");
-  assert.deepEqual(between(100, 102), [101, 102]);
-  assert.isNull(between(99, 102), "before this process wrote anything");
-  assert.isNull(between(100, 103), "something else wrote event 103");
-  write(104, "c");
-  assert.isNull(between(102, 104), "event 103 is still unknown");
-  assert.deepEqual(between(103, 104), [104]);
+it("notices when the settled threads may have moved", () => {
+  const listed = { relationshipToParent: null };
+  const settled = { settledOverride: "settled", lineage: listed };
+  const moved = (type: string, payload: object) => {
+    const recent = makeRecentChanges();
+    recent.record(change(1, "a"));
+    recent.record(change(2, "a", type, payload));
+    return recent.since(1)?.settledMoved;
+  };
+  assert.deepEqual(
+    {
+      settled: moved("thread.settled", settled),
+      unsettled: moved("thread.unsettled", { settledOverride: "active", lineage: listed }),
+      archivedSettled: moved("thread.archived", settled),
+      visitedSettled: moved("thread.visited", settled),
+      archivedOpen: moved("thread.archived", { settledOverride: null, lineage: listed }),
+      settledHelper: moved("thread.settled", {
+        settledOverride: "settled",
+        lineage: { relationshipToParent: "subagent" },
+      }),
+    },
+    {
+      settled: true,
+      unsettled: true,
+      archivedSettled: true,
+      visitedSettled: false,
+      archivedOpen: false,
+      settledHelper: false,
+    },
+  );
 });
