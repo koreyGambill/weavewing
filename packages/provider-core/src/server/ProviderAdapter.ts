@@ -645,6 +645,8 @@ export interface ProviderAdapterV2TurnInput {
       | ReadonlyArray<{ readonly key: string; readonly label: string; readonly bytes: number }>
       | undefined;
   }) => Effect.Effect<void>;
+  /** Run once the provider shows it read the prompt, by an adapter that `acknowledgesPrompts`. */
+  readonly onPromptAcknowledged?: Effect.Effect<void>;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<
@@ -817,6 +819,11 @@ export interface ProviderAdapterV2SessionRuntime {
    * must keep Waiting.
    */
   readonly backgroundTasksEndWithProcess?: true;
+  /**
+   * Set only if `startTurn` can return before the provider read the prompt and the adapter runs
+   * `onPromptAcknowledged` when it did. Without it, a started turn counts as read.
+   */
+  readonly acknowledgesPrompts?: true;
   readonly getModelContextWindow?: (
     modelSelection: ModelSelection,
     cwd?: string | null,

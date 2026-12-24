@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
@@ -31,6 +32,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -100,6 +102,7 @@ const layer = Groups.layer.pipe(
     Layer.mergeAll(
       orchestration,
       database,
+      NodeServices.layer,
       Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
       Layer.mock(TicketTracker)({
@@ -127,7 +130,10 @@ const layer = Groups.layer.pipe(
   ),
 );
 
-const createProject = Effect.fn("groupTest.createProject")(function* (id: ProjectId) {
+const createProject = Effect.fn("groupTest.createProject")(function* (
+  id: ProjectId,
+  workspaceRoot = `/workspace/${id}`,
+) {
   const sink = yield* EventSinkV2;
   const acceptedAt = yield* DateTime.now;
   const timestamp = DateTime.formatIso(acceptedAt);
@@ -150,7 +156,7 @@ const createProject = Effect.fn("groupTest.createProject")(function* (id: Projec
       payload: {
         projectId: id,
         title: id,
-        workspaceRoot: `/workspace/${id}`,
+        workspaceRoot,
         defaultModelSelection: null,
         scripts: [],
         createdAt: timestamp,
@@ -164,6 +170,7 @@ const createThread = Effect.fn("groupTest.createThread")(function* (
   threadId: ThreadId,
   project = projectId,
   groupSource?: GroupThreadSource,
+  worktreePath: string | null = null,
 ) {
   const engine = yield* OrchestratorV2;
   return yield* engine.dispatch({
@@ -176,7 +183,7 @@ const createThread = Effect.fn("groupTest.createThread")(function* (
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
-    worktreePath: null,
+    worktreePath,
     createdBy: "user",
     creationSource: "web",
     ...(groupSource === undefined ? {} : { groupSource }),
@@ -2679,10 +2686,16 @@ it.effect(
   "persists versioned goal decisions with atomic conflicts and historical attribution",
   () =>
     Effect.gen(function* () {
-      yield* createProject(projectId);
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "group-documents-" });
+      yield* fs.makeDirectory(`${root}/docs`);
+      yield* fs.writeFileString(`${root}/docs/design.md`, "Design");
+      yield* fs.makeDirectory(`${root}/worktree/docs`, { recursive: true });
+      yield* fs.writeFileString(`${root}/worktree/docs/draft.md`, "Draft");
+      yield* createProject(projectId, root);
       yield* createProject(anotherProjectId);
       yield* createThread(parentThread);
-      yield* createThread(memberThread);
+      yield* createThread(memberThread, projectId, undefined, `${root}/worktree`);
       yield* createThread(thirdThread, anotherProjectId);
       const service = yield* groupsAsUser;
       const actor = { kind: "thread", environmentId, threadId: parentThread } as const;
@@ -2743,17 +2756,24 @@ it.effect(
         choice: "full",
       } as const;
       assert.isFalse(isDocumentSource({ ...source, path: "../design.md" }));
-      assert.strictEqual(
-        (yield* Effect.flip(
-          run("document-cross-project-actor", [attach], { ...actor, threadId: thirdThread }),
-        )).reason,
-        "document-link-scope",
-      );
-      assert.strictEqual(
-        (yield* Effect.flip(run("document-nonmember", [{ ...attach, groupId: second }], actor)))
-          .reason,
-        "document-link-scope",
-      );
+      // A refused caller learns nothing about the file: one that exists and one that does not get
+      // the same answer, also from a goal member of another project and for an unknown goal.
+      const missingFile = { ...source, path: "docs/missing.md" } as const;
+      const otherProject = { ...actor, threadId: thirdThread } as const;
+      for (const [name, command, by, reason] of [
+        ["cross-project-actor", attach, otherProject, "document-link-scope"],
+        ["nonmember", { ...attach, groupId: second }, actor, "document-link-scope"],
+        ["unknown-goal", { ...attach, groupId: third }, otherProject, "group-not-found"],
+      ] as const) {
+        for (const named of [source, missingFile]) {
+          assert.strictEqual(
+            (yield* Effect.flip(
+              run(`document-${name}:${named.path}`, [{ ...command, source: named }], by),
+            )).reason,
+            reason,
+          );
+        }
+      }
       assert.strictEqual(
         (yield* Effect.flip(
           run("document-foreign", [
@@ -2782,7 +2802,29 @@ it.effect(
         (yield* Effect.flip(run("agent-pin", [{ ...attach, userPinned: true }], actor))).reason,
         "document-link-user-controlled",
       );
-      yield* run("document-attach", [attach], actor);
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-missing", [{ ...attach, source: missingFile }], actor)))
+          .reason,
+        "document-not-found",
+      );
+      // Only a member's worktree has this one, so the goal can attach it and its arc cannot.
+      // The batch that adds that member to another goal can attach it there too.
+      const draft = { ...attach, source: { ...source, path: "docs/draft.md" } };
+      assert.strictEqual(
+        (yield* Effect.flip(run("document-draft-arc", [{ ...draft, groupId: first }]))).reason,
+        "document-not-found",
+      );
+      yield* run("document-draft-batch", [
+        { type: "membership.add", groupId: second, threadId: memberThread },
+        { ...draft, groupId: second },
+      ]);
+      assert.deepEqual(yield* service.missingDocuments(second), []);
+      const attached = yield* run("document-attach", [attach], actor);
+      assert.deepEqual(yield* service.missingDocuments(goalId), []);
+      yield* fs.remove(`${root}/docs/design.md`);
+      assert.deepEqual(yield* service.missingDocuments(goalId), [linkId]);
+      assert.deepEqual(yield* run("document-attach", [attach], actor), attached);
+      yield* fs.writeFileString(`${root}/docs/design.md`, "Design");
       assert.strictEqual(
         (yield* Effect.flip(
           run(
@@ -3002,7 +3044,11 @@ it.effect(
 
 it.effect("moves a goal and its subgoals to another initiative with everything they carry", () =>
   Effect.gen(function* () {
-    yield* createProject(projectId);
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "group-documents-" });
+    yield* fs.makeDirectory(`${root}/docs`);
+    yield* fs.writeFileString(`${root}/docs/tracing.md`, "Tracing");
+    yield* createProject(projectId, root);
     for (const thread of [parentThread, memberThread, thirdThread]) yield* createThread(thread);
     yield* (yield* OrchestrationEffectWorkerV2).drain();
     const groups = yield* groupsAsUser;

@@ -81,11 +81,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import {
-  parseThreadSegmentFromAttachmentId,
-  resolveAttachmentPath,
-  toSafeThreadAttachmentSegment,
-} from "../attachmentStore.ts";
+import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
+import { parseThreadSegmentFromAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { releaseClaimedAttachments } from "../orchestration-v2/AttachmentClaims.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -702,10 +699,8 @@ export const layer = Layer.effect(
       ) {
         return Effect.void;
       }
-      const ownSegment = toSafeThreadAttachmentSegment(threadId);
-      if (ownSegment === null) return Effect.void;
       const paths = message.attachments.flatMap((attachment) => {
-        if (parseThreadSegmentFromAttachmentId(attachment.id) !== ownSegment) return [];
+        if (!attachmentBelongsToThread(attachment.id, threadId)) return [];
         const path = resolveAttachmentPath({
           attachmentsDir: serverConfig.value.attachmentsDir,
           attachment,
@@ -2960,11 +2955,12 @@ export const layer = Layer.effect(
         task.threadId !== null &&
         task.message.attachments.length > 0
       ) {
-        const ownSegment = toSafeThreadAttachmentSegment(task.threadId);
-        const foreign = task.message.attachments.some((attachment) => {
-          const segment = parseThreadSegmentFromAttachmentId(attachment.id);
-          return segment !== null && segment !== ownSegment;
-        });
+        const { threadId } = task;
+        const foreign = task.message.attachments.some(
+          ({ id: attachmentId }) =>
+            parseThreadSegmentFromAttachmentId(attachmentId) !== null &&
+            !attachmentBelongsToThread(attachmentId, threadId),
+        );
         if (foreign) {
           return yield* taskError("A scheduled message's files must belong to its thread.", {
             taskId: id,

@@ -3435,6 +3435,18 @@ export const layer: Layer.Layer<
               deliveredUpkeep,
               replayedCompactionId,
             } = prompt;
+            const recordReplay =
+              replayedCompactionId === undefined
+                ? undefined
+                : recordReplayDelivery(replayedCompactionId).pipe(
+                    Effect.uninterruptible,
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("Failed to record a chat replay delivery", {
+                        runId: run.id,
+                        cause,
+                      }),
+                    ),
+                  );
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
             const { resume: _resume, ...contextInput } = startInput;
@@ -3453,6 +3465,9 @@ export const layer: Layer.Layer<
                 : start({
                     ...(context === "" ? startInput : contextInput),
                     message: { ...turnInput.message, text: renderedText },
+                    ...(recordReplay !== undefined && session.acknowledgesPrompts === true
+                      ? { onPromptAcknowledged: recordReplay }
+                      : {}),
                     // Everything before the user's own words, including the origin header.
                     ...(renderedText === userText
                       ? {}
@@ -3485,9 +3500,9 @@ export const layer: Layer.Layer<
             yield* Effect.forEach(
               [
                 delivery.delivered,
-                ...(replayedCompactionId === undefined
+                ...(recordReplay === undefined || session.acknowledgesPrompts === true
                   ? []
-                  : [recordReplayDelivery(replayedCompactionId)]),
+                  : [recordReplay]),
                 ...(threadRecord === undefined || deliveredRecord === undefined
                   ? []
                   : [

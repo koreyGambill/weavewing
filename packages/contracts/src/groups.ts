@@ -931,6 +931,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "document-link-already-attached",
     "document-link-limit",
     "document-link-scope",
+    "document-not-found",
     "external-document-unavailable",
     "document-link-user-controlled",
     "decision-conflict",
@@ -994,6 +995,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return `An arc or goal can hold at most ${MAX_GROUP_DOCUMENT_LINKS} document links.`;
       case "external-document-unavailable":
         return "The external Markdown file is unavailable or in an unsupported location on the hosting machine.";
+      case "document-not-found":
+        return "No readable file has that path in the project folder or the worktrees of the threads on this work. Check the path.";
       case "document-link-scope":
         return "The document link requires an arc or goal and a source within its scope.";
       case "document-link-user-controlled":

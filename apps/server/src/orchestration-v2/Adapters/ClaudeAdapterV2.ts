@@ -5197,6 +5197,20 @@ function claudePromptLifecycle(
   return typeof uuid === "string" && typeof state === "string" ? { uuid, state } : null;
 }
 
+// For the result that settles a prompt's turn. A CLI that names prompts names one here, the prompt or
+// a steer behind it; from one that never named any, the turn's own result is the only sign.
+function claudeResultShowsPromptRead(
+  result: SDKResultMessage,
+  promptEchoMode: ClaudeLiveQueryContext["promptEchoMode"],
+): boolean {
+  if (claudeEchoedPromptUuids(result).length > 0) return true;
+  return (
+    promptEchoMode === "unknown" &&
+    (result.origin === undefined || result.origin.kind === "human") &&
+    (result.subtype === "success" || result.num_turns > 0)
+  );
+}
+
 // Without an echo, non-human origin proves a foreign turn only on CLIs known to echo prompts.
 function isClaudeResultForOtherTurn(input: {
   readonly message: SDKResultMessage;
@@ -5642,6 +5656,8 @@ interface ActiveClaudeTurnContext {
   executedModel: string | undefined;
   // The instruction notice this turn's prompt carries, recorded once Claude Code accepts the prompt.
   instructionUpdate: ClaudeInstructionUpdate | null;
+  // Run and cleared once Claude Code shows it read the prompt.
+  onPromptAcknowledged: Effect.Effect<void> | null;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -6958,6 +6974,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           instructionRecords.set(context.nativeThreadId, update.next);
           yield* persistAdapterNativeMetadata(context.nativeThreadId);
+        });
+
+        const acknowledgePrompt = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
+          const acknowledged = context.onPromptAcknowledged;
+          context.onPromptAcknowledged = null;
+          if (acknowledged !== null) yield* acknowledged;
         });
 
         // Without an acknowledgment, the notice stays owed; the record counts the completed prompts
@@ -9879,6 +9901,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           ) {
             yield* countInstructionNoticeCarried(requested.context);
           }
+          if (
+            requested.result !== undefined &&
+            claudeResultShowsPromptRead(
+              requested.result,
+              (yield* Ref.get(queryContext))?.promptEchoMode ?? "unknown",
+            )
+          ) {
+            yield* acknowledgePrompt(requested.context);
+          }
           // A turn stopped by the retry budget settles as failed with the retry's error.
           const retryBudgetFailure = requested.context.retryBudgetFailure;
           const input =
@@ -12739,6 +12770,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : "result_only";
             }
             yield* recordInstructionUpdate(context);
+            yield* acknowledgePrompt(context);
             yield* releaseHeldRootFrames(context);
             yield* handleRoutedSdkMessage(input);
             return;
@@ -12751,6 +12783,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (lifecycle.state === "started") {
               context.promptStarted = true;
               yield* recordInstructionUpdate(context);
+              yield* acknowledgePrompt(context);
             }
             // Previously recorded prompt uuids complete without starting a turn.
             if (lifecycle.state === "completed" && !context.promptStarted) {
@@ -14234,6 +14267,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               steerUuids: new Set(),
               executedModel: undefined,
               instructionUpdate: instructionUpdate ?? null,
+              onPromptAcknowledged: turnInput.onPromptAcknowledged ?? null,
             };
             const attachTurn = Effect.gen(function* () {
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
@@ -15027,6 +15061,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
+          acknowledgesPrompts: true,
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (scheduledWakeupsByNativeThread.size > 0) {

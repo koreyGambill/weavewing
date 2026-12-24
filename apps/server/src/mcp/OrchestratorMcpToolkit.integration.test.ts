@@ -631,6 +631,21 @@ describe("orchestrator MCP toolkit", () => {
             path: "docs/design.md",
           };
           const attach = { action: "attach_document", groupId, linkId, source, choice: "full" };
+          const missingDocument = yield* invoke("weave_thread_group_update", attach);
+          expect(missingDocument.isError).toBe(true);
+          expect(JSON.stringify(missingDocument.content)).toContain("Check the path.");
+          const missingArtifact = yield* invoke("weave_thread_group_update", {
+            ...attach,
+            source: {
+              kind: "artifact",
+              thread: { environmentId: invocation.environmentId, threadId: parentThreadId },
+              id: "missing",
+            },
+          });
+          expect(JSON.stringify(missingArtifact.content)).toContain("no artifact");
+          const projectFiles = yield* FileSystem.FileSystem;
+          yield* projectFiles.makeDirectory(`${cwd}/docs`, { recursive: true });
+          yield* projectFiles.writeFileString(`${cwd}/docs/design.md`, "Design");
           expect((yield* invoke("weave_thread_group_update", attach)).isError).not.toBe(true);
           const documentRead = yield* invoke("weave_group_list", { groupId });
           expect(documentRead.structuredContent).not.toHaveProperty("notes");
