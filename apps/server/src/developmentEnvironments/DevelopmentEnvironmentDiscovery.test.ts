@@ -148,13 +148,8 @@ it.effect(
           Layer.mergeAll(
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThread: (threadId) => Effect.succeed(threads.get(threadId)!),
-              getShellSnapshot: () =>
-                Effect.succeed({
-                  schemaVersion: 2,
-                  snapshotSequence: 0,
-                  threads: [],
-                  archivedThreads: [],
-                }),
+              // Full shells stay unmocked: the family's ids are all a refresh needs.
+              listThreadIds: () => Effect.succeed([]),
               listAppOwnedChildThreadIds: (threadId) =>
                 Effect.succeed(threadId === id ? [childId] : []),
               getThreadRecords: (threadId) =>

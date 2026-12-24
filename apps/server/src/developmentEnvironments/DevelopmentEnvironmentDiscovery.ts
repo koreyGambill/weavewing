@@ -161,11 +161,10 @@ export const make = Effect.fn("DevelopmentEnvironmentDiscovery.make")(function* 
           children.set(parent, siblings);
         }
       });
-      const snapshot = yield* store.getShellSnapshot(
+      const ids = yield* store.listThreadIds(
         threadId === undefined ? undefined : { familyOf: threadId },
       );
-      for (const shell of [...snapshot.threads, ...snapshot.archivedThreads])
-        yield* include(shell.id);
+      for (const id of ids) yield* include(id);
       if (threadId !== undefined) yield* include(threadId);
       // App-owned tasks remain discoverable even after their shell leaves the active family.
       for (const id of threads.keys()) {

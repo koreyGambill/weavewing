@@ -680,6 +680,13 @@ export interface ProjectionStoreV2Shape {
   readonly getShellSnapshot: (
     options?: ShellSnapshotOptions,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, ProjectionStoreV2Error>;
+  /**
+   * Threads that are not deleted, or one family's, active before archived and each in shell order.
+   * The threads `getShellSnapshot` returns, without building their shells.
+   */
+  readonly listThreadIds: (
+    options?: Pick<ShellSnapshotOptions, "familyOf">,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   readonly listActiveSubagentThreadIds: () => Effect.Effect<
     ReadonlyArray<ThreadId>,
     ProjectionStoreV2Error
@@ -9176,6 +9183,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       )`;
     };
 
+    // The root thread index holds exactly this expression.
+    const inFamilyOf = (threadId: ThreadId) => sql`CASE WHEN json_valid(t.payload_json)
+      THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
+        SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
+        FROM orchestration_v2_projection_threads member
+        WHERE member.thread_id = ${threadId}
+      )`;
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -9552,16 +9567,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               unsettledOnly
                 ? sql` AND json_extract(t.payload_json, '$.settledAt') IS NULL AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'`
                 : sql``
-            }${
-              familyOf === undefined
-                ? sql``
-                : sql` AND CASE WHEN json_valid(t.payload_json)
-                    THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END = (
-                    SELECT json_extract(member.payload_json, '$.lineage.rootThreadId')
-                    FROM orchestration_v2_projection_threads member
-                    WHERE member.thread_id = ${familyOf}
-                  )`
-            }${
+            }${familyOf === undefined ? sql`` : sql` AND ${inFamilyOf(familyOf)}`}${
               worktreePath === undefined
                 ? sql``
                 : sql` AND CASE WHEN json_valid(t.payload_json)
@@ -10483,6 +10489,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .withTransaction(readShellSnapshotRows(options))
         .pipe(Effect.mapError(shellSnapshotReadError), Effect.flatMap(decodeShellSnapshot));
 
+    const listThreadIds = Effect.fn("ProjectionStore.listThreadIds")(function* (
+      options?: Pick<ShellSnapshotOptions, "familyOf">,
+    ) {
+      const rows = yield* sql<{ readonly thread_id: string }>`
+        SELECT t.thread_id
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL${
+          options?.familyOf === undefined ? sql`` : sql` AND ${inFamilyOf(options.familyOf)}`
+        }
+        ORDER BY t.archived_at IS NOT NULL, t.updated_at ASC, t.thread_id ASC
+      `;
+      return rows.map((row) => ThreadId.make(row.thread_id));
+    }, Effect.mapError(shellSnapshotReadError));
+
     const listActiveSubagentThreadIds = Effect.fn("ProjectionStore.listActiveSubagentThreadIds")(
       function* () {
         const rows = yield* sql<{ readonly thread_id: string }>`
@@ -10876,6 +10896,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getAgentAwarenessSnapshot: readOnReader(getAgentAwarenessSnapshot),
       getShellSnapshot: readOnReader(getShellSnapshot),
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
+      listThreadIds: readOnReader(listThreadIds),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),

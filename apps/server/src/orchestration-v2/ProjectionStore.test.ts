@@ -3464,6 +3464,20 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.sameMembers([...(yield* family(id("grandchild")))], tree);
     assert.deepEqual([...(yield* family(id("missing")))], []);
 
+    // Ids alone name the same threads in the same order, archived ones last.
+    const expectSameIds = Effect.fnUntraced(function* (options?: { readonly familyOf: ThreadId }) {
+      const { threads, archivedThreads } = yield* store.getShellSnapshot(options);
+      const shellIds = [...threads, ...archivedThreads].map((thread) => thread.id);
+      assert.deepEqual([...(yield* store.listThreadIds(options))], shellIds);
+      return shellIds;
+    });
+    assert.strictEqual(
+      (yield* expectSameIds({ familyOf: id("child") })).at(-1),
+      id("archived-child"),
+    );
+    assert.deepEqual(yield* expectSameIds({ familyOf: id("missing") }), []);
+    yield* expectSameIds();
+
     // Includes another root's idle child on the same path, which a shell may leave out.
     const { statements, tracer } = traceSqlStatements();
     const onWorktree = yield* store
@@ -3493,6 +3507,7 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       payload: { ...payloadOf({ name: "root", worktreePath }), deletedAt: now },
     });
     assert.sameMembers([...(yield* family(id("root")))], [id("child"), id("grandchild")]);
+    assert.notInclude(yield* expectSameIds({ familyOf: id("root") }), id("root"));
   }).pipe(Effect.provide(layerTest)),
 );
 
