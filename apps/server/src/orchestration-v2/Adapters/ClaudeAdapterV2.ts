@@ -5197,6 +5197,20 @@ function claudePromptLifecycle(
   return typeof uuid === "string" && typeof state === "string" ? { uuid, state } : null;
 }
 
+// For the result that settles a prompt's turn. A CLI that names prompts names one here, the prompt or
+// a steer behind it; from one that never named any, the turn's own result is the only sign.
+function claudeResultShowsPromptRead(
+  result: SDKResultMessage,
+  promptEchoMode: ClaudeLiveQueryContext["promptEchoMode"],
+): boolean {
+  if (claudeEchoedPromptUuids(result).length > 0) return true;
+  return (
+    promptEchoMode === "unknown" &&
+    (result.origin === undefined || result.origin.kind === "human") &&
+    (result.subtype === "success" || result.num_turns > 0)
+  );
+}
+
 // Without an echo, non-human origin proves a foreign turn only on CLIs known to echo prompts.
 function isClaudeResultForOtherTurn(input: {
   readonly message: SDKResultMessage;
@@ -9886,6 +9900,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             requested.result.origin?.kind !== "task-notification"
           ) {
             yield* countInstructionNoticeCarried(requested.context);
+          }
+          if (
+            requested.result !== undefined &&
+            claudeResultShowsPromptRead(
+              requested.result,
+              (yield* Ref.get(queryContext))?.promptEchoMode ?? "unknown",
+            )
+          ) {
             yield* acknowledgePrompt(requested.context);
           }
           // A turn stopped by the retry budget settles as failed with the retry's error.
@@ -12793,14 +12815,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           }
           context.gatedFramesBeforeEcho += 1;
-          // A CLI that has not acknowledged a prompt this early may never do so, and a turn stopped
-          // later has no result either. Its output is then the only sign that it read the prompt.
-          if (
-            (message.type === "assistant" || message.type === "stream_event") &&
-            (liveQuery.promptEchoMode === "unknown" || liveQuery.promptEchoMode === "result_only")
-          ) {
-            yield* acknowledgePrompt(context);
-          }
           if (
             message.type === "result" &&
             isClaudeResultForOtherTurn({

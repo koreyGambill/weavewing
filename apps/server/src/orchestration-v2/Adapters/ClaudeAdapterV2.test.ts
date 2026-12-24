@@ -17689,7 +17689,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   it.effect.each([
     { sign: "a started prompt", frame: "started", expected: 1 },
-    { sign: "output from a CLI that acknowledges nothing", frame: "output", expected: 1 },
+    { sign: "output that names no prompt", frame: "output", expected: 0 },
+    { sign: "the result of a CLI that names no prompt", frame: "result", expected: 1 },
     { sign: "nothing before Claude exits", frame: "none", expected: 0 },
   ] as const)("reports the prompt read $expected times after $sign", ({ frame, expected }) =>
     Effect.gen(function* () {
@@ -17722,9 +17723,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* harness.offerAndWait(
           makeAssistantTextFrame({ uuid: "00000000-0000-4000-8000-000000000792", text: "On it." }),
         );
-      yield* Queue.shutdown(harness.sdkMessages);
+      if (frame === "result")
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000793", result: "On it." }),
+        );
+      else yield* Queue.shutdown(harness.sdkMessages);
       yield* harness.awaitTerminal(1);
-      assert.equal(harness.terminalEvents()[0]?.status, "failed");
+      assert.equal(
+        harness.terminalEvents()[0]?.status,
+        frame === "result" ? "completed" : "failed",
+      );
       assert.equal(acknowledged, expected);
     }).pipe(
       Effect.provide(
@@ -17736,6 +17744,73 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ),
       ),
     ),
+  );
+
+  it.effect.each([
+    { cli: "known to name prompts only in results", named: true, exits: false, expected: 1 },
+    { cli: "known to name prompts only in results", named: true, exits: true, expected: 0 },
+    { cli: "that has named no prompt yet", named: false, exits: true, expected: 0 },
+  ] as const)(
+    "does not take a wake's output for a queued prompt on a CLI $cli (exits first: $exits)",
+    ({ named, exits, expected }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const start = Effect.fnUntraced(function* (ordinal: number, note?: Effect.Effect<void>) {
+          yield* harness.runtime.startTurn({
+            ...makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-claude-wake-before-prompt-${ordinal}`),
+              text: "Continue.",
+              attachments: [],
+              providerTurnOrdinal: ordinal,
+            }),
+            ...(note === undefined ? {} : { onPromptAcknowledged: note }),
+          });
+        });
+        const ownResult = (index: number) =>
+          claudeSdkFrame({
+            ...makeResultFrame({
+              uuid: `00000000-0000-4000-8000-0000000007a${index}`,
+              result: "Done.",
+            }),
+            user_message_uuids: [harness.promptUuid(index)],
+          });
+        if (named) {
+          yield* start(1);
+          yield* harness.offerAndWait(
+            makeAssistantTextFrame({
+              uuid: "00000000-0000-4000-8000-0000000007b0",
+              text: "Done.",
+            }),
+          );
+          yield* harness.offerAndWait(ownResult(0));
+          yield* harness.awaitTerminal(1);
+        }
+        const index = named ? 1 : 0;
+        let acknowledged = 0;
+        yield* start(
+          index + 1,
+          Effect.sync(() => void acknowledged++),
+        );
+        yield* harness.offerAndWait(wakeAssistant);
+        yield* harness.offerAndWait(wakeResult);
+        assert.equal(acknowledged, 0, "the wake says nothing about the prompt");
+        if (exits) yield* Queue.shutdown(harness.sdkMessages);
+        else yield* harness.offerAndWait(ownResult(index));
+        yield* harness.awaitTerminal(index + 1);
+        assert.equal(acknowledged, expected);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
   );
 
   it.effect("fails a prompt Claude completes without starting a turn for it", () =>
