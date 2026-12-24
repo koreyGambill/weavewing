@@ -1014,7 +1014,7 @@ it.layer(NodeServices.layer)("EvidenceTransfer", (it) => {
             (file.includes(".weave-partial-")
               ? Effect.gen(function* () {
                   const folder = file.slice(0, file.lastIndexOf("/"));
-                  const outside = `${folder.slice(0, folder.indexOf("/.xwing/"))}/outside`;
+                  const outside = `${folder.slice(0, folder.lastIndexOf("/.xwing/"))}/outside`;
                   yield* real.makeDirectory(outside, { recursive: true });
                   yield* real.remove(folder, { recursive: true });
                   yield* real.symlink(outside, folder);
