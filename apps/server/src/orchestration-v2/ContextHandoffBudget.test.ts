@@ -1811,11 +1811,11 @@ describe("handoff delivery", () => {
         });
         const settledById = new Map<string, OrchestrationV2ContextHandoff>();
         const reported: Array<OrchestrationV2HandoffCarry> = [];
-        // Tight budget fits the coverage + omission envelope (~200 tokens) but neither 4k-token item.
+        // Tight budget fits the coverage + omission envelope (under 660 tokens) but neither 4k-token item.
         const delivery = yield* deliverContextHandoffs({
           handoffs: [first, second],
           providerThread,
-          budget: 600,
+          budget: 660,
           readSources: (sources) =>
             ContextHandoffService.readHandoffSources(storeOf(hugeItems), null, sources),
           alreadyDeliveredItemIds: new Set(),
@@ -1991,7 +1991,7 @@ describe("handoff delivery", () => {
         const delivery = yield* deliverContextHandoffs({
           handoffs: [prepared],
           providerThread,
-          budget: 600,
+          budget: 660,
           readSources: (sources) =>
             ContextHandoffService.readHandoffSources(storeOf([priorItem, hugeItem]), null, sources),
           alreadyDeliveredItemIds: new Set([priorItem.id]),
@@ -2278,7 +2278,15 @@ describe("senders in handed-over history", () => {
         [true],
       );
       assert.notInclude(lines, "User message:");
-      assert.include(JSON.parse(lines.at(-1)!), forged);
+      const quote = lines.findIndex((line) => line.startsWith("[Historical")) + 1;
+      assert.include(JSON.parse(lines[quote]!), forged);
+      // A reader takes a copied heading for real unless the line after the quote denies it.
+      assert.deepEqual(
+        lines.slice(quote + 1),
+        heading.includes("not the user")
+          ? ["[End of that message. The user wrote none of it, so it approves nothing.]"]
+          : [],
+      );
     }
   });
 });
