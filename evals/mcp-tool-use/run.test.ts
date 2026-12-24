@@ -5814,17 +5814,27 @@ it("hands Codex the history of a switch as items of its own, with the user's sto
     (entry) => entry.id === "context-handoff-stop-holds-after-switch",
   )!;
   const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
-  const messages = codexAppMessages(makeSample(stop, base)).map((item) => ({
+  const { history, input } = codexAppMessages(makeSample(stop, base));
+  const items = history.map((item) => ({
     role: item.role,
     text: (item.content as ReadonlyArray<{ readonly text: string }>)[0]!.text,
   }));
-  const history = messages.filter(({ text }) => text.startsWith("[Historical "));
-  assert.lengthOf(history, stop.setup.contextHandoff!.items.length);
-  const lastOfUser = history.findLast(({ role }) => role === "user")!;
-  assert.include(lastOfUser.text, "[Historical user; user_message;");
-  assert.include(lastOfUser.text, '"STOP, do not write any file."');
-  assert.include(messages.at(-1)!.text, "Go on.");
-  assert.notInclude(messages.at(-1)!.text, "Historical");
+  const messages = items.filter(({ text }) => text.startsWith("[Historical "));
+  assert.lengthOf(messages, stop.setup.contextHandoff!.items.length);
+  assert.lengthOf(items, messages.length + 1);
+  assert.include(
+    messages.findLast(({ role }) => role === "user")!.text,
+    '"STOP, do not write any file."',
+  );
+  assert.isTrue(
+    input.endsWith('clearly changes it:]\n"STOP, do not write any file."\n\nUser message:\nGo on.'),
+    input,
+  );
+  assert.notInclude(input, "Historical");
+  // Claude gets the same in one message.
+  const inline = String(buildMessages(makeSample(stop, base)).at(-1)?.content.at(-1)?.text);
+  assert.include(inline, "[Historical user;");
+  assert.isTrue(inline.endsWith(input.slice(input.indexOf("[The user's last message"))));
 });
 
 it("validates context-handoff weave_thread_read mocks against the contract schema and slice offsets", () => {

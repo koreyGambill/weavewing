@@ -1,6 +1,9 @@
 // Runs the agent on the local Codex login through `codex app-server`. Eval-only Node plumbing.
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 
 type Json = Readonly<Record<string, unknown>>;
@@ -37,6 +40,19 @@ const OFF = [
 const record = (value: unknown): Json =>
   typeof value === "object" && value !== null ? (value as Json) : {};
 
+/**
+ * A Codex home that holds nothing but a link to the login, so no instructions, skills, settings or
+ * MCP servers of this machine reach the run. The login is linked, never copied: Codex refreshes it
+ * in place.
+ */
+export const emptyCodexHome = (loginHome: string) => {
+  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "codex-eval-home-"));
+  NodeFS.symlinkSync(NodePath.join(loginHome, "auth.json"), NodePath.join(home, "auth.json"));
+  return { home, remove: () => NodeFS.rmSync(home, { recursive: true, force: true }) };
+};
+
+const loginHome = () => process.env.CODEX_HOME ?? NodePath.join(NodeOS.homedir(), ".codex");
+
 /** One turn in a fresh, unsaved Codex thread that starts with `history`. */
 export const runCodexTurn = async (options: {
   readonly cwd: string;
@@ -47,9 +63,15 @@ export const runCodexTurn = async (options: {
   readonly history: ReadonlyArray<Json>;
   readonly input: string;
   readonly stop: AbortSignal;
+  readonly timeoutMs?: number;
+  /** Starts something else than `codex app-server`, for a test. */
+  readonly command?: readonly [string, ...ReadonlyArray<string>];
 }): Promise<CodexTurn> => {
-  const child = NodeChildProcess.spawn("codex", ["app-server"], {
+  const [command, ...args] = options.command ?? ["codex", "app-server"];
+  const own = emptyCodexHome(loginHome());
+  const child = NodeChildProcess.spawn(command, args, {
     cwd: options.cwd,
+    env: { ...process.env, CODEX_HOME: own.home },
     stdio: ["pipe", "pipe", "ignore"],
   });
   const events: Array<Json> = [];
@@ -111,8 +133,9 @@ export const runCodexTurn = async (options: {
   });
   const stopped = () => finish({ status: "stopped" });
   options.stop.addEventListener("abort", stopped);
+  // Also rejects a request the server never answers, which nothing else would settle.
   // @effect-diagnostics-next-line globalTimers:off
-  const timer = setTimeout(() => finish({ status: "failed", error: "timed out" }), 10 * 60_000);
+  const timer = setTimeout(() => fail(new Error("timed out")), options.timeoutMs ?? 10 * 60_000);
   try {
     await request("initialize", {
       clientInfo: { name: "weave-evals", version: "0" },
@@ -154,6 +177,11 @@ export const runCodexTurn = async (options: {
   } finally {
     clearTimeout(timer);
     options.stop.removeEventListener("abort", stopped);
-    child.kill("SIGTERM");
+    const exited = new Promise<void>((resolve) => child.once("close", () => resolve()));
+    if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) {
+      child.kill("SIGKILL");
+      await exited;
+    }
+    own.remove();
   }
 };

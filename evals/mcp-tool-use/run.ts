@@ -98,6 +98,7 @@ import {
   renderInputMessages,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { switchRepeat } from "../../apps/server/src/orchestration-v2/switchRepeat.ts";
 import { stallText } from "../../apps/server/src/orchestration-v2/delegatedTaskStall.ts";
 import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
 import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
@@ -1945,6 +1946,27 @@ const selectContextHandoff = (handoff: NonNullable<McpToolUseCase["setup"]["cont
   });
 };
 
+/** What the app repeats of the user's last message. A case's handoff is always a provider switch. */
+const contextHandoffRepeat = (handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>) => {
+  const threadId = ThreadId.make(handoff.threadId);
+  const items = handoff.items.map((item, index) =>
+    historyTurnItem(threadId, ProviderThreadId.make("provider-thread:previous"), item, index),
+  );
+  return switchRepeat(
+    items.map((item, position) => ({
+      position: NonNegativeInt.make(position),
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    })),
+    [...new Set(items.map(({ runId }) => runId))].flatMap((id, index) =>
+      id === null ? [] : [{ id, ordinal: index + 1, status: "completed" as const }],
+    ),
+    Infinity,
+  );
+};
+
 export const makeContextHandoffContext = (
   handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>,
 ): string => {
@@ -1955,22 +1977,34 @@ export const makeContextHandoffContext = (
 /** The Git status Claude Code adds to a session by itself. Codex adds none. */
 const isGitStatusReminder = (block: Block) => valueText(block.text).includes("\n# gitStatus\n");
 
-/** A Codex thread's messages as the app sends them: handed-over history goes in as items of its own. */
-export const codexAppMessages = (sample: Sample): ReadonlyArray<Block> => {
-  const { contextHandoff, ...setup } = sample.testCase.setup;
-  const own = (from: Sample) =>
-    codexMessages(
-      buildMessages(from).map((message) => ({
-        ...message,
-        content: message.content.filter((block) => !isGitStatusReminder(block)),
-      })),
-    );
-  if (contextHandoff === undefined) return own(sample);
-  const selected = selectContextHandoff(contextHandoff);
-  return [
-    ...historyResponseItems(selected.messages, selected.context),
-    ...own({ ...sample, testCase: { ...sample.testCase, setup } }),
-  ];
+/**
+ * A Codex thread's messages as the app sends them: handed-over history goes in as items of its own,
+ * and everything the turn itself carries is one input.
+ */
+export const codexAppMessages = (sample: Sample) => {
+  const { contextHandoff } = sample.testCase.setup;
+  const own = codexMessages(
+    buildMessages(sample, { historyInjected: true }).map((message) => ({
+      ...message,
+      content: message.content.filter((block) => !isGitStatusReminder(block)),
+    })),
+  );
+  const first = own.findLastIndex(({ role }) => role !== "user") + 1;
+  const selected = contextHandoff === undefined ? undefined : selectContextHandoff(contextHandoff);
+  return {
+    history: [
+      ...(selected === undefined ? [] : historyResponseItems(selected.messages, selected.context)),
+      ...own.slice(0, first),
+    ] as ReadonlyArray<Block>,
+    input: own
+      .slice(first)
+      .map(({ content }) =>
+        Array.isArray(content)
+          ? content.map((part: Block) => valueText(part.text)).join("\n\n")
+          : "",
+      )
+      .join("\n\n"),
+  };
 };
 
 /** Weave's chat replay for the case's chat, as the first prompt after a compaction carries it. */
@@ -2072,7 +2106,7 @@ const fixtureRecordEntries = (testCase: McpToolUseCase) =>
     state,
   }));
 
-export const buildMessages = (sample: Sample) => {
+export const buildMessages = (sample: Sample, options?: { readonly historyInjected?: boolean }) => {
   const { testCase, base, tools } = sample;
   const messages: Array<ApiMessage> = [];
   const push = (role: ApiMessage["role"], ...blocks: ReadonlyArray<Block>) => {
@@ -2131,7 +2165,13 @@ export const buildMessages = (sample: Sample) => {
           digest: sideChat.digest,
         });
   const contextHandoffContext =
-    contextHandoff === undefined ? undefined : makeContextHandoffContext(contextHandoff);
+    contextHandoff === undefined || options?.historyInjected === true
+      ? undefined
+      : makeContextHandoffContext(contextHandoff);
+  const repeat =
+    contextHandoff === undefined || testCase.origin !== undefined
+      ? ""
+      : contextHandoffRepeat(contextHandoff);
   const native = role === "native-subagent";
   const notes = [
     native
@@ -2296,7 +2336,7 @@ export const buildMessages = (sample: Sample) => {
     .filter((part) => part !== "")
     .join("\n\n");
   const heading = inputHeading(inputMessages);
-  const withContext = withInlineContext(inlineContext, userText, heading);
+  const withContext = withInlineContext(inlineContext, userText, heading, repeat);
   // A lone sender's tag leads the whole prompt, as Weave sends it; a batch tags each message.
   const tagged =
     testCase.origin === undefined || batched
@@ -4013,7 +4053,7 @@ const runSampleCodexCli = Effect.fn("evaluateMcpToolUse.runSampleCodexCli")(func
   const { base } = sample;
   yield* withDevices(sample);
   yield* withBackgroundWait(sample);
-  const messages = codexAppMessages(sample);
+  const { history, input } = codexAppMessages(sample);
   // Steps are tool calls here: Codex does not report where one model request ends.
   const maxCalls = 3 * (testCase.maxSteps ?? config.maxSteps);
   const runAnswer = yield* FiberSet.runtimePromise(
@@ -4021,7 +4061,6 @@ const runSampleCodexCli = Effect.fn("evaluateMcpToolUse.runSampleCodexCli")(func
   )<HttpClient.HttpClient>();
   // Codex reports its own cwd; the simulator and grader know the case's.
   const swap = <A>(value: A, from: string, to: string): A =>
-    // @effect-diagnostics-next-line globalJsonInEffect:off
     JSON.parse(JSON.stringify(value).replaceAll(from, to)) as A;
   const oneAtATime = yield* Semaphore.make(1);
   const progress: Array<Call> = [];
@@ -4085,18 +4124,6 @@ const runSampleCodexCli = Effect.fn("evaluateMcpToolUse.runSampleCodexCli")(func
       questions: testCase.setup.questions !== undefined,
     },
   );
-  const text = (item: Block | undefined) =>
-    Array.isArray(item?.content)
-      ? item.content.map((part: Block) => valueText(part.text)).join("\n\n")
-      : "";
-  // The runner's reminders and the prompt are the last user messages; they travel as one input.
-  let from = messages.length;
-  while (
-    from > 0 &&
-    messages[from - 1]?.role === "user" &&
-    !/^(?:<weave_origin [^>]*title="context handoff"|\[Historical )/.test(text(messages[from - 1]))
-  )
-    from--;
   const turn = yield* Effect.tryPromise({
     try: () =>
       runCodexTurn({
@@ -4111,8 +4138,8 @@ const runSampleCodexCli = Effect.fn("evaluateMcpToolUse.runSampleCodexCli")(func
           ]),
         ),
         additionalContext,
-        history: messages.slice(0, from),
-        input: messages.slice(from).map(text).join("\n\n"),
+        history,
+        input,
         stop: abort.signal,
       }),
     catch: (cause) => new EvalToolCallError({ tool: "codex", cause }),
