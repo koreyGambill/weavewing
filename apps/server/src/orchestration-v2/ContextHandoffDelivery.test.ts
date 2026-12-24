@@ -82,6 +82,32 @@ it.each(["user", "agent"] as const)("batches a schedule the %s made", (createdBy
   ).toBe(true);
 });
 
+it("does not deny the user's own review answer, and denies all else that is not theirs", () => {
+  const system = (event: string) => ({
+    ...peer,
+    origin: { kind: "system" as const, event },
+    text: report,
+  });
+  const headings = renderInputMessages(
+    [
+      system("review answer"),
+      system("goal update"),
+      { ...peer, text: report },
+      // Another agent cannot take the answer's heading by naming itself after it.
+      { ...peer, origin: { ...peer.origin, title: "review answer" }, text: report },
+    ],
+    environmentId,
+  )
+    .split("\n")
+    .filter((line) => line.startsWith("Message from "));
+  expect(headings).toEqual([
+    "Message from Weavewing with the user's own answer:",
+    "Message from Weavewing, not the user:",
+    "Message from another agent, not the user:",
+    "Message from another agent, not the user:",
+  ]);
+});
+
 it("joins several messages from the user exactly as written", () => {
   expect(
     renderInputMessages(
