@@ -498,7 +498,7 @@ function ReviewBody({
       </div>
       {over && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
-          <p role="status" className="min-w-0 flex-1">
+          <p role="status" className="min-w-0 flex-1 max-sm:basis-full">
             {over === "answered"
               ? "This review was already answered elsewhere."
               : "The agent took this review back."}
