@@ -1,3 +1,4 @@
+import { parseScopedThreadKey } from "@weave/client-runtime/environment";
 import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import { WS_METHODS, type EnvironmentId, type GoalLaneState } from "@weave/contracts";
 import * as Schema from "effect/Schema";
@@ -6,6 +7,7 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { connectedGroupReadStatesAtom, groupProjectionQueryAtom } from "../../state/groups";
 import { environmentThreadShells } from "../../state/threads";
+import { threadWorkspaceGet } from "../../state/threadWorkspace";
 import { laneKey } from "./lanes.logic";
 
 /**
@@ -43,8 +45,20 @@ export const goalLanesQuery = createEnvironmentGuardedRpcQueryAtomFamily(connect
   label: "groups:goal-lanes",
   tag: WS_METHODS.groupsGoalLanes,
   staleTimeMs: 0,
-  idleTtlMs: 0,
+  // Opened again, the lanes stand there at once and change when the new answer comes.
+  idleTtlMs: 5 * 60_000,
   refreshTrigger: ({ environmentId }) => lanesVersionAtom(environmentId),
+});
+
+/**
+ * Holds a thread's questions for a while after its card has gone. Without them a card opens one line
+ * shorter and grows, which moves the cards below while the page returns to where it was.
+ */
+export const heldQuestionsAtom = Atom.family((key: string) => {
+  const { environmentId, threadId } = parseScopedThreadKey(key)!;
+  return Atom.make((get) => get(threadWorkspaceGet({ environmentId, input: { threadId } }))).pipe(
+    Atom.setIdleTTL(5 * 60_000),
+  );
 });
 
 export interface GoalLanesRead {

@@ -2,9 +2,9 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { canLeadInitiative, goalFinished } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import type { EnvironmentId } from "@weave/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { ChevronRightIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
@@ -13,7 +13,7 @@ import { useEnvironments } from "../../state/environments";
 import { connectedGroupReadStatesAtom } from "../../state/groups";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { emptyMessage, unreachable } from "../initiative/arcPage.logic";
-import { createArcViews, keepArcViews, type ArcView } from "../initiative/arcView.logic";
+import { keepArcViews, type ArcView, type createArcViews } from "../initiative/arcView.logic";
 import type { InitiativeSection } from "../initiative/initiativeBrowser.logic";
 import { useGoalRequestScope } from "../initiative/state";
 import { SidebarNeedLine, useThreadStates } from "../sidebar/SidebarArcs";
@@ -23,8 +23,9 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark } from "../WorkStatusMark";
-import { arcHue, FoldedLanes, Lanes, OneLine, type CardsContext } from "./LaneBoard";
+import { arcHue, FoldedLanes, Lanes, ShortName, type CardsContext } from "./LaneBoard";
 import {
   arcCards,
   cardMatches,
@@ -41,6 +42,11 @@ import { goalLanesAtom, goalLanesQuery, LANE_VIEWS, useLanesChoice } from "./lan
 
 /** From here on the lanes stand side by side. */
 const SIDE_BY_SIDE_REM = 46;
+/** From here on a thread's name has room beside its lanes. */
+const NAMES_BESIDE_REM = 64;
+const NAME_COLUMN = "minmax(12rem,1.25fr)";
+
+export type Room = "narrow" | "lanes" | "wide";
 
 /** What stays as it was while a goal is open on top of the lanes. */
 export interface LanesPlace {
@@ -60,6 +66,9 @@ interface Section {
 /** Where every goal's work is: by arc, all together, or by the thread that works on it. */
 export function LanesPage({
   leading,
+  readViews,
+  room,
+  onRoom,
   place,
   scrolledTo,
   onScrolled,
@@ -69,6 +78,11 @@ export function LanesPage({
 }: {
   /** Stands first in the row of controls. */
   leading: ReactNode;
+  /** Keeps what it read of each arc, so that opening the lanes again reads none of them twice. */
+  readViews: ReturnType<typeof createArcViews>;
+  /** How wide it was when last measured; null before that. */
+  room: Room | null;
+  onRoom: (room: Room) => void;
   place: LanesPlace;
   /** How far down it was, for when a goal closes again. */
   scrolledTo: () => number;
@@ -82,10 +96,8 @@ export function LanesPage({
   const threads = useThreadShells();
   const scope = useGoalRequestScope();
   const read = useAtomValue(goalLanesAtom);
-  const [readViews] = useState(createArcViews);
   const [kept, setKept] = useState<readonly ArcView[]>([]);
   const [choice, setChoice] = useLanesChoice();
-  const [narrow, setNarrow] = useState<boolean | null>(null);
   const page = useRef<HTMLDivElement>(null);
 
   const label = (id: EnvironmentId) =>
@@ -112,16 +124,19 @@ export function LanesPage({
     if (!element) return;
     const measure = () => {
       const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-      setNarrow(element.clientWidth < SIDE_BY_SIDE_REM * rem);
+      const width = element.clientWidth / rem;
+      onRoom(width < SIDE_BY_SIDE_REM ? "narrow" : width < NAMES_BESIDE_REM ? "lanes" : "wide");
     };
     measure();
     return observeResize(element, measure);
-  }, []);
+  }, [onRoom]);
 
-  const ready = narrow !== null && !read.loading;
+  const narrow = room === "narrow";
+  const ready = room !== null && !read.loading;
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the browser can only scroll to where it was once the cards are there
   useLayoutEffect(() => {
-    if (ready && page.current) page.current.scrollTop = scrolledTo();
+    const top = scrolledTo();
+    if (ready && page.current && top > 0) page.current.scrollTop = top;
   }, [ready, scrolledTo]);
 
   const query = place.search.trim().toLowerCase();
@@ -148,6 +163,12 @@ export function LanesPage({
   const template = all.counts
     .map(({ cards }) => (cards.length > 0 ? "minmax(0,1fr)" : "minmax(3.5rem,0.4fr)"))
     .join(" ");
+  const beside = room === "wide" && choice.view === "threads";
+  const layout: Layout = {
+    narrow,
+    beside,
+    template: beside ? `${NAME_COLUMN} ${template}` : template,
+  };
   const fold = {
     open: choice.open,
     onFold: (key: string, open: boolean) =>
@@ -191,7 +212,7 @@ export function LanesPage({
           />
         </div>
       </div>
-      {ready && !narrow && <LaneNames board={all} template={template} />}
+      {ready && !narrow && <LaneNames board={all} layout={layout} />}
       <div
         ref={page}
         onScroll={(event) => {
@@ -203,7 +224,7 @@ export function LanesPage({
           <Unanswered key={id} environmentId={id} label={label(id)} />
         ))}
         {!ready ? (
-          narrow !== null && <LoadingLanes narrow={narrow} />
+          room !== null && <LoadingLanes narrow={narrow} />
         ) : (
           <>
             {arcs.length === 0 && choice.view !== "threads" ? (
@@ -216,14 +237,14 @@ export function LanesPage({
               </p>
             ) : null}
             <div
-              className={narrow ? "flex flex-col" : "grid gap-x-2.5"}
-              style={narrow ? undefined : { gridTemplateColumns: template }}
+              className={narrow || choice.view !== "goals" ? "flex flex-col" : "grid gap-x-2.5"}
+              style={{ gridTemplateColumns: template }}
             >
               {choice.view === "goals" ? (
                 <Lanes board={all} section="all" narrow={narrow} context={context} />
               ) : choice.view === "arcs" ? (
                 <Sections
-                  {...{ narrow, context, fold }}
+                  {...{ layout, context, fold }}
                   searched={query !== ""}
                   sections={arcs
                     .map(({ view, hue, cards }) => arcSectionOf(view, hue, cards, query, onArc))
@@ -231,7 +252,7 @@ export function LanesPage({
                 />
               ) : (
                 <ThreadSections
-                  {...{ narrow, context, fold, threads }}
+                  {...{ layout, context, fold, threads }}
                   cards={matching}
                   query={query}
                 />
@@ -286,7 +307,10 @@ function arcSectionOf(
     cards: query === "" ? cards : cards.filter((card) => cardMatches(card, query)),
     heading: (
       <>
-        <OneLine text={initiative.name} className={cn("text-sm font-semibold", arcHue(hue).text)} />
+        <ShortName
+          text={initiative.name}
+          className={cn("text-sm font-semibold", arcHue(hue).text)}
+        />
         {environmentLabel && (
           <span className="min-w-0 truncate text-2xs text-muted-foreground">
             {environmentLabel}
@@ -307,18 +331,28 @@ function arcSectionOf(
   };
 }
 
+interface Layout {
+  /** One lane under another. */
+  readonly narrow: boolean;
+  /** The names stand in a column of their own, on the line of their cards. */
+  readonly beside: boolean;
+  /** The columns every section and the lanes' names share. None depends on what is in it. */
+  readonly template: string;
+}
+
 interface Folding {
   readonly open: Readonly<Record<string, boolean>>;
   readonly onFold: (key: string, open: boolean) => void;
 }
 
 /** Above what scrolls, on the same columns as the cards, so the names never leave. */
-function LaneNames({ board, template }: { board: LaneBoard; template: string }) {
+function LaneNames({ board, layout: { beside, template } }: { board: LaneBoard; layout: Layout }) {
   return (
     <div
       className="grid shrink-0 gap-x-2.5 overflow-hidden border-b px-3 pb-1.5 [scrollbar-gutter:stable]"
       style={{ gridTemplateColumns: template }}
     >
+      {beside && <p className="text-xs leading-5 font-medium text-muted-foreground">Thread</p>}
       {LANES.map(({ id, name }, index) => (
         <p
           key={id}
@@ -336,13 +370,13 @@ function LaneNames({ board, template }: { board: LaneBoard; template: string }) 
 
 function Sections({
   sections,
-  narrow,
+  layout: { narrow, beside, template },
   context,
   fold,
   searched,
 }: {
   sections: readonly Section[];
-  narrow: boolean;
+  layout: Layout;
   context: CardsContext;
   fold: Folding;
   /** A search opens everything it finds. */
@@ -358,11 +392,18 @@ function Sections({
         key={key}
         aria-label={name}
         className={cn(
-          "col-span-full border-b py-2.5",
-          narrow ? "flex flex-col gap-2" : "grid grid-cols-subgrid gap-y-2",
+          "border-b",
+          beside ? "py-2" : "py-2.5",
+          narrow ? "flex flex-col gap-2" : "grid items-start gap-x-2.5 gap-y-2",
+          // Folded rows are many and one line high, so those out of view need not be drawn.
+          !open &&
+            !narrow &&
+            "[contain-intrinsic-block-size:auto_4.3125rem] [content-visibility:auto]",
+          !open && beside && "[contain-intrinsic-block-size:auto_2.5625rem]",
         )}
+        style={narrow ? undefined : { gridTemplateColumns: template }}
       >
-        <div className="col-span-full flex min-w-0 items-center gap-1">
+        <div className={cn("flex min-w-0 items-center gap-1", !beside && "col-span-full")}>
           <button
             type="button"
             aria-expanded={open}
@@ -387,13 +428,21 @@ function Sections({
           </button>
           {opener}
         </div>
-        {cards.length === 0 ? (
-          <p className="col-span-full ps-5 text-xs text-muted-foreground">No goals yet</p>
-        ) : open ? (
-          <Lanes board={board} section={key} narrow={narrow} context={context} />
-        ) : (
-          <FoldedLanes board={board} narrow={narrow} />
-        )}
+        <div
+          className={cn(
+            !narrow && "-col-end-1 grid grid-cols-subgrid gap-y-2",
+            !narrow && (beside ? "col-start-2" : "col-start-1"),
+            beside && !open && "min-h-6",
+          )}
+        >
+          {cards.length === 0 ? (
+            <p className="col-span-full ps-5 text-xs text-muted-foreground">No goals yet</p>
+          ) : open ? (
+            <Lanes board={board} section={key} narrow={narrow} context={context} />
+          ) : (
+            <FoldedLanes board={board} narrow={narrow} />
+          )}
+        </div>
       </section>
     );
   });
@@ -409,14 +458,14 @@ function ThreadSections({
   threads,
   cards,
   query,
-  narrow,
+  layout,
   context,
   fold,
 }: {
   threads: readonly EnvironmentThreadShell[];
   cards: readonly LaneCard[];
   query: string;
-  narrow: boolean;
+  layout: Layout;
   context: CardsContext;
   fold: Folding;
 }) {
@@ -447,7 +496,7 @@ function ThreadSections({
   return (
     <>
       <Sections
-        {...{ narrow, context, fold }}
+        {...{ layout, context, fold }}
         searched={query !== ""}
         sections={states.map(({ of: thread, state, running, need }): Section => ({
           key: keyOf(thread),
@@ -463,19 +512,22 @@ function ThreadSections({
                 decorative
                 tight
               />
-              <OneLine text={thread.title} className="text-sm font-semibold" />
+              <ShortName
+                text={thread.title}
+                className="text-sm font-semibold"
+                wraps={layout.beside}
+              />
               {state && <WorkStatusMark status={state} size="xs" />}
-              {need && !narrow && <SidebarNeedLine need={need} className="ps-1" />}
+              {need && !layout.narrow && !layout.beside && (
+                <SidebarNeedLine need={need} className="ps-1" />
+              )}
             </>
           ),
           open: (
-            <Button
-              size="xs"
-              variant="ghost-muted"
-              render={<ThreadOpenLink thread={scopeThreadRef(thread.environmentId, thread.id)} />}
-            >
-              Open thread
-            </Button>
+            <OpenThread
+              thread={scopeThreadRef(thread.environmentId, thread.id)}
+              short={layout.beside}
+            />
           ),
         }))}
       />
@@ -495,7 +547,7 @@ function ThreadSections({
       )}
       {homeless.length > 0 && (
         <Sections
-          {...{ narrow, context, fold }}
+          {...{ layout, context, fold }}
           searched={query !== ""}
           sections={[
             {
@@ -512,6 +564,24 @@ function ThreadSections({
       )}
       {talks.length > 0 && <Conversations threads={talks} context={context} />}
     </>
+  );
+}
+
+function OpenThread({ thread, short }: { thread: ScopedThreadRef; short: boolean }) {
+  const link = <ThreadOpenLink thread={thread} aria-label="Open thread" />;
+  if (!short)
+    return (
+      <Button size="xs" variant="ghost-muted" render={link}>
+        Open thread
+      </Button>
+    );
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Button size="icon-xs" variant="ghost-muted" render={link} />}>
+        <ArrowUpRightIcon />
+      </TooltipTrigger>
+      <TooltipPopup>Open thread</TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -552,7 +622,7 @@ function Conversations({
                 />
               </span>
               <span className="min-w-0 flex-1">
-                <OneLine text={thread.title} className="block" />
+                <ShortName text={thread.title} className="block" />
                 {need && <SidebarNeedLine need={need} />}
               </span>
               {state && (

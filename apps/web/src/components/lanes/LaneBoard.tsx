@@ -1,8 +1,12 @@
+import { useAtomMount } from "@effect/atom-react";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
 import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type { GoalLane } from "@weave/contracts";
 import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
+import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { contributorName } from "../initiative/goalPhases.logic";
 import { RelativeTime } from "../RelativeTime";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -11,6 +15,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { cardSays, laneKey, laneName, LANES, type LaneBoard, type LaneCard } from "./lanes.logic";
+import { heldQuestionsAtom } from "./lanesState";
 
 /** Hues that no status uses, so an arc's colour never looks like a warning. */
 const ARC_HUES = [
@@ -104,7 +109,11 @@ function Card({
           {above}
         </p>
       )}
-      <Tooltip disabled={goal.name.length <= SHORT_NAME && says.text.length <= SHORT_LINE}>
+      <Tooltip
+        disabled={
+          says.tone !== "ask" && goal.name.length <= SHORT_NAME && says.text.length <= SHORT_LINE
+        }
+      >
         <TooltipTrigger
           render={
             <button
@@ -123,7 +132,7 @@ function Card({
           <p className="font-medium">{goal.name}</p>
           <p>{parent ? `${arc.name} / ${parent.name}` : arc.name}</p>
           <p>
-            {says.text}
+            <SaidText line={line} text={says.text} />
             {says.at !== undefined && `, ${new Date(says.at).toLocaleString()}`}
           </p>
         </TooltipPopup>
@@ -134,7 +143,9 @@ function Card({
             <WorkStatusMark status={mark} text={WORK_STATUS[mark].word} size="xs" decorative />
           </span>
         )}
-        <span className="line-clamp-2 min-w-0 wrap-anywhere">{says.text}</span>
+        <span className="line-clamp-2 min-w-0 wrap-anywhere">
+          <SaidText line={line} text={says.text} />
+        </span>
         {says.more ? <span className="shrink-0 tabular-nums">+{says.more}</span> : null}
         {says.at !== undefined && (
           <time
@@ -221,6 +232,18 @@ function Card({
       )}
     </article>
   );
+}
+
+/** What a card says. A question comes with its first words, and its thread holds the rest. */
+function SaidText({ line, text }: { line: LaneCard["line"]; text: string }) {
+  const ask = line.note?.kind === "ask" ? line.note.asks[0] : undefined;
+  return ask?.kind === "question" ? <QuestionText ask={ask} /> : text;
+}
+
+function QuestionText({ ask }: { ask: GoalAsk }) {
+  const { workspace } = useThreadQuestionsWorkspace(ask.thread, true);
+  useAtomMount(heldQuestionsAtom(scopedThreadKey(ask.thread)));
+  return goalAskDetail(ask, workspace?.questions).text;
 }
 
 function Chip({ children }: { children: ReactNode }) {
@@ -336,21 +359,24 @@ export function Lanes({
                 <Card card={card} context={context} />
               </div>
             ))}
-            {columns.map(({ lane, cards }, index) => (
-              <section
-                key={lane}
-                aria-label={laneName(lane)}
-                className="flex min-w-0 flex-col gap-2"
-                style={{ gridColumn: index + 1 }}
-              >
-                <Cards
-                  cards={cards}
-                  group={`${section} ${lane}`}
-                  limit={limitOf(lane)}
-                  context={context}
-                />
-              </section>
-            ))}
+            {columns.map(
+              ({ lane, cards }, index) =>
+                cards.length > 0 && (
+                  <section
+                    key={lane}
+                    aria-label={laneName(lane)}
+                    className="flex min-w-0 flex-col gap-2"
+                    style={{ gridColumn: index + 1 }}
+                  >
+                    <Cards
+                      cards={cards}
+                      group={`${section} ${lane}`}
+                      limit={limitOf(lane)}
+                      context={context}
+                    />
+                  </section>
+                ),
+            )}
           </div>
         ))}
       </div>
@@ -425,11 +451,32 @@ export function FoldedLanes({ board, narrow }: { board: LaneBoard; narrow: boole
   );
 }
 
-/** A name on one line, told in full where it is cut. */
-export function OneLine({ text, className }: { text: string; className: string }) {
+/** A name that is cut where room runs out, and told in full on hover. */
+export function ShortName({
+  text,
+  className,
+  wraps = false,
+}: {
+  text: string;
+  className: string;
+  /** Takes a second line before it is cut, but in a folded row it stays on one. */
+  wraps?: boolean;
+}) {
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className={cn("min-w-0 truncate", className)} />}>
+      <TooltipTrigger
+        render={
+          <span
+            className={cn(
+              "min-w-0",
+              wraps
+                ? "line-clamp-2 wrap-anywhere in-aria-[expanded=false]:line-clamp-1"
+                : "truncate",
+              className,
+            )}
+          />
+        }
+      >
         {text}
       </TooltipTrigger>
       <TooltipPopup className="max-w-80 break-words">{text}</TooltipPopup>

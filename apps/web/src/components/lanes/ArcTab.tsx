@@ -6,10 +6,11 @@ import { cn } from "../../lib/utils";
 import { ArcPage } from "../initiative/ArcPage";
 import { backToArcList, pushArcPlace } from "../initiative/arcHistory";
 import { arcPlace, arcSection, type ArcSection } from "../initiative/arcSection";
+import { createArcViews } from "../initiative/arcView.logic";
 import { useInitiativesEnabled } from "../initiative/state";
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
-import { LanesPage, type LanesPlace } from "./LanesPage";
+import { LanesPage, type LanesPlace, type Room } from "./LanesPage";
 import { useLanesChoice } from "./lanesState";
 
 /**
@@ -22,6 +23,8 @@ export function ArcTab(props: ComponentProps<typeof ArcPage>) {
   const enabled = useInitiativesEnabled();
   const [choice, setChoice] = useLanesChoice();
   const [place, setPlace] = useState<LanesPlace>({ search: "", full: new Set() });
+  const [readViews] = useState(createArcViews);
+  const [room, setRoom] = useState<Room | null>(null);
   const scrolled = useRef(0);
   const scrolledTo = useStableCallback(() => scrolled.current);
   /** An arc that a link asked for, which only the list can show. */
@@ -50,6 +53,8 @@ export function ArcTab(props: ComponentProps<typeof ArcPage>) {
     return (
       <LanesPage
         leading={<Shows shows="lanes" onShows={(shows) => setChoice({ ...choice, shows })} />}
+        {...{ readViews, room }}
+        onRoom={setRoom}
         place={place}
         scrolledTo={scrolledTo}
         onScrolled={(top) => {
