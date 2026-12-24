@@ -61,7 +61,12 @@ export function importedMessageEvents(input: {
   const fromUser =
     input.message.role === "user" && (origin === undefined || origin.kind === "user");
   const sent = {
-    createdBy: fromUser ? ("user" as const) : ("agent" as const),
+    // An agent-created "/compact" from this server would count as Weavewing's own.
+    createdBy: fromUser
+      ? ("user" as const)
+      : origin?.kind === "system"
+        ? ("system" as const)
+        : ("agent" as const),
     ...(input.message.role === "user" && origin !== undefined ? { origin } : {}),
   };
   const message: OrchestrationV2ConversationMessage = {

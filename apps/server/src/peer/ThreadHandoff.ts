@@ -327,7 +327,7 @@ function historyMessages(
   here: EnvironmentId,
   inline: boolean,
 ): HandoffMessages {
-  const from = (origin: TurnOrigin) => (inline ? {} : { origin });
+  const from = (origin: TurnOrigin) => (inline ? {} : { origin: ownOrigin(origin, here) });
   const summaries = new Map(
     projection.contextHandoffs.flatMap((handoff) =>
       handoff.strategy === "checkpoint_summary"
@@ -366,6 +366,9 @@ function historyMessages(
   });
 }
 
+const IMPORT_PREFIX = "thread-handoff";
+/** Room for the nested ids of delegated threads. */
+const THREAD_ID_MAX_LENGTH = 512;
 const UNKNOWN_SENDER = { kind: "system", event: UNKNOWN_SENDER_EVENT } as const;
 
 /** Who sent a message here, also for one stored before messages kept their origin. */
@@ -373,7 +376,11 @@ function sentOrigin(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
   here: EnvironmentId,
 ): TurnOrigin {
-  if (messageSender(item) === null) return { kind: "user" };
+  if (messageSender(item) === null)
+    // Imports from before senders travelled marked everyone's words as the user's.
+    return item.origin === undefined && item.id.startsWith(`${IMPORT_PREFIX}:`)
+      ? UNKNOWN_SENDER
+      : { kind: "user" };
   if (item.origin !== undefined && item.origin.kind !== "user") return item.origin;
   if (item.scheduledTaskId !== undefined) return { kind: "scheduled-task", title: "" };
   const thread =
@@ -385,10 +392,11 @@ function sentOrigin(
 }
 
 /**
- * A sender as another machine names it. That machine can speak only for its own threads, so every
- * thread counts as one of its own, and what refers to messages or threads here is left out.
+ * A sender as a machine may name it to another, applied when sending and again when receiving. It
+ * can speak only for its own threads, so every thread counts as one of `source`'s, and references
+ * to messages and parents are left out. What was altered to look like something else is unknown.
  */
-function claimedOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): TurnOrigin {
+function ownOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): TurnOrigin {
   switch (origin?.kind) {
     case undefined:
       return UNKNOWN_SENDER;
@@ -397,6 +405,8 @@ function claimedOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): T
     case "thread":
     case "subagent": {
       const { threadId } = origin;
+      if (threadId.length > THREAD_ID_MAX_LENGTH || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(threadId))
+        return UNKNOWN_SENDER;
       const sender = { title: peerText(origin.title), threadId, environmentId: source };
       return origin.kind === "thread"
         ? { kind: "thread", event: "message", ...sender }
@@ -407,7 +417,9 @@ function claimedOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): T
     case "wake":
       return { kind: "wake", detail: peerText(origin.detail) };
     case "system":
-      return { kind: "system", event: peerText(origin.event) };
+      return peerText(origin.event) === origin.event
+        ? { kind: "system", event: origin.event }
+        : UNKNOWN_SENDER;
   }
 }
 
@@ -4253,6 +4265,7 @@ const make = Effect.gen(function* () {
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
     readonly interactionMode: ProviderInteractionMode;
+    readonly pairedEnvironment: EnvironmentId | undefined;
     readonly branch: string | null;
   }) {
     const { conversation, threadId, selection, origin } = input;
@@ -4305,12 +4318,18 @@ const make = Effect.gen(function* () {
           },
           ...input.messages.flatMap((message, index) =>
             importedMessageEvents({
-              prefix: "thread-handoff",
+              prefix: IMPORT_PREFIX,
               threadId,
               index,
               message: {
                 ...message,
-                origin: claimedOrigin(message.origin, input.source.environmentId),
+                // The source names itself; only the environment it paired as may say who wrote what.
+                origin: ownOrigin(
+                  input.pairedEnvironment === input.source.environmentId
+                    ? message.origin
+                    : undefined,
+                  input.source.environmentId,
+                ),
               },
             }),
           ),
@@ -4378,6 +4397,7 @@ const make = Effect.gen(function* () {
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
     readonly interactionMode: ProviderInteractionMode;
+    readonly pairedEnvironment: EnvironmentId | undefined;
     readonly workspace: ThreadHandoffWorkspace;
     readonly externalSender?: EnvironmentId;
     readonly target: { readonly repositoryPath: string; readonly remote: string };
@@ -4890,7 +4910,14 @@ const make = Effect.gen(function* () {
             externalSender,
           );
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
-          const common = { conversation, threadId, source, origin, interactionMode };
+          const common = {
+            conversation,
+            threadId,
+            source,
+            origin,
+            interactionMode,
+            pairedEnvironment,
+          };
           if (workspace === undefined || target === null) {
             if (created !== null) yield* createThread({ ...common, ...created, branch: null });
             const imported =

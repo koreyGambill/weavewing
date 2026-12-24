@@ -17,7 +17,8 @@ export const REVIEW_ANSWER_EVENT = "review answer";
 /** The system event of a message moved from a computer that did not say who wrote it. */
 export const UNKNOWN_SENDER_EVENT = "sender unknown";
 
-const isUnknownSender = (origin: TurnOrigin | undefined): boolean =>
+/** Whether nobody recorded who wrote a message, so it may hold the user's words, or a stop. */
+export const isUnknownSender = (origin: TurnOrigin | undefined): boolean =>
   origin?.kind === "system" && origin.event === UNKNOWN_SENDER_EVENT;
 
 /** Who sent a message, worded for the heading above its text, or null for the user. */

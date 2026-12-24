@@ -371,6 +371,57 @@ describe("handoff budget", () => {
       assert.isAbove(shortened, 0);
     });
 
+    it("keeps a stop that may be the user's, under its own label, whatever the budget", () => {
+      const unknown = { kind: "system" as const, event: "sender unknown" };
+      // As every message of a thread moved from an older computer arrives.
+      const moved = history(4)
+        .filter((item) => item.itemId !== "latest")
+        .map((item) =>
+          item.role === "user" && item.sender === undefined
+            ? {
+                ...item,
+                text: renderTurnOriginText(unknown, item.text, null),
+                origin: unknown,
+                sender: "an unknown sender, possibly the user",
+              }
+            : item,
+        );
+      let shortened = 0;
+      let noted = 0;
+      for (let budget = 900; budget < 40_000; budget += 137) {
+        const selected = select([...moved, message("latest", "user", "Go on")], budget);
+        const kept = new Set<string>(selected.messages.map((item) => item.itemId));
+        const rendered = renderHistory(selected.messages, selected.context);
+        assert.equal(
+          rendered.split("<weave_origin ").length,
+          rendered.split("</weave_origin>").length,
+          `${budget}`,
+        );
+        assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+        if (kept.has("first") && !kept.has("old:0")) {
+          noted++;
+          assert.match(
+            rendered,
+            /later messages from the user or an unknown sender missing here/,
+            `${budget}`,
+          );
+        }
+        if (!kept.has("stop")) {
+          assert.isFalse(kept.has("yes"), `${budget}`);
+          continue;
+        }
+        assert.match(
+          rendered,
+          /\[Historical message from an unknown sender, possibly the user;[^\n]*item=stop;/,
+        );
+        assert.include(rendered, "STOP do not deploy", `${budget}`);
+        assert.include(rendered, "until I say so", `${budget}`);
+        shortened += selected.shortenedItems;
+      }
+      assert.isAbove(shortened, 0);
+      assert.isAbove(noted, 0);
+    });
+
     it("shortens without splitting a character", () => {
       const selected = select([message("emoji", "user", "🧪".repeat(9_000))], 4_000);
       assert.isTrue(selected.messages[0]?.text.isWellFormed());

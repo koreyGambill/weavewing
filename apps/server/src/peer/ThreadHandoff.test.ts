@@ -8,6 +8,7 @@ import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  idleCompactionOf,
   EventId,
   MessageId,
   NodeId,
@@ -393,7 +394,7 @@ it.effect("imports portable dialogue once and fences retries to the sending link
       interactionMode: "plan",
     });
     expect(projection.visibleTurnItems.map(({ item }) => item)).toMatchObject([
-      { type: "user_message", text: input.messages[0].text, runId: null, createdBy: "agent" },
+      { type: "user_message", text: input.messages[0].text, runId: null, createdBy: "system" },
       { type: "assistant_message", text: input.messages[1].text, runId: null },
     ]);
     expect(projection.runs).toEqual([]);
@@ -409,6 +410,49 @@ it.effect("imports portable dialogue once and fences retries to the sending link
       .receive(input, source, { ...origin, sessionId: "other" }, "plan")
       .pipe(Effect.flip);
     expect(otherLink.code).toBe("invalid_request");
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("takes the senders' names only from the environment that paired", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const named = { ...input.messages[0], origin: { kind: "user" } } as const;
+    const sendersFrom = Effect.fn("test.sendersFrom")(function* (
+      claimed: string,
+      paired: EnvironmentId | undefined,
+    ) {
+      const { targetThreadId } = yield* handoff.receive(
+        { ...input, messages: [named] },
+        { ...source, environmentId: EnvironmentId.make(claimed) },
+        origin,
+        "plan",
+        undefined,
+        undefined,
+        paired,
+      );
+      const { visibleTurnItems } = yield* projections.getThreadProjection(targetThreadId);
+      return visibleTurnItems.map(({ item }) => item.type === "user_message" && item.origin);
+    });
+    const unknown = { kind: "system", event: "sender unknown" };
+    expect(yield* sendersFrom("laptop", source.environmentId)).toEqual([{ kind: "user" }]);
+    expect(yield* sendersFrom("a-third-machine", source.environmentId)).toEqual([unknown]);
+    expect(yield* sendersFrom("an-older-link", undefined)).toEqual([unknown]);
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("does not take an imported /compact for Weavewing's own compaction", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { targetThreadId } = yield* handoff.receive(
+      { ...input, messages: [{ ...input.messages[0], text: "/compact" }] },
+      source,
+      origin,
+      "plan",
+    );
+    const { messages } = yield* projections.getThreadProjection(targetThreadId);
+    expect(messages.map((message) => idleCompactionOf(message))).toEqual([undefined]);
   }).pipe(Effect.provide(layerFor())),
 );
 

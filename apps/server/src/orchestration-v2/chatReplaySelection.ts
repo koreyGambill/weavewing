@@ -17,6 +17,7 @@ import {
 } from "@weave/provider-core/server/handoffBudget";
 import {
   bringsUsersAnswer,
+  isUnknownSender,
   messageSender,
   usersWords,
 } from "@weave/provider-core/server/turnOriginText";
@@ -34,7 +35,7 @@ export interface ChatReplayMessage {
   readonly role: "user" | "assistant";
   readonly at: DateTime.Utc;
   readonly text: string;
-  /** Who sent it, when it is not the speaker: Weavewing, with the user's answer to a review. */
+  /** Who sent it, when it is not surely the speaker: a review answer, or an unknown sender. */
   readonly sender?: string;
   /** Set when the middle of a long message was left out of `text`. */
   readonly shortened?: ShortenedText;
@@ -45,6 +46,8 @@ export interface ChatReplayGap {
   readonly count: number;
   /** Whether older messages exist that were never read, so `count` may be too low. */
   readonly atLeast: boolean;
+  /** Whether some may not be the user's. */
+  readonly unknown?: true;
 }
 
 const NO_GAP: ChatReplayGap = { count: 0, atLeast: false };
@@ -61,7 +64,8 @@ export function renderChatReplayMessages(
     const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
     return `\n${sender ?? (role === "user" ? "User" : "Assistant")} ${time}: ${quotedBody(text, shortened)}`;
   });
-  const note = gap.count === 0 ? "" : missingUserMessagesNote(gap.count, "earlier", gap.atLeast);
+  const note =
+    gap.count === 0 ? "" : missingUserMessagesNote(gap.count, "earlier", gap.atLeast, gap.unknown);
   return note + lines.join("");
 }
 
@@ -137,6 +141,7 @@ interface Candidate {
   readonly message: ChatReplayMessage;
   /** It names what it answers, so it needs no message before it. */
   readonly answersQuestionCard: boolean;
+  readonly from?: "review" | "unknown";
 }
 
 /** Keeps only the references that answer, comment on or discuss the thread's own questions. */
@@ -201,8 +206,11 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
     return {
       message: { ...said, role: "user", text: item.text, sender: messageSender(item)! },
       answersQuestionCard: true,
+      from: "review",
     };
-  if (!isOrdinaryUserPrompt(item)) return null;
+  const unknown = isUnknownSender(item.origin);
+  if (unknown ? isCompactionCommandMessage({ role: "user", ...item }) : !isOrdinaryUserPrompt(item))
+    return null;
   const sent = sentMessageContext(item);
   const records = questionRecords(sent.records);
   // Other references and attachments are not replayed; their markers say what was referenced.
@@ -211,7 +219,11 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
     records,
   });
   if (text.trim() === "") return null;
-  return { message: { ...said, role: "user", text }, answersQuestionCard: records.length > 0 };
+  return {
+    message: { ...said, role: "user", text, ...(unknown ? { sender: messageSender(item)! } : {}) },
+    answersQuestionCard: records.length > 0,
+    ...(unknown ? { from: "unknown" as const } : {}),
+  };
 }
 
 /**
@@ -268,6 +280,7 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
   const gapOf = (messages: ReadonlyArray<ChatReplayMessage>): ChatReplayGap => ({
     count: availableUserMessages - keptUserMessages(messages),
     atLeast: input.hasEarlier === true,
+    ...(candidates.some(({ from }) => from === "unknown") ? { unknown: true as const } : {}),
   });
   const costOf = (messages: ReadonlyArray<ChatReplayMessage>) =>
     chatReplayCost(messages, input.context, gapOf(messages));
@@ -296,7 +309,8 @@ export function selectChatReplay(input: ChatReplayInput): ChatReplaySelection {
     const index = unit[0]!;
     const whole = candidates[index]!.message;
     // Of a review answer only the user's words are shortened, and they go whole if they fit.
-    const message = whole.sender === undefined ? whole : { ...whole, text: usersWords(whole.text) };
+    const message =
+      candidates[index]!.from === "review" ? { ...whole, text: usersWords(whole.text) } : whole;
     if (message !== whole) {
       if (message.text === "") return false;
       const words = new Map(shortened).set(index, message);
