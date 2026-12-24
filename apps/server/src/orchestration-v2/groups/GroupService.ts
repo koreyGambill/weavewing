@@ -4,7 +4,8 @@ import {
   GroupImportInput,
   GroupMembershipActor,
   GroupMembershipId,
-  type GoalResultFile,
+  type GoalReviewFile,
+  type GoalReviews,
   type GroupCommand,
   type GroupCommandResult,
   type Group,
@@ -46,7 +47,16 @@ import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { ExternalDocumentRegistry } from "../../threadWorkspace/externalDocumentRegistry.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
-import { recordGoalUpdates } from "./GoalUpdates.ts";
+import { recordGoalUpdates, recordReviewAnswer } from "./GoalUpdates.ts";
+import {
+  decideReview,
+  GOAL_REVIEW_EVENT,
+  isReviewCommand,
+  openReviewsAfter,
+  readGoalReviews,
+  type GoalReviewCommand,
+  type SeenFile,
+} from "./goalReviews.ts";
 import { changesLead, GroupDecision, refusesProgram, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
@@ -133,8 +143,15 @@ function completionCheckReporting(
   return `Goal ${goalId} was marked done with ${remaining} unresolved ${remaining === 1 ? "check" : "checks"}. Read weave_group_list by goalId and mention any gaps in your reply. Use add_evidence with this completion sequence for later results. Do not reopen the goal solely to report them.`;
 }
 
-type ReportFiles = ReadonlyArray<GoalResultFile>;
-export type KeepFiles = (files: ReportFiles) => Effect.Effect<ReportFiles>;
+type ReportFiles = ReadonlyArray<GoalReviewFile>;
+type FileStep = (files: ReportFiles) => Effect.Effect<ReportFiles>;
+/** What a caller lets the server do with the files a command names. */
+export interface GoalFiles {
+  /** Stores a copy of each picture. */
+  readonly keep?: FileStep | undefined;
+  /** Adds the digest of what each file holds now. */
+  readonly identify?: FileStep | undefined;
+}
 
 export class GroupService extends Context.Service<
   GroupService,
@@ -142,7 +159,7 @@ export class GroupService extends Context.Service<
     /**
      * Only a caller the app authenticated as its user may pass the user as `actor`. The server
      * resolves `recordingRunId`, the actor's active run, never a client. It stays out of
-     * the retry digest, so a retry from a later run still matches. `keepFiles` stores a report's
+     * the retry digest, so a retry from a later run still matches. `files` stores a report's
      * pictures once nothing refuses it, and is the only way for a stored copy to get into one.
      */
     readonly dispatch: (
@@ -150,7 +167,7 @@ export class GroupService extends Context.Service<
       actor: GroupMembershipActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
-      keepFiles?: KeepFiles,
+      files?: GoalFiles,
     ) => Effect.Effect<GroupCommandResult, GroupError>;
     readonly importGroups: (
       input: GroupImportInput,
@@ -173,6 +190,8 @@ export class GroupService extends Context.Service<
     readonly phaseReportContext: (threadId: ThreadId) => Effect.Effect<string, GroupError>;
     /** A goal's wanted text, status and recorded stages in words that keep the three apart. */
     readonly goalStanding: (goal: Group) => Effect.Effect<string, GroupError>;
+    /** Every review the goal was offered, also once it is done or dropped. */
+    readonly reviews: (goalId: GroupId) => Effect.Effect<GoalReviews, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     /**
      * Asks an agent to settle the tickets a finished goal leaves open. Empty with none. A tracker
@@ -361,6 +380,51 @@ const make = Effect.gen(function* () {
     return { initiativeId, evidence, results };
   });
 
+  /** Decides a review's next step. Every way to offer, withdraw or answer one passes here. */
+  const checkReview = Effect.fn("GroupService.checkReview")(function* (
+    before: GroupProjection,
+    commands: ReadonlyArray<GroupCommand>,
+    command: GoalReviewCommand,
+    actor: GroupMembershipActor,
+    {
+      kept,
+      unread = false,
+    }: { readonly kept?: ReportFiles | undefined; readonly unread?: boolean },
+  ) {
+    if (commands.length !== 1) return yield* new GroupError({ reason: "evidence-conflict" });
+    const { groupId } = command;
+    const goal = before.groups.find(({ id }) => id === groupId);
+    if (goal?.kind !== "goal" || goal.homeProject.environmentId !== environmentId)
+      return yield* new GroupError({ reason: "group-not-found" });
+    const arc = arcOf(before.groups, goal);
+    if (arc === undefined) return yield* new GroupError({ reason: "goal-requires-initiative" });
+    const isActor = (thread: ScopedThreadRef | null) =>
+      actor.kind === "thread" &&
+      thread?.threadId === actor.threadId &&
+      thread.environmentId === actor.environmentId;
+    const leads = isActor(arc.leadThread);
+    const offers = command.type === "group.offer-review" ? command.offer : undefined;
+    if (offers?.files?.some(({ attachmentId }) => attachmentId !== undefined))
+      return yield* new GroupError({ reason: "evidence-attachment" });
+    const reviews = yield* readGoalReviews(sql, groupId);
+    const entry = yield* decideReview({
+      command,
+      actor,
+      goal,
+      leads,
+      mayReport:
+        leads ||
+        before.memberships.some(
+          (link) => link.groupId === groupId && link.relation === "member" && isActor(link.thread),
+        ),
+      kept,
+      unread,
+      results: offers?.results?.length ? yield* readPhaseResults(sql, arc.id, groupId) : [],
+      reviews,
+    });
+    return { goal, arc, entry, reviews };
+  });
+
   const readable = Effect.fn("GroupService.readable")((file: string) =>
     fs.access(file, { readable: true }).pipe(
       Effect.andThen(fs.stat(file)),
@@ -431,7 +495,7 @@ const make = Effect.gen(function* () {
   const commitGroupChange: typeof sink.commitGroupChange = (change) =>
     mutations.withPermit(sink.commitGroupChange(change));
   const commit = Effect.fn("GroupService.commit")(
-    function* (input: typeof GroupRequest.Type, recordingRunId?: RunId, keepFiles?: KeepFiles) {
+    function* (input: typeof GroupRequest.Type, recordingRunId?: RunId, access: GoalFiles = {}) {
       // Read before the transaction, and told only to a caller whose request is otherwise allowed.
       const missingFile = input.type === "dispatch" && (yield* attachesMissingFile(input.request));
       const requestBytes = new TextEncoder().encode(yield* encodeRequest(input));
@@ -439,7 +503,9 @@ const make = Effect.gen(function* () {
       const commandId = input.request.commandId;
       let finished: ReadonlyArray<ChannelEventInput> = [];
       let files: ReportFiles | undefined;
-      if (input.type === "dispatch" && keepFiles !== undefined) {
+      let seen: ReadonlyArray<SeenFile> = [];
+      const { keep = Effect.succeed, identify = Effect.succeed } = access;
+      if (input.type === "dispatch" && (access.keep ?? access.identify) !== undefined) {
         const { commands } = input.request;
         const command = commands.find((item) => item.type === "group.add-evidence");
         const recorded = yield* sql`
@@ -447,7 +513,33 @@ const make = Effect.gen(function* () {
         `;
         if (command?.report.files !== undefined && recorded.length === 0) {
           yield* checkEvidence(yield* list(), commands, command, input.actor);
-          files = yield* keepFiles(command.report.files);
+          files = yield* keep(command.report.files);
+        }
+        const offer = commands.find((item) => item.type === "group.offer-review");
+        if (offer !== undefined && recorded.length === 0) {
+          const check = Effect.fnUntraced(function* (state: Parameters<typeof checkReview>[4]) {
+            return yield* checkReview(yield* list(), commands, offer, input.actor, state);
+          });
+          const { entry } = yield* check({ unread: true });
+          if (entry.change.type === "offered") {
+            // A new version at the same place is new, so content is read before it is judged, and
+            // copied only once nothing refuses it.
+            const kept = yield* identify(entry.change.offer.files);
+            yield* check({ kept });
+            files = yield* identify(yield* keep(kept));
+          }
+        }
+        const answered = commands.find((item) => item.type === "group.answer-review");
+        if (answered !== undefined && access.identify && recorded.length === 0) {
+          const review = (yield* readGoalReviews(sql, answered.groupId)).find(
+            ({ id }) => id === answered.reviewId,
+          );
+          const changeable = (review?.offer.files ?? []).flatMap(({ digest, ...file }, index) =>
+            digest === undefined || file.attachmentId !== undefined ? [] : [{ file, index }],
+          );
+          // Asked without the old digest, so one that cannot be read now comes back with none.
+          const now = yield* identify(changeable.map(({ file }) => file));
+          seen = now.map(({ digest = null }, at) => ({ file: changeable[at]!.index, digest }));
         }
       }
       const result = yield* commitGroupChange(
@@ -534,6 +626,55 @@ const make = Effect.gen(function* () {
               });
               return { committed: true, sequence };
             }
+          }
+          const reviewed =
+            input.type === "dispatch" ? input.request.commands.find(isReviewCommand) : undefined;
+          if (input.type === "dispatch" && reviewed !== undefined) {
+            const { goal, arc, reviews, ...checked } = yield* checkReview(
+              before,
+              input.request.commands,
+              reviewed,
+              input.actor,
+              { kept: files },
+            );
+            const entry =
+              checked.entry.change.type === "answered" && seen.length > 0
+                ? { ...checked.entry, change: { ...checked.entry.change, seen } }
+                : checked.entry;
+            const now = DateTime.formatIso(yield* DateTime.now);
+            const sequence = yield* recordGroupChange(sql, {
+              type: GOAL_REVIEW_EVENT,
+              command: { id: commandId, requestDigest },
+              before,
+              after: before,
+              now,
+              actor: input.actor,
+              review: {
+                initiativeId: arc.id,
+                entry,
+                open: openReviewsAfter(reviews, entry, now),
+              },
+              ...recording,
+            });
+            const review = reviews.find(({ id }) => id === entry.reviewId);
+            if (entry.change.type === "answered" && review !== undefined)
+              yield* recordReviewAnswer(
+                sql,
+                {
+                  before,
+                  after: before,
+                  sequence,
+                  now,
+                  actor: input.actor,
+                  environmentId,
+                  outcomes: [],
+                },
+                goal,
+                review,
+                entry.change.answer,
+                seen,
+              );
+            return { committed: true, sequence };
           }
           const priorLeads = new Map(before.groups.map((group) => [group.id, group.leadThread]));
           const threadIds =
@@ -832,6 +973,12 @@ const make = Effect.gen(function* () {
         ...(checks ? { unchecked } : {}),
       });
     }, Effect.mapError(storageError)),
+    reviews: Effect.fn("GroupService.reviews")((goalId: GroupId) =>
+      readGoalReviews(sql, goalId).pipe(
+        Effect.map((reviews) => ({ reviews })),
+        Effect.mapError(storageError),
+      ),
+    ),
     goalStanding: Effect.fn("GroupService.goalStanding")(function* (goal: Group) {
       const results = yield* resultsOf(goal.id);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -842,7 +989,7 @@ const make = Effect.gen(function* () {
       actor: GroupMembershipActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
-      keepFiles?: KeepFiles,
+      files?: GoalFiles,
     ) {
       if (refusesProgram(actor, request.commands))
         return yield* new GroupError({ reason: "program-not-allowed" });
@@ -855,7 +1002,7 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* new GroupError({ reason: "document-link-scope" });
-      return yield* commit({ type: "dispatch", request, actor }, recordingRunId, keepFiles);
+      return yield* commit({ type: "dispatch", request, actor }, recordingRunId, files);
     }),
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),

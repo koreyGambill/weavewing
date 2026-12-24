@@ -50,6 +50,7 @@ import {
   type SidebarArcSymbol,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
+import { ArcReviewMark } from "../initiative/ReviewMark";
 import { useLiveShellEnvironments } from "../initiative/state";
 import { useArcAttention, useAttentionAmong, useStandingsAmong } from "../../state/threadStandings";
 import type { SidebarFields } from "./sidebarFields";
@@ -574,6 +575,12 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
             />
           ))}
         </span>
+        {/* An offer waits for nobody, so it stays out of what the heading asks for. */}
+        {!lastKnown && (
+          <span className="relative z-10 flex shrink-0">
+            <ArcReviewMark environmentId={group.homeProject.environmentId} arcId={group.id} />
+          </span>
+        )}
         <ArcMarks
           needsYou={needsYou}
           needsYouText={arcNeedsText(needsYou)}

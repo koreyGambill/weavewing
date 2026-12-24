@@ -108,6 +108,8 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
           keptFiles.push(files.map(({ name }) => name));
           return files;
         }),
+      identify: ({ files }) => Effect.succeed(files),
+      digestText: (text) => Effect.succeed(text.slice(0, 60)),
     }),
   ),
   Layer.provide(
@@ -118,6 +120,16 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
           const workspace = yield* ThreadWorkspace.ThreadWorkspace;
           return {
             ...workspace,
+            artifactRead: () =>
+              Effect.succeed({
+                title: "Latency plan",
+                format: "markdown" as const,
+                content: "Measure first.",
+                version: 1,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                questions: [],
+                answers: {},
+              }),
             artifactList: () =>
               Effect.succeed([
                 {
@@ -1785,6 +1797,77 @@ describe("orchestrator MCP toolkit", () => {
           }
           // Nothing is copied for a report that is refused.
           expect(keptFiles).toEqual([[expect.any(String), "missing.png"]]);
+
+          // An agent can offer and withdraw a review, and no tool of any kind can answer one.
+          const review = (args: Record<string, unknown>, scope = invocation) =>
+            invoke("weave_goal_review", { goalId, ...args }, scope);
+          const unasked = yield* review({ action: "offer", files: ["/tmp/after.png"] });
+          expect(unasked.isError).toBe(true);
+          expect(JSON.stringify(unasked.content)).toContain("question is missing");
+          const { structuredContent } = yield* review({
+            action: "offer",
+            question: "Does it feel fast?",
+            files: ["/tmp/after.png", "latency-plan"],
+            proven: ["Stays below 100 ms"],
+          });
+          const reviewId = Reflect.get(structuredContent!, "reviewId");
+          const isOpen = groups
+            .reviews(goalId)
+            .pipe(
+              Effect.map(
+                ({ reviews }) => reviews.find(({ id }) => id === reviewId)?.state === "open",
+              ),
+            );
+          expect(yield* isOpen).toBe(true);
+          const answers = { reviewId, answer: { kind: "good" } };
+          for (const attempt of [
+            review({ action: "answer", ...answers }),
+            review({ action: "answer-review", ...answers }),
+            invoke("weave_thread_group_update", {
+              action: "answer_review",
+              groupId: goalId,
+              ...answers,
+            }),
+            invoke("weave_thread_group_update", {
+              action: "group.answer-review",
+              type: "group.answer-review",
+              groupId: goalId,
+              ...answers,
+            }),
+          ]) {
+            const refusal = yield* attempt.pipe(
+              Effect.map(({ isError }) => isError === true),
+              Effect.orElseSucceed(() => true),
+            );
+            expect(refusal).toBe(true);
+          }
+          expect(yield* isOpen).toBe(true);
+          expect(
+            server.tools.flatMap(({ tool }) =>
+              /answer-review|answer_review|no_need/.test(JSON.stringify(tool)) ? [tool.name] : [],
+            ),
+          ).toEqual([]);
+          const { thread: _thread, ...outside } = invocation;
+          const fromOutside = yield* review(
+            { action: "withdraw", reviewId },
+            {
+              ...outside,
+              thread: undefined,
+              client: {
+                sessionId: "outside-client",
+                label: "Outside agent",
+                access: "full-access" as const,
+                linked: false,
+              },
+            },
+          ).pipe(
+            Effect.map(({ isError }) => isError === true),
+            Effect.orElseSucceed(() => true),
+          );
+          expect(fromOutside).toBe(true);
+          expect(yield* isOpen).toBe(true);
+          expect((yield* review({ action: "withdraw", reviewId })).isError).not.toBe(true);
+          expect(yield* isOpen).toBe(false);
           const closedAssignment = yield* invoke("delegate_task", {
             task: "Help with the completed goal",
             goalId,

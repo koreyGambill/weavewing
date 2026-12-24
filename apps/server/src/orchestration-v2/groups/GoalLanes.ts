@@ -1,0 +1,238 @@
+import {
+  GoalCheck,
+  GoalEvidenceReport,
+  GoalStatus,
+  GroupError,
+  GroupId,
+  IsoDateTime,
+  OrchestrationV2DelegateRole,
+  RunId,
+  ThreadId,
+  type GoalLanes as GoalLanesPage,
+} from "@weave/contracts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import { goalLane, type LaneRun } from "./goalLane.ts";
+import type { PhaseResult } from "./phaseTimeline.ts";
+
+/** Says how far every goal is, in one read of them all. `GoalPhases` reads one goal in full. */
+export class GoalLanes extends Context.Service<
+  GoalLanes,
+  { readonly read: Effect.Effect<GoalLanesPage, GroupError> }
+>()("weave/orchestration-v2/groups/GoalLanes") {}
+
+const decodeGoals = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      id: GroupId,
+      kind: Schema.String,
+      parentId: Schema.NullOr(GroupId),
+      status: GoalStatus,
+      checks: Schema.NullOr(Schema.fromJsonString(Schema.Array(GoalCheck))),
+    }),
+  ),
+);
+const decodeLinks = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      goalId: GroupId,
+      threadId: ThreadId,
+      role: Schema.NullOr(OrchestrationV2DelegateRole),
+      runId: Schema.NullOr(RunId),
+      endedAt: Schema.NullOr(IsoDateTime),
+    }),
+  ),
+);
+const decodeResults = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      goalId: GroupId,
+      arcId: GroupId,
+      sequence: Schema.Number,
+      at: IsoDateTime,
+      runId: Schema.NullOr(RunId),
+      threadId: Schema.NullOr(ThreadId),
+      startedAt: Schema.NullOr(IsoDateTime),
+      completionOf: Schema.NullOr(Schema.Number),
+      report: Schema.fromJsonString(GoalEvidenceReport),
+    }),
+  ),
+);
+
+const encodeThreadIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(ThreadId)));
+
+export const layer = Layer.effect(
+  GoalLanes,
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
+
+    const readGroups = sql`
+      SELECT group_id AS id, kind, parent_id AS "parentId",
+        json_extract(payload_json, '$.status') AS status,
+        json_extract(payload_json, '$.checks') AS checks
+      FROM orchestration_group_projection
+    `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeGoals));
+
+    /** Every thread linked to a goal, and its newest turn where that began or went on since. */
+    const readLinks = sql`
+      SELECT link.group_id AS "goalId", link.thread_id AS "threadId",
+        COALESCE(json_extract(thread.payload_json, '$.delegateRole'),
+          json_extract(thread.payload_json, '$.delegatedFrom.role')) AS role,
+        run.run_id AS "runId", run.completed_at AS "endedAt"
+      FROM orchestration_group_membership_projection AS link
+      JOIN orchestration_group_projection AS goal
+        ON goal.group_id = link.group_id AND goal.kind = 'goal'
+      JOIN orchestration_v2_projection_threads AS thread
+        ON thread.thread_id = link.thread_id AND thread.deleted_at IS NULL
+      LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = (
+        SELECT newest.run_id FROM orchestration_v2_projection_runs AS newest
+        WHERE newest.thread_id = link.thread_id
+          AND newest.status NOT IN ('queued', 'rolled_back')
+          AND NOT (newest.status = 'cancelled'
+            AND json_extract(newest.payload_json, '$.startedAt') IS NULL)
+        ORDER BY newest.ordinal DESC LIMIT 1
+      ) AND (run.completed_at IS NULL
+        OR run.completed_at > json_extract(link.payload_json, '$.createdAt'))
+      WHERE link.thread_environment_id = ${environmentId}
+        AND json_extract(link.payload_json, '$.relation') = 'member'
+        AND json_extract(goal.payload_json, '$.status') IS NOT 'dropped'
+    `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeLinks));
+
+    /** What agents reported on goals that are still open, oldest first. */
+    const readResults = sql`
+      SELECT goal.group_id AS "goalId", history.initiative_id AS "arcId", event.sequence,
+        event.occurred_at AS "at", run.run_id AS "runId",
+        run.thread_id AS "threadId",
+        COALESCE(json_extract(run.payload_json, '$.startedAt'), run.requested_at) AS "startedAt",
+        json_extract(event.payload_json, '$.evidence.completionSequence') AS "completionOf",
+        json_extract(event.payload_json, '$.evidence.report') AS report
+      FROM orchestration_initiative_history AS history
+      JOIN orchestration_group_events AS event ON event.sequence = history.sequence
+      JOIN orchestration_group_projection AS goal
+        ON goal.group_id = json_extract(event.payload_json, '$.evidence.goalId')
+      LEFT JOIN orchestration_v2_projection_runs AS run
+        ON run.run_id = json_extract(event.payload_json, '$.recordingTurn.runId')
+      WHERE history.changes_json = '[]'
+        AND COALESCE(json_extract(goal.payload_json, '$.status'), '') NOT IN ('done', 'dropped')
+      ORDER BY history.sequence
+    `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeResults));
+
+    /** When each goal was opened again after it was done. */
+    const readReopened = sql<{ readonly goalId: GroupId; readonly sequence: number }>`
+      SELECT json_extract(change.value, '$.after.id') AS "goalId", history.sequence
+      FROM orchestration_initiative_history AS history, json_each(history.changes_json) AS change
+      WHERE instr(history.changes_json, '"status":"done"') > 0
+        AND json_extract(change.value, '$.before.status') = 'done'
+        AND json_extract(change.value, '$.after.status') IS NOT 'done'
+    `.pipe(NodeSqliteClient.readOnly);
+
+    /**
+     * The thread that each of these helps, however many helpers are between them. A fork is a thread
+     * of its own, so the walk ends there and not at the thread it was forked from.
+     */
+    const readTops = Effect.fnUntraced(function* (threadIds: ReadonlySet<ThreadId>) {
+      return yield* sql<{ readonly id: ThreadId; readonly top: ThreadId }>`
+        WITH RECURSIVE up(id, at) AS (
+          SELECT value, value FROM json_each(${yield* encodeThreadIds([...threadIds])})
+          UNION
+          SELECT up.id, json_extract(thread.payload_json, '$.lineage.parentThreadId')
+          FROM up JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = up.at
+          WHERE json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+        )
+        SELECT up.id, up.at AS top
+        FROM up JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = up.at
+        WHERE thread.deleted_at IS NULL
+          AND json_extract(thread.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+      `.pipe(NodeSqliteClient.readOnly);
+    });
+
+    return GoalLanes.of({
+      read: Effect.gen(function* () {
+        const [groups, links, results] = yield* Effect.all([readGroups, readLinks, readResults]);
+        const byId = new Map(groups.map((group) => [group.id, group]));
+        const arcOf = (goal: (typeof groups)[number]) => {
+          let at: (typeof groups)[number] | undefined = goal;
+          while (at?.kind === "goal") at = at.parentId ? byId.get(at.parentId) : undefined;
+          return at?.id;
+        };
+        const reopened = results.some(({ completionOf }) => completionOf !== null)
+          ? Map.groupBy(yield* readReopened, ({ goalId }) => goalId)
+          : new Map<GroupId, { readonly sequence: number }[]>();
+        const tops = new Map(
+          (yield* readTops(
+            new Set([...links, ...results].flatMap(({ threadId }) => threadId ?? [])),
+          )).map(({ id, top }) => [id, top]),
+        );
+        const linksOf = Map.groupBy(links, ({ goalId }) => goalId);
+        const resultsOf = Map.groupBy(results, ({ goalId }) => goalId);
+        const openGoals = Map.groupBy(
+          links.filter(({ goalId }) => byId.get(goalId)?.status !== "done"),
+          ({ threadId }) => threadId,
+        );
+        return {
+          goals: groups
+            .filter(({ kind, status }) => kind === "goal" && status !== "dropped")
+            .map((goal) => {
+              const arc = arcOf(goal);
+              // A goal's page tells only what its present arc knows, and the two must agree.
+              const told = (resultsOf.get(goal.id) ?? []).filter(({ arcId }) => arcId === arc);
+              const linked = linksOf.get(goal.id) ?? [];
+              return {
+                goalId: goal.id,
+                ...goalLane({
+                  status: goal.status,
+                  checks: goal.checks ?? [],
+                  runs: linked.flatMap(({ runId, threadId, role, endedAt }): LaneRun[] =>
+                    runId === null || goal.status === "done"
+                      ? []
+                      : [
+                          {
+                            id: runId,
+                            threadId,
+                            role,
+                            endedAt,
+                            shared: (openGoals.get(threadId)?.length ?? 0) > 1,
+                          },
+                        ],
+                  ),
+                  results: told.map(
+                    ({ completionOf, sequence, at, runId, startedAt, report }): PhaseResult => ({
+                      sequence,
+                      at,
+                      runId,
+                      startedAt,
+                      report,
+                      thread: null,
+                      completion: completionOf !== null,
+                      outdated:
+                        completionOf !== null &&
+                        (reopened.get(goal.id) ?? []).some(
+                          (again) => again.sequence > completionOf && again.sequence < sequence,
+                        ),
+                    }),
+                  ),
+                }),
+                roots: [
+                  ...new Set(
+                    [...linked, ...told].flatMap(({ threadId }) =>
+                      threadId === null ? [] : (tops.get(threadId) ?? []),
+                    ),
+                  ),
+                ],
+              };
+            }),
+        };
+      }).pipe(
+        Effect.mapError((cause) => new GroupError({ reason: "storage", cause })),
+        Effect.withSpan("GoalLanes.read"),
+      ),
+    });
+  }),
+);

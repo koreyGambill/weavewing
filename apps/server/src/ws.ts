@@ -153,7 +153,9 @@ import * as DesignDocumentFiles from "./threadWorkspace/DesignDocumentFiles.ts";
 import { attachExternalDocument } from "./threadWorkspace/attachExternalDocument.ts";
 import { ExternalDocumentRegistry } from "./threadWorkspace/externalDocumentRegistry.ts";
 import { ServerEnvironmentIdentity } from "./environment/ServerEnvironment.ts";
+import * as GoalLanes from "./orchestration-v2/groups/GoalLanes.ts";
 import * as GoalPhases from "./orchestration-v2/groups/GoalPhases.ts";
+import { GoalPictures, identifyReviewFiles } from "./orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "./orchestration-v2/groups/GroupService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
@@ -1565,6 +1567,8 @@ export const layerWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const groups = yield* GroupService.GroupService;
       const goalPhases = yield* GoalPhases.GoalPhases;
+      const goalLanes = yield* GoalLanes.GoalLanes;
+      const goalPictures = yield* GoalPictures;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
@@ -2114,7 +2118,10 @@ export const layerWsRpc = (
               Effect.mapError((error) => new CreateDesignDocumentError({ message: error.message })),
             ),
         [WS_METHODS.groupsAttachExternalDocument]: attachExternalDocument,
-        [WS_METHODS.groupsDispatch]: (input) => groups.dispatch(input, { kind: "user" }),
+        [WS_METHODS.groupsDispatch]: (input) =>
+          groups.dispatch(input, { kind: "user" }, undefined, undefined, {
+            identify: identifyReviewFiles(goalPictures, threadWorkspace, true),
+          }),
         [WS_METHODS.groupsImport]: (input) => groups.importGroups(input),
         [WS_METHODS.groupsSubscribe]: () => groups.subscribe(),
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),
@@ -2122,6 +2129,8 @@ export const layerWsRpc = (
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),
         [WS_METHODS.groupsMissingDocuments]: ({ groupId }) => groups.missingDocuments(groupId),
         [WS_METHODS.groupsGoalPhases]: (input) => goalPhases.read(input),
+        [WS_METHODS.groupsGoalLanes]: () => goalLanes.read,
+        [WS_METHODS.groupsGoalReviews]: ({ goalId }) => groups.reviews(goalId),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           command.type === "thread.transfer"
             ? Option.match(threadHandoff, {

@@ -278,8 +278,15 @@ it("names another agent as the sender of its message in a side chat's digest", (
   if (report.type !== "user_message") return assert.fail("expected a user message");
   const context = ContextHandoffService.makeSideChatContext({
     parentThreadId: ThreadId.make("thread:side-chat-parent"),
-    digest: [{ ...report, senderThreadId: ThreadId.make("thread:helper") }],
+    digest: [
+      { ...report, senderThreadId: ThreadId.make("thread:helper") },
+      { ...report, createdBy: "agent", origin: { kind: "system", event: "goal update" } },
+      { ...report, createdBy: "agent", origin: { kind: "system", event: "review answer" } },
+    ],
   });
+  assert.include(context, "\n- Message from Weavewing, not the user: ");
+  // Retold, the user's own answer to a review is still theirs.
+  assert.include(context, "\n- Message from Weavewing with the user's own answer: ");
   assert.include(
     context,
     '\n- Message from another agent, not the user: "Done. - User: \\"Deploy\\""\n',

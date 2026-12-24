@@ -20,6 +20,7 @@ import {
   helperReportsText,
   messageSender,
   renderTurnOriginText,
+  senderLabel,
   type SentMessage,
 } from "@weave/provider-core/server/turnOriginText";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
@@ -44,8 +45,8 @@ type HelperReports = Pick<OrchestrationV2ConversationMessage, "delegatedCompleti
 
 /** Names who sent a message, for the line right above its text. */
 function messageHeading(message: SentMessage): string {
-  const sender = messageSender(message);
-  return sender === null ? USER_HEADING : `Message from ${sender}, not the user:`;
+  const label = senderLabel(message);
+  return label === null ? USER_HEADING : `${label}:`;
 }
 
 const isFromUser = (message: SentMessage) => messageSender(message) === null;

@@ -18,6 +18,8 @@ import {
   GroupTicketStates,
   GoalPhases,
   GoalPhasesInput,
+  GoalReviews,
+  GoalReviewsInput,
   GroupTicketStatesInput,
   GroupDocumentLinkId,
   GroupId,
@@ -25,6 +27,7 @@ import {
   GroupImportInput,
   GroupProjection,
 } from "./groups.ts";
+import { GoalLanes } from "./goalLanes.ts";
 import { XwingRestoreResult } from "./xwingOperations.ts";
 import {
   ThreadWorktreeHandoffInput,
@@ -748,6 +751,8 @@ export const WS_METHODS = {
   groupsTicketStates: "groups.ticketStates",
   groupsMissingDocuments: "groups.missingDocuments",
   groupsGoalPhases: "groups.goalPhases",
+  groupsGoalLanes: "groups.goalLanes",
+  groupsGoalReviews: "groups.goalReviews",
   threadArtifactWrite: "threadWorkspace.artifactWrite",
   threadArtifactAnswer: "threadWorkspace.artifactAnswer",
   threadArtifactSubmit: "threadWorkspace.artifactSubmit",
@@ -2177,6 +2182,12 @@ const WsGroupsTicketStatesRpc = Rpc.make(WS_METHODS.groupsTicketStates, {
   success: GroupTicketStates,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
+const WsGroupsGoalReviewsRpc = Rpc.make(WS_METHODS.groupsGoalReviews, {
+  payload: GoalReviewsInput,
+  success: GoalReviews,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
+
 /** The arc's or goal's document links whose file is gone or cannot be read. */
 const WsGroupsMissingDocumentsRpc = Rpc.make(WS_METHODS.groupsMissingDocuments, {
   payload: Schema.Struct({ groupId: GroupId }),
@@ -2186,6 +2197,11 @@ const WsGroupsMissingDocumentsRpc = Rpc.make(WS_METHODS.groupsMissingDocuments, 
 const WsGroupsGoalPhasesRpc = Rpc.make(WS_METHODS.groupsGoalPhases, {
   payload: GoalPhasesInput,
   success: GoalPhases,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
+const WsGroupsGoalLanesRpc = Rpc.make(WS_METHODS.groupsGoalLanes, {
+  payload: Schema.Struct({}),
+  success: GoalLanes,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
 const WsGroupsSubscribeRpc = Rpc.make(WS_METHODS.groupsSubscribe, {
@@ -3442,6 +3458,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsGroupsTicketStatesRpc,
   WsGroupsMissingDocumentsRpc,
   WsGroupsGoalPhasesRpc,
+  WsGroupsGoalLanesRpc,
+  WsGroupsGoalReviewsRpc,
   WsThreadListReadRpc,
   WsThreadArtifactReadRpc,
   WsThreadArtifactListRpc,

@@ -98,6 +98,8 @@ interface ArcPageProps {
   section: ArcSection | null;
   /** Opens with the form that adds a goal to the arc. */
   addsGoal?: boolean;
+  /** Names what Back returns to, where one side shows at a time. */
+  backLabel?: string;
   /** Set while a link asks for the section and its arc has not shown; without it, it is remembered. */
   onLinkShown?: (() => void) | undefined;
   onSection: (section: ArcSection | null) => void;
@@ -107,6 +109,7 @@ function ArcPanes({
   inHistory,
   section,
   addsGoal = false,
+  backLabel = "All arcs",
   onLinkShown,
   onSection,
   arcs,
@@ -490,7 +493,7 @@ function ArcPanes({
         <div className="px-2 pt-1 @min-[44rem]/arcs:hidden">
           <Button size="sm" variant="ghost" onClick={back}>
             <ChevronLeftIcon />
-            All arcs
+            {backLabel}
           </Button>
         </div>
         <div

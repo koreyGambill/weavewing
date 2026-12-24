@@ -18,6 +18,7 @@ import {
   isCompletionReportKind,
   isDelegatedAppThread,
   NonNegativeInt,
+  OpenGoalReview,
   OrchestrationV2AppThread,
   PositiveInt,
   type CommandId,
@@ -38,6 +39,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { presentedShellRunId } from "../presentedRunSql.ts";
 import { GroupDecision, type GroupThreadAccess } from "./GroupDecision.ts";
+import { GoalReviewEntry, type GOAL_REVIEW_EVENT } from "./goalReviews.ts";
 import { numberedFindings, type PhaseResult } from "./phaseTimeline.ts";
 import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
 
@@ -81,12 +83,14 @@ const encodeChange = Schema.encodeEffect(
     Schema.Struct({
       ...GroupChange.fields,
       evidence: Schema.optionalKey(GoalEvidence),
+      review: Schema.optionalKey(GoalReviewEntry),
       recordingTurn: Schema.optionalKey(GroupHistoryRecordingTurn),
       checkReporting: Schema.optionalKey(Schema.String),
     }),
   ),
 );
 const encodeGroup = Schema.encodeEffect(Schema.fromJsonString(Group));
+const encodeOpenReviews = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(OpenGoalReview)));
 const decodeGoal = Schema.decodeUnknownEffect(Schema.fromJsonString(Group));
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
 
@@ -973,19 +977,27 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       | "groups.imported"
       | "memberships.inherited"
       | "memberships.thread-deleted"
-      | "watches.ended";
+      | "watches.ended"
+      | typeof GOAL_REVIEW_EVENT;
     readonly command?: { readonly id: CommandId; readonly requestDigest: string };
     readonly before: GroupProjection;
     readonly after: Pick<GroupProjection, "groups" | "memberships">;
     readonly now: string;
     readonly actor: GroupHistoryActor;
     readonly evidence?: { readonly initiativeId: GroupId; readonly entry: GoalEvidence };
+    readonly review?: {
+      readonly initiativeId: GroupId;
+      readonly entry: GoalReviewEntry;
+      readonly open: Group["openReviews"] & {};
+    };
     readonly recordingTurn?: GroupHistoryRecordingTurn;
     readonly checkReporting?: string;
   },
 ) {
+  // Older apps list every change of an arc, so what they cannot read is kept out of that list.
+  const apart = input.evidence ?? input.review;
   const change =
-    input.evidence === undefined
+    apart === undefined
       ? groupChange(input.before, input.after)
       : {
           groups: [],
@@ -1008,20 +1020,26 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       ${yield* encodeChange({
         ...change,
         ...(input.evidence === undefined ? {} : { evidence: input.evidence.entry }),
+        ...(input.review === undefined ? {} : { review: input.review.entry }),
         ...(input.recordingTurn === undefined ? {} : { recordingTurn: input.recordingTurn }),
         ...(input.checkReporting === undefined ? {} : { checkReporting: input.checkReporting }),
       })})
     RETURNING sequence
   `;
   const history =
-    input.evidence === undefined
+    apart === undefined
       ? initiativeHistory(input.before, input.after, change)
-      : { [input.evidence.initiativeId]: [] };
+      : { [apart.initiativeId]: [] };
   for (const [initiativeId, changes] of Object.entries(history)) {
     yield* sql`INSERT INTO orchestration_initiative_history (initiative_id, sequence, changes_json)
       VALUES (${initiativeId}, ${row!.sequence}, ${yield* encodeHistory(changes)})`;
   }
-  if (input.evidence === undefined) yield* applyChange(sql, change);
+  if (input.review !== undefined)
+    yield* sql`UPDATE orchestration_group_projection
+      SET payload_json = json_set(payload_json, '$.openReviews',
+        json(${yield* encodeOpenReviews(input.review.open)}))
+      WHERE group_id = ${input.review.entry.goalId}`;
+  else if (input.evidence === undefined) yield* applyChange(sql, change);
   else
     yield* sql`UPDATE orchestration_group_projection
       SET payload_json = json_set(payload_json, '$.reportedSequence', ${row!.sequence})

@@ -41,8 +41,8 @@ import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 const PullRequestsTool = lazy(async () => ({
   default: (await import("../components/pullRequest/PullRequestsTool")).PullRequestsTool,
 }));
-const ArcPage = lazy(async () => ({
-  default: (await import("../components/initiative/ArcPage")).ArcPage,
+const ArcTab = lazy(async () => ({
+  default: (await import("../components/lanes/ArcTab")).ArcTab,
 }));
 const BitwingTool = lazy(async () => ({
   default: (await import("../components/bitwing/BitwingTool")).BitwingTool,
@@ -214,7 +214,7 @@ export function WorkView({
         {tab === "work-map:initiative" ? (
           <Suspense fallback={<TabLoading />}>
             {host === "panel" ? (
-              <ArcPage
+              <ArcTab
                 inHistory
                 section={panelArc}
                 addsGoal={sectionAddsGoal(panelReveal)}
@@ -228,7 +228,7 @@ export function WorkView({
                 }
               />
             ) : (
-              <ArcPage
+              <ArcTab
                 inHistory={false}
                 section={initiative}
                 onSection={(arc) => onInitiativeChange?.(arc)}

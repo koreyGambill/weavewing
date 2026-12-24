@@ -1,0 +1,113 @@
+import { assert, it } from "@effect/vitest";
+import { EnvironmentId } from "@weave/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as GoalLanes from "./GoalLanes.ts";
+
+const environmentId = EnvironmentId.make("here");
+const layer = GoalLanes.layer.pipe(
+  Layer.provide(
+    Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
+  ),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+);
+const idOf = (id: number) => `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`;
+const at = (minute: number) => `2026-01-01T08:${String(minute).padStart(2, "0")}:00.000Z`;
+const ARC = idOf(1);
+const OTHER_ARC = idOf(2);
+const [PARENT, CHILD, DONE, DROPPED, MOVED] = [idOf(11), idOf(12), idOf(13), idOf(14), idOf(15)];
+
+const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+it.effect("reads every goal's lane and topmost threads at once", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const group = (id: string, parentId: string | null, status: string | null = "active") =>
+      sql`INSERT INTO orchestration_group_projection (group_id, payload_json) VALUES (${id},
+        ${json({ id, kind: parentId === null ? "initiative" : "goal", parentId, status })})`;
+    const thread = (
+      id: string,
+      parent: string | null = null,
+      delegateRole?: string,
+      deletedAt?: string,
+      relationshipToParent = parent && "subagent",
+    ) =>
+      sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title,
+          default_provider, runtime_mode, interaction_mode, created_at, updated_at, deleted_at,
+          payload_json)
+        VALUES (${id}, 'project', ${id}, 'codex', 'full-access', 'default', ${at(0)}, ${at(0)},
+          ${deletedAt ?? null}, ${json({ delegateRole, lineage: { rootThreadId: "lead", parentThreadId: parent, relationshipToParent } })})`;
+    const member = (goal: string, threadId: string, relation = "member", createdAt = at(1)) =>
+      sql`INSERT INTO orchestration_group_membership_projection VALUES (
+        ${`${goal}:${threadId}`}, ${goal}, ${threadId}, ${environmentId},
+        ${json({ relation, createdAt })})`;
+    const run = (threadId: string, ordinal: number, status: string, completedAt: string | null) =>
+      sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider,
+          status, requested_at, completed_at, payload_json)
+        VALUES (${`${threadId}:${ordinal}`}, ${threadId}, ${ordinal}, 'codex', ${status}, ${at(2)},
+          ${completedAt}, ${json({ startedAt: at(2) })})`;
+    const report = (sequence: number, arc: string, goalId: string, runId: string, kind: string) =>
+      Effect.andThen(
+        sql`INSERT INTO orchestration_group_events (sequence, event_id, event_type, occurred_at,
+            actor_json, payload_json)
+          VALUES (${sequence}, ${`event-${sequence}`}, 'groups.dispatched', ${at(sequence)}, '{}',
+            ${json({
+              evidence: { goalId, report: { kind, summary: "Said so", result: "passed" } },
+              recordingTurn: { runId },
+            })})`,
+        sql`INSERT INTO orchestration_initiative_history VALUES (${arc}, ${sequence}, '[]')`,
+      );
+
+    yield* group(ARC, null);
+    yield* group(OTHER_ARC, null);
+    yield* group(PARENT, ARC);
+    yield* group(CHILD, PARENT, null);
+    yield* group(DONE, ARC, "done");
+    yield* group(DROPPED, ARC, "dropped");
+    yield* group(MOVED, OTHER_ARC);
+    yield* thread("lead");
+    // A fork shares the root of the thread it came from, and is a thread of its own.
+    yield* thread("fork", "lead", undefined, undefined, "fork");
+    yield* thread("fork-helper", "fork");
+    yield* thread("builder", "lead", "implementation");
+    yield* thread("reviewer", "fork-helper", "review");
+    yield* thread("watcher");
+    yield* thread("gone", null, "review", at(1));
+    yield* member(PARENT, "builder");
+    yield* member(PARENT, "reviewer");
+    yield* member(PARENT, "watcher", "watches");
+    yield* member(PARENT, "gone");
+    yield* member(DONE, "lead");
+    // Its only turn ended before it was linked, so it was not for this goal.
+    yield* member(MOVED, "lead", "member", at(50));
+    yield* run("lead", 1, "completed", at(20));
+    yield* run("builder", 1, "completed", at(5));
+    yield* run("reviewer", 1, "running", null);
+    yield* run("reviewer", 2, "queued", null);
+    yield* run("gone", 1, "running", null);
+    yield* report(9, ARC, CHILD, "lead:1", "landing");
+    // Said in the arc the goal has left, whose history its page no longer reads.
+    yield* report(10, ARC, MOVED, "lead:1", "landing");
+
+    const { goals } = yield* (yield* GoalLanes.GoalLanes).read;
+    assert.deepEqual<unknown>(
+      goals.map(({ goalId, lanes, running, roots }) => [goalId, lanes, running, roots.toSorted()]),
+      [
+        [PARENT, ["review"], [{ threadId: "reviewer", kind: "review" }], ["fork", "lead"]],
+        [CHILD, ["landed"], [], ["lead"]],
+        [DONE, ["done"], [], ["lead"]],
+        [MOVED, [], [], ["lead"]],
+      ],
+    );
+    assert.deepEqual(goals[0]?.last, {
+      kind: "implementation",
+      at: at(5),
+      reported: false,
+    });
+  }).pipe(Effect.provide(layer)),
+);
