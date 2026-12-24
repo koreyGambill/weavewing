@@ -1822,11 +1822,11 @@ describe("handoff delivery", () => {
         });
         const settledById = new Map<string, OrchestrationV2ContextHandoff>();
         const reported: Array<OrchestrationV2HandoffCarry> = [];
-        // Tight budget fits the coverage + omission envelope (under 660 tokens) but neither 4k-token item.
+        // Tight budget fits the coverage + omission envelope (~200 tokens) but neither 4k-token item.
         const delivery = yield* deliverContextHandoffs({
           handoffs: [first, second],
           providerThread,
-          budget: 660,
+          budget: 600,
           readSources: (sources) =>
             ContextHandoffService.readHandoffSources(storeOf(hugeItems), null, sources),
           alreadyDeliveredItemIds: new Set(),
@@ -2002,7 +2002,7 @@ describe("handoff delivery", () => {
         const delivery = yield* deliverContextHandoffs({
           handoffs: [prepared],
           providerThread,
-          budget: 660,
+          budget: 600,
           readSources: (sources) =>
             ContextHandoffService.readHandoffSources(storeOf([priorItem, hugeItem]), null, sources),
           alreadyDeliveredItemIds: new Set([priorItem.id]),
