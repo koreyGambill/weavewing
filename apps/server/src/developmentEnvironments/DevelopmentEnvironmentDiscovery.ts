@@ -1,6 +1,5 @@
 import {
   CommandId,
-  type OrchestrationV2AppThread,
   type OrchestrationV2DevelopmentEnvironmentCheckout,
   type ThreadId,
   type XwingEnvironmentSummary,
@@ -146,53 +145,41 @@ export const make = Effect.fn("DevelopmentEnvironmentDiscovery.make")(function* 
 
   const refresh = Effect.fn("DevelopmentEnvironmentDiscovery.refresh")(
     function* (threadId?: ThreadId) {
-      const threads = new Map<ThreadId, OrchestrationV2AppThread>();
+      const parents = new Map<ThreadId, ThreadId | null>();
       const children = new Map<ThreadId, ThreadId[]>();
-      const include = Effect.fn("DevelopmentEnvironmentDiscovery.include")(function* (
-        id: ThreadId,
-      ) {
-        if (threads.has(id)) return;
-        const thread = yield* store.getThread(id);
-        threads.set(id, thread);
-        const parent = thread.lineage.parentThreadId;
-        if (parent !== null) {
-          const siblings = children.get(parent) ?? [];
-          siblings.push(id);
-          children.set(parent, siblings);
-        }
-      });
       const ids = yield* store.listThreadIds(
         threadId === undefined ? undefined : { familyOf: threadId },
       );
-      for (const id of ids) yield* include(id);
-      if (threadId !== undefined) yield* include(threadId);
-      // App-owned tasks remain discoverable even after their shell leaves the active family.
-      for (const id of threads.keys()) {
-        for (const childId of yield* store.listAppOwnedChildThreadIds(id)) yield* include(childId);
-        const parentId = threads.get(id)!.lineage.parentThreadId;
-        if (parentId !== null) yield* include(parentId);
-      }
-      if (threads.size === 0) return;
-      const sessions = new Map<ThreadId, Set<string>>();
-      for (const id of threads.keys()) {
-        const records = yield* store.getThreadRecords(id, ["providerThreads"]);
-        sessions.set(
-          id,
-          new Set(
-            records.providerThreads.flatMap((provider) => {
-              const nativeId = provider.nativeThreadRef?.nativeId;
-              const harness =
-                provider.driver === "codex"
-                  ? "codex"
-                  : provider.driver === "claudeAgent"
-                    ? "claude-code"
-                    : null;
-              if (nativeId && harness) return [key(harness, nativeId)];
-              // Non-Claude/non-Codex providers stamp `XWING_AGENT_HARNESS=weavewing` + `XWING_AGENT_SESSION=<threadId>`.
-              return harness === null ? [key("weavewing", id)] : [];
-            }),
-          ),
+      // App-owned tasks remain discoverable even after their shell leaves the active family, so
+      // follow each thread's tasks and parent until no new thread turns up.
+      let found = new Set(threadId === undefined ? ids : [...ids, threadId]);
+      while (found.size > 0) {
+        const wave = [...found];
+        const waveParents = yield* store.getParentThreadIds(wave);
+        const waveChildren = yield* store.getAppOwnedChildThreadIds(wave);
+        for (const id of wave) {
+          const parent = waveParents.get(id) ?? null;
+          parents.set(id, parent);
+          if (parent !== null) children.set(parent, [...(children.get(parent) ?? []), id]);
+        }
+        found = new Set(
+          wave
+            .flatMap((id) => [...(waveChildren.get(id) ?? []), parents.get(id) ?? null])
+            .filter((id) => id !== null)
+            .filter((id) => !parents.has(id)),
         );
+      }
+      if (parents.size === 0) return;
+      const sessions = new Map<ThreadId, Set<string>>();
+      for (const { threadId: id, driver, nativeId } of yield* store.listNativeThreads([
+        ...parents.keys(),
+      ])) {
+        const harness =
+          driver === "codex" ? "codex" : driver === "claudeAgent" ? "claude-code" : null;
+        // Non-Claude/non-Codex providers stamp `XWING_AGENT_HARNESS=weavewing` + `XWING_AGENT_SESSION=<threadId>`.
+        const session =
+          harness === null ? key("weavewing", id) : nativeId ? key(harness, nativeId) : null;
+        if (session !== null) sessions.set(id, (sessions.get(id) ?? new Set()).add(session));
       }
       const descendants = (id: ThreadId, seen = new Set<ThreadId>()): Set<string> => {
         if (seen.has(id)) return new Set();
@@ -203,12 +190,11 @@ export const make = Effect.fn("DevelopmentEnvironmentDiscovery.make")(function* 
         return result;
       };
       const affected =
-        threadId === undefined ? new Set(threads.keys()) : new Set<ThreadId>([threadId]);
+        threadId === undefined ? new Set(parents.keys()) : new Set<ThreadId>([threadId]);
       if (threadId !== undefined)
         for (const id of affected) {
-          const thread = threads.get(id);
-          if (thread !== undefined && thread.lineage.parentThreadId !== null)
-            affected.add(thread.lineage.parentThreadId);
+          const parent = parents.get(id) ?? null;
+          if (parent !== null) affected.add(parent);
         }
       const matches = new Map([...affected].map((id) => [id, descendants(id)]));
       const links = new Map<ThreadId, OrchestrationV2DevelopmentEnvironmentCheckout[]>();
@@ -244,13 +230,12 @@ export const make = Effect.fn("DevelopmentEnvironmentDiscovery.make")(function* 
           links.set(id, [...(links.get(id) ?? []), ...valid.map((checkout) => checkout.link)]);
       }
       for (const [id, discovered] of links) {
-        const existing = new Set(
-          (threads.get(id)?.linkedDevelopmentEnvironments ?? []).map(linkKey),
-        );
+        const thread = yield* store.getThread(id);
+        const existing = new Set((thread.linkedDevelopmentEnvironments ?? []).map(linkKey));
         const additions = discovered.filter(
           (link) =>
             !existing.has(linkKey(link)) &&
-            !(threads.get(id)?.unlinkedDevelopmentEnvironmentIds ?? []).some(
+            !(thread.unlinkedDevelopmentEnvironmentIds ?? []).some(
               (unlinkedId) => unlinkedId === link.xwingEnvironmentId,
             ),
         );

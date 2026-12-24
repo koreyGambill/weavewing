@@ -494,6 +494,12 @@ export interface ProjectionTimelinePage {
   readonly hasEarlier: boolean;
 }
 
+export interface ThreadNativeThread {
+  readonly threadId: ThreadId;
+  readonly driver: string;
+  readonly nativeId: string | null;
+}
+
 export interface ShellSnapshotOptions {
   readonly location?: "active" | "archive";
   readonly projectId?: ProjectId;
@@ -603,6 +609,21 @@ export interface ProjectionStoreV2Shape {
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
+  /** Each thread's parent. Fails when one of the threads does not exist. */
+  readonly getParentThreadIds: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ReadonlyMap<ThreadId, ThreadId | null>, ProjectionStoreV2Error>;
+  /** `listAppOwnedChildThreadIds` for many threads. A thread without such tasks has no entry. */
+  readonly getAppOwnedChildThreadIds: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>>, ProjectionStoreV2Error>;
+  /**
+   * The provider threads `getThreadRecords` returns for each thread, its subagents' included, with
+   * only what identifies them outside Weavewing.
+   */
+  readonly listNativeThreads: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ReadonlyArray<ThreadNativeThread>, ProjectionStoreV2Error>;
   readonly hasPendingDelegatedCompletion: (
     childThreadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -10508,6 +10529,86 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return rows.map((row) => ThreadId.make(row.thread_id));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const getParentThreadIds = Effect.fn("ProjectionStore.getParentThreadIds")(function* (
+      threadIds: ReadonlyArray<ThreadId>,
+    ) {
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly parent_thread_id: string | null;
+      }>`
+        SELECT thread_id, json_extract(payload_json, '$.lineage.parentThreadId') AS parent_thread_id
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
+      `.pipe(Effect.mapError(shellSnapshotReadError));
+      const parents = new Map(
+        rows.map((row) => [
+          ThreadId.make(row.thread_id),
+          row.parent_thread_id === null ? null : ThreadId.make(row.parent_thread_id),
+        ]),
+      );
+      const missing = threadIds.find((threadId) => !parents.has(threadId));
+      if (missing !== undefined)
+        return yield* new ProjectionStoreThreadNotFoundError({ threadId: missing });
+      return parents;
+    });
+
+    const getAppOwnedChildThreadIds = Effect.fn("ProjectionStore.getAppOwnedChildThreadIds")(
+      function* (threadIds: ReadonlyArray<ThreadId>) {
+        const rows = yield* sql<{ readonly thread_id: string; readonly child_thread_id: string }>`
+          SELECT thread_id, child_thread_id
+          FROM orchestration_v2_projection_subagents
+          WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
+            AND origin = 'app_owned' AND child_thread_id IS NOT NULL
+          ORDER BY COALESCE(started_at, ''), subagent_id ASC
+        `;
+        const children = new Map<ThreadId, Set<ThreadId>>();
+        for (const row of rows) {
+          const threadId = ThreadId.make(row.thread_id);
+          const known = children.get(threadId) ?? new Set();
+          children.set(threadId, known.add(ThreadId.make(row.child_thread_id)));
+        }
+        return new Map([...children].map(([threadId, ids]) => [threadId, [...ids]]));
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
+    const listNativeThreads = Effect.fn("ProjectionStore.listNativeThreads")(function* (
+      threadIds: ReadonlyArray<ThreadId>,
+    ) {
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly driver: string;
+        readonly native_id: string | null;
+      }>`
+        WITH wanted AS MATERIALIZED (
+          SELECT value AS thread_id FROM json_each(${encodeIdList(threadIds)})
+        ), used AS (
+          SELECT thread_id, provider_thread_id FROM orchestration_v2_projection_provider_threads
+          WHERE thread_id IN (SELECT thread_id FROM wanted)
+          UNION
+          -- Start from the owned provider threads, which are far fewer than the threads' nodes.
+          SELECT owner.thread_id, owned.provider_thread_id
+          FROM orchestration_v2_projection_provider_threads AS owned
+          CROSS JOIN orchestration_v2_projection_nodes AS owner
+            ON owner.node_id = owned.owner_node_id
+          WHERE owner.thread_id IN (SELECT thread_id FROM wanted)
+          UNION
+          SELECT thread_id, provider_thread_id FROM orchestration_v2_projection_subagents
+          WHERE thread_id IN (SELECT thread_id FROM wanted) AND provider_thread_id IS NOT NULL
+        )
+        SELECT used.thread_id, json_extract(native.payload_json, '$.driver') AS driver,
+          json_extract(native.payload_json, '$.nativeThreadRef.nativeId') AS native_id
+        FROM used
+        JOIN orchestration_v2_projection_provider_threads AS native
+          ON native.provider_thread_id = used.provider_thread_id
+      `;
+      return rows.map((row): ThreadNativeThread => ({
+        threadId: ThreadId.make(row.thread_id),
+        driver: row.driver,
+        nativeId: row.native_id,
+      }));
+    }, Effect.mapError(shellSnapshotReadError));
+
     const listActiveSubagentThreadIds = Effect.fn("ProjectionStore.listActiveSubagentThreadIds")(
       function* () {
         const rows = yield* sql<{ readonly thread_id: string }>`
@@ -10946,6 +11047,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
+      getParentThreadIds: readOnReader(getParentThreadIds),
+      getAppOwnedChildThreadIds: readOnReader(getAppOwnedChildThreadIds),
+      listNativeThreads: readOnReader(listNativeThreads),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       listDelegatedCompletionDeliveryRunIds: readOnReader(listDelegatedCompletionDeliveryRunIds),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),

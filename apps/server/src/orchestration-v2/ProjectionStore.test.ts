@@ -2839,6 +2839,47 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     [...(yield* store.listAppOwnedChildThreadIds(threadId))],
     [childThreadIds.delivered, childThreadIds["no-delivery"]],
   );
+
+  // The reads for many threads give what the reads for one thread give.
+  const otherThreadId = childThreadIds.delivered;
+  assert.deepEqual(
+    [...(yield* store.getAppOwnedChildThreadIds([otherThreadId, threadId]))],
+    [[threadId, yield* store.listAppOwnedChildThreadIds(threadId)]],
+  );
+  assert.deepEqual([...(yield* store.getParentThreadIds([threadId]))], [[threadId, null]]);
+  assert.strictEqual(
+    (yield* store.getParentThreadIds([threadId, otherThreadId]).pipe(Effect.flip))._tag,
+    "ProjectionStoreThreadNotFoundError",
+  );
+  // A thread's provider threads are its own, its subagents', and those one of its nodes owns.
+  const providerThreadOf = (name: string) => `provider-thread:settled-subagents:${name}`;
+  yield* sql`UPDATE orchestration_v2_projection_provider_threads
+    SET payload_json = json_set(payload_json, '$.nativeThreadRef',
+      json_object('driver', driver, 'nativeId', provider_thread_id, 'strength', 'strong'))`;
+  yield* sql`UPDATE orchestration_v2_projection_provider_threads SET thread_id = ${threadId}
+    WHERE provider_thread_id = ${providerThreadOf("claimed")}`;
+  yield* sql`UPDATE orchestration_v2_projection_provider_threads SET owner_node_id = ${deliveredId}
+    WHERE provider_thread_id = ${providerThreadOf("delivered")}`;
+  yield* sql`UPDATE orchestration_v2_projection_subagents SET provider_thread_id = NULL
+    WHERE provider_thread_id IN (${providerThreadOf("delivered")}, ${providerThreadOf("claimed")})`;
+  const { providerThreads } = yield* store.getThreadRecords(threadId, ["providerThreads"]);
+  const nativeThreads = yield* store.listNativeThreads([threadId, otherThreadId]);
+  assert.sameDeepMembers(
+    nativeThreads.filter((native) => native.threadId === threadId),
+    providerThreads.map((native) => ({
+      threadId,
+      driver: native.driver,
+      nativeId: native.nativeThreadRef?.nativeId ?? null,
+    })),
+  );
+  assert.includeMembers(
+    providerThreads.map((native) => String(native.id)),
+    ["running", "claimed", "delivered"].map(providerThreadOf),
+  );
+  assert.deepEqual(
+    nativeThreads.flatMap((native) => (native.threadId === otherThreadId ? [native.nativeId] : [])),
+    [providerThreadOf("delivered")],
+  );
 });
 
 const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
