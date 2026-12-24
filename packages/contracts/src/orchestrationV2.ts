@@ -1641,6 +1641,8 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
   shortened: Schema.optional(Schema.Struct({ at: Schema.Number, chars: Schema.Number })),
   /** How many later messages from the user a handoff left out right after this one. */
   missingUserMessagesAfter: Schema.optional(Schema.Number),
+  /** The user's last message, which a handoff repeats after the history. */
+  repeatedAtEnd: Schema.optional(Schema.Literal(true)),
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),

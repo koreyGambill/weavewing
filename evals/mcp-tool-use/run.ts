@@ -1942,6 +1942,7 @@ const selectContextHandoff = (handoff: NonNullable<McpToolUseCase["setup"]["cont
     omittedItems: omittedItemIds.length,
     omittedItemIds,
     budget: handoff.budget ?? 128_000,
+    repeatLast: true,
   });
 };
 

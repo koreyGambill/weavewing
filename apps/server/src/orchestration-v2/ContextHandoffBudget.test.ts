@@ -372,6 +372,70 @@ describe("handoff budget", () => {
       assert.isAbove(shortened, 0);
     });
 
+    describe("repeated after the history", () => {
+      const REPEATED = "[End of the history. The user's last message in it, repeated";
+      const repeating = (
+        messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
+        budget = 32_000,
+      ) => selectHistory({ messages, coverage: "Recover history", budget, repeatLast: true });
+      const reply = message("reply", "assistant", "Understood.");
+      const stop = message("stop", "user", "STOP, do not write any file.");
+      const yes = message("yes", "user", "Yes, write it when I say go.");
+
+      it("stands last, in both forms, and outside the messages it repeats", () => {
+        const { messages, context } = repeating([yes, reply, stop, reply]);
+        const inline = renderHistory(messages, context);
+        assert.isTrue(inline.endsWith('clearly changes it:]\n"STOP, do not write any file."'));
+        const items = historyResponseItems(messages, context);
+        assert.equal(items.at(-1)!.role, "user");
+        assert.isTrue(items.at(-1)!.content[0]!.text.startsWith(REPEATED));
+        assert.lengthOf(messages, 4);
+      });
+
+      it.each([
+        { name: "the user's message ends the history", messages: [yes, reply, stop] },
+        { name: "the user wrote nothing", messages: [reply] },
+        {
+          name: "the user's last words are a bare yes to a review",
+          messages: [
+            yes,
+            {
+              ...message("good", "user", "Their answer: Looks good."),
+              text: '<weave_origin n="1">x</weave_origin>\n\nTheir answer: Looks good.',
+              origin: { kind: "system" as const, event: "review answer" },
+            },
+            reply,
+          ],
+        },
+      ])("is left out when $name", ({ messages }) => {
+        const selected = repeating(messages);
+        assert.notInclude(renderHistory(selected.messages, selected.context), REPEATED);
+      });
+
+      it("is left out for readers that do not go on from the history", () => {
+        const selected = select([yes, reply, stop, reply]);
+        assert.notInclude(renderHistory(selected.messages, selected.context), REPEATED);
+      });
+
+      it("never repeats an older message as the last, nor breaks the budget", () => {
+        let repeated = 0;
+        for (const stop of Object.values(stops))
+          for (let budget = 700; budget < 40_000; budget += 137) {
+            const all = history(2, 20, stop).slice(0, -1);
+            const selected = repeating(all, budget);
+            assert.isAtMost(historyCost(selected.messages, selected.context), budget);
+            const [, end] = renderHistory(selected.messages, selected.context).split(REPEATED);
+            if (end === undefined) continue;
+            repeated++;
+            assert.include(end, "STOP do not deploy", `${budget}`);
+            assert.include(end, "until I say so", `${budget}`);
+            assert.notInclude(end, "may we do that now?", `${budget}`);
+            assert.isBelow(end.length, 2_500);
+          }
+        assert.isAbove(repeated, 0);
+      });
+    });
+
     it("shortens without splitting a character", () => {
       const selected = select([message("emoji", "user", "🧪".repeat(9_000))], 4_000);
       assert.isTrue(selected.messages[0]?.text.isWellFormed());
@@ -1065,10 +1129,10 @@ describe("handoff delivery", () => {
       const first = yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
       assert.equal(first.context, "");
       assert.deepEqual(statuses, ["pending", "injected"]);
-      assert.lengthOf(history, 3);
+      assert.lengthOf(history, 4);
       const second = yield* deliverContextHandoffs({ ...input, handoffs: [durable] });
       assert.equal(second.context, "");
-      assert.lengthOf(history, 3);
+      assert.lengthOf(history, 4);
     }),
   );
 

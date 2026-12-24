@@ -33,6 +33,7 @@ import {
   inlineHistoryBudget,
   isToolOutputKind,
   renderHistory,
+  repeatingLast,
   selectHistory,
   selectRecentHistory,
 } from "@weave/provider-core/server/handoffBudget";
@@ -232,7 +233,7 @@ export const deliveredHandoffOccupancy = Effect.fn("orchestrationV2.deliveredHan
     }
     return envelopes.length === 0 && delivered.size === 0
       ? 0
-      : historyCost([...delivered.values()], envelopes.join("\n"));
+      : historyCost(repeatingLast([...delivered.values()]), envelopes.join("\n"));
   },
 );
 
@@ -457,6 +458,7 @@ const prepareContextHandoffSelection = Effect.fn("orchestrationV2.prepareContext
         omittedItems: totalUnlistedOmissions + priorOmittedIds.size,
         omittedItemIds: [...priorOmittedIds],
         budget: carry.mode === "recent" ? Math.min(limit, carry.tokens) : limit,
+        repeatLast: true,
       });
       return historyCost(selected.messages, selected.context) > limit
         ? undefined
