@@ -67,6 +67,7 @@ const layerWorkspace = Layer.mock(ThreadWorkspace)({
       discussedWork.push({ messageId, questionIds, taskIds });
       discussNotes.takenOff.push(notes ?? []);
     }),
+  recordTrackedMessages: () => Effect.succeed([]),
   queuedRunDiscussNotes: () => Effect.succeed(discussNotes.queued),
   restoreDiscussNotes: (_threadId, notes) =>
     Effect.sync(() => void discussNotes.restored.push(notes)),
@@ -456,6 +457,64 @@ it.effect("refuses a queued edit that keeps a file another edit already deleted"
     NodeFS.rmSync(NodePath.join(config.attachmentsDir, `${kept.id}.png`));
     yield* edit([kept]);
     expect(captured).toHaveLength(2);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("an edit may keep another thread's file only when its message already carries it", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const threadId = ThreadId.make("thread-edit-borrowed");
+    const runId = RunId.make("run-edit-borrowed");
+    const foreignFile = (name: string) => {
+      const id = ChatAttachmentId.make(createAttachmentId("thread-edit-owner")!);
+      NodeFS.writeFileSync(NodePath.join(config.attachmentsDir, `${id}.png`), new Uint8Array([1]));
+      return { type: "image" as const, id, name, mimeType: "image/png", sizeBytes: 1 };
+    };
+    const [carried, added] = [foreignFile("carried.png"), foreignFile("added.png")];
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const accepted = new Set<string>();
+    const edit = (commandId: string, attachments: ReadonlyArray<typeof carried>) =>
+      dispatchCommand({
+        type: "queued-run.edit",
+        commandId: CommandId.make(commandId),
+        threadId,
+        runId,
+        text: "New words.",
+        attachments,
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            dispatch: (command) => {
+              captured.push(command);
+              return Effect.succeed({ sequence: 1, storedEvents: [] });
+            },
+            hasReceipt: (id) => Effect.succeed(accepted.has(id)),
+            getThreadRecords: () =>
+              Effect.succeed({
+                runs: [{ id: runId, userMessageId: "message-edited" }],
+                messages: [
+                  { id: "message-edited", attachments: [carried] },
+                  { id: "message-other", attachments: [added] },
+                ],
+              } as never),
+          }),
+        ),
+        Effect.result,
+      );
+
+    expect((yield* edit("keep", [carried]))._tag).toBe("Success");
+    expect(captured.at(-1)).toMatchObject({ attachments: [carried] });
+    expect((yield* edit("add", [carried, added]))._tag).toBe("Failure");
+    expect(captured).toHaveLength(1);
+    // Accepted before foreign files were refused, and one of its uploads has expired since.
+    accepted.add("add");
+    const expired = {
+      ...added,
+      id: ChatAttachmentId.make(createPendingAttachmentId()!),
+      name: "expired.png",
+    };
+    expect((yield* edit("add", [added, expired]))._tag).toBe("Success");
+    expect(captured.at(-1)).toMatchObject({ attachments: [added, expired] });
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 

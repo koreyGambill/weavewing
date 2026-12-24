@@ -345,8 +345,16 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
     (command.type !== "queued-run.edit" || command.attachments === undefined)
   )
     return yield* threads.dispatch(command);
-  // An accepted edit's retry replays its receipt even if a later cleanup removed its files.
-  if (command.type === "queued-run.edit" && !(yield* threads.hasReceipt(command.commandId))) {
+  const notAccepted = (error: unknown) =>
+    isOrchestratorError(error) || isThreadManagementError(error)
+      ? dispatchWasNotAccepted(error)
+      : false;
+  // A decided command's retry replays its receipt, whatever became of its files or may be sent now.
+  if ((command.attachments ?? []).length > 0 && (yield* threads.hasReceipt(command.commandId))) {
+    return yield* dispatchClaimingUploads(command, threads.dispatch, notAccepted, { replay: true });
+  }
+  let alreadyCarried: ReadonlySet<string> | undefined;
+  if (command.type === "queued-run.edit") {
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     // A stale view can keep a file that another client's edit dropped and deleted.
@@ -362,12 +370,23 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
         });
       }
     }
+    if (
+      command.attachments?.some((attachment) =>
+        AttachmentClaims.isForeignAttachment(command.threadId, attachment),
+      )
+    ) {
+      const { runs, messages } = yield* threads.getThreadRecords(
+        command.threadId,
+        ["runs", "messages"],
+        { runIds: [command.runId], messageRunIds: [command.runId], messageRoles: ["user"] },
+      );
+      const edited = runs.find((run) => run.id === command.runId)?.userMessageId;
+      alreadyCarried = new Set(
+        messages.find((message) => message.id === edited)?.attachments.map(({ id }) => id),
+      );
+    }
   }
-  return yield* dispatchClaimingUploads(command, threads.dispatch, (error) =>
-    isOrchestratorError(error) || isThreadManagementError(error)
-      ? dispatchWasNotAccepted(error)
-      : false,
-  );
+  return yield* dispatchClaimingUploads(command, threads.dispatch, notAccepted, { alreadyCarried });
 });
 
 type ClaimingSend = Extract<
@@ -378,7 +397,7 @@ type ClaimingSend = Extract<
 /**
  * Sends a message with its pending uploads claimed, the way every user send does: copies the
  * send does not keep are released, and all of them when it was not accepted. Discussed and
- * tracked notes are recorded once it is.
+ * tracked notes are recorded once it is. A `replay` claims nothing: the first send's receipt decides.
  */
 export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchClaimingUploads")(
   function* <E, R>(
@@ -387,11 +406,20 @@ export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchCl
     notAccepted: (
       error: E | Orchestrator.OrchestratorDispatchError,
     ) => boolean | Effect.Effect<boolean, never, R>,
+    options?: {
+      readonly replay?: boolean;
+      readonly alreadyCarried?: ReadonlySet<string> | undefined;
+    },
   ) {
-    const claimed = yield* AttachmentClaims.claimPendingAttachments({
-      threadId: command.threadId,
-      attachments: command.attachments ?? [],
-    });
+    const attachments = command.attachments ?? [];
+    const claimed: AttachmentClaims.ClaimedAttachments =
+      options?.replay === true
+        ? { attachments, claimedPaths: [] }
+        : yield* AttachmentClaims.claimPendingAttachments({
+            threadId: command.threadId,
+            attachments,
+            alreadyCarried: options?.alreadyCarried,
+          });
     return yield* send(AttachmentClaims.withClaimedAttachments(command, claimed.attachments)).pipe(
       Effect.tap((result) =>
         releaseUnusedClaims(
