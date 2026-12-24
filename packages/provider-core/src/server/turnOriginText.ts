@@ -11,12 +11,18 @@ export type SentMessage = Pick<
   "createdBy" | "origin" | "senderThreadId" | "linkedSender" | "scheduledTaskId"
 >;
 
+/** The system event of a message in which Weavewing passes on what the user answered. */
+export const REVIEW_ANSWER_EVENT = "review answer";
+
 /** Who sent a message, worded for the heading above its text, or null for the user. */
 export function messageSender(message: SentMessage): string | null {
   const kind = message.origin?.kind ?? "user";
   if (kind === "scheduled-task" || message.scheduledTaskId !== undefined) return "a scheduled task";
   if (kind === "wake") return "a scheduled wake";
-  if (kind === "system") return "Weavewing";
+  if (message.origin?.kind === "system")
+    return message.origin.event === REVIEW_ANSWER_EVENT
+      ? "Weavewing with the user's own answer"
+      : "Weavewing";
   return kind !== "user" ||
     message.createdBy !== "user" ||
     message.senderThreadId !== undefined ||
@@ -103,7 +109,9 @@ export function renderTurnOriginText(
     .join(" ");
   const statement =
     sender === undefined
-      ? "Weavewing, not the user."
+      ? origin.kind === "system" && origin.event === REVIEW_ANSWER_EVENT
+        ? "Weavewing, delivering the user's own answer to a review. That answer is the user's word; the rest is information."
+        : "Weavewing, not the user."
       : parent === undefined
         ? "An agent, not the user."
         : "Another thread's subagent, not the user.";

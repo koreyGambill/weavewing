@@ -193,6 +193,19 @@ it.effect("holds at most ten open reviews, and none on a dropped goal", () =>
   }),
 );
 
+it.effect("takes no more once a goal had a hundred reviews, withdrawn ones included", () =>
+  Effect.gen(function* () {
+    const past = (count: number) =>
+      Array.from({ length: count }, (_, n) => ({
+        ...review(1, `Question ${n}?`, null),
+        id: GoalReviewId.make(`00000000-0000-4000-8000-000000001${String(n).padStart(3, "0")}`),
+        state: "withdrawn" as const,
+      }));
+    assert.equal(yield* decide(offer("Another?"), agent("a"), past(99)), "offered");
+    assert.equal(yield* decide(offer("Another?"), agent("a"), past(100)), "review-total");
+  }),
+);
+
 it.effect("lets an agent take back only what it offered itself", () =>
   Effect.gen(function* () {
     const open = [review(1, "Clear?", null)];

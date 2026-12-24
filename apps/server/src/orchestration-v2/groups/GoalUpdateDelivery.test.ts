@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   EventId,
   GoalDecisionId,
+  GoalReviewId,
   GroupId,
   MessageId,
   NodeId,
@@ -1314,5 +1315,76 @@ it.effect("links made before watches delivered anything stay silent until watche
     yield* change([setStatus(schema, "active")]);
     yield* deliver;
     assert.include((yield* messages(other)).at(-1), "unblocked");
+  }).pipe(Effect.provide(layer)),
+);
+
+const reviewId = (n: number) => GoalReviewId.make(`00000000-0000-4000-8000-00000000070${n}`);
+const offerReview = (n: number) =>
+  change(
+    [
+      {
+        type: "group.offer-review",
+        groupId: exporter,
+        reviewId: reviewId(n),
+        offer: { question: `Is export ${n} clear?` },
+      },
+    ],
+    by(worker),
+  );
+const answerReview = (n: number, note: string) =>
+  change([
+    {
+      type: "group.answer-review",
+      groupId: exporter,
+      reviewId: reviewId(n),
+      answer: { kind: "off", pins: [], note },
+    },
+  ]);
+
+it.effect("an answer reaches whoever works on the goal when its thread closes before it does", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    const engine = yield* OrchestratorV2;
+    yield* offerReview(1);
+    yield* answerReview(1, "Too small.");
+    yield* engine.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive-offerer"),
+      threadId: worker,
+    });
+    yield* deliver;
+    yield* deliver;
+    assert.deepEqual(yield* messages(worker), []);
+    const [told, ...more] = (yield* engine.getThreadProjection(lead)).messages;
+    assert.lengthOf(more, 0);
+    assert.include(told!.text, 'a review that thread "worker" offered before it was closed');
+    assert.include(told!.text, "> Too small.");
+    // The header then says whose words these are.
+    assert.deepEqual(told!.origin, { kind: "system", event: "review answer" });
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("long answers come in several messages, each whole", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    // Every other character a line break, which each line's mark makes much longer.
+    const note = (n: number) => `${n}${"\nx".repeat(1_990)}`;
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      yield* offerReview(n);
+      yield* answerReview(n, note(n));
+    }
+    yield* deliver;
+    const [one] = yield* messages(worker);
+    assert.isBelow(one!.length, 42_000);
+    assert.match(one!, /\d more answers? follows? in the next message/);
+    yield* endTurns(worker);
+    yield* deliver;
+    yield* endTurns(worker);
+    yield* deliver;
+    const all = (yield* messages(worker)).join("\n");
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      assert.lengthOf(all.split(`Is export ${n} clear?`), 2);
+      assert.include(all, `> ${n}${"\n> x".repeat(1_990)}`);
+    }
   }).pipe(Effect.provide(layer)),
 );

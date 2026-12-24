@@ -17,6 +17,7 @@ import {
 import { makeIsServerInternalPath } from "../../auth/serverInternalPaths.ts";
 import * as ServerConfig from "../../config.ts";
 import { isImageBytes } from "../../htmlRender/imageBytes.ts";
+import type { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 
 const PICTURE = /\.(?:png|jpe?g|gif|webp|avif)$/i;
 const MAX_PICTURE_BYTES = 10 * 1024 * 1024;
@@ -42,6 +43,31 @@ export class GoalPictures extends Context.Service<
     readonly digestText: (text: string) => Effect.Effect<string>;
   }
 >()("weave/orchestration-v2/groups/GoalPictures") {}
+
+/**
+ * Notes what every file of a review holds now, an artifact's text included, which is read from the
+ * thread that owns it.
+ */
+export const identifyReviewFiles =
+  (
+    pictures: GoalPictures["Service"],
+    workspace: Pick<ThreadWorkspace["Service"], "artifactRead">,
+    mayRead: boolean,
+  ) =>
+  (files: ReadonlyArray<GoalReviewFile>): Effect.Effect<ReadonlyArray<GoalReviewFile>> =>
+    pictures.identify({ files, mayRead }).pipe(
+      Effect.flatMap(
+        Effect.forEach((file) =>
+          file.artifactId === undefined || file.thread === undefined
+            ? Effect.succeed(file)
+            : workspace.artifactRead({ threadId: file.thread.threadId, id: file.artifactId }).pipe(
+                Effect.flatMap(({ content }) => pictures.digestText(content)),
+                Effect.map((digest) => ({ ...file, digest })),
+                Effect.orElseSucceed(() => file),
+              ),
+        ),
+      ),
+    );
 
 export const layer = Layer.effect(
   GoalPictures,

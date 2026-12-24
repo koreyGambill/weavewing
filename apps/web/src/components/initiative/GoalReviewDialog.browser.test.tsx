@@ -31,6 +31,7 @@ import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
   PROJECT_ID,
+  publishGroups,
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
@@ -161,6 +162,20 @@ async function openGoal(offered: readonly GoalReview[]) {
   return {
     answers,
     refuseNext,
+    /** Ends a review as the user on another device, or its agent, does. */
+    async endElsewhere(id: GoalReview["id"], state: "answered" | "withdrawn") {
+      reviews = reviews.map((entry) =>
+        entry.id === id
+          ? {
+              ...entry,
+              state,
+              closedAt: at,
+              answer: state === "answered" ? { kind: "good" } : null,
+            }
+          : entry,
+      );
+      await act(() => publishGroups(snapshot(live.snapshot.sequence + 1)));
+    },
     async [Symbol.asyncDispose]() {
       await screen[Symbol.asyncDispose]();
       for (const part of parts.toReversed()) part[Symbol.dispose]();
@@ -246,6 +261,48 @@ it("keeps a pin with its picture, and an unsent note when the review is closed",
   await openReview("Is it clear?");
   await expect.element(note("Note 1")).toHaveValue("Too dark");
   await expect.element(pin(1)).toBeVisible();
+});
+
+it("says when a review ends elsewhere, and keeps what the user wrote", async () => {
+  const [mine, theirs] = [review("Is it clear?"), review("Is it quick?")];
+  await using goal = await openGoal([mine, theirs]);
+  await openReview("Is it clear?");
+  await press("Something is off");
+  await note("General note").fill("Too dark");
+  await goal.endElsewhere(mine.id, "answered");
+  await expect
+    .element(page.getByText(/answered elsewhere\. Your notes were not sent/))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Send to the agent" }))
+    .not.toBeInTheDocument();
+  await expect.element(note("General note")).toHaveValue("Too dark");
+  await expect.element(page.getByRole("button", { name: "Copy my notes" })).toBeVisible();
+  await press("Continue");
+
+  await expect.element(heading("Is it quick?")).toBeVisible();
+  await goal.endElsewhere(theirs.id, "withdrawn");
+  await expect.element(page.getByText("The agent took this review back.")).toBeVisible();
+  await press("Continue");
+  await expect.element(heading("That was everything")).toBeVisible();
+  expect(goal.answers).toEqual([]);
+});
+
+it("goes back and forward between reviews, past those that are answered", async () => {
+  await using _goal = await openGoal([
+    review("Is it clear?"),
+    review("Is it quick?"),
+    review("Is it kind?"),
+  ]);
+  await openReview("Is it clear?");
+  await expect.element(page.getByRole("button", { name: "Previous review" })).toBeDisabled();
+  await press("Next review");
+  await expect.element(page.getByText("Review 2 of 3")).toBeVisible();
+  await press("Looks good");
+  await expect.element(heading("Is it kind?")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Next review" })).toBeDisabled();
+  await press("Previous review");
+  await expect.element(heading("Is it clear?")).toBeVisible();
 });
 
 it("sets, moves and removes a pin without a pointer", async () => {

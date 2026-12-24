@@ -7,11 +7,14 @@ import {
   GroupHistoryActor,
   GroupId,
   IsoDateTime,
+  MAX_GOAL_REVIEWS,
+  NonNegativeInt,
   MAX_OPEN_GOAL_REVIEWS,
   type GoalReviewFile,
   type Group,
   type GroupCommand,
   type GroupMembershipActor,
+  type ScopedThreadRef,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -27,7 +30,14 @@ export const GoalReviewEntry = Schema.Struct({
   change: Schema.Union([
     Schema.Struct({ type: Schema.Literal("offered"), offer: GoalReviewOffer }),
     Schema.Struct({ type: Schema.Literal("withdrawn") }),
-    Schema.Struct({ type: Schema.Literal("answered"), answer: GoalReviewAnswer }),
+    Schema.Struct({
+      type: Schema.Literal("answered"),
+      answer: GoalReviewAnswer,
+      /** What the offer's files held when the user answered, for those that can change. */
+      seen: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ file: NonNegativeInt, digest: Schema.String })),
+      ),
+    }),
   ]),
 });
 export type GoalReviewEntry = typeof GoalReviewEntry.Type;
@@ -122,7 +132,10 @@ const isSameFile = (a: GoalReviewFile, b: GoalReviewFile) =>
     ? a.digest === b.digest
     : (a.path !== undefined && a.path === b.path) ||
       (a.attachmentId !== undefined && a.attachmentId === b.attachmentId) ||
-      (a.artifactId !== undefined && a.artifactId === b.artifactId);
+      (a.artifactId !== undefined &&
+        a.artifactId === b.artifactId &&
+        // Threads name their artifacts themselves, so two may use the same id.
+        a.thread?.threadId === b.thread?.threadId);
 
 type ShownResult = GoalReviewOffer["results"][number];
 /** A result told again in the same words is nothing new; another outcome is. */
@@ -159,6 +172,7 @@ const resolveOffer = Effect.fn("goalReviews.resolveOffer")(function* (
   command: Extract<GoalReviewCommand, { type: "group.offer-review" }>,
   kept: ReadonlyArray<GoalReviewFile> | undefined,
   results: readonly PhaseResult[],
+  offeredBy: ScopedThreadRef,
 ) {
   const question = command.offer.question.trim();
   if (!isOneQuestion(question)) return yield* refuse("review-question");
@@ -168,8 +182,10 @@ const resolveOffer = Effect.fn("goalReviews.resolveOffer")(function* (
   });
   const { why, proven = [], unproven = [] } = command.offer;
   const all: ReadonlyArray<GoalReviewFile> = kept ?? [
-    ...(command.offer.files ?? []),
-    ...named.flatMap(({ report }) => report.files ?? []),
+    ...(command.offer.files ?? []).map((file) => ({ ...file, thread: offeredBy })),
+    ...named.flatMap(({ report, thread }) =>
+      (report.files ?? []).map((file) => (thread === null ? file : { ...file, thread })),
+    ),
   ];
   const files = all.filter(
     (file, index) => !all.slice(0, index).some((earlier) => isSameFile(file, earlier)),
@@ -201,6 +217,8 @@ export const decideReview = Effect.fn("goalReviews.decide")(function* (input: {
   readonly mayReport: boolean;
   /** The offer's files with their copies and digests, once the server has taken them. */
   readonly kept?: ReadonlyArray<GoalReviewFile> | undefined;
+  /** The files' content is not read yet, so whether they are new cannot be decided. */
+  readonly unread?: boolean;
   readonly results: readonly PhaseResult[];
   readonly reviews: readonly GoalReview[];
 }) {
@@ -232,12 +250,17 @@ export const decideReview = Effect.fn("goalReviews.decide")(function* (input: {
   if (!input.mayReport) return yield* refuse("evidence-not-member");
   if (goal.status === "dropped") return yield* refuse("review-goal-dropped");
   if (review !== undefined) return yield* refuse("review-closed");
-  const offer = yield* resolveOffer(command, input.kept, input.results);
+  if (reviews.length >= MAX_GOAL_REVIEWS) return yield* refuse("review-total");
+  const { threadId, environmentId } = actor;
+  const offer = yield* resolveOffer(command, input.kept, input.results, {
+    threadId,
+    environmentId,
+  });
   const open = reviews.filter(({ state }) => state === "open");
   if (open.some((other) => sameWords(other.offer.question) === sameWords(offer.question)))
     return yield* refuse("review-open");
   if (open.length >= MAX_OPEN_GOAL_REVIEWS) return yield* refuse("review-limit");
-  if (alreadyAnswered(offer, reviews)) return yield* refuse("review-answered");
+  if (!input.unread && alreadyAnswered(offer, reviews)) return yield* refuse("review-answered");
   return { goalId, reviewId, change: { type: "offered" as const, offer } };
 });
 

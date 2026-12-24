@@ -559,7 +559,12 @@ and the goal does not count as needing you. Under **You**, choose **Review** to 
 dismiss it. An opened review shows its question, the pictures, and what the agent says is proven and what
 is not. Press a picture to see it large. Answer **Looks good**, or choose **Something is off**, press the
 picture to set numbered pins, and write what is wrong. The agent gets your words exactly as you wrote them.
-It is not told about **No need**. The rest of the arc's reviews follow one another.
+It is not told about **No need**. The rest of the arc's reviews follow one another, and the arrows go back
+and forward between them. If the agent's thread is closed before it hears your answer, the answer goes to whoever
+works on the goal. If a document changed between the offer and your answer, the agent is told that too.
+
+You can close a review and come back: what you wrote stays until you answer or reload the page. If the review
+ends elsewhere while you have it open, it says so, and **Copy my notes** keeps what you wrote.
 
 The same review does not come back after you answered it, not from another agent or under another file name.
 It takes something new to look at, such as a changed picture or document, or a result with another outcome.

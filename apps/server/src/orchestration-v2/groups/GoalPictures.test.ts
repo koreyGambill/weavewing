@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ThreadId, type GoalResultFile } from "@weave/contracts";
+import { EnvironmentId, ThreadId, type GoalResultFile } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -18,6 +18,34 @@ const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
 const threadId = ThreadId.make("thread-a");
 
 it.layer(layer)("GoalPictures", (it) => {
+  it.effect("reads a review's artifact from the thread that owns it", () =>
+    Effect.gen(function* () {
+      const pictures = yield* GoalPictures.GoalPictures;
+      const artifactRead = ({ threadId }: { readonly threadId: ThreadId }) =>
+        Effect.succeed({
+          title: "Plan",
+          format: "markdown" as const,
+          content: `The plan of ${threadId}`,
+          version: 1,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          questions: [],
+          answers: {},
+        });
+      const identify = GoalPictures.identifyReviewFiles(pictures, { artifactRead }, false);
+      const owned = (threadId: string) => ({
+        name: "Plan",
+        artifactId: "plan",
+        thread: {
+          environmentId: EnvironmentId.make("environment:test"),
+          threadId: ThreadId.make(threadId),
+        },
+      });
+      const [mine, theirs] = yield* identify([owned("a"), owned("b")]);
+      assert.equal(mine!.digest, yield* pictures.digestText("The plan of a"));
+      assert.equal(theirs!.digest, yield* pictures.digestText("The plan of b"));
+    }),
+  );
+
   it.effect("keeps a picture after its file is gone, once however often it is reported", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

@@ -7,10 +7,18 @@ import {
   type GoalReviewPin,
   type GroupId,
 } from "@weave/contracts";
-import { CheckIcon, CircleIcon, ImageOffIcon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CircleIcon,
+  ImageOffIcon,
+  XIcon,
+} from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useAssetUrlState } from "../../assets/assetUrls";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn, randomUUID } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { Button } from "../ui/button";
@@ -280,6 +288,17 @@ function Notes({
   );
 }
 
+/** The notes as text, to paste into a message once the review itself takes no more. */
+const draftText = ({ pins, note }: ReviewDraft, files: readonly PhaseFile[]) =>
+  [
+    ...pins.flatMap((pin) =>
+      pin.note.trim() === "" ? [] : [`${files[pin.file]?.name ?? "Picture"}: ${pin.note.trim()}`],
+    ),
+    note.trim(),
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
+
 /** What the user answered before, for a review opened to read it again. */
 function GivenAnswer({ review }: { review: GoalReview }) {
   const { answer, state, closedAt } = review;
@@ -320,11 +339,17 @@ function GivenAnswer({ review }: { review: GoalReview }) {
 function ReviewBody({
   item,
   review,
+  over,
+  onSending,
   onAnswered,
 }: {
   item: QueuedReview;
   review: GoalReview;
-  onAnswered: (answer: GoalReviewAnswer) => void;
+  /** How it ended elsewhere while it was open here. */
+  over: "answered" | "withdrawn" | null;
+  onSending: (sending: boolean) => void;
+  /** Null when it was over before the user answered here. */
+  onAnswered: (answer: GoalReviewAnswer | null) => void;
 }) {
   const { environmentId } = item;
   const { offer, offeredBy, offeredAt } = review;
@@ -349,14 +374,16 @@ function ReviewBody({
       ? review.answer.pins.map((pin) => ({ ...pin, id: `${pin.file}:${pin.x}:${pin.y}` }))
       : [];
   const wrote = draft.note.trim() !== "" || draft.pins.some(({ note }) => note.trim() !== "");
+  const copy = useCopyToClipboard<null>();
   async function answer(given: GoalReviewAnswer) {
+    onSending(true);
     const sent = await mutation.change({
       type: "group.answer-review",
       groupId: item.goalId,
       reviewId: review.id,
       answer: given,
     });
-    if (!sent) return;
+    if (!sent) return onSending(false);
     change(EMPTY_DRAFT);
     onAnswered(given);
   }
@@ -423,7 +450,7 @@ function ReviewBody({
         {documents.length > 0 && (
           <ul aria-label="Documents" className="flex flex-wrap gap-x-4 gap-y-1">
             {documents.map((file) => (
-              <li key={file.path ?? file.artifactId ?? file.name}>
+              <li key={`${file.thread.threadId}:${file.path ?? file.artifactId ?? file.name}`}>
                 <PhaseDocument file={file} />
               </li>
             ))}
@@ -467,9 +494,28 @@ function ReviewBody({
             <OpenGoal item={item} />
           </span>
         </div>
-        {mutation.error && <p role="alert">{mutation.error}</p>}
+        {mutation.error && over === null && <p role="alert">{mutation.error}</p>}
       </div>
-      {isOpen && (
+      {over && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3">
+          <p role="status" className="min-w-0 flex-1">
+            {over === "answered"
+              ? "This review was already answered elsewhere."
+              : "The agent took this review back."}
+            {wrote && " Your notes were not sent."}
+          </p>
+          {wrote && (
+            <Button
+              variant="outline"
+              onClick={() => copy.copyToClipboard(draftText(draft, files), null)}
+            >
+              {copy.isCopied ? "Copied" : "Copy my notes"}
+            </Button>
+          )}
+          <Button onClick={() => onAnswered(null)}>Continue</Button>
+        </div>
+      )}
+      {isOpen && !over && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border px-5 py-3 max-sm:gap-1 max-sm:px-2.5">
           {!mutation.allowed ? (
             <p className="text-muted-foreground">You can read this review but not answer it.</p>
@@ -545,7 +591,7 @@ function LoadedReview({
   onAnswered,
 }: {
   item: QueuedReview;
-  onAnswered: (answer: GoalReviewAnswer) => void;
+  onAnswered: (answer: GoalReviewAnswer | null) => void;
 }) {
   const { environmentId, goalId, id, question } = item;
   const canRead = useAtomValue(goalReviewsQuery.permissionAtom(environmentId));
@@ -554,9 +600,12 @@ function LoadedReview({
   );
   // An answer reads the goal's reviews again, and the one on screen stays until the next.
   const [review, setReview] = useState<GoalReview | null>(null);
+  const [sending, setSending] = useState(false);
   const found = query.data?.reviews.find((candidate) => candidate.id === id) ?? null;
   if (review === null && found !== null) setReview(found);
-  if (review) return <ReviewBody {...{ item, review, onAnswered }} />;
+  const ended = review?.state === "open" && !sending ? found?.state : undefined;
+  const over = ended === undefined || ended === "open" ? null : ended;
+  if (review) return <ReviewBody {...{ item, review, over, onAnswered }} onSending={setSending} />;
   return (
     <div className="space-y-2 px-5 pb-5">
       <h2 className="text-xl leading-snug font-semibold wrap-anywhere">{question}</h2>
@@ -580,9 +629,12 @@ function LoadedReview({
 
 function Reviews({ queue, onClose }: { queue: readonly QueuedReview[]; onClose: () => void }) {
   const [at, setAt] = useState(0);
-  const [given, setGiven] = useState<ReadonlyMap<string, GoalReviewAnswer>>(new Map());
+  const [given, setGiven] = useState<ReadonlyMap<string, GoalReviewAnswer | null>>(new Map());
   const item = queue[at];
-  function next(id: string, answer: GoalReviewAnswer) {
+  const left = [...queue.keys()].filter((index) => !given.has(queue[index]!.id));
+  const back = left.findLast((index) => index < at);
+  const forward = left.find((index) => index > at);
+  function next(id: string, answer: GoalReviewAnswer | null) {
     const answers = new Map(given).set(id, answer);
     setGiven(answers);
     const after = [...queue.keys()].filter((index) => !answers.has(queue[index]!.id));
@@ -604,35 +656,25 @@ function Reviews({ queue, onClose }: { queue: readonly QueuedReview[]; onClose: 
             )}
           </span>
         </DialogTitle>
-        {queue.length > 1 && (
+        {queue.length > 1 && item && (
           <span className="ms-auto flex shrink-0 gap-1">
-            {queue.map(({ id, question }, index) => {
-              const answer = given.get(id);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-label={`${index + 1}: ${question}${answer ? `, ${answerLabel(answer)}` : ""}`}
-                  aria-current={index === at ? "step" : undefined}
-                  disabled={answer !== undefined}
-                  className="cursor-pointer rounded-sm py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
-                  onClick={() => setAt(index)}
-                >
-                  <span
-                    className={cn(
-                      "block h-1 w-5 rounded-full",
-                      index === at
-                        ? "bg-review"
-                        : answer === undefined
-                          ? "bg-border"
-                          : answer.kind === "no_need"
-                            ? "bg-muted-foreground"
-                            : "bg-success",
-                    )}
-                  />
-                </button>
-              );
-            })}
+            {(
+              [
+                ["Previous review", back, <ChevronLeftIcon key="back" />],
+                ["Next review", forward, <ChevronRightIcon key="forward" />],
+              ] as const
+            ).map(([label, target, icon]) => (
+              <Button
+                key={label}
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={label}
+                disabled={target === undefined}
+                onClick={() => target !== undefined && setAt(target)}
+              >
+                {icon}
+              </Button>
+            ))}
           </span>
         )}
       </div>
@@ -644,7 +686,9 @@ function Reviews({ queue, onClose }: { queue: readonly QueuedReview[]; onClose: 
           <ul className="space-y-1.5">
             {queue.map(({ id, question }) => (
               <li key={id} className="wrap-anywhere">
-                <span className="font-semibold">{answerLabel(given.get(id)!)}</span>{" "}
+                <span className="font-semibold">
+                  {given.get(id) ? answerLabel(given.get(id)!) : "Already over"}
+                </span>{" "}
                 <span className="text-muted-foreground">· {question}</span>
               </li>
             ))}

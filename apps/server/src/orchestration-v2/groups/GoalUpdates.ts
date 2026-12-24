@@ -24,6 +24,8 @@ import { initiativeLeadPredicate } from "./GroupStore.ts";
 const MAX_LINES = 20;
 const MAX_NAME_CHARS = 80;
 const MAX_REASON_CHARS = 280;
+/** Of the answers in one message. What does not fit goes into the next, whole. */
+const MAX_ANSWER_CHARS = 40_000;
 
 const Named = Schema.Struct({ id: GroupId, name: Schema.String });
 const WatchedStatus = Schema.Union([GroupStatus, Schema.Literal("deleted")]);
@@ -66,6 +68,8 @@ const GoalUpdate = Schema.Struct({
       files: Schema.Array(GoalResultFile),
       /** The thread that offered it, when it is not the one being told. */
       offeredBy: Schema.optionalKey(Schema.String),
+      /** Files that held something else when the user answered than when they were offered. */
+      changed: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
 });
@@ -110,7 +114,7 @@ function lineage(groups: ReadonlyArray<Group>, id: GroupId) {
 const workingThreads = Effect.fn("GoalUpdates.workingThreads")(function* (
   sql: SqlClient.SqlClient,
   goal: Group,
-  { after, environmentId }: CommittedChange,
+  { after, environmentId }: Pick<CommittedChange, "after" | "environmentId">,
 ) {
   const live = Effect.fnUntraced(function* (threadIds: ReadonlyArray<ThreadId>) {
     const rows = yield* sql<{ readonly thread_id: ThreadId }>`
@@ -333,8 +337,13 @@ export const recordReviewAnswer = Effect.fn("GoalUpdates.recordReviewAnswer")(fu
   goal: Group,
   review: GoalReview,
   answer: GoalReviewAnswer,
+  seen: ReadonlyArray<{ readonly file: number; readonly digest: string }>,
 ) {
   if (answer.kind === "no_need") return;
+  const changed = seen.flatMap(({ file, digest }) => {
+    const offered = review.offer.files[file];
+    return offered === undefined || offered.digest === digest ? [] : [offered.name];
+  });
   const { thread } = review.offeredBy;
   const alive =
     thread.environmentId === commit.environmentId
@@ -359,6 +368,7 @@ export const recordReviewAnswer = Effect.fn("GoalUpdates.recordReviewAnswer")(fu
       answer,
       files: review.offer.files,
       ...(alive.length > 0 ? {} : { offeredBy: review.offeredBy.title }),
+      ...(changed.length > 0 ? { changed } : {}),
     },
   });
   for (const threadId of recipients)
@@ -366,6 +376,39 @@ export const recordReviewAnswer = Effect.fn("GoalUpdates.recordReviewAnswer")(fu
       INSERT INTO orchestration_goal_updates (thread_id, sequence, occurred_at, payload_json)
       VALUES (${threadId}, ${commit.sequence}, ${commit.now}, ${payload})
     `;
+});
+
+/**
+ * Gives the answers a closed thread was never told to whoever works on the goal now. Returns whether
+ * anybody took one.
+ */
+export const passOnAnswers = Effect.fn("GoalUpdates.passOnAnswers")(function* (
+  sql: SqlClient.SqlClient,
+  closed: ThreadId,
+  after: GroupProjection,
+) {
+  const [thread] = yield* sql<{ readonly title: string }>`
+    SELECT title FROM orchestration_v2_projection_threads WHERE thread_id = ${closed}
+  `;
+  let passed = false;
+  for (const { id, update } of yield* readGoalUpdates(sql, closed)) {
+    const goal = after.groups.find((group) => group.id === update.goal.id);
+    if (update.review === undefined || goal === undefined) continue;
+    const payload = yield* encodeUpdate({
+      ...update,
+      review: { offeredBy: thread?.title ?? "A deleted thread", ...update.review },
+    });
+    const { environmentId } = goal.homeProject;
+    for (const threadId of yield* workingThreads(sql, goal, { after, environmentId })) {
+      yield* sql`
+        INSERT INTO orchestration_goal_updates (thread_id, sequence, occurred_at, payload_json)
+        SELECT ${threadId}, sequence, occurred_at, ${payload}
+        FROM orchestration_goal_updates WHERE update_id = ${id}
+      `;
+      passed = true;
+    }
+  }
+  return passed;
 });
 
 const waitIsOver = ({ how }: EndedWait) => how === "done" || how === "reported";
@@ -429,8 +472,16 @@ export function chooseUpdates(updates: ReadonlyArray<StoredGoalUpdate>) {
     endedWatches([entry]).length > 0;
   const first = updates.filter(mustShow);
   const rest = updates.filter((entry) => !mustShow(entry));
-  const shown = [...first, ...rest].slice(0, MAX_LINES);
-  const later = first.slice(MAX_LINES);
+  let fitting = 0;
+  let chars = 0;
+  for (const { update } of first.slice(0, MAX_LINES)) {
+    chars += reviewLines(update).join("\n").length;
+    // One answer always goes, or it would never be sent.
+    if (chars > MAX_ANSWER_CHARS && fitting > 0) break;
+    fitting += 1;
+  }
+  const later = first.slice(fitting);
+  const shown = [...first.slice(0, fitting), ...rest].slice(0, MAX_LINES);
   return { shown, later, uncounted: updates.length - shown.length - later.length };
 }
 
@@ -473,15 +524,22 @@ const userWords = (text: string) =>
 /** The user's answer to a review. Only their own words stand behind a mark; names are quoted. */
 function reviewLines({ goal, review }: GoalUpdate): string[] {
   if (review === undefined) return [];
-  const { question, answer, files, offeredBy } = review;
+  const { question, answer, files, offeredBy, changed = [] } = review;
   const whose =
     offeredBy === undefined
       ? "your review"
       : `a review that thread ${quote(offeredBy, MAX_NAME_CHARS)} offered before it was closed,`;
   const heading = `The user answered ${whose} on goal ${quote(goal.name, MAX_NAME_CHARS)} (${goal.id}). It asked: ${quote(question, 200)}`;
-  if (answer.kind !== "off") return [heading, "Their answer: Looks good."];
+  const since =
+    changed.length === 0
+      ? []
+      : [
+          `Changed between the offer and this answer, so check which version it is about: ${changed.map((name) => quote(name, 255)).join(", ")}.`,
+        ];
+  if (answer.kind !== "off") return [heading, ...since, "Their answer: Looks good."];
   return [
     heading,
+    ...since,
     "Their answer: Something is off. Their own words follow, each line marked with >.",
     ...answer.pins.flatMap(({ file, x, y, note }, index) => {
       if (note.trim() === "") return [];
@@ -518,7 +576,7 @@ function updateLine(update: GoalUpdate): string {
 
 /** One message for what a thread is owed. `slowed` is how long the next one will wait. */
 export function renderGoalUpdates(
-  { shown, uncounted }: ReturnType<typeof chooseUpdates>,
+  { shown, later, uncounted }: ReturnType<typeof chooseUpdates>,
   slowed?: string,
 ) {
   const answers = shown.flatMap(({ update }) => (update.review === undefined ? [] : [update]));
@@ -526,9 +584,14 @@ export function renderGoalUpdates(
   const ended = new Map(endedWatches(shown).map(({ id, group }) => [id, group.name]));
   const [first] = updates;
   const [answered] = answers;
+  const waiting = later.filter(({ update }) => update.review !== undefined).length;
   return {
+    /** Whether it carries the user's own words, which its header then says. */
+    answers: answers.length > 0,
     text: [
       ...answers.flatMap(reviewLines),
+      waiting > 0 &&
+        `${waiting} more ${waiting === 1 ? "answer follows" : "answers follow"} in the next message.`,
       answers.length > 0 &&
         "Act on what the user said, and offer a new review once there is something new to look at.",
       updates.length > 0 &&

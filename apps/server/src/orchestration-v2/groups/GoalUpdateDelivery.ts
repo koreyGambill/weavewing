@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@weave/contracts";
+import { REVIEW_ANSWER_EVENT } from "@weave/provider-core/server/turnOriginText";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,6 +31,7 @@ import {
   chooseUpdates,
   currentUpdates,
   endedWatches,
+  passOnAnswers,
   readGoalUpdates,
   renderGoalUpdates,
 } from "./GoalUpdates.ts";
@@ -177,22 +179,29 @@ const make = Effect.gen(function* () {
     return accepted;
   });
 
-  /** A closed thread cannot be told anything, so its watches end where everyone can see it. */
-  const retire = (threadId: ThreadId) =>
-    endWatches(
+  /**
+   * A closed thread cannot be told anything, so its watches end where everyone can see it, and what
+   * the user answered it goes to whoever works on the goal.
+   */
+  const retire = Effect.fn("GoalUpdateDelivery.retire")(function* (threadId: ThreadId) {
+    let passedOn = false;
+    yield* endWatches(
       Effect.gen(function* () {
+        const projection = yield* readGroupProjection(sql);
+        passedOn = yield* passOnAnswers(sql, threadId, projection);
         yield* sql`DELETE FROM orchestration_goal_updates
           WHERE thread_id = ${threadId} AND delivery_id IS NULL`;
-        const { memberships } = yield* readGroupProjection(sql);
-        return memberships.flatMap(({ thread, watch }) =>
+        return projection.memberships.flatMap(({ thread, watch }) =>
           thread.threadId === threadId && watch !== undefined ? [watch.id] : [],
         );
       }),
     );
+    return passedOn;
+  });
 
   const send = Effect.fn("GoalUpdateDelivery.send")(function* (
     shell: OrchestrationV2ThreadShell,
-    delivery: { readonly deliveryId: string; readonly text: string; readonly summary: string },
+    delivery: { readonly deliveryId: string } & ReturnType<typeof renderGoalUpdates>,
   ) {
     yield* threads
       .sendToThread({
@@ -200,7 +209,10 @@ const make = Effect.gen(function* () {
         threadId: shell.id,
         commandId: commandOf(delivery.deliveryId),
         messageId: MessageId.make(delivery.deliveryId),
-        origin: { kind: "system", event: "goal update" },
+        origin: {
+          kind: "system",
+          event: delivery.answers ? REVIEW_ANSWER_EVENT : "goal update",
+        },
         text: delivery.text,
         notification: {
           source: { kind: "monitor" },
@@ -346,7 +358,11 @@ const make = Effect.gen(function* () {
 
     const deliverTo = Effect.fnUntraced(function* (threadId: ThreadId, since: number) {
       const shell = yield* engine.getThreadShell(threadId);
-      if (shell === null || shell.archivedAt !== null) return yield* retire(threadId);
+      if (shell === null || shell.archivedAt !== null) {
+        // Whoever takes over an answer is found by the next sweep.
+        if (yield* retire(threadId)) isDue(now + 1);
+        return;
+      }
       const recent = yield* recentStarts(threadId);
       const at = Math.max(
         since + BACK_OFF[0].ms,

@@ -143,7 +143,7 @@ export function reviewFacts({ proven, unproven, results }: GoalReview["offer"]) 
 }
 
 export const reviewFiles = ({ offer, offeredBy }: GoalReview): PhaseFile[] =>
-  offer.files.map((file) => ({ ...file, thread: offeredBy.thread }));
+  offer.files.map((file) => ({ ...file, thread: file.thread ?? offeredBy.thread }));
 
 /** An answer as the user sees it back. */
 export function answerLabel(answer: GoalReviewAnswer) {

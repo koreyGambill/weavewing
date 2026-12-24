@@ -315,6 +315,8 @@ export type GoalReviewId = typeof GoalReviewId.Type;
 const GoalReviewQuestion = TrimmedNonEmptyString.check(Schema.isMaxLength(200));
 const ReviewWhy = TrimmedNonEmptyString.check(Schema.isMaxLength(400));
 export const MAX_OPEN_GOAL_REVIEWS = 10;
+/** Over a goal's whole life, whatever became of them, because each may keep pictures. */
+export const MAX_GOAL_REVIEWS = 100;
 /** An offered review as the goal lists it. The rest is read once it is opened. */
 export const OpenGoalReview = Schema.Struct({
   id: GoalReviewId,
@@ -505,6 +507,8 @@ const MAX_REVIEW_RESULTS = 6;
 /** `digest` is of the content when offered, by which the same thing is known under any name. */
 export const GoalReviewFile = Schema.Struct({
   ...GoalResultFile.fields,
+  /** Whose file it is, when a result of another thread brought it. */
+  thread: Schema.optionalKey(ScopedThreadRef),
   digest: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
 });
 export type GoalReviewFile = typeof GoalReviewFile.Type;
@@ -1034,6 +1038,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "review-open",
     "review-answered",
     "review-limit",
+    "review-total",
     "review-goal-dropped",
     "review-not-found",
     "review-closed",
@@ -1107,6 +1112,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "The user already answered this. Offer it again only with new evidence, such as a new picture or result.";
       case "review-limit":
         return `A goal can have at most ${MAX_OPEN_GOAL_REVIEWS} open reviews. Withdraw one that no longer matters.`;
+      case "review-total":
+        return `This goal was already offered ${MAX_GOAL_REVIEWS} reviews, withdrawn ones included, and takes no more. Ask the user in your reply instead.`;
       case "review-goal-dropped":
         return "This goal was dropped, so nothing on it needs a review.";
       case "review-not-found":
