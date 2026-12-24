@@ -2841,7 +2841,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
   );
 
   // The reads for many threads give what the reads for one thread give.
-  const otherThreadId = childThreadIds.delivered;
+  const otherThreadId = ThreadId.make("thread:settled-subagents:child:delivered");
   assert.deepEqual(
     [...(yield* store.getAppOwnedChildThreadIds([otherThreadId, threadId]))],
     [[threadId, yield* store.listAppOwnedChildThreadIds(threadId)]],
