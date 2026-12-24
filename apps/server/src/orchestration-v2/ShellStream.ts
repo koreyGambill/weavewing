@@ -580,8 +580,7 @@ export function shellChangesToPublish(
         ? { ...change, sequence: otherAt }
         : change,
     )
-    .filter(({ sequence }) => sequence > afterSequence)
-    .toSorted((left, right) => left.sequence - right.sequence);
+    .filter(({ sequence }) => sequence > afterSequence);
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */
