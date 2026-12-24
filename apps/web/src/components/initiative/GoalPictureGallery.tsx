@@ -1,10 +1,9 @@
 import type { AssetResource, EnvironmentId } from "@weave/contracts";
 import { ImageOffIcon } from "lucide-react";
 import { useState } from "react";
-import { useAssetUrlState } from "../../assets/assetUrls";
+import { useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { cn } from "../../lib/utils";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
-import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import type { PhaseFile } from "./goalPhases.logic";
 
 export const pictureResource = ({ attachmentId, path, thread }: PhaseFile): AssetResource | null =>
@@ -13,6 +12,47 @@ export const pictureResource = ({ attachmentId, path, thread }: PhaseFile): Asse
     : path === undefined
       ? null
       : { _tag: "media-file", threadId: thread.threadId, path };
+
+/** The app's own viewer on some pictures. It takes addresses, so each is looked up first. */
+export function PictureViewer({
+  files,
+  index,
+  environmentId,
+  onClose,
+}: {
+  files: readonly PhaseFile[];
+  index: number;
+  environmentId: EnvironmentId;
+  onClose: () => void;
+}) {
+  const resources = files.map(pictureResource);
+  const urls = useAssetUrls(
+    environmentId,
+    resources.flatMap((resource) => resource ?? []),
+  );
+  const found = new Map(
+    resources.flatMap((resource) => resource ?? []).map((resource, at) => [resource, urls[at]]),
+  );
+  const images = files.map(({ name }, at) => {
+    const resource = resources[at] ?? null;
+    const src = (resource && found.get(resource)) ?? null;
+    return {
+      src,
+      name,
+      ...(resource === null
+        ? {}
+        : {
+            actionsSource: {
+              kind: "image" as const,
+              name,
+              src,
+              asset: { environmentId, resource },
+            },
+          }),
+    };
+  });
+  return <ExpandedImageDialog preview={{ images, index }} onClose={onClose} />;
+}
 
 function Picture({
   file,
@@ -74,25 +114,8 @@ export function GoalPictureGallery({
   files: readonly PhaseFile[];
   environmentId: EnvironmentId;
 }) {
-  const [open, setOpen] = useState<ExpandedImagePreview | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
   if (files.length === 0) return null;
-  const images = files.map(({ name, ...file }) => {
-    const resource = pictureResource({ name, ...file });
-    return {
-      src: null,
-      name,
-      ...(resource === null
-        ? {}
-        : {
-            actionsSource: {
-              kind: "image" as const,
-              name,
-              src: null,
-              asset: { environmentId, resource },
-            },
-          }),
-    };
-  });
   return (
     <>
       <ul
@@ -105,13 +128,15 @@ export function GoalPictureGallery({
               file={file}
               environmentId={environmentId}
               wide={files.length === 1}
-              onOpen={() => setOpen({ images, index })}
+              onOpen={() => setOpen(index)}
             />
             <p className="pt-1 text-xs text-muted-foreground wrap-anywhere">{file.name}</p>
           </li>
         ))}
       </ul>
-      {open && <ExpandedImageDialog preview={open} onClose={() => setOpen(null)} />}
+      {open !== null && (
+        <PictureViewer index={open} {...{ files, environmentId }} onClose={() => setOpen(null)} />
+      )}
     </>
   );
 }

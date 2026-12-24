@@ -3508,6 +3508,8 @@ it.effect("opens a contributor, a picture and the phase that fixed a finding", (
       await goal.getByRole("button", { name: "Open After" }).click();
       const viewer = page.getByRole("dialog");
       await expect.element(viewer).toBeVisible();
+      // The picture itself, not only the frame that would hold it.
+      await expect.element(viewer.getByRole("img", { name: "After" })).toBeVisible();
       await userEvent.keyboard("{Escape}");
       await expect.element(viewer).not.toBeInTheDocument();
       const build = goal.getByRole("button", { name: /^Build Exports work/ });
