@@ -41,23 +41,20 @@ const isInside = (folder: string, path: string) => {
 
 /**
  * Refuses file, SQLite and child process calls that name a path in `homes`, for this process.
- * Paths in `allowed` stay usable, except under a home's `userdata`. Links into a home are not seen.
+ * A home that holds one of `inUse` is refused only under `userdata`, since Git and worktree code
+ * looks up through every parent folder. Links into a home are not seen.
  * Code under test may swallow the refusal, so `takeRefusals` also reports each one.
  */
-export function guardDataFolders(
-  homes: ReadonlyArray<string>,
-  allowed: ReadonlyArray<string> = [],
-) {
+export function guardDataFolders(homes: ReadonlyArray<string>, inUse: ReadonlyArray<string> = []) {
+  const folders = homes.map((home) =>
+    inUse.some((path) => isInside(home, path)) ? NodePath.join(home, "userdata") : home,
+  );
   const refusals: Array<string> = [];
   const restores: Array<() => void> = [];
 
   const check = (call: string, value: unknown) => {
     const path = toPath(value);
-    if (path === undefined) return;
-    const home = homes.find((folder) => isInside(folder, path));
-    if (home === undefined) return;
-    const isData = isInside(NodePath.join(home, "userdata"), path);
-    if (!isData && allowed.some((folder) => isInside(folder, path))) return;
+    if (path === undefined || !folders.some((folder) => isInside(folder, path))) return;
     const refusal = `${call} ${path}`;
     refusals.push(refusal);
     throw new Error(`A test reached for real Weavewing data: ${refusal}. Give it its own folder.`);
@@ -150,11 +147,7 @@ export function guardDataFolders(
 const realHomes = [NodeOS.homedir(), NodeOS.userInfo().homedir].flatMap((home) =>
   [WEAVE_HOME_DIR_NAME, LEGACY_HOME_DIR_NAME].map((name) => NodePath.join(home, name)),
 );
-const realData = guardDataFolders(realHomes, [
-  NodeOS.tmpdir(),
-  // A checkout under ~/.weave/worktrees is read by its own tests, parent folders included.
-  ...realHomes.filter((home) => isInside(home, import.meta.dirname)),
-]);
+const realData = guardDataFolders(realHomes, [NodeOS.tmpdir(), import.meta.dirname]);
 
 const failOnRefusals = () => {
   const refusals = realData.takeRefusals();

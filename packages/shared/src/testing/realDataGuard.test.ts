@@ -80,8 +80,10 @@ describe("guardDataFolders", () => {
     using database = new NodeSqlite.DatabaseSync(file);
     database.exec("CREATE TABLE t (id)");
     expect(NodeFS.existsSync(file)).toBe(true);
+    // Looking for a repository walks up through the home itself.
+    expect(NodeFS.existsSync(NodePath.join(home, ".git"))).toBe(false);
     expect(guard.takeRefusals()).toEqual([]);
-    expect(() => NodeFS.existsSync(NodePath.join(home, "caches"))).toThrow("real Weavewing data");
+    expect(() => NodeFS.existsSync(userdata)).toThrow("real Weavewing data");
 
     using wide = guardDataFolders([home], [userdata]);
     expect(() => NodeFS.existsSync(userdata)).toThrow("real Weavewing data");
