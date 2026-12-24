@@ -2609,17 +2609,24 @@ it.effect(
         choice: "full",
       } as const;
       assert.isFalse(isDocumentSource({ ...source, path: "../design.md" }));
-      assert.strictEqual(
-        (yield* Effect.flip(
-          run("document-cross-project-actor", [attach], { ...actor, threadId: thirdThread }),
-        )).reason,
-        "document-link-scope",
-      );
-      assert.strictEqual(
-        (yield* Effect.flip(run("document-nonmember", [{ ...attach, groupId: second }], actor)))
-          .reason,
-        "document-link-scope",
-      );
+      // A refused caller learns nothing about the file: one that exists and one that does not get
+      // the same answer, also from a goal member of another project and for an unknown goal.
+      const missingFile = { ...source, path: "docs/missing.md" } as const;
+      const otherProject = { ...actor, threadId: thirdThread } as const;
+      for (const [name, command, by, reason] of [
+        ["cross-project-actor", attach, otherProject, "document-link-scope"],
+        ["nonmember", { ...attach, groupId: second }, actor, "document-link-scope"],
+        ["unknown-goal", { ...attach, groupId: third }, otherProject, "group-not-found"],
+      ] as const) {
+        for (const named of [source, missingFile]) {
+          assert.strictEqual(
+            (yield* Effect.flip(
+              run(`document-${name}:${named.path}`, [{ ...command, source: named }], by),
+            )).reason,
+            reason,
+          );
+        }
+      }
       assert.strictEqual(
         (yield* Effect.flip(
           run("document-foreign", [
@@ -2649,26 +2656,22 @@ it.effect(
         "document-link-user-controlled",
       );
       assert.strictEqual(
-        (yield* Effect.flip(
-          run(
-            "document-missing",
-            [{ ...attach, source: { ...source, path: "docs/missing.md" } }],
-            actor,
-          ),
-        )).reason,
+        (yield* Effect.flip(run("document-missing", [{ ...attach, source: missingFile }], actor)))
+          .reason,
         "document-not-found",
       );
       // Only a member's worktree has this one, so the goal can attach it and its arc cannot.
+      // The batch that adds that member to another goal can attach it there too.
       const draft = { ...attach, source: { ...source, path: "docs/draft.md" } };
       assert.strictEqual(
         (yield* Effect.flip(run("document-draft-arc", [{ ...draft, groupId: first }]))).reason,
         "document-not-found",
       );
-      assert.strictEqual(
-        (yield* Effect.flip(run("document-draft-pin", [{ ...draft, userPinned: true }], actor)))
-          .reason,
-        "document-link-user-controlled",
-      );
+      yield* run("document-draft-batch", [
+        { type: "membership.add", groupId: second, threadId: memberThread },
+        { ...draft, groupId: second },
+      ]);
+      assert.deepEqual(yield* service.missingDocuments(second), []);
       const attached = yield* run("document-attach", [attach], actor);
       assert.deepEqual(yield* service.missingDocuments(goalId), []);
       yield* fs.remove(`${root}/docs/design.md`);

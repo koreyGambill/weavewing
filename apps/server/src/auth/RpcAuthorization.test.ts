@@ -64,7 +64,6 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.groupsHistory,
       WS_METHODS.groupsOpenGoals,
       WS_METHODS.groupsTicketStates,
-      WS_METHODS.groupsMissingDocuments,
       WS_METHODS.groupsGoalPhases,
       WS_METHODS.threadArtifactRead,
       WS_METHODS.threadArtifactList,
@@ -76,6 +75,9 @@ describe("RPC authorization scopes", () => {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     expect(requiredScopeForRpcMethod(WS_METHODS.threadDefaultContextItem)).toBe(
       AuthFilesystemReadScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.groupsMissingDocuments)).toBe(
+      requiredScopeForRpcMethod(WS_METHODS.projectsReadFile),
     );
     for (const method of [
       ORCHESTRATION_V2_WS_METHODS.prepareSummaryHandoff,

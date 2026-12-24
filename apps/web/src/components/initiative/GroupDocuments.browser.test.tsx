@@ -18,14 +18,14 @@ vi.mock("../../state/environments", () => ({
 }));
 const { change, documents } = vi.hoisted(() => ({
   change: vi.fn(),
-  documents: { missing: [] as string[] },
+  documents: { missing: [] as string[], readable: true },
 }));
 vi.mock("./state", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   return {
     useGoalMutation: () => ({ allowed: true, pending: false, change }),
     groupMissingDocuments: Object.assign(() => Atom.make(AsyncResult.success(documents.missing)), {
-      permissionAtom: () => Atom.make(true),
+      permissionAtom: () => Atom.make(documents.readable),
     }),
   };
 });
@@ -85,6 +85,7 @@ function setupDocuments(capabilities: typeof server.capabilities, writeAllowed: 
   server.attach.mockReset();
   change.mockReset();
   documents.missing = [];
+  documents.readable = true;
 }
 
 const localId = EnvironmentId.make(PRIMARY_LOCAL_ENVIRONMENT_ID);
@@ -234,11 +235,16 @@ it("offers Save for the local group and clears the pending state after cancel, e
   }
 });
 
-it("says on a document's row that its file is missing", async () => {
+it("says on a document's row that its file is missing, to a client that may read files", async () => {
   setupDocuments({}, false);
   documents.missing = [group.documentLinks![0]!.id];
   await using screen = await render(<GroupDocuments environmentId={localId} group={group} />);
   await expect.element(screen.getByRole("listitem").getByText(/File missing/)).toBeVisible();
+
+  documents.readable = false;
+  await using reader = await render(<GroupDocuments environmentId={localId} group={group} />);
+  await expect.element(reader.getByRole("listitem")).toBeVisible();
+  await expect.element(reader.getByText(/File missing/)).not.toBeInTheDocument();
 });
 
 it("manages a legacy external document without showing its opaque identifier", async () => {

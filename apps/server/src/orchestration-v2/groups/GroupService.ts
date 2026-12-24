@@ -396,42 +396,24 @@ const make = Effect.gen(function* () {
     });
   }, Effect.mapError(storageError));
 
-  /** Refuses a new document link to a file that is not there. A retry of a saved one still succeeds. */
-  const checkDocuments = Effect.fn("GroupService.checkDocuments")(function* (
-    { commandId, commands }: GroupDispatchInput,
-    actor: GroupMembershipActor,
-  ) {
+  /**
+   * Whether the request attaches a project file that is not there. A request that also changes who
+   * works on what is not judged, because the file may be in the worktree of a thread it adds.
+   */
+  const attachesMissingFile = Effect.fn("GroupService.attachesMissingFile")(function* ({
+    commands,
+  }: GroupDispatchInput) {
     const attached = commands.flatMap((command) =>
-      command.type === "group.attach-document" &&
-      command.source.kind === "project" &&
-      command.source.environmentId === environmentId
-        ? [{ groupId: command.groupId, source: command.source }]
-        : [],
+      command.type === "group.attach-document" ? [command] : [],
     );
-    if (attached.length === 0) return;
-    const recorded = yield* sql`
-      SELECT 1 FROM orchestration_group_events WHERE command_id = ${commandId}
-    `.pipe(Effect.mapError(storageError));
-    if (recorded.length > 0) return;
+    if (attached.length === 0 || attached.length < commands.length) return false;
     const projection = yield* list();
     for (const { groupId, source } of attached) {
-      const group = projection.groups.find(({ id }) => id === groupId);
-      const outsider =
-        actor.kind === "thread" &&
-        !projection.memberships.some(
-          (link) =>
-            link.groupId === groupId &&
-            link.relation === "member" &&
-            link.thread.threadId === actor.threadId &&
-            link.thread.environmentId === actor.environmentId,
-        );
-      // The decision refuses these for their scope, without saying whether the file exists.
-      if (group !== undefined && (outsider || group.homeProject.projectId !== source.projectId))
-        continue;
+      if (source.kind !== "project" || source.environmentId !== environmentId) continue;
       const isMissing = yield* missingProjectFiles(projection, groupId, source.projectId);
-      if (yield* isMissing(source.path))
-        return yield* new GroupError({ reason: "document-not-found" });
+      if (yield* isMissing(source.path)) return true;
     }
+    return false;
   });
 
   const mutations = yield* Semaphore.make(1);
@@ -439,6 +421,8 @@ const make = Effect.gen(function* () {
     mutations.withPermit(sink.commitGroupChange(change));
   const commit = Effect.fn("GroupService.commit")(
     function* (input: typeof GroupRequest.Type, recordingRunId?: RunId, keepFiles?: KeepFiles) {
+      // Read before the transaction, and told only to a caller whose request is otherwise allowed.
+      const missingFile = input.type === "dispatch" && (yield* attachesMissingFile(input.request));
       const requestBytes = new TextEncoder().encode(yield* encodeRequest(input));
       const requestDigest = Hex.encode(yield* digest.digest(Digest.sha256, requestBytes));
       const commandId = input.request.commandId;
@@ -645,6 +629,7 @@ const make = Effect.gen(function* () {
 
           const decisionFailure = decision.validateDecisionChanges();
           if (decisionFailure !== undefined) return yield* decisionFailure;
+          if (missingFile) return yield* new GroupError({ reason: "document-not-found" });
           const waitOutcomes = decision.settleWaits();
           const after = decision.snapshot();
           const completedGoal =
@@ -833,7 +818,6 @@ const make = Effect.gen(function* () {
         )
       )
         return yield* new GroupError({ reason: "document-link-scope" });
-      yield* checkDocuments(request, actor);
       return yield* commit({ type: "dispatch", request, actor }, recordingRunId, keepFiles);
     }),
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
