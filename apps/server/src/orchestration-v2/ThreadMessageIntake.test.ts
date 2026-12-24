@@ -506,6 +506,18 @@ it.effect("an edit may keep another thread's file only when its message already 
     expect(captured.at(-1)).toMatchObject({ attachments: [carried] });
     expect((yield* edit("add", [carried, added]))._tag).toBe("Failure");
     expect(captured).toHaveLength(1);
+    // The refusal is the same whether the foreign file exists or not.
+    const missing = {
+      ...added,
+      id: ChatAttachmentId.make(createAttachmentId("thread-edit-owner")!),
+    };
+    const refusals = yield* Effect.forEach([added, missing], (file) =>
+      edit("probe", [file]).pipe(
+        Effect.map((result) => (result._tag === "Failure" ? String(result.failure) : "accepted")),
+      ),
+    );
+    expect(refusals[0]).toContain("belongs to another thread");
+    expect(refusals[1]).toBe(refusals[0]);
     // Accepted before foreign files were refused, and one of its uploads has expired since.
     accepted.add("add");
     const expired = {

@@ -355,21 +355,6 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
   }
   let alreadyCarried: ReadonlySet<string> | undefined;
   if (command.type === "queued-run.edit") {
-    const config = yield* ServerConfig.ServerConfig;
-    const fileSystem = yield* FileSystem.FileSystem;
-    // A stale view can keep a file that another client's edit dropped and deleted.
-    for (const attachment of command.attachments ?? []) {
-      if (AttachmentClaims.attachmentIsPendingUpload(attachment)) continue;
-      const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
-      if (
-        path !== null &&
-        !(yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false)))
-      ) {
-        return yield* new AttachmentClaims.AttachmentClaimError({
-          message: `Attachment '${attachment.name}' cannot be sent: attachment not found.`,
-        });
-      }
-    }
     if (
       command.attachments?.some((attachment) =>
         AttachmentClaims.isForeignAttachment(command.threadId, attachment),
@@ -384,6 +369,27 @@ const dispatchAccepted = Effect.fn("ThreadMessageIntake.dispatchAccepted")(funct
       alreadyCarried = new Set(
         messages.find((message) => message.id === edited)?.attachments.map(({ id }) => id),
       );
+    }
+    // Checked before the files are looked up, so a refusal never tells whether a foreign file exists.
+    yield* AttachmentClaims.refuseForeignAttachments(
+      command.threadId,
+      command.attachments ?? [],
+      alreadyCarried,
+    );
+    const config = yield* ServerConfig.ServerConfig;
+    const fileSystem = yield* FileSystem.FileSystem;
+    // A stale view can keep a file that another client's edit dropped and deleted.
+    for (const attachment of command.attachments ?? []) {
+      if (AttachmentClaims.attachmentIsPendingUpload(attachment)) continue;
+      const path = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
+      if (
+        path !== null &&
+        !(yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        return yield* new AttachmentClaims.AttachmentClaimError({
+          message: `Attachment '${attachment.name}' cannot be sent: attachment not found.`,
+        });
+      }
     }
   }
   return yield* dispatchClaimingUploads(command, threads.dispatch, notAccepted, { alreadyCarried });
