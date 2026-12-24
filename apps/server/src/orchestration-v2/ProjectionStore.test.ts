@@ -14,6 +14,7 @@ import {
   MessageId,
   ScheduledTaskId,
   type ModelSelection,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
@@ -3463,6 +3464,20 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
     assert.sameMembers([...(yield* family(id("grandchild")))], tree);
     assert.deepEqual([...(yield* family(id("missing")))], []);
 
+    // Ids alone name the same threads in the same order, archived ones last.
+    const expectSameIds = Effect.fnUntraced(function* (options?: { readonly familyOf: ThreadId }) {
+      const { threads, archivedThreads } = yield* store.getShellSnapshot(options);
+      const shellIds = [...threads, ...archivedThreads].map((thread) => thread.id);
+      assert.deepEqual([...(yield* store.listThreadIds(options))], shellIds);
+      return shellIds;
+    });
+    assert.strictEqual(
+      (yield* expectSameIds({ familyOf: id("child") })).at(-1),
+      id("archived-child"),
+    );
+    assert.deepEqual(yield* expectSameIds({ familyOf: id("missing") }), []);
+    yield* expectSameIds();
+
     // Includes another root's idle child on the same path, which a shell may leave out.
     const { statements, tracer } = traceSqlStatements();
     const onWorktree = yield* store
@@ -3492,6 +3507,7 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
       payload: { ...payloadOf({ name: "root", worktreePath }), deletedAt: now },
     });
     assert.sameMembers([...(yield* family(id("root")))], [id("child"), id("grandchild")]);
+    assert.notInclude(yield* expectSameIds({ familyOf: id("root") }), id("root"));
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -5253,6 +5269,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         blockedLookup?.detail ?? "",
         "turn_items_thread_type_idx (thread_id=? AND type=?)",
       );
+      // The search for turn starts walks the user messages, not every row down to them.
+      const anchorsQuery = deferredStatements.find((statement) =>
+        statement.includes("turn_anchors AS"),
+      );
+      assert.isDefined(anchorsQuery);
+      // SQLite breaks a tie between indexes by the newest, and long-lived databases hold this one
+      // after the user message index.
+      yield* sql`DROP INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx`;
+      yield* sql`CREATE INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx
+        ON orchestration_v2_projection_turn_items(thread_id, ordinal, turn_item_id)`;
+      const anchorsPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${anchorsQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(anchorsPlan, "turn_items_user_message_idx");
+      assert.notInclude(anchorsPlan, "turn_items_thread_ordinal_idx");
       assert.lengthOf(deferred.projection.visibleTurnItems, 3);
       assert.strictEqual(deferred.projection.visibleTurnItems[0]?.sourceItemId, promptId);
       const anchor = deferred.projection.visibleTurnItems[1]!;
@@ -7627,6 +7660,303 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         scoped.threads.map((thread) => thread.id),
         [activeThreadId, forkThreadId],
       );
+    }),
+  );
+
+  it.effect("reads a fork's own history page without the payloads around it", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const forkedAt = DateTime.makeUnsafe("2026-06-01T00:00:00.000Z");
+      const sourceId = ThreadId.make("thread:fork-own-page:source");
+      const forkId = ThreadId.make("thread:fork-own-page:fork");
+      const createThread = (id: ThreadId, forkedFrom: OrchestrationV2AppThread["forkedFrom"]) =>
+        projectionStore.apply({
+          id: EventId.make(`event:${id}`),
+          type: "thread.created",
+          threadId: id,
+          occurredAt: forkedAt,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id,
+            projectId: ProjectId.make("project:fork-own-page"),
+            title: "Fork own page",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage:
+              forkedFrom === null
+                ? { parentThreadId: null, relationshipToParent: null, rootThreadId: id }
+                : {
+                    parentThreadId: sourceId,
+                    relationshipToParent: "fork",
+                    rootThreadId: sourceId,
+                  },
+            forkedFrom,
+            createdAt: forkedAt,
+            updatedAt: forkedAt,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+      const runIdOf = (threadId: ThreadId, run: number) => RunId.make(`${threadId}:run:${run}`);
+      yield* createThread(sourceId, null);
+      yield* createThread(forkId, {
+        type: "run",
+        threadId: sourceId,
+        runId: runIdOf(sourceId, 74),
+      });
+
+      // Each run holds a user message and three commands. The source also has what a fork leaves
+      // out: a run rolled back before the fork, an unsent queued message, and later runs, one of
+      // them unsent too.
+      const rolledBackBeforeFork = 5;
+      const rolledBackAfterFork = 6;
+      const unsentRun = 7;
+      const unsentRunAfterFork = 78;
+      const runOf = (threadId: ThreadId, run: number) => {
+        const own = threadId === forkId;
+        const unsent = run === unsentRun || (!own && run === unsentRunAfterFork);
+        const status =
+          !own && (run === rolledBackBeforeFork || run === rolledBackAfterFork)
+            ? "rolled_back"
+            : unsent
+              ? "cancelled"
+              : "completed";
+        const completedAt =
+          !own && run === rolledBackAfterFork
+            ? "2026-07-01T00:00:00.000Z"
+            : "2026-05-01T00:00:00.000Z";
+        return { status, completedAt, startedAt: unsent ? null : completedAt };
+      };
+      const itemIdOf = (threadId: ThreadId, ordinal: number) =>
+        TurnItemId.make(`${threadId}:item:${ordinal}`);
+      for (const [threadId, runs] of [
+        [sourceId, 80],
+        [forkId, 300],
+      ] as const) {
+        for (let run = 1; run <= runs; run += 1) {
+          const { status, completedAt, startedAt } = runOf(threadId, run);
+          const runId = runIdOf(threadId, run);
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_runs (
+              run_id, thread_id, ordinal, provider, provider_thread_id, status,
+              requested_at, completed_at, payload_json
+            ) VALUES (
+              ${runId}, ${threadId}, ${run}, 'codex', NULL, ${status}, ${completedAt}, ${completedAt},
+              ${encodeUnknownJsonString({
+                id: runId,
+                threadId,
+                ordinal: run,
+                providerInstanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: `${runId}:message`,
+                rootNodeId: `${runId}:node`,
+                activeAttemptId: null,
+                status,
+                requestedAt: completedAt,
+                startedAt,
+                completedAt,
+                checkpointId: null,
+                contextHandoffId: null,
+              })}
+            )
+          `;
+          for (let offset = 1; offset <= 4; offset += 1) {
+            const ordinal = (run - 1) * 4 + offset;
+            const id = itemIdOf(threadId, ordinal);
+            const type = offset === 1 ? "user_message" : "command_execution";
+            yield* sql`
+              INSERT INTO orchestration_v2_projection_turn_items (
+                turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+                parent_item_id, ordinal, type, status, updated_at, payload_json
+              ) VALUES (
+                ${id}, ${threadId}, ${runId}, NULL, NULL, NULL, NULL, ${ordinal}, ${type},
+                'completed', ${completedAt},
+                ${encodeUnknownJsonString({
+                  id,
+                  threadId,
+                  runId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal,
+                  status: "completed",
+                  title: null,
+                  startedAt: completedAt,
+                  completedAt,
+                  updatedAt: completedAt,
+                  type,
+                  ...(offset === 1
+                    ? {
+                        createdBy: "user",
+                        creationSource: "web",
+                        messageId: `${runId}:message`,
+                        inputIntent: startedAt === null ? "queued_turn" : "turn_start",
+                        text: "Turn",
+                        attachments: [],
+                      }
+                    : { input: "echo", output: "ok", exitCode: 0 }),
+                })}
+              )
+            `;
+          }
+        }
+      }
+
+      const pageBefore = (
+        ordinal: number,
+        workMode?: "deferred",
+        throughEntryId?: string,
+      ): ReturnType<typeof projectionStore.getThreadHistoryPage> =>
+        projectionStore.getThreadHistoryPage(
+          forkId,
+          encodeThreadHistoryCursor({
+            snapshotSequence: 0,
+            sourceThreadId: forkId,
+            sourceItemId: itemIdOf(forkId, ordinal),
+            position: 0,
+          }),
+          throughEntryId,
+          false,
+          workMode,
+        );
+      // Reading an unreadable payload fails, so the page shows it needs none of these.
+      const farPayloads = sql`((thread_id = ${sourceId}
+          AND run_id IS NOT ${runIdOf(sourceId, unsentRun)})
+        OR (thread_id = ${forkId} AND ordinal < 400 AND run_id IS NOT ${runIdOf(forkId, unsentRun)}))`;
+      const kept = yield* sql<{ readonly turn_item_id: string; readonly payload_json: string }>`
+        SELECT turn_item_id, payload_json FROM orchestration_v2_projection_turn_items
+        WHERE ${farPayloads}`;
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{broken'
+        WHERE ${farPayloads}`;
+      const ownPages = yield* Effect.all([pageBefore(1_101), pageBefore(1_101, "deferred")]);
+      yield* Effect.forEach(
+        kept,
+        (row) => sql`UPDATE orchestration_v2_projection_turn_items
+          SET payload_json = ${row.payload_json} WHERE turn_item_id = ${row.turn_item_id}`,
+        { discard: true },
+      );
+      const nearSource = yield* pageBefore(21);
+
+      // A jump leaves the full index cached, and the same pages then come from it.
+      for (const mode of [undefined, "deferred"] as const) {
+        yield* pageBefore(1_101, mode, itemIdOf(forkId, 1_001));
+      }
+      assert.deepEqual(yield* pageBefore(1_101), ownPages[0]);
+      assert.deepEqual(yield* pageBefore(1_101, "deferred"), ownPages[1]);
+      assert.deepEqual(yield* pageBefore(21), nearSource);
+      assert.isTrue(ownPages[0].items.every((row) => row.visibility === "local"));
+      assert.isTrue(nearSource.items.some((row) => row.visibility === "inherited"));
+      // 73 source runs of four rows less the unsent message, then the fork marker.
+      const oldest = ownPages[0].items[0]!.item.ordinal;
+      assert.strictEqual(
+        decodeThreadHistoryCursor(ownPages[0].nextCursor!).p,
+        73 * 4 - 1 + 1 + (oldest - 1) - 1,
+      );
+
+      // One long run on each side of the fork's boundary, and one far above it, fold their work.
+      for (const [threadId, first, last] of [
+        [sourceId, 101, 280],
+        [forkId, 9, 200],
+        [forkId, 701, 900],
+      ] as const) {
+        const runId = runIdOf(threadId, (first - 1) / 4 + 1);
+        yield* sql`
+          UPDATE orchestration_v2_projection_turn_items
+          SET run_id = ${runId}, type = 'command_execution', payload_json = json_set(payload_json,
+            '$.runId', ${runId}, '$.type', 'command_execution',
+            '$.input', 'echo', '$.output', 'ok', '$.exitCode', 0)
+          WHERE thread_id = ${threadId} AND ordinal > ${first} AND ordinal <= ${last}`;
+      }
+      yield* sql`INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES (
+          'event:fork-own-page:folded', 'thread', ${forkId}, 1, 'turn-item.updated',
+          ${DateTime.formatIso(forkedAt)}, 'user', '{}', '{}', 2
+        )`;
+      type HistoryRows = OrchestrationV2ThreadHistoryPage["items"];
+      const newest = buildBoundedThreadProjection(
+        yield* projectionStore.getThreadSnapshotWindow(forkId, {
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+          deferWork: true,
+        }),
+      );
+      const pages: Array<HistoryRows> = [newest.projection.visibleTurnItems];
+      for (let cursor = newest.historyCursor; cursor !== null;) {
+        const page = yield* projectionStore.getThreadHistoryPage(
+          forkId,
+          cursor,
+          undefined,
+          false,
+          "deferred",
+        );
+        pages.unshift(page.items);
+        cursor = page.nextCursor;
+      }
+      // A folded group shows as its first row; its own pages hold the rest.
+      const foldedSizes: Array<number> = [];
+      const walked = yield* Effect.forEach(pages.flat(), (row) =>
+        Effect.gen(function* () {
+          const group = row.item.deferredWork;
+          if (group === undefined) return [row];
+          foldedSizes.push(group.itemCount);
+          const work: Array<HistoryRows> = [];
+          for (let cursor: string | null = group.cursor; cursor !== null;) {
+            const page: OrchestrationV2ThreadHistoryPage =
+              yield* projectionStore.getThreadHistoryPage(
+                forkId,
+                cursor,
+                row.sourceItemId,
+                false,
+                "work",
+              );
+            work.unshift(page.items);
+            cursor = page.nextCursor;
+          }
+          return work.flat();
+        }),
+      );
+      const full = yield* projectionStore.getTimelinePage(forkId, {
+        view: "activity",
+        limit: 5_000,
+      });
+      assert.isAbove(pages.length, 3);
+      assert.deepEqual(foldedSizes, [179, 191, 199]);
+      const identities = (rows: HistoryRows) =>
+        rows.map((row) => [row.sourceThreadId, row.sourceItemId, row.visibility]);
+      // Folding turned the unsent message of the fork into work, so all of its rows show.
+      assert.lengthOf(full.items, 73 * 4 - 1 + 1 + 300 * 4);
+      assert.deepEqual(identities(walked.flat()), identities(full.items));
+    }),
+  );
+
+  it.effect("finds live threads for the shell index through the partial indexes", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const { statements, tracer } = traceSqlStatements();
+      yield* projectionStore.listActiveShellIndex().pipe(Effect.withTracer(tracer));
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${statements[0]}`,
+      )).map((row) => row.detail);
+      const lookup = (alias: string) =>
+        plan.find((detail) => detail.startsWith(`SEARCH ${alias} `)) ?? "";
+      assert.include(lookup("item"), "turn_items_shell_pending_idx");
+      assert.include(lookup("link_request"), "turn_items_waiting_link_idx");
     }),
   );
 
