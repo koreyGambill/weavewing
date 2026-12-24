@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { EnvironmentId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
@@ -21,7 +22,7 @@ const ARC = idOf(1);
 const OTHER_ARC = idOf(2);
 const [PARENT, CHILD, DONE, DROPPED, MOVED] = [idOf(11), idOf(12), idOf(13), idOf(14), idOf(15)];
 
-const json = (value: unknown) => JSON.stringify(value);
+const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 it.effect("reads every goal's lane and topmost threads at once", () =>
   Effect.gen(function* () {
@@ -85,7 +86,7 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
     yield* report(10, ARC, MOVED, "lead:1", "landing");
 
     const { goals } = yield* (yield* GoalLanes.GoalLanes).read;
-    assert.deepEqual(
+    assert.deepEqual<unknown>(
       goals.map(({ goalId, lanes, running, roots }) => [goalId, lanes, running, roots.toSorted()]),
       [
         [PARENT, ["review"], [{ threadId: "reviewer", kind: "review" }], ["lead", "second"]],
