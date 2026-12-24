@@ -259,6 +259,11 @@ const setup = Effect.fnUntraced(function* (seed: number) {
   let fullLoads = 0;
   /** Runs once a subscription starts to read the threads it is about to send. */
   let whileReading: Effect.Effect<void> = Effect.void;
+  const writeMeanwhile = () => {
+    const write = whileReading;
+    whileReading = Effect.void;
+    return write;
+  };
   const management = {
     listActiveSubagentThreadIds: store.listActiveSubagentThreadIds,
     listActiveShellIndex: store.listActiveShellIndex,
@@ -266,12 +271,9 @@ const setup = Effect.fnUntraced(function* (seed: number) {
       fullLoads += 1;
       return store.readShellSnapshot(options);
     },
-    getThreadShell: store.getThreadShell,
-    getShellSnapshot: (options: Parameters<typeof store.getShellSnapshot>[0]) => {
-      const first = whileReading;
-      whileReading = Effect.void;
-      return store.getShellSnapshot(options).pipe(Effect.tap(() => first));
-    },
+    getThreadShell: (id: ThreadId) => store.getThreadShell(id).pipe(Effect.tap(writeMeanwhile)),
+    getShellSnapshot: (options: Parameters<typeof store.getShellSnapshot>[0]) =>
+      store.getShellSnapshot(options).pipe(Effect.tap(writeMeanwhile)),
   } as unknown as ThreadManagement.ThreadManagementService["Service"];
   const enrichment = yield* PubSub.unbounded();
   const subscribe = (afterSequence?: number, trimmed = false) =>
@@ -317,6 +319,8 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     subscribe,
     fresh,
     fullLoads: () => fullLoads,
+    /** Writes what no read of single threads has triggered, as when the whole list was sent. */
+    onReadNow: writeMeanwhile,
     onRead: (effect: Effect.Effect<void>) => {
       whileReading = effect;
     },
@@ -366,9 +370,11 @@ const connect = Effect.fnUntraced(function* (
     ON CONFLICT (projection_name) DO UPDATE SET last_sequence = excluded.last_sequence`;
   const title = `Marker ${world.nextMarker()}`;
   return yield* (yield* world.subscribe(held.snapshotSequence, trimmed)).pipe(
-    Stream.tap((item) =>
-      item.kind === "synchronized" ? world.change(MARKER, { title }) : Effect.void,
-    ),
+    Stream.tap((item) => {
+      if (item.kind !== "synchronized") return Effect.void;
+      // The marker comes last, so nothing may still be waiting to be written.
+      return world.onReadNow().pipe(Effect.andThen(world.change(MARKER, { title })));
+    }),
     Stream.takeUntil((item) => item.kind === "thread.updated" && item.thread.title === title),
     Stream.runCollect,
   );
@@ -500,6 +506,24 @@ it.live("a rolled-back write leaves no trace in what a returning device gets", (
     const head = yield* world.events.latestApplicationSequence;
     const sequences = items.flatMap((item) => ("sequence" in item ? [item.sequence] : []));
     assert.deepEqual(sequences, [head - 1, head]);
+    yield* assertCurrent(world, receive(held, items), true);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live("an update written while the list is read arrives on the same connection", () =>
+  Effect.gen(function* () {
+    const world = yield* setup(3);
+    yield* settledLongAgo(world, 3);
+    const held = yield* world.fresh(true);
+    yield* world.change(BUSY, { title: "Before" });
+    world.onRead(world.change(BUSY, { title: "While reading" }));
+    const items = yield* connect(world, held, true);
+    assert.deepEqual(
+      items.map((item) =>
+        item.kind === "thread.updated" && item.thread.id === BUSY ? item.thread.title : item.kind,
+      ),
+      ["Before", "synchronized", "While reading", "thread.updated"],
+    );
     yield* assertCurrent(world, receive(held, items), true);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
