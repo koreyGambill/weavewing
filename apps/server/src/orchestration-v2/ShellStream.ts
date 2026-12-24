@@ -19,7 +19,6 @@ import {
   sameWaitingItems,
   waitingTotalWithAnswers,
 } from "@weave/contracts";
-import { turnItemCanChangeUserWait } from "@weave/shared/agentAwareness";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
@@ -37,7 +36,11 @@ import * as Stream from "effect/Stream";
 
 import type * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import type { OrchestrationEventStoreError } from "../persistence/Errors.ts";
-import type { RecentChange } from "../persistence/recentChanges.ts";
+import {
+  isTranscriptUpdate,
+  type RecentChange,
+  type RecentChanges,
+} from "../persistence/recentChanges.ts";
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
 
@@ -60,7 +63,7 @@ export type ShellResumePlan =
   | {
       readonly kind: "changes";
       readonly through: number;
-      readonly changes: ReadonlyArray<RecentChange>;
+      readonly changes: RecentChanges["changes"];
     };
 
 /**
@@ -552,26 +555,33 @@ export function shouldPublishShellApplicationEvent(
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
-  if (event.type === "thread.created") {
-    if (event.payload.lineage.relationshipToParent === "subagent") {
-      subagentThreadIds.add(event.threadId);
-    }
-    return true;
+  // Replay and the live tail overlap; a deleted thread stays known so late events stay filtered.
+  if (
+    event.type === "thread.created" &&
+    event.payload.lineage.relationshipToParent === "subagent"
+  ) {
+    subagentThreadIds.add(event.threadId);
   }
-  if (event.type === "thread.deleted") {
-    // Replay and the live tail overlap; keep known IDs so late events stay filtered.
-    return true;
-  }
-  if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
-    return true;
-  }
-  return !(
-    subagentThreadIds.has(event.threadId) &&
-    (event.type === "node.updated" ||
-      event.type === "turn-item.updated" ||
-      event.type === "provider-turn.updated" ||
-      event.type === "message.updated")
-  );
+  return !(isTranscriptUpdate(stored) && subagentThreadIds.has(event.threadId));
+}
+
+/**
+ * What `shouldPublishShellApplicationEvent` leaves of the changes since a cursor. A subagent's takes
+ * the place of its last event that counts, so a connection that drops first cannot skip it.
+ */
+export function shellChangesToPublish(
+  changes: RecentChanges["changes"],
+  afterSequence: number,
+  subagentThreadIds: ReadonlySet<string>,
+): ReadonlyArray<RecentChange> {
+  return changes
+    .map(({ change, otherAt }) =>
+      "event" in change && subagentThreadIds.has(change.event.threadId)
+        ? { ...change, sequence: otherAt }
+        : change,
+    )
+    .filter(({ sequence }) => sequence > afterSequence)
+    .toSorted((left, right) => left.sequence - right.sequence);
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */

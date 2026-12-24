@@ -3,15 +3,34 @@ import {
   type ApplicationStoredEvent,
   type ThreadId,
 } from "@weave/contracts";
+import { turnItemCanChangeUserWait } from "@weave/shared/agentAwareness";
+
+/** Whether an event only adds to a thread's transcript. The shell leaves these out for a subagent. */
+export function isTranscriptUpdate(stored: ApplicationStoredEvent): boolean {
+  if ("aggregateKind" in stored) return false;
+  const { event } = stored;
+  return (
+    event.type === "node.updated" ||
+    event.type === "provider-turn.updated" ||
+    event.type === "message.updated" ||
+    (event.type === "turn-item.updated" && !turnItemCanChangeUserWait(event.payload))
+  );
+}
 
 /** The last event about one thread or project, without its body. */
 export type RecentChange =
   | { readonly sequence: number; readonly event: { readonly threadId: ThreadId } }
   | Pick<ApplicationProjectEvent, "sequence" | "aggregateKind" | "aggregateId" | "type">;
 
+interface Remembered {
+  readonly change: RecentChange;
+  /** Its last event that was no transcript update, or 0 when that is no longer remembered. */
+  readonly otherAt: number;
+}
+
 export interface RecentChanges {
   /** Oldest first. */
-  readonly changes: ReadonlyArray<RecentChange>;
+  readonly changes: ReadonlyArray<Remembered>;
   /** The newest event they cover. */
   readonly through: number;
 }
@@ -26,7 +45,7 @@ const CHANGES_KEPT = 200;
  */
 export function makeRecentChanges() {
   /** The one that changed longest ago comes first. */
-  const latest = new Map<string, RecentChange>();
+  const latest = new Map<string, Remembered>();
   /** Every change after this sequence is remembered. */
   let completeAfter = Number.POSITIVE_INFINITY;
   let through = -1;
@@ -42,10 +61,10 @@ export function makeRecentChanges() {
     through = sequence;
     const project = "aggregateKind" in stored;
     const key = project ? `project:${stored.aggregateId}` : `thread:${stored.event.threadId}`;
+    const otherAt = isTranscriptUpdate(stored) ? (latest.get(key)?.otherAt ?? 0) : sequence;
     latest.delete(key);
-    latest.set(
-      key,
-      project
+    latest.set(key, {
+      change: project
         ? {
             sequence,
             aggregateKind: stored.aggregateKind,
@@ -53,11 +72,12 @@ export function makeRecentChanges() {
             type: stored.type,
           }
         : { sequence, event: { threadId: stored.event.threadId } },
-    );
+      otherAt,
+    });
     if (latest.size > CHANGES_KEPT) {
-      const [oldest, { sequence: forgotten }] = latest.entries().next().value!;
+      const [oldest, forgotten] = latest.entries().next().value!;
       latest.delete(oldest);
-      completeAfter = forgotten;
+      completeAfter = forgotten.change.sequence;
     }
   };
 
@@ -71,7 +91,7 @@ export function makeRecentChanges() {
     afterSequence < completeAfter || afterSequence > through
       ? null
       : {
-          changes: [...latest.values()].filter(({ sequence }) => sequence > afterSequence),
+          changes: [...latest.values()].filter(({ change }) => change.sequence > afterSequence),
           through,
         };
 

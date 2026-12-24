@@ -1,6 +1,8 @@
 import {
   CommandId,
+  EnvironmentId,
   EventId,
+  MessageId,
   isListedThreadLineage,
   isOlderSettledThreadShell,
   type OrchestrationProjectShell,
@@ -13,6 +15,7 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -222,10 +225,41 @@ const setup = Effect.fnUntraced(function* (seed: number) {
       } as OrchestrationV2Command)
       .pipe(Effect.ignore);
   });
+  const helpers: Array<ThreadId> = [];
+  /** Adds to a thread's transcript, which the shell leaves out for a helper. */
+  const say = Effect.fnUntraced(function* (threadId: ThreadId) {
+    step += 1;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make(`event-${step}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: now(),
+          payload: {
+            id: MessageId.make(`message-${step}`),
+            threadId,
+            runId: null,
+            nodeId: null,
+            role: "assistant",
+            text: `Said ${step}`,
+            attachments: [],
+            streaming: false,
+            createdBy: "agent",
+            creationSource: "provider",
+            createdAt: now(),
+            updatedAt: now(),
+          },
+        },
+      ],
+    });
+  }, Effect.orDie);
   const writeThread = Effect.fnUntraced(function* () {
+    if (helpers.length > 0 && pick(4) === 0) return yield* say(helpers[pick(helpers.length)]!);
     const id = ThreadId.make(`thread-${pick(60)}`);
     if (!threadIds.includes(id)) {
       const parent = pick(3) === 0 ? threadIds[0] : undefined;
+      if (parent !== undefined) helpers.push(id);
       return yield* create(
         id,
         parent === undefined
@@ -239,6 +273,7 @@ const setup = Effect.fnUntraced(function* (seed: number) {
             },
       );
     }
+    if (pick(8) === 0) return yield* say(id);
     if (pick(5) === 0) {
       return yield* change(id, { title: `Title ${step}`, projectId: projectIds[pick(3)]! });
     }
@@ -340,6 +375,7 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     create,
     change,
     command,
+    say,
     store,
     sql,
     events,
@@ -375,10 +411,92 @@ const receive = (
     held,
   );
 
-/** Live updates leave out a row that was sent moments ago and changed only its `updatedAt`. */
-const withoutUpdateTimes = (snapshot: OrchestrationV2ShellSnapshot) => ({
+const isHelper = (thread: OrchestrationV2ShellSnapshot["threads"][number]) =>
+  thread.lineage.relationshipToParent === "subagent";
+/**
+ * What two devices must agree on. Live updates leave out a row that was sent moments ago and changed
+ * only its `updatedAt`, and what a helper's transcript changes in its row.
+ */
+const agreed = (snapshot: OrchestrationV2ShellSnapshot) => ({
   ...shown(snapshot),
-  threads: byId(snapshot.threads).map(({ updatedAt: _, ...thread }) => thread),
+  threads: byId(snapshot.threads).map((thread) => {
+    const { updatedAt: _, ...rest } = thread;
+    return isHelper(thread)
+      ? { id: thread.id, title: thread.title, projectId: thread.projectId }
+      : rest;
+  }),
+});
+
+/** The client's own count of settled threads. Its module needs browser types, so no static import. */
+interface ClientCount {
+  readonly olderSettledCountKey: (
+    threads: OrchestrationV2ShellSnapshot["threads"],
+    beforeMs: number,
+    removedAt: ReadonlyMap<ThreadId, number>,
+  ) => string;
+  readonly unloadedOlderSettledCount: (input: {
+    readonly olderSettled: () => {
+      readonly before: string;
+      readonly beforeMs: number;
+      readonly counts: ReadonlyMap<ProjectId, number>;
+    };
+    readonly scopes: ReadonlyArray<{ environmentId: EnvironmentId; projectIds: null }>;
+    readonly threads: ReadonlyArray<{
+      environmentId: EnvironmentId;
+      source: OrchestrationV2ShellSnapshot["threads"][number];
+    }>;
+  }) => number;
+}
+const loadClientCount = Effect.promise(() =>
+  vi.importActual<ClientCount>("../../../packages/client-runtime/src/state/olderSettledThreads.ts"),
+);
+
+/** What a device holds, with the removals its count of older threads watches. */
+interface Device {
+  readonly held: OrchestrationV2ShellSnapshot;
+  readonly removedAt: ReadonlyMap<ThreadId, number>;
+}
+const receiveOn = (
+  device: Device,
+  items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+): Device => ({
+  held: receive(device.held, items),
+  removedAt: new Map([
+    ...device.removedAt,
+    ...items.flatMap((item) =>
+      item.kind === "thread.removed" ? [[item.threadId, item.sequence] as const] : [],
+    ),
+  ]),
+});
+
+/** The number the sidebar shows. It reads the counts again only when its key for them changed. */
+const settledShown = Effect.fnUntraced(function* (
+  world: World,
+  first: OrchestrationV2ShellSnapshot,
+  { held, removedAt }: Device,
+) {
+  const client = yield* loadClientCount;
+  const { before, counts } = first.olderSettled!;
+  const beforeMs = DateTime.toEpochMillis(DateTime.makeUnsafe(before));
+  const key = client.olderSettledCountKey(held.threads, beforeMs, removedAt);
+  const known =
+    key === client.olderSettledCountKey(first.threads, beforeMs, new Map())
+      ? counts
+      : (yield* world.store.listOlderSettledThreads({ before: { settledAt: before }, limit: 0 }))
+          .counts;
+  const environmentId = EnvironmentId.make("environment");
+  return (
+    held.threads.filter(isSettled).length +
+    client.unloadedOlderSettledCount({
+      olderSettled: () => ({
+        before,
+        beforeMs,
+        counts: new Map(known.map(({ projectId, count }) => [projectId, count])),
+      }),
+      scopes: [{ environmentId, projectIds: null }],
+      threads: held.threads.map((source) => ({ environmentId, source })),
+    })
+  );
 });
 
 const MARKER = ThreadId.make("marker");
@@ -419,14 +537,16 @@ const stayConnected = Effect.fnUntraced(function* (
   first: OrchestrationV2ShellSnapshot,
   trimmed: boolean,
 ) {
-  const state = yield* SubscriptionRef.make(first);
+  const state = yield* SubscriptionRef.make<Device>({ held: first, removedAt: new Map() });
   yield* (yield* world.subscribe(first.snapshotSequence, trimmed)).pipe(
-    Stream.runForEach((item) => SubscriptionRef.update(state, (held) => receive(held, [item]))),
+    Stream.runForEach((item) =>
+      SubscriptionRef.update(state, (device) => receiveOn(device, [item])),
+    ),
     Effect.forkScoped,
   );
   return (sequence: number) =>
     SubscriptionRef.changes(state).pipe(
-      Stream.filter((held) => held.snapshotSequence >= sequence),
+      Stream.filter(({ held }) => held.snapshotSequence >= sequence),
       Stream.runHead,
       Effect.map(Option.getOrThrow),
     );
@@ -443,31 +563,27 @@ const assertCurrent = Effect.fnUntraced(function* (
   const every = shown(yield* world.fresh());
   const mine = shown(held);
   assert.deepEqual(mine.projects, every.projects);
-  if (!trimmed) {
-    assert.deepEqual(mine.threads, every.threads);
-    return;
-  }
   const ids = new Set(mine.threads.map(({ id }) => id));
+  const current = (thread: (typeof held.threads)[number]) =>
+    !isHelper(thread) && ids.has(thread.id);
   assert.deepEqual(
-    mine.threads,
-    every.threads.filter(({ id }) => ids.has(id)),
+    mine.threads.filter(current),
+    every.threads.filter(current),
     "every thread held is current",
   );
+  if (!trimmed) {
+    assert.deepEqual(
+      mine.threads.map(({ id }) => id),
+      every.threads.map(({ id }) => id),
+    );
+    return;
+  }
   const { before } = held.olderSettled!;
   const beforeMs = DateTime.toEpochMillis(DateTime.makeUnsafe(before));
   const isOlder = (thread: (typeof held.threads)[number]) =>
     isOlderSettledThreadShell(thread, beforeMs);
   const missing = (yield* world.fresh(true)).threads.filter(({ id }) => !ids.has(id));
   assert.isTrue(missing.every(isOlder), "a thread it lacks is on a page below its cut");
-  // The sidebar lists what it holds above the cut and asks the server for the count below it.
-  const { counts } = yield* world.store.listOlderSettledThreads({
-    before: { settledAt: before },
-    limit: 0,
-  });
-  assert.strictEqual(
-    counts.reduce((sum, { count }) => sum + count, 0),
-    every.threads.filter(isOlder).length,
-  );
   assert.sameMembers(
     held.threads.filter((thread) => isSettled(thread) && !isOlder(thread)).map(({ id }) => id),
     every.threads.filter((thread) => isSettled(thread) && !isOlder(thread)).map(({ id }) => id),
@@ -497,7 +613,7 @@ it.live.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
       for (let index = 0; index < 25; index++) yield* world.write;
       const first = yield* world.fresh(trimmed);
       const connected = yield* stayConnected(world, first, trimmed);
-      const devices = [first, first];
+      const devices: Array<Device> = [0, 1].map(() => ({ held: first, removedAt: new Map() }));
 
       for (let round = 0; round < 12; round++) {
         for (let index = world.pick(5); index >= 0; index--) yield* world.write;
@@ -505,17 +621,23 @@ it.live.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
         if (world.pick(3) === 0) {
           world.onRead(world.change(BUSY, { title: `While reading ${round}` }));
         }
-        const items = yield* connect(world, devices[device]!, trimmed);
+        const items = yield* connect(world, devices[device]!.held, trimmed);
         assert.notStrictEqual(items[0]?.kind, "snapshot");
         // The connection may drop partway; what was received stays, and the next round goes on.
         const received = world.pick(4) === 0 ? world.pick(items.length) : items.length;
-        const held = receive(devices[device]!, items.slice(0, received));
-        devices[device] = held;
+        const now = receiveOn(devices[device]!, items.slice(0, received));
+        devices[device] = now;
         if (received < items.length) continue;
-        yield* assertCurrent(world, held, trimmed);
-        const other = yield* connected(held.snapshotSequence);
-        assert.deepEqual(withoutUpdateTimes(held), withoutUpdateTimes(other));
-        assert.deepEqual(held.olderSettled, other.olderSettled);
+        yield* assertCurrent(world, now.held, trimmed);
+        const other = yield* connected(now.held.snapshotSequence);
+        assert.deepEqual(agreed(now.held), agreed(other.held));
+        assert.deepEqual(now.held.olderSettled, other.held.olderSettled);
+        if (!trimmed) continue;
+        const settled = (yield* world.fresh()).threads.filter(isSettled).length;
+        assert.deepEqual(
+          [yield* settledShown(world, first, now), yield* settledShown(world, first, other)],
+          [settled, settled],
+        );
       }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
@@ -579,6 +701,31 @@ it.live.each(["thread.pin", "thread.archive"])(
       });
       assert.deepEqual(page.threadIds, [ThreadId.make("thread-25")]);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live("an idle helper stays left out when only its transcript changed", () =>
+  Effect.gen(function* () {
+    const world = yield* setup(5);
+    yield* settledLongAgo(world, 3);
+    const helper = ThreadId.make("helper");
+    const rootThreadId = ThreadId.make("thread-0");
+    yield* world.create(helper, {
+      lineage: { parentThreadId: rootThreadId, relationshipToParent: "subagent", rootThreadId },
+    });
+    const held = yield* world.fresh(true);
+    const sent = (items: ReadonlyArray<OrchestrationV2ShellStreamItem>) =>
+      items.map((item) => (item.kind === "thread.updated" ? item.thread.id : item.kind));
+    yield* world.say(helper);
+    assert.deepEqual(sent(yield* connect(world, held, true)), ["synchronized", MARKER]);
+    // Anything else that happens to it is sent, in the place of that event: a device whose
+    // connection drops after a later row must not count it as received.
+    yield* world.change(helper, { title: "Renamed" });
+    yield* world.change(BUSY, { title: "Later" });
+    yield* world.say(helper);
+    const items = yield* connect(world, held, true);
+    assert.deepEqual(sent(items), [MARKER, helper, BUSY, "synchronized", MARKER]);
+    yield* assertCurrent(world, receive(held, items), true);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
 it.live("a rolled-back write leaves no trace in what a returning device gets", () =>

@@ -178,6 +178,7 @@ import {
   planShellResume,
   resumeIdentityRoots,
   shellStreamItemsFromResumeSnapshot,
+  shellChangesToPublish,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   waitingRowsForSubscription,
@@ -1473,7 +1474,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
 
       const loaded = yield* loadProjectMetadataSnapshot(highWater);
       const replayed =
-        plan.kind === "changes" ? plan.changes : yield* readReplay(input.afterSequence, highWater);
+        plan.kind === "changes"
+          ? shellChangesToPublish(plan.changes, input.afterSequence, subagentThreadIds)
+          : yield* readReplay(input.afterSequence, highWater);
       if (replayed === null) return yield* fromSnapshot;
       const replay = toShellStream(Stream.fromIterable(replayed));
       return composeShellStreamWithEnrichment({
