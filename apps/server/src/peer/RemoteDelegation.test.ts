@@ -1677,11 +1677,13 @@ it.effect.each(["report", "[react 1:ack]", "[quiet]"])(
         const task = yield* taskResult(a, taskId);
         expect(task?.status).toBe("completed");
         expect(task?.result).toBe(
-          `Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\n${answer === "report" ? long : "Child task completed without an assistant result."}`,
+          answer === "report"
+            ? `Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\n${long}`
+            : "Child task ended without a result.",
         );
         const status = yield* a.call("task_status", { taskId });
         expect(status.structuredContent).toMatchObject({
-          status: "completed",
+          status: answer === "report" ? "completed" : "ended_without_result",
           executedModel: "gpt-5.4-mini",
         });
         // Every wait was for the run the launch started.
@@ -2703,6 +2705,42 @@ it.effect.each([
         });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a bare acknowledgement completes a follow-up there that asked for no reply", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      const delegated = yield* delegateToBox(a);
+      yield* Ref.set(thread.reply, "All green.");
+      yield* Ref.set(thread.status, "completed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* taskResult(a, delegated.taskId);
+      const sent = yield* a.call("weave_thread_send", {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "Thanks, nothing more to do.",
+        reply: false,
+      });
+      const { taskId } = sent.structuredContent as { taskId: NodeId };
+      yield* Ref.set(thread.laterReply, "[react 1:ack]");
+      yield* Deferred.succeed(thread.laterFinished, undefined);
+      yield* taskResult(a, taskId);
+      const status = yield* a.call("task_status", { taskId });
+      expect(status.structuredContent).toMatchObject({
+        status: "completed",
+        summary: "Child task completed. The message asked for no reply.",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("a follow-up sent after the parent's own run ended is still a task", () =>

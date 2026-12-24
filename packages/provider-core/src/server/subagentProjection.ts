@@ -14,6 +14,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderRef,
   OrchestrationV2Run,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   ProviderInstanceId,
@@ -181,18 +182,37 @@ export function makeSubagentConversationArtifacts(input: {
   return { message, turnItem };
 }
 
+/** What a delegated task records when its turn completed with no text, or with only a reaction. */
+export const SUBAGENT_NO_RESULT = "Child task ended without a result.";
+
 /** A delegated result, led by a note when the provider reported running another model than requested. */
 export function withExecutedModelNote(
   result: string,
   requestedModel: string,
   executedModel: string | null | undefined,
 ): string {
-  return isReactionOnlyAssistantText(result) ||
+  return result === SUBAGENT_NO_RESULT ||
+    isReactionOnlyAssistantText(result) ||
     executedModel == null ||
     executedModel === requestedModel
     ? result
     : `Requested model ${requestedModel}; the provider reported running ${executedModel}.\n\n${parseAssistantReactions(result).body}`;
 }
+
+/** What a task records in place of an empty answer: only a message that asked for no reply is done. */
+export const taskResultText = (
+  task: Pick<OrchestrationV2Subagent, "replyExpected">,
+  result: string,
+): string =>
+  result === SUBAGENT_NO_RESULT && task.replyExpected === false
+    ? "Child task completed. The message asked for no reply."
+    : result;
+
+/** Whether a task's turn completed but left its parent no result to read. */
+export const subagentEndedWithoutResult = (status: string, result: string | null): boolean =>
+  status === "completed" &&
+  result !== null &&
+  subagentReportText(result, status) === SUBAGENT_NO_RESULT;
 
 /** A child completion always carries a report or explains that none was supplied. */
 export function subagentReportText(text: string, status = "completed"): string {
@@ -200,7 +220,7 @@ export function subagentReportText(text: string, status = "completed"): string {
   return body.trim()
     ? body
     : status === "completed"
-      ? "Child task completed without an assistant result."
+      ? SUBAGENT_NO_RESULT
       : `Child task ended with status ${status}.`;
 }
 
@@ -276,7 +296,7 @@ export function subagentResultForRun(
     message?.text ??
     turnItem?.text ??
     (run.status === "completed"
-      ? "Child task completed without an assistant result."
+      ? SUBAGENT_NO_RESULT
       : `Child task ended with status ${run.status}.`);
   const text = options.requireReport ? subagentReportText(rawText, run.status) : rawText;
   const executedModel = latestProviderTurnForAttempt(

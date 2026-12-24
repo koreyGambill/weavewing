@@ -233,7 +233,10 @@ import {
   endRunlessRootTurns,
   makeSubagentChildThread,
   subagentResultForRun,
+  SUBAGENT_NO_RESULT,
+  subagentEndedWithoutResult,
   subagentReportText,
+  taskResultText,
   withExecutedModelNote,
   delegatedTaskProgress,
   subagentThreadTitle,
@@ -1218,7 +1221,11 @@ export function delegatedCompletionWakeDetail(
     .toSorted((left, right) => finishedAt(right.task) - finishedAt(left.task))
     .map(({ taskId, task }) => {
       const threadLabel = oneLine(task?.title?.trim() || "Untitled");
-      const status = task === undefined ? " reached a terminal state" : ` [${task.status}]`;
+      const outcome =
+        task !== undefined && subagentEndedWithoutResult(task.status, task.result)
+          ? "ended without a result"
+          : task?.status;
+      const status = outcome === undefined ? " reached a terminal state" : ` [${outcome}]`;
       // Always present: how long this message will wait in the parent's queue is unknown here.
       const finished =
         task?.completedAt == null ? "" : `, finished ${DateTime.formatIso(task.completedAt)}`;
@@ -12315,7 +12322,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         origin: {
           kind: "thread",
           event: "message",
-          reply: "not expected",
           title: parentProjection.thread.title,
           threadId: command.parentThreadId,
           environmentId: yield* environmentIdentity.getEnvironmentId,
@@ -12490,6 +12496,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       driver: adapter.driver,
       id: taskId,
       originalTaskId: original.id,
+      replyExpected:
+        command.origin.kind === "thread" && command.origin.reply === "not expected"
+          ? false
+          : undefined,
       runId: owner.id,
       parentNodeId: owner.rootNodeId,
       providerInstanceId: run.providerInstanceId,
@@ -12690,6 +12700,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: null,
         childThreadId: null,
         remoteChild: command.remoteChild,
+        ...(command.replyExpected === undefined ? {} : { replyExpected: command.replyExpected }),
         nativeTaskRef: null,
         prompt: command.task,
         title: command.title ?? null,
@@ -17820,10 +17831,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const writtenAt = result.reportRun.completedAt;
       const resultText =
+        result.text !== SUBAGENT_NO_RESULT &&
         writtenAt !== null &&
         DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
           ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
-          : result.text;
+          : taskResultText(task, result.text);
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,

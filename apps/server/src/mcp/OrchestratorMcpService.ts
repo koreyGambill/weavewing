@@ -145,7 +145,10 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
+  SUBAGENT_NO_RESULT,
+  subagentEndedWithoutResult,
   subagentResultForRun,
+  taskResultText,
   delegatedTaskProgress,
 } from "@weave/provider-core/server/subagentProjection";
 import {
@@ -243,10 +246,7 @@ interface ResolvedTarget {
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
 }
 
-type TerminalTaskStatus = Extract<
-  OrchestratorMcpDelegateTaskResult["status"],
-  "completed" | "failed" | "cancelled" | "interrupted"
->;
+type TerminalTaskStatus = NonNullable<OrchestratorMcpDelegateTaskResult["latestTerminalStatus"]>;
 
 function compactTaskProgress(
   result: OrchestratorMcpDelegateTaskResult,
@@ -764,10 +764,19 @@ function isTerminalTaskStatus(
 ): status is TerminalTaskStatus {
   return (
     status === "completed" ||
+    status === "ended_without_result" ||
     status === "failed" ||
     status === "cancelled" ||
     status === "interrupted"
   );
+}
+
+/** The status a caller reads: a task that left no result never reads as completed. */
+function reportedTaskStatus<S extends OrchestratorMcpDelegateTaskResult["status"]>(
+  status: S,
+  result: string | null,
+): S | "ended_without_result" {
+  return subagentEndedWithoutResult(status, result) ? "ended_without_result" : status;
 }
 
 const CONTEXT_DRIFT_MAX_PATHS = 40;
@@ -2406,8 +2415,21 @@ const make = Effect.gen(function* () {
       messages: [...childControls.messages, ...resultRecords.messages],
       turnItems: resultRecords.turnItems,
     };
+    // After an empty last turn the task records an earlier turn's report, so none is missing yet.
+    const awaitsRecord =
+      task.result === null &&
+      taskWorkState === "result_available" &&
+      taskResultRun !== undefined &&
+      (followupRuns ?? childControls.runs).some(
+        (run) => run.ordinal < taskResultRun.ordinal && !monitorRunIds.has(run.id),
+      ) &&
+      subagentResultForRun(childProjection, taskResultRun).text === SUBAGENT_NO_RESULT;
     const workState =
-      task.result !== null ? "result_available" : heldForRestart ? "working" : taskWorkState;
+      task.result !== null
+        ? "result_available"
+        : heldForRestart || awaitsRecord
+          ? "working"
+          : taskWorkState;
     const runStatus = taskStatusForRun(taskResultRun ?? childRun);
     const status =
       task.result !== null
@@ -2431,7 +2453,7 @@ const make = Effect.gen(function* () {
       task.result !== null
         ? task.result
         : taskResultRun !== undefined && isTerminalTaskStatus(status)
-          ? subagentResultForRun(childProjection, taskResultRun).text
+          ? taskResultText(task, subagentResultForRun(childProjection, taskResultRun).text)
           : null;
     const resultTransfers = childControls.contextTransfers.filter(
       (transfer) =>
@@ -2449,11 +2471,14 @@ const make = Effect.gen(function* () {
           null);
     const resultTransfer = taskResultTransfer(scope.thread.threadId, childProjection, task) ?? null;
     const terminalStatus = terminalRun === undefined ? null : taskStatusForRun(terminalRun);
-    const latestTerminalSummary = canExposeTaskRunResult(terminalRun)
+    const terminalRunResult = canExposeTaskRunResult(terminalRun)
       ? terminalRun.id === childRun?.id
         ? derivedResult
         : subagentResultForRun(childProjection, terminalRun).text
       : null;
+    // A later turn that wrote nothing adds nothing to the task's result.
+    const latestTerminalSummary =
+      terminalRunResult === SUBAGENT_NO_RESULT ? derivedResult : terminalRunResult;
     const resultContextTransferId = resultTransfer?.id ?? null;
     const latestTerminalResultContextTransferId = resultTransferForRun(terminalRun)?.id ?? null;
     const contextFork = childControls.contextTransfers.find(
@@ -2479,7 +2504,7 @@ const make = Effect.gen(function* () {
       ),
       childRunId: childRun?.id ?? null,
       childNodeId: task.id,
-      status,
+      status: reportedTaskStatus(status, derivedResult),
       workState,
       hasPendingChildRuns: hasPendingChildRuns(childProjection, childRun),
       providerInstanceId: modelSelection.instanceId,
@@ -2490,7 +2515,9 @@ const make = Effect.gen(function* () {
       resultContextTransferId,
       latestTerminalRunId: terminalRun?.id ?? null,
       latestTerminalStatus:
-        terminalStatus !== null && isTerminalTaskStatus(terminalStatus) ? terminalStatus : null,
+        terminalStatus !== null && isTerminalTaskStatus(terminalStatus)
+          ? reportedTaskStatus(terminalStatus, latestTerminalSummary)
+          : null,
       latestTerminalSummary: latestTerminalSummary === derivedResult ? null : latestTerminalSummary,
       latestTerminalResultContextTransferId:
         latestTerminalResultContextTransferId === resultContextTransferId
@@ -2686,7 +2713,7 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     acknowledgeTerminal: boolean,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
-    const status: OrchestratorMcpDelegateTaskResult["status"] =
+    const status: OrchestratorMcpDelegateTaskResult["status"] = reportedTaskStatus(
       task.result === null
         ? (yield* remoteDelegation.runStatus(scope, task)) === "starting"
           ? "starting"
@@ -2696,7 +2723,9 @@ const make = Effect.gen(function* () {
             task.status === "cancelled" ||
             task.status === "interrupted"
           ? task.status
-          : "completed";
+          : "completed",
+      task.result,
+    );
     const terminal = isTerminalTaskStatus(status);
     if (
       acknowledgeTerminal &&

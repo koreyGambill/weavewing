@@ -557,7 +557,7 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
         { ...projection, messages: [empty.message], turnItems: [empty.turnItem] },
         { ...run, status: "completed" },
       ).text,
-      "Child task completed without an assistant result.",
+      "Child task ended without a result.",
     );
   }
   const reacted = message("reacted", "[react 1:ack]\nAll steps passed.", 4);

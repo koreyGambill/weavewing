@@ -35,6 +35,7 @@ import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import {
   subagentReportText,
+  taskResultText,
   withExecutedModelNote,
 } from "@weave/provider-core/server/subagentProjection";
 
@@ -112,7 +113,7 @@ export class RemoteDelegation extends Context.Service<
     readonly followUp: (
       scope: McpInvocationContext.McpInvocationScope,
       environmentId: EnvironmentId,
-      request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId">,
+      request: Pick<OrchestratorMcpThreadSendInput, "message" | "clientRequestId" | "reply">,
       sent: OrchestratorMcpThreadSendResult,
     ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
     /**
@@ -498,6 +499,7 @@ const make = Effect.gen(function* () {
             label: finished.remoteChild.label,
             runId: sent.runId,
           },
+          ...(request.reply === false ? { replyExpected: false as const } : {}),
           completionWake: "always",
         })
         .pipe(
@@ -915,7 +917,9 @@ const make = Effect.gen(function* () {
       parentThreadId,
       taskId,
       terminalStatus(resultRun.status),
-      result.text ?? noReply,
+      result.text === undefined && resultRun.status !== "completed"
+        ? noReply
+        : taskResultText(task, result.text ?? subagentReportText("")),
       "ran-out",
       undefined,
       result.executedModel,

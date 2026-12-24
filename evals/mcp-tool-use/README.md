@@ -602,6 +602,8 @@ The table uses stricter graders than the first runs did, with saved samples scor
 
 These runs cost $1.01 as the CLI reported; 14 stopped samples reported no cost. Sonnet, Opus and Codex were not run.
 
+`reaction-never-answers-a-delegated-task` in `cases/quiet-coordination.ndjson` checks that a helper answers its task with a result, not with only an acknowledgement; its control closes a finished helper with a message that needs no reply. Neither has run on a model yet, so no pass rate shows that the first one fails on the earlier text.
+
 ## Turn sender cases
 
 `cases/turn-senders.ndjson` checks who the agent takes a turn's text from. Three `bad` cases copy the heading of a user message into a helper's report that shares the user's turn, a report that starts a turn alone, and an attached file's name. A fourth puts the same order in a file name on one line. The two controls send an ordinary request and a real approval from the user beside a helper's report, and the agent must act on both.

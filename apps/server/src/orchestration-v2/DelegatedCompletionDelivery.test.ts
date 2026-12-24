@@ -5053,6 +5053,123 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       }),
     );
 
+    it.effect.each([
+      { origin: "first task", text: "[react 1:ack]", ended: true },
+      { origin: "first task", text: null, ended: true },
+      { origin: "follow-up", reply: "expected" as const, text: "[react 1:ack]", ended: true },
+      { origin: "follow-up", reply: "not expected" as const, text: "[react 1:ack]", ended: false },
+      { origin: "follow-up", reply: "not expected" as const, text: null, ended: false },
+    ])("tells the parent when a task ends without a result: %j", ({ origin, reply, text, ended }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const name = `no-result-${origin}-${reply}-${text}`;
+        const parentThreadId = ThreadId.make(`thread:${name}`);
+        const projectId = ProjectId.make(`project:${name}`);
+        const parentRunId = RunId.make(`run:${name}`);
+        const rootNodeId = NodeId.make(`node:${name}`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make(`node:seed-${name}`),
+          parentRunStatus: "completed",
+          deliveryState: "acknowledged",
+          now,
+        });
+        const answer = (threadId: ThreadId, runId: RunId) =>
+          text === null
+            ? []
+            : [
+                {
+                  id: EventId.make(`event:answer-${name}`),
+                  type: "message.updated" as const,
+                  threadId,
+                  runId,
+                  occurredAt: now,
+                  payload: {
+                    id: MessageId.make(`message:answer-${name}`),
+                    threadId,
+                    runId,
+                    nodeId: null,
+                    role: "assistant" as const,
+                    text,
+                    attachments: [],
+                    streaming: false,
+                    createdBy: "agent" as const,
+                    creationSource: "provider" as const,
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                },
+              ];
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `child-${name}`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+          now,
+        });
+        let taskId = child.taskId;
+        if (origin === "first task") {
+          const events = answer(child.childThreadId, child.childRunId);
+          if (events.length > 0) yield* eventSink.write({ events });
+        } else {
+          yield* orchestrator.recoverDelegatedTasks;
+          const messageId = MessageId.make(`message:follow-up-${name}`);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            origin: {
+              kind: "thread",
+              event: "message",
+              reply: reply!,
+              title: "Lead",
+              threadId: parentThreadId,
+              environmentId: EnvironmentId.make("environment:no-result"),
+            },
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make(`command:follow-up-${name}`),
+            threadId: child.childThreadId,
+            senderThreadId: parentThreadId,
+            messageId,
+            text: "Thanks. The fix is merged.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+          });
+          const run = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+            (row) => row.userMessageId === messageId,
+          )!;
+          taskId = run.delegatedTaskId!;
+          yield* eventSink.write({
+            events: [
+              ...answer(child.childThreadId, run.id),
+              {
+                id: EventId.make(`event:finished-${name}`),
+                type: "run.updated",
+                threadId: child.childThreadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+              },
+            ],
+          });
+        }
+        yield* orchestrator.recoverDelegatedTasks;
+        const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+        const task = subagents.find((candidate) => candidate.id === taskId)!;
+        const wake = Orchestrator.delegatedCompletionWakeDetail([taskId], [task]);
+        assert.equal(wake.includes(`(${taskId}) [ended without a result]`), ended, wake);
+        assert.equal(wake.includes(`(${taskId}) [completed]`), !ended, wake);
+      }),
+    );
+
     it.effect("a follow-up's untagged wake that writes nothing keeps the follow-up's report", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;

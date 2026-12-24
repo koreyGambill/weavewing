@@ -548,6 +548,7 @@ describe("OrchestratorMcpService", () => {
       let pendingRequest = false;
       let needsApproval = false;
       let followupRunning = false;
+      let emptyWakeEnded = false;
       let remote = false;
       let backgroundSource: "provider" | "native" | "app" = "provider";
       let backgroundHeld = false;
@@ -577,7 +578,7 @@ describe("OrchestratorMcpService", () => {
               driver: "codex",
               model: "gpt-5.6-terra",
               status: finished && !backgroundHeld ? "completed" : "running",
-              result: finished && !backgroundHeld ? "done" : null,
+              result: finished && !backgroundHeld && !emptyWakeEnded ? "done" : null,
               completionDelivery: { state: "pending" },
             },
           ],
@@ -595,6 +596,9 @@ describe("OrchestratorMcpService", () => {
             childRun(),
             ...(followupRunning
               ? [{ ...childRun(), id: RunId.make("run:followup"), ordinal: 2, status: "running" }]
+              : []),
+            ...(emptyWakeEnded
+              ? [{ ...childRun(), id: RunId.make("run:empty-wake"), ordinal: 2 }]
               : []),
           ],
           contextTransfers: [],
@@ -749,6 +753,13 @@ describe("OrchestratorMcpService", () => {
         assert.equal(yield* Ref.get(dispatched), 0);
 
         backgroundHeld = false;
+        // The task will record the first turn's report, so the empty wake after it is no outcome.
+        emptyWakeEnded = true;
+        const unrecorded = yield* service.taskStatus(scope, taskId);
+        assert.equal(unrecorded.status, "running");
+        assert.isNull(unrecorded.summary);
+        assert.equal(yield* Ref.get(dispatched), 0);
+        emptyWakeEnded = false;
         const doneProgress = yield* service.taskProgress(scope, taskId);
         assert.equal(doneProgress.status, "done");
         assert.equal(doneProgress.pendingBackgroundWorkCount, 0);
@@ -1842,7 +1853,11 @@ describe("OrchestratorMcpService provider resolution", () => {
         const result = yield* Fiber.join(waiting);
         assert.isFalse(result.waitTimedOut);
         if (terminal) {
-          assert.equal(result.status, "completed");
+          // The child's own runs here end with no text at all.
+          assert.equal(
+            result.status,
+            wake === "parent completion" ? "completed" : "ended_without_result",
+          );
           if (wake === "parent completion") assert.equal(result.summary, "done");
         } else {
           assert.equal(result.status, "running");
