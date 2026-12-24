@@ -11,6 +11,7 @@ import type {
   GroupProjection,
   ScopedThreadRef,
 } from "@weave/contracts";
+import * as Equal from "effect/Equal";
 import { AsyncResult } from "effect/reactivity";
 import type { ArcLine, ArcView } from "../initiative/arcView.logic";
 
@@ -37,6 +38,8 @@ export interface LaneCard {
   readonly goal: Group;
   readonly parent: Group | undefined;
   readonly line: ArcLine;
+  /** The threads linked to it as its helpers, on any computer. */
+  readonly members: readonly ScopedThreadRef[];
   readonly state: GoalLaneState | undefined;
   /** Its computer did not say again where it is, so its lane is how it last stood. */
   readonly lastKnown: boolean;
@@ -58,11 +61,38 @@ export function laneSpan(lanes: readonly GoalLane[]): Pick<LaneCard, "span" | "a
   return { span: { from: first, to }, apart };
 }
 
+/** The threads that help with each goal, by its key. */
+export type GoalMembers = ReadonlyMap<string, readonly ScopedThreadRef[]>;
+
+/**
+ * Reads the links themselves, because a kept arc view stays as it is when only they change. Every
+ * snapshot is new as a whole, so the ones before stay while they still say the same.
+ */
+export function goalMembers(
+  before: GoalMembers,
+  sources: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projection: Pick<GroupProjection, "memberships">;
+  }>,
+): GoalMembers {
+  const members = new Map<string, ScopedThreadRef[]>();
+  for (const { environmentId, projection } of sources)
+    for (const { groupId, thread, relation } of projection.memberships) {
+      if (relation !== "member") continue;
+      const key = laneKey(environmentId, groupId);
+      const own = members.get(key);
+      if (own) own.push(thread);
+      else members.set(key, [thread]);
+    }
+  return Equal.equals(before, members) ? before : members;
+}
+
 /** An arc's goals as cards. Dropped ones are not work that is anywhere, so they have none. */
 export function arcCards(
   view: ArcView,
   hue: number,
   states: ReadonlyMap<string, GoalLaneState>,
+  members: GoalMembers,
   lastKnown = false,
 ): LaneCard[] {
   const { environmentId, initiative, rows } = view.section;
@@ -86,6 +116,7 @@ export function arcCards(
         goal,
         parent: goal.parentId === null ? undefined : goals.get(goal.parentId),
         line,
+        members: members.get(key) ?? [],
         state,
         lastKnown: lastKnown && state !== undefined && !goalFinished(goal.status),
         ...laneSpan(lanes),
@@ -219,8 +250,15 @@ function lastSaid({ kind, result, at, reported }: NonNullable<GoalLaneState["las
 }
 
 /** The one line under a goal's name: what stops it, else who is on it, else what happened last. */
-export function cardSays({ line, goal, environmentId, state, lastKnown }: LaneCard): CardSays {
-  const { note, status, row } = line;
+export function cardSays({
+  line,
+  goal,
+  environmentId,
+  members,
+  state,
+  lastKnown,
+}: LaneCard): CardSays {
+  const { note, status } = line;
   const asOf = (said: CardSays): CardSays =>
     lastKnown
       ? {
@@ -254,10 +292,9 @@ export function cardSays({ line, goal, environmentId, state, lastKnown }: LaneCa
   if (note?.kind === "failed")
     return { tone: "bad", text: `Check failed: ${note.text}`, more: note.more };
   if (state?.last) return asOf(lastSaid(state.last));
-  const members = row.assignments.filter(({ relation }) => relation === "member");
   return {
     tone: "quiet",
-    text: members.some(({ link }) => link.thread.environmentId !== environmentId)
+    text: members.some((thread) => thread.environmentId !== environmentId)
       ? "Its agents are on another computer"
       : members.length > 0
         ? "Its agents have not said how far it is"
@@ -315,14 +352,11 @@ function topThread(thread: ScopedThreadRef, threads: Threads) {
 export function cardsByThread(cards: readonly LaneCard[], threads: Threads) {
   const byThread = new Map<string, LaneCard[]>();
   for (const card of cards) {
-    const { environmentId, state, line } = card;
+    const { environmentId, state, members } = card;
     const tops = new Set(
-      [
-        ...(state?.roots ?? []).map((threadId) => ({ environmentId, threadId })),
-        ...line.row.assignments.flatMap(({ relation, link }) =>
-          relation === "member" ? [link.thread] : [],
-        ),
-      ].map((thread) => topThread(thread, threads)),
+      [...(state?.roots ?? []).map((threadId) => ({ environmentId, threadId })), ...members].map(
+        (thread) => topThread(thread, threads),
+      ),
     );
     for (const key of tops) {
       const own = byThread.get(key);
@@ -334,12 +368,9 @@ export function cardsByThread(cards: readonly LaneCard[], threads: Threads) {
 }
 
 /** Whether a thread works on it that this app cannot see, so nobody may say that there is none. */
-export const worksElsewhere = ({ environmentId, line }: LaneCard, threads: Threads) =>
-  line.row.assignments.some(
-    ({ relation, link }) =>
-      relation === "member" &&
-      link.thread.environmentId !== environmentId &&
-      !threads.has(topThread(link.thread, threads)),
+export const worksElsewhere = ({ environmentId, members }: LaneCard, threads: Threads) =>
+  members.some(
+    (thread) => thread.environmentId !== environmentId && !threads.has(topThread(thread, threads)),
   );
 
 /**

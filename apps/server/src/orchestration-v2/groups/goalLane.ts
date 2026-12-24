@@ -82,9 +82,11 @@ export function goalLane({
   readonly results: readonly PhaseResult[];
 }): Pick<GoalLaneState, "lanes" | "last" | "unfixed" | "running"> {
   const standing = standingResults(results).results;
-  const reported = Map.groupBy(standing, ({ runId }) => runId);
   // A late word on a completion says nothing about a goal that was opened again since.
   const current = standing.filter(({ outdated }) => !outdated);
+  const reported = Map.groupBy(current, ({ runId }) => runId);
+  // Such a turn did tell what came of it, only about work from before.
+  const told = new Set(standing.map(({ runId }) => runId));
   const kindOf = (run: LaneRun) =>
     reported.get(run.id)?.findLast(({ report }) => WORK_LANE[report.kind])?.report.kind ?? run.role;
   const counted = runs.filter((run) => !run.shared || reported.has(run.id));
@@ -105,7 +107,7 @@ export function goalLane({
         succeeded(result),
     })),
     ...counted.flatMap(({ id, role, endedAt }): Step[] =>
-      role === null || endedAt === null || reported.has(id)
+      role === null || endedAt === null || told.has(id)
         ? []
         : [{ kind: role, result: undefined, at: endedAt, reported: false, delivered: false }],
     ),

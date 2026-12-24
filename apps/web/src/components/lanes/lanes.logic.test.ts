@@ -1,5 +1,5 @@
 import type { ArcLine } from "../initiative/arcView.logic";
-import { EnvironmentId, type GoalLane, type GoalLaneState } from "@weave/contracts";
+import { EnvironmentId, ThreadId, type GoalLane, type GoalLaneState } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -35,13 +35,12 @@ function card(
     key: id,
     environmentId,
     hue: 0,
+    members: linked ? [{ environmentId, threadId: "a" }] : [],
     goal: { id, name: id, status: lanes.includes("done") ? "done" : "active", updatedAt: at },
     line: {
       status,
       note,
-      row: {
-        assignments: linked ? [{ relation: "member", link: { thread: { environmentId } } }] : [],
-      },
+      row: {},
     },
     state: { lanes, last: null, unfixed: 0, running: [], roots: [], ...state },
     ...laneSpan(lanes),
@@ -133,14 +132,10 @@ it("follows helpers to their thread, also on another computer", () => {
     ],
     [laneKey(environmentId, "here"), shell(null, null)],
   ]) as unknown as Parameters<typeof cardsByThread>[1];
-  const remote = (id: string, threadId: string) => {
-    const goal = card(id, ["build"]);
-    const link = { thread: { environmentId: there, threadId } };
-    return {
-      ...goal,
-      line: { ...goal.line, row: { assignments: [{ relation: "member", link }] } },
-    } as unknown as LaneCard;
-  };
+  const remote = (id: string, threadId: string): LaneCard => ({
+    ...card(id, ["build"]),
+    members: [{ environmentId: there, threadId: ThreadId.make(threadId) }],
+  });
   const cards = [
     remote("one", "helper"),
     remote("two", "fork"),

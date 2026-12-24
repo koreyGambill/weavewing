@@ -2,10 +2,12 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import {
   EnvironmentId,
   GroupId,
+  GroupMembershipId,
   ProjectId,
   ThreadId,
   type GoalLaneState,
   type Group,
+  type GroupMembership,
 } from "@weave/contracts";
 import { useAtomSet } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -15,6 +17,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 
 const HERE = EnvironmentId.make("here");
+const LAPTOP = EnvironmentId.make("laptop");
 const at = "2026-12-01T00:00:00.000Z";
 const idOf = (id: number) => GroupId.make(`00000000-0000-4000-8000-00000000000${id}`);
 const group = (id: number, name: string, parent: number | null): Group => ({
@@ -34,9 +37,9 @@ const group = (id: number, name: string, parent: number | null): Group => ({
   createdAt: at,
   updatedAt: at,
 });
-const thread = (id: string) =>
+const thread = (id: string, environmentId = HERE) =>
   ({
-    environmentId: HERE,
+    environmentId,
     id: ThreadId.make(id),
     title: `Thread ${id}`,
     archivedAt: null,
@@ -61,25 +64,29 @@ const state = (id: number, lanes: GoalLaneState["lanes"], ...roots: string[]): G
   roots: roots.map((root) => ThreadId.make(root)),
 });
 
+/** What the server sends: new as a whole each time. */
+const groupsWith = (...memberships: GroupMembership[]) => [
+  {
+    environmentId: HERE,
+    state: {
+      kind: "readable" as const,
+      result: AsyncResult.success({
+        sequence: 1,
+        memberships,
+        groups: [group(1, "Orders", null), group(2, "Warn drivers", 1), group(3, "Refunds", 1)],
+      }),
+    },
+  },
+];
+const groupsAtom = Atom.make(groupsWith());
 vi.mock(import("../../state/groups"), async (original) => ({
   ...(await original()),
-  connectedGroupReadStatesAtom: Atom.make([
-    {
-      environmentId: HERE,
-      state: {
-        kind: "readable",
-        result: AsyncResult.success({
-          sequence: 1,
-          memberships: [],
-          groups: [group(1, "Orders", null), group(2, "Warn drivers", 1), group(3, "Refunds", 1)],
-        }),
-      },
-    },
-  ]) as never,
+  connectedGroupReadStatesAtom: groupsAtom as never,
 }));
+const THREADS = [thread("one"), thread("two"), thread("talk"), thread("laptop", LAPTOP)];
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
-  useThreadShells: () => [thread("one"), thread("two"), thread("talk")],
+  useThreadShells: () => THREADS,
 }));
 vi.mock(import("../initiative/state"), async (original) => ({
   ...(await original()),
@@ -212,4 +219,44 @@ it("says that the lanes are as last known after a refresh failed, until one work
   await screen.getByRole("button", { name: "Works" }).click();
   await expect.element(card.getByText("Built", { exact: true })).toBeVisible();
   await expect.element(screen.getByText(/as last known/)).not.toBeInTheDocument();
+});
+
+const onLaptop: GroupMembership = {
+  id: GroupMembershipId.make("00000000-0000-4000-8000-000000000009"),
+  groupId: idOf(3),
+  thread: { environmentId: LAPTOP, threadId: ThreadId.make("laptop") },
+  relation: "member",
+  order: 0,
+  addedBy: { kind: "user" },
+  createdAt: at,
+  updatedAt: at,
+};
+function Links() {
+  const receive = useAtomSet(groupsAtom);
+  return (
+    <>
+      <button onClick={() => receive(groupsWith(onLaptop))}>Link</button>
+      <button onClick={() => receive(groupsWith())}>Unlink</button>
+    </>
+  );
+}
+
+it("moves a goal when only its links change, to and from a thread on another computer", async () => {
+  using _choice = remembered("lanes");
+  await using screen = await render(
+    <>
+      <Links />
+      <Tab />
+    </>,
+  );
+  await screen.getByRole("button", { name: "By thread" }).click();
+  const goalIn = (name: string) =>
+    screen.getByRole("region", { name }).getByRole("button", { name: "Refunds" });
+  await expect.element(goalIn("No open thread")).toBeVisible();
+  await screen.getByRole("button", { name: "Link", exact: true }).click();
+  await expect.element(goalIn("Thread laptop")).toBeVisible();
+  await expect.element(goalIn("No open thread")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Unlink" }).click();
+  await expect.element(goalIn("No open thread")).toBeVisible();
+  await expect.element(goalIn("Thread laptop")).not.toBeInTheDocument();
 });

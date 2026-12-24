@@ -32,12 +32,14 @@ import {
   cardMatches,
   cardsByThread,
   countsText,
+  goalMembers,
   laneBoard,
   laneKey,
   LANES,
   openAtFirst,
   worksElsewhere,
   type GoalLanesRead,
+  type GoalMembers,
   type LaneBoard,
   type LaneCard,
 } from "./lanes.logic";
@@ -125,6 +127,9 @@ export function LanesPage({
   });
   const views = keepArcViews(kept, [...readViews(sources, threads, scope).values()]);
   if (views !== kept) setKept(views);
+  const [knownMembers, setKnownMembers] = useState<GoalMembers>(new Map());
+  const members = goalMembers(knownMembers, sources);
+  if (members !== knownMembers) setKnownMembers(members);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- measures the page before it is painted, which its panel, tile or window can resize
   useLayoutEffect(() => {
@@ -148,7 +153,7 @@ export function LanesPage({
   }, [ready, scrolledTo]);
 
   const query = place.search.trim().toLowerCase();
-  const arcs = arcsWithCards(views, read);
+  const arcs = arcsWithCards(views, members, read);
   const every = arcs.flatMap(({ cards }) => cards);
   const matching = query === "" ? every : every.filter((card) => cardMatches(card, query));
   const byKey = new Map(
@@ -292,7 +297,11 @@ export function LanesPage({
 }
 
 /** Every arc with its cards, the finished arcs last. An arc keeps its colour as others come. */
-function arcsWithCards(views: readonly ArcView[], { states, lastKnown }: GoalLanesRead) {
+function arcsWithCards(
+  views: readonly ArcView[],
+  members: GoalMembers,
+  { states, lastKnown }: GoalLanesRead,
+) {
   const hues = new Map(
     views
       .toSorted((a, b) =>
@@ -306,7 +315,7 @@ function arcsWithCards(views: readonly ArcView[], { states, lastKnown }: GoalLan
   ].map((view) => {
     const hue = hues.get(view.section.key) ?? 0;
     const old = lastKnown.includes(view.section.environmentId);
-    return { view, hue, cards: arcCards(view, hue, states, old) };
+    return { view, hue, cards: arcCards(view, hue, states, members, old) };
   });
 }
 

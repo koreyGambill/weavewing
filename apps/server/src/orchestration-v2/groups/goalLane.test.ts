@@ -109,6 +109,20 @@ describe("goalLane", () => {
     ]);
   });
 
+  it("is not moved by the turn of a late report on a completion since reopened", () => {
+    const review = said(1, 1, { kind: "review", ...passed });
+    const late = {
+      ...said(2, 2, { kind: "install", ...passed }, "both"),
+      completion: true,
+      outdated: true,
+    };
+    const results = [review, late];
+    const working = lane({ results, runs: [run("both", "implementation", null, true)] });
+    assert.deepEqual([working.lanes, working.running], [["review"], []]);
+    const ended = lane({ results, runs: [run("both", "implementation", 3)] });
+    assert.deepEqual([ended.lanes, ended.last?.kind], [["review"], "review"]);
+  });
+
   it("stays in review past a landing until every finding is settled", () => {
     const review = said(1, 1, { kind: "review", findings: [gap] });
     const landed = said(2, 2, { kind: "landing", ...passed });
