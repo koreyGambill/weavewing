@@ -78,6 +78,7 @@ const layerTest = Layer.empty.pipe(
     }),
   ),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, "/home/weave-test")),
 );
 
 const makeTempDir = Effect.gen(function* () {

@@ -32,7 +32,7 @@ it.effect("includes successful blob downloads in exported R2 usage", () =>
       const cache = yield* Cache.Cache;
       return yield* cache.handle(
         new Request(
-          "https://cache.example/projects/t3code/blob/12345678-1234-1234-1234-123456789abc",
+          "https://cache.example/projects/weave/blob/12345678-1234-1234-1234-123456789abc",
           {
             headers: {
               authorization: `Basic ${btoa("julius:fixture-token-012345678901234567890123456789")}`,
@@ -83,7 +83,7 @@ it.effect("returns 503 immediately when authenticated requests fill all read per
       const request = () =>
         cache.handle(
           new Request(
-            "https://cache.example/projects/t3code/blob/12345678-1234-1234-1234-123456789abc",
+            "https://cache.example/projects/weave/blob/12345678-1234-1234-1234-123456789abc",
             {
               headers: {
                 authorization: `Basic ${btoa("julius:fixture-token-012345678901234567890123456789")}`,
@@ -156,7 +156,7 @@ it.effect("aborts the upstream deadline before disposing it on interruption", ()
       const fiber = yield* cache
         .handle(
           new Request(
-            "https://cache.example/projects/t3code/blob/12345678-1234-1234-1234-123456789abc",
+            "https://cache.example/projects/weave/blob/12345678-1234-1234-1234-123456789abc",
             {
               headers: {
                 authorization: `Basic ${btoa("julius:fixture-token-012345678901234567890123456789")}`,
@@ -218,7 +218,7 @@ it.effect("does not charge authenticated budgets for anonymous or malformed requ
     );
     yield* cache.handle(
       new Request(
-        "https://cache.example/projects/t3code/blob/12345678-1234-1234-1234-123456789abc",
+        "https://cache.example/projects/weave/blob/12345678-1234-1234-1234-123456789abc",
         { headers },
       ),
       { waitUntil: () => {} },
@@ -298,7 +298,7 @@ it.effect("keeps artifacts private and limits CI reader credentials to reads", (
   Effect.gen(function* () {
     const cache = yield* Cache.Cache;
     const context = { waitUntil: () => {} };
-    const blob = "https://cache.example/projects/t3code/blob/12345678-1234-1234-1234-123456789abc";
+    const blob = "https://cache.example/projects/weave/blob/12345678-1234-1234-1234-123456789abc";
     for (const url of [blob, "https://cache.example/projects/weave/fetch"]) {
       const method = url === blob ? "GET" : "POST";
       expect((yield* cache.handle(new Request(url, { method }), context)).status).toBe(401);

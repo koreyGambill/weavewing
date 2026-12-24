@@ -1762,9 +1762,14 @@ const noticeOn = Effect.fn("test.noticeOn")(function* (
 });
 
 // Real sockets and Git subprocesses, so these run on the wall clock.
-it.layer(Layer.mergeAll(layerGit, NodeServices.layer), {
-  excludeTestServices: true,
-})("ThreadHandoff workspace", (it) => {
+it.layer(
+  Layer.mergeAll(
+    layerGit,
+    NodeServices.layer,
+    Layer.succeed(HostProcess.HomeDirectory, "/home/weave-test"),
+  ),
+  { excludeTestServices: true },
+)("ThreadHandoff workspace", (it) => {
   it.effect(
     "moves the branch, uncommitted edits and evidence, and archives only after the receipt",
     () =>

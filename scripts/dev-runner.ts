@@ -1,7 +1,5 @@
 #!/usr/bin/env node
 
-import * as NodeOS from "node:os";
-
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@weave/shared/Net";
@@ -70,12 +68,14 @@ function sharedBackendTargetHost(host: string | undefined): string {
   return "127.0.0.1";
 }
 
-export const DEFAULT_WEAVE_HOME = Effect.map(Effect.service(Path.Path), (path) =>
-  path.join(
-    NodeOS.homedir(),
-    defaultHomeDirName((relative) => NodeFS.existsSync(path.join(NodeOS.homedir(), relative))),
-  ),
-);
+export const DEFAULT_WEAVE_HOME = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const home = yield* HostProcess.HomeDirectory;
+  return path.join(
+    home,
+    defaultHomeDirName((relative) => NodeFS.existsSync(path.join(home, relative))),
+  );
+});
 
 const MODE_ARGS = {
   dev: [
@@ -294,22 +294,17 @@ export function resolveOffset(config: {
 }
 
 const resolveBaseDir = Effect.fn("dev-runner.resolveBaseDir")(function* (
-  baseDir: string | undefined,
+  configured: string,
 ): Effect.fn.Return<string, never, Path.Path> {
   const path = yield* Path.Path;
-  const configured = baseDir?.trim();
 
   if (configured === "~") {
     return yield* HostProcess.HomeDirectory;
   }
-  if (configured?.startsWith("~/") || configured?.startsWith("~\\")) {
+  if (configured.startsWith("~/") || configured.startsWith("~\\")) {
     return path.join(yield* HostProcess.HomeDirectory, configured.slice(2));
   }
-  if (configured) {
-    return path.resolve(configured);
-  }
-
-  return yield* DEFAULT_WEAVE_HOME;
+  return path.resolve(configured);
 });
 
 interface CreateDevRunnerEnvInput {
@@ -344,7 +339,6 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   const serverPort = port ?? BASE_SERVER_PORT + serverOffset;
   const webPort = explicitWebPort ?? BASE_WEB_PORT + webOffset;
   const configuredBaseDir = weaveHome?.trim() || undefined;
-  const resolvedBaseDir = yield* resolveBaseDir(configuredBaseDir);
   const isDesktopMode = mode === "dev:desktop";
 
   const output: NodeJS.ProcessEnv = {
@@ -356,7 +350,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   };
 
   if (configuredBaseDir !== undefined) {
-    output.WEAVE_HOME = resolvedBaseDir;
+    output.WEAVE_HOME = yield* resolveBaseDir(configuredBaseDir);
   } else {
     delete output.WEAVE_HOME;
   }

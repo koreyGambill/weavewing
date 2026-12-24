@@ -9,8 +9,8 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- The default home is picked with a synchronous exists check.
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
+import * as HostProcess from "@weave/shared/HostProcess";
 import { resolveWorktreeWeaveHome } from "@weave/shared/devHome";
 import { defaultHomeDirName } from "@weave/shared/weaveHome";
 import * as Console from "effect/Console";
@@ -877,10 +877,14 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  const homeDirName = defaultHomeDirName((relative) =>
-    NodeFS.existsSync(path.join(NodeOS.homedir(), relative)),
+  const home = yield* HostProcess.HomeDirectory;
+  const sharedHome = path.resolve(
+    options.sharedHome ??
+      path.join(
+        home,
+        defaultHomeDirName((relative) => NodeFS.existsSync(path.join(home, relative))),
+      ),
   );
-  const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), homeDirName));
   const sourcePath = path.resolve(
     input.source ?? path.join(sharedHome, "userdata", "statev2.sqlite"),
   );
