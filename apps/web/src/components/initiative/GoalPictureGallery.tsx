@@ -14,7 +14,7 @@ const pictureResource = ({ attachmentId, path, thread }: PhaseFile): AssetResour
       : { _tag: "media-file", threadId: thread.threadId, path };
 
 /** The app's own viewer on some pictures. It takes addresses, so each is looked up first. */
-export function PictureViewer({
+function PictureViewer({
   files,
   index,
   environmentId,
