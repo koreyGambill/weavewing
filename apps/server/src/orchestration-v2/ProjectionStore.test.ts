@@ -8051,6 +8051,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         plan.find((detail) => detail.startsWith(`SEARCH ${alias} `)) ?? "";
       assert.include(lookup("item"), "turn_items_shell_pending_idx");
       assert.include(lookup("link_request"), "turn_items_waiting_link_idx");
+      // One pass over the few unsettled provider threads, not a row read for each thread listed.
+      assert.equal(lookup("provider_thread"), "");
+      assert.isTrue(
+        plan.some((detail) =>
+          /^SCAN provider_thread USING INDEX \w*provider_threads_unsettled_idx/.test(detail),
+        ),
+        plan.join("\n"),
+      );
     }),
   );
 
