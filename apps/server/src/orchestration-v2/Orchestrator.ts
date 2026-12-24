@@ -3076,6 +3076,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
   });
 
+  const isStallNotice = (
+    notification: OrchestrationV2ThreadProjection["messages"][number]["notification"],
+  ) => notification?.source.kind === "delegated_task" && notification.source.stall !== undefined;
+
   const isStaleQuestionWake = Effect.fn("Orchestrator.isStaleQuestionWake")(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "subagents">,
     messageId: MessageId,
@@ -3143,7 +3147,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.logWarning("Failed to check a queued task question wake", {
                 runId: run.id,
                 cause,
-              }).pipe(Effect.as(false)),
+                // A question can wait unverified; an outdated stall would mislead, so it is dropped.
+              }).pipe(Effect.as(isStallNotice(message.notification))),
           }),
         ))
       )
