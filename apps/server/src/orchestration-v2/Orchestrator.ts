@@ -171,14 +171,14 @@ import {
   delegatedTaskRuns,
   originalTaskRuns,
   isRestartContinuationSource,
-  restartCutTaskResult,
+  serverStoppedTaskResult,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
+import { isStallCurrent } from "./delegatedTaskStall.ts";
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
-  STALL_NOTICE_MESSAGE_PREFIX,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -769,7 +769,7 @@ export interface OrchestratorV2Shape {
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
   /** Unbounded, for workers that resume from a stored cursor. */
   readonly streamDomainEventsFrom: (input: {
-    readonly eventType: OrchestrationV2DomainEvent["type"];
+    readonly eventType?: OrchestrationV2DomainEvent["type"];
     readonly afterSequence: number;
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly latestDomainEventSequence: Effect.Effect<number, OrchestratorV2Error>;
@@ -3085,15 +3085,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return false;
     const source = notification.source;
     const threadId = projection.thread.id;
-    // Its reactor withdraws one that is answered or active again; this covers tasks that ended
-    // while the server was down.
-    if (messageId.startsWith(STALL_NOTICE_MESSAGE_PREFIX)) {
-      const { subagents } = yield* projectionStore
-        .getThreadRecords(threadId, ["subagents"], { subagentIds: source.taskIds })
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-      return (
-        subagents.length > 0 && subagents.every((task) => !isOrchestrationV2WorkActive(task.status))
-      );
+    const [taskId] = source.taskIds;
+    if (source.stall !== undefined && taskId !== undefined && source.childThreadId !== undefined) {
+      return !(yield* isStallCurrent(projectionStore, eventSink, {
+        leadThreadId: threadId,
+        taskId,
+        childThreadId: source.childThreadId,
+        stall: source.stall,
+      }).pipe(
+        Effect.retry({ times: 2 }),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      ));
     }
     const task =
       projection.subagents.find((candidate) => source.taskIds.includes(candidate.id)) ??
@@ -17882,7 +17884,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       const settledText = cancelled
         ? resultText
-        : restartCutTaskResult(
+        : serverStoppedTaskResult(
             childRun,
             restartNotices.some((item) => item.id === recoveryNoticeId),
             resultText,

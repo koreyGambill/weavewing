@@ -7567,7 +7567,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       assert.equal(task?.status, "cancelled");
       assert.equal(
         task?.result,
-        "The Weave server restarted while this task was working, and the task was not continued. Changes it had already made are still in place.\n\nChild task ended with status cancelled.",
+        "The Weave server stopped this task's turn before it finished, and the task was not continued.\n\nChild task ended with status cancelled.",
       );
       assert.equal(task?.completionDelivery?.state, "claimed");
 
@@ -7658,7 +7658,10 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         completionWake: "always",
         continuationPending: true,
         runStatus: "completed",
-        lostWork: [{ kind: "monitor", label: "Gate attempt 9", awaited: true }],
+        lostWork: [
+          { kind: "shell", label: "TOKEN=abc npm test --key hunter2", awaited: true },
+          { kind: "monitor", label: "Gate attempt 9", awaited: true },
+        ],
         now,
       });
       yield* orchestrator.recoverDelegatedTasks;
@@ -7677,7 +7680,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       assert.equal(task?.status, "interrupted");
       assert.equal(
         task?.result,
-        "The Weave server restarted while this task waited for background work, and the task was not continued.\nThe restart ended this background work, named by the task:\n> monitor: Gate attempt 9\n\nChild task ended with status interrupted.",
+        "The Weave server stopped background work this task was waiting for, and the task was not continued.\nBackground work recorded as stopped: command (npm), monitor.\n\nChild task ended with status interrupted.",
       );
       assert.equal(task?.completionDelivery?.state, "claimed");
     }),

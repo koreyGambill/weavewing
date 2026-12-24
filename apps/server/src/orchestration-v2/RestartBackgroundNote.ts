@@ -11,6 +11,7 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
 } from "@weave/contracts";
+import { programSuffix } from "./delegatedTaskStall.ts";
 import { subagentHoldsCompletion } from "@weave/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { latestRootProviderFailure, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
@@ -182,29 +183,40 @@ export function runOutcome(
     : run.status;
 }
 
-/** A task's result, led by the restart that ended it when nothing continued the work it cut. */
-export function restartCutTaskResult(
+const STOPPED_WORK_KIND = {
+  shell: "command",
+  monitor: "monitor",
+  subagent: "subagent",
+  task: "background task",
+} as const satisfies Record<Work["kind"], string>;
+
+/**
+ * A task's result, led by the server stop that ended it when nothing continued it. Its background
+ * work goes by kind and program: the recorded label can be a whole command.
+ */
+export function serverStoppedTaskResult(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
-  turnCut: boolean,
+  turnStopped: boolean,
   result: string,
 ): string {
-  const lost =
+  const stopped =
     run.status === "completed" || run.status === "cancelled"
       ? (run.restartCancelledBackgroundWork ?? []).filter(isAwaitedWork)
       : [];
-  if (!turnCut && lost.length === 0) return result;
-  const omitted = lost.length - MAX_NOTE_ENTRIES;
+  if (!turnStopped && stopped.length === 0) return result;
+  const work = stopped.map(
+    ({ kind, label }) =>
+      `${STOPPED_WORK_KIND[kind]}${kind === "shell" || kind === "monitor" ? programSuffix(label) : ""}`,
+  );
+  const names = [...new Set(work)].map((name) => {
+    const count = work.filter((other) => other === name).length;
+    return count === 1 ? name : `${name} x${count}`;
+  });
   return [
-    turnCut
-      ? "The Weave server restarted while this task was working, and the task was not continued. Changes it had already made are still in place."
-      : "The Weave server restarted while this task waited for background work, and the task was not continued.",
-    ...(lost.length === 0
-      ? []
-      : [
-          "The restart ended this background work, named by the task:",
-          ...lost.slice(0, MAX_NOTE_ENTRIES).map((entry) => `> ${entry.kind}: ${entry.label}`),
-          ...(omitted > 0 ? [`and ${omitted} more`] : []),
-        ]),
+    turnStopped
+      ? "The Weave server stopped this task's turn before it finished, and the task was not continued."
+      : "The Weave server stopped background work this task was waiting for, and the task was not continued.",
+    ...(names.length === 0 ? [] : [`Background work recorded as stopped: ${names.join(", ")}.`]),
     "",
     result,
   ].join("\n");

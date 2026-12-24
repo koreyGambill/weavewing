@@ -7,9 +7,6 @@ import { isBufferedProviderNotification } from "@weave/shared/queuedRunOrder";
 
 export { isBufferedProviderNotification };
 
-/** Every message about helpers waiting for an approval or gone silent has an id starting with this. */
-export const STALL_NOTICE_MESSAGE_PREFIX = "message:delegated-task-stall:";
-
 /**
  * Whether Stop holds a queued run carrying this message. Stop cancels a buffered notification
  * outright and a delegated-task completion with its cohort, so only the rest stay queued.
