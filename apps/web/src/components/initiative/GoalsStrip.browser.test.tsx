@@ -1405,7 +1405,7 @@ it.effect("opens the initiative catalogue with an empty projection", () =>
   }),
 );
 
-it.effect("browses finished initiatives and attributes live sessions only to assigned goals", () =>
+it.effect("browses finished initiatives, recent goals and live sessions in the strip", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({
       catalogue: true,
@@ -1456,6 +1456,21 @@ it.effect("browses finished initiatives and attributes live sessions only to ass
           recent.getByRole("region", { name: "Every change" }).getByText(/Goal added · First goal/),
         )
         .toBeVisible();
+    });
+  }),
+);
+
+it.effect("browses an assigned goal and a finished arc's goals on the arc page", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({
+      catalogue: true,
+      tickets: true,
+      assigned: [{ goal: "first", status: "running" }],
+    });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const goals = page.getByRole("region", { name: "Arc goals" });
       await goals.getByRole("button", { name: "Open in panel" }).click();
       const tool = arcPage();
       await arcRow("First goal").click();
@@ -2782,17 +2797,22 @@ it.effect("keeps a tagged goal's name selectable apart from its summary on a nar
   }),
 );
 
+it.effect("names the approval a helper's helper waits on before the goal's questions", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ approval: true, requests: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await expect
+        .element(arcRow("First goal"))
+        .toHaveAccessibleDescription("Deployer wants your approval +1");
+    });
+  }),
+);
+
 it.effect("counts, lists first and opens the exact approval a helper's helper waits on", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ approval: true, requests: true });
     yield* Effect.promise(async () => {
-      {
-        await using _app = await openApp(fixture.pageUrl);
-        // The approval first, and the goal's tagged question counted after it.
-        await expect
-          .element(arcRow("First goal"))
-          .toHaveAccessibleDescription("Deployer wants your approval +1");
-      }
       await using app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       const strip = page.getByRole("region", { name: "Arc goals" });
       await goalsButton().click();
@@ -2981,7 +3001,7 @@ async function stripGoalAction(name: string, action: string) {
 }
 
 it.effect(
-  "asks before finishing a goal whose last subgoal finished, and keeps it open until confirmed",
+  "asks before finishing a goal whose last subgoal finished, until Not yet or a reopened one",
   () =>
     Effect.gen(function* () {
       using fixture = yield* setup({ nested: true });
@@ -3029,42 +3049,64 @@ it.effect(
           )
           .toBeVisible();
         expect(finishCommands()).toEqual([]);
-
-        const addSubgoal = async (parent: string, name: string) => {
-          await stripGoalAction(parent, "Add part");
-          const dialog = page.getByRole("dialog");
-          await expect.element(dialog.getByText(`Under ${parent}`)).toBeVisible();
-          await dialog.getByRole("textbox", { name: "Name" }).fill(name);
-          await dialog.getByRole("button", { name: "Add part" }).click();
-          await expect.element(goalLine(name)).toBeVisible();
-        };
-        await addSubgoal("First goal", "Sub C");
-        await addSubgoal("Sub C", "Sub D");
-        expect(fixture.commands).toContainEqual(
-          expect.objectContaining({
-            type: "group.create",
-            kind: "goal",
-            parentId: fixture.firstId,
-          }),
-        );
-        // A finished child does not settle the parent while its own subgoal is still open.
-        await stripGoalAction("Sub C", "Mark done");
-        await expect.element(strip.getByText("2/4 parts · 1 dropped")).toBeVisible();
-        await expect.element(offer).not.toBeInTheDocument();
-        await stripGoalAction("Sub D", "Mark done");
-        await expect
-          .element(
-            offer.getByText("Its parts are settled: 3 done, 1 dropped. Finish First goal too?"),
-          )
-          .toBeVisible();
-        expect(finishCommands()).toEqual([]);
-
-        (offer.getByRole("button", { name: "Finish goal" }).element() as HTMLElement).focus();
-        await userEvent.keyboard("{Enter}");
-        await expect.poll(finishCommands).toHaveLength(1);
-        await expect.element(offer).not.toBeInTheDocument();
       });
     }),
+);
+
+it.effect("waits for a subgoal's own subgoals, and finishes the goal only once confirmed", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ nested: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(
+        `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+      );
+      const strip = page.getByRole("region", { name: "Arc goals" });
+      const offer = strip.getByRole("status").filter({ hasText: "Finish First goal too?" });
+      const finishCommands = () =>
+        fixture.commands.filter(
+          (command) =>
+            command.type === "group.set-status" &&
+            command.groupId === fixture.firstId &&
+            command.status === "done",
+        );
+      await stripGoalAction("Sub B", "Drop");
+      await expect.element(offer).toBeVisible();
+
+      const addSubgoal = async (parent: string, name: string) => {
+        await stripGoalAction(parent, "Add part");
+        const dialog = page.getByRole("dialog");
+        await expect.element(dialog.getByText(`Under ${parent}`)).toBeVisible();
+        await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+        await dialog.getByRole("button", { name: "Add part" }).click();
+        await expect.element(goalLine(name)).toBeVisible();
+      };
+      await addSubgoal("First goal", "Sub C");
+      await addSubgoal("Sub C", "Sub D");
+      expect(fixture.commands).toContainEqual(
+        expect.objectContaining({
+          type: "group.create",
+          kind: "goal",
+          parentId: fixture.firstId,
+        }),
+      );
+      // A finished child does not settle the parent while its own subgoal is still open.
+      await stripGoalAction("Sub C", "Mark done");
+      await expect.element(strip.getByText("2/4 parts · 1 dropped")).toBeVisible();
+      await expect.element(offer).not.toBeInTheDocument();
+      await stripGoalAction("Sub D", "Mark done");
+      await expect
+        .element(
+          offer.getByText("Its parts are settled: 3 done, 1 dropped. Finish First goal too?"),
+        )
+        .toBeVisible();
+      expect(finishCommands()).toEqual([]);
+
+      (offer.getByRole("button", { name: "Finish goal" }).element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.poll(finishCommands).toHaveLength(1);
+      await expect.element(offer).not.toBeInTheDocument();
+    });
+  }),
 );
 
 it.effect(
@@ -3098,7 +3140,12 @@ it.effect(
     }),
 );
 
-it.effect("pauses and blocks a goal with a reason it shows, edits and clears on resume", () =>
+const statusCommands = (commands: ReadonlyArray<GroupCommand>) =>
+  commands.map((command) =>
+    command.type === "group.set-status" ? [command.status, command.reason] : [command.type],
+  );
+
+it.effect("pauses a goal with a reason it shows and edits", () =>
   Effect.gen(function* () {
     using fixture = yield* setup();
     yield* Effect.promise(async () => {
@@ -3127,6 +3174,27 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       await expect
         .element(first.getByRole("img", { name: "Paused: Freeze until Monday" }))
         .toBeVisible();
+      expect(statusCommands(fixture.commands)).toEqual([
+        ["paused", "Release freeze"],
+        ["paused", "Freeze until Monday"],
+      ]);
+    });
+  }),
+);
+
+it.effect("blocks a paused goal with a reason of its own, and clears it on resume", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(
+        `/${ENVIRONMENT_ID}/${fixture.lead.id}?focusGoal=${fixture.firstId}`,
+      );
+      const strip = page.getByRole("region", { name: "Arc goals" });
+      await goalAction("First goal", "Pause…");
+      let dialog = page.getByRole("dialog", { name: "Pause goal" });
+      await dialog.getByLabelText("Why is it paused?").fill("Release freeze");
+      await dialog.getByRole("button", { name: "Pause" }).click();
+      const first = await goalRow("First goal");
       await goalAction("First goal", "Mark blocked…");
       dialog = page.getByRole("dialog", { name: "Mark goal blocked" });
       await expect.element(dialog.getByRole("textbox")).toHaveValue("");
@@ -3147,13 +3215,8 @@ it.effect("pauses and blocks a goal with a reason it shows, edits and clears on 
       await expect
         .element(first.getByRole("img", { name: "Open, nobody is working on it" }))
         .toBeVisible();
-      expect(
-        fixture.commands.map((command) =>
-          command.type === "group.set-status" ? [command.status, command.reason] : [command.type],
-        ),
-      ).toEqual([
+      expect(statusCommands(fixture.commands)).toEqual([
         ["paused", "Release freeze"],
-        ["paused", "Freeze until Monday"],
         ["blocked", "Staging access from ops"],
         ["active", undefined],
       ]);
@@ -3260,144 +3323,167 @@ it.effect(
     }),
 );
 
-it.effect(
-  "says what each goal's sessions do now apart from its status, with one line per session",
-  () =>
-    Effect.gen(function* () {
-      // Worker 0's run started at this time by its host's clock, which runs 30s ahead of this one.
-      const runStartedAt = Date.parse("2026-03-17T20:00:00.000Z");
-      const hostSkewMs = 30_000;
-      using fixture = yield* setup({
-        assigned: [
-          { goal: "other", status: "running", startedAt: runStartedAt },
-          { goal: "first", status: "failed" },
-          ...Array.from({ length: 4 }, () => ({
-            goal: "other" as const,
-            status: "completed" as const,
-          })),
-        ],
-        otherNotes: "Keyboard paging works; the scroll restore still jumps on long threads.",
-      });
-      yield* Effect.promise(async () => {
-        await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
-        await goalsButton().click();
-        const strip = page.getByRole("region", { name: "Arc goals" });
-        await expect.element(strip.getByText("1 thread working", { exact: true })).toBeVisible();
-        await expect.element(strip.getByText("2 open goals", { exact: true })).toBeVisible();
-        const names = () =>
-          [
-            ...strip
-              .element()
-              .querySelectorAll("ul ul li > div > button[aria-label][aria-expanded]"),
-          ].map((line) => line.getAttribute("aria-label")!.split(",")[0]);
-        // Other goal is second by recorded order, but its helper runs now.
-        expect(names()).toEqual(["Other goal", "First goal"]);
-        await expect
-          .element(goalLine("Other goal"))
-          .toHaveAccessibleName("Other goal, Working: 1 running");
-        const other = await goalRow("Other goal");
-        await expect.element(other.getByRole("img", { name: "Working: 1 running" })).toBeVisible();
-        await expect.element(other.getByText("Worker 0 running", { exact: true })).toBeVisible();
-        {
-          // Live elapsed time counts seconds on the host's clock and keeps advancing.
-          const elapsed = () =>
-            [...goalLine("Other goal").element().parentElement!.querySelectorAll("span")].find(
-              (span) => /^\d+s$/.test(span.textContent ?? ""),
-            )?.textContent;
-          const clientAt = (hostElapsedMs: number) => runStartedAt + hostElapsedMs - hostSkewMs;
-          using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
-          vi.setSystemTime(clientAt(20_000));
-          using _host = skewHostClock(clientAt(20_000), hostSkewMs);
-          // With the clock frozen on a whole second, the next tick lands a full second later.
-          const tick = { timeout: 3_000 };
-          await vi.waitFor(() => expect(elapsed()).toBe("20s"), tick);
-          vi.setSystemTime(clientAt(25_000));
-          await vi.waitFor(() => expect(elapsed()).toBe("25s"), tick);
-        }
-        // A failed run is the session's outcome, named with it; the goal stays open, unbadged.
-        await expect
-          .element(goalLine("First goal"))
-          .toHaveAccessibleName("First goal, Open, nobody is working on it");
-        const first = await goalRow("First goal");
-        await expect
-          .element(first.getByText("Worker 1 last run failed", { exact: true }))
-          .toBeVisible();
-        expect(first.element().querySelector('[data-slot="badge"]')).toBeNull();
-        expect(first.element().querySelector('[role="status"]')).toBeNull();
+// Worker 0's run started at this time by its host's clock, which runs 30s ahead of this one.
+const runStartedAt = Date.parse("2026-03-17T20:00:00.000Z");
+const hostSkewMs = 30_000;
+/** Other goal has one helper at work and four that finished; First goal's helper failed. */
+const setupWithHelpers = () =>
+  setup({
+    assigned: [
+      { goal: "other", status: "running", startedAt: runStartedAt },
+      { goal: "first", status: "failed" },
+      ...Array.from({ length: 4 }, () => ({
+        goal: "other" as const,
+        status: "completed" as const,
+      })),
+    ],
+    otherNotes: "Keyboard paging works; the scroll restore still jumps on long threads.",
+  });
 
-        await goalLine("Other goal").click();
-        const running = strip.getByRole("link", { name: "Worker 0" });
-        await expect.element(running).toBeVisible();
-        expect(running.element().querySelector("svg")).not.toBeNull();
-        await expect.element(strip.getByText(/^Keyboard paging works/)).toBeVisible();
-        // Changing tabs must not move the tabs.
-        const more = strip.getByRole("tablist", { name: "About Other goal", exact: true });
-        const moreOffset = () =>
-          more.element().getBoundingClientRect().top -
-          goalLine("Other goal").element().getBoundingClientRect().top;
-        const before = moreOffset();
-        await openTab("Other goal", "Threads", strip);
-        expect(moreOffset()).toBe(before);
-        const sessions = strip.getByRole("region", { name: "Goal threads" });
-        await expect.element(sessions.getByText("Worker 0")).toBeVisible();
-        await expect.element(sessions.getByText(/^running · /)).toBeVisible();
-        await expect.element(sessions.getByText(/^last run completed · /).first()).toBeVisible();
-        // The live session, then the newest three past runs, each with where it runs and who linked it.
-        const lines = () => sessions.element().querySelectorAll("li");
-        expect(lines()).toHaveLength(4);
-        expect(sessions.element().textContent).toMatch(/added by.*Lead thread/);
-        expect(sessions.element().textContent).toMatch(/main · codex · gpt-5\.4/);
-        const older = sessions.getByRole("button", { name: "1 older" });
-        await expect.element(older).toHaveAttribute("aria-expanded", "false");
-        await page.viewport(420, 900);
-        expect(strip.element().scrollWidth).toBeLessThanOrEqual(strip.element().clientWidth);
-        await older.click();
-        expect(lines()).toHaveLength(5);
-        await sessions.getByRole("button", { name: "Unlink Worker 5" }).click();
-        await vi.waitFor(() =>
-          expect(fixture.commands).toEqual([
-            { type: "membership.remove", groupId: fixture.otherId, threadId: "worker-5" },
-          ]),
-        );
+it.effect("says what each goal's sessions do now apart from its status", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setupWithHelpers();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const strip = page.getByRole("region", { name: "Arc goals" });
+      await expect.element(strip.getByText("1 thread working", { exact: true })).toBeVisible();
+      await expect.element(strip.getByText("2 open goals", { exact: true })).toBeVisible();
+      const names = () =>
+        [
+          ...strip.element().querySelectorAll("ul ul li > div > button[aria-label][aria-expanded]"),
+        ].map((line) => line.getAttribute("aria-label")!.split(",")[0]);
+      // Other goal is second by recorded order, but its helper runs now.
+      expect(names()).toEqual(["Other goal", "First goal"]);
+      await expect
+        .element(goalLine("Other goal"))
+        .toHaveAccessibleName("Other goal, Working: 1 running");
+      const other = await goalRow("Other goal");
+      await expect.element(other.getByRole("img", { name: "Working: 1 running" })).toBeVisible();
+      await expect.element(other.getByText("Worker 0 running", { exact: true })).toBeVisible();
+      {
+        // Live elapsed time counts seconds on the host's clock and keeps advancing.
+        const elapsed = () =>
+          [...goalLine("Other goal").element().parentElement!.querySelectorAll("span")].find(
+            (span) => /^\d+s$/.test(span.textContent ?? ""),
+          )?.textContent;
+        const clientAt = (hostElapsedMs: number) => runStartedAt + hostElapsedMs - hostSkewMs;
+        using _clock = { [Symbol.dispose]: () => vi.useRealTimers() };
+        vi.setSystemTime(clientAt(20_000));
+        using _host = skewHostClock(clientAt(20_000), hostSkewMs);
+        // With the clock frozen on a whole second, the next tick lands a full second later.
+        const tick = { timeout: 3_000 };
+        await vi.waitFor(() => expect(elapsed()).toBe("20s"), tick);
+        vi.setSystemTime(clientAt(25_000));
+        await vi.waitFor(() => expect(elapsed()).toBe("25s"), tick);
+      }
+      // A failed run is the session's outcome, named with it; the goal stays open, unbadged.
+      await expect
+        .element(goalLine("First goal"))
+        .toHaveAccessibleName("First goal, Open, nobody is working on it");
+      const first = await goalRow("First goal");
+      await expect
+        .element(first.getByText("Worker 1 last run failed", { exact: true }))
+        .toBeVisible();
+      expect(first.element().querySelector('[data-slot="badge"]')).toBeNull();
+      expect(first.element().querySelector('[role="status"]')).toBeNull();
+    });
+  }),
+);
 
-        // The strip sorts current work first, so it offers no moves by recorded order.
-        await page.getByRole("button", { name: "Actions for Other goal" }).click();
-        const actions = page.getByRole("group", { name: "Other goal" });
-        await expect.element(actions.getByRole("menuitem", { name: "Edit" })).toBeVisible();
-        expect(actions.getByRole("menuitem", { name: "Move up" }).query()).toBeNull();
-        // Pausing shows the pause, as the opened goal does, beside the helper still running.
-        await actions.getByRole("menuitem", { name: "Pause…" }).click();
-        const pause = page.getByRole("dialog", { name: "Pause goal" });
-        await pause.getByLabelText("Why is it paused?").fill("Release freeze");
-        await pause.getByRole("button", { name: "Pause" }).click();
-        await goalLine("Other goal").click();
-        // The row's text ticks each second, so read its element rather than a text locator.
-        const paused = () => goalLine("Other goal").element().parentElement!;
-        await vi.waitFor(() =>
-          expect(
-            [...paused().querySelectorAll('[data-slot="badge"]')].map((badge) => badge.textContent),
-          ).toEqual(["paused"]),
-        );
-        expect(paused().textContent).toContain("Worker 0 running");
-        expect(paused().querySelector("[data-work-status]")!.getAttribute("data-work-status")).toBe(
-          "paused",
-        );
-        await expect.element(goalLine("Other goal")).toHaveAccessibleName(/Paused: Release freeze/);
-        await goalLine("Other goal").click();
-        await goalAction("Other goal", "Mark done");
-        // A finished goal's running helper neither counts in the header nor spins its marker.
-        await expect
-          .element(strip.getByText("1 thread working", { exact: true }))
-          .not.toBeInTheDocument();
-        await strip.getByRole("button", { name: "1 finished goal" }).click();
-        const done = await goalRow("Other goal");
-        expect(done.element().querySelector('[data-work-status="working"]')).toBeNull();
-        await expect.element(done.getByRole("img", { name: "Done" })).toBeVisible();
-        await openTab("Other goal", "Threads", strip);
-        // Only the recorded status says done; the session still running stays in its list.
-        await expect.element(sessions.getByText(/^running · /)).toBeVisible();
-      });
-    }),
+it.effect("lists an opened goal's sessions, one line each", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setupWithHelpers();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const strip = page.getByRole("region", { name: "Arc goals" });
+      await goalLine("Other goal").click();
+      const running = strip.getByRole("link", { name: "Worker 0" });
+      await expect.element(running).toBeVisible();
+      expect(running.element().querySelector("svg")).not.toBeNull();
+      await expect.element(strip.getByText(/^Keyboard paging works/)).toBeVisible();
+      // Changing tabs must not move the tabs.
+      const more = strip.getByRole("tablist", { name: "About Other goal", exact: true });
+      const moreOffset = () =>
+        more.element().getBoundingClientRect().top -
+        goalLine("Other goal").element().getBoundingClientRect().top;
+      const before = moreOffset();
+      await openTab("Other goal", "Threads", strip);
+      expect(moreOffset()).toBe(before);
+      const sessions = strip.getByRole("region", { name: "Goal threads" });
+      await expect.element(sessions.getByText("Worker 0")).toBeVisible();
+      await expect.element(sessions.getByText(/^running · /)).toBeVisible();
+      await expect.element(sessions.getByText(/^last run completed · /).first()).toBeVisible();
+      // The live session, then the newest three past runs, each with where it runs and who linked it.
+      const lines = () => sessions.element().querySelectorAll("li");
+      expect(lines()).toHaveLength(4);
+      expect(sessions.element().textContent).toMatch(/added by.*Lead thread/);
+      expect(sessions.element().textContent).toMatch(/main · codex · gpt-5\.4/);
+      const older = sessions.getByRole("button", { name: "1 older" });
+      await expect.element(older).toHaveAttribute("aria-expanded", "false");
+      await page.viewport(420, 900);
+      expect(strip.element().scrollWidth).toBeLessThanOrEqual(strip.element().clientWidth);
+      await older.click();
+      expect(lines()).toHaveLength(5);
+      await sessions.getByRole("button", { name: "Unlink Worker 5" }).click();
+      await vi.waitFor(() =>
+        expect(fixture.commands).toEqual([
+          { type: "membership.remove", groupId: fixture.otherId, threadId: "worker-5" },
+        ]),
+      );
+    });
+  }),
+);
+
+it.effect("keeps a goal's status apart from a helper that still runs", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setupWithHelpers();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const strip = page.getByRole("region", { name: "Arc goals" });
+      await expect.element(strip.getByText("1 thread working", { exact: true })).toBeVisible();
+      await goalLine("Other goal").click();
+      // The strip sorts current work first, so it offers no moves by recorded order.
+      await page.getByRole("button", { name: "Actions for Other goal" }).click();
+      const actions = page.getByRole("group", { name: "Other goal" });
+      await expect.element(actions.getByRole("menuitem", { name: "Edit" })).toBeVisible();
+      expect(actions.getByRole("menuitem", { name: "Move up" }).query()).toBeNull();
+      // Pausing shows the pause, as the opened goal does, beside the helper still running.
+      await actions.getByRole("menuitem", { name: "Pause…" }).click();
+      const pause = page.getByRole("dialog", { name: "Pause goal" });
+      await pause.getByLabelText("Why is it paused?").fill("Release freeze");
+      await pause.getByRole("button", { name: "Pause" }).click();
+      await goalLine("Other goal").click();
+      // The row's text ticks each second, so read its element rather than a text locator.
+      const paused = () => goalLine("Other goal").element().parentElement!;
+      await vi.waitFor(() =>
+        expect(
+          [...paused().querySelectorAll('[data-slot="badge"]')].map((badge) => badge.textContent),
+        ).toEqual(["paused"]),
+      );
+      expect(paused().textContent).toContain("Worker 0 running");
+      expect(paused().querySelector("[data-work-status]")!.getAttribute("data-work-status")).toBe(
+        "paused",
+      );
+      await expect.element(goalLine("Other goal")).toHaveAccessibleName(/Paused: Release freeze/);
+      await goalLine("Other goal").click();
+      await goalAction("Other goal", "Mark done");
+      // A finished goal's running helper neither counts in the header nor spins its marker.
+      await expect
+        .element(strip.getByText("1 thread working", { exact: true }))
+        .not.toBeInTheDocument();
+      await strip.getByRole("button", { name: "1 finished goal" }).click();
+      const done = await goalRow("Other goal");
+      expect(done.element().querySelector('[data-work-status="working"]')).toBeNull();
+      await expect.element(done.getByRole("img", { name: "Done" })).toBeVisible();
+      await openTab("Other goal", "Threads", strip);
+      const sessions = strip.getByRole("region", { name: "Goal threads" });
+      // Only the recorded status says done; the session still running stays in its list.
+      await expect.element(sessions.getByText(/^running · /)).toBeVisible();
+    });
+  }),
 );
 
 it.effect(
