@@ -24,6 +24,7 @@ import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ApprovalDeclineDialogHost } from "../components/chat/ApprovalDeclineDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+import { GoalReviewDialogHost } from "../components/initiative/GoalReviewDialog";
 import { DevReplayHost } from "../components/DevReplayHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
@@ -220,6 +221,7 @@ function RootRouteBranch() {
       <SnapShotCoordinator />
       <ReopenClosedViewShortcut />
       <ConfirmDialogHost />
+      <GoalReviewDialogHost />
       <ApprovalDeclineDialogHost />
       <CustomSnoozeDialogHost />
       <ChangeThreadFolderDialogHost />

@@ -6,14 +6,18 @@ import type {
   GroupId,
   OrchestratorMcpGroupListResult,
   OrchestratorMcpGroupListInput,
+  OrchestratorMcpGoalReviewInput,
+  OrchestratorMcpGoalReviewResult,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
-import { GoalPictures } from "../orchestration-v2/groups/GoalPictures.ts";
+import { GoalPictures, identifyReviewFiles } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
   GoalFinding,
+  GoalReviewOfferCommand,
+  GoalReviewWithdrawCommand,
   GoalFindingUpdate,
   MAX_GOAL_RESULT_FILES,
   withoutInvisibleCharacters,
@@ -358,6 +362,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpGroupListInput,
   ) => Effect.Effect<OrchestratorMcpGroupListResult, OrchestratorMcpFailure>;
+  readonly goalReview: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpGoalReviewInput,
+  ) => Effect.Effect<OrchestratorMcpGoalReviewResult, OrchestratorMcpFailure>;
   readonly updateThreadGroup: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadGroupUpdateInput,
@@ -1526,6 +1534,10 @@ function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][
   };
 }
 
+const decodeReviewCommand = Schema.decodeUnknownEffect(
+  Schema.Union([GoalReviewOfferCommand, GoalReviewWithdrawCommand]),
+);
+
 /** A program chose its own name, so nothing in it may hide or break the line it is shown on. */
 const programName = ({ client }: Pick<McpInvocationScope, "client">) => {
   const label = withoutInvisibleCharacters(client?.label ?? "").replaceAll(/\s+/g, " ");
@@ -1583,6 +1595,38 @@ const make = Effect.gen(function* () {
   const hostPath = Option.getOrUndefined(yield* Effect.serviceOption(Path.Path));
   const goalPictures = Option.getOrUndefined(yield* Effect.serviceOption(GoalPictures));
   const groupService = yield* Effect.serviceOption(GroupService.GroupService);
+  /** Files an agent names by absolute path, or by the id of one of its artifacts. */
+  const nameFiles = Effect.fn("OrchestratorMcpService.nameFiles")(function* (
+    threadId: ThreadId,
+    named: ReadonlyArray<string>,
+  ) {
+    if (named.length > MAX_GOAL_RESULT_FILES || named.some((file) => file.length > 1024))
+      return yield* failure(
+        "invalid_request",
+        `Name at most ${MAX_GOAL_RESULT_FILES} files, each by a path of at most 1024 characters.`,
+      );
+    const isPath = (file: string) => /^(?:\/|[a-z]:[\\/])/i.test(file);
+    const artifacts = named.every(isPath)
+      ? []
+      : yield* threadWorkspace
+          .artifactList({ threadId })
+          .pipe(Effect.mapError(threadManagementFailure));
+    const unknown = named.find((file) => !isPath(file) && !artifacts.some(({ id }) => id === file));
+    if (unknown !== undefined)
+      return yield* failure(
+        "invalid_request",
+        `"${unknown}" is neither an absolute path nor the id of one of this thread's artifacts.`,
+      );
+    return named.map((file) => {
+      const artifact = artifacts.find(({ id }) => id === file);
+      return artifact
+        ? { name: artifact.title.slice(0, 255), artifactId: artifact.id }
+        : { name: file.split(/[\\/]/).at(-1)?.slice(0, 255) || "File", path: file };
+    });
+  });
+  const keepPictures = (threadId: ThreadId, runtimeMode: string): GroupService.GoalFiles["keep"] =>
+    goalPictures &&
+    ((files) => goalPictures.keep({ threadId, files, mayRead: runtimeMode === "full-access" }));
   const requireGroups = Effect.fromOption(groupService).pipe(
     Effect.mapError(() =>
       failure("orchestration_error", "Arcs, goals and folders are unavailable."),
@@ -4618,11 +4662,76 @@ const make = Effect.gen(function* () {
       const snapshot = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
       return { groups: snapshot.groups.map(summarizeGroup) };
     }),
+    goalReview: Effect.fn("OrchestratorMcpService.goalReview")(function* (scope, input) {
+      const service = yield* requireGroups;
+      const { parent, limits } = yield* loadCaller(scope, ["runs"]);
+      yield* assertNotLinked(
+        { scope, caller: parent?.thread },
+        "offer reviews in this environment",
+      );
+      if (parent === undefined || scope.thread === undefined)
+        return yield* failure("target_required", "Run this action from a Weavewing thread.");
+      yield* assertLiveCaller(scope, parent);
+      const groupId = input.goalId;
+      const invalid = () =>
+        failure(
+          "invalid_request",
+          "Keep question to 200 characters, why to 400, and at most 6 proven and 6 unproven facts of 160 characters each. results are positive sequences, and reviewId is the id an offer returned.",
+        );
+      const command = yield* decodeReviewCommand(
+        input.action === "withdraw"
+          ? { type: "group.withdraw-review", groupId, reviewId: input.reviewId }
+          : {
+              type: "group.offer-review",
+              groupId,
+              reviewId: yield* random.uuidV4(),
+              offer: {
+                question: input.question?.trim() ?? "",
+                ...(input.why?.trim() ? { why: input.why.trim() } : {}),
+                ...(input.files?.length
+                  ? { files: yield* nameFiles(parent.thread.id, input.files) }
+                  : {}),
+                ...(input.results?.length ? { results: input.results } : {}),
+                ...(input.proven?.length ? { proven: input.proven } : {}),
+                ...(input.unproven?.length ? { unproven: input.unproven } : {}),
+              },
+            },
+      ).pipe(Effect.mapError(invalid));
+      yield* service
+        .dispatch(
+          {
+            commandId: CommandId.make(`goal-review:${yield* random.uuidV4()}`),
+            commands: [command],
+          },
+          { kind: "thread", threadId: scope.thread.threadId, environmentId: scope.environmentId },
+          undefined,
+          callerRecordingRunId(scope, parent),
+          {
+            keep: keepPictures(parent.thread.id, limits.runtimeMode),
+            identify:
+              goalPictures &&
+              identifyReviewFiles(
+                goalPictures,
+                threadWorkspace,
+                limits.runtimeMode === "full-access",
+              ),
+          },
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            failure(
+              cause.reason === "storage" ? "orchestration_error" : "invalid_request",
+              cause.message,
+            ),
+          ),
+        );
+      return { reviewId: command.reviewId };
+    }),
     updateThreadGroup: Effect.fn("OrchestratorMcpService.updateThreadGroup")(
       function* (scope, input) {
         const service = yield* requireGroups;
         const commands: GroupCommand[] = [];
-        let keepFiles: GroupService.KeepFiles | undefined;
+        let keepFiles: GroupService.GoalFiles["keep"];
         const groupId = input.groupId;
         let caller: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined;
         if (
@@ -4759,39 +4868,8 @@ const make = Effect.gen(function* () {
                   "Keep a phase's name to at most 40 characters and a subject to 60.",
                 );
               const { findings, fixes } = yield* splitFindings(said);
-              if (named.length > MAX_GOAL_RESULT_FILES || named.some((file) => file.length > 1024))
-                return yield* failure(
-                  "invalid_request",
-                  `Name at most ${MAX_GOAL_RESULT_FILES} files, each by a path of at most 1024 characters.`,
-                );
-              const isPath = (file: string) => /^(?:\/|[a-z]:[\\/])/i.test(file);
-              const artifacts = named.every(isPath)
-                ? []
-                : yield* threadWorkspace
-                    .artifactList({ threadId: parent.thread.id })
-                    .pipe(Effect.mapError(threadManagementFailure));
-              const unknown = named.find(
-                (file) => !isPath(file) && !artifacts.some(({ id }) => id === file),
-              );
-              if (unknown !== undefined)
-                return yield* failure(
-                  "invalid_request",
-                  `"${unknown}" is neither an absolute path nor the id of one of this thread's artifacts.`,
-                );
-              const files = named.map((file) => {
-                const artifact = artifacts.find(({ id }) => id === file);
-                return artifact
-                  ? { name: artifact.title.slice(0, 255), artifactId: artifact.id }
-                  : { name: file.split(/[\\/]/).at(-1)?.slice(0, 255) || "File", path: file };
-              });
-              keepFiles =
-                goalPictures &&
-                ((files) =>
-                  goalPictures.keep({
-                    threadId: parent.thread.id,
-                    files,
-                    mayRead: limits.runtimeMode === "full-access",
-                  }));
+              const files = yield* nameFiles(parent.thread.id, named);
+              keepFiles = keepPictures(parent.thread.id, limits.runtimeMode);
               commands.push({
                 type: "group.add-evidence",
                 groupId,
@@ -5134,7 +5212,7 @@ const make = Effect.gen(function* () {
             actor,
             undefined,
             callerRecordingRunId(scope, caller),
-            keepFiles,
+            { keep: keepFiles },
           )
           .pipe(
             Effect.mapError((cause) =>

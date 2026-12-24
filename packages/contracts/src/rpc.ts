@@ -18,6 +18,8 @@ import {
   GroupTicketStates,
   GoalPhases,
   GoalPhasesInput,
+  GoalReviews,
+  GoalReviewsInput,
   GroupTicketStatesInput,
   GroupDocumentLinkId,
   GroupId,
@@ -750,6 +752,7 @@ export const WS_METHODS = {
   groupsMissingDocuments: "groups.missingDocuments",
   groupsGoalPhases: "groups.goalPhases",
   groupsGoalLanes: "groups.goalLanes",
+  groupsGoalReviews: "groups.goalReviews",
   threadArtifactWrite: "threadWorkspace.artifactWrite",
   threadArtifactAnswer: "threadWorkspace.artifactAnswer",
   threadArtifactSubmit: "threadWorkspace.artifactSubmit",
@@ -2179,6 +2182,12 @@ const WsGroupsTicketStatesRpc = Rpc.make(WS_METHODS.groupsTicketStates, {
   success: GroupTicketStates,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
+const WsGroupsGoalReviewsRpc = Rpc.make(WS_METHODS.groupsGoalReviews, {
+  payload: GoalReviewsInput,
+  success: GoalReviews,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
+
 /** The arc's or goal's document links whose file is gone or cannot be read. */
 const WsGroupsMissingDocumentsRpc = Rpc.make(WS_METHODS.groupsMissingDocuments, {
   payload: Schema.Struct({ groupId: GroupId }),
@@ -3450,6 +3459,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGroupsMissingDocumentsRpc,
   WsGroupsGoalPhasesRpc,
   WsGroupsGoalLanesRpc,
+  WsGroupsGoalReviewsRpc,
   WsThreadListReadRpc,
   WsThreadArtifactReadRpc,
   WsThreadArtifactListRpc,

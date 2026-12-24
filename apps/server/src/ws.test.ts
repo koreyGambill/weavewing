@@ -1,5 +1,6 @@
 import * as GoalLanes from "./orchestration-v2/groups/GoalLanes.ts";
 import * as GoalPhases from "./orchestration-v2/groups/GoalPhases.ts";
+import { GoalPictures } from "./orchestration-v2/groups/GoalPictures.ts";
 import * as Groups from "./orchestration-v2/groups/GroupService.ts";
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
@@ -974,6 +975,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(Groups.GroupService)({}),
   Layer.mock(GoalPhases.GoalPhases)({}),
   Layer.mock(GoalLanes.GoalLanes)({}),
+  Layer.mock(GoalPictures)({}),
   Layer.mock(MessageFollowUpService.MessageFollowUpService)({}),
   Layer.mock(MonitoringDialogue.MonitoringDialogue)({}),
   Layer.mock(DocumentText.DocumentText)({}),

@@ -4,6 +4,7 @@ import {
   AuthStandardClientScopes,
   GroupId,
   GroupMembershipId,
+  GoalReviewId,
   type GroupProjection,
   IsoDateTime,
   RuntimeRequestId,
@@ -37,6 +38,7 @@ import {
   publishGroups,
   threadWithHistory,
 } from "../../test/fakeEnvironment";
+import { useGoalReviewStore } from "./initiative/goalReviews";
 import { act, render } from "../../test/render";
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
@@ -128,6 +130,8 @@ async function mountArcs(
     markedGoals?: number;
     /** How many questions the lead asks about the first marked goal. */
     questions?: number;
+    /** How many reviews a goal of the first arc offers. */
+    offers?: number;
   } = {},
 ) {
   await page.viewport(1440, 900);
@@ -217,6 +221,19 @@ async function mountArcs(
       ...(options.nested ? [outer] : []),
       ...(options.blockedGoal ? [stuck] : []),
       ...marked,
+      ...(options.offers
+        ? [
+            {
+              ...arc("Look at it", 9, false, arcs[0]!.id),
+              kind: "goal" as const,
+              openReviews: Array.from({ length: options.offers }, (_, index) => ({
+                id: GoalReviewId.make(randomUUID()),
+                question: `Clear ${index}?`,
+                offeredAt: now,
+              })),
+            },
+          ]
+        : []),
     ],
     memberships: options.pinnedLead
       ? [member(arcs[0]!, loose), member(arcs[1]!, lead), member(arcs[1]!, loose)]
@@ -622,6 +639,31 @@ it("keeps the arcs, folders and marks of a computer that stops answering, and as
   await expect
     .element(arc.getByRole("button", { name: "Led arc" }))
     .toHaveAccessibleDescription(why);
+});
+
+it("counts an arc's offered reviews apart from what it needs, and opens them", async () => {
+  await using stack = new AsyncDisposableStack();
+  await mountArcs(stack, { offers: 2 });
+  stack.defer(() => useGoalReviewStore.getState().close());
+  const heading = page.getByTestId("sidebar-arc-heading").filter({ hasText: /^Led arc/ });
+  const eye = heading.getByRole("button", { name: "2 reviews offered, open", exact: true });
+  await expect.element(eye).toBeVisible();
+  // The lead's own request is all that the arc needs.
+  await expect
+    .element(heading.getByRole("img", { name: "1 needs you", exact: true }))
+    .toBeVisible();
+  const arc = heading.getByRole("button", { name: "Led arc", exact: true });
+  expect(arc.element().getAttribute("aria-description")).not.toMatch(/review/i);
+  // Rows still settle at the start, and the sidebar ignores a pointer on one that just moved.
+  await act(() => (eye.element() as HTMLElement).click());
+  await expect.element(page.getByRole("dialog").getByText("Review 1 of 2")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  // The press did not fold the arc.
+  await expect.element(arc).toBeVisible();
+  expect(arc.element().getAttribute("aria-expanded")).toBe("true");
+  await expect
+    .element(page.getByRole("button", { name: /offered, open$/ }).nth(1))
+    .not.toBeInTheDocument();
 });
 
 it("marks an arc whose blocked goal has no thread", async () => {

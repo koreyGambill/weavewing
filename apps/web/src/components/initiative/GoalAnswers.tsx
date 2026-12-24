@@ -31,6 +31,8 @@ import { workStatusTextClass } from "../WorkStatusMark";
 import { noteArcPlace } from "./arcHistory";
 import { LiveElapsed } from "./GoalAssignments";
 import { useGoalDoubts, useOpenGoalRequest } from "./GoalRequestList";
+import { openReviewsOf } from "./goalReviews";
+import { OfferedReviews } from "./ReviewMark";
 
 /** A thread's symbol in running text, before the name it belongs to. */
 const NAME_SYMBOL = "me-1 inline-block size-3.5 align-text-bottom";
@@ -236,7 +238,15 @@ export function GoalYou({
   const leading = everyAsk ? asks : goalLeadingAsks(asks);
   const hidden = everyAsk ? null : goalHiddenAsksLabel(asks);
   const [doubt] = doubts;
-  if (onlyWaiting && asks.length === 0 && !unexplained && flagged === 0 && !(unsure && doubt))
+  const reviews = openReviewsOf(row.goal).length;
+  if (
+    onlyWaiting &&
+    asks.length === 0 &&
+    !unexplained &&
+    flagged === 0 &&
+    reviews === 0 &&
+    !(unsure && doubt)
+  )
     return null;
   return (
     <AnswerRow label="You">
@@ -250,6 +260,8 @@ export function GoalYou({
           </Button>
         </dd>
       )}
+      {/* Offers come after what waits, and never in its colour. */}
+      {reviews > 0 && <OfferedReviews environmentId={environmentId} goal={row.goal} />}
       {unexplained && (
         <Answer
           end={
@@ -291,6 +303,7 @@ export function GoalYou({
       ) : (
         asks.length === 0 &&
         !unexplained &&
+        reviews === 0 &&
         flagged === 0 && (
           <Answer>
             <span className="text-muted-foreground">Nothing needed</span>
@@ -405,7 +418,9 @@ export function GoalAnswers(props: GoalAnswersProps) {
           )}
         </Answer>
       </AnswerRow>
-      {(!brief.closed || brief.asks.length > 0) && <GoalYou {...props} />}
+      {(!brief.closed || brief.asks.length > 0 || openReviewsOf(props.row.goal).length > 0) && (
+        <GoalYou {...props} />
+      )}
     </dl>
   );
 }
