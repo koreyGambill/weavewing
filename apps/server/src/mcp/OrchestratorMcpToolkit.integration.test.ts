@@ -24,6 +24,7 @@ import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import { quotedText } from "@weave/provider-core/server/quotedText";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
@@ -475,6 +476,7 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provideMerge(SqlitePersistence.layerMemory),
         Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, "/home/weave-test")),
       );
 
       yield* Effect.gen(function* () {

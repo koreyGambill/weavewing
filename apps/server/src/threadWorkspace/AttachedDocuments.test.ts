@@ -78,6 +78,7 @@ const layer = Documents.layer.pipe(
     Config.ServerConfig.layerTest("/project", { prefix: "attached-documents-state-" }),
   ),
   Layer.provideMerge(NodeServices.layer),
+  Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, "/home/weave-test")),
 );
 
 it.effect("recovers a complete pinned Markdown file with expanded headroom", () =>

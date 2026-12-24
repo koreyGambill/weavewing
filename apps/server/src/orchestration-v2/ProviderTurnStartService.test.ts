@@ -3829,7 +3829,11 @@ effectIt.effect.each([
       expect(projectFileRead).not.toHaveBeenCalled();
       expect(prompt).not.toContain(contents);
     }
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+    Effect.provideService(HostProcess.HomeDirectory, "/home/weave-test"),
+  ),
 );
 
 const upkeepHarness = (
