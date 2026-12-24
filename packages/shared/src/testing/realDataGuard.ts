@@ -55,6 +55,8 @@ export function guardDataFolders(homes: ReadonlyArray<string>, inUse: ReadonlyAr
   const check = (call: string, value: unknown) => {
     const path = toPath(value);
     if (path === undefined || !folders.some((folder) => isInside(folder, path))) return;
+    // Every project under the user's home looks here for its version control setting.
+    if (homes.some((home) => path === NodePath.join(home, "vcs.json"))) return;
     const refusal = `${call} ${path}`;
     refusals.push(refusal);
     throw new Error(`A test reached for real Weavewing data: ${refusal}. Give it its own folder.`);

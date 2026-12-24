@@ -63,6 +63,7 @@ describe("guardDataFolders", () => {
         expect(guard.takeRefusals(), name).toHaveLength(1);
       }
       expect(NodeFS.readFileSync(neighbour, "utf8")).toBe("");
+      expect(NodeFS.existsSync(NodePath.join(home, "vcs.json"))).toBe(false);
       expect(guard.takeRefusals()).toEqual([]);
     }
     expect(NodeFS.readFileSync(database, "utf8")).toBe("");
