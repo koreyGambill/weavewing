@@ -10,7 +10,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   layoutSidebarArcs,
-  liveProjectionsLast,
   planSidebarFiling,
   projectionsAfter,
   sidebarRowPlaces,
@@ -75,6 +74,7 @@ function projection(groups: readonly ArcInput[]) {
       leadThread: group.lead ? { environmentId, threadId: group.lead } : null,
       order,
       createdAt: at(group.created ?? order),
+      homeProject: { environmentId },
     })),
     memberships: groups.flatMap((group) =>
       (group.members ?? []).map((threadId, order) => ({
@@ -627,12 +627,12 @@ describe("what an arc's heading says", () => {
 
   it("orders symbols by what to look at first, and marks a closed folder with that", () => {
     const symbols = [
-      { thread: "lead", state: null, running: false, live: true },
-      { thread: "halted", state: "paused", running: false, live: true },
-      { thread: "busy", state: "working", running: true, live: true },
-      { thread: "stuck", state: "blocked", running: true, live: true },
-      { thread: "asks", state: "needs you", running: false, live: true },
-      { thread: "ended", state: "new reply", running: false, live: true },
+      { thread: "lead", state: null, running: false },
+      { thread: "halted", state: "paused", running: false },
+      { thread: "busy", state: "working", running: true },
+      { thread: "stuck", state: "blocked", running: true },
+      { thread: "asks", state: "needs you", running: false },
+      { thread: "ended", state: "new reply", running: false },
     ] as const;
     const ordered = orderArcSymbols(symbols);
     expect(ordered.map(({ thread }) => thread)).toEqual([
@@ -718,13 +718,48 @@ describe("what a row says it needs", () => {
   });
 });
 
-it("lets the arcs of a computer in reach stand before those of its stopped copy", () => {
-  const [real, copy] = [EnvironmentId.make("real"), EnvironmentId.make("copy")];
-  const both = new Map([
-    [real, "real arcs"],
-    [copy, "copied arcs"],
+it("keeps the threads of a copied computer out of the arcs whose ids it copied", () => {
+  const copy = EnvironmentId.make("copy");
+  const original = projection([
+    { id: "folder", kind: "group" },
+    { id: "arc", parentId: "folder", members: ["a"] },
   ]);
-  // The layout shows the last arc with an id.
-  expect([...liveProjectionsLast(both, new Set([real])).values()].at(-1)).toBe("real arcs");
-  expect([...liveProjectionsLast(both, new Set([copy])).values()].at(-1)).toBe("copied arcs");
+  const copied = {
+    ...original,
+    groups: original.groups.map((group) => ({ ...group, homeProject: { environmentId: copy } })),
+    memberships: original.memberships.map((link) => ({
+      ...link,
+      thread: { ...link.thread, environmentId: copy },
+    })),
+  } as unknown as GroupProjection;
+  // An arc can also hold a thread of another computer, which stays where it is.
+  const guest = { ...thread("guest", 3), environmentId: copy };
+  const shared = {
+    ...original,
+    memberships: [
+      ...original.memberships,
+      { ...original.memberships[0], thread: { environmentId: copy, threadId: guest.id } },
+    ],
+  } as unknown as GroupProjection;
+  const threads = [thread("a", 1), { ...thread("a", 2), environmentId: copy }, guest];
+  const { result } = layout([], threads, { projections: [shared, copied] });
+  const listed = result.entries.flatMap((entry) =>
+    entry.kind !== "area"
+      ? []
+      : entry.entries.flatMap((arc) =>
+          arc.kind !== "arc"
+            ? []
+            : [
+                [
+                  arc.group.id,
+                  arc.group.homeProject.environmentId,
+                  arc.threads.map((each) => `${each.environmentId}:${each.id}`),
+                ],
+              ],
+        ),
+  );
+  expect(listed).toHaveLength(2);
+  expect(listed).toContainEqual(["arc", "env", ["env:a", "copy:guest"]]);
+  expect(listed).toContainEqual(["arc", "copy", ["copy:a"]]);
+  expect(result.loose).toEqual([]);
 });

@@ -109,8 +109,6 @@ export interface WorkmapThread {
   readonly state: WorkmapThreadState;
   /** The mark that shows it, which also says when its goals are held up. */
   readonly status: WorkStatus;
-  /** Its environment can be reached, so its state describes now. */
-  readonly live: boolean;
   /** The initiative's lead thread. */
   readonly lead: boolean;
   /** The parent this subagent or delegated thread sits under, when the map shows it. */
@@ -282,7 +280,7 @@ export function buildWorkmap(input: {
   readonly activities: ReadonlyMap<string, ThreadActivity>;
   /** The environments that show waiting cards; the others keep their questions to themselves. */
   readonly questionsOn: ReadonlyArray<EnvironmentId>;
-  /** The environments that can be reached; what the others say is what was last known. */
+  /** The environments that can be reached. What the others asked may be answered by now. */
   readonly live: ReadonlySet<EnvironmentId>;
 }): WorkmapModel {
   const entries = new Map<string, ThreadEntry>();
@@ -339,15 +337,14 @@ export function buildWorkmap(input: {
     const root = rootOf(entry);
     if (!matchesScope(root.input, input.scope)) continue;
     const thread = entry.input;
-    const questionsOn = input.questionsOn.includes(thread.environmentId);
-    const openQuestions =
-      questionsOn && input.live.has(thread.environmentId) ? openQuestionCount(thread) : 0;
-    const activity = input.activities.get(entry.key);
     const live = input.live.has(thread.environmentId);
-    const needsYou = threadNeedsUser(thread, questionsOn);
+    const questionsOn = live && input.questionsOn.includes(thread.environmentId);
+    const openQuestions = questionsOn ? openQuestionCount(thread) : 0;
+    const activity = input.activities.get(entry.key);
     const finished = hasUnseenCompletion({ ...thread, latestRun: thread.latestRun ?? null });
-    const known = resolveState(thread, live && needsYou, activity);
-    const state = !live && known === "idle" && (needsYou || finished) ? "unknown" : known;
+    const asks = threadNeedsUser(thread, input.questionsOn.includes(thread.environmentId));
+    const known = resolveState(thread, live && asks, activity);
+    const state = !live && known === "idle" && (asks || finished) ? "unknown" : known;
     if (state === "settled" && !input.showSettled && entry.key !== input.focusKey) {
       hiddenSettledCount += 1;
       continue;
@@ -386,16 +383,14 @@ export function buildWorkmap(input: {
         ref: scopeThreadRef(thread.environmentId, thread.id),
         title: thread.title,
         state,
-        live,
         status:
           state === "settled"
             ? "open"
             : (threadWorkStatus({
-                needsYou,
+                needsYou: state === "needs-you",
                 activity,
-                finished: known === "idle" && finished,
+                finished: state === "idle" && finished,
                 goals: goals.filter(({ status }) => !goalFinished(status)),
-                live,
               }) ?? "open"),
         lead: placement?.lead === true && root === entry,
         workItems,

@@ -18,14 +18,14 @@ const DOT = LENGTH / 20;
 export function SidebarArcMark({
   goals,
   status,
-  lastKnown,
+  lastKnown = false,
   onClick,
 }: {
   goals: ArcGoals;
   /** How the arc is going, in words. */
   status: readonly string[];
-  /** Its computer is out of reach, so the ring is drawn without its color. */
-  lastKnown: boolean;
+  /** Drawn without its color, as its computer does not answer. */
+  lastKnown?: boolean | undefined;
   onClick: () => void;
 }) {
   const counted = goals.total > 0;
@@ -74,16 +74,16 @@ export function SidebarArcMark({
 }
 
 /** A folder's mark, open or closed as the folder is. */
-export function SidebarFolderMark({ open, live }: { open: boolean; live: boolean }) {
+export function SidebarFolderMark({ open, lastKnown }: { open: boolean; lastKnown: boolean }) {
   const Icon = open ? FolderOpenIcon : FolderIcon;
   return (
     <Tooltip>
       <TooltipTrigger render={<span className="flex shrink-0" />}>
-        <Icon aria-hidden className={cn("size-3.5", !live && "opacity-60")} />
+        <Icon aria-hidden className={cn("size-3.5", lastKnown && "opacity-60")} />
       </TooltipTrigger>
       <TooltipPopup side="top">
         <p>Folder: keeps arcs and threads together.</p>
-        {live ? null : <p>{LAST_KNOWN}</p>}
+        {lastKnown ? <p>{LAST_KNOWN}</p> : null}
       </TooltipPopup>
     </Tooltip>
   );

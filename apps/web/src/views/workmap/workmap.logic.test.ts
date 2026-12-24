@@ -450,28 +450,19 @@ describe("buildWorkmap thread state", () => {
     );
   });
 
-  it("keeps what held a thread up on a computer out of reach, but not what it asked", () => {
-    const arc = group(1);
-    const paused = group(2, { kind: "goal", parentId: arc.id, status: "paused" });
+  it("says neither that a thread out of reach asks nor that it has news", () => {
     const ended = { status: "completed", completedAt: "2026-01-01T02:00:00.000Z" } as never;
     const threads = [
-      thread("held", { runtime: null, latestRun: ended, lastVisitedAt: time }),
+      thread("ended", { runtime: null, latestRun: ended, lastVisitedAt: time }),
       thread("asks", { runtime: null, waitingCounts: { question: 2, task: 0 } }),
     ];
-    const away = {
-      activities: activitiesOf(threads, []),
-      live: new Set<EnvironmentId>(),
-    };
-    const groups = projection([arc, paused], [member(paused, "held")]);
-    const known = build(threads, { ...away, groups });
-    expect(row(known, "held")).toMatchObject({ status: "paused", live: false });
-    expect(row(known, "asks")).toMatchObject({
-      state: "unknown",
-      status: "open",
-      openQuestions: 0,
-    });
-    // Its ended turn may have been read by now, so it is not called news.
-    expect(row(build(threads, away), "held")).toMatchObject({ state: "unknown", status: "open" });
+    const away = build(threads, { activities: activitiesOf(threads, []), live: new Set() });
+    for (const title of ["ended", "asks"])
+      expect(row(away, title)).toMatchObject({
+        state: "unknown",
+        status: "open",
+        openQuestions: 0,
+      });
   });
 
   it("counts open questions from the rows when the server sent no counts", () => {

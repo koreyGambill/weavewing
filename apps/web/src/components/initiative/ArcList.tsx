@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
 import { goalFinished } from "@weave/client-runtime/goals";
-import { isLastKnown, LAST_KNOWN, WORK_STATUS } from "@weave/client-runtime/work-status";
+import { WORK_STATUS } from "@weave/client-runtime/work-status";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { memo, useId, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
@@ -69,7 +69,7 @@ export const ArcBranch = memo(function ArcBranch({
   onFinished: (section: InitiativeSection, shown: boolean) => void;
   onFocusRow: (row: string) => void;
 }) {
-  const { section, lines, own, unsure, live } = view;
+  const { section, lines, own, unsure } = view;
   const { key, initiative, rows, environmentLabel } = section;
   const progress = arcProgress(rows);
   const finished = rows.filter(({ goal }) => goalFinished(goal.status)).length;
@@ -82,7 +82,7 @@ export const ArcBranch = memo(function ArcBranch({
     progress.text,
   ].filter((text) => text !== false);
   // With nothing known to wait, an arc must not look clear when that cannot be known.
-  const doubt = asks === 0 && unsure && !open && live;
+  const doubt = asks === 0 && unsure && !open;
   const rowProps = (line = "") => {
     const id = arcRowId(key, line);
     return { id, arc: key, tabbable: tabRow === id, onFocusRow };
@@ -99,7 +99,6 @@ export const ArcBranch = memo(function ArcBranch({
           environmentLabel && `on ${environmentLabel}`,
           ...standing,
           doubt && "questions may be missing",
-          !live && LAST_KNOWN,
         ]
           .filter(Boolean)
           .join(", ")}
@@ -111,12 +110,11 @@ export const ArcBranch = memo(function ArcBranch({
       >
         <Tooltip>
           <TooltipTrigger render={<span className="flex min-w-0" />}>
-            <ArcName live={live}>{initiative.name}</ArcName>
+            <ArcName>{initiative.name}</ArcName>
           </TooltipTrigger>
           <TooltipPopup side="bottom" className="max-w-80 break-words">
             <p className="font-medium">{initiative.name}</p>
             {environmentLabel && <p>On {environmentLabel}</p>}
-            {!live && <p>{LAST_KNOWN}</p>}
           </TooltipPopup>
         </Tooltip>
         {/* Only what the arc's name leaves free. One that does not fit wraps out of sight whole. */}
@@ -124,9 +122,6 @@ export const ArcBranch = memo(function ArcBranch({
           <span className="h-6 w-0" />
           <span className="whitespace-nowrap">{computer}</span>
         </span>
-        {!live && (
-          <span className="shrink-0 text-2xs leading-6 text-muted-foreground">offline</span>
-        )}
         {doubt && (
           <Tooltip>
             <TooltipTrigger
@@ -148,7 +143,6 @@ export const ArcBranch = memo(function ArcBranch({
             goals={progress}
             // The ring itself says that there are no goals yet.
             status={progress.total > 0 ? standing : standing.slice(0, -1)}
-            live={live}
             onClick={passOn}
           />
         </span>
@@ -186,7 +180,6 @@ export const ArcBranch = memo(function ArcBranch({
                 key={goal.id}
                 {...rowProps(goal.id)}
                 {...line}
-                live={live}
                 detailed={detailed}
                 selected={goal.id === selected}
                 onPress={() => onGoal(section, goal.id)}
@@ -284,10 +277,9 @@ function GoalLine({
   status,
   statusText,
   note,
-  live,
   detailed,
   ...rowProps
-}: ArcLine & { live: boolean; detailed: boolean } & Pick<
+}: ArcLine & { detailed: boolean } & Pick<
     RowProps,
     "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress"
   >) {
@@ -296,11 +288,11 @@ function GoalLine({
     <Row
       {...rowProps}
       level={depth + 2}
-      label={`${goal.name}, ${(live ? WORK_STATUS[status].word : statusText).toLowerCase()}`}
+      label={`${goal.name}, ${WORK_STATUS[status].word.toLowerCase()}`}
       note={note && <NoteLine note={note} detailed={detailed} />}
     >
       <span className="flex h-5 items-center">
-        <WorkStatusMark status={status} text={statusText} lastKnown={isLastKnown(status, live)} />
+        <WorkStatusMark status={status} text={statusText} />
       </span>
       <Clip
         text={goal.name}

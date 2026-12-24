@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey } from "@weave/client-runtime/environment";
+import { isLastKnown } from "@weave/client-runtime/goals";
 import type { EnvironmentProject } from "@weave/client-runtime/state/models";
 import {
   CommandId,
@@ -19,13 +20,11 @@ import { LEGACY_THREAD_GROUPS_KEY } from "../../hooks/carryOverSidebar";
 import { updateSidebarSetting } from "../../hooks/useSidebarList";
 import {
   groupEnvironment,
-  groupProjectionsAtom,
+  sidebarGroupProjectionsAtom,
   importableGroupEnvironmentsAtom,
   writableGroupEnvironmentsAtom,
 } from "../../state/groups";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useLiveShellEnvironments } from "../initiative/state";
-import { liveProjectionsLast } from "./sidebarArcs.logic";
 import { reportGroupMutation, useGroupMutation } from "./useGroupMutation";
 import { EMPTY_SIDEBAR_THREAD_GROUPS, SidebarThreadGroups } from "./sidebarThreadGroups.logic";
 
@@ -95,9 +94,11 @@ export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
     EMPTY_SIDEBAR_THREAD_GROUPS,
     SidebarThreadGroups,
   );
-  const projections = liveProjectionsLast(
-    useAtomValue(groupProjectionsAtom),
-    useLiveShellEnvironments(),
+  // The arcs of a computer that answers go first, before those of a copy with the same ids.
+  const projections = new Map(
+    [...useAtomValue(sidebarGroupProjectionsAtom)].toSorted(
+      ([, a], [, b]) => Number(a.groups.some(isLastKnown)) - Number(b.groups.some(isLastKnown)),
+    ),
   );
   const writable = useAtomValue(writableGroupEnvironmentsAtom);
   const importable = useAtomValue(importableGroupEnvironmentsAtom);
@@ -109,7 +110,8 @@ export function useServerThreadGroups(projects: readonly EnvironmentProject[]) {
   useEffect(() => {
     if (legacy.groups.length === 0) return;
     for (const environmentId of importable) {
-      if (!projections.has(environmentId)) continue;
+      const groups = projections.get(environmentId)?.groups;
+      if (!groups || groups.some(isLastKnown)) continue;
       const key = `weave:sidebar:groups-import:v1:${environmentId}`;
       const receipt = localStorage.getItem(key);
       if (receipt === "done" || importInFlight.has(environmentId)) continue;

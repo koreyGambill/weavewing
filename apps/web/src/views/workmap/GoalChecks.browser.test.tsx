@@ -1,12 +1,12 @@
 import { EnvironmentId, Group, GroupError, GroupId } from "@weave/contracts";
 import { Cause, Schema } from "effect";
-import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { GoalChecks } from "./GoalChecks";
 
-const rpc = vi.hoisted(() => ({ dispatch: vi.fn(), allowed: true, connected: true }));
+const rpc = vi.hoisted(() => ({ dispatch: vi.fn(), allowed: true }));
 vi.mock(import("../../state/groups"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -17,21 +17,6 @@ vi.mock(import("../../state/groups"), async (original) => {
       dispatch: {
         ...actual.groupEnvironment.dispatch,
         permissionAtom: () => Atom.make(rpc.allowed),
-      },
-    },
-  };
-});
-vi.mock(import("../../state/presentation"), async (original) => {
-  const { Atom } = await import("effect/reactivity");
-  const actual = await original();
-  const reachable = Atom.make(["local" as EnvironmentId]);
-  const unreachable = Atom.make<EnvironmentId[]>([]);
-  return {
-    ...actual,
-    environmentSummaries: {
-      ...actual.environmentSummaries,
-      get connectedEnvironmentIdsAtom() {
-        return rpc.connected ? reachable : unreachable;
       },
     },
   };
@@ -225,13 +210,8 @@ it("keeps the last recorded outcome visible when a quick check fails", async () 
   });
 });
 
-it.each([
-  { when: "with read-only permission", allowed: false, connected: true },
-  { when: "while its computer is offline", allowed: true, connected: false },
-])("allows only inspection $when", async ({ allowed, connected }) => {
-  setup(allowed);
-  rpc.connected = connected;
-  onTestFinished(() => void (rpc.connected = true));
+it("allows inspection with read-only permission", async () => {
+  setup(false);
   await using screen = await render(
     <GoalChecks
       initiativeId={initiativeId}

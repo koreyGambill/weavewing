@@ -1,7 +1,6 @@
 import { createArcReader } from "@weave/client-runtime/arc-reader";
 import {
   goalAsks,
-  goalIsLive,
   goalWorkStatus,
   goalWorkStatusText,
   type GoalAsk,
@@ -44,8 +43,6 @@ export interface ArcView {
   readonly blocked: number;
   /** Some questions here cannot be read, so their number may be short. */
   readonly unsure: boolean;
-  /** Its computer can be reached; without it, its goals stand as they were last known. */
-  readonly live: boolean;
   /** Threads are not here yet. They load once the arc is open, so until then this says little. */
   readonly unloaded: boolean;
 }
@@ -92,12 +89,11 @@ export function arcView(
       return {
         row,
         status,
-        statusText: goalWorkStatusText(row, status, scope.live),
+        statusText: goalWorkStatusText(row, status),
         note: goalNote(row, status, goalAsks(row, context)),
       };
     }),
     own,
-    live: goalIsLive(initiative, scope.live),
     needsYou: needsYou.length,
     blocked: blocked.length,
     unsure: unreadable !== null || unavailable.some(({ reason }) => reason !== "not loaded"),
@@ -164,7 +160,6 @@ function sameView(a: ArcView, b: ArcView) {
     a.section.closed === b.section.closed &&
     a.section.environmentLabel === b.section.environmentLabel &&
     a.unsure === b.unsure &&
-    a.live === b.live &&
     a.needsYou === b.needsYou &&
     a.blocked === b.blocked &&
     a.unloaded === b.unloaded &&

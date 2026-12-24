@@ -3,12 +3,8 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import type { EnvironmentId } from "@weave/contracts";
 import { arcKey } from "@weave/client-runtime/state/thread-standings";
 import { threadAsks, withThreadActivity } from "@weave/client-runtime/thread-activity";
-import {
-  isLastKnown,
-  LAST_KNOWN,
-  threadWorkStatus,
-  workStatusText,
-} from "@weave/client-runtime/work-status";
+import { isLastKnown } from "@weave/client-runtime/goals";
+import { LAST_KNOWN, threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import * as Equal from "effect/Equal";
 import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import {
@@ -156,17 +152,20 @@ export function useThreadStates(threads: readonly Thread[], waitingCards: Readon
     const running = status === "working" || status === "preparing";
     const need = sidebarThreadNeed(seen, status, waitingCards.has(thread.environmentId));
     const live = liveEnvironments.has(thread.environmentId);
+    const worksOn = (arcsOn ? goals.get(key) : undefined) ?? [];
+    const state = threadWorkStatus({
+      needsYou: need !== null,
+      activity: running ? "working" : activity,
+      finished: status === "ready" && hasUnseenCompletion(seen),
+      goals: worksOn,
+      live,
+    });
+    const halts = worksOn.filter((goal) => goal.status === state);
     return {
       of: thread,
       need: live ? need : null,
-      live,
-      state: threadWorkStatus({
-        needsYou: need !== null,
-        activity: running ? "working" : activity,
-        finished: status === "ready" && hasUnseenCompletion(seen),
-        goals: (arcsOn ? goals.get(key) : undefined) ?? [],
-        live,
-      }),
+      lastKnown: halts.length > 0 && halts.every(isLastKnown),
+      state,
       running,
     };
   });
@@ -177,7 +176,12 @@ export function useNeeds(threads: readonly Thread[], waitingCards: ReadonlySet<s
   const states = useThreadStates(threads, waitingCards);
   const needs = states.flatMap(({ of, need }) => (need === null ? [] : [{ of, need }]));
   return {
-    symbols: states.map(({ of, state, running, live }) => ({ thread: of, state, running, live })),
+    symbols: states.map(({ of, state, running, lastKnown }) => ({
+      thread: of,
+      state,
+      running,
+      lastKnown,
+    })),
     needs,
     urgent: mostUrgentNeed(needs),
     needKeys: needs.map(({ of }) => threadKeyOf(of)),
@@ -201,12 +205,7 @@ function SymbolGlyph({ symbol, quiet }: { symbol: SidebarArcSymbol<Thread>; quie
         className={cn("size-3.5", state === null && "opacity-60")}
       />
       {mark === null ? null : (
-        <WorkStatusMark
-          status={mark}
-          size="xs"
-          decorative
-          lastKnown={isLastKnown(mark, symbol.live)}
-        />
+        <WorkStatusMark status={mark} size="xs" decorative lastKnown={symbol.lastKnown} />
       )}
     </span>
   );
@@ -233,8 +232,9 @@ function SymbolButton({
   /** Makes it a row of its own for the arrow keys. */
   row?: { readonly id: string; readonly parent: string } | undefined;
 }) {
-  const { thread, state, live } = symbol;
-  const label = state === null ? null : workStatusText(state, live);
+  const { thread, state, lastKnown } = symbol;
+  const word = state === "open" ? "State unknown" : state && WORK_STATUS[state].word;
+  const label = lastKnown ? `${word}, last known` : word;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -393,13 +393,22 @@ function ArcCount({
   );
 }
 
+const blockedText = (count: number, lastKnown: boolean) =>
+  `${count} blocked${lastKnown ? ", last known" : ""}`;
+
 /** An arc's name as every list of arcs writes it: on one line, in the color of its line. */
-export function ArcName({ live, children }: { live: boolean; children: string }) {
+export function ArcName({
+  lastKnown = false,
+  children,
+}: {
+  lastKnown?: boolean | undefined;
+  children: string;
+}) {
   return (
     <span
       className={cn(
         "min-w-0 truncate text-sm leading-6 font-semibold tracking-tight",
-        live ? "text-sidebar-arc-name" : "text-sidebar-muted-foreground",
+        lastKnown ? "text-sidebar-muted-foreground" : "text-sidebar-arc-name",
       )}
     >
       {children}
@@ -415,7 +424,7 @@ export function ArcMarks({
   blocked,
   goals,
   status,
-  live,
+  lastKnown = false,
   onClick,
 }: {
   needsYou: number;
@@ -425,8 +434,8 @@ export function ArcMarks({
   goals: { readonly done: number; readonly total: number };
   /** How the arc is going, in words. */
   status: readonly string[];
-  /** Whether the arc's computer can be reached; without it, its goals are the last known ones. */
-  live: boolean;
+  /** Its computer does not answer, so this is how it last stood. */
+  lastKnown?: boolean | undefined;
   /** The marks sit above the heading's own click target, so they pass clicks on. */
   onClick: () => void;
 }) {
@@ -442,14 +451,14 @@ export function ArcMarks({
       <ArcCount
         status="blocked"
         count={blocked}
-        text={workStatusText("blocked", live, `${blocked} blocked`)}
-        lastKnown={!live}
+        text={blockedText(blocked, lastKnown)}
+        lastKnown={lastKnown}
         onClick={onClick}
       />
       <SidebarArcMark
         goals={goals}
-        status={live ? status : [...status, LAST_KNOWN]}
-        lastKnown={!live}
+        status={lastKnown ? [...status, LAST_KNOWN] : status}
+        lastKnown={lastKnown}
         onClick={onClick}
       />
     </>
@@ -486,12 +495,12 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
     goals: arc.goals,
     paused: group.status === "paused",
   }).map(({ text }) => text);
-  const live = useLiveShellEnvironments().has(group.homeProject.environmentId);
+  const lastKnown = isLastKnown(group);
   const details = sidebarArcDetails({
     needs: facts.needs.map(({ of, need }) => ({ title: of.title, need })),
-    goals: live ? arc.goals.open : arc.goals.open.filter(({ status }) => status !== "needs_you"),
+    goals: arc.goals.open,
   });
-  if (!live) details.push(LAST_KNOWN);
+  if (lastKnown) details.push(LAST_KNOWN);
   const holdsOpenThread = props.openThreadOutline !== undefined;
   const symbols = collapsed && fields.symbols ? orderArcSymbols(facts.symbols) : [];
   const toggle = () => props.onToggle(arc.id);
@@ -536,7 +545,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
               />
             }
           >
-            <ArcName live={live}>{group.name}</ArcName>
+            <ArcName lastKnown={lastKnown}>{group.name}</ArcName>
           </TooltipTrigger>
           <TooltipPopup side="right" align="start" className="max-w-80">
             <p className="font-medium">{group.name}</p>
@@ -571,7 +580,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           blocked={blocked}
           goals={arc.goals}
           status={summary}
-          live={live}
+          lastKnown={lastKnown}
           onClick={toggle}
         />
       </div>
@@ -731,7 +740,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
     }).map(({ id }) => id),
   ]).size;
   const blocked = new Set(asks.flatMap((arc) => arc.blocked)).size;
-  const live = useLiveShellEnvironments().has(area.group.homeProject.environmentId);
+  const lastKnown = isLastKnown(area.group);
   const [part] = sidebarArcSummary({
     ...facts,
     needsYou,
@@ -746,7 +755,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
       <span
         className={cn(
           "shrink-0 text-xs leading-5",
-          SUMMARY_CLASS_NAME[part.tone === "blocked" && !live ? "quiet" : part.tone],
+          SUMMARY_CLASS_NAME[part.tone === "blocked" && lastKnown ? "quiet" : part.tone],
         )}
       >
         {part.text}
@@ -787,7 +796,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
           aria-current={props.openThreadOutline !== undefined || undefined}
           aria-label={name}
           aria-description={
-            [collapsed && needsYou > 0 && "Needs you", !live && LAST_KNOWN]
+            [collapsed && needsYou > 0 && "Needs you", lastKnown && LAST_KNOWN]
               .filter(Boolean)
               .join(". ") || undefined
           }
@@ -807,8 +816,8 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
           {/* The count wraps out of sight before the name loses a letter. */}
           <span className="flex h-6 min-w-0 flex-wrap items-center justify-center gap-x-2 overflow-hidden leading-6">
             <span className="flex max-w-full min-w-0 items-center gap-1.5 px-1">
-              <SidebarFolderMark open={!collapsed} live={live} />
-              {live ? (
+              <SidebarFolderMark open={!collapsed} lastKnown={lastKnown} />
+              {!lastKnown ? (
                 <span className="min-w-0 truncate">{name}</span>
               ) : (
                 <Tooltip>
@@ -836,8 +845,8 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
                       symbols,
                       status: "blocked",
                       count: blocked,
-                      text: workStatusText("blocked", live, `${blocked} blocked`),
-                      lastKnown: !live,
+                      text: blockedText(blocked, lastKnown),
+                      lastKnown,
                     }}
                   />
                 </>

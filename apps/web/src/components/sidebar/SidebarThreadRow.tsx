@@ -5,15 +5,10 @@ import { scratchThreadFolder } from "@weave/client-runtime/state/projects";
 import { fileBasename } from "@weave/shared/path";
 import { ThreadGlyph } from "../ThreadGlyph";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
-import { goalReason } from "@weave/client-runtime/goals";
+import { goalReason, isLastKnown } from "@weave/client-runtime/goals";
 import { withThreadActivity } from "@weave/client-runtime/thread-activity";
 import { useThreadActivity } from "../../state/threadStandings";
-import {
-  isLastKnown,
-  threadWorkStatus,
-  WORK_STATUS,
-  workStatusText,
-} from "@weave/client-runtime/work-status";
+import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import { useLiveShellEnvironments } from "../initiative/state";
 import { useOpenGoals } from "./useOpenGoals";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -885,7 +880,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   });
   const halted =
     mark === "blocked" || mark === "paused"
-      ? (goals.find((goal) => goal.status === mark) ?? null)
+      ? (goals.find((goal) => goal.status === mark && !isLastKnown(goal)) ??
+        goals.find((goal) => goal.status === mark) ??
+        null)
       : null;
   const haltReason = halted && (goalReason(halted)?.reason ?? null);
   const showsWoke = isWoke && status === "ready" && need === null;
@@ -922,15 +919,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     mark === null
       ? undefined
       : halted
-        ? workStatusText(
-            mark,
-            live,
-            [WORK_STATUS[mark].word, haltReason].filter(Boolean).join(": "),
-          )
+        ? [WORK_STATUS[mark].word, haltReason].filter(Boolean).join(": ") +
+          (isLastKnown(halted) ? " (last known)" : "")
         : need
           ? `${WORK_STATUS[mark].word}: ${need.text}`
           : mark === "open"
-            ? workStatusText(mark, live)
+            ? "State unknown, its computer is offline"
             : (waitDetail ?? statusLabel ?? undefined);
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -1613,7 +1607,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               </span>
             )}
             {showsMark ? (
-              <WorkStatusMark status={mark} text={markText} lastKnown={isLastKnown(mark, live)} />
+              <WorkStatusMark
+                status={mark}
+                text={markText}
+                lastKnown={halted !== null && isLastKnown(halted)}
+              />
             ) : null}
           </div>
           <div

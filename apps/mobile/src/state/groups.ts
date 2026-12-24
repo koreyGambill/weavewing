@@ -1,16 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
 import {
-  createGroupSubscriptionAtoms,
-  createLastKnownGroupsAtom,
-} from "@weave/client-runtime/state/groups";
-import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
-import { sessionDeniesScope } from "@weave/client-runtime/state/session";
+  createEnvironmentGuardedRpcQueryAtomFamily,
+  createEnvironmentRpcSubscriptionAtomFamily,
+} from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationReadScope,
   WS_METHODS,
   type EnvironmentId,
   type GroupId,
+  type GroupProjection,
 } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -23,10 +22,11 @@ import { environmentSession, sessionHasScope, useEnvironmentScope } from "./sess
 import { environmentShell } from "./shell";
 
 // One subscription per environment, shared by every thread screen that reads it.
-const { live: groupProjectionLive, savedAtom } = createGroupSubscriptionAtoms(
-  connectionAtomRuntime,
-  "mobile:groups:projection",
-);
+const groupProjectionLive = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+  label: "mobile:groups:projection",
+  tag: WS_METHODS.groupsSubscribe,
+  idleTtlMs: 0,
+});
 
 /** An environment's initiatives, goals and memberships, or null until it is readable. */
 export function useGroupProjection(environmentId: EnvironmentId) {
@@ -35,25 +35,19 @@ export function useGroupProjection(environmentId: EnvironmentId) {
     .data;
 }
 
-/** Each environment's groups, the last known ones while it is offline. */
-export const groupProjectionsAtom = createLastKnownGroupsAtom({
-  enabledEnvironmentIdsAtom: Atom.make((get) => [
-    ...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)),
-  ]),
-  savedAtom,
-  read: (get, environmentId) => {
+/** Every readable environment's groups, for what a list says about its threads. */
+export const groupProjectionsAtom = Atom.make((get) => {
+  const projections = new Map<EnvironmentId, GroupProjection>();
+  for (const environmentId of get(connectedEnvironmentIdsAtom)) {
     const session = get(environmentSession.sessionStateAtom(environmentId));
-    if (sessionDeniesScope(session, AuthOrchestrationReadScope)) return "denied";
-    if (
-      !get(connectedEnvironmentIdsAtom).includes(environmentId) ||
-      !sessionHasScope(session, AuthOrchestrationReadScope)
-    )
-      return null;
-    return Option.getOrNull(
+    if (!sessionHasScope(session, AuthOrchestrationReadScope)) continue;
+    const projection = Option.getOrNull(
       AsyncResult.value(get(groupProjectionLive({ environmentId, input: {} }))),
     );
-  },
-});
+    if (projection !== null) projections.set(environmentId, projection);
+  }
+  return projections;
+}).pipe(Atom.withLabel("mobile:group-projections"));
 
 const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "mobile:groups:history",

@@ -3,13 +3,7 @@ import { goalAskDetail, GOAL_ASK_ACTION, type GoalAsk } from "@weave/client-runt
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import {
-  isLastKnown,
-  LAST_KNOWN,
-  threadWorkStatus,
-  WORK_STATUS,
-  workStatusText,
-} from "@weave/client-runtime/work-status";
+import { threadWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import type { EnvironmentId, Group, GroupHistoryPage, GroupId } from "@weave/contracts";
 import {
   CheckIcon,
@@ -138,12 +132,7 @@ export function ArcSummary({
     )
     .toSorted((a, b) => Date.parse(b.record.recordedAt) - Date.parse(a.record.recordedAt));
   const offline = section.activity === "Activity offline";
-  const { own, unsure, unloaded, live } = arcView(
-    section,
-    threads,
-    scope,
-    useAtomValue(knownGroupsAtom),
-  );
+  const { own, unsure, unloaded } = arcView(section, threads, scope, useAtomValue(knownGroupsAtom));
   return (
     <article aria-label={initiative.name} className="min-w-0 space-y-6">
       <header>
@@ -154,11 +143,7 @@ export function ArcSummary({
           <span className="flex h-7 items-center">
             <SidebarArcMark
               goals={progress}
-              status={[
-                ...(progress.total > 0 ? [progress.text] : []),
-                ...(live ? [] : [LAST_KNOWN]),
-              ]}
-              lastKnown={!live}
+              status={progress.total > 0 ? [progress.text] : []}
               onClick={() => {}}
             />
           </span>
@@ -168,7 +153,6 @@ export function ArcSummary({
           <Objective {...{ environmentId, initiative, canEdit }} />
           <p className="pt-1 text-sm text-muted-foreground">
             <span className="inline-block first-letter:uppercase">{progress.text}</span>
-            {live || " when last known"}
             {working > 0 &&
               ` · ${working === 1 ? "1 thread working" : `${working} threads working`} now`}
           </p>
@@ -656,14 +640,13 @@ function ArcThreads({
 function ThreadItem({ row: { member, shell, activity: activeAt } }: { row: ThreadRow }) {
   const goals = useOpenGoals(shell);
   const activity = useThreadActivity(shell);
-  const live = useLiveShellEnvironments().has(member.thread.environmentId);
   const pill = shell ? resolveThreadStatusPill({ thread: shell, activity }) : null;
   const status = threadWorkStatus({
     needsYou: pill?.status === "needs you",
     activity,
     finished: pill?.status === "new reply",
     goals,
-    live,
+    live: useLiveShellEnvironments().has(member.thread.environmentId),
   });
   const settled = !shell || shell.archivedAt !== null || shell.settledOverride === "settled";
   // A held-up goal says more than what its thread last did.
@@ -675,11 +658,7 @@ function ThreadItem({ row: { member, shell, activity: activeAt } }: { row: Threa
         : (pill?.label ?? (settled ? "Settled" : "Idle"));
   return (
     <li className="flex items-center gap-2 py-1 text-sm">
-      <WorkStatusMark
-        status={status ?? "open"}
-        text={status === null ? word : workStatusText(status, live, word)}
-        lastKnown={isLastKnown(status, live)}
-      />
+      <WorkStatusMark status={status ?? "open"} text={word} />
       <span className="min-w-0 flex-1 truncate">
         <ThreadLink thread={member.thread} title={shell?.title ?? "Open thread"} />
       </span>

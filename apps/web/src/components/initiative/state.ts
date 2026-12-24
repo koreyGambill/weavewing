@@ -18,7 +18,6 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { useClientSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
-import { environmentSummaries } from "../../state/presentation";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { archivedThreadTitles, goalArchiveEnvironments } from "@weave/client-runtime/goal-brief";
@@ -206,11 +205,8 @@ export function useLinkedThreadFamilies(
   }, [held]);
 }
 
-/** The grant outlives a lost connection, but a change to what was last known would not arrive. */
 export function useCanEditGoals(environmentId: EnvironmentId | null) {
-  const allowed = useAtomValue(groupEnvironment.dispatch.permissionAtom(environmentId));
-  const connected = useAtomValue(environmentSummaries.connectedEnvironmentIdsAtom);
-  return allowed && environmentId !== null && connected.includes(environmentId);
+  return useAtomValue(groupEnvironment.dispatch.permissionAtom(environmentId));
 }
 
 const isGroupError = Schema.is(GroupError);

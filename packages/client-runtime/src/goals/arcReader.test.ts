@@ -61,7 +61,6 @@ const group = (n: number, parent: number | null, extra: object = {}) =>
     status: null,
     statusChangedAt: null,
     leadThread: null,
-    homeProject: { environmentId: home },
     ...extra,
   }) as unknown as Group;
 const link = (n: number, environmentId: EnvironmentId, id: string, extra: object = {}) =>

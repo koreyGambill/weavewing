@@ -1839,7 +1839,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const groupRecords = Array.from(serverGroups.projections.values()).flatMap(
     (projection) => projection.groups,
   );
-  const groupRecordsById = new Map<string, Group>(groupRecords.map((group) => [group.id, group]));
+  const groupRecordsById = new Map<string, Group>(
+    // The first with an id counts, as it does in the list.
+    groupRecords.toReversed().map((group) => [group.id, group]),
+  );
   const [storedInitiativeFilter, setInitiativeFilter] = useLocalStorage(
     INITIATIVE_FILTER_KEY,
     null,

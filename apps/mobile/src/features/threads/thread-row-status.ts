@@ -1,9 +1,4 @@
-import {
-  isLastKnown,
-  threadWorkStatus,
-  workStatusText,
-  type WorkStatus,
-} from "@weave/client-runtime/work-status";
+import { threadWorkStatus, type WorkStatus } from "@weave/client-runtime/work-status";
 import type { ThreadActivity } from "@weave/client-runtime/thread-activity";
 import type { Group } from "@weave/contracts";
 
@@ -48,8 +43,6 @@ export function threadRowStatusPresentation(
   goals: ReadonlyArray<Pick<Group, "status">> = [],
   /** What it and its helpers do, when its computer can say. */
   activity?: ThreadActivity,
-  /** Whether its computer can be reached. */
-  live = true,
 ) {
   const own = STATUS_LABEL_BY_STATUS[status] ?? (isUnread ? NEW_REPLY_LABEL : undefined);
   const standing = threadWorkStatus({
@@ -57,7 +50,6 @@ export function threadRowStatusPresentation(
     activity: own?.status === "working" || own?.status === "waiting" ? own.status : activity,
     finished: own?.status === "new reply",
     goals,
-    live,
   });
   const marker =
     standing === "blocked" || standing === "paused"
@@ -66,17 +58,11 @@ export function threadRowStatusPresentation(
         ? UNKNOWN_LABEL
         : own;
   if (!marker) return undefined;
-  const lastKnown = isLastKnown(marker.status, live);
   const label = marker.status === "working" && activeGoal ? "Goal" : marker.label;
   return {
     ...marker,
     label,
-    lastKnown,
-    className: lastKnown ? HALTED_LABEL.paused.className : marker.className,
-    accessibilityLabel: workStatusText(
-      marker.status,
-      live,
+    accessibilityLabel:
       label ?? (marker.status === "waiting" ? (waitDetail ?? "Waiting") : "Working"),
-    ),
   };
 }

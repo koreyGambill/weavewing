@@ -121,7 +121,6 @@ import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 
 import { threadRowStatusPresentation } from "./thread-row-status";
 import { withThreadActivity } from "@weave/client-runtime/thread-activity";
-import { useLiveShellEnvironments } from "../../state/groups";
 import { useOpenGoals, useThreadActivity } from "../../state/thread-standings";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import { WorkStatusMark } from "./WorkStatusMark";
@@ -632,15 +631,10 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
-function HeldUpMark(props: {
-  readonly status: WorkStatus;
-  readonly lastKnown: boolean;
-  readonly selected: boolean;
-}) {
+function HeldUpMark(props: { readonly status: WorkStatus; readonly selected: boolean }) {
   return (
     <WorkStatusMark
       status={props.status}
-      lastKnown={props.lastKnown}
       size={13}
       tintClassName={props.selected ? selectedThreadRowColors.iconTintClassName : undefined}
     />
@@ -789,7 +783,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     waitDetail,
     useOpenGoals(thread),
     activity,
-    useLiveShellEnvironments().has(thread.environmentId),
   );
   const glyphWorking = status === "working";
   // What outlives a snooze, a settle or the Woke bell: it still holds the work up.
@@ -1475,7 +1468,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 type="monochrome"
               />
             ) : null}
-            {showsWoke && heldUp ? <HeldUpMark {...heldUp} selected={selected} /> : null}
+            {showsWoke && heldUp ? <HeldUpMark status={heldUp.status} selected={selected} /> : null}
             {showsWoke ? (
               <Pressable
                 className="-m-2.5 flex-row items-center gap-1 p-2.5"
@@ -1511,7 +1504,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               <View className="flex-row items-center gap-1">
                 <WorkStatusMark
                   status={statusLabel.status}
-                  lastKnown={statusLabel.lastKnown}
                   size={13}
                   tintClassName={selected ? selectedThreadRowColors.iconTintClassName : undefined}
                 />
@@ -1658,7 +1650,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                       }
                     : {})}
                 />
-                {heldUp ? <HeldUpMark {...heldUp} selected={selected} /> : null}
+                {heldUp ? <HeldUpMark status={heldUp.status} selected={selected} /> : null}
                 {snoozedRow || placements.activityTime !== "hidden" ? (
                   <Text
                     className={cn(
@@ -1778,7 +1770,6 @@ export function RecentThreadRow(
     waitDetail,
     useOpenGoals(thread),
     activity,
-    useLiveShellEnvironments().has(thread.environmentId),
   );
   const timeLabel = relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
@@ -1870,13 +1861,7 @@ export function RecentThreadRow(
             {thread.pinnedAt ? (
               <SymbolView name="pin" size={11} tintColorClassName="accent-icon-muted" />
             ) : null}
-            {statusLabel ? (
-              <WorkStatusMark
-                status={statusLabel.status}
-                lastKnown={statusLabel.lastKnown}
-                size={13}
-              />
-            ) : null}
+            {statusLabel ? <WorkStatusMark status={statusLabel.status} size={13} /> : null}
             <Text
               className={cn(
                 "text-xs tabular-nums",
