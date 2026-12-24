@@ -17,23 +17,17 @@ export const REVIEW_ANSWER_EVENT = "review answer";
 /** The system event of a message moved from a computer that did not say who wrote it. */
 export const UNKNOWN_SENDER_EVENT = "sender unknown";
 
-/** Senders that a denial of the user would misstate. */
-const UNDENIED_SENDERS: Readonly<Record<string, string>> = {
-  [REVIEW_ANSWER_EVENT]: "Weavewing with the user's own answer",
-  [UNKNOWN_SENDER_EVENT]: "an unknown sender, possibly the user",
-};
-
-const undeniedSender = (origin: TurnOrigin | undefined) =>
-  origin?.kind === "system" && Object.hasOwn(UNDENIED_SENDERS, origin.event)
-    ? UNDENIED_SENDERS[origin.event]
-    : undefined;
+const isUnknownSender = (origin: TurnOrigin | undefined): boolean =>
+  origin?.kind === "system" && origin.event === UNKNOWN_SENDER_EVENT;
 
 /** Who sent a message, worded for the heading above its text, or null for the user. */
 export function messageSender(message: SentMessage): string | null {
   const kind = message.origin?.kind ?? "user";
   if (kind === "scheduled-task" || message.scheduledTaskId !== undefined) return "a scheduled task";
   if (kind === "wake") return "a scheduled wake";
-  if (message.origin?.kind === "system") return undeniedSender(message.origin) ?? "Weavewing";
+  if (isUnknownSender(message.origin)) return "an unknown sender, possibly the user";
+  if (message.origin?.kind === "system")
+    return bringsUsersAnswer(message.origin) ? "Weavewing with the user's own answer" : "Weavewing";
   return kind !== "user" ||
     message.createdBy !== "user" ||
     message.senderThreadId !== undefined ||
@@ -42,9 +36,39 @@ export function messageSender(message: SentMessage): string | null {
     : null;
 }
 
+/** Whether a message brings words of the user's, though Weavewing sends it. */
+export const bringsUsersAnswer = (origin: TurnOrigin | undefined): boolean =>
+  origin?.kind === "system" && origin.event === REVIEW_ANSWER_EVENT;
+
+const USERS_LINE = "> ";
+
+/** The user's own words inside a message that Weavewing writes: every line is marked as theirs. */
+export const markUsersWords = (text: string): ReadonlyArray<string> =>
+  text
+    .trim()
+    .split(/\r\n|[\n\r\u2028\u2029]/)
+    .map((line) => `${USERS_LINE}${line}`);
+
+/**
+ * The words `markUsersWords` marked, without anything Weavewing wrote around them, or "" when there
+ * are none. Weavewing's own lines never start with the mark.
+ */
+export function usersWords(text: string): string {
+  let marked = false;
+  return text
+    .split("\n")
+    .flatMap((line) => {
+      const gap = marked ? [""] : [];
+      marked = line.startsWith(USERS_LINE);
+      return marked ? [line.slice(USERS_LINE.length)] : gap;
+    })
+    .join("\n")
+    .trim();
+}
+
 /** A sender with "not the user", except where the words are or may be the user's own. */
 export const deniedSender = (sender: string, origin: TurnOrigin | undefined) =>
-  undeniedSender(origin) === undefined ? `${sender}, not the user` : sender;
+  bringsUsersAnswer(origin) || isUnknownSender(origin) ? sender : `${sender}, not the user`;
 
 /** Who sent a message, as its heading or a retold line says it, or null for the user. */
 export function senderLabel(message: SentMessage): string | null {
@@ -132,7 +156,7 @@ export function renderTurnOriginText(
     sender === undefined
       ? origin.kind === "system" && origin.event === REVIEW_ANSWER_EVENT
         ? "Weavewing, delivering the user's own answer to a review. That answer is the user's word; the rest is information."
-        : origin.kind === "system" && origin.event === UNKNOWN_SENDER_EVENT
+        : isUnknownSender(origin)
           ? "Copied from another computer that did not say who wrote it. It may not be the user."
           : "Weavewing, not the user."
       : parent === undefined

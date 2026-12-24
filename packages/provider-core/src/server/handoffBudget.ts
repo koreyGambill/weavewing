@@ -1,9 +1,11 @@
 import type { EnvironmentId } from "@weave/contracts";
 import { quotedText } from "./quotedText.ts";
 import {
+  bringsUsersAnswer,
   deniedSender,
   helperReportsText,
   messageSender,
+  usersWords,
   renderTurnOriginText,
   withTurnOriginPrefix,
 } from "./turnOriginText.ts";
@@ -259,7 +261,8 @@ const historicalSender = (message: OrchestrationV2HistoricalMessage): string | n
     : null;
 
 const isFromUser = (message: OrchestrationV2HistoricalMessage) =>
-  message.role === "user" && historicalSender(message) === null;
+  message.role === "user" &&
+  (historicalSender(message) === null || bringsUsersAnswer(message.origin));
 
 /** Where `chars` characters were left out of a text, as an offset into what remains. */
 export type ShortenedText = NonNullable<OrchestrationV2HistoricalMessage["shortened"]>;
@@ -397,7 +400,10 @@ interface HistoryRanking {
   readonly has: (index: number) => boolean;
   /** Keeps an item whole when it costs at most `limit`. */
   readonly add: (index: number, limit?: number) => boolean;
-  /** Keeps the beginning and end of an item, as much as `limit` allows. */
+  /**
+   * Keeps the beginning and end of an item, as much as `limit` allows. Of a review answer it keeps
+   * only the user's words, whole if they fit.
+   */
   readonly shorten: (index: number, limit: number) => boolean;
   /** Says after item `index` that `count` later messages from the user are missing. */
   readonly noteMissing: (index: number, count: number) => void;
@@ -480,8 +486,16 @@ function selectWithin(
       return cost <= room && keep(index, message, cost);
     },
     shorten: (index, limit) => {
-      const message = messages[index]!;
+      const whole = messages[index]!;
+      const message = bringsUsersAnswer(whole.origin)
+        ? { ...whole, text: usersWords(whole.text) }
+        : whole;
       const room = Math.min(limit, remaining);
+      if (message !== whole) {
+        const cost = messageCost(message);
+        if (message.text === "") return false;
+        if (cost <= room) return keep(index, message, cost);
+      }
       const part = shortenText(
         message.text,
         room,

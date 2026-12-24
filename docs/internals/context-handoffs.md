@@ -118,7 +118,7 @@ the format the chat replay after a compaction uses, so no item can pass for a me
 - `messages` uses `selectHistory`: the user's newest messages in a share reserved for them, the
   latest request and answer and the first request, then conversation newest first, then tool output
   newest first. A message from the user is never kept when a newer one is missing, since that one
-  may have corrected it. Only the first request may be, followed by a note of how many are missing.
+  may have corrected it. The user's answer to a review counts as such a message. When it cannot go whole, only the words the user wrote are kept or shortened, without the agent's question and file names around them. The chat replay after a compaction does the same. Only the first request may be, followed by a note of how many are missing.
   A user message too long for its space keeps its beginning and end around a count of the missing
   characters. Selection omits items rather than failing, but like every carry it fails with
   `ContextHandoffBudgetError`, and a generic error row,

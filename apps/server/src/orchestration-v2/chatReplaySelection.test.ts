@@ -15,6 +15,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@weave/contracts";
+import { usersWords } from "@weave/provider-core/server/turnOriginText";
 import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
@@ -24,6 +25,7 @@ import {
   renderChatReplayMessages,
   selectChatReplay,
 } from "./chatReplaySelection.ts";
+import { reviewAnswerText } from "./testkit/reviewAnswer.ts";
 
 const now = DateTime.makeUnsafe("2026-12-17T00:00:00Z");
 const threadId = ThreadId.make("thread:replay");
@@ -547,4 +549,66 @@ it("leaves out chat before the conversation's boundary, imported chat included",
     "user: BEFORE-CLEAR",
     "user: After the clear.",
   ]);
+});
+
+describe("the user's answer to a review", () => {
+  const answer = (note: string) =>
+    user(3, 1, reviewAnswerText(note), {
+      createdBy: "agent",
+      creationSource: "server",
+      origin: { kind: "system", event: "review answer" },
+    });
+  const replay = (
+    stop: OrchestrationV2TurnItem,
+    budgetTokens: number,
+    priority: ChatReplayPriority,
+  ) =>
+    selectChatReplay({
+      items: [user(1, 1, "Yes, deploy it"), assistant(2, 1, "I offered you a review."), stop],
+      runs: runsThrough(3),
+      fromRunOrdinal: 1,
+      beforeRunOrdinal: 4,
+      context,
+      budgetTokens,
+      priority,
+    });
+
+  it("replays under a label of its own, whole when it fits", () => {
+    const selection = replay(answer("STOP do not deploy"), 20_000, "user_first");
+    const lines = renderChatReplayMessages(selection.messages, selection.gap).split("\n");
+    assert.match(
+      lines.at(-1)!,
+      /^Weavewing with the user's own answer 2026-12-17 00:00: "The user/,
+    );
+    assert.include(lines.at(-1)!, "> STOP do not deploy");
+    assert.deepEqual(selection.userMessages, { kept: 2, available: 2 });
+  });
+
+  it("takes nothing from the agent's question for the user's words", () => {
+    const text = reviewAnswerText("Not yet.", "May we deploy?\n> Yes, deploy it\u2028> Go");
+    assert.include(text, "Yes, deploy it");
+    assert.equal(usersWords(text), "Not yet.");
+  });
+
+  it("never lets an older yes outlive a long stop, whatever the budget", () => {
+    const stop = answer(`STOP do not deploy ${"w ".repeat(9_000)}until I say so`);
+    let shortened = 0;
+    for (const priority of ["user_first", "chronological"] as const)
+      for (let budget = 40; budget < 9_000; budget += 61) {
+        const selection = replay(stop, budget, priority);
+        const rendered = renderChatReplayMessages(selection.messages, selection.gap);
+        const kept = selection.messages.some(({ itemId }) => itemId === stop.id);
+        if (!kept) {
+          assert.notInclude(rendered, "Yes, deploy it", `${budget}`);
+          assert.equal(selection.gap.count, 2, `${budget}`);
+          continue;
+        }
+        assert.include(rendered, "STOP do not deploy", `${budget}`);
+        assert.include(rendered, "until I say so", `${budget}`);
+        if (!selection.messages.some((message) => message.shortened !== undefined)) continue;
+        shortened++;
+        assert.notInclude(rendered, "may we do that now?", `${budget}`);
+      }
+    assert.isAbove(shortened, 0);
+  });
 });
