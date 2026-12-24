@@ -90,7 +90,7 @@ const layer = GoalUpdateDelivery.layer.pipe(Layer.provideMerge(services));
 let commands = 0;
 const change = Effect.fn("goalUpdateTest.change")(function* (
   list: ReadonlyArray<GroupCommand>,
-  actor?: GroupMembershipActor,
+  actor: GroupMembershipActor = { kind: "user" },
 ) {
   const groups = yield* Groups.GroupService;
   return yield* groups.dispatch(

@@ -82,6 +82,9 @@ Weavewing.
   `projectId` or `threadId`.
 - To list threads across projects, call `weave_thread_list` with
   `allProjects: true`, or use `weave_thread_search`.
+- An outside agent can add a thread to an arc or goal, or remove one. The history shows the
+  change under the agent's name, marked as an outside program. Other goal changes need an agent
+  running inside Weavewing.
 
 ## Claude Code
 

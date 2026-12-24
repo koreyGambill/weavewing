@@ -3907,7 +3907,7 @@ export const layer: Layer.Layer<
               homeProject.projectId === projection.thread.projectId,
           ),
           memberships: scopedDocumentProjection.memberships.filter(
-            ({ addedBy }) => addedBy.kind === "system",
+            ({ addedBy }) => addedBy.kind === "system" && addedBy.program === undefined,
           ),
         };
         const eligible = eligibleGroups(scoped, documentThread);

@@ -1,4 +1,10 @@
-import type { EnvironmentId, GroupId, ScopedThreadRef, ThreadId } from "@weave/contracts";
+import {
+  systemActorLabel,
+  type EnvironmentId,
+  type GroupId,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
@@ -99,7 +105,7 @@ export function GoalHistory({
             entry.actor.kind === "user"
               ? "You"
               : entry.actor.kind === "system"
-                ? "System"
+                ? systemActorLabel(entry.actor, "System")
                 : renderThread(entry.actor);
           const activity = entry.changes.map((change) => describeGoalActivity(change, names));
           const descriptions = activity.flatMap(({ summaries }) => summaries);

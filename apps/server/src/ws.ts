@@ -2114,7 +2114,7 @@ export const layerWsRpc = (
               Effect.mapError((error) => new CreateDesignDocumentError({ message: error.message })),
             ),
         [WS_METHODS.groupsAttachExternalDocument]: attachExternalDocument,
-        [WS_METHODS.groupsDispatch]: (input) => groups.dispatch(input),
+        [WS_METHODS.groupsDispatch]: (input) => groups.dispatch(input, { kind: "user" }),
         [WS_METHODS.groupsImport]: (input) => groups.importGroups(input),
         [WS_METHODS.groupsSubscribe]: () => groups.subscribe(),
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),

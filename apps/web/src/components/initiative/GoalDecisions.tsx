@@ -2,6 +2,7 @@ import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   GoalDecisionId,
   MAX_GOAL_DECISIONS,
+  systemActorLabel,
   type EnvironmentId,
   type GoalDecision,
   type GoalDecisionInput,
@@ -196,7 +197,7 @@ export function GoalDecisionRecord({
             ) : record.recordedBy.kind === "thread" ? (
               <DecisionThread thread={record.recordedBy} threads={threads} />
             ) : (
-              "Transferred record"
+              systemActorLabel(record.recordedBy, "Transferred record")
             )}
           </dd>
         </div>

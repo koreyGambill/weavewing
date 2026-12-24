@@ -41,7 +41,7 @@ import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { recordGoalUpdates } from "./GoalUpdates.ts";
-import { changesLead, GroupDecision, reorganizesGroups } from "./GroupDecision.ts";
+import { changesLead, GroupDecision, refusesProgram, reorganizesGroups } from "./GroupDecision.ts";
 import {
   initiativeLeadPredicate,
   readGroupHistory,
@@ -134,13 +134,14 @@ export class GroupService extends Context.Service<
   GroupService,
   {
     /**
-     * The server resolves `recordingRunId`, the actor's active run, never a client. It stays out of
+     * Only a caller the app authenticated as its user may pass the user as `actor`. The server
+     * resolves `recordingRunId`, the actor's active run, never a client. It stays out of
      * the retry digest, so a retry from a later run still matches. `keepFiles` stores a report's
      * pictures once nothing refuses it, and is the only way for a stored copy to get into one.
      */
     readonly dispatch: (
       input: GroupDispatchInput,
-      actor?: GroupMembershipActor,
+      actor: GroupMembershipActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
       keepFiles?: KeepFiles,
@@ -730,11 +731,13 @@ const make = Effect.gen(function* () {
     }),
     dispatch: Effect.fn("GroupService.dispatch")(function* (
       request: GroupDispatchInput,
-      actor: GroupMembershipActor = userActor,
+      actor: GroupMembershipActor,
       registeredExternalId?: string,
       recordingRunId?: RunId,
       keepFiles?: KeepFiles,
     ) {
+      if (refusesProgram(actor, request.commands))
+        return yield* new GroupError({ reason: "program-not-allowed" });
       if (
         request.commands.some(
           (command) =>

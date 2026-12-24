@@ -23,6 +23,7 @@ import { TicketTracker } from "../ticketTracker/TicketTracker.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Groups from "../orchestration-v2/groups/GroupService.ts";
+import { groupsAsUser } from "../orchestration-v2/groups/GroupService.testkit.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
 import { quotedText } from "@weave/provider-core/server/quotedText";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
@@ -550,7 +551,7 @@ describe("orchestrator MCP toolkit", () => {
 
         const goalId = resumeGoalId;
         if (label === "distinct") {
-          const groups = yield* Groups.GroupService;
+          const groups = yield* groupsAsUser;
           const sink = yield* EventSinkV2;
           const acceptedAt = yield* DateTime.now;
           const timestamp = DateTime.formatIso(acceptedAt);
@@ -1923,6 +1924,34 @@ describe("orchestrator MCP toolkit", () => {
           const removed = yield* invoke("weave_thread_group_update", { groupId, action: "remove" });
           expect(removed.isError).not.toBe(true);
           expect((yield* groups.list()).groups[0]?.leadThread).toBeNull();
+          const program = {
+            ...invocation,
+            thread: undefined,
+            client: {
+              sessionId: "program",
+              label: " Release\u202e\nbot ",
+              access: "full-access" as const,
+            },
+          };
+          const byProgram = { kind: "system", program: "Release bot" };
+          const link = { groupId, threadId: parentThreadId };
+          const joined = yield* invoke(
+            "weave_thread_group_update",
+            { ...link, action: "add" },
+            program,
+          );
+          expect(joined.isError).not.toBe(true);
+          const byOutsider = yield* groups.history({ initiativeId: groupId, limit: 1 });
+          expect(byOutsider.entries[0]).toMatchObject({
+            actor: byProgram,
+            changes: [{ entity: "membership", after: { addedBy: byProgram } }],
+          });
+          const left = yield* invoke(
+            "weave_thread_group_update",
+            { ...link, action: "remove" },
+            program,
+          );
+          expect(left.isError).not.toBe(true);
           yield* groups.dispatch({
             ...assignOtherLead,
             commandId: CommandId.make("restore-other-goal-lead"),
@@ -2216,7 +2245,7 @@ describe("orchestrator MCP toolkit", () => {
         ).pipe(Effect.orDie);
         expect(delegatedStart.childRunId).not.toBeNull();
         if (label === "distinct") {
-          const groups = yield* Groups.GroupService;
+          const groups = yield* groupsAsUser;
           const child = delegatedStart.childThreadId;
           expect(child).not.toBeNull();
           expect((yield* groups.list()).memberships).toEqual(
@@ -2328,7 +2357,7 @@ describe("orchestrator MCP toolkit", () => {
           );
 
         if (label === "distinct") {
-          const groups = yield* Groups.GroupService;
+          const groups = yield* groupsAsUser;
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
           const helperId = localChild(delegated.childThreadId);

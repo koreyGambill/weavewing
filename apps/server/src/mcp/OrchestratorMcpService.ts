@@ -16,6 +16,7 @@ import {
   GoalFinding,
   GoalFindingUpdate,
   MAX_GOAL_RESULT_FILES,
+  withoutInvisibleCharacters,
   isIndefiniteThreadSnooze,
   GOAL_WAIT_OVER_HINT,
   CommandId,
@@ -1514,6 +1515,12 @@ function summarizeGroup(group: Group): OrchestratorMcpGroupListResult["groups"][
     ...(waitsForGoalId === undefined ? {} : { waitsForGoalId }),
   };
 }
+
+/** A program chose its own name, so nothing in it may hide or break the line it is shown on. */
+const programName = ({ client }: Pick<McpInvocationScope, "client">) => {
+  const name = withoutInvisibleCharacters(client?.label ?? "").replaceAll(/\s+/g, " ");
+  return Array.from(name.trim()).slice(0, 100).join("").trim() || "Unnamed program";
+};
 
 const decodeFindings = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -4990,7 +4997,6 @@ const make = Effect.gen(function* () {
           );
           yield* assertLiveCallerForOtherThread(scope, parent, target);
           yield* assertTargetWithinLimits(limits, target.thread);
-          // Without a calling thread the change would count as the user's, who may subscribe anyone.
           if (parent === undefined && "relation" in input && input.relation === "watches")
             return yield* failure("target_required", "Watch from a Weavewing thread.");
           switch (input.action) {
@@ -5043,7 +5049,7 @@ const make = Effect.gen(function* () {
         });
         const actor =
           scope.thread === undefined
-            ? undefined
+            ? { kind: "system" as const, program: programName(scope) }
             : {
                 kind: "thread" as const,
                 threadId: scope.thread.threadId,
@@ -5053,7 +5059,7 @@ const make = Effect.gen(function* () {
           input.action === "set_status" &&
           input.status === "active" &&
           scope.capabilities.has("questions")
-            ? actor?.threadId
+            ? scope.thread?.threadId
             : undefined;
         const wasPaused =
           resumeThreadId !== undefined &&

@@ -397,7 +397,10 @@ function eventText({ event, result, status, wait }: GoalUpdate) {
 
 function actorText({ by, byTitle }: GoalUpdate) {
   if (by.kind === "user") return "the user";
-  if (by.kind === "system") return "Weavewing";
+  if (by.kind === "system")
+    return by.program === undefined
+      ? "Weavewing"
+      : `the outside program ${quote(by.program, MAX_NAME_CHARS)}`;
   return `thread ${quote(byTitle ?? "Untitled", MAX_NAME_CHARS)} (${by.threadId})`;
 }
 
