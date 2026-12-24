@@ -17687,6 +17687,57 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect.each([
+    { sign: "a started prompt", frame: "started", expected: 1 },
+    { sign: "output from a CLI that acknowledges nothing", frame: "output", expected: 1 },
+    { sign: "nothing before Claude exits", frame: "none", expected: 0 },
+  ] as const)("reports the prompt read $expected times after $sign", ({ frame, expected }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      assert.isTrue(harness.runtime.acknowledgesPrompts);
+      let acknowledged = 0;
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-prompt-read"),
+          text: "Continue.",
+          attachments: [],
+        }),
+        onPromptAcknowledged: Effect.sync(() => void acknowledged++),
+      });
+      assert.equal(acknowledged, 0, "a queued prompt is not read yet");
+      if (frame === "started")
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: harness.promptUuid(0),
+            state: "started",
+            uuid: "00000000-0000-4000-8000-000000000791",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      if (frame !== "none")
+        yield* harness.offerAndWait(
+          makeAssistantTextFrame({ uuid: "00000000-0000-4000-8000-000000000792", text: "On it." }),
+        );
+      yield* Queue.shutdown(harness.sdkMessages);
+      yield* harness.awaitTerminal(1);
+      assert.equal(harness.terminalEvents()[0]?.status, "failed");
+      assert.equal(acknowledged, expected);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("fails a prompt Claude completes without starting a turn for it", () =>
     Effect.gen(function* () {
       // Claude answers previously recorded prompt uuids with only a completed lifecycle frame.

@@ -93,6 +93,8 @@ export function makeTestAdapter(input: {
   /** Resumes a stopped turn natively, as adapters with `resumeTurn` do. */
   readonly resumesTurns?: boolean;
   readonly failedRunOrdinals?: ReadonlySet<number>;
+  /** Acknowledges prompts as Claude does, except these runs', which it never reads. */
+  readonly unreadRunOrdinals?: ReadonlySet<number>;
   readonly interruptedRunOrdinals?: ReadonlySet<number>;
   readonly cancelledRunOrdinals?: ReadonlySet<number>;
   readonly holdRunOrdinal?: number;
@@ -173,6 +175,7 @@ export function makeTestAdapter(input: {
           ...(input.backgroundTasksEndWithProcess === undefined
             ? {}
             : { backgroundTasksEndWithProcess: input.backgroundTasksEndWithProcess }),
+          ...(input.unreadRunOrdinals === undefined ? {} : { acknowledgesPrompts: true }),
           ...(input.pendingBackgroundWork === undefined
             ? {}
             : {
@@ -387,6 +390,11 @@ export function makeTestAdapter(input: {
                     : { nativeThreadHasTurns: turnInput.nativeThreadHasTurns }),
                 },
               ]);
+              if (
+                input.unreadRunOrdinals?.has(turnInput.runOrdinal) === false &&
+                turnInput.onPromptAcknowledged !== undefined
+              )
+                yield* turnInput.onPromptAcknowledged;
               if (
                 turnInput.runOrdinal === (input.holdRunOrdinal ?? 1) &&
                 input.holdFirstTurn !== undefined

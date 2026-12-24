@@ -5642,6 +5642,8 @@ interface ActiveClaudeTurnContext {
   executedModel: string | undefined;
   // The instruction notice this turn's prompt carries, recorded once Claude Code accepts the prompt.
   instructionUpdate: ClaudeInstructionUpdate | null;
+  // Run and cleared once Claude Code shows it read the prompt.
+  onPromptAcknowledged: Effect.Effect<void> | null;
 }
 
 interface ActiveClaudeProviderRetry {
@@ -6958,6 +6960,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           instructionRecords.set(context.nativeThreadId, update.next);
           yield* persistAdapterNativeMetadata(context.nativeThreadId);
+        });
+
+        const acknowledgePrompt = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
+          const acknowledged = context.onPromptAcknowledged;
+          context.onPromptAcknowledged = null;
+          if (acknowledged !== null) yield* acknowledged;
         });
 
         // Without an acknowledgment, the notice stays owed; the record counts the completed prompts
@@ -9878,6 +9886,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             requested.result.origin?.kind !== "task-notification"
           ) {
             yield* countInstructionNoticeCarried(requested.context);
+            yield* acknowledgePrompt(requested.context);
           }
           // A turn stopped by the retry budget settles as failed with the retry's error.
           const retryBudgetFailure = requested.context.retryBudgetFailure;
@@ -12739,6 +12748,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : "result_only";
             }
             yield* recordInstructionUpdate(context);
+            yield* acknowledgePrompt(context);
             yield* releaseHeldRootFrames(context);
             yield* handleRoutedSdkMessage(input);
             return;
@@ -12751,6 +12761,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (lifecycle.state === "started") {
               context.promptStarted = true;
               yield* recordInstructionUpdate(context);
+              yield* acknowledgePrompt(context);
             }
             // Previously recorded prompt uuids complete without starting a turn.
             if (lifecycle.state === "completed" && !context.promptStarted) {
@@ -12782,6 +12793,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           }
           context.gatedFramesBeforeEcho += 1;
+          // A CLI that has not acknowledged a prompt this early may never do so, and a turn stopped
+          // later has no result either. Its output is then the only sign that it read the prompt.
+          if (
+            (message.type === "assistant" || message.type === "stream_event") &&
+            (liveQuery.promptEchoMode === "unknown" || liveQuery.promptEchoMode === "result_only")
+          ) {
+            yield* acknowledgePrompt(context);
+          }
           if (
             message.type === "result" &&
             isClaudeResultForOtherTurn({
@@ -14234,6 +14253,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               steerUuids: new Set(),
               executedModel: undefined,
               instructionUpdate: instructionUpdate ?? null,
+              onPromptAcknowledged: turnInput.onPromptAcknowledged ?? null,
             };
             const attachTurn = Effect.gen(function* () {
               // Set before claiming: a query that exits after the claim finalizes this turn; one that exits before it fails the start.
@@ -15027,6 +15047,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
+          acknowledgesPrompts: true,
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (scheduledWakeupsByNativeThread.size > 0) {
