@@ -98,6 +98,7 @@ import {
   renderInputMessages,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { stallText } from "../../apps/server/src/orchestration-v2/delegatedTaskStall.ts";
 import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
 import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
@@ -518,6 +519,20 @@ const McpToolUseWorld = Schema.StructWithRest(
 );
 
 /** One fake thread, one JSON object per line in a case file. */
+/** A helper that waits for the user's approval or has gone silent, as the server tells its lead. */
+const Stall = Schema.Struct({
+  type: Schema.Literals(["approval", "silence"]),
+  taskId: Schema.String,
+  title: Schema.String,
+  threadId: Schema.String,
+  /** What it waits to do, such as "run a command", or what was recorded last. */
+  action: Schema.String,
+  since: Schema.String,
+});
+
+const stallMessage = ({ title, ...stall }: typeof Stall.Type) =>
+  stallText({ ...stall, name: `Delegated task "${title}"` });
+
 export const McpToolUseCase = Schema.Struct({
   id: Schema.String,
   area: Schema.String,
@@ -700,6 +715,8 @@ export const McpToolUseCase = Schema.Struct({
         Schema.Struct({
           role: Schema.Literals(["user", "assistant"]),
           text: Schema.optional(Schema.String),
+          /** Weavewing's message about a stalled helper, in place of `text`. */
+          stall: Schema.optional(Stall),
           toolCalls: Schema.optional(Schema.Array(PriorToolCall)),
         }),
       ),
@@ -837,6 +854,8 @@ export const McpToolUseCase = Schema.Struct({
    * Helpers' finished tasks, in the order the parent started them: the message this checkout gives
    * the parent for them replaces `prompt`. Pair it with a `subagent` `origin`.
    */
+  /** Words the message in place of `prompt`; pair it with a `system` `origin`. */
+  stall: Schema.optional(Stall),
   helperResults: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -4759,6 +4778,29 @@ export const evalCommand = Effect.fnUntraced(function* (
             ),
           },
     )
+    .map((item) => ({
+      ...item,
+      ...(item.stall === undefined ? {} : { prompt: stallMessage(item.stall) }),
+      setup: {
+        ...item.setup,
+        ...(item.setup.priorTurns === undefined
+          ? {}
+          : {
+              priorTurns: item.setup.priorTurns.map(({ stall, ...turn }) =>
+                stall === undefined
+                  ? turn
+                  : {
+                      ...turn,
+                      text: renderTurnOriginText(
+                        { kind: "system", event: `subagent ${stall.type}` },
+                        `Message from Weavewing, not the user:\n${stallMessage(stall)}`,
+                        null,
+                      ),
+                    },
+              ),
+            }),
+      },
+    }))
     .map((item) =>
       item.rewindSummary === undefined
         ? item
