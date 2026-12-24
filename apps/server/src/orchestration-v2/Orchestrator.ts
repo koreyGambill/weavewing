@@ -171,6 +171,7 @@ import {
   delegatedTaskRuns,
   originalTaskRuns,
   isRestartContinuationSource,
+  restartCutTaskResult,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
@@ -17857,6 +17858,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
           ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
           : (delivered ?? taskResultText(task, result.text));
+      const restartNotices =
+        childRun.status === "cancelled" && !cancelled
+          ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+              turnItemRunIds: [childRun.id],
+              turnItemTypes: ["system_notice"],
+            })).turnItems
+          : [];
+      const recoveryNoticeId = idAllocator.derive.runSignalTurnItem({
+        runId: childRun.id,
+        signal: "server-recovery",
+      });
+      const settledText = cancelled
+        ? resultText
+        : restartCutTaskResult(
+            childRun,
+            restartNotices.some((item) => item.id === recoveryNoticeId),
+            resultText,
+          );
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,
@@ -17870,7 +17889,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...task,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
-        result: resultText,
+        result: settledText,
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
@@ -17965,7 +17984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 payload: {
                   ...parentTurnItem,
                   status: terminalStatus,
-                  result: resultText,
+                  result: settledText,
                   completedAt: now,
                   updatedAt: now,
                 },

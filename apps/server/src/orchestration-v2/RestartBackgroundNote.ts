@@ -182,6 +182,34 @@ export function runOutcome(
     : run.status;
 }
 
+/** A task's result, led by the restart that ended it when nothing continued the work it cut. */
+export function restartCutTaskResult(
+  run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork">,
+  turnCut: boolean,
+  result: string,
+): string {
+  const lost =
+    run.status === "completed" || run.status === "cancelled"
+      ? (run.restartCancelledBackgroundWork ?? []).filter(isAwaitedWork)
+      : [];
+  if (!turnCut && lost.length === 0) return result;
+  const omitted = lost.length - MAX_NOTE_ENTRIES;
+  return [
+    turnCut
+      ? "The Weave server restarted while this task was working, and the task was not continued. Changes it had already made are still in place."
+      : "The Weave server restarted while this task waited for background work, and the task was not continued.",
+    ...(lost.length === 0
+      ? []
+      : [
+          "The restart ended this background work, named by the task:",
+          ...lost.slice(0, MAX_NOTE_ENTRIES).map((entry) => `> ${entry.kind}: ${entry.label}`),
+          ...(omitted > 0 ? [`and ${omitted} more`] : []),
+        ]),
+    "",
+    result,
+  ].join("\n");
+}
+
 /** Unstarted runs have no lost work to continue, except prepared continuations carrying a source run. */
 export function neverStarted(
   run: Pick<OrchestrationV2Run, "startedAt" | "restartContinuationOfRunId">,
