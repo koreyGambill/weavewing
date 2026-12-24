@@ -30,6 +30,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -68,6 +69,7 @@ const fourth = GroupId.make("00000000-0000-4000-8000-000000000004");
 const trackerLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000005");
 const goalId = GroupId.make("00000000-0000-4000-8000-000000000007");
 const anotherLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000006");
+const slowTicket = "BW-3";
 const parentThread = ThreadId.make("group-parent-thread");
 const memberThread = ThreadId.make("group-member-thread");
 const thirdThread = ThreadId.make("group-third-thread");
@@ -99,17 +101,19 @@ const layer = Groups.layer.pipe(
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
       Layer.mock(TicketTracker)({
         get: (key) =>
-          Effect.succeed(
-            key === "BW-1" || key === "BW-2"
-              ? {
-                  key,
-                  title: key,
-                  stage: "done",
-                  url: "http://localhost/",
-                  terminal: key === "BW-1",
-                }
-              : null,
-          ),
+          key === slowTicket
+            ? Effect.never
+            : Effect.succeed(
+                key === "BW-1" || key === "BW-2"
+                  ? {
+                      key,
+                      title: key,
+                      stage: "done",
+                      url: "http://localhost/",
+                      terminal: key === "BW-1",
+                    }
+                  : null,
+              ),
       }),
     ),
   ),
@@ -2261,6 +2265,7 @@ it.effect("reports whether each ticket linked to an initiative or its goals is d
     const link = (id: GroupTrackerLinkId, key: string, target: "ticket" | "project" = "ticket") =>
       ({ id, tracker: "bitwing", target, key }) as const;
     const projectLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000008");
+    const otherProgramLink = GroupTrackerLinkId.make("00000000-0000-4000-8000-000000000009");
     yield* groups.dispatch({
       commandId: CommandId.make("seed-ticket-links"),
       commands: [
@@ -2279,12 +2284,79 @@ it.effect("reports whether each ticket linked to an initiative or its goals is d
           groupId: first,
           link: link(projectLink, "G-1", "project"),
         },
+        {
+          type: "group.add-tracker-link",
+          groupId: goalId,
+          link: { ...link(otherProgramLink, "BW-1"), tracker: "regent" },
+        },
       ],
     });
     assert.deepEqual(yield* groups.ticketStates(first), [
       { linkId: trackerLink, done: true },
       { linkId: anotherLink, done: false },
+      { linkId: otherProgramLink, done: null },
     ]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("asks to settle a finished goal's open tickets once no other goal needs them", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const groups = yield* Groups.GroupService;
+    let links = 0;
+    const link = (groupId: GroupId, key: string, tracker = "bitwing"): GroupCommand => ({
+      type: "group.add-tracker-link",
+      groupId,
+      link: {
+        id: GroupTrackerLinkId.make(`00000000-0000-4000-9000-${String(++links).padStart(12, "0")}`),
+        tracker,
+        target: "ticket",
+        key,
+      },
+    });
+    const goal = (groupId: GroupId): GroupCommand => ({
+      type: "group.create",
+      groupId,
+      kind: "goal",
+      parentId: first,
+      name: "Ship",
+    });
+    const run = (id: string, commands: GroupCommand[]) =>
+      groups.dispatch({ commandId: CommandId.make(id), commands });
+    const finish = (groupId: GroupId) =>
+      run(`finish-${groupId}`, [{ type: "group.set-status", groupId, status: "done" }]);
+    yield* run("seed-shared-tickets", [
+      {
+        type: "group.create",
+        groupId: first,
+        name: "Initiative",
+        homeProjectId: projectId,
+        kind: "initiative",
+      },
+      goal(goalId),
+      goal(second),
+      goal(third),
+      link(goalId, "BW-1"),
+      link(goalId, "BW-2"),
+      link(goalId, "R-7", "regent"),
+      link(second, "BW-2", "Bitwing"),
+      link(third, slowTicket),
+      link(third, "BW-4"),
+    ]);
+    assert.equal(yield* groups.ticketReminder(goalId), "", "the goal is still open");
+    yield* finish(goalId);
+    assert.equal(yield* groups.ticketReminder(goalId), "", "another open goal has the ticket");
+    yield* finish(second);
+    const reminder = yield* groups.ticketReminder(second);
+    assert.include(reminder, "still open: BW-2.");
+    assert.notInclude(reminder, "Could not read");
+
+    yield* finish(third);
+    const slow = yield* Effect.forkChild(groups.ticketReminder(third));
+    yield* TestClock.adjust("3 seconds");
+    const unread = yield* Fiber.join(slow);
+    assert.include(unread, `Could not read the status of linked tickets: ${slowTicket}, BW-4.`);
+    assert.notInclude(unread, "still open");
   }).pipe(Effect.provide(layer)),
 );
 

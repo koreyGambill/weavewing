@@ -86,6 +86,7 @@ import { renderRestoredQuestions } from "../../apps/server/src/waitingItems/wait
 import {
   describeGroupLayout,
   LayoutGroup,
+  layoutTicketReminder,
   listGroupLayout,
   replayGroupLayout,
 } from "./groupLayout.ts";
@@ -3118,10 +3119,14 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         : toolResult(call.id, listed);
     }
     if (name === "weave_thread_group_update") {
-      const { failure } = replayGroupLayout(layout, [...sample.groupUpdates, input]);
+      const { failure, ...after } = replayGroupLayout(layout, [...sample.groupUpdates, input]);
       if (failure !== undefined) return failed(failure);
       sample.groupUpdates.push(input);
-      return toolResult(call.id, { sequence: sample.groupUpdates.length });
+      const ticketReminder = layoutTicketReminder(layout, after, input);
+      return toolResult(call.id, {
+        sequence: sample.groupUpdates.length,
+        ...(ticketReminder === "" ? {} : { ticketReminder }),
+      });
     }
   }
   if (testCase.setup.goalReadback && isWeaveName(call.name)) {

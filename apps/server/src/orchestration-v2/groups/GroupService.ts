@@ -22,6 +22,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Semaphore from "effect/Semaphore";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -72,6 +73,9 @@ import {
   renderGoalStanding,
   type GoalCurationContext,
 } from "./goalCurationContext.ts";
+import { isBitwingTicket, renderTicketReminder, ticketsToSettle } from "./ticketReminder.ts";
+
+const TICKET_WAIT = "3 seconds";
 
 /** The arc a goal is in, through any goals above it. */
 function arcOf(groups: ReadonlyArray<Group>, goal: Group) {
@@ -163,6 +167,11 @@ export class GroupService extends Context.Service<
     /** A goal's wanted text, status and recorded stages in words that keep the three apart. */
     readonly goalStanding: (goal: Group) => Effect.Effect<string, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
+    /**
+     * Asks an agent to settle the tickets a finished goal leaves open. Empty with none. A tracker
+     * that does not answer in time counts as unreadable, so this never waits long.
+     */
+    readonly ticketReminder: (goalId: GroupId) => Effect.Effect<string, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
   }
@@ -652,10 +661,31 @@ const make = Effect.gen(function* () {
       return yield* Effect.forEach(
         links,
         (link) =>
-          tracker
-            .get(link.key)
-            .pipe(Effect.map((ticket) => ({ linkId: link.id, done: ticket?.terminal ?? null }))),
+          (isBitwingTicket(link) ? tracker.get(link.key) : Effect.succeed(null)).pipe(
+            Effect.map((ticket) => ({ linkId: link.id, done: ticket?.terminal ?? null })),
+          ),
         { concurrency: 4 },
+      );
+    }),
+    ticketReminder: Effect.fn("GroupService.ticketReminder")(function* (goalId: GroupId) {
+      const keys = ticketsToSettle((yield* list()).groups, goalId);
+      if (keys.length === 0) return "";
+      const closed = new Map<string, boolean>();
+      // Detached, because interrupting a lookup would wait for its process to stop.
+      const lookups = yield* Effect.forEach(
+        keys,
+        (key) =>
+          tracker.get(key, true).pipe(
+            Effect.map((ticket) => {
+              if (ticket?.terminal !== undefined) closed.set(key, ticket.terminal);
+            }),
+          ),
+        { concurrency: 4, discard: true },
+      ).pipe(Effect.forkDetach);
+      yield* Fiber.await(lookups).pipe(Effect.timeoutOption(TICKET_WAIT));
+      return renderTicketReminder(
+        keys.filter((key) => closed.get(key) === false),
+        keys.filter((key) => !closed.has(key)),
       );
     }),
     validateGoalAssignment: Effect.fn("GroupService.validateGoalAssignment")((goalId: GroupId) =>

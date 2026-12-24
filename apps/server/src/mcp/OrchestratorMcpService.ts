@@ -5080,6 +5080,18 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        if (input.action === "set_status" && input.status === "done") {
+          const ticketReminder = yield* service
+            .ticketReminder(groupId)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not read a finished goal's tickets", { cause }).pipe(
+                  Effect.as(""),
+                ),
+              ),
+            );
+          return ticketReminder === "" ? result : { ...result, ticketReminder };
+        }
         if (!wasPaused || resumeThreadId === undefined) return result;
         // Read the committed state: a retry of an earlier resume changes nothing.
         const restoredQuestions = yield* Effect.all([

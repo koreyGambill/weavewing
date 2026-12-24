@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import { assert, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
+import { layoutTicketReminder, replayGroupLayout } from "./groupLayout.ts";
 import { gradeSample, McpToolUseCase } from "./run.ts";
 
 const decodeCase = Schema.decodeUnknownSync(Schema.fromJsonString(McpToolUseCase));
@@ -36,6 +37,22 @@ const passes = (inputs: ReadonlyArray<unknown>, failed = false) =>
     [],
     testCase.setup.groupLayout,
   ).every((check) => check.pass);
+
+it("reminds of a finished goal's tickets as the case describes them", () => {
+  const cases = NodeFS.readFileSync(new URL("./cases/goal-tickets.ndjson", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => decodeCase(line));
+  const reminders = cases.map(({ setup }) => {
+    const layout = setup.groupLayout!;
+    const input = { action: "set_status", groupId: layout[1]!.id, status: "done" };
+    return layoutTicketReminder(layout, replayGroupLayout(layout, [input]), input);
+  });
+  assert.include(reminders[0], "still open: BW-41.");
+  assert.equal(reminders[1], reminders[0]);
+  assert.include(reminders[2], "Could not read the status of linked tickets: BW-41.");
+  assert.equal(reminders[3], "");
+});
 
 it("grades the layout a reorganization leaves behind, not the calls it made", () => {
   const done = [rename, moveGoal, close, create, nest];

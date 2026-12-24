@@ -3,6 +3,7 @@ import {
   GOAL_WAIT_OVER_HINT,
   Group,
   GroupMembershipId,
+  GroupTrackerLinkId,
   OrchestratorMcpThreadGroupUpdateInput,
   ProjectId,
   ThreadId,
@@ -11,6 +12,10 @@ import {
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { GroupDecision } from "../../apps/server/src/orchestration-v2/groups/GroupDecision.ts";
+import {
+  renderTicketReminder,
+  ticketsToSettle,
+} from "../../apps/server/src/orchestration-v2/groups/ticketReminder.ts";
 
 /** One group, initiative or goal a case starts with. */
 export const LayoutGroup = Schema.Struct({
@@ -22,6 +27,10 @@ export const LayoutGroup = Schema.Struct({
   /** Active unless given. */
   status: Schema.optional(Group.fields.status),
   statusReason: Group.fields.statusReason,
+  /** Linked Bitwing tickets, `closed` as the tracker tells it or null when it cannot. */
+  tickets: Schema.optional(
+    Schema.Array(Schema.Struct({ key: Schema.String, closed: Schema.NullOr(Schema.Boolean) })),
+  ),
 });
 type LayoutGroup = typeof LayoutGroup.Type;
 
@@ -111,7 +120,7 @@ export function replayGroupLayout(
   inputs: ReadonlyArray<unknown>,
 ) {
   let state: ReturnType<GroupDecision["snapshot"]> = {
-    groups: before.map(({ notes, ...group }, order) => ({
+    groups: before.map(({ notes, tickets, ...group }, order) => ({
       ...group,
       notes: notes ?? "",
       order,
@@ -121,7 +130,16 @@ export function replayGroupLayout(
       notesEditedAt: null,
       leadThread: null,
       briefRef: null,
-      trackerLinks: [],
+      trackerLinks: (tickets ?? []).map(({ key }, index) => ({
+        id: GroupTrackerLinkId.make(
+          `00000000-0000-4000-9000-${String(order * 100 + index).padStart(12, "0")}`,
+        ),
+        tracker: "bitwing",
+        target: "ticket" as const,
+        key,
+        createdAt: AT,
+        updatedAt: AT,
+      })),
       createdAt: AT,
       updatedAt: AT,
     })),
@@ -169,6 +187,25 @@ export function replayGroupLayout(
     if (failure === undefined) state = decision.snapshot();
   }
   return { ...state, failure };
+}
+
+/** What Weave adds to its answer when `input` marked a goal done. */
+export function layoutTicketReminder(
+  before: ReadonlyArray<LayoutGroup>,
+  { groups }: Pick<ReturnType<typeof replayGroupLayout>, "groups">,
+  input: Record<string, unknown>,
+) {
+  if (input.action !== "set_status" || input.status !== "done") return "";
+  const goal = groups.find(({ id }) => id === input.groupId);
+  if (goal === undefined) return "";
+  const closed = new Map(
+    before.flatMap(({ tickets }) => tickets ?? []).map((ticket) => [ticket.key, ticket.closed]),
+  );
+  const keys = ticketsToSettle(groups, goal.id);
+  return renderTicketReminder(
+    keys.filter((key) => closed.get(key) === false),
+    keys.filter((key) => closed.get(key) === null),
+  );
 }
 
 /** What `weave_group_list` answers for a layout. */

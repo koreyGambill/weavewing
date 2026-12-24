@@ -36,6 +36,7 @@ import {
   CommandId,
   GoalCheckId,
   EnvironmentId,
+  GroupTrackerLinkId,
   isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
@@ -1619,6 +1620,21 @@ describe("orchestrator MCP toolkit", () => {
             })).isError,
           ).not.toBe(true);
           expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          yield* groups.dispatch({
+            commandId: CommandId.make("link-goal-ticket"),
+            commands: [
+              {
+                type: "group.add-tracker-link",
+                groupId: goalId,
+                link: {
+                  id: GroupTrackerLinkId.make("7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b11"),
+                  tracker: "bitwing",
+                  target: "ticket",
+                  key: "BW-1",
+                },
+              },
+            ],
+          });
           const done = yield* invoke("weave_thread_group_update", finish);
           expect(done.isError).not.toBe(true);
           const retriedDone = yield* invoke("weave_thread_group_update", finish);
@@ -1626,6 +1642,7 @@ describe("orchestrator MCP toolkit", () => {
             checkReporting: expect.stringContaining(
               `Goal ${goalId} was marked done with 4 unresolved checks`,
             ),
+            ticketReminder: expect.stringContaining("BW-1"),
           });
           expect(
             (yield* invoke("weave_thread_group_update", {
