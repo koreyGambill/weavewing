@@ -5486,12 +5486,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 }),
               )
             : [];
+        // The recovery index's own condition. Without it SQLite reads every run there ever was.
+        const isUnfinishedRun = sql`status IN ('queued', 'preparing', 'starting', 'running', 'waiting')`;
         const candidates = (() => {
           switch (kind) {
             case "queued-runs":
               return sql`
                 SELECT thread_id FROM orchestration_v2_projection_runs
-                WHERE status = 'queued'
+                WHERE status = 'queued' AND ${isUnfinishedRun}
                   AND NOT EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS active
                     WHERE active.thread_id = orchestration_v2_projection_runs.thread_id
@@ -5516,33 +5518,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND json_extract(child.payload_json, '$.lineage.parentThreadId') IS NOT NULL
                   AND json_extract(child.payload_json, '$.forkedFrom.type') = 'node'
                   ELSE 0 END
-                  AND (EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runs AS requested
-                    JOIN orchestration_v2_projection_subagents AS task
-                      ON task.subagent_id = CASE WHEN json_valid(requested.payload_json)
-                        THEN json_extract(requested.payload_json, '$.delegatedTaskId') END
-                    WHERE requested.thread_id = child.thread_id
-                      AND requested.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-                      AND task.child_thread_id = child.thread_id
-                      AND CASE WHEN json_valid(task.payload_json)
+                  -- Tasks and delivered results are each read once, in table order. Looking them up
+                  -- child by child reads as many scattered pages as there are children.
+                  AND (child.thread_id IN (
+                    SELECT requested.thread_id
+                    FROM orchestration_v2_projection_subagents AS task
+                    CROSS JOIN orchestration_v2_projection_runs AS requested
+                      ON requested.thread_id = task.child_thread_id
+                    WHERE CASE WHEN json_valid(task.payload_json)
                         THEN json_extract(task.payload_json, '$.origin') = 'app_owned'
                           AND json_extract(task.payload_json, '$.result') IS NULL
                         ELSE 0 END
+                      AND requested.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+                      AND CASE WHEN json_valid(requested.payload_json)
+                        THEN json_extract(requested.payload_json, '$.delegatedTaskId') = task.subagent_id
+                        ELSE 0 END
                   ) OR (
+                    (child.thread_id, json_extract(child.payload_json, '$.lineage.parentThreadId')) NOT IN (
+                      SELECT source_thread_id, target_thread_id
+                      FROM orchestration_v2_projection_context_transfers
+                      -- A NULL here would make NOT IN drop every thread.
+                      WHERE type = 'subagent_result'
+                        AND source_thread_id IS NOT NULL AND target_thread_id IS NOT NULL
+                    )
                     -- The original task still waits for the latest unheld work.
-                    (SELECT status FROM orchestration_v2_projection_runs
+                    AND (SELECT status FROM orchestration_v2_projection_runs
                      WHERE thread_id = child.thread_id
                        AND NOT (status = 'queued' AND CASE WHEN json_valid(payload_json)
                          THEN json_extract(payload_json, '$.queueHeld') IS 1
                          ELSE 0 END)
                      ORDER BY ordinal DESC LIMIT 1
                     ) IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-                    AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_context_transfers
-                    WHERE source_thread_id = child.thread_id
-                      AND target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
-                      AND type = 'subagent_result'
-                  )))
+                  ))
               `;
             case "restart-continuations":
               return sql`
@@ -5576,15 +5583,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                       ELSE 0 END
                 )
                 SELECT thread_id FROM orchestration_v2_projection_runs
-                WHERE status IN ('preparing', 'starting', 'running', 'waiting')
-                  OR CASE WHEN status = 'completed' AND json_valid(payload_json)
+                WHERE status IN ('preparing', 'starting', 'running', 'waiting') AND ${isUnfinishedRun}
+                UNION
+                SELECT thread_id FROM orchestration_v2_projection_runs
+                WHERE CASE WHEN status = 'completed' AND json_valid(payload_json)
                     THEN json_extract(payload_json, '$.checkpointPending') IS 1
                     ELSE 0 END
                 UNION
                 -- A held queue already went through recovery; rereading it on
                 -- every boot costs a projection read per held thread.
                 SELECT thread_id FROM orchestration_v2_projection_runs
-                WHERE status = 'queued'
+                WHERE status = 'queued' AND ${isUnfinishedRun}
                   AND CASE WHEN json_valid(payload_json)
                     THEN json_extract(payload_json, '$.queueHeld') IS NOT 1
                     ELSE 1 END
@@ -5593,7 +5602,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE status = 'pending'
                 UNION
                 SELECT bindings.thread_id
+                -- The index holds the status, so the stopped sessions' rows stay unread.
                 FROM orchestration_v2_projection_provider_sessions AS sessions
+                  INDEXED BY orchestration_v2_projection_provider_sessions_provider_status_idx
                 CROSS JOIN orchestration_v2_projection_provider_session_bindings AS bindings
                   ON bindings.provider_session_id = sessions.provider_session_id
                 WHERE (sessions.status NOT IN ('stopped', 'error')
@@ -5608,6 +5619,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 -- A detach drops the binding but keeps the session's status.
                 SELECT sessions.thread_id
                 FROM orchestration_v2_projection_provider_sessions AS sessions
+                  INDEXED BY orchestration_v2_projection_provider_sessions_provider_status_idx
                 WHERE sessions.status NOT IN ('stopped', 'error')
                   AND sessions.thread_id IS NOT NULL
                   AND NOT EXISTS (
@@ -5640,6 +5652,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 UNION
                 -- No native subagent outlives the provider process that ran it.
                 SELECT thread_id FROM orchestration_v2_projection_subagents
+                  INDEXED BY orchestration_v2_projection_subagents_settled_idx
                 WHERE origin = 'provider_native'
                   AND status IN ('pending', 'running', 'waiting')
                 UNION

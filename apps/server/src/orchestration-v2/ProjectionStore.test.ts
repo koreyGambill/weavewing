@@ -8001,6 +8001,45 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("finds recovery work without looking up every settled run, session or task", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const planOf = Effect.fnUntraced(function* (kind: ProjectionStore.ProjectionRecoveryKind) {
+        const { statements, tracer } = traceSqlStatements();
+        yield* projectionStore.getRecoveryThreadIds(kind).pipe(Effect.withTracer(tracer));
+        const rows = yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${statements.at(-1)}`,
+        );
+        return rows.map((row) => row.detail.replaceAll("orchestration_v2_projection_", ""));
+      });
+
+      const queued = yield* planOf("queued-runs");
+      assert.isTrue(
+        queued.some((detail) => /^SEARCH runs .*runs_recovery_idx/.test(detail)),
+        queued.join("\n"),
+      );
+
+      const runtime = yield* planOf("runtime");
+      const starting = (prefix: string) => runtime.filter((detail) => detail.startsWith(prefix));
+      // One pass finds the completed runs whose checkpoint is pending; no index holds that.
+      assert.lengthOf(starting("SCAN runs"), 1);
+      assert.lengthOf(starting("SEARCH runs USING COVERING INDEX runs_recovery_idx"), 1);
+      assert.lengthOf(
+        starting("SCAN sessions USING INDEX provider_sessions_provider_status_idx"),
+        2,
+      );
+      assert.lengthOf(starting("SCAN subagents USING INDEX subagents_settled_idx"), 1);
+
+      const results = yield* planOf("subagent-results");
+      assert.include(results, "SCAN context_transfers");
+      assert.isFalse(
+        results.some((detail) => /^SEARCH (context_transfers|task) /.test(detail)),
+        results.join("\n"),
+      );
+    }),
+  );
+
   it.effect("reads shell runs and item counts without walking a thread's history", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
