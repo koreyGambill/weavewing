@@ -245,6 +245,7 @@ function WorkmapContent({
     focusKey,
     activities: useAtomValue(threadStandings.activitiesAtom),
     questionsOn: requestScope.questionsOn,
+    live: requestScope.live,
   });
   const allThreads = fullModel.lanes.flatMap((lane) => lane.threads);
   const levels = focusKey ? buildThreadFlow(allThreads, focusKey) : [];

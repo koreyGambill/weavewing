@@ -62,7 +62,7 @@ import { GroupDocuments } from "./GroupDocuments";
 import type { InitiativeSection } from "./initiativeBrowser.logic";
 import { InitiativeCloseBanner } from "./InitiativeCloseBanner";
 import { InitiativeTrackerLinks } from "./InitiativeTrackerLinks";
-import { groupTimeline, useCanEditGoals, useGoalMutation } from "./state";
+import { groupTimeline, useCanEditGoals, useGoalMutation, useLiveShellEnvironments } from "./state";
 
 const CHANGE_LIMIT = 5;
 
@@ -646,13 +646,16 @@ function ThreadItem({ row: { member, shell, activity: activeAt } }: { row: Threa
     activity,
     finished: pill?.status === "new reply",
     goals,
+    live: useLiveShellEnvironments().has(member.thread.environmentId),
   });
   const settled = !shell || shell.archivedAt !== null || shell.settledOverride === "settled";
   // A held-up goal says more than what its thread last did.
   const word =
     status === "blocked" || status === "paused"
       ? WORK_STATUS[status].word
-      : (pill?.label ?? (settled ? "Settled" : "Idle"));
+      : status === "open"
+        ? "State unknown"
+        : (pill?.label ?? (settled ? "Settled" : "Idle"));
   return (
     <li className="flex items-center gap-2 py-1 text-sm">
       <WorkStatusMark status={status ?? "open"} text={word} />

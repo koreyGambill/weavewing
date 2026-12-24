@@ -47,6 +47,8 @@ import {
 
 type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
+  /** What tells it from another server with the same name. */
+  distinction: string;
   removingEnvironmentId: EnvironmentId | null;
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   onRemove: (environment: EnvironmentPresentation) => void;
@@ -59,6 +61,7 @@ type SavedBackendListRowProps = {
 
 export function SavedBackendListRow({
   environment,
+  distinction,
   removingEnvironmentId,
   onSetEnabled,
   onRemove,
@@ -157,6 +160,7 @@ export function SavedBackendListRow({
     <EnvironmentRow
       kind={machineKind}
       label={environment.label}
+      distinction={distinction}
       dimmed={!enabled}
       subtitle={
         <span className="flex min-w-0 items-center gap-1">

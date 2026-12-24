@@ -51,7 +51,7 @@ import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { THREAD_SIDEBAR_MIN_WIDTH } from "./threadSidebarWidth";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
-import { groupProjectionsAtom } from "../state/groups";
+import { sidebarGroupProjectionsAtom } from "../state/groups";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
 import { Sidebar as SidebarFrame, SidebarProvider } from "./ui/sidebar";
 
@@ -63,7 +63,7 @@ vi.mock(import("../state/groups"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   return {
     ...(await original()),
-    groupProjectionsAtom: Atom.make(new Map<EnvironmentId, GroupProjection>()),
+    sidebarGroupProjectionsAtom: Atom.make(new Map<EnvironmentId, GroupProjection>()),
   };
 });
 vi.mock("../state/entities", { spy: true });
@@ -93,6 +93,12 @@ vi.mock(import("../state/threadQuestions"), async (original) => {
     ...(await original()),
     waitingCardsEnvironmentIdsAtom: Atom.make<ReadonlyArray<EnvironmentId>>([]),
   };
+});
+vi.mock(import("../state/shell"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  // Every computer here can be reached.
+  const live = { has: () => true } as unknown as ReadonlySet<EnvironmentId>;
+  return { ...(await original()), liveShellEnvironmentIdsAtom: Atom.make(live) };
 });
 vi.mock("../composerDraftStore", { spy: true });
 vi.mock("../commandPaletteBus", () => ({
@@ -160,7 +166,7 @@ function installGroupProjection(
       },
     ],
   };
-  const atom = groupProjectionsAtom as ReturnType<
+  const atom = sidebarGroupProjectionsAtom as ReturnType<
     typeof import("effect/reactivity").Atom.make<Map<EnvironmentId, GroupProjection>>
   >;
   stack.defer(appAtomRegistry.mount(atom));
