@@ -8250,15 +8250,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         const counts = yield* sql<{ run_key: string; item_count: number }>`
           SELECT run_key, item_count FROM orchestration_v2_projection_turn_item_counts
           WHERE thread_id = ${fork.threadId}`;
+        // Any unsent or replaced run starts a search of the source, so pass the inherited ones only.
+        const attempts = source.attempts.filter((attempt) => isInherited(attempt.runId));
         const { hidden } = yield* readHiddenTimelineRows(
           fork.threadId,
-          runsAsInherited(source.runs, source.attempts),
-          source.attempts,
+          runsAsInherited(
+            source.runs.filter((run) => isInherited(run.id)),
+            attempts,
+          ),
+          attempts,
         );
         return counts.reduce(
           (total, row) =>
             isInherited(row.run_key === "" ? null : row.run_key) ? total + row.item_count : total,
-          1 - hidden.filter((row) => isInherited(row.run_id)).length,
+          1 - hidden.length,
         );
       },
     );

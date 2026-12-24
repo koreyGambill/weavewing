@@ -7712,32 +7712,35 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* createThread(forkId, {
         type: "run",
         threadId: sourceId,
-        runId: runIdOf(sourceId, 24),
+        runId: runIdOf(sourceId, 74),
       });
 
       // Each run holds a user message and three commands. The source also has what a fork leaves
-      // out: a run rolled back before the fork, an unsent queued message, and later runs.
+      // out: a run rolled back before the fork, an unsent queued message, and later runs, one of
+      // them unsent too.
       const rolledBackBeforeFork = 5;
       const rolledBackAfterFork = 6;
       const unsentRun = 7;
+      const unsentRunAfterFork = 78;
       const runOf = (threadId: ThreadId, run: number) => {
         const own = threadId === forkId;
+        const unsent = run === unsentRun || (!own && run === unsentRunAfterFork);
         const status =
           !own && (run === rolledBackBeforeFork || run === rolledBackAfterFork)
             ? "rolled_back"
-            : run === unsentRun
+            : unsent
               ? "cancelled"
               : "completed";
         const completedAt =
           !own && run === rolledBackAfterFork
             ? "2026-07-01T00:00:00.000Z"
             : "2026-05-01T00:00:00.000Z";
-        return { status, completedAt, startedAt: run === unsentRun ? null : completedAt };
+        return { status, completedAt, startedAt: unsent ? null : completedAt };
       };
       const itemIdOf = (threadId: ThreadId, ordinal: number) =>
         TurnItemId.make(`${threadId}:item:${ordinal}`);
       for (const [threadId, runs] of [
-        [sourceId, 30],
+        [sourceId, 80],
         [forkId, 300],
       ] as const) {
         for (let run = 1; run <= runs; run += 1) {
@@ -7800,7 +7803,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                         createdBy: "user",
                         creationSource: "web",
                         messageId: `${runId}:message`,
-                        inputIntent: run === unsentRun ? "queued_turn" : "turn_start",
+                        inputIntent: startedAt === null ? "queued_turn" : "turn_start",
                         text: "Turn",
                         attachments: [],
                       }
@@ -7856,11 +7859,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepEqual(yield* pageBefore(21), nearSource);
       assert.isTrue(ownPages[0].items.every((row) => row.visibility === "local"));
       assert.isTrue(nearSource.items.some((row) => row.visibility === "inherited"));
-      // 23 source runs of four rows less the unsent message, then the fork marker.
+      // 73 source runs of four rows less the unsent message, then the fork marker.
       const oldest = ownPages[0].items[0]!.item.ordinal;
       assert.strictEqual(
         decodeThreadHistoryCursor(ownPages[0].nextCursor!).p,
-        23 * 4 - 1 + 1 + (oldest - 1) - 1,
+        73 * 4 - 1 + 1 + (oldest - 1) - 1,
       );
     }),
   );
