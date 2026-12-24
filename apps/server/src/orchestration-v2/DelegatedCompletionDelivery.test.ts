@@ -7659,7 +7659,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         continuationPending: true,
         runStatus: "completed",
         lostWork: [
-          { kind: "shell", label: "TOKEN=abc npm test --key hunter2", awaited: true },
+          { kind: "shell", label: "/opt/hunter2 test", awaited: true },
           { kind: "monitor", label: "Gate attempt 9", awaited: true },
         ],
         now,
@@ -7680,7 +7680,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
       assert.equal(task?.status, "interrupted");
       assert.equal(
         task?.result,
-        "The Weave server stopped background work this task was waiting for, and the task was not continued.\nBackground work recorded as stopped: command (npm), monitor.\n\nChild task ended with status interrupted.",
+        "The Weave server stopped background work this task was waiting for, and the task was not continued.\nBackground work recorded as stopped: a command, a monitor.\n\nChild task ended with status interrupted.",
       );
       assert.equal(task?.completionDelivery?.state, "claimed");
     }),
