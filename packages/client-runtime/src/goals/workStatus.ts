@@ -76,6 +76,9 @@ export const WORK_STATUS: Record<WorkStatus, WorkStatusLook> = {
   dropped: { word: "Dropped", tone: "quiet", paths: [CIRCLE, "M9 15l6-6"] },
 };
 
+/** Why a heading is grey. It holds whether the computer is offline or only its groups are missing. */
+export const LAST_KNOWN = "Its computer isn't answering, so this is the last known state";
+
 /** Which status to show first where only a few fit. */
 const URGENCY: readonly WorkStatus[] = [
   "needs you",
@@ -96,7 +99,8 @@ export const workStatusRank = (status: WorkStatus | null) =>
 /**
  * How a thread stands, from what it does and the open goals it works on. A blocked goal shows even
  * while its thread runs, unless the thread also has a goal it can get on with. Null says nothing
- * is going on that is worth a mark.
+ * is going on that is worth a mark. What a thread on a computer out of reach asked or finished may be
+ * answered or read by now, so there only what holds it up keeps its mark.
  */
 export function threadWorkStatus(thread: {
   readonly needsYou: boolean;
@@ -104,18 +108,20 @@ export function threadWorkStatus(thread: {
   /** Its last run ended and the user has not looked yet. */
   readonly finished: boolean;
   readonly goals: ReadonlyArray<{ readonly status: string | null }>;
+  /** Whether its computer can be reached; true when left out. */
+  readonly live?: boolean | undefined;
 }): WorkStatus | null {
-  const { goals, activity } = thread;
+  const { goals, activity, live = true } = thread;
   const working = activity === "working";
   const halted = goals.filter(({ status }) => status === "blocked" || status === "paused");
   const blocked = goals.some(({ status }) => status === "blocked");
-  if (thread.needsYou) return "needs you";
+  if (thread.needsYou && live) return "needs you";
   if (blocked && (!working || halted.length === goals.length)) return "blocked";
   if (working) return "working";
   if (goals.length > 0 && halted.length === goals.length) return "paused";
   if (activity === "waiting") return "waiting";
-  if (thread.finished) return "new reply";
-  return activity === "unknown" ? "open" : null;
+  if (thread.finished && live) return "new reply";
+  return activity === "unknown" || thread.needsYou || thread.finished ? "open" : null;
 }
 
 /** The mark beside a goal's thread. A run that ended never reads as done, as its goal may not be. */

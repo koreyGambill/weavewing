@@ -67,6 +67,7 @@ export function EnvironmentTransportLabel(props: {
 export function EnvironmentRow({
   kind,
   label,
+  distinction = "",
   subtitle,
   below,
   detail,
@@ -76,6 +77,8 @@ export function EnvironmentRow({
 }: {
   readonly kind: EnvironmentMachineKind;
   readonly label: string;
+  /** What tells it from another server with the same name. */
+  readonly distinction?: string | undefined;
   readonly subtitle: ReactNode;
   readonly below?: ReactNode;
   readonly detail?: ReactNode;
@@ -98,6 +101,9 @@ export function EnvironmentRow({
       />
       <div className={cn("min-w-0", dimmed && "opacity-60")}>
         <p className="truncate text-sm font-medium text-foreground">{label}</p>
+        {distinction ? (
+          <p className="text-xs wrap-anywhere text-foreground">{distinction}</p>
+        ) : null}
         <div className="truncate text-xs text-muted-foreground">{subtitle}</div>
         {below}
       </div>

@@ -280,6 +280,8 @@ export function buildWorkmap(input: {
   readonly activities: ReadonlyMap<string, ThreadActivity>;
   /** The environments that show waiting cards; the others keep their questions to themselves. */
   readonly questionsOn: ReadonlyArray<EnvironmentId>;
+  /** The environments that can be reached. What the others asked may be answered by now. */
+  readonly live: ReadonlySet<EnvironmentId>;
 }): WorkmapModel {
   const entries = new Map<string, ThreadEntry>();
   for (const thread of input.threads) {
@@ -335,10 +337,14 @@ export function buildWorkmap(input: {
     const root = rootOf(entry);
     if (!matchesScope(root.input, input.scope)) continue;
     const thread = entry.input;
-    const questionsOn = input.questionsOn.includes(thread.environmentId);
+    const live = input.live.has(thread.environmentId);
+    const questionsOn = live && input.questionsOn.includes(thread.environmentId);
     const openQuestions = questionsOn ? openQuestionCount(thread) : 0;
     const activity = input.activities.get(entry.key);
-    const state = resolveState(thread, threadNeedsUser(thread, questionsOn), activity);
+    const finished = hasUnseenCompletion({ ...thread, latestRun: thread.latestRun ?? null });
+    const asks = threadNeedsUser(thread, input.questionsOn.includes(thread.environmentId));
+    const known = resolveState(thread, live && asks, activity);
+    const state = !live && known === "idle" && (asks || finished) ? "unknown" : known;
     if (state === "settled" && !input.showSettled && entry.key !== input.focusKey) {
       hiddenSettledCount += 1;
       continue;
@@ -383,9 +389,7 @@ export function buildWorkmap(input: {
             : (threadWorkStatus({
                 needsYou: state === "needs-you",
                 activity,
-                finished:
-                  state === "idle" &&
-                  hasUnseenCompletion({ ...thread, latestRun: thread.latestRun ?? null }),
+                finished: state === "idle" && finished,
                 goals: goals.filter(({ status }) => !goalFinished(status)),
               }) ?? "open"),
         lead: placement?.lead === true && root === entry,

@@ -165,6 +165,41 @@ function orderSidebarEntries<E extends Sortable>(
 }
 
 /**
+ * Gives the groups of a copied computer ids of their own, as a copy keeps the ids of the original and
+ * its threads belong only under its own arcs. The first computer with an id keeps it, which is why
+ * those that answer go first. `original` finds the group a new id stands for.
+ */
+function apartFromCopies(projections: Iterable<SidebarProjection>) {
+  const taken = new Set<string>();
+  const originals = new Map<string, Group>();
+  const apart = [...projections].map((projection) => {
+    const { groups, memberships } = projection;
+    if (!groups.some(({ id }) => taken.has(id))) {
+      for (const { id } of groups) taken.add(id);
+      return projection;
+    }
+    const ids = new Map(
+      groups.map(({ id, homeProject }) => [
+        id,
+        taken.has(id) ? (`${homeProject.environmentId}:${id}` as GroupId) : id,
+      ]),
+    );
+    const own = <I extends GroupId | null>(id: I) => (id === null ? id : (ids.get(id) ?? id)) as I;
+    for (const { id } of groups) taken.add(id);
+    return {
+      groups: groups.map((group) => {
+        const id = own(group.id);
+        if (id === group.id) return group;
+        originals.set(id, group);
+        return { ...group, id, parentId: own(group.parentId) };
+      }),
+      memberships: memberships.map((link) => ({ ...link, groupId: own(link.groupId) })),
+    };
+  });
+  return { projections: apart, original: (group: Group) => originals.get(group.id) ?? group };
+}
+
+/**
  * Lists each thread once: under the arc the user chose, one it leads, its starter's, or the first
  * open one, and in its own folder or else its arc's. Activity decides none of it, so a thread never
  * moves to another heading as it runs.
@@ -195,7 +230,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
   const { order, manualOrder, heldOrder } = input;
   const settle = <E extends { readonly id: string }>(entries: readonly E[]) =>
     heldOrder === null ? entries : holdSidebarOrder(heldOrder, entries);
-  const projections = [...input.projections];
+  const { projections, original } = apartFromCopies(input.projections);
   const groups = new Map(projections.flatMap(({ groups }) => groups.map((g) => [g.id, g])));
   const allGroups = [...groups.values()];
   const rankOf = (group: Group) => (group.status === "paused" ? 1 : 0);
@@ -205,6 +240,8 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     )
     .toSorted(
       (a, b) =>
+        // A copy can still name threads of the original, which stay under their own arc.
+        Number(original(a) !== a) - Number(original(b) !== b) ||
         rankOf(a) - rankOf(b) ||
         a.order - b.order ||
         a.createdAt.localeCompare(b.createdAt) ||
@@ -375,7 +412,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
       {
         kind: "arc",
         id: group.id,
-        group,
+        group: original(group),
         threads,
         elsewhere,
         goals: {
@@ -405,7 +442,10 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
       .filter((group) => areaOf(group) === parentId)
       .flatMap((group): SidebarArcArea<T>[] => {
         const { id } = group;
-        const held = [...shownArcs.filter((arc) => areaOf(arc.group) === id), ...areasIn(id)];
+        const held = [
+          ...shownArcs.filter((arc) => areaOf(groups.get(arc.id as GroupId)!) === id),
+          ...areasIn(id),
+        ];
         const threads = unplaced.filter((thread) => folderOf(threadKeyOf(thread)) === id);
         const inside = level(threads);
         if (held.length + threads.length === 0 && input.folders !== "all") return [];
@@ -413,7 +453,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
           {
             kind: "area",
             id,
-            group,
+            group: original(group),
             entries: sorted<SidebarEntry<T>>([...held, ...inside.placed]),
             threads: inside.below,
           },
@@ -424,7 +464,7 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
     homes: home,
     entries: sorted<SidebarEntry<T>>([
       ...areasIn(null),
-      ...shownArcs.filter((arc) => areaOf(arc.group) === null),
+      ...shownArcs.filter((arc) => areaOf(groups.get(arc.id as GroupId)!) === null),
       ...outside.placed,
     ]),
     loose: outside.below,
@@ -442,7 +482,10 @@ export const projectionsAfter = (
       const { groupId } = command;
       const thread = { environmentId, threadId: command.threadId };
       return current.map((projection) => {
-        if (!projection.groups.some(({ id }) => id === groupId)) return projection;
+        const holds = projection.groups.some(
+          ({ id, homeProject }) => id === groupId && homeProject.environmentId === environmentId,
+        );
+        if (!holds) return projection;
         const others = projection.memberships.filter(
           (member) =>
             member.groupId !== groupId ||
@@ -814,6 +857,8 @@ export interface SidebarArcSymbol<T> {
   readonly state: WorkStatus | null;
   /** Runs now, also while its mark says something more pressing. */
   readonly running: boolean;
+  /** Its state is what held it up when its computer last answered. */
+  readonly lastKnown?: boolean | undefined;
 }
 
 /** Orders an arc's symbols so the few that fit are the ones to look at. */
@@ -832,6 +877,12 @@ export function sidebarFolderStatus(
     .toSorted((a, b) => workStatusRank(a) - workStatusRank(b));
   return first === "waiting" || first === "paused" || first === "open" ? null : (first ?? null);
 }
+
+/** Whether a status over these threads is only what was last known. */
+export const onlyLastKnown = (
+  symbols: ReadonlyArray<Pick<SidebarArcSymbol<unknown>, "state" | "lastKnown">>,
+  status: WorkStatus,
+) => symbols.every(({ state, lastKnown }) => state !== status || lastKnown === true);
 
 /** How many things need the user in an arc or a folder: each question is one. */
 export const arcNeedsText = (count: number) => `${count} ${count === 1 ? "needs" : "need"} you`;
