@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
+import { makeRecentChanges, type RecentChange } from "./recentChanges.ts";
 
 import {
   toPersistenceDecodeError,
@@ -96,6 +97,15 @@ export class OrchestrationEventStore extends Context.Service<
     ) => Effect.Effect<number, OrchestrationEventStoreError>;
 
     readonly latestApplicationSequence: Effect.Effect<number, OrchestrationEventStoreError>;
+
+    /**
+     * The threads and projects that changed after one sequence, up to the newest committed one,
+     * from memory. Null when this process cannot vouch for the whole range.
+     */
+    readonly recentChangesBetween: (input: {
+      readonly afterSequence: number;
+      readonly through: number;
+    }) => Effect.Effect<ReadonlyArray<RecentChange> | null>;
 
     /** Replay from a cursor below this misses pruned events; resync from a snapshot instead. */
     readonly prunedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
@@ -293,6 +303,7 @@ const makeEventStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
   const promptHints = new Map<string, number>();
+  const recentChanges = makeRecentChanges();
   const restoredPayloadJson = sql`CASE
     WHEN orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
       AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'
@@ -383,6 +394,9 @@ const makeEventStore = Effect.gen(function* () {
       metadataJson: event.metadata,
     }).pipe(
       Effect.flatMap((row) => decodeProjectEvent(row)),
+      Effect.tap(({ sequence, aggregateKind, aggregateId, type }) =>
+        Effect.sync(() => recentChanges.record({ sequence, aggregateKind, aggregateId, type })),
+      ),
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "OrchestrationEventStore.appendProjectEvent:insert",
@@ -516,6 +530,9 @@ const makeEventStore = Effect.gen(function* () {
             }
           `;
           const row = rows[0];
+          if (row !== undefined) {
+            recentChanges.record({ sequence: row.sequence, event: { threadId: event.threadId } });
+          }
           if (promptKey !== undefined && row !== undefined) {
             promptHints.delete(promptKey);
             promptHints.set(
@@ -764,6 +781,7 @@ const makeEventStore = Effect.gen(function* () {
     getReplayStats,
     latestAgentSequence,
     latestApplicationSequence,
+    recentChangesBetween: (input) => Effect.sync(() => recentChanges.between(input)),
     prunedThroughSequence,
     readApplicationEvents: catchUpApplicationEvents,
     publishCommitted: (events) => PubSub.publishAll(committedEvents, events).pipe(Effect.asVoid),

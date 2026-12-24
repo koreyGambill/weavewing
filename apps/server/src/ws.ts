@@ -175,7 +175,7 @@ import {
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
   loadSubscriberShellSnapshot,
-  canResumeShellFrom,
+  planShellResume,
   resumeIdentityRoots,
   shellStreamItemsFromResumeSnapshot,
   shouldPublishShellApplicationEvent,
@@ -1358,6 +1358,28 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         ),
       );
 
+    const readReplay = Effect.fnUntraced(function* (
+      afterSequence: number,
+      throughSequence: number,
+    ) {
+      // Read before replying: the range is budgeted above, and a prune pass during the read
+      // publishes its boundary first, so the recheck below catches deleted rows.
+      const replayed = yield* applicationEvents
+        .readApplicationEvents({
+          afterSequence,
+          throughSequence,
+          // A row a newer build wrote (e.g. after a downgrade) must not fail
+          // every shell resubscribe. The live tail below resumes from
+          // highWater, so a dropped row never hides later events.
+          skipUnknownEventTypes: true,
+        })
+        .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect);
+      return afterSequence < throughSequence &&
+        afterSequence < (yield* applicationEvents.prunedThroughSequence)
+        ? null
+        : Array.from(replayed, toShellApplicationEvent);
+    });
+
     const enrichmentRefreshes = Stream.fromSubscription(enrichmentChanges).pipe(
       Stream.filter((change) => change.repositoryIdentityResolved),
       Stream.groupedWithin(64, Duration.millis(25)),
@@ -1443,32 +1465,16 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                 enrichment: enrichmentRefreshes,
               });
             });
-      const highWater = yield* applicationEvents.latestApplicationSequence;
-      if (!(yield* canResumeShellFrom(applicationEvents, input.afterSequence, highWater))) {
-        return yield* fromSnapshot;
-      }
+      const plan = yield* planShellResume(applicationEvents, input.afterSequence);
+      if (plan === null) return yield* fromSnapshot;
+      const highWater = plan.through;
 
       subagentThreadIds = new Set(yield* threadManagement.listSubagentThreadIds());
 
       const loaded = yield* loadProjectMetadataSnapshot(highWater);
-      // Read before replying: the range is budgeted above, and a prune pass during the read
-      // publishes its boundary first, so the recheck below catches deleted rows.
-      const replayed = yield* applicationEvents
-        .readApplicationEvents({
-          afterSequence: input.afterSequence,
-          throughSequence: highWater,
-          // A row a newer build wrote (e.g. after a downgrade) must not fail
-          // every shell resubscribe. The live tail below resumes from
-          // highWater, so a dropped row never hides later events.
-          skipUnknownEventTypes: true,
-        })
-        .pipe(Stream.filter(filterSubagentTranscript), Stream.runCollect);
-      if (
-        input.afterSequence < highWater &&
-        input.afterSequence < (yield* applicationEvents.prunedThroughSequence)
-      ) {
-        return yield* fromSnapshot;
-      }
+      const replayed =
+        plan.kind === "changes" ? plan.changes : yield* readReplay(input.afterSequence, highWater);
+      if (replayed === null) return yield* fromSnapshot;
       const replay = toShellStream(Stream.fromIterable(replayed));
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems({

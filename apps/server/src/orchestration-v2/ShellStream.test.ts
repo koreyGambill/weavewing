@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import type {
   ApplicationStoredEvent,
   OrchestrationV2ShellSnapshot,
@@ -36,6 +36,7 @@ import {
   omitUnchangedWaitingRows,
   skipUnchangedThreadShells,
   waitingRowsForSubscription,
+  planShellResume,
 } from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
@@ -876,3 +877,53 @@ describe("omitUnchangedWaitingRows", () => {
     }),
   );
 });
+
+it.effect("plans how a returning client catches up", () =>
+  Effect.gen(function* () {
+    const change = (sequence: number) => ({
+      sequence,
+      event: { threadId: ThreadId.make(`thread-${sequence}`) },
+    });
+    const plan = (input: {
+      readonly cursor: number;
+      readonly known: ReadonlyArray<ReturnType<typeof change>> | null;
+      readonly payloadBytes?: number;
+      readonly prunedThrough?: number;
+    }) =>
+      planShellResume(
+        {
+          latestApplicationSequence: Effect.succeed(20_000),
+          prunedThroughSequence: Effect.succeed(input.prunedThrough ?? 0),
+          getReplayStats: () =>
+            Effect.succeed({ eventCount: 1, rawPayloadBytes: input.payloadBytes ?? 1 }),
+          recentChangesBetween: () => Effect.succeed(input.known),
+        },
+        input.cursor,
+      ).pipe(Effect.map((result) => result?.kind ?? "full list"));
+    const known = [change(19_000), change(20_000)];
+    const many = Array.from({ length: 201 }, (_, index) => change(19_000 + index));
+
+    assert.deepEqual(
+      yield* Effect.all({
+        nothingMissed: plan({ cursor: 20_000, known: null }),
+        shortGap: plan({ cursor: 19_000, known }),
+        longGap: plan({ cursor: 3_283, known }),
+        longGapBeforeTheServerStarted: plan({ cursor: 3_283, known: null }),
+        longGapWithManyChanges: plan({ cursor: 3_283, known: many }),
+        shortGapWithHugeEvents: plan({ cursor: 19_500, known, payloadBytes: 9 * 1024 * 1024 }),
+        shortGapPruned: plan({ cursor: 19_500, known, prunedThrough: 19_800 }),
+        cursorOfAnotherDatabase: plan({ cursor: 20_001, known }),
+      }),
+      {
+        nothingMissed: "replay",
+        shortGap: "replay",
+        longGap: "changes",
+        longGapBeforeTheServerStarted: "full list",
+        longGapWithManyChanges: "full list",
+        shortGapWithHugeEvents: "changes",
+        shortGapPruned: "changes",
+        cursorOfAnotherDatabase: "full list",
+      },
+    );
+  }),
+);
