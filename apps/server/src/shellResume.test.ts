@@ -527,3 +527,23 @@ it.live("an update written while the list is read arrives on the same connection
     yield* assertCurrent(world, receive(held, items), true);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
+
+it.live("a failed outer transaction leaves no trace, even after a nested write published", () =>
+  Effect.gen(function* () {
+    const world = yield* setup(4);
+    yield* settledLongAgo(world, 3);
+    const held = yield* world.fresh(true);
+    yield* world.change(MARKER, { title: "Real" });
+    yield* world.sql
+      .withTransaction(
+        world
+          .change(BUSY, { title: "never happened" })
+          .pipe(Effect.andThen(Effect.fail("outer failed" as const))),
+      )
+      .pipe(Effect.ignore);
+    const head = yield* world.events.latestApplicationSequence;
+    const recent = yield* world.events.recentChangesSince(held.snapshotSequence);
+    assert.isTrue(recent === null || recent.through === head);
+    yield* assertCurrent(world, receive(held, yield* connect(world, held, true)), true);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);

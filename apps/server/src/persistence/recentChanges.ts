@@ -80,6 +80,12 @@ export function makeRecentChanges() {
     }
   };
 
+  /** For events that may still be taken back: the next one recorded starts over. */
+  const forget = () => {
+    latest.clear();
+    through = -1;
+  };
+
   const since = (afterSequence: number): RecentChanges | null =>
     afterSequence < completeAfter || afterSequence > through
       ? null
@@ -89,5 +95,5 @@ export function makeRecentChanges() {
           settledMoved: settledMovedAt > afterSequence,
         };
 
-  return { record, since };
+  return { record, forget, since };
 }

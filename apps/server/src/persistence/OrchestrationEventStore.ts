@@ -776,7 +776,11 @@ const makeEventStore = Effect.gen(function* () {
     prunedThroughSequence,
     readApplicationEvents: catchUpApplicationEvents,
     publishCommitted: (events) =>
-      Effect.sync(() => events.forEach(recentChanges.record)).pipe(
+      Effect.serviceOption(sql.transactionService).pipe(
+        // Inside a caller's transaction these events can still be rolled back.
+        Effect.map((outer) =>
+          Option.isSome(outer) ? recentChanges.forget() : events.forEach(recentChanges.record),
+        ),
         Effect.andThen(PubSub.publishAll(committedEvents, events)),
         Effect.asVoid,
       ),
