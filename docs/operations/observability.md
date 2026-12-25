@@ -91,6 +91,29 @@ It reads `WEAVE_TRACE_FILE` if set, else `<home>/userdata/logs/server.trace.ndjs
 a copied file, set `WEAVE_TRACE_FILE`. `--since 30m` keeps spans that ended in the last 30
 minutes. The rate is per minute between the first and last span end.
 
+#### Slow inputs and long frames
+
+The app records two kinds of span from the browser's own timings, so `weave trace summary` shows them
+beside the server's spans:
+
+- `web.input.slow`: a click or key press that took at least 100 ms from the input to the next paint.
+  An interaction has several events, such as pointer down and click, and the longest one counts.
+  `weave.input` is `pointer` or `key`.
+- `web.frame.long`: a frame that took at least 200 ms. `weave.since_input_ms` is the time from the
+  last input to the start of the frame, and is missing when that was more than 2 seconds.
+
+The two are not linked. A long frame soon after an input can have another cause, so read
+`weave.since_input_ms` as context only. Neither span includes a wait for the server. Opening a
+thread can take several frames, and an input span ends at the first. Long frames exist only in
+Chromium browsers and the desktop app. Slow inputs need a browser that reports interaction ids.
+
+The ten longest of each kind are written every minute, and when the page is hidden. Spans of the
+last minute can be lost when the page closes. In one sample of thread openings, the browser's
+timings ended 54 to 123 ms before the thread was visible. Other actions can differ.
+
+The spans say nothing about what was clicked, typed or shown. Their time, kind and length do show
+when somebody was using the app, and they go to an outside service if you export traces.
+
 ### Metrics
 
 Metrics are not written to a local file.
