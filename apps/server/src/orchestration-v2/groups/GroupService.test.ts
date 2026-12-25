@@ -4589,6 +4589,9 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
         );
       assert.equal(yield* late, end.type === "group.delete" ? "group-not-found" : "late");
     }
+    const told = yield* sql`SELECT 1 FROM orchestration_group_events
+      WHERE json_extract(payload_json, '$.checking.step') = 'removed-while-wrong'`;
+    assert.equal(told.length, 0);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -4657,58 +4660,6 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
       FROM orchestration_group_events ORDER BY sequence DESC LIMIT 1
     `;
     assert.deepEqual(last, { step: "removed-while-wrong", thread: asLead.threadId });
-  }).pipe(Effect.provide(layer)),
-);
-
-it.effect("takes up a daily check again that an older server lost", () =>
-  Effect.gen(function* () {
-    const groups = yield* seedCurationGoals();
-    const sql = yield* SqlClient.SqlClient;
-    let count = 0;
-    const run = (command: GroupCommand) =>
-      groups.dispatch({ commandId: CommandId.make(`older-${++count}`), commands: [command] });
-    const restart = Effect.provide(Groups.GroupService, Groups.layer, { local: true });
-    const lose = sql`UPDATE orchestration_group_projection
-      SET payload_json = json_remove(payload_json, '$.keepChecking')`;
-    yield* at(2, 12);
-    for (const groupId of [second, third]) {
-      yield* run({ type: "group.set-status", groupId, status: "done" });
-      yield* run({ type: "group.keep-checking", groupId, ...checking });
-    }
-    // Found wrong, called a false alarm, looked at for weeks and found wrong again.
-    const look = Effect.fnUntraced(function* (verdict: "fine" | "wrong") {
-      const { look } = yield* groups.takeDueLook(second);
-      yield* groups.answerLook(second, {
-        lookId: look!.id,
-        verdict,
-        sentence: "Seen.",
-        evidence: [],
-      });
-    });
-    yield* look("wrong");
-    yield* at(2, 14);
-    yield* look("wrong");
-    yield* run({ type: "group.false-alarm", groupId: second, reason: "The test's own file" });
-    for (let day = 3; day < 20; day++) {
-      yield* at(day, 12);
-      yield* look("fine");
-    }
-    yield* at(20, 12);
-    yield* look("wrong");
-    yield* at(20, 14);
-    yield* look("wrong");
-    const before = yield* groups.goal(second);
-    assert.equal(before?.keepChecking?.state, "wrong");
-    yield* run({ type: "group.set-status", groupId: third, status: "dropped" });
-    yield* run({ type: "group.set-status", groupId: third, status: "done" });
-    yield* lose;
-    yield* restart;
-    assert.deepEqual(yield* groups.goal(second), before);
-    // Dropping the goal ended this one for good, and so does the user's stop.
-    assert.equal((yield* groups.goal(third))?.keepChecking, undefined);
-    yield* run({ type: "group.stop-checking", groupId: second });
-    yield* restart;
-    assert.equal((yield* groups.goal(second))?.keepChecking, undefined);
   }).pipe(Effect.provide(layer)),
 );
 

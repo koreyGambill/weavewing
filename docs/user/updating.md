@@ -52,7 +52,8 @@ settings, and data stay.
 
 A background service cannot move to an older release remotely. When Stable is
 older than its Nightly, run `weavewing update --channel stable --allow-downgrade` on
-that machine.
+that machine. Releases from before Weavewing could keep checking finished goals can lose those
+checks, so start them again after going back to such a release.
 
 A switch is blocked for a machine whose database already has changes the
 target release does not support, or when Weavewing cannot confirm that it does.

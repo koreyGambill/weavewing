@@ -21,7 +21,10 @@ const UNSURE_DAYS = 3;
 const FALSE_ALARMS = 2;
 const LOOK_LIMIT_MS = 45 * 60_000;
 
-/** Apart from every other group event, because a daily look is no edit of the goal. */
+/**
+ * Apart from every other group event, because a daily look is no edit of the goal. These events are
+ * only a record: the goal itself holds the state, and nothing may build it from them.
+ */
 export const GOAL_CHECKING_EVENT = "goal.checking";
 export const GoalCheckingEntry = Schema.Struct({
   goalId: GroupId,
@@ -45,16 +48,9 @@ export interface CheckingStep {
   readonly after: GoalKeepChecking | null;
 }
 
-/** The lists that only grow, each with what tells its entries apart. */
-const LISTS = [
-  ["answers", "lookId", MAX_GOAL_LOOK_ANSWERS],
-  ["days", "day", MAX_GOAL_LOOK_DAYS],
-  ["falseAlarms", "at", FALSE_ALARMS],
-] as const;
-
 /**
  * The fields a step changed, with only the new entries of a list and null for a field that went.
- * A watch that starts over is given whole. Years of daily looks stay small this way.
+ * A watch that starts over is given whole. This keeps years of daily looks small.
  */
 export function checkingChange(
   before: GoalKeepChecking | undefined,
@@ -68,7 +64,7 @@ export function checkingChange(
   for (const key of new Set([...past.keys(), ...next.keys()]))
     if (!NodeUtil.isDeepStrictEqual(past.get(key), next.get(key)))
       change[key] = next.get(key) ?? null;
-  for (const [list] of LISTS)
+  for (const list of ["answers", "days", "falseAlarms"] as const)
     if (list in change)
       change[list] = after[list].filter(
         (entry) => !before[list].some((old) => NodeUtil.isDeepStrictEqual(old, entry)),
@@ -79,27 +75,6 @@ export function checkingChange(
 /** Whether a client shows anything of the change. */
 export const isShownChange = (change: CheckingChange) =>
   change === null || Object.keys(change).some((key) => key !== "pending");
-
-const decodeWatch = Schema.decodeUnknownOption(GoalKeepChecking);
-/** The watch that a goal's stored changes, oldest first, lead to. */
-export function replayChecking(changes: ReadonlyArray<CheckingChange>) {
-  let watch: Record<string, unknown> | null = null;
-  for (const change of changes) {
-    if (change === null || "id" in change) watch = change;
-    if (change === null || watch === null || "id" in change) continue;
-    const next: Record<string, unknown> = { ...watch, ...change };
-    for (const [list, key, kept] of LISTS) {
-      const entries = [watch[list], change[list] ?? []].flat() as Record<string, string>[];
-      const unique = new Map(entries.map((entry) => [entry[key]!, entry]));
-      next[list] = [...unique.values()]
-        .toSorted((a, b) => (list === "days" ? a.day!.localeCompare(b.day!) : 0))
-        .slice(-kept);
-    }
-    if (next.pending === null) delete next.pending;
-    watch = next;
-  }
-  return decodeWatch(watch);
-}
 
 type CheckingCommand = Extract<
   GroupCommand,

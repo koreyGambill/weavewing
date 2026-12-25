@@ -86,7 +86,6 @@ import {
   recordCheckingStep,
   recordGroupChange,
   requireOpenGoal,
-  restoreLostChecking,
   validateGoalEvidence,
 } from "./GroupStore.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
@@ -352,9 +351,6 @@ const make = Effect.gen(function* () {
   const externalDocuments = yield* Effect.serviceOption(ExternalDocumentRegistry);
   const environmentId = yield* identity.getEnvironmentId;
   const scope = yield* Effect.scope;
-  yield* restoreLostChecking(sql).pipe(
-    Effect.catch((cause) => Effect.logWarning("Could not restore lost daily checks", { cause })),
-  );
 
   const list = Effect.fn("GroupService.list")(function* (
     threadId?: ThreadId,
@@ -899,11 +895,11 @@ const make = Effect.gen(function* () {
           });
           const kept = new Map(after.groups.map((group) => [group.id, group.keepChecking]));
           for (const goal of before.groups) {
-            if (goal.keepChecking === undefined || kept.get(goal.id) !== undefined) continue;
-            const isTold = goal.keepChecking.state === "wrong" && actor.kind !== "user";
+            const isLost = goal.keepChecking?.state === "wrong" && kept.get(goal.id) === undefined;
+            if (!isLost || actor.kind === "user") continue;
             yield* recordCheckingStep(sql, {
               goal,
-              step: isTold ? "removed-while-wrong" : "ended",
+              step: "removed-while-wrong",
               after: null,
               before,
               now,

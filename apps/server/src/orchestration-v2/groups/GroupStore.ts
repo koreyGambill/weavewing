@@ -35,7 +35,6 @@ import {
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -47,7 +46,6 @@ import {
   GoalCheckingEntry,
   GOAL_CHECKING_EVENT,
   isShownChange,
-  replayChecking,
   type CheckingStep,
 } from "./keepChecking.ts";
 import { numberedFindings, type PhaseResult } from "./phaseTimeline.ts";
@@ -1106,46 +1104,6 @@ export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(fun
     checking: { goalId: goal.id, step, after },
   });
   return { committed: isShownChange(checkingChange(goal.keepChecking, after)), sequence };
-});
-
-const decodeLostChecking = Schema.decodeUnknownEffect(
-  Schema.Array(
-    Schema.Struct({
-      goalId: GroupId,
-      changes: Schema.fromJsonString(Schema.Array(GoalCheckingEntry.fields.change)),
-    }),
-  ),
-);
-/**
- * Puts back watches that the goals' own events still know but the goals do not. A server from
- * before watches drops one when it edits its goal; every other end is an event.
- */
-export const restoreLostChecking = Effect.fn("GroupStore.restoreLostChecking")(function* (
-  sql: SqlClient.SqlClient,
-) {
-  const lost = yield* decodeLostChecking(
-    yield* sql`
-      SELECT goal.group_id AS "goalId", json_group_array(json(step.change) ORDER BY step.sequence) AS changes
-      FROM (
-        SELECT sequence, json_extract(payload_json, '$.checking.goalId') AS goal_id,
-          json_extract(payload_json, '$.checking.change') AS change
-        FROM orchestration_group_events WHERE event_type = ${GOAL_CHECKING_EVENT}
-      ) AS step
-      JOIN orchestration_group_projection AS goal ON goal.group_id = step.goal_id
-      WHERE json_extract(goal.payload_json, '$.kind') = 'goal'
-        AND json_extract(goal.payload_json, '$.status') IS NOT 'dropped'
-        AND json_type(goal.payload_json, '$.keepChecking') IS NULL
-      GROUP BY goal.group_id
-    `,
-  );
-  for (const { goalId, changes } of lost) {
-    const watch = replayChecking(changes);
-    if (Option.isNone(watch)) continue;
-    yield* sql`UPDATE orchestration_group_projection
-      SET payload_json = json_set(payload_json, '$.keepChecking',
-        json(${yield* encodeKeepChecking(watch.value)}))
-      WHERE group_id = ${goalId}`;
-  }
 });
 
 /** An explicit group start, a goal assigned by a delegating thread, or the initiative of a fork. */
