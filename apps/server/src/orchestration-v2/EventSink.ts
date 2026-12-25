@@ -47,6 +47,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { isGoalLookThread } from "./groups/goalLookThread.ts";
 import { recordThreadGroupChanges, type GroupCreationMembership } from "./groups/GroupStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -87,6 +88,15 @@ export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRun
 ) {
   override get message(): string {
     return `Run ${this.runId} stopped running before command ${this.commandId} committed.`;
+  }
+}
+
+export class EventSinkGoalLookOverError extends Schema.TaggedError<EventSinkGoalLookOverError>()(
+  "EventSinkGoalLookOverError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return "Nobody waits for this look at a goal any more.";
   }
 }
 
@@ -276,7 +286,11 @@ export interface EventSinkV2Shape {
       readonly committed: boolean;
       readonly cancelledEffectCount: number;
     },
-    EventSinkV2Error | EventSinkRunNotRunningError | EventSinkProviderSwitchStaleError | GroupError
+    | EventSinkV2Error
+    | EventSinkRunNotRunningError
+    | EventSinkGoalLookOverError
+    | EventSinkProviderSwitchStaleError
+    | GroupError
   >;
   readonly commitRejectedCommand: (input: {
     readonly commandId: CommandId;
@@ -943,6 +957,20 @@ const layerBase: Layer.Layer<
             if (rows[0]?.status !== "running") {
               return yield* new EventSinkRunNotRunningError({ commandId: input.commandId, runId });
             }
+          }
+
+          // The user or an agent can stop the check or reopen the goal while a look is prepared.
+          if (input.commandType === "message.dispatch" && isGoalLookThread(input.threadId)) {
+            const awaited = yield* sql`
+              SELECT 1 FROM orchestration_v2_projection_threads AS thread
+              JOIN orchestration_group_projection AS goal
+                ON goal.group_id = json_extract(thread.payload_json, '$.lineage.goalLook.goalId')
+              WHERE thread.thread_id = ${input.threadId}
+                AND json_extract(goal.payload_json, '$.status') = 'done'
+                AND json_extract(goal.payload_json, '$.keepChecking.pending.id')
+                  = json_extract(thread.payload_json, '$.lineage.goalLook.lookId')
+            `;
+            if (awaited.length === 0) return yield* new EventSinkGoalLookOverError(input);
           }
 
           // Planning does not lock the source. Once deletion commits, maintenance

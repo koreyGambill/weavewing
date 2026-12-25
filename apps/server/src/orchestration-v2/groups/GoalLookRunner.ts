@@ -8,7 +8,6 @@ import {
   ProjectId,
   type ThreadId,
 } from "@weave/contracts";
-import * as HostProcess from "@weave/shared/HostProcess";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import * as Context from "effect/Context";
@@ -34,6 +33,7 @@ import { ServerSettingsService } from "../../serverSettings.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import { type ProjectRow, ProjectStoreV2 } from "../ProjectStore.ts";
 import * as ThreadManagement from "../ThreadManagementService.ts";
+import { opensWeaveData } from "../weaveDataFolders.ts";
 import { goalLookPrompt } from "./goalLookPrompt.ts";
 import { goalLookCommandId, goalLookMessageId, goalLookThreadId } from "./goalLookThread.ts";
 import { GroupService } from "./GroupService.ts";
@@ -42,7 +42,8 @@ import { checkingClock, planLook, type CheckingNews } from "./keepChecking.ts";
 
 const CODEX = ProviderDriverKind.make("codex");
 /** How often a watched goal is asked whether a look is due. Nothing runs while none is watched. */
-const TICK = "1 minute";
+const TICK_MS = 60_000;
+const DAY_MS = 86_400_000;
 /** Time for the agent to end its turn after its look is over. */
 const WRAP_UP_MS = 60_000;
 /** A look's thread is kept as long as its day is shown. */
@@ -52,8 +53,6 @@ const decodeWatched = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
       goalId: GroupId,
-      name: Schema.String,
-      purpose: Schema.NullOr(Schema.String),
       projectId: ProjectId,
       watch: Schema.fromJsonString(GoalKeepChecking),
     }),
@@ -71,14 +70,14 @@ class GoalLookStartError extends Schema.TaggedError<GoalLookStartError>()("GoalL
       case "codex":
         return "Looks at a goal need an enabled Codex provider.";
       case "results":
-        return "The results path is missing, or holds the home folder or Weavewing's own data.";
+        return "The results path is missing or leads elsewhere than when the check was started, or holds the home folder or Weavewing's own data.";
     }
   }
 }
 
 const NAME_LIMIT = 70;
 /** Fixed words only. What an agent wrote stays on the goal page, where it shows as plain text. */
-function checkingPost({ kind, goal }: Pick<CheckingNews, "kind" | "goal">) {
+function checkingPost({ kind, goal, wasRed }: Pick<CheckingNews, "kind" | "goal" | "wasRed">) {
   const name = `“${goal.length > NAME_LIMIT ? `${goal.slice(0, NAME_LIMIT - 1)}…` : goal}”`;
   switch (kind) {
     case "wrong":
@@ -95,7 +94,12 @@ function checkingPost({ kind, goal }: Pick<CheckingNews, "kind" | "goal">) {
       };
     case "dropped":
     case "deleted":
-      return { title: `An agent ${kind} ${name} while it was red`, outcome: "warn" as const };
+      return wasRed
+        ? { title: `An agent ${kind} ${name} while it was red`, outcome: "warn" as const }
+        : {
+            title: `An agent ${kind} ${name}, so nobody checks it any more`,
+            outcome: "none" as const,
+          };
   }
 }
 
@@ -106,9 +110,10 @@ export class GoalLookRunner extends Context.Service<
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     /**
      * Starts what is due, makes up for what a crash cut short, clears away finished looks and posts
-     * news. True while there is a reason to come back in a minute.
+     * news. Gives the time until there is more to do, or null when only a change of a goal can bring
+     * more.
      */
-    readonly sweep: Effect.Effect<boolean>;
+    readonly sweep: Effect.Effect<number | null>;
   }
 >()("weave/orchestration-v2/groups/GoalLookRunner") {}
 
@@ -124,7 +129,6 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const homeFolder = yield* HostProcess.HomeDirectory;
   const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
 
   /** Looks this process has started, so that a restarted one starts them again under the same names. */
@@ -136,8 +140,7 @@ const make = Effect.gen(function* () {
   const watched = Effect.gen(function* () {
     return yield* decodeWatched(
       yield* sql`
-        SELECT group_id AS "goalId", json_extract(payload_json, '$.name') AS name,
-          json_extract(payload_json, '$.purpose') AS purpose,
+        SELECT group_id AS "goalId",
           json_extract(payload_json, '$.homeProject.projectId') AS "projectId",
           json_extract(payload_json, '$.keepChecking') AS watch
         FROM orchestration_group_projection
@@ -148,29 +151,22 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const holds = (outer: string, inner: string) => {
-    const inside = path.relative(outer, inner);
-    return !path.isAbsolute(inside) && inside.split(path.sep)[0] !== "..";
-  };
-  const real = (file: string) => fs.realPath(file).pipe(Effect.option);
-
-  /** The one extra path the user named. It must not open the home folder or any Weavewing data. */
-  const resultsPath = Effect.fn("GoalLookRunner.resultsPath")(function* (named: string) {
-    const refused = new GoalLookStartError({ reason: "results" });
-    const target = yield* real(named);
-    if (!path.isAbsolute(named) || Option.isNone(target)) return yield* refused;
-    // A path that holds the home folder holds Weavewing's folder in it, too.
-    for (const own of [
-      config.baseDir,
-      config.stateDir,
-      path.join(homeFolder, ".weave"),
-      path.join(homeFolder, ".t3"),
-    ]) {
-      const folder = Option.getOrElse(yield* real(own), () => own);
-      if (holds(target.value, folder) || holds(folder, target.value)) return yield* refused;
-    }
-    return target.value;
-  });
+  /** The one extra path the user named, as long as it leads where it led then. */
+  const resultsPath = Effect.fn("GoalLookRunner.resultsPath")(
+    function* ({ results, resultsTarget }: GoalKeepChecking) {
+      if (results === undefined) return null;
+      const target = yield* fs.realPath(results).pipe(Effect.orElseSucceed(() => undefined));
+      if (
+        target === undefined ||
+        target !== resultsTarget ||
+        (yield* opensWeaveData(target, config))
+      )
+        return yield* new GoalLookStartError({ reason: "results" });
+      return target;
+    },
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+  );
 
   /** The server's own trace. The other logs beside it hold what every thread said. */
   const logPaths = Effect.gen(function* () {
@@ -200,13 +196,13 @@ const make = Effect.gen(function* () {
 
   /** Every id comes from the look, so a second start finds the first one's receipts. */
   const startLook = Effect.fn("GoalLookRunner.startLook")(function* (
-    { goalId, name, purpose, projectId, watch }: Watched,
+    { goalId, projectId, watch }: Watched,
     look: GoalPendingLook,
   ) {
     const project = yield* projects.get(projectId);
     if (Option.isNone(project)) return yield* new GoalLookStartError({ reason: "project" });
     const modelSelection = yield* modelFor(project.value);
-    const results = watch.results === undefined ? null : yield* resultsPath(watch.results);
+    const results = yield* resultsPath(watch);
     const logs = yield* logPaths;
     const threadId = goalLookThreadId(look.id);
     yield* threads.dispatch({
@@ -214,7 +210,7 @@ const make = Effect.gen(function* () {
       commandId: goalLookCommandId(look.id, "create"),
       threadId,
       projectId,
-      title: `A look at “${name}”`.slice(0, 200),
+      title: `A look at “${watch.goalName ?? watch.promise}”`.slice(0, 200),
       modelSelection,
       runtimeMode: "approval-required",
       interactionMode: "default",
@@ -231,7 +227,6 @@ const make = Effect.gen(function* () {
       threadId,
       messageId: goalLookMessageId(look.id),
       text: goalLookPrompt({
-        goal: { name, purpose: purpose ?? undefined },
         watch,
         look,
         today: look.day,
@@ -249,9 +244,13 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const checkGoal = Effect.fn("GoalLookRunner.checkGoal")(function* (goal: Watched) {
+  const checkGoal = Effect.fn("GoalLookRunner.checkGoal")(function* (
+    goal: Watched,
+    pending: Set<string>,
+  ) {
     const clock = checkingClock(yield* DateTime.now);
     let { watch } = goal;
+    if (watch.pending !== undefined) pending.add(watch.pending.id);
     // Asking first keeps a quiet minute from taking the lock that goal changes wait for.
     if (planLook(watch, clock, () => "").kind !== "wait") {
       yield* groups.takeDueLook(goal.goalId);
@@ -260,6 +259,7 @@ const make = Effect.gen(function* () {
       watch = now.keepChecking;
     }
     const look = watch.pending;
+    if (look !== undefined) pending.add(look.id);
     if (look?.startedAt === undefined || started.has(look.id)) return;
     yield* startLook({ ...goal, watch }, look);
     started.add(look.id);
@@ -279,17 +279,20 @@ const make = Effect.gen(function* () {
       AND json_type(payload_json, '$.lineage.goalLook') IS NOT NULL
   `.pipe(NodeSqliteClient.readOnly);
 
-  /** Ends and puts away the threads of looks that are over. True while one is still open. */
+  /** Ends and puts away the threads of looks that are over. Gives the time until it has more to do. */
   const clearAway = Effect.fn("GoalLookRunner.clearAway")(function* (pending: ReadonlySet<string>) {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    let isOpen = false;
+    let next: number | null = null;
     for (const { threadId, lookId, createdAt, archived } of yield* lookThreads) {
       if (pending.has(lookId)) {
-        isOpen = true;
+        next = TICK_MS;
         continue;
       }
       if (archived === 1) {
-        if (now - Date.parse(createdAt) > KEEP_THREAD_DAYS * 86_400_000)
+        const left = Date.parse(createdAt) + KEEP_THREAD_DAYS * DAY_MS - now;
+        // A day at most, because the clock can be set while this sleeps.
+        if (left > 0) next = Math.min(next ?? DAY_MS, left);
+        else
           yield* threads.dispatch({
             type: "thread.delete",
             commandId: goalLookCommandId(lookId, "delete"),
@@ -307,9 +310,10 @@ const make = Effect.gen(function* () {
           commandId: goalLookCommandId(lookId, "archive"),
           threadId,
         });
+        next = TICK_MS;
         continue;
       }
-      isOpen = true;
+      next = TICK_MS;
       const since = overSince.get(lookId) ?? now;
       overSince.set(lookId, since);
       if (now - since >= WRAP_UP_MS)
@@ -320,7 +324,7 @@ const make = Effect.gen(function* () {
           runId: run.id,
         });
     }
-    return isOpen;
+    return next;
   });
 
   const postNews = Effect.fn("GoalLookRunner.postNews")(function* () {
@@ -343,18 +347,23 @@ const make = Effect.gen(function* () {
 
   /** One goal's trouble must not keep the others from being looked at. */
   const logged = <E, R>(what: string, effect: Effect.Effect<void, E, R>) =>
-    effect.pipe(Effect.catchCause((cause) => Effect.logWarning(what, { cause })));
+    effect.pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) => Effect.logWarning(what, { cause }).pipe(Effect.as(false))),
+    );
 
   const sweep: GoalLookRunner["Service"]["sweep"] = Effect.gen(function* () {
     const goals = yield* watched;
-    for (const goal of goals) yield* logged("Could not look at a finished goal", checkGoal(goal));
-    yield* logged("Could not post news of a finished goal", postNews());
-    const pending = new Set((yield* watched).flatMap(({ watch }) => watch.pending?.id ?? []));
-    const isOpen = yield* clearAway(pending);
-    return isOpen || goals.some(({ watch }) => watch.state !== "paused");
+    // The looks that were waited for at any time in this sweep. Their threads stay.
+    const pending = new Set<string>();
+    for (const goal of goals)
+      yield* logged("Could not look at a finished goal", checkGoal(goal, pending));
+    const isTold = yield* logged("Could not post news of a finished goal", postNews());
+    const next = yield* clearAway(pending);
+    return isTold && goals.every(({ watch }) => watch.state === "paused") ? next : TICK_MS;
   }).pipe(
     Effect.catchCause((cause) =>
-      Effect.logWarning("Could not check finished goals", { cause }).pipe(Effect.as(true)),
+      Effect.logWarning("Could not check finished goals", { cause }).pipe(Effect.as(TICK_MS)),
     ),
     Effect.withSpan("GoalLookRunner.sweep"),
   );
@@ -367,9 +376,9 @@ const make = Effect.gen(function* () {
     );
     yield* forkParked(
       Effect.gen(function* () {
-        const isBusy = yield* sweep;
+        const next = yield* sweep;
         const woken = Queue.take(wake);
-        yield* isBusy ? Effect.race(woken, Effect.sleep(TICK)) : woken;
+        yield* next === null ? woken : Effect.race(woken, Effect.sleep(next));
       }).pipe(Effect.forever),
     );
   });

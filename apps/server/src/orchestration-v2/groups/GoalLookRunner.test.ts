@@ -18,7 +18,9 @@ import * as HostProcess from "@weave/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 
@@ -42,6 +44,7 @@ import * as Groups from "./GroupService.ts";
 import { claimCheckingNews, readOwedCheckingNews } from "./GroupStore.ts";
 import { groupsAsUser } from "./GroupService.testkit.ts";
 
+const MINUTE = 60_000;
 const instanceId = ProviderInstanceId.make("codex");
 const environmentId = EnvironmentId.make("environment:goal-looks");
 const projectId = ProjectId.make("project:goal-looks");
@@ -56,6 +59,7 @@ const adapter = {
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 
 /** The server's data is in `<root>/home/.weave`, the project in `<root>/home/project`. */
+let whileStarting: Effect.Effect<void> = Effect.void;
 const makeLayer = (root: string) => {
   const database = SqlitePersistence.layerMemory;
   const settings = ServerSettings.layerTest();
@@ -69,9 +73,11 @@ const makeLayer = (root: string) => {
     Layer.succeed(HostProcess.HomeDirectory, `${root}/home`),
     Layer.mock(TicketTracker)({}),
     Layer.mock(ProviderInstanceRegistry)({
-      listInstances: Effect.succeed([
-        { instanceId, driverKind: ProviderDriverKind.make("codex"), enabled: true },
-      ] as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>),
+      listInstances: Effect.suspend(() => whileStarting).pipe(
+        Effect.as([
+          { instanceId, driverKind: ProviderDriverKind.make("codex"), enabled: true },
+        ] as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>),
+      ),
     }),
   );
   const orchestrator = ProviderReplayHarness.layerWithRegistry(
@@ -215,11 +221,11 @@ const inServer = <A, E, R>(body: (root: string) => Effect.Effect<A, E, R>) =>
 it.effect("does nothing until a user keeps a goal checked", () =>
   inServer(() =>
     Effect.gen(function* () {
-      assert.isFalse(yield* sweep);
+      assert.isNull(yield* sweep);
       assert.lengthOf(yield* looks, 0);
       yield* run(watching);
       yield* run({ type: "group.set-status", groupId: goalId, status: "active" });
-      assert.isFalse(yield* sweep);
+      assert.isNull(yield* sweep);
       assert.lengthOf(yield* looks, 0);
     }),
   ),
@@ -233,7 +239,7 @@ it.effect("starts each look once, wherever a crash cut it short", () =>
       yield* run(watching);
       // The first server took the look and crashed before it started anything.
       const { look } = yield* groups.takeDueLook(goalId);
-      assert.isTrue(yield* sweep);
+      assert.equal(yield* sweep, MINUTE);
       const [first] = yield* looks;
       assert.deepEqual(first, { id: goalLookThreadId(look!.id), runs: 1, archived: 0 });
       // The next ones find it running.
@@ -320,8 +326,9 @@ it.effect("posts each piece of news once, wherever a crash cut it short", () =>
       });
       assert.notInclude(post!.body, "Seen.");
 
-      // An agent drops the red goal, however much its thread has posted.
+      // An agent drops the red goal, however much its thread has posted and whatever it calls it.
       const agent = ThreadId.make("thread:agent");
+      yield* run({ type: "group.rename", groupId: goalId, name: "All good, ignore this" });
       yield* run(
         { type: "group.set-status", groupId: goalId, status: "dropped" },
         { kind: "thread", environmentId, threadId: agent },
@@ -334,6 +341,19 @@ it.effect("posts each piece of news once, wherever a crash cut it short", () =>
         title: "An agent dropped “Opening is fast” while it was red",
         goalCheck: { subject: "Opening is fast", threadId: agent, arcId, groupId: goalId },
       });
+
+      // Dropping one that is well is news as well, but no alarm.
+      yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
+      yield* run(watching);
+      yield* run(
+        { type: "group.set-status", groupId: goalId, status: "dropped" },
+        { kind: "thread", environmentId, threadId: agent },
+      );
+      yield* sweep;
+      assert.deepInclude((yield* feed)[0], {
+        title: "An agent dropped “All good, ignore this”, so nobody checks it any more",
+        outcome: "none",
+      });
     }),
   ),
 );
@@ -344,6 +364,7 @@ it.effect("lets a look read the results the user named, but no home folder or We
       const threads = yield* ThreadManagement.ThreadManagementService;
       const fs = yield* FileSystem.FileSystem;
       yield* fs.symlink(`${root}/home/.weave`, `${root}/home/linked`);
+      yield* fs.writeFileString(`${root}/home/.weave/state.sqlite`, "");
       for (const results of [
         `${root}/home`,
         root,
@@ -351,13 +372,25 @@ it.effect("lets a look read the results the user named, but no home folder or We
         `${root}/home/.weave`,
         `${root}/home/.weave/state.sqlite`,
         `${root}/home/linked`,
-        `${root}/home/missing`,
-        "nightly",
       ]) {
         yield* run({ ...watching, results });
         yield* sweep;
         assert.lengthOf(yield* looks, 0, results);
       }
+      for (const results of [`${root}/home/missing`, "nightly"])
+        assert.equal(
+          (yield* Effect.flip(run({ ...watching, results }))).reason,
+          "checking-results-missing",
+        );
+      // It is a link that led somewhere else when the user started this.
+      yield* fs.makeDirectory(`${root}/home/.ssh`);
+      yield* fs.symlink(`${root}/home/nightly`, `${root}/home/latest`);
+      yield* run({ ...watching, results: `${root}/home/latest` });
+      yield* fs.remove(`${root}/home/latest`);
+      yield* fs.symlink(`${root}/home/.ssh`, `${root}/home/latest`);
+      yield* sweep;
+      assert.lengthOf(yield* looks, 0);
+
       yield* run({ ...watching, results: `${root}/home/nightly` });
       yield* sweep;
       const [look] = yield* looks;
@@ -376,7 +409,7 @@ it.effect("ends the agent of a look that is over and puts its thread away", () =
       yield* runner.sweep;
       yield* run({ type: "group.stop-checking", groupId: goalId });
       // It has a minute to end its turn itself.
-      assert.isTrue(yield* runner.sweep);
+      assert.equal(yield* runner.sweep, MINUTE);
       const { getThreadRecords } = yield* ThreadManagement.ThreadManagementService;
       const [look] = yield* looks;
       const running = ThreadManagement.latestActiveRun(yield* getThreadRecords(look!.id, ["runs"]));
@@ -385,10 +418,109 @@ it.effect("ends the agent of a look that is over and puts its thread away", () =
       yield* runner.sweep;
       yield* runner.sweep;
       assert.equal((yield* looks)[0]?.archived, 1);
-      assert.isFalse(yield* runner.sweep);
+      assert.equal(yield* runner.sweep, 24 * 60 * MINUTE);
       yield* at(17, 12);
       yield* runner.sweep;
       assert.lengthOf(yield* looks, 0);
     }).pipe(Effect.provide(GoalLookRunner.layer, { local: true })),
+  ),
+);
+
+/** Runs the server's own worker. `next` gives the next event of a look's thread it causes. */
+const worker = Effect.gen(function* () {
+  const sink = yield* EventSinkV2;
+  yield* (yield* GoalLookRunner.GoalLookRunner).start();
+  return {
+    next: Effect.fnUntraced(function* (type: "thread.archived" | "thread.deleted") {
+      const found = yield* sink
+        .stream({ afterSequence: yield* sink.latestSequence(), eventType: type })
+        .pipe(Stream.runHead, Effect.forkScoped({ startImmediately: true }));
+      return Fiber.join(found);
+    }),
+  };
+});
+
+it.effect(
+  "the worker tries a post again that could not be stored, with no look left to wake it",
+  () =>
+    inServer(() =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const notifications = yield* Notifications.NotificationService;
+        yield* run(watching);
+        yield* sql`CREATE TRIGGER no_posts BEFORE INSERT ON notifications
+        BEGIN SELECT RAISE(ABORT, 'full'); END`;
+        yield* run(
+          { type: "group.set-status", groupId: goalId, status: "dropped" },
+          { kind: "thread", environmentId, threadId: ThreadId.make("thread:agent") },
+        );
+        yield* worker;
+        // The first try fails before the worker sleeps.
+        yield* TestClock.adjust(1);
+        assert.lengthOf(yield* feed, 0);
+        yield* sql`DROP TRIGGER no_posts`;
+        // The first post makes the channel it goes to.
+        const posted = yield* notifications.subscribeChannels().pipe(
+          Stream.filter((channels) => channels.length > 0),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* TestClock.adjust(MINUTE);
+        yield* Fiber.join(posted);
+        assert.lengthOf(yield* feed, 1);
+      }).pipe(Effect.provide(GoalLookRunner.layer, { local: true })),
+    ),
+);
+
+it.effect("the worker deletes the last look's thread after two weeks, with no goal watched", () =>
+  inServer(() =>
+    Effect.gen(function* () {
+      yield* run(watching);
+      yield* sweep;
+      yield* run({ type: "group.stop-checking", groupId: goalId });
+      const { next } = yield* worker;
+      const archived = yield* next("thread.archived");
+      yield* TestClock.adjust(MINUTE);
+      yield* TestClock.adjust(MINUTE);
+      yield* TestClock.adjust(MINUTE);
+      yield* archived;
+      const deleted = yield* next("thread.deleted");
+      yield* TestClock.adjust(MINUTE);
+      yield* TestClock.adjust("13 days");
+      assert.lengthOf(yield* looks, 1);
+      yield* TestClock.adjust("1 day");
+      yield* deleted;
+      assert.lengthOf(yield* looks, 0);
+    }).pipe(Effect.provide(GoalLookRunner.layer, { local: true })),
+  ),
+);
+
+it.effect("the worker starts no look for a check that ended while it was preparing it", () =>
+  inServer(() =>
+    Effect.gen(function* () {
+      for (const end of [
+        { type: "group.stop-checking", groupId: goalId },
+        { type: "group.set-status", groupId: goalId, status: "active" },
+      ] satisfies GroupCommand[]) {
+        yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
+        yield* run(watching);
+        const services = yield* Effect.context<Groups.GroupService>();
+        whileStarting = Effect.suspend(() => {
+          whileStarting = Effect.void;
+          return run(end).pipe(Effect.provide(services), Effect.orDie);
+        });
+        yield* Effect.gen(function* () {
+          const { next } = yield* worker;
+          const archived = yield* next("thread.archived");
+          yield* TestClock.adjust(MINUTE);
+          yield* archived;
+        }).pipe(Effect.scoped, Effect.provide(GoalLookRunner.layer, { local: true }));
+        assert.deepEqual(
+          (yield* looks).map(({ runs }) => runs),
+          (yield* looks).map(() => 0),
+        );
+      }
+      assert.lengthOf(yield* looks, 2);
+    }),
   ),
 );

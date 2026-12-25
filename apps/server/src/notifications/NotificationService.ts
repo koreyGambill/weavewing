@@ -97,7 +97,7 @@ export type ChannelEventInput = {
       readonly kind: "goal-check";
       readonly groupId: GroupId;
       readonly arcId: GroupId | null;
-      readonly outcome: "warn" | "fail";
+      readonly outcome: "none" | "warn" | "fail";
       /**
        * Runs in the transaction that stores the posts. False means they were posted before, so a
        * caller that records it there posts exactly once.
