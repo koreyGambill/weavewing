@@ -900,18 +900,25 @@ const make = Effect.gen(function* () {
           const kept = new Map(after.groups.map((group) => [group.id, group.keepChecking]));
           for (const goal of before.groups) {
             const state = goal.keepChecking?.state ?? "paused";
+            const left = kept.get(goal.id) ?? null;
+            const { pending } = goal.keepChecking ?? {};
+            const isReopened = left?.pending?.reopened === true && pending?.reopened !== true;
             // A paused check ended for the user before.
-            if (state === "paused" || kept.get(goal.id) !== undefined || actor.kind === "user")
+            if (state === "paused" || (left !== null && !isReopened) || actor.kind === "user")
               continue;
             yield* recordCheckingStep(sql, {
               goal,
-              step: "removed",
+              step: isReopened ? "reopened" : "removed",
               news: {
-                kind: after.groups.some(({ id }) => id === goal.id) ? "dropped" : "deleted",
+                kind: isReopened
+                  ? "reopened"
+                  : after.groups.some(({ id }) => id === goal.id)
+                    ? "dropped"
+                    : "deleted",
                 threadId: actor.kind === "thread" ? actor.threadId : null,
                 wasRed: state === "wrong",
               },
-              after: null,
+              after: left,
               before,
               now,
               actor,

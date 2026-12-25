@@ -94,6 +94,12 @@ function checkingPost({ kind, goal, wasRed }: Pick<CheckingNews, "kind" | "goal"
         body: "No daily look could tell for three days.",
         outcome: "warn" as const,
       };
+    case "reopened":
+      return {
+        title: `An agent reopened ${name} before a doubt was checked`,
+        body: "One look raised a doubt. The second one waits until the goal is finished again.",
+        outcome: "none" as const,
+      };
     case "dropped":
     case "deleted":
       return wasRed

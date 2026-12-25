@@ -369,6 +369,8 @@ export const GoalPendingLook = Schema.Struct({
   dueAt: IsoDateTime,
   /** Absent while it waits. */
   startedAt: Schema.optionalKey(IsoDateTime),
+  /** An agent reopened the goal while this doubt was open, and the user was told. */
+  reopened: Schema.optionalKey(Schema.Boolean),
 });
 export type GoalPendingLook = typeof GoalPendingLook.Type;
 

@@ -25,7 +25,7 @@ const LOOK_LIMIT_MS = 45 * 60_000;
 
 /** One Feed post. It names everything itself, because the goal may be gone by then. */
 export const CheckingNews = Schema.Struct({
-  kind: Schema.Literals(["wrong", "unsure", "dropped", "deleted"]),
+  kind: Schema.Literals(["wrong", "unsure", "dropped", "deleted", "reopened"]),
   goal: Schema.String,
   /** Whether a removed goal was red. */
   wasRed: Schema.optionalKey(Schema.Boolean),
@@ -33,7 +33,7 @@ export const CheckingNews = Schema.Struct({
   /** Everything the goal was in, the arc included. */
   above: Schema.Array(GroupId),
   projectId: ProjectId,
-  /** The look that confirmed it, or the agent that removed the goal. */
+  /** The look that confirmed it, or the agent that removed or reopened the goal. */
   threadId: Schema.NullOr(ThreadId),
 });
 export type CheckingNews = typeof CheckingNews.Type;
@@ -55,6 +55,8 @@ export const GoalCheckingEntry = Schema.Struct({
     "ended",
     /** The goal went away or was dropped, not by the user, while the user had it checked. */
     "removed",
+    /** An agent reopened the goal while a second look was due or running. */
+    "reopened",
     /** The news of an earlier step is in the Feed. */
     "told",
   ]),
@@ -209,6 +211,7 @@ export function checkingAfterStatus(
   isDone: boolean,
   now: string,
   freshId: string,
+  byUser: boolean,
 ): GoalKeepChecking {
   if (isDone) return { ...current, resumed: checkingClock(DateTime.makeUnsafe(now)).day };
   const { pending, ...rest } = current;
@@ -219,6 +222,7 @@ export function checkingAfterStatus(
     pending: {
       ...waiting,
       id: freshId,
+      ...(pending.look === "second" && !byUser ? { reopened: true } : {}),
       ...(startedAt === undefined ? {} : { dueAt: hourAfter(startedAt) }),
     },
   };

@@ -476,7 +476,7 @@ it("finishing a goal again and again starts no more than one look an hour", () =
   for (const minute of ["01", "02", "03"]) {
     const at = clock(1, `06:${minute}`);
     for (const isDone of [false, true])
-      watch.state = checkingAfterStatus(watch.state!, isDone, at.now, freshId());
+      watch.state = checkingAfterStatus(watch.state!, isDone, at.now, freshId(), false);
     assert.equal(watch.tick(at), "wait");
   }
   watch.tick(clock(1, "07:00"));

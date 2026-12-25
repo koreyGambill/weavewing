@@ -4680,6 +4680,62 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("leaves one post when an agent reopens a goal with an open doubt", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    const sql = yield* SqlClient.SqlClient;
+    let count = 0;
+    const run = (command: GroupCommand, actor?: GroupMembershipActor) =>
+      groups.dispatch(
+        { commandId: CommandId.make(`doubt-${++count}`), commands: [command] },
+        actor,
+      );
+    const reopen = (actor?: GroupMembershipActor) =>
+      Effect.gen(function* () {
+        for (const status of ["active", "done"] as const)
+          yield* run({ type: "group.set-status", groupId: second, status }, actor);
+      });
+    const news = sql<{ readonly kind: string; readonly thread: string }>`
+      SELECT json_extract(payload_json, '$.checking.news.kind') AS kind,
+        json_extract(payload_json, '$.checking.news.threadId') AS thread
+      FROM orchestration_group_events WHERE json_type(payload_json, '$.checking.news') IS NOT NULL
+      ORDER BY sequence
+    `;
+    const say = Effect.gen(function* () {
+      const { look } = yield* groups.takeDueLook(second);
+      yield* groups.answerLook(second, {
+        lookId: look!.id,
+        verdict: "wrong",
+        sentence: "Seen.",
+        evidence: [],
+      });
+    });
+    yield* at(2, 12);
+    yield* run({ type: "group.set-status", groupId: second, status: "done" });
+    yield* run({ type: "group.keep-checking", groupId: second, ...checking });
+    // Nothing is found yet, so nothing goes unseen.
+    yield* reopen(asLead);
+    yield* say;
+    yield* reopen();
+    assert.lengthOf(yield* news, 0);
+    // The second look is due, then running.
+    yield* reopen(asLead);
+    yield* at(2, 14);
+    yield* groups.takeDueLook(second);
+    yield* reopen(asLead);
+    const reopened = { kind: "reopened", thread: asLead.threadId };
+    assert.deepEqual(yield* news, [reopened]);
+    // Once it is red, the user knows.
+    yield* at(2, 16);
+    yield* say;
+    yield* reopen(asLead);
+    assert.deepEqual(
+      (yield* news).map(({ kind }) => kind),
+      ["reopened", "wrong"],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("runs no look for a goal whose home is another server", () =>
   Effect.gen(function* () {
     const groups = yield* seedCurationGoals();

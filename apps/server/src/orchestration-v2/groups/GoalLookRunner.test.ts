@@ -361,6 +361,20 @@ it.effect("posts each piece of news once, wherever a crash cut it short", () =>
         title: "An agent dropped “All good, ignore this”, so nobody checks it any more",
         outcome: "none",
       });
+
+      yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
+      yield* run(watching);
+      yield* sweep;
+      yield* say("wrong");
+      yield* run(
+        { type: "group.set-status", groupId: goalId, status: "active" },
+        { kind: "thread", environmentId, threadId: agent },
+      );
+      yield* sweep;
+      assert.deepInclude((yield* feed)[0], {
+        title: "An agent reopened “All good, ignore this” before a doubt was checked",
+        outcome: "none",
+      });
     }),
   ),
 );
