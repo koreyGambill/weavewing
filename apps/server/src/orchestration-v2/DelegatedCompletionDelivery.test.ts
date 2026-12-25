@@ -4854,7 +4854,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         });
       });
       /** Starts the turn that the end of a background command wakes the child for. */
-      const wake = Effect.fnUntraced(function* () {
+      const wake = Effect.fnUntraced(function* (failed?: "failed") {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const messageId = MessageId.make(`message:${name}-command-ended`);
         yield* orchestrator.dispatch({
@@ -4868,8 +4868,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           text: "Background activity updated",
           notification: {
             source: { kind: "command" },
-            outcome: "completed",
-            summary: "Background command finished",
+            outcome: failed ?? "completed",
+            summary: `Background command "Run tests" ${failed ?? "finished"}`,
           },
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
@@ -4900,6 +4900,53 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           assert.equal(task?.status, "completed");
           assert.equal(task?.completionDelivery?.state, "disposed");
           assert.isNull(parent.runs[0]!.delegatedCompletion?.delivery ?? null);
+        }),
+    );
+
+    it.effect("names a job that failed when the child says nothing about it", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const name = "silent-failure";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const turns = childTurns(name, parentThreadId, child.childThreadId);
+        const run = yield* turns.wake("failed");
+        yield* turns.finish(run, "[react 1:ack]");
+        yield* orchestrator.recoverDelegatedTasks;
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const task = parent.subagents.find((row) => row.id === run.delegatedTaskId);
+        assert.equal(
+          task?.result,
+          'Note from Weavewing: Background command "Run tests" failed. The helper said nothing about it.',
+        );
+        assert.equal(task?.completionDelivery?.state, "claimed");
+      }),
+    );
+
+    it.effect.each(["silent wake", "no wake"] as const)(
+      "settles a finished child some time after its last job ends (%s)",
+      (ending) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const name = `jobs-ended-${ending.replace(" ", "-")}`;
+          const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+          const { childThreadId } = child;
+          const turns = childTurns(name, parentThreadId, childThreadId);
+          const afterSequence = yield* sink.latestSequence();
+          yield* turns.command(true, false);
+          if (ending === "silent wake") {
+            yield* turns.finish(yield* turns.wake(), null);
+            yield* orchestrator.recoverDelegatedTasks;
+          }
+          assert.isNull((yield* orchestrator.getThreadShell(childThreadId))?.settledOverride);
+          yield* turns.command(false);
+          yield* sink.stream({ threadId: childThreadId, afterSequence }).pipe(
+            Stream.filter(({ event }) => event.type === "thread.settled"),
+            Stream.runHead,
+            Effect.raceFirst(Effect.forever(TestClock.adjust("30 seconds"))),
+          );
+          const shell = yield* orchestrator.getThreadShell(childThreadId);
+          assert.equal(shell?.settledOverride, "settled");
         }),
     );
 
@@ -7217,7 +7264,10 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           );
           const followup = finished.subagents.find((task) => task.id === run.delegatedTaskId)!;
           if (outcome === "backgroundHeld") {
-            assert.equal(followup.result, "The background tests passed.");
+            assert.equal(
+              followup.result,
+              "The background tests passed.\n\nNote from Weavewing: 1 background job of this helper is still running and not marked as awaited. If the helper answers again, you get that answer too.",
+            );
           }
           assert.equal(followup.originalTaskId, child.taskId);
           if (outcome === "overlapping") {
@@ -9026,7 +9076,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         assert.equal(
           finished?.result,
           blocker === "a background command"
-            ? "The gate is running; I will push when it passes."
+            ? "The gate is running; I will push when it passes.\n\nNote from Weavewing: 1 background job of this helper is still running and not marked as awaited. If the helper answers again, you get that answer too."
             : "Both fixes are pushed.",
         );
         assert.notEqual(finished?.completionDelivery?.state, "disposed");

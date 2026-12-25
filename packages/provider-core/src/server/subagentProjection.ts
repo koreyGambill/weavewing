@@ -271,7 +271,7 @@ export function unawaitedJobsNote(
 ): string {
   const jobs = providerThreads
     .flatMap((thread) => thread.pendingBackgroundTasks ?? [])
-    .filter((task) => task.awaited === undefined && !backgroundWorkHoldsCompletion([task])).length;
+    .filter((task) => !backgroundWorkHoldsCompletion([task])).length;
   if (jobs === 0) return "";
   const running =
     jobs === 1

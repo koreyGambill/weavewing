@@ -11015,8 +11015,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 input.nativeThreadId,
               )) {
                 if (
-                  ((delegated && task.awaited === undefined) ||
-                    backgroundWorkHoldsCompletion([task])) &&
+                  (delegated || backgroundWorkHoldsCompletion([task])) &&
                   !listedTaskIds.has(taskId)
                 )
                   nextTasks.push(task);
@@ -11094,8 +11093,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (
               input.activeContext === null &&
               pending !== undefined &&
-              ((delegated && pending.awaited === undefined) ||
-                backgroundWorkHoldsCompletion([pending]))
+              (delegated || backgroundWorkHoldsCompletion([pending]))
             ) {
               return false;
             }

@@ -163,7 +163,10 @@ import {
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
 import { matchAdoptedHandoffs } from "./ApprovedSwitchAdoption.ts";
-import { notificationTurnItem } from "@weave/provider-core/server/notification";
+import {
+  delegatedCompletionNotification,
+  notificationTurnItem,
+} from "@weave/provider-core/server/notification";
 import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
@@ -17763,6 +17766,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  /** Jobs that woke the child, did not end well and drew no word from it. Empty without any. */
+  const unmentionedFailures = Effect.fn("Orchestrator.unmentionedFailures")(function* (
+    child: ProjectionRecords<"messages" | "subagents">,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    const failed = runs.flatMap((run) => {
+      const wake = child.messages.find((message) => message.id === run.userMessageId);
+      const notification =
+        wake?.delegatedCompletion === undefined
+          ? wake?.notification
+          : delegatedCompletionNotification(wake.delegatedCompletion, child.subagents);
+      return notification?.outcome === "failed" || notification?.outcome === "cancelled"
+        ? [{ runId: run.id, summary: notification.summary }]
+        : [];
+    });
+    if (failed.length === 0) return "";
+    const { messages } = yield* projectionStore.getThreadRecords(child.thread.id, ["messages"], {
+      messageRoles: ["assistant"],
+      messageRunIds: failed.map(({ runId }) => runId),
+    });
+    const silent = failed.filter(
+      ({ runId }) =>
+        !messages.some(
+          (message) =>
+            message.runId === runId && subagentReportText(message.text) !== SUBAGENT_NO_RESULT,
+        ),
+    );
+    return silent.length === 0
+      ? ""
+      : `Note from Weavewing: ${silent.map(({ summary }) => `${summary}.`).join(" ")} The helper said nothing about it.`;
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -17984,12 +18019,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: childRun.id,
         signal: "server-recovery",
       });
+      const failures = yield* unmentionedFailures(
+        childControls,
+        taskRuns.length === 0 ? childControls.runs : taskRuns,
+      );
+      const withoutText = subagentEndedWithoutResult(terminalStatus, resultText);
       const settledText = cancelled
         ? resultText
         : serverStoppedTaskResult(
             childRun,
             restartNotices.some((item) => item.id === recoveryNoticeId),
-            resultText,
+            failures === "" ? resultText : withoutText ? failures : `${resultText}\n\n${failures}`,
           );
       // A turn that only noticed the end of a background job has nothing to report.
       const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
@@ -18744,17 +18784,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const taskId = result.delegatedTaskId ?? thread.forkedFrom.nodeId;
     const parent = yield* projectionStore
-      .getThreadRecords(thread.lineage.parentThreadId, ["subagents"], { subagentIds: [taskId] })
+      .getThreadRecords(thread.lineage.parentThreadId, ["subagents"], {
+        subagentChildThreadIds: [thread.id],
+      })
       .pipe(mapDispatchError(command));
     const task = parent.subagents.find(
-      (candidate) => candidate.origin === "app_owned" && candidate.childThreadId === thread.id,
+      (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
     );
     if (task?.status !== "completed" || task.result === null || task.cancelledRunId !== undefined)
       return false;
     const state = task.completionDelivery?.state;
+    // A silent wake reports nothing itself, so the reports before it must have arrived.
+    const silentAfterReports =
+      state === "disposed" &&
+      subagentEndedWithoutResult(task.status, task.result) &&
+      !parent.subagents.some(
+        ({ completionDelivery }) =>
+          completionDelivery?.state === "pending" || completionDelivery?.state === "claimed",
+      );
     return (
       state === "delivered" ||
       state === "acknowledged" ||
+      silentAfterReports ||
       parent.thread.settledOverride === "settled" ||
       parent.thread.archivedAt !== null ||
       parent.thread.deletedAt !== null
@@ -20239,6 +20290,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     return providerThreadsWithBackgroundWork.delete(event.payload.id);
   };
+  // A running job keeps a finished child open, so settling is tried again once the last one is gone.
+  // Some providers clear the job before they start the turn it wakes, which settling would cut off.
+  const providerThreadsWithJobs = new Set<string>();
+  yield* eventSink
+    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-thread.updated" })
+    .pipe(
+      Stream.filter(({ event }) => {
+        if (event.type !== "provider-thread.updated") return false;
+        if ((event.payload.pendingBackgroundTasks ?? []).length === 0)
+          return providerThreadsWithJobs.delete(event.payload.id);
+        providerThreadsWithJobs.add(event.payload.id);
+        return false;
+      }),
+      Stream.runForEach(({ event }) =>
+        dispatchWithReceipt({
+          type: "thread.delegate.settle",
+          commandId: CommandId.make(`command:system:jobs-ended:${event.id}`),
+          threadId: event.threadId,
+          basis: "delivery",
+        }).pipe(
+          Effect.delay("30 seconds"),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to settle a child after its last job ended", {
+              threadId: event.threadId,
+              cause,
+            }),
+          ),
+          Effect.forkScoped,
+        ),
+      ),
+      Effect.forkScoped,
+    );
   yield* Stream.merge(
     eventSink.stream({
       afterSequence: terminalEventsAfterSequence,
