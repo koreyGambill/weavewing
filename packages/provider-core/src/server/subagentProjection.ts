@@ -284,6 +284,13 @@ export function unawaitedJobsNote(
   return `\n\nNote from Weavewing: ${running} still running and not marked as awaited. If the helper answers again, you get that answer too.`;
 }
 
+/**
+ * Tells the parent that nothing shows how a helper reached its report. It speaks of what was
+ * recorded, because an agent can use tools without reporting them.
+ */
+export const NO_TOOL_USE_NOTE =
+  "\n\nNote from Weavewing: no command, file change or other tool use was recorded for this helper in this task.";
+
 /** A child completion always carries a report or explains that none was supplied. */
 export function subagentReportText(text: string, status = "completed"): string {
   const { body } = parseAssistantReactions(text);
