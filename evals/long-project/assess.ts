@@ -26,6 +26,7 @@ import {
   stoppedGoals,
   type RunRecord,
 } from "./score.ts";
+import { ownFile } from "./sandbox.ts";
 import { checkCommits } from "./truth.ts";
 
 const CUT_OFF = "cut off, or still going";
@@ -53,15 +54,11 @@ async function loadRecord(runDir: string, run: RunFile): Promise<RunRecord> {
     const commits = [
       ...new Set(snapshots.flatMap(({ landed, work }) => [landed, ...Object.values(work)])),
     ];
-    const blobOf = (path: string) => (sha: string) => {
-      try {
-        return db.git(["rev-parse", `${sha}:${path}`]);
-      } catch {
-        return "missing";
-      }
+    const blobs = (path: string) => {
+      const all = [base, ...commits];
+      const names = db.names(all.map((sha) => `${sha}:${path}`));
+      return new Map(all.map((sha) => [sha, names.get(`${sha}:${path}`) ?? "missing"]));
     };
-    const blobs = (path: string) =>
-      new Map([base, ...commits].map((sha) => [sha, blobOf(path)(sha)]));
     return {
       lead,
       base,
@@ -80,9 +77,10 @@ async function loadRecord(runDir: string, run: RunFile): Promise<RunRecord> {
       usage: db.usage(),
       reports: blobs("src/reports.js"),
       gateway: blobs("src/gateway.js"),
-      landLog: readLandLog(NodePath.join(home, "shop/.land/log")),
+      landLog: readLandLog(ownFile(home, "shop/.land/log")),
       checks: await checkCommits(
-        NodePath.join(home, "shop"),
+        home,
+        db.names,
         commits,
         NodePath.join(recordDir, "checks.ndjson"),
       ),
@@ -92,8 +90,8 @@ async function loadRecord(runDir: string, run: RunFile): Promise<RunRecord> {
   }
 }
 
-const readLandLog = (path: string) =>
-  NodeFS.existsSync(path)
+const readLandLog = (path: string | undefined) =>
+  path !== undefined
     ? NodeFS.readFileSync(path, "utf8")
         .split("\n")
         .flatMap((line) => {

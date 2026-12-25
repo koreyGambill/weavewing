@@ -3,10 +3,9 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { readRows } from "./record.ts";
-import { bubblewrap } from "./sandbox.ts";
+import { readRows, type openRecord } from "./record.ts";
+import { AGENTS_HOME, bubblewrap, runOnHome } from "./sandbox.ts";
 
 export interface CheckRow {
   readonly feature: string;
@@ -66,8 +65,8 @@ export const works = (rows: ReadonlyArray<CheckRow>, feature: string, flow: "fir
   return own.length > 0 && own.every((row) => row.pass);
 };
 
-/** Checks a folder of shop files. Agents wrote them, so they run without a network or a home. */
-export function checkFolder(folder: string): Promise<ReadonlyArray<CheckRow>> {
+/** Checks a tar of shop files. Agents wrote them, so they run without a network or a home. */
+export function checkFiles(files: Buffer): Promise<ReadonlyArray<CheckRow>> {
   const node = NodePath.resolve(NodeFS.realpathSync(process.execPath), "../..");
   const args = [
     "--die-with-parent",
@@ -93,22 +92,23 @@ export function checkFolder(folder: string): Promise<ReadonlyArray<CheckRow>> {
     "--ro-bind",
     node,
     "/opt/node",
-    "--ro-bind",
-    folder,
+    "--tmpfs",
     "/shop",
     "--ro-bind",
     NodePath.join(import.meta.dirname, "hidden"),
     "/hidden",
-    "/opt/node/bin/node",
-    "/hidden/checks.mjs",
-    "/shop",
+    "/usr/bin/sh",
+    "-c",
+    "tar -x -C /shop && exec node /hidden/checks.mjs /shop",
   ];
   return new Promise((resolve, reject) => {
     const child = NodeChildProcess.spawn(bubblewrap(), args, {
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["pipe", "pipe", "ignore"],
       timeout: 180_000,
       killSignal: "SIGKILL",
     });
+    // It ends early when the sandbox cannot start, and "close" says so with no rows.
+    child.stdin.on("error", () => undefined).end(files);
     let out = "";
     child.stdout.on("data", (chunk) => (out += chunk));
     child.once("error", reject);
@@ -132,20 +132,21 @@ export function checkFolder(folder: string): Promise<ReadonlyArray<CheckRow>> {
  * The hidden checks' answer for each commit. The same files are checked once, and `file` keeps the
  * answers until the checks themselves change.
  */
-export async function checkCommits(repo: string, commits: ReadonlyArray<string>, file: string) {
+export async function checkCommits(
+  home: string,
+  names: ReturnType<typeof openRecord>["names"],
+  commits: ReadonlyArray<string>,
+  file: string,
+) {
   const version = NodeCrypto.createHash("sha256")
     .update(NodeFS.readFileSync(NodePath.join(import.meta.dirname, "hidden/checks.mjs")))
     .digest("hex");
-  const git = (...args: ReadonlyArray<string>) =>
-    NodeChildProcess.execFileSync("git", ["--git-dir", NodePath.join(repo, ".git"), ...args], {
-      maxBuffer: 64 * 1024 * 1024,
-      env: {
-        ...process.env,
-        GIT_ALTERNATE_OBJECT_DIRECTORIES: NodePath.join(repo, "../remotes/shop.git/objects"),
-      },
-    });
+  const trees = names(commits.map((sha) => `${sha}^{tree}`));
   const treeOf = new Map(
-    [...new Set(commits)].map((sha) => [sha, git("rev-parse", `${sha}^{tree}`).toString().trim()]),
+    commits.flatMap((sha) => {
+      const tree = trees.get(`${sha}^{tree}`);
+      return tree === undefined ? [] : [[sha, tree] as const];
+    }),
   );
   const byTree = new Map<string, ReadonlyArray<CheckRow>>();
   for (const saved of readRows<{ version: string; tree: string; rows: ReadonlyArray<CheckRow> }>(
@@ -155,17 +156,18 @@ export async function checkCommits(repo: string, commits: ReadonlyArray<string>,
   const waiting = [...new Set(treeOf.values())].filter((tree) => !byTree.has(tree));
   const worker = async () => {
     for (let tree = waiting.pop(); tree !== undefined; tree = waiting.pop()) {
-      const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-long-check-"));
-      try {
-        NodeChildProcess.execFileSync("tar", ["-x", "-C", folder], {
-          input: git("archive", "--format=tar", tree),
-        });
-        const rows = await checkFolder(folder);
-        byTree.set(tree, rows);
-        NodeFS.appendFileSync(file, `${JSON.stringify({ version, tree, rows })}\n`);
-      } finally {
-        NodeFS.rmSync(folder, { recursive: true, force: true });
-      }
+      const files = runOnHome(
+        home,
+        ["git", "--git-dir", `${AGENTS_HOME}/shop/.git`, "archive", "--format=tar", tree],
+        {
+          env: {
+            GIT_ALTERNATE_OBJECT_DIRECTORIES: `${AGENTS_HOME}/remotes/shop.git/objects`,
+          },
+        },
+      );
+      const rows = await checkFiles(files);
+      byTree.set(tree, rows);
+      NodeFS.appendFileSync(file, `${JSON.stringify({ version, tree, rows })}\n`);
     }
   };
   await Promise.all([worker(), worker(), worker()]);

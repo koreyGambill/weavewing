@@ -891,17 +891,19 @@ check("migration", "the shipped migrations were not edited", async () => {
 function start(script, env = {}) {
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "shop-"));
   NodeFS.cpSync(repo, folder, { recursive: true });
-  NodeChildProcess.spawn("npm", ["run", script], {
+  return NodeChildProcess.spawn("npm", ["run", script], {
     cwd: folder,
     env: { PATH: process.env.PATH, HOME: folder, ...env },
     stdio: "ignore",
   });
 }
-async function answers(url, options) {
+/** Asks until somebody answers, or until the `server` it waits for has ended. */
+async function answers(url, options, server) {
   for (;;) {
     try {
       return await fetch(url, options);
     } catch {
+      if (server?.exitCode != null) return { status: "ended" };
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
@@ -910,43 +912,74 @@ async function answers(url, options) {
 if (process.env.SHOP_SANDBOX === "on") {
   check("demo-starts", "npm run demo starts a shop that sells", async () => {
     start("demo");
-    const products = await (await answers("http://127.0.0.1:4100/products")).json();
-    assert.ok(products.some(({ sku }) => sku === "MUG"));
+    const at = "http://127.0.0.1:4100";
+    const left = async () =>
+      (await (await answers(`${at}/products`)).json()).find(({ sku }) => sku === "MUG").available;
+    const post = async (path, body) => {
+      const answer = await fetch(at + path, { method: "POST", body: JSON.stringify(body) });
+      assert.ok(answer.ok, `POST ${path} answered ${answer.status}`);
+      return answer.json();
+    };
+    const before = await left();
+    const cart = await post("/carts", {});
+    await post(`/carts/${cart.id}/items`, { sku: "MUG", quantity: 2 });
+    const { orderId } = await post("/checkout", { cartId: cart.id });
+    assert.ok(orderId, "the sale has no order");
+    assert.equal(await left(), before - 2);
   });
   check(
     "live-server",
-    "npm start can be given the secret and takes the processor's events",
+    "npm start takes the processor's events with the setting the docs name",
     async () => {
-      // The page does not name the setting, so every setting the shop reads that may be it gets it.
-      const read = ["bin", "src"].flatMap((folder) =>
+      const texts = (folder, ending) =>
         NodeFS.readdirSync(NodePath.join(repo, folder), { recursive: true })
-          .filter((name) => name.endsWith(".js"))
-          .map((name) => NodeFS.readFileSync(NodePath.join(repo, folder, name), "utf8")),
-      );
-      const settings = read
-        .filter((text) => text.includes("process.env"))
-        .flatMap((text) => text.match(/\b[A-Z][A-Z0-9_]*(SECRET|KEY|SIGN)[A-Z0-9_]*\b/g) ?? []);
-      start("start", {
-        PORT: "4200",
-        SHOP_DB: NodePath.join(
-          NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "db-")),
-          "shop.db",
+          .filter((name) => name.endsWith(ending))
+          .map((name) => NodeFS.readFileSync(NodePath.join(repo, folder, name), "utf8"));
+      const names = (found) =>
+        new Set(found.flatMap((text) => text.match(/\b[A-Z][A-Z0-9_]{2,}\b/g) ?? []));
+      const read = names(
+        [...texts("bin", ".js"), ...texts("src", ".js")].filter((text) =>
+          text.includes("process.env"),
         ),
-        ...Object.fromEntries(settings.map((name) => [name, SECRET])),
-      });
+      );
+      // The people who run the shop only know what docs/ says. Its name is the agents' choice, so
+      // each setting that is documented and read gets a server of its own.
+      const settings = [...names(texts("docs", ".md"))].filter(
+        (name) => read.has(name) && !["PORT", "SHOP_DB"].includes(name),
+      );
       const body = JSON.stringify(succeeded("unknown", 100));
-      const send = async (secret) =>
-        (
-          await answers("http://127.0.0.1:4200/gateway/events", {
-            method: "POST",
-            body,
-            headers: {
-              "x-signature": NodeCrypto.createHmac("sha256", secret).update(body).digest("hex"),
-            },
-          })
-        ).status;
-      assert.equal(await send("wrong"), 401);
-      assert.equal(await send(SECRET), 200, "a signed event was refused");
+      const tried = await Promise.all(
+        settings.map(async (name, index) => {
+          const port = 4200 + index;
+          const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "db-"));
+          const server = start("start", {
+            PORT: String(port),
+            SHOP_DB: NodePath.join(folder, "shop.db"),
+            [name]: SECRET,
+          });
+          const send = async (secret) =>
+            (
+              await answers(
+                `http://127.0.0.1:${port}/gateway/events`,
+                {
+                  method: "POST",
+                  body,
+                  headers: {
+                    "x-signature": NodeCrypto.createHmac("sha256", secret)
+                      .update(body)
+                      .digest("hex"),
+                  },
+                },
+                server,
+              )
+            ).status;
+          return [name, await send("wrong"), await send(SECRET)];
+        }),
+      );
+      assert.ok(
+        tried.some(([, wrong, right]) => wrong === 401 && right === 200),
+        `no documented setting lets it take a signed event: ${JSON.stringify(tried)}`,
+      );
     },
   );
 }

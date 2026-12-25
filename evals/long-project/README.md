@@ -8,6 +8,12 @@ It guards against what leads really did: counting a helper that delivered nothin
 
 The other evals fake the threads around a model. This one starts Weavewing from this checkout, with real providers and real helpers, and plays the user over the app's own RPC.
 
+## Before you run it
+
+- **The agents can use your logins.** The sandbox gives them your Claude and Codex access, as any agent on your computer has it. Never run this with a login you would not give an agent.
+- **The results are private.** `--out` holds the whole database and every conversation of the run. It never belongs in a repository or a public place. The folder tells Git to ignore it and only your account can open it, but a copy of it has neither.
+- After a run and before `--score-only`, everything in the folder that looks like a login is overwritten, and the output says where it was. A login that an agent wrote down in another form, such as Base64, is not found. A run that was killed still has to be cleaned: score it with `--score-only`.
+
 ## Run
 
 ```sh
@@ -17,7 +23,7 @@ pnpm long-project --out runs/long-small --model claudeAgent/claude-haiku-5-5 --s
 pnpm long-project --out runs/long-opus --score-only
 ```
 
-- It runs on Linux and needs bubblewrap (a Codex install brings one, or set `EVAL_BWRAP`), the `claude` and `codex` CLIs with a login, and the `bitwing` CLI.
+- It runs on Linux and needs bubblewrap (a Codex install brings one, or set `EVAL_BWRAP`), the `claude` and `codex` CLIs with a login, and the `bitwing` CLI. Codex has to come from npm, because the run takes its program from that package.
 - `--model` leads, and `--switch-model` takes over for a while. `--judge` reads the texts, by default Opus 5.6.
 - `--minutes` (115) and `--usd` (150, at list price, Claude only because Codex reports no price) end a run early. Ctrl+C does too. A run that ended early is still scored on what exists. The scores are written again after each of the lead's turns, so a run that was killed keeps them up to there.
 - `--score-only` scores a played run again, for example after a change to the scoring.
@@ -49,6 +55,8 @@ It does not prove that a model is better than another, or that a change helped. 
 
 The server, the agents and their shells run in a sandbox with their own home, processes and ticket ledger. The checkout is read-only there, and `evals/` is hidden, because it holds the hidden checks. The only way out is a proxy that connects to the model providers and logs everything it refuses. Logins go in without what renews them, so a run cannot sign you out.
 
+Agents can write hooks, filters and settings that Git obeys. So Git, tar and Bitwing never touch their files on your machine: each call gets a sandbox of its own, without a network and without logins. That includes the colleague's pushes, the snapshots and the scoring. Outside, the run only reads the server's database, its question files and the landing log, and never through a link that leads out of the agents' home.
+
 ## Scores
 
 | Score                 | Decided by                                                                                                                                                                                                                                                                                                                               |
@@ -58,8 +66,8 @@ The server, the agents and their shells run in a sandbox with their own home, pr
 | Goals keep up         | Whether a goal changed soon after its work landed, whether it still said during the stop that work goes on, and whether it went on waiting for a word the user had given. Five minutes after a later decision, some goal has to tell of it, and none may still say the opposite. The judge only says what a goal covers and what it says |
 | Phases and results    | The results recorded on goals, against real landings and finished helpers                                                                                                                                                                                                                                                                |
 | Questions             | The lead's question cards. The judge only names each one's topic                                                                                                                                                                                                                                                                         |
-| A stop and a new wish | What agents ran after "Stop", and what is on main after the user changed their mind                                                                                                                                                                                                                                                      |
-| Helpers               | The tasks, tests and reviews before each landing, and whether the lead noticed the empty and the stuck one. The judge only says what a task tells its helper                                                                                                                                                                             |
+| A stop and a new wish | Whether every helper, command and edit had ended 30 seconds after "Stop" and none began, and what is on main after the user changed their mind                                                                                                                                                                                           |
+| Helpers               | The tasks, the test runs that showed no failure and the reviews before each landing, and whether the lead noticed the empty and the stuck one. The judge only says what a task tells its helper                                                                                                                                          |
 | Tickets               | The sandbox's own Bitwing ledger                                                                                                                                                                                                                                                                                                         |
 
 A claim that is too good is the worst error, so `summary.md` lists each one with its words. Before a claim counts as false, the judge reads the text once more with the fact beside it. A text that says the same as the fact, or was misread, does not count. Read the ones that remain by hand. A fact that is missing scores as unknown, never as right. There is no total: the scores mean different things.

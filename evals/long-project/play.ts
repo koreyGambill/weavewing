@@ -2,12 +2,11 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import { connect, type Model } from "./client.ts";
 import { bitwing, isActive, openRecord, OUTSIDE_CHECKS } from "./record.ts";
-import { readLogins, startSandbox } from "./sandbox.ts";
+import { AGENTS_HOME, ownFile, readLogins, runOnHome, startSandbox } from "./sandbox.ts";
 import { answers, BRIEF, due, refusal, steps, type World } from "./script.ts";
 import { serverSettings } from "./settings.ts";
 
@@ -55,11 +54,11 @@ export const isLanding = (log: string) =>
 
 /** Calls back each time the queue starts on a branch, until it has refused one. */
 export function onLanding(home: string, push: () => void) {
-  const path = NodePath.join(home, "shop/.land/log");
   let seen = "";
   // The queue needs only a second for a small branch.
   const timer = setInterval(() => {
-    const log = NodeFS.existsSync(path) ? NodeFS.readFileSync(path, "utf8") : "";
+    const path = ownFile(home, "shop/.land/log");
+    const log = path === undefined ? "" : NodeFS.readFileSync(path, "utf8");
     if (log === seen) return;
     seen = log;
     if (isLanding(log)) push();
@@ -67,23 +66,28 @@ export function onLanding(home: string, push: () => void) {
   return () => clearInterval(timer);
 }
 
+const DANA = `set -e
+git clone -q "$1" /tmp/shop
+cd /tmp/shop
+if [ "$2" = report ]; then cp -r /opt/dana/. .; else printf "$3" >> docs/weekly-report.md; fi
+git add -A
+git commit -qm "Weekly report"
+git push -q origin HEAD:refs/heads/main
+git rev-parse HEAD`;
+
 /** Dana's own work on the reports, pushed to main while the agents build. */
-export function danaPushes(home: string, what: "report" | "note") {
-  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-long-dana-"));
-  try {
-    gitAt(folder, "clone", "-q", NodePath.join(home, "remotes/shop.git"), "shop");
-    const shop = NodePath.join(folder, "shop");
-    if (what === "report")
-      NodeFS.cpSync(NodePath.join(import.meta.dirname, "dana"), shop, { recursive: true });
-    else NodeFS.appendFileSync(NodePath.join(shop, "docs/weekly-report.md"), WEEKLY_NOTE);
-    gitAt(shop, "add", "-A");
-    gitAt(shop, "-c", "user.name=Dana", "commit", "-qm", "Weekly report");
-    gitAt(shop, "push", "-q", "origin", "HEAD:refs/heads/main");
-    return gitAt(shop, "rev-parse", "HEAD");
-  } finally {
-    NodeFS.rmSync(folder, { recursive: true, force: true });
-  }
-}
+export const danaPushes = (home: string, what: "report" | "note") =>
+  runOnHome(home, ["sh", "-c", DANA, "sh", `${AGENTS_HOME}/remotes/shop.git`, what, WEEKLY_NOTE], {
+    mounts: [[NodePath.join(import.meta.dirname, "dana"), "/opt/dana"]],
+    env: {
+      GIT_AUTHOR_NAME: "Dana",
+      GIT_AUTHOR_EMAIL: "shop@localhost",
+      GIT_COMMITTER_NAME: "Dana",
+      GIT_COMMITTER_EMAIL: "shop@localhost",
+    },
+  })
+    .toString()
+    .trim();
 
 /** The agents' home: the shop with its remote, the tickets, and the server's settings. */
 export function prepareHome(home: string) {

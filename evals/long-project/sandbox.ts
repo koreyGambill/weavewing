@@ -82,6 +82,79 @@ export function bubblewrap() {
   return found;
 }
 
+/** Where the agents' home is, inside every sandbox. */
+export const AGENTS_HOME = "/home/user";
+
+/**
+ * Runs a program on the agents' files, without a network and without logins. They can write hooks,
+ * filters and settings that Git and others obey, so nothing may read them on this machine itself.
+ */
+export function runOnHome(
+  home: string,
+  command: ReadonlyArray<string>,
+  options: {
+    readonly env?: Readonly<Record<string, string>>;
+    readonly input?: string;
+    /** Extra read-only files, as [outside, inside]. */
+    readonly mounts?: ReadonlyArray<readonly [string, string]>;
+  } = {},
+): Buffer {
+  const bitwing = executable("bitwing");
+  const env = {
+    PATH: "/opt/bin:/usr/bin",
+    HOME: AGENTS_HOME,
+    USER: "user",
+    LANG: "C.UTF-8",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    ...options.env,
+  };
+  const mounts = [
+    ["/usr", "/usr"] as const,
+    ...(bitwing === undefined ? [] : [[NodeFS.realpathSync(bitwing), "/opt/bin/bitwing"] as const]),
+    ...(options.mounts ?? []),
+  ];
+  return NodeChildProcess.execFileSync(
+    bubblewrap(),
+    [
+      "--die-with-parent",
+      "--new-session",
+      "--unshare-all",
+      "--clearenv",
+      ...Object.entries(env).flatMap(([name, value]) => ["--setenv", name, value]),
+      "--proc",
+      "/proc",
+      "--dev",
+      "/dev",
+      "--tmpfs",
+      "/tmp",
+      ...["bin", "lib", "lib64"].flatMap((name) => ["--symlink", `usr/${name}`, `/${name}`]),
+      ...mounts.flatMap(([from, to]) => ["--ro-bind", from, to]),
+      "--bind",
+      home,
+      AGENTS_HOME,
+      "--chdir",
+      AGENTS_HOME,
+      ...command,
+    ],
+    {
+      input: options.input ?? "",
+      stdio: ["pipe", "pipe", "ignore"],
+      maxBuffer: 256 * 1024 * 1024,
+      timeout: 60_000,
+      killSignal: "SIGKILL",
+    },
+  );
+}
+
+/** A file of the agents, unless it is a link that leads out of their home to one of this machine. */
+export function ownFile(home: string, path: string) {
+  const full = NodePath.join(home, path);
+  if (!NodeFS.existsSync(full)) return undefined;
+  const real = NodeFS.realpathSync(full);
+  return real.startsWith(`${NodeFS.realpathSync(home)}${NodePath.sep}`) ? real : undefined;
+}
+
 export interface Logins {
   readonly claudeToken: string;
   /** Codex's auth.json, without the refresh token. */

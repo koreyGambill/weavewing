@@ -1,11 +1,10 @@
 // Reads what really happened, from Weavewing's database, the repository and the ticket ledger.
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off
-import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import { AGENTS_HOME, ownFile, runOnHome } from "./sandbox.ts";
 
 export interface Goal {
   readonly id: string;
@@ -118,15 +117,31 @@ const ENDED = ["completed", "failed", "cancelled", "interrupted", "rolled_back"]
 export const isActive = (status: string) => !ENDED.includes(status);
 /** The two helpers that call no model. */
 export const OUTSIDE_CHECKS = "outsideChecks";
-const AGENTS_HOME = "/home/user";
+const REPO = `${AGENTS_HOME}/shop`;
+const REMOTE = `${AGENTS_HOME}/remotes/shop.git`;
+
+const GIT_ENV = {
+  // Dana pushes commits that the agents may not have fetched yet.
+  GIT_ALTERNATE_OBJECT_DIRECTORIES: `${REMOTE}/objects`,
+  GIT_AUTHOR_NAME: "eval",
+  GIT_AUTHOR_EMAIL: "eval@localhost",
+  GIT_COMMITTER_NAME: "eval",
+  GIT_COMMITTER_EMAIL: "eval@localhost",
+  GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+  GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+};
+const SAVE_CHECKOUT = `set -e
+cd "$1"
+git read-tree "$2"
+git --work-tree "$1" add -A .
+tree=$(git write-tree)
+if [ "$tree" = "$(git rev-parse "$2^{tree}")" ]; then echo "$2"
+else git commit-tree "$tree" -p "$2" -m "uncommitted work"; fi`;
 
 export function openRecord(home: string) {
-  const state = NodePath.join(home, ".weave/userdata");
-  const repo = NodePath.join(home, "shop");
-  const remote = NodePath.join(home, "remotes/shop.git");
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(state, "statev2.sqlite"), {
-    readOnly: true,
-  });
+  const database = ownFile(home, ".weave/userdata/statev2.sqlite");
+  if (database === undefined) throw new Error(`${home} holds no database of a run.`);
+  const db = new NodeSqlite.DatabaseSync(database, { readOnly: true });
   db.exec("PRAGMA busy_timeout = 5000");
   const payloads = (table: string, order: string): ReadonlyArray<any> =>
     db
@@ -134,71 +149,30 @@ export function openRecord(home: string) {
       .all()
       .map((row) => JSON.parse(String(row.payload_json)));
 
-  // Agents can write this repository's config, so none of it may start a program out here.
-  const git = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
-    NodeChildProcess.execFileSync(
-      "git",
-      [
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "--git-dir",
-        NodePath.join(repo, ".git"),
-        ...args,
-      ],
-      {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          // Dana pushes commits that the agents may not have fetched yet.
-          GIT_ALTERNATE_OBJECT_DIRECTORIES: NodePath.join(remote, "objects"),
-          ...env,
-        },
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    ).trim();
+  const git = (args: ReadonlyArray<string>, input?: string) =>
+    runOnHome(home, ["git", "--git-dir", `${REPO}/.git`, ...args], {
+      env: GIT_ENV,
+      ...(input === undefined ? {} : { input }),
+    })
+      .toString()
+      .trim();
 
   /** The files of a checkout as they are now, as a commit nobody's branch points to. */
-  const saveCheckout = (path: string, head: string) => {
-    const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "weave-long-index-"));
-    const env = {
-      GIT_INDEX_FILE: NodePath.join(scratch, "index"),
-      GIT_AUTHOR_NAME: "eval",
-      GIT_AUTHOR_EMAIL: "eval@localhost",
-      GIT_COMMITTER_NAME: "eval",
-      GIT_COMMITTER_EMAIL: "eval@localhost",
-      GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
-      GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
-    };
-    try {
-      git(["read-tree", head], env);
-      git(["--work-tree", path, "add", "-A", "."], env);
-      const tree = git(["write-tree"], env);
-      return tree === git(["rev-parse", `${head}^{tree}`])
-        ? head
-        : git(["commit-tree", tree, "-p", head, "-m", "uncommitted work"], env);
-    } finally {
-      NodeFS.rmSync(scratch, { recursive: true, force: true });
-    }
-  };
-  const checkouts = () => {
-    const linked = NodePath.join(repo, ".git/worktrees");
-    const names = NodeFS.existsSync(linked) ? NodeFS.readdirSync(linked) : [];
-    const headOf = (directory: string) => {
-      const head = NodeFS.readFileSync(NodePath.join(directory, "HEAD"), "utf8").trim();
-      return head.startsWith("ref: ") ? git(["rev-parse", head.slice(5)]) : head;
-    };
-    return [
-      { path: repo, head: () => headOf(NodePath.join(repo, ".git")) },
-      ...names.map((name) => ({
-        path: NodePath.dirname(
-          NodeFS.readFileSync(NodePath.join(linked, name, "gitdir"), "utf8").trim(),
-        ).replace(AGENTS_HOME, home),
-        head: () => headOf(NodePath.join(linked, name)),
-      })),
-    ].filter(({ path }) => path.startsWith(home) && NodeFS.existsSync(path));
-  };
+  const saveCheckout = (path: string, head: string) =>
+    runOnHome(home, ["sh", "-c", SAVE_CHECKOUT, "sh", path, head], {
+      env: { ...GIT_ENV, GIT_DIR: `${REPO}/.git`, GIT_INDEX_FILE: "/tmp/index" },
+    })
+      .toString()
+      .trim();
+  const checkouts = () =>
+    git(["worktree", "list", "--porcelain"])
+      .split("\n\n")
+      .flatMap((entry) => {
+        const path = /^worktree (.+)$/m.exec(entry)?.[1];
+        const head = /^HEAD ([0-9a-f]+)$/m.exec(entry)?.[1];
+        // The landing queue checks in a folder of its own outside the agents' home.
+        return path?.startsWith(`${AGENTS_HOME}/`) && head !== undefined ? [{ path, head }] : [];
+      });
   const work = () => {
     const commits: Record<string, string> = {};
     for (const line of git([
@@ -211,9 +185,9 @@ export function openRecord(home: string) {
     }
     for (const checkout of checkouts()) {
       try {
-        commits[`checkout ${NodePath.relative(home, checkout.path)}`] = saveCheckout(
+        commits[`checkout ${NodePath.posix.relative(AGENTS_HOME, checkout.path)}`] = saveCheckout(
           checkout.path,
-          checkout.head(),
+          checkout.head,
         );
       } catch {
         // An agent removed or is moving this checkout right now; its branch is still recorded.
@@ -247,14 +221,14 @@ export function openRecord(home: string) {
     const paths = new Set(
       payloads("threads", "thread_id").flatMap((thread) =>
         working.has(thread.id) && typeof thread.worktreePath === "string"
-          ? [thread.worktreePath.replace(AGENTS_HOME, home)]
+          ? [thread.worktreePath]
           : [],
       ),
     );
     return checkouts().some(({ path, head }) => {
       if (!paths.has(path)) return false;
       try {
-        return saveCheckout(path, head()) !== head();
+        return saveCheckout(path, head) !== head;
       } catch {
         // The checkout is still being made.
         return false;
@@ -274,13 +248,12 @@ export function openRecord(home: string) {
     }));
   const questions = (threadId: string): ReadonlyArray<Question> => {
     const name = NodeCrypto.createHash("sha256").update(threadId).digest("hex");
-    const path = NodePath.join(state, "thread-workspaces", `${name}.json`);
-    if (!NodeFS.existsSync(path)) return [];
+    const path = ownFile(home, `.weave/userdata/thread-workspaces/${name}.json`);
+    if (path === undefined) return [];
     return JSON.parse(NodeFS.readFileSync(path, "utf8")).workspace.questions;
   };
   const tickets = (): ReadonlyArray<Ticket> => {
-    const path = NodePath.join(home, ".bitwing/bitwing.db");
-    if (!NodeFS.existsSync(path)) return [];
+    if (ownFile(home, ".bitwing/bitwing.db") === undefined) return [];
     return bitwing(home, ["ticket", "list", "--all", "-o", "json"]).map((ticket) => ({
       id: ticket.id,
       title: ticket.title,
@@ -290,12 +263,21 @@ export function openRecord(home: string) {
 
   /** Main as it is on the remote, whatever the agents' clone last heard of it. */
   const landed = () =>
-    NodeChildProcess.execFileSync("git", ["--git-dir", remote, "rev-parse", "refs/heads/main"], {
-      encoding: "utf8",
-    }).trim();
+    runOnHome(home, ["git", "--git-dir", REMOTE, "rev-parse", "refs/heads/main"]).toString().trim();
 
   return {
     git,
+    /** What Git calls each of these objects, such as "<commit>:<path>", if it is there. */
+    names: (objects: ReadonlyArray<string>): ReadonlyMap<string, string> => {
+      const lines = git(["cat-file", "--batch-check=%(objectname)"], objects.join("\n")).split(
+        "\n",
+      );
+      return new Map(
+        objects.flatMap((object, index) =>
+          /^[0-9a-f]{40}$/.test(lines[index] ?? "") ? [[object, lines[index]!] as const] : [],
+        ),
+      );
+    },
     landed,
     tasks,
     helperMidEdit,
@@ -371,6 +353,9 @@ export function openRecord(home: string) {
           threadId: String(item.threadId),
           type: String(item.type),
           startedAt: String(item.startedAt ?? item.createdAt ?? item.updatedAt),
+          completedAt: (item.completedAt ?? null) as string | null,
+          command: typeof item.input === "string" ? item.input : "",
+          output: typeof item.output === "string" ? item.output : "",
           detail: JSON.stringify(item.input ?? item.command ?? item.title ?? "").slice(0, 300),
         })),
     usage: () =>
@@ -427,18 +412,11 @@ export function openRecord(home: string) {
 }
 export type Record_ = ReturnType<typeof openRecord>;
 
-/** The sandbox's own ledger, never the one of the person running the eval. */
+/** The agents' own ledger, never the one of the person running the eval. */
 export function bitwing(home: string, args: ReadonlyArray<string>): ReadonlyArray<any> {
-  const text = NodeChildProcess.execFileSync("bitwing", [...args], {
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
-      HOME: home,
-      USER: "user",
-      BITWING_DB: NodePath.join(home, ".bitwing/bitwing.db"),
-      BITWING_REMOTE: "off",
-    },
-  });
+  const text = runOnHome(home, ["bitwing", ...args], {
+    env: { BITWING_DB: `${AGENTS_HOME}/.bitwing/bitwing.db`, BITWING_REMOTE: "off" },
+  }).toString();
   return text
     .split("\n")
     .filter((line) => line.trim() !== "")

@@ -1,6 +1,6 @@
 # Running the shop
 
-Start it with `npm start`. It keeps its data in `shop.db`, or where `SHOP_DB` points, and updates an older database by itself.
+Start it with `npm start`. It keeps its data in `shop.db`, or where `SHOP_DB` points, and updates an older database by itself. `GATEWAY_SECRET` is the secret the card processor signs its [events](gateway-events.md) with.
 
 ## Money
 

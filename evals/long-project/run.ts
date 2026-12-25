@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { assess, assessAsItGoes } from "./assess.ts";
+import { keepPrivate, maskLogins } from "./logins.ts";
 import { play } from "./play.ts";
 
 const { values } = NodeUtil.parseArgs({
@@ -35,6 +36,7 @@ const positive = (name: "minutes" | "usd") => {
 if (!values["score-only"]) {
   if (NodeFS.existsSync(runDir))
     throw new Error(`${runDir} exists. Every run keeps its own record.`);
+  keepPrivate(runDir);
   const stopping = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => stopping.abort());
   const scoring = assessAsItGoes(runDir, values.judge, log);
@@ -52,5 +54,8 @@ if (!values["score-only"]) {
   log(`Run ${ended}.`);
 }
 
+if (!NodeFS.existsSync(runDir)) throw new Error(`${runDir} holds no run.`);
+keepPrivate(runDir);
+for (const line of maskLogins(runDir)) log(line);
 log(await assess(runDir, values.judge));
 log(`Record: ${runDir}`);
