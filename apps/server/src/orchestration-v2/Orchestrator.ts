@@ -224,6 +224,7 @@ import {
   type ActiveThreadListEntry,
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
+  type ProjectionStoreV2Error,
   type ThreadWaitingEntry,
   WORKSPACE_PREPARATION_INPUT,
 } from "./ProjectionStore.ts";
@@ -614,6 +615,12 @@ export interface OrchestratorV2Shape {
       dispatch: OrchestratorV2Shape["dispatch"],
     ) => Effect.Effect<void, E, R>;
   }) => Effect.Effect<void, E | OrchestratorV2Error, R>;
+  /** The note a helper's report carries when its thread has no recorded tool use, or "". */
+  readonly toolUseNote: (
+    childThreadId: ThreadId,
+    status: string,
+    report: string,
+  ) => Effect.Effect<string, ProjectionStoreV2Error>;
   readonly delegatedTaskResultPending: (
     childThreadId: ThreadId,
     taskId?: NodeId,
@@ -18039,20 +18046,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate): candidate is Extract<OrchestrationV2TurnItem, { type: "subagent" }> =>
           candidate.type === "subagent" && candidate.subagentId === task.id,
       );
-      // A follow-up's report can rest on tools of an earlier turn, so the whole thread counts.
-      const toolUseNote =
-        terminalStatus === "completed" &&
-        result.text !== SUBAGENT_NO_RESULT &&
-        !(yield* projectionStore.hasToolUse(childThreadId))
-          ? NO_TOOL_USE_NOTE
-          : "";
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result:
           terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
-            ? `${settledText}${toolUseNote}${unawaitedJobsNote(childControls.providerThreads)}`
+            ? `${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
             : settledText,
         completedAt: now,
         updatedAt: now,
@@ -20443,6 +20443,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  // A follow-up's report can rest on tools of an earlier turn, so the whole thread counts.
+  const toolUseNote: OrchestratorV2Shape["toolUseNote"] = (childThreadId, status, report) =>
+    status !== "completed" || subagentEndedWithoutResult(status, report)
+      ? Effect.succeed("")
+      : projectionStore
+          .hasToolUse(childThreadId)
+          .pipe(Effect.map((used) => (used ? "" : NO_TOOL_USE_NOTE)));
+
   const delegatedTaskResultPending = Effect.fn("Orchestrator.delegatedTaskResultPending")(
     function* (childThreadId: ThreadId, taskId?: NodeId) {
       const child = yield* projectionStore.getThreadRecords(
@@ -20619,6 +20627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTasks,
     recoverDelegatedTask,
     cancelDelegatedTask,
+    toolUseNote,
     delegatedTaskResultPending,
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
       function (run) {

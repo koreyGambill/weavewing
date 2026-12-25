@@ -5546,11 +5546,26 @@ const make = Effect.gen(function* () {
           }
         }
       }
+      const reply = page.findLast(
+        ({ item, sourceThreadId }) =>
+          item.type === "assistant_message" && sourceThreadId === target.thread.id,
+      )?.item;
+      const note =
+        reply?.type !== "assistant_message" || !isDelegatedAppThread(target.thread)
+          ? ""
+          : yield* threadManagement
+              .toolUseNote(
+                target.thread.id,
+                target.runs.find((run) => run.id === reply.runId)?.status ?? "",
+                reply.text,
+              )
+              .pipe(Effect.mapError(threadManagementFailure));
       return {
         ...groupMetadata,
         thread,
         recentRuns,
         items,
+        ...(note === "" ? {} : { note: note.trim() }),
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,

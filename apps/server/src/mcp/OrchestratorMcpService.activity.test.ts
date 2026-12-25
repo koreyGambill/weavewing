@@ -444,6 +444,7 @@ it.each([
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          toolUseNote: () => Effect.succeed(""),
           getTimelinePage: () =>
             Effect.succeed({
               items: items.slice(page.first).map((item, position) => ({

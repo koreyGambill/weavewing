@@ -28,6 +28,7 @@ import { groupsAsUser } from "../orchestration-v2/groups/GroupService.testkit.ts
 import * as NotificationService from "../notifications/NotificationService.ts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { quotedText } from "@weave/provider-core/server/quotedText";
+import { NO_TOOL_USE_NOTE } from "@weave/provider-core/server/subagentProjection";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
@@ -243,7 +244,7 @@ const delegatedTaskStatusTranscriptFile = new URL(
 );
 
 const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTranscript")(
-  function* (followupResult: string) {
+  function* (followupResult: string, toolUse: boolean) {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(NodeURL.fileURLToPath(delegatedTaskStatusTranscriptFile));
     let updatedText = text
@@ -285,7 +286,11 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
     // replaying the exit would kill the shared process and fail the parent run.
     return {
       ...transcript,
-      entries: transcript.entries.filter((entry) => entry.type !== "runtime_exit"),
+      entries: transcript.entries.filter(
+        (entry) =>
+          entry.type !== "runtime_exit" &&
+          (toolUse || !JSON.stringify(entry).includes('"commandExecution"')),
+      ),
     };
   },
   Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -380,10 +385,17 @@ describe("orchestrator MCP toolkit", () => {
     { label: "identical", result: delegatedResult, latestSummary: null },
     { label: "emoji", result: "😀", latestSummary: "😀" },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-  ])("reports $label child results", ({ label, result, latestSummary }) =>
+    {
+      label: "tool-free",
+      result: queuedFollowupResult,
+      latestSummary: queuedFollowupResult,
+      toolUse: false,
+    },
+  ])("reports $label child results", ({ label, result, latestSummary, toolUse = true }) =>
     Effect.gen(function* () {
+      const noted = (text: string) => (toolUse ? text : `${text}${NO_TOOL_USE_NOTE}`);
       const cwd = yield* checkpointWorkspace("delegated-task-status");
-      const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
+      const rawTranscript = yield* readDelegatedTaskStatusTranscript(result, toolUse);
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(rawTranscript, cwd),
       );
@@ -2543,7 +2555,7 @@ describe("orchestrator MCP toolkit", () => {
         ).pipe(Effect.orDie);
         expect(delegated).toMatchObject({
           status: "completed",
-          summary: delegatedResult,
+          summary: noted(delegatedResult),
           providerInstanceId: codexInstanceId,
           hasPendingChildRuns: false,
           latestTerminalRunId: delegated.childRunId,
@@ -2760,7 +2772,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(pendingStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
-          summary: delegatedResult,
+          summary: noted(delegatedResult),
           resultContextTransferId: delegated.resultContextTransferId,
           hasPendingChildRuns: true,
           latestTerminalRunId: delegated.childRunId,
@@ -2850,7 +2862,7 @@ describe("orchestrator MCP toolkit", () => {
           finishedParent.subagents.find((task) => task.id === followupTasks[1]!.id),
         ).toMatchObject({
           status: "completed",
-          result,
+          result: noted(result),
         });
         expect(
           finishedParent.contextTransfers.filter(
@@ -2872,7 +2884,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(finalStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
-          summary: delegatedResult,
+          summary: noted(delegatedResult),
           resultContextTransferId: delegated.resultContextTransferId,
           hasPendingChildRuns: false,
           latestTerminalRunId: queuedFollowup.runId,
@@ -3005,6 +3017,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(read.isError).not.toBe(true);
         expect(transferReads.length).toBeGreaterThan(0);
         const firstPage = yield* decodeThreadRead(read.structuredContent);
+        expect(firstPage.note).toBe(toolUse ? undefined : NO_TOOL_USE_NOTE.trim());
         const finalItem = firstPage.items.find((item) => item.text === result.slice(0, 500));
         expect(finalItem).toBeDefined();
         if (result.length > 500) {
