@@ -1,7 +1,20 @@
-import type { EnvironmentId, GoalKeepChecking as Watch, Group } from "@weave/contracts";
+import { scopeProjectRef } from "@weave/client-runtime/environment";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type GoalKeepChecking as Watch,
+  type Group,
+} from "@weave/contracts";
+import {
+  formatComposerContextReference,
+  goalContextRecord,
+} from "@weave/shared/composerContextReferences";
 import { CheckIcon, CircleHelpIcon, CircleXIcon, ClockIcon, PauseIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
+import { useEnvironmentScope } from "../../state/session";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import {
   AlertDialog,
@@ -71,9 +84,11 @@ type Open = "start" | "false-alarm" | "stop" | null;
 /** Whether a finished goal still holds: one line, unless something is wrong. */
 export function GoalKeepChecking({
   goal,
+  initiative,
   environmentId,
 }: {
   goal: Group;
+  initiative: Group;
   environmentId: EnvironmentId;
 }) {
   const mutation = useGoalMutation(environmentId);
@@ -163,6 +178,9 @@ export function GoalKeepChecking({
               <p className="text-xs text-muted-foreground">
                 Found {recentDay(watch.since)}. A second agent tried to disprove it and could not.
               </p>
+              <div className="flex">
+                <FixButton {...{ goal, initiative, environmentId, watch }} />
+              </div>
             </AlertDescription>
           </Alert>
           {watch.pending?.asked && <Asked />}
@@ -282,9 +300,63 @@ function Line({ watch, isDone }: { watch: Watch; isDone: boolean }) {
   );
 }
 
+const lastWrong = ({ answers }: Watch) => answers.findLast(({ verdict }) => verdict === "wrong");
+
+/** Opens a new thread in the goal, with what the look found ready to send. The user sends it. */
+function FixButton({
+  goal,
+  initiative,
+  environmentId,
+  watch,
+}: {
+  goal: Group;
+  initiative: Group;
+  environmentId: EnvironmentId;
+  watch: Watch;
+}) {
+  const newThread = useNewThreadHandler();
+  const canSend = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const found = lastWrong(watch);
+  if (!canSend || found === undefined) return null;
+  const record = goalContextRecord({
+    environmentId,
+    groupId: goal.id,
+    name: goal.name,
+    initiative: { groupId: initiative.id, name: initiative.name },
+  });
+  // An agent wrote these. A link in them must not become a chip of the user's message.
+  const quoted = [found.sentence, ...found.evidence.map((item) => `- ${item}`)]
+    .map((line) => `> ${line.replaceAll("](", "] (")}`)
+    .join("\n");
+  const prompt = `This finished goal no longer holds: ${formatComposerContextReference(record)}
+Find out why, and fix it.
+
+What must stay true: ${watch.promise}
+
+An agent that looked at the goal wrote the quote below, not me. Check it yourself first.
+
+${quoted}
+`;
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      onClick={async () => {
+        const opened = await newThread(
+          scopeProjectRef(goal.homeProject.environmentId, goal.homeProject.projectId),
+          { prompt, groupSource: { groupId: goal.id } },
+        );
+        if (opened) useComposerDraftStore.getState().setGoals(opened.draftId, [record]);
+      }}
+    >
+      Start a thread to fix it
+    </Button>
+  );
+}
+
 /** What the last look found, as plain text: an agent wrote it. */
 function Finding({ watch }: { watch: Watch }) {
-  const last = watch.answers.findLast(({ verdict }) => verdict === "wrong");
+  const last = lastWrong(watch);
   if (last === undefined) return null;
   return (
     <>

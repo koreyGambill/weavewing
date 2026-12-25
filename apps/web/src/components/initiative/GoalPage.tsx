@@ -343,7 +343,7 @@ export function GoalPage({
             statusAt={goal.notesEditedAt}
             reason={goalReason(goal) ? reason : null}
           />
-          <GoalKeepChecking {...{ goal, environmentId }} />
+          <GoalKeepChecking {...{ goal, initiative, environmentId }} />
           {(!brief.closed || brief.asks.length > 0 || openReviewsOf(goal).length > 0) && (
             <GoalYou
               {...{ row, brief, environmentId, everyAsk }}
