@@ -11,6 +11,7 @@ import type {
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
+import { renderTicketLink, shownTrackerLinks } from "../orchestration-v2/groups/ticketReminder.ts";
 import { renderWaitingGoals } from "../orchestration-v2/groups/waitingGoals.ts";
 import { GoalPictures, identifyReviewFiles } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
@@ -4638,6 +4639,7 @@ const make = Effect.gen(function* () {
             .goalStanding(goal)
             .pipe(Effect.mapError(threadManagementFailure)),
           notes: goal.notes,
+          ...shownTrackerLinks(goal),
           decisions: goal.decisions ?? [],
           checks: goal.checks ?? [],
           ...(goal.sourceCheckSnapshots?.length && {
@@ -4757,6 +4759,7 @@ const make = Effect.gen(function* () {
         if (
           input.action === "create_goal" ||
           input.action === "create_initiative" ||
+          input.action === "link_ticket" ||
           input.action === "create_group" ||
           input.action === "move" ||
           input.action === "rename" ||
@@ -4825,6 +4828,14 @@ const make = Effect.gen(function* () {
                 commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
               break;
             }
+            case "link_ticket":
+              if (input.trackerLink.target !== "ticket")
+                return yield* failure(
+                  "invalid_request",
+                  'link_ticket takes only a trackerLink with target "ticket".',
+                );
+              commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
+              break;
             case "create_group":
             case "create_initiative": {
               const leadThreadId =
@@ -5261,6 +5272,18 @@ const make = Effect.gen(function* () {
               ),
             );
           return ticketReminder === "" ? dispatched : { ...dispatched, ticketReminder };
+        }
+        if (input.action === "link_ticket") {
+          const { trackerLink } = input;
+          const ticketLink = yield* service.list().pipe(
+            Effect.map(({ groups }) => renderTicketLink(groups, groupId, trackerLink)),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read a goal's ticket links", { cause }).pipe(
+                Effect.as(""),
+              ),
+            ),
+          );
+          return ticketLink === "" ? dispatched : { ...dispatched, ticketLink };
         }
         if (!reopens) return dispatched;
         const waitingGoals = yield* service.list().pipe(

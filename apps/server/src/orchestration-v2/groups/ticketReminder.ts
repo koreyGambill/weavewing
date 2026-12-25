@@ -46,3 +46,41 @@ export function renderTicketReminder(
     .filter((line) => line !== false)
     .join("\n");
 }
+
+type TicketRef = Pick<GroupTrackerLink, "tracker" | "target" | "key">;
+export const isSameTicket = (left: TicketRef, right: TicketRef) =>
+  left.target === right.target &&
+  left.key === right.key &&
+  left.tracker.toLowerCase() === right.tracker.toLowerCase();
+
+/** What `link_ticket` answers when the goal does not hold the link it sent. Empty when it does. */
+export const renderTicketLink = (
+  groups: ReadonlyArray<Group>,
+  groupId: GroupId,
+  link: TicketRef & Pick<GroupTrackerLink, "id">,
+) => {
+  const links = groups.find(({ id }) => id === groupId)?.trackerLinks ?? [];
+  if (links.some(({ id }) => id === link.id)) return "";
+  // A repeated call answers from its receipt, even when the user has removed the link since.
+  return links.some((other) => isSameTicket(other, link))
+    ? `${link.key} was already linked to this goal. Nothing more to do.`
+    : `${link.key} is not linked to this goal now.`;
+};
+
+const SHOWN_TRACKER_LINKS = 5;
+/** What an agent reads of a goal's links, newest first, so it can check the one it just added. */
+export const shownTrackerLinks = ({ trackerLinks }: Pick<Group, "trackerLinks">) => {
+  const leftOut = trackerLinks.length - SHOWN_TRACKER_LINKS;
+  return {
+    trackerLinks: trackerLinks
+      .slice(-SHOWN_TRACKER_LINKS)
+      .toReversed()
+      .map(({ tracker, key, title, url }) => ({
+        tracker,
+        key,
+        ...(title === undefined ? {} : { title }),
+        ...(url === undefined ? {} : { url }),
+      })),
+    ...(leftOut > 0 ? { trackerLinksLeftOut: leftOut } : {}),
+  };
+};

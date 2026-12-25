@@ -27,6 +27,7 @@ import {
 } from "./groups.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
@@ -733,6 +734,11 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
   /** What is wanted and what is so far recorded, told apart in words. */
   standing: Schema.optionalKey(Schema.String),
   notes: Schema.optionalKey(Group.fields.notes),
+  /** One goal's newest ticket links, and how many older ones are left out. */
+  trackerLinks: Schema.optionalKey(
+    Schema.Array(GroupTrackerLinkInput.mapFields(Struct.omit(["id", "target"]))),
+  ),
+  trackerLinksLeftOut: Schema.optionalKey(NonNegativeInt),
   decisions: Group.fields.decisions,
   checks: Group.fields.checks,
   sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
@@ -855,6 +861,11 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     purpose: Schema.optionalKey(Purpose),
     notes: Schema.optionalKey(GoalNotes),
     trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("link_ticket"),
+    trackerLink: GroupTrackerLinkInput,
   }),
   Schema.Struct({
     ...GroupUpdateFields,

@@ -1052,6 +1052,8 @@ export const GroupCommandResult = Schema.Struct({
   restoredQuestions: Schema.optionalKey(Schema.String),
   checkReporting: Schema.optionalKey(Schema.String),
   ticketReminder: Schema.optionalKey(Schema.String),
+  /** After link_ticket, when the goal does not hold the link that was sent. */
+  ticketLink: Schema.optionalKey(Schema.String),
   /** After a goal was reopened: the goals still blocked on it, to bring up to date. */
   waitingGoals: Schema.optionalKey(Schema.String),
 });
