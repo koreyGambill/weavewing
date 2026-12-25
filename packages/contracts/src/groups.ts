@@ -1154,6 +1154,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "checking-user-only",
     "checking-goal-not-done",
     "checking-until-past",
+    "checking-already",
     "checking-not-found",
     "checking-not-wrong",
     "document-link-conflict",
@@ -1246,6 +1247,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Only a finished goal can be kept checked.";
       case "checking-until-past":
         return "Choose an end date that is today or later.";
+      case "checking-already":
+        return "This goal is already being checked.";
       case "checking-not-found":
         return "This goal is not being checked.";
       case "checking-not-wrong":

@@ -401,6 +401,7 @@ it("starting looks at once, a new end date keeps the history and a new sentence 
   const { id } = watch.state!;
   watch.send(starts({ until: "2027-06-01" }), clock(1, "08:00"));
   assert.equal(watch.state!.until, "2027-06-01");
+  assert.equal(watch.send(starts({ until: "2027-06-01" }), clock(1, "08:01")), "checking-already");
   assert.equal(watch.state!.answers.length, 1);
   watch.send(starts({ promise: "Another sentence." }), clock(1, "08:00"));
   assert.notEqual(watch.state!.id, id);

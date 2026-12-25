@@ -236,6 +236,7 @@ export function decideChecking(input: {
       current.state !== "paused" &&
       current.promise === promise &&
       current.look === look;
+    if (goesOn && current.until === until) return new GroupError({ reason: "checking-already" });
     if (goesOn) return { step: "started", after: { ...current, until } };
     return {
       step: "started",
