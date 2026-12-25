@@ -1,19 +1,29 @@
-import {
-  type ApplicationProjectEvent,
-  type ApplicationStoredEvent,
-  type ThreadId,
-} from "@weave/contracts";
+import type { ApplicationProjectEvent, ThreadId } from "@weave/contracts";
 import { turnItemCanChangeUserWait } from "@weave/shared/agentAwareness";
 
+/** The parts of an event that say what it changed, as published or as read from the log. */
+export type ChangeEvent =
+  | Pick<ApplicationProjectEvent, "sequence" | "aggregateKind" | "aggregateId" | "type">
+  | {
+      readonly sequence: number;
+      readonly event: {
+        readonly threadId: ThreadId;
+        readonly type: string;
+        /** Only an item's own type is read. */
+        readonly payload: unknown;
+      };
+    };
+
 /** Whether an event only adds to a thread's transcript. The shell leaves these out for a subagent. */
-export function isTranscriptUpdate(stored: ApplicationStoredEvent): boolean {
+export function isTranscriptUpdate(stored: ChangeEvent): boolean {
   if ("aggregateKind" in stored) return false;
   const { event } = stored;
   return (
     event.type === "node.updated" ||
     event.type === "provider-turn.updated" ||
     event.type === "message.updated" ||
-    (event.type === "turn-item.updated" && !turnItemCanChangeUserWait(event.payload))
+    (event.type === "turn-item.updated" &&
+      !turnItemCanChangeUserWait(event.payload as { readonly type: string }))
   );
 }
 
@@ -51,7 +61,7 @@ export function makeRecentChanges() {
   let through = -1;
 
   /** Takes events that have committed, in commit order. */
-  const record = (stored: ApplicationStoredEvent) => {
+  const record = (stored: ChangeEvent) => {
     const { sequence } = stored;
     if (sequence !== through + 1) {
       // Events in between were not reported here, so nothing before this one is certain.
