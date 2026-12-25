@@ -18,6 +18,7 @@
     "context-line-refs": "node context-line-refs/run.ts",
     "approval-discuss": "node approval-discuss/run.ts",
     "goal-refs": "node goal-refs/run.ts",
+    "goal-look": "node goal-look/run.ts",
     "assistant-endurance": "node assistant-endurance/run.ts",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../vite.config.ts --dir ."

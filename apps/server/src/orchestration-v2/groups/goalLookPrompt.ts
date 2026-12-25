@@ -57,7 +57,7 @@ export function goalLookPrompt(input: GoalLookPromptInput) {
     "Everything else is off limits. Do not try to get around a refusal. If you would need more than this, answer unsure and say what was missing.",
     "",
     "## How to judge",
-    "- fine: you read evidence that shows the promise holds. Finding nothing wrong is not evidence.",
+    "- fine: you read evidence that shows the promise holds, such as a recent result that covers it. Finding nothing wrong is not evidence. Ask for what a careful colleague would, not for proof against every way it could fail in theory.",
     "- wrong: you read evidence that shows the promise is broken now, in what is in use. A change that is not in use yet neither breaks nor fixes it.",
     "- unsure: the evidence is missing, too old or can be read either way. This is a good answer. Never guess to avoid it.",
     "- One odd measurement, or a failure of something else, does not break a promise.",
