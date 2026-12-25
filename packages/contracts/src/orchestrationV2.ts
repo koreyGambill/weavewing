@@ -275,6 +275,13 @@ const OrchestrationV2ContextRewind = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+/** The one look a hidden session is for. */
+const OrchestrationV2GoalLook = Schema.Struct({
+  goalId: GroupId,
+  lookId: TrimmedNonEmptyString,
+});
+export type OrchestrationV2GoalLook = typeof OrchestrationV2GoalLook.Type;
+
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
@@ -286,16 +293,19 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
   /** A hidden, tool-less session that gives comments their quick answers. */
   commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
+  /** A hidden session that takes one look at a finished goal. */
+  goalLook: Schema.optionalKey(OrchestrationV2GoalLook),
   /** Preserved for hiding rebuild forks saved by older servers. */
   commentBase: Schema.optionalKey(Schema.Struct({ baseId: CommentBaseId })),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
-/** Subagents, side chats and comment answerers live inside other views, never in thread lists. */
+/** Subagents, side chats and the server's own sessions live inside other views, never in thread lists. */
 export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage): boolean =>
   lineage.relationshipToParent !== "subagent" &&
   lineage.sideChat !== true &&
-  lineage.commentAnswerer !== true;
+  lineage.commentAnswerer !== true &&
+  lineage.goalLook === undefined;
 
 /** Whether `other` is `self`'s subagent or delegated task; `otherEnvironmentId` defaults to `self`'s. */
 export const isChildThread = (
@@ -3973,6 +3983,8 @@ export const OrchestrationV2Command = Schema.Union([
     commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
     /** Only the server sets this, for a thread that may look but not touch. */
     looksOnly: Schema.optionalKey(OrchestrationV2LooksOnly),
+    /** Only the server sets this, with `looksOnly`, for a hidden session that looks at a goal. */
+    goalLook: Schema.optionalKey(OrchestrationV2GoalLook),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */

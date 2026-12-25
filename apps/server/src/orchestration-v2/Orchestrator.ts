@@ -4929,6 +4929,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         relationshipToParent: null,
         rootThreadId: command.threadId,
         ...(command.commentAnswerer === true ? { commentAnswerer: true } : {}),
+        ...(command.goalLook === undefined ? {} : { goalLook: command.goalLook }),
       },
       forkedFrom: null,
       createdAt: now,

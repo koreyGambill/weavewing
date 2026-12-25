@@ -252,6 +252,11 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       commandType: command.type,
       field: "looksOnly",
     });
+  if (command.type === "thread.create" && command.goalLook !== undefined)
+    return yield* new ThreadMessageIntakeServerFieldError({
+      commandType: command.type,
+      field: "goalLook",
+    });
   if (command.type === "thread.fork" && command.comment !== undefined)
     return yield* new ThreadMessageIntakeServerFieldError({
       commandType: command.type,

@@ -3141,22 +3141,27 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       creationSource: "web",
     }).pipe(Effect.flip);
     assert.equal(answerer._tag, "ThreadMessageIntakeServerFieldError");
-    const looking = yield* ThreadMessageIntake.dispatchCommand({
-      type: "thread.create",
-      commandId: CommandId.make("intake-looks-only"),
-      threadId: ThreadId.make("intake-looks-only"),
-      projectId: input.projectId,
-      title: "Looks only",
-      modelSelection: input.modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      looksOnly: { readablePaths: [] },
-      createdBy: "user",
-      creationSource: "web",
-    }).pipe(Effect.flip);
-    assert.equal(looking._tag, "ThreadMessageIntakeServerFieldError");
+    for (const serverOnly of [
+      { looksOnly: { readablePaths: [] } },
+      { goalLook: { goalId: GroupId.make("00000000-0000-4000-8000-000000000001"), lookId: "L1" } },
+    ]) {
+      const looking = yield* ThreadMessageIntake.dispatchCommand({
+        type: "thread.create",
+        commandId: CommandId.make("intake-looks-only"),
+        threadId: ThreadId.make("intake-looks-only"),
+        projectId: input.projectId,
+        title: "Looks only",
+        modelSelection: input.modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...serverOnly,
+        createdBy: "user",
+        creationSource: "web",
+      }).pipe(Effect.flip);
+      assert.equal(looking._tag, "ThreadMessageIntakeServerFieldError");
+    }
     const check = yield* ThreadMessageIntake.dispatchCommand({
       type: "thread.fork",
       commandId: CommandId.make("intake-comment-check"),
