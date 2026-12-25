@@ -634,9 +634,13 @@ it.live.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
         const cursor = devices[device]!.held.snapshotSequence;
         if (cursor < (yield* world.events.latestApplicationSequence)) {
           const remembered = yield* world.events.recentChangesSince(cursor);
+          // `connect` marks everything as pruned, which only the memory answers across.
+          yield* world.sql`DELETE FROM orchestration_v2_projection_metadata
+            WHERE projection_name = ${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}`;
           const logged = yield* (yield* world.restarted).recentChangesSince(cursor);
           assert.isNotNull(remembered);
-          assert.strictEqual(logged?.through, remembered.through);
+          assert.isNotNull(logged);
+          assert.strictEqual(logged.through, remembered.through);
           for (const helpers of [new Set<ThreadId>(), new Set(world.threadIds)]) {
             assert.deepEqual(
               shellChangesToPublish(logged.changes, cursor, helpers),

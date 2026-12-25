@@ -744,6 +744,7 @@ const makeEventStore = Effect.gen(function* () {
     function* (afterSequence: number) {
       const through = yield* latestApplicationSequence;
       if (through - afterSequence > LOGGED_CHANGES_MAX_GAP) return null;
+      if (afterSequence < (yield* prunedThroughSequence)) return null;
       const logged = makeRecentChanges();
       let changes: RecentChanges | null = null;
       for (let cursor = afterSequence; cursor < through; cursor += READ_PAGE_SIZE) {
