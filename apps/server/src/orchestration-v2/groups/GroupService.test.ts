@@ -1830,6 +1830,8 @@ it.effect("reports pending checks to an active member but respects paused work o
   }).pipe(Effect.provide(layer)),
 );
 
+const checking = { promise: "It stays fast.", look: "The nightly results", until: "2027-03-01" };
+
 it.effect("names an outside program and never lets it act as the user", () =>
   Effect.gen(function* () {
     const groups = yield* seedCurationGoals();
@@ -1894,6 +1896,9 @@ it.effect("names an outside program and never lets it act as the user", () =>
         ...offered,
         answer: { kind: "off", pins: [], note: "Ship it anyway." },
       },
+      { type: "group.keep-checking", groupId: second, ...checking },
+      { type: "group.stop-checking", groupId: second },
+      { type: "group.false-alarm", groupId: second, reason: "It is fine." },
     ] satisfies GroupCommand[])
       assert.equal(yield* refused(command), "program-not-allowed", command.type);
     assert.equal(
@@ -4479,5 +4484,123 @@ it.effect("keeps a deleted thread's picture while another thread's review shows 
     assert.deepEqual((yield* remove(memberThread)).removed, []);
     // It goes with the last thread that shows it.
     assert.deepEqual((yield* remove(parentThread)).removed, [image]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("keeps checking a finished goal, and hands out each look once", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    const sql = yield* SqlClient.SqlClient;
+    // Local, because the daily look follows the server's own time zone.
+    const at = (day: number, hour: number) =>
+      TestClock.setTime(
+        DateTime.toEpochMillis(
+          DateTime.makeZonedUnsafe(
+            { year: 2026, month: 12, day, hour },
+            { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+          ),
+        ),
+      );
+    let count = 0;
+    const run = (command: GroupCommand, actor?: GroupMembershipActor) =>
+      groups.dispatch(
+        { commandId: CommandId.make(`checking-${++count}`), commands: [command] },
+        actor,
+      );
+    const watch = groups.goal(second).pipe(Effect.map((goal) => goal?.keepChecking));
+    const start = { type: "group.keep-checking", groupId: second, ...checking } as const;
+    const say = (lookId: string, verdict: "fine" | "wrong") =>
+      groups.answerLook(second, { lookId, verdict, sentence: "Seen.", evidence: ["a:1"] });
+
+    yield* at(2, 12);
+    assert.equal((yield* Effect.flip(run(start))).reason, "checking-goal-not-done");
+    yield* run({ type: "group.set-status", groupId: second, status: "done" });
+    assert.equal((yield* Effect.flip(run(start, asLead))).reason, "checking-user-only");
+    assert.deepEqual(yield* groups.takeDueLook(second), {});
+    yield* run(start);
+
+    // Callers that ask at the same time get one look between them.
+    const taken = yield* Effect.forEach([1, 2, 3], () => groups.takeDueLook(second), {
+      concurrency: "unbounded",
+    });
+    const looks = taken.flatMap(({ look }) => (look === undefined ? [] : [look]));
+    assert.equal(looks.length, 1);
+    assert.equal((yield* say(looks[0]!.id, "wrong")).kind, "recorded");
+    assert.equal((yield* say(looks[0]!.id, "fine")).kind, "repeat");
+
+    // Another name, place and order leave it as it was.
+    const doubted = yield* watch;
+    assert.equal(doubted?.state, "second-look");
+    yield* run({ type: "group.rename", groupId: second, name: "Another name" });
+    yield* run({
+      type: "group.create",
+      groupId: fourth,
+      kind: "initiative",
+      homeProjectId: projectId,
+      name: "Elsewhere",
+    });
+    yield* run({ type: "group.move", groupId: second, parentId: fourth });
+    assert.deepEqual(yield* watch, doubted);
+
+    yield* at(2, 14);
+    const { look } = yield* groups.takeDueLook(second);
+    assert.equal(look?.look, "second");
+    assert.equal((yield* say(look!.id, "wrong")).news, "wrong");
+    assert.equal((yield* watch)?.state, "wrong");
+    yield* run({ type: "group.false-alarm", groupId: second, reason: "The test's own file" });
+    assert.equal((yield* watch)?.state, "quiet");
+
+    // The looks are kept, but apart from the edits that an arc's history lists.
+    const steps = yield* sql<{ readonly step: string }>`
+      SELECT json_extract(payload_json, '$.checking.step') AS step
+      FROM orchestration_group_events WHERE event_type = 'goal.checking' ORDER BY sequence
+    `;
+    assert.deepEqual(
+      steps.map(({ step }) => step),
+      ["started", "look-started", "answered", "look-started", "answered", "false-alarm"],
+    );
+
+    // Reopening, dropping and deleting the goal end the watch with a look still running.
+    for (const [day, end] of [
+      [3, { type: "group.set-status", groupId: second, status: "active" }],
+      [4, { type: "group.set-status", groupId: second, status: "dropped" }],
+      [5, { type: "group.delete", groupId: second }],
+    ] satisfies [number, GroupCommand][]) {
+      yield* at(day, 12);
+      yield* run({ type: "group.set-status", groupId: second, status: "done" });
+      yield* run(start);
+      const running = (yield* groups.takeDueLook(second)).look!;
+      yield* run(end);
+      assert.equal(yield* watch, undefined);
+      if (end.type === "group.delete")
+        assert.equal((yield* Effect.flip(say(running.id, "wrong"))).reason, "group-not-found");
+      else {
+        assert.equal((yield* say(running.id, "wrong")).kind, "late");
+        assert.deepEqual(yield* groups.takeDueLook(second), {});
+      }
+    }
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("runs no look for a goal whose home is another server", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    const sql = yield* SqlClient.SqlClient;
+    let count = 0;
+    const run = (command: GroupCommand) =>
+      groups.dispatch({
+        commandId: CommandId.make(`elsewhere-${++count}`),
+        commands: [command],
+      });
+    const start = { type: "group.keep-checking", groupId: second, ...checking } as const;
+    yield* run({ type: "group.set-status", groupId: second, status: "done" });
+    yield* run(start);
+    yield* sql`UPDATE orchestration_group_projection
+      SET payload_json = json_set(payload_json, '$.homeProject.environmentId', 'environment:other')
+      WHERE group_id = ${second}`;
+    const before = yield* groups.goal(second);
+    assert.equal((yield* Effect.flip(groups.takeDueLook(second))).reason, "group-not-found");
+    assert.equal((yield* Effect.flip(run(start))).reason, "group-not-found");
+    assert.deepEqual(yield* groups.goal(second), before);
   }).pipe(Effect.provide(layer)),
 );

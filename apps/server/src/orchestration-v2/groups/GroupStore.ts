@@ -2,6 +2,7 @@ import {
   GoalCheck,
   GoalEvidence,
   GoalEvidenceReport,
+  GoalKeepChecking,
   Group,
   GroupError,
   GroupHistoryActor,
@@ -40,6 +41,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { presentedShellRunId } from "../presentedRunSql.ts";
 import { GroupDecision, type GroupThreadAccess } from "./GroupDecision.ts";
 import { GoalReviewEntry, type GOAL_REVIEW_EVENT } from "./goalReviews.ts";
+import { GoalCheckingEntry, type GOAL_CHECKING_EVENT } from "./keepChecking.ts";
 import { numberedFindings, type PhaseResult } from "./phaseTimeline.ts";
 import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
 
@@ -84,6 +86,7 @@ const encodeChange = Schema.encodeEffect(
       ...GroupChange.fields,
       evidence: Schema.optionalKey(GoalEvidence),
       review: Schema.optionalKey(GoalReviewEntry),
+      checking: Schema.optionalKey(GoalCheckingEntry),
       recordingTurn: Schema.optionalKey(GroupHistoryRecordingTurn),
       checkReporting: Schema.optionalKey(Schema.String),
     }),
@@ -91,6 +94,7 @@ const encodeChange = Schema.encodeEffect(
 );
 const encodeGroup = Schema.encodeEffect(Schema.fromJsonString(Group));
 const encodeOpenReviews = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(OpenGoalReview)));
+const encodeKeepChecking = Schema.encodeEffect(Schema.fromJsonString(GoalKeepChecking));
 const decodeGoal = Schema.decodeUnknownEffect(Schema.fromJsonString(Group));
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
 
@@ -978,7 +982,8 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       | "memberships.inherited"
       | "memberships.thread-deleted"
       | "watches.ended"
-      | typeof GOAL_REVIEW_EVENT;
+      | typeof GOAL_REVIEW_EVENT
+      | typeof GOAL_CHECKING_EVENT;
     readonly command?: { readonly id: CommandId; readonly requestDigest: string };
     readonly before: GroupProjection;
     readonly after: Pick<GroupProjection, "groups" | "memberships">;
@@ -990,12 +995,13 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       readonly entry: GoalReviewEntry;
       readonly open: Group["openReviews"] & {};
     };
+    readonly checking?: { readonly initiativeId: GroupId; readonly entry: GoalCheckingEntry };
     readonly recordingTurn?: GroupHistoryRecordingTurn;
     readonly checkReporting?: string;
   },
 ) {
   // Older apps list every change of an arc, so what they cannot read is kept out of that list.
-  const apart = input.evidence ?? input.review;
+  const apart = input.evidence ?? input.review ?? input.checking;
   const change =
     apart === undefined
       ? groupChange(input.before, input.after)
@@ -1007,6 +1013,7 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
           deletedTrackerLinkIds: [],
         };
   if (
+    apart === undefined &&
     input.command === undefined &&
     Object.values(change).every((records) => records.length === 0)
   ) {
@@ -1021,6 +1028,7 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
         ...change,
         ...(input.evidence === undefined ? {} : { evidence: input.evidence.entry }),
         ...(input.review === undefined ? {} : { review: input.review.entry }),
+        ...(input.checking === undefined ? {} : { checking: input.checking.entry }),
         ...(input.recordingTurn === undefined ? {} : { recordingTurn: input.recordingTurn }),
         ...(input.checkReporting === undefined ? {} : { checkReporting: input.checkReporting }),
       })})
@@ -1039,7 +1047,16 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       SET payload_json = json_set(payload_json, '$.openReviews',
         json(${yield* encodeOpenReviews(input.review.open)}))
       WHERE group_id = ${input.review.entry.goalId}`;
-  else if (input.evidence === undefined) yield* applyChange(sql, change);
+  else if (input.checking !== undefined) {
+    const { goalId, after } = input.checking.entry;
+    yield* sql`UPDATE orchestration_group_projection
+      SET payload_json = ${
+        after === null
+          ? sql`json_remove(payload_json, '$.keepChecking')`
+          : sql`json_set(payload_json, '$.keepChecking', json(${yield* encodeKeepChecking(after)}))`
+      }
+      WHERE group_id = ${goalId}`;
+  } else if (input.evidence === undefined) yield* applyChange(sql, change);
   else
     yield* sql`UPDATE orchestration_group_projection
       SET payload_json = json_set(payload_json, '$.reportedSequence', ${row!.sequence})

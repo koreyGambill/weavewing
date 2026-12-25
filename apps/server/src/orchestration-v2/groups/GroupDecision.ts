@@ -214,6 +214,7 @@ export class GroupDecision {
       checks,
       sourceCheckSnapshots,
       documentLinks,
+      keepChecking,
       ...next
     } = { ...current, ...patch, updatedAt: this.now };
     const metadata = {
@@ -227,6 +228,9 @@ export class GroupDecision {
       ...(next.kind === "goal" && waitId !== undefined ? { waitId } : {}),
       ...(next.kind === "goal" && next.status === "blocked" && waitsForGoalId !== undefined
         ? { waitsForGoalId }
+        : {}),
+      ...(next.kind === "goal" && next.status === "done" && keepChecking !== undefined
+        ? { keepChecking }
         : {}),
     };
     this.groups.set(
@@ -838,7 +842,10 @@ export class GroupDecision {
       case "group.offer-review":
       case "group.withdraw-review":
       case "group.answer-review":
-        // Each stands alone and is decided with the goal's reviews at hand.
+      case "group.keep-checking":
+      case "group.stop-checking":
+      case "group.false-alarm":
+        // Each stands alone and is decided with more at hand than the goals.
         return new GroupError({ reason: "evidence-conflict" });
       case "group.record-decision":
       case "group.withdraw-decision": {
@@ -1047,6 +1054,7 @@ export class GroupDecision {
             checks: _checks,
             sourceCheckSnapshots: _snapshots,
             documentLinks: _links,
+            keepChecking: _keepChecking,
             ...plain
           } = child;
           const promoted =
