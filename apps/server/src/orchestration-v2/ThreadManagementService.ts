@@ -84,6 +84,7 @@ import {
   ProviderAdapterContextRewindRefusal,
   ProviderAdapterContextRewindRefusedError,
 } from "@weave/provider-core/server/ProviderAdapter";
+import { isGoalLookThread } from "./groups/goalLookThread.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import {
   CONTEXT_REWIND_SUMMARY_ORIGIN,
@@ -1032,10 +1033,12 @@ const make = Effect.gen(function* () {
       ),
       Effect.map((threads) =>
         threads
-          .filter((thread) =>
-            input.includeSubagents
-              ? thread.lineage.sideChat !== true
-              : isListedThreadLineage(thread.lineage) && !isDelegatedAppThread(thread),
+          .filter(
+            (thread) =>
+              !isGoalLookThread(thread.id) &&
+              (input.includeSubagents
+                ? thread.lineage.sideChat !== true
+                : isListedThreadLineage(thread.lineage) && !isDelegatedAppThread(thread)),
           )
           .toSorted(
             (left, right) =>

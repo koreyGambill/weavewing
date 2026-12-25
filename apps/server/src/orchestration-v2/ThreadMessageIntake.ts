@@ -45,6 +45,7 @@ export function dispatchWasNotAccepted(
     case "OrchestratorCommandPreviouslyRejectedError":
     case "OrchestratorCommandIdConflictError":
     case "OrchestratorSubagentThreadReadOnlyError":
+    case "OrchestratorGoalLookClosedError":
     case "OrchestratorThreadAboveModeLimitError":
     case "OrchestratorApprovalWaitingError":
     case "OrchestratorProviderSelectionBusyError":
