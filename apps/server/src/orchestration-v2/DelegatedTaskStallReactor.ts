@@ -4,6 +4,7 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
   ProviderRequestKind,
   type RunId,
   type ThreadId,
@@ -148,6 +149,37 @@ const make = Effect.gen(function* () {
       });
   });
 
+  /** What a stalled task's group holds back. `task_status` hands a result over, so none comes twice. */
+  const heldGroupText = Effect.fn("DelegatedTaskStallReactor.heldGroupText")(function* (
+    leadThreadId: ThreadId,
+    task: OrchestrationV2Subagent,
+  ) {
+    if (task.completionGroup === undefined || task.runId === null) return "";
+    const { subagents } = yield* projections.getThreadRecords(leadThreadId, ["subagents"], {
+      subagentRunIds: [task.runId],
+    });
+    const others = subagents.filter(
+      (other) =>
+        other.id !== task.id &&
+        other.origin === "app_owned" &&
+        other.completionGroup === task.completionGroup,
+    );
+    const running = others.some(({ status }) => isOrchestrationV2WorkActive(status));
+    const finished = others.filter(
+      ({ status, completionDelivery }) =>
+        !isOrchestrationV2WorkActive(status) && completionDelivery?.state === "pending",
+    );
+    if (!running && finished.length === 0) return "";
+    const names = finished.map((other) => `${taskLabel(other)} (taskId ${other.id})`.trim());
+    return [
+      " Its group reports only once all its tasks end.",
+      names.length === 0
+        ? ""
+        : ` Already finished: ${names.join(", ")}. Read each result now with task_status; what you read is not sent again.`,
+      running ? " Results of the group's other tasks wait too once they finish." : "",
+    ].join("");
+  });
+
   const tell = Effect.fn("DelegatedTaskStallReactor.tell")(function* (key: string, watch: Watch) {
     watch.attempts += 1;
     const { stall } = watch;
@@ -175,12 +207,13 @@ const make = Effect.gen(function* () {
       lead.messages.some(({ id }) => id === messageId)
     )
       return;
+    const held = yield* heldGroupText(leadThreadId, task);
     const name = `Delegated task${taskLabel(task)}`;
     const since = `${DateTime.formatIso(watch.since).slice(11, 16)} UTC`;
     const text =
       stall.type === "approval"
-        ? `${name} (taskId ${taskId}) has waited since ${since} for the user to let it ${watch.action}. The request is open in thread ${watch.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.`
-        : `${name} (taskId ${taskId}) is still running, but nothing has happened in it since ${since}. The last thing recorded: ${watch.action}. It may be in a long command or stuck: read thread ${watch.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.`;
+        ? `${name} (taskId ${taskId}) has waited since ${since} for the user to let it ${watch.action}. The request is open in thread ${watch.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.${held}`
+        : `${name} (taskId ${taskId}) is still running, but nothing has happened in it since ${since}. The last thing recorded: ${watch.action}. It may be in a long command or stuck: read thread ${watch.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.${held}`;
     // Sending checks that the stall is still current, and so does the start of a queued message.
     yield* engine.dispatch({
       type: "message.dispatch",

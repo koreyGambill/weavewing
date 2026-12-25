@@ -66,6 +66,7 @@ const parentThreadId = ThreadId.make("thread:lead");
 const setup = Effect.fn("test.setup")(function* (
   titles: ReadonlyArray<string>,
   completionWake: "always" | "settled_only" = "always",
+  completionGroup?: string,
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -137,6 +138,7 @@ const setup = Effect.fn("test.setup")(function* (
       task: `Work on ${title}`,
       title,
       completionWake,
+      ...(completionGroup === undefined ? {} : { completionGroup }),
       modelSelection,
       runtimeMode: "approval-required",
       interactionMode: "default",
@@ -275,7 +277,25 @@ const setup = Effect.fn("test.setup")(function* (
       .map((id) => messages.find((message) => message.id === id)!.text);
   });
 
+  /** Ends a helper's turn and returns the tasks its lead is now due to hear about. */
+  const finish = Effect.fn("test.finish")(function* (helper: Helper) {
+    const afterSequence = yield* eventSink.latestSequence();
+    yield* runUpdate(helper.run, "completed");
+    yield* eventSink.stream({ afterSequence, eventType: "subagent.updated" }).pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "subagent.updated" &&
+          event.payload.id === helper.task.id &&
+          event.payload.status === "completed",
+      ),
+      Stream.runHead,
+    );
+    const { runs } = yield* projections.getThreadRecords(parentThreadId, ["runs"]);
+    return runs.find(({ id }) => id === parentRun.id)?.delegatedCompletion?.delivery?.taskIds ?? [];
+  });
+
   return {
+    finish,
     orchestrator,
     eventSink,
     reactor,
@@ -413,6 +433,43 @@ it.effect("tells the lead once per silence, and not when the helper is active ag
     const read = yield* finishLeadTurn;
     assert.equal(read.length, 1);
     assert.include(read[0], "since 00:58 UTC");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("names the finished results a stalled helper's group holds, and sends none twice", () =>
+  Effect.gen(function* () {
+    const { helpers, approval, command, finish, orchestrator, unread, pass } = yield* setup(
+      ["Stuck", "Docs", "Tills"],
+      "always",
+      "checks",
+    );
+    const [stuck, docs, tills] = helpers as [Helper, Helper, Helper];
+    assert.isEmpty(yield* finish(docs));
+    yield* approval(stuck, "request:stuck", "npm test");
+    yield* pass("30 seconds");
+    const waiting = (yield* unread)[0]!.text;
+    assert.include(waiting, `Already finished: "Docs" (taskId ${docs.task.id}). Read each`);
+    assert.notInclude(waiting, "Tills");
+    assert.include(waiting, "other tasks wait too");
+
+    yield* approval(stuck, "request:stuck", "npm test", "resolved");
+    // The read that task_status makes.
+    yield* orchestrator.dispatch({
+      type: "delegated_task.completion-delivery.acknowledge",
+      commandId: CommandId.make("read-docs"),
+      parentThreadId,
+      taskId: docs.task.id,
+      observedByRunId: docs.task.runId,
+    });
+    assert.isEmpty(yield* finish(tills));
+    yield* command(stuck, "make load");
+    yield* pass("15 minutes");
+    const silent = (yield* unread).at(-1)!.text;
+    assert.include(silent, `Already finished: "Tills" (taskId ${tills.task.id}). Read each`);
+    assert.notInclude(silent, "Docs");
+    assert.notInclude(silent, "wait too");
+
+    assert.sameMembers([...(yield* finish(stuck))], [stuck.task.id, tills.task.id]);
   }).pipe(Effect.provide(layerTest)),
 );
 
