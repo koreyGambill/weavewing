@@ -18,6 +18,7 @@ import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/Dev
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
@@ -26,6 +27,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { ProjectionStoreReadError } from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -340,10 +342,31 @@ it.each([
   { shown: "every answer", first: 0, cut: false, acknowledged: 1 },
   { shown: "all of a lone answer", kind: "lone", acknowledged: 1 },
   { shown: "a lone answer from its middle on", kind: "lone", textOffset: 40, acknowledged: 0 },
-  { shown: "only the error of a failed run", kind: "failed", first: 1, acknowledged: 0 },
-  { shown: "a failed run's text and error", kind: "failed", acknowledged: 1 },
+  {
+    shown: "only the error of a failed run",
+    kind: "failed",
+    first: 1,
+    note: false,
+    acknowledged: 0,
+  },
+  { shown: "a failed run's text and error", kind: "failed", note: false, acknowledged: 1 },
+  { shown: "only an interim message", kind: "interim", note: false, acknowledged: 0 },
+  {
+    shown: "a lone answer whose note cannot be read",
+    kind: "lone",
+    noteFails: true,
+    acknowledged: 0,
+  },
 ])("a page showing $shown acknowledges the result $acknowledged times", async (input) => {
-  const page = { kind: "combined", first: 0, cut: false, textOffset: undefined, ...input };
+  const page = {
+    kind: "combined",
+    first: 0,
+    cut: false,
+    textOffset: undefined,
+    note: true,
+    noteFails: false,
+    ...input,
+  };
   const reportText = "The report. ".repeat(80);
   const runs = [
     makeRun({ id: childRunId, ordinal: 1, status: "completed" }),
@@ -362,6 +385,13 @@ it.each([
     text: index === 0 ? reportText : "Noted.",
     updatedAt: now,
   }));
+  if (page.kind === "interim")
+    answers.push({
+      ...answers[0]!,
+      id: TurnItemId.make("final"),
+      messageId: MessageId.make("final"),
+      ordinal: 1,
+    });
   const error = {
     id: TurnItemId.make("error"),
     type: "error",
@@ -444,16 +474,23 @@ it.each([
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          toolUseNote: () => Effect.succeed(""),
+          toolUseNote: () =>
+            page.noteFails
+              ? Effect.fail(
+                  new ProjectionStoreReadError({ threadId: childThreadId, cause: "unreadable" }),
+                )
+              : Effect.succeed("\n\nNo tool use."),
           getTimelinePage: () =>
             Effect.succeed({
-              items: items.slice(page.first).map((item, position) => ({
-                position,
-                visibility: "visible",
-                sourceThreadId: childThreadId,
-                sourceItemId: item.id,
-                item,
-              })) as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              items: items
+                .slice(page.first, page.kind === "interim" ? 1 : undefined)
+                .map((item, position) => ({
+                  position,
+                  visibility: "visible",
+                  sourceThreadId: childThreadId,
+                  sourceItemId: item.id,
+                  item,
+                })) as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
               totalItems: items.length,
               hasMore: false,
               hasEarlier: page.first > 0,
@@ -487,13 +524,17 @@ it.each([
   );
   await Effect.gen(function* () {
     const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-    yield* service.readThread(makeScope(), {
-      threadId: childThreadId,
-      ...(page.cut ? {} : { maxCharsPerItem: 5_000 }),
-      ...(page.textOffset === undefined
-        ? {}
-        : { itemId: answers[0]!.id, textOffset: page.textOffset }),
-    });
+    const read = yield* service
+      .readThread(makeScope(), {
+        threadId: childThreadId,
+        ...(page.cut ? {} : { maxCharsPerItem: 5_000 }),
+        ...(page.textOffset === undefined
+          ? {}
+          : { itemId: answers[0]!.id, textOffset: page.textOffset }),
+      })
+      .pipe(Effect.exit);
+    expect(Exit.isFailure(read)).toBe(page.noteFails);
+    if (Exit.isSuccess(read)) expect(read.value.note).toBe(page.note ? "No tool use." : undefined);
     expect(
       dispatched.filter((type) => type === "delegated_task.completion-delivery.acknowledge"),
     ).toHaveLength(page.acknowledged);

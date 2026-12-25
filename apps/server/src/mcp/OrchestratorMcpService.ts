@@ -5510,6 +5510,33 @@ const make = Effect.gen(function* () {
               target,
               returnedRunIds,
             );
+      const reply = page.findLast(
+        ({ item, sourceThreadId }) =>
+          item.type === "assistant_message" && sourceThreadId === target.thread.id,
+      )?.item;
+      const replyRun = isDelegatedAppThread(target.thread)
+        ? target.runs.find((run) => run.id === reply?.runId && run.status === "completed")
+        : undefined;
+      // Read before the result is acknowledged, so a failure here cannot lose the report.
+      const note =
+        replyRun === undefined
+          ? ""
+          : yield* Effect.gen(function* () {
+              const records = yield* threadManagement.getThreadRecords(
+                target.thread.id,
+                ["messages", "turnItems"],
+                {
+                  messageRoles: ["assistant"],
+                  messageRunIds: [replyRun.id],
+                  turnItemRunIds: [replyRun.id],
+                  turnItemTypes: ["assistant_message"],
+                },
+              );
+              const final = subagentResultForRun({ ...target, ...records }, replyRun);
+              return final.turnItemId === reply?.id
+                ? yield* threadManagement.toolUseNote(target.thread.id, "completed", final.text)
+                : "";
+            }).pipe(Effect.mapError(threadManagementFailure));
       // A read that starts inside an item's text does not show the whole answer.
       const startsInside = input.itemId !== undefined && (input.textOffset ?? 0) > 0;
       if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !startsInside) {
@@ -5546,20 +5573,6 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      const reply = page.findLast(
-        ({ item, sourceThreadId }) =>
-          item.type === "assistant_message" && sourceThreadId === target.thread.id,
-      )?.item;
-      const note =
-        reply?.type !== "assistant_message" || !isDelegatedAppThread(target.thread)
-          ? ""
-          : yield* threadManagement
-              .toolUseNote(
-                target.thread.id,
-                target.runs.find((run) => run.id === reply.runId)?.status ?? "",
-                reply.text,
-              )
-              .pipe(Effect.mapError(threadManagementFailure));
       return {
         ...groupMetadata,
         thread,
