@@ -190,6 +190,7 @@ import {
   decideCommentCommand,
   isCommentDecisionError,
 } from "../comments/commentDecisions.ts";
+import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
@@ -9387,10 +9388,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    const sentByUser = messageSender(command) === null;
     let dispatchMode = resolveMessageDispatchIntent(
       projection,
       command.dispatchMode,
       command.deliveryIntent,
+      sentByUser,
     );
     let runtimeModeRestartRequired =
       command.runtimeMode !== undefined && dispatchMode.type === "restart_active";
@@ -9821,8 +9824,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             capabilities,
           })
           .pipe(mapDispatchError(command));
-        yield* ensureSteeringMessage(command, command);
-        steerWhenReadyRunId = target.id;
+        if (sentByUser || !capabilities.turns.activeSteeringInterruptsTools) {
+          yield* ensureSteeringMessage(command, command);
+          steerWhenReadyRunId = target.id;
+        }
         dispatchMode = { type: "queue_after_active" };
       }
     }
@@ -14406,6 +14411,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
+    // Dispatch queued this message instead of steering for the same reason. Only the user may still
+    // send another sender's message now.
+    if (!command.byUser && target !== undefined && messageSender(queuedMessage) !== null) {
+      const adapter = yield* providerAdapters
+        .get(target.providerInstanceId)
+        .pipe(mapDispatchError(command));
+      const { turns } = yield* adapter.getCapabilities().pipe(mapDispatchError(command));
+      if (turns.activeSteeringInterruptsTools)
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "Steering with a message the user did not write would cancel the tools running here. It stays queued.",
+        });
+    }
     if (
       (target?.status === "preparing" ||
         target?.status === "starting" ||
@@ -14702,6 +14722,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "Automatic completion deliveries cannot be edited.",
+      });
+    }
+    // The edited text would still read as the user's own.
+    if (!command.byUser && messageSender(queuedMessage) === null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "Only the user can edit a message the user wrote. Send a message of your own instead.",
       });
     }
     const sideChatRefresh = queuedMessage.context?.sideChatRefresh;
@@ -17604,10 +17633,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
   );
 
-  // A task can end on a wake after its report, such as background work finishing. A wake that
-  // writes no report, such as a bare reaction, falls back to the latest earlier one; the parent
-  // gets one message, never an interim status joined to a later report. A run that did not
-  // succeed keeps its own outcome and carries the earlier report after it.
+  // The parent gets one message with every answer of the task, oldest first. A run the child started
+  // for itself, such as a wake for its background work, continues the run that began the work: its
+  // answer replaces that run's interim one. A run that did not succeed keeps its own outcome and
+  // carries the earlier answers after it.
   const withEarlierTaskReport = Effect.fn("Orchestrator.withEarlierTaskReport")(function* (
     child: ProjectionRecords<"runs" | "messages" | "providerTurns">,
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
@@ -17616,7 +17645,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const latest = subagentResultForRun(projection, resultRun);
     const succeeded = resultRun.status === "completed";
-    if (succeeded && latest.messageId !== null) return { ...latest, reportRun: resultRun };
     const monitorRunIds = new Set(
       child.messages
         .filter((message) => message.notification?.source.kind === "monitor")
@@ -17633,46 +17661,89 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !monitorRunIds.has(run.id),
       )
       .toSorted((left, right) => right.ordinal - left.ordinal);
-    if (earlier.length === 0) return { ...latest, reportRun: resultRun };
     const earlierIds = earlier.map((run) => run.id);
-    const records = yield* projectionStore.getThreadRecords(
-      child.thread.id,
-      ["messages", "turnItems"],
-      {
-        messageRoles: ["assistant"],
-        messageRunIds: earlierIds,
-        turnItemRunIds: earlierIds,
-        turnItemTypes: ["assistant_message"],
-      },
+    const records =
+      earlier.length === 0
+        ? { messages: [], turnItems: [] }
+        : yield* projectionStore.getThreadRecords(child.thread.id, ["messages", "turnItems"], {
+            messageRoles: ["assistant"],
+            messageRunIds: earlierIds,
+            turnItemRunIds: earlierIds,
+            turnItemTypes: ["assistant_message"],
+          });
+    const askedByOthers = new Set<RunId | null>();
+    const startedBy = new Map<RunId | null, RunId>();
+    const selfQueued = new Set<RunId | null>();
+    for (const { runId, notification, delegatedCompletion, senderThreadId } of child.messages) {
+      if (delegatedCompletion !== undefined) startedBy.set(runId, delegatedCompletion.parentRunId);
+      else if (notification?.startedByRunId !== undefined)
+        startedBy.set(runId, notification.startedByRunId);
+      else if (notification === undefined)
+        (senderThreadId === child.thread.id ? selfQueued : askedByOthers).add(runId);
+    }
+    // Each run's place, by the run whose work it continues. Where a wake does not record that run,
+    // one candidate is certain for a message the child queued, which joins the sending run's task,
+    // and in a thread that ran nothing else: an earlier task can leave work running too. Otherwise
+    // both answers stay, as a lost one is worse.
+    const places = new Map<RunId, RunId>();
+    const latestByPlace = new Map<
+      RunId,
+      { readonly text: string; readonly run: OrchestrationV2Run }
+    >();
+    const counted = new Set(succeeded ? [resultRun.id, ...earlierIds] : earlierIds);
+    for (const run of taskRuns.toSorted((left, right) => left.ordinal - right.ordinal)) {
+      if (run.ordinal > resultRun.ordinal || monitorRunIds.has(run.id)) continue;
+      const origin = run.restartContinuationOfRunId ?? startedBy.get(run.id);
+      const certain =
+        selfQueued.has(run.id) ||
+        child.runs.every(
+          ({ id, ordinal, startedAt }) =>
+            ordinal >= run.ordinal || startedAt === null || places.has(id),
+        );
+      const only =
+        certain && new Set(places.values()).size === 1 ? [...places.values()][0] : undefined;
+      const continues = origin === undefined ? only : places.get(origin);
+      const place = askedByOthers.has(run.id) ? run.id : (continues ?? run.id);
+      places.set(run.id, place);
+      if (!counted.has(run.id)) continue;
+      // Without provider turns the answers carry no model note; the result run's is added once.
+      const source = run.id === resultRun.id ? projection : records;
+      const answer = subagentResultForRun({ ...source, providerTurns: [] }, run);
+      if (answer.messageId !== null) latestByPlace.set(place, { text: answer.text, run });
+    }
+    const answers = [...latestByPlace.values()].toSorted(
+      (left, right) => left.run.ordinal - right.run.ordinal,
     );
-    // Without provider turns the reports carry no model note; the result run's is added once.
-    const report = earlier
-      .map((run) => ({
-        ...subagentResultForRun({ ...records, providerTurns: [] }, run),
-        reportRun: run,
-      }))
-      .find((candidate) => candidate.messageId !== null);
-    if (report === undefined) return { ...latest, reportRun: resultRun };
+    const reportRun = answers.at(-1)?.run;
+    const reportedRunIds = answers.map(({ run }) => run.id);
+    if (reportRun === undefined) return { ...latest, reportRun: resultRun, reportedRunIds };
+    const written = (label: string, { text, run }: (typeof answers)[number]) =>
+      `${label}${run.completedAt === null ? "" : `, written at ${DateTime.formatIso(run.completedAt)}`}:\n\n${text}`;
     if (!succeeded) {
-      const { completedAt } = report.reportRun;
-      const written = completedAt === null ? "" : `, written at ${DateTime.formatIso(completedAt)}`;
       return {
         ...latest,
         reportRun: resultRun,
-        text: `${latest.text}\n\nEarlier report${written}:\n\n${report.text}`,
+        reportedRunIds: [...reportedRunIds, resultRun.id],
+        text: [latest.text, ...answers.map((answer) => written("Earlier report", answer))].join(
+          "\n\n",
+        ),
       };
     }
+    const text = answers
+      .map((answer, index) => (index === 0 ? answer.text : written("Later answer", answer)))
+      .join("\n\n");
     const executedModel = latestProviderTurnForAttempt(
       projection.providerTurns,
       resultRun.activeAttemptId,
     )?.model;
     return {
       ...latest,
-      reportRun: report.reportRun,
+      reportRun,
+      reportedRunIds,
       text:
         executedModel === undefined
-          ? report.text
-          : withExecutedModelNote(report.text, resultRun.modelSelection.model, executedModel),
+          ? text
+          : withExecutedModelNote(text, resultRun.modelSelection.model, executedModel),
     };
   });
 
@@ -17951,6 +18022,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...contextSourcePointForRun(childProjection, childRun),
           ...(result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
         },
+        reportedRunIds: result.reportedRunIds,
         basePoint: null,
         sourceProviderInstanceId: childRun.providerInstanceId,
         targetProviderInstanceId:
@@ -20089,6 +20161,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 threadId,
                 queuedRunId: queued.id,
                 targetRunId: run.id,
+                // The run was marked only after this rule allowed it.
+                byUser: true,
               }).pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning("Failed to deliver a deferred steer", {

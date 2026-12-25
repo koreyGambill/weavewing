@@ -154,6 +154,9 @@ export function withCreationProvenance(
     }
     case "thread.merge_back":
       return { ...command, ...provenance };
+    case "queued-message.promote-to-steer":
+    case "queued-run.edit":
+      return { ...command, byUser: provenance.createdBy === "user" };
     case "delegated_task.request": {
       const { developmentEnvironment: _developmentEnvironment, ...rest } = command;
       return { ...rest, ...provenance };

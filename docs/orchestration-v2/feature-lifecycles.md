@@ -72,6 +72,8 @@ Steering is an app-level intent to change the active run's instructions. Provide
 
 If the provider supports active-run steering, the app sends a steer command to the provider and keeps the same run active.
 
+On Claude and Cursor a steer cancels the tool calls of the running step. Claude Code can report them as refused by the user, and it cuts a reply it is writing in two. Only the user's own message may steer there. A message from anyone else, such as another thread, a helper, a wake, a goal update or a schedule, is queued instead and read when the run ends, as automatic completions are.
+
 If the provider does not support active-run steering, the app interrupts the active provider turn, finalizes the interrupted attempt, and starts a replacement provider turn for the same app-level steering intent. This may be represented as either:
 
 - the same `RunId` with a new root attempt node, if the UI should treat steering as revising the active run, or

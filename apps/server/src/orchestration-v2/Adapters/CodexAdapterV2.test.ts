@@ -7713,6 +7713,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         }),
       );
       yield* harness.until(() => harness.continuationRequests.length > 0);
+      assert.equal(
+        harness.continuationRequests[0]?.notification?.startedByRunId,
+        "run-attempt-codex-bg-wake-surrogate",
+      );
       const detail = harness.continuationRequests[0]?.detail ?? "";
       assert.isTrue(detail.isWellFormed());
       const [tail] = detail.split("\n\nOutput tail:\n").slice(1);
@@ -10737,6 +10741,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.lengthOf(harness.continuationRequests, 1);
       assert.include(harness.continuationRequests[0]?.detail, "NATIVE_CHILD_16900_DONE");
       assert.equal(harness.continuationRequests[0]?.delivery, "message_text");
+      assert.equal(
+        harness.continuationRequests[0]?.notification?.startedByRunId,
+        "run-attempt-codex-late-child",
+      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
