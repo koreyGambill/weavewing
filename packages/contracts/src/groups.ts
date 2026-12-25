@@ -399,6 +399,8 @@ export const GoalKeepChecking = Schema.Struct({
   goalName: Schema.optionalKey(Schema.String),
   /** Where `results` led when the user started this. A look is refused once it leads elsewhere. */
   resultsTarget: Schema.optionalKey(Schema.String),
+  /** The project's folder when the user started this. A look is refused once it is another. */
+  projectPath: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["quiet", "second-look", "wrong", "unsure", "paused"]),
   /** The day the state began. */
   since: CalendarDate,

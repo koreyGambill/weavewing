@@ -724,6 +724,9 @@ const make = Effect.gen(function* () {
               results === undefined || !path.isAbsolute(results)
                 ? undefined
                 : yield* fs.realPath(results).pipe(Effect.orElseSucceed(() => undefined));
+            const [project] = yield* sql<{ readonly path: string }>`
+              SELECT workspace_root AS path FROM projection_projects
+              WHERE project_id = ${goal.homeProject.projectId}`;
             const decided = decideChecking({
               command: checking,
               actor: input.actor,
@@ -731,6 +734,7 @@ const make = Effect.gen(function* () {
               clock,
               freshId: SecureRandom.uuidV4Unsafe,
               resultsTarget,
+              projectPath: project?.path,
             });
             if (isGroupError(decided)) return yield* decided;
             return yield* recordCheckingStep(sql, {

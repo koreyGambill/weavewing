@@ -275,8 +275,9 @@ export function decideChecking(input: {
   readonly freshId: () => string;
   /** Where the command's results path leads. Absent when it leads nowhere. */
   readonly resultsTarget?: string | undefined;
+  readonly projectPath?: string | undefined;
 }): GroupError | CheckingStep {
-  const { command, actor, goal, clock, freshId, resultsTarget } = input;
+  const { command, actor, goal, clock, freshId, resultsTarget, projectPath } = input;
   const current = goal.keepChecking;
   if (actor.kind !== "user") return new GroupError({ reason: "checking-user-only" });
   if (command.type === "group.keep-checking") {
@@ -292,7 +293,8 @@ export function decideChecking(input: {
       current.promise === promise &&
       current.look === look &&
       current.results === results &&
-      current.resultsTarget === resultsTarget;
+      current.resultsTarget === resultsTarget &&
+      current.projectPath === projectPath;
     if (goesOn && current.until === until) return new GroupError({ reason: "checking-already" });
     if (goesOn) return { step: "started", after: { ...current, until } };
     return {
@@ -303,6 +305,7 @@ export function decideChecking(input: {
         look,
         goalName: plainLine(goal.name),
         ...(results === undefined || resultsTarget === undefined ? {} : { results, resultsTarget }),
+        ...(projectPath === undefined ? {} : { projectPath }),
         until,
         state: "quiet",
         since: clock.day,

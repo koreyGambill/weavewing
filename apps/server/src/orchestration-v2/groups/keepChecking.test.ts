@@ -487,7 +487,7 @@ it("keeps the goal's name and the results folder as they were when the user star
   const watch = new Watch();
   watch.state = undefined;
   const command = { ...starts(), results: "/results/latest" };
-  const start = (resultsTarget: string, name: string) => {
+  const start = (resultsTarget: string, name: string, projectPath = "/project") => {
     const decided = decideChecking({
       command,
       actor: { kind: "user" },
@@ -495,6 +495,7 @@ it("keeps the goal's name and the results folder as they were when the user star
       clock: clock(1),
       freshId,
       resultsTarget,
+      projectPath,
     });
     if (isGroupError(decided)) return decided.reason;
     watch.state = decided.after ?? undefined;
@@ -508,4 +509,6 @@ it("keeps the goal's name and the results folder as they were when the user star
   start("/results/2", "Renamed");
   assert.notEqual(watch.state!.id, id);
   assert.equal(watch.state!.resultsTarget, "/results/2");
+  start("/results/2", "Renamed", "/elsewhere");
+  assert.equal(watch.state!.projectPath, "/elsewhere");
 });

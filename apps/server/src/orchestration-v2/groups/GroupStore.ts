@@ -1141,6 +1141,26 @@ export const claimCheckingNews = Effect.fn("GroupStore.claimCheckingNews")(funct
   return claimed.length > 0;
 });
 
+/** Whether the goal still waits for the look of this thread, in the project the user meant. */
+export const isLookAwaited = Effect.fn("GroupStore.isLookAwaited")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+) {
+  const awaited = yield* sql`
+    SELECT 1 FROM orchestration_v2_projection_threads AS thread
+    JOIN orchestration_group_projection AS goal
+      ON goal.group_id = json_extract(thread.payload_json, '$.lineage.goalLook.goalId')
+    WHERE thread.thread_id = ${threadId}
+      AND json_extract(goal.payload_json, '$.status') = 'done'
+      AND json_extract(goal.payload_json, '$.keepChecking.pending.id')
+        = json_extract(thread.payload_json, '$.lineage.goalLook.lookId')
+      AND (json_extract(goal.payload_json, '$.keepChecking.projectPath') IS NULL
+        OR json_extract(goal.payload_json, '$.keepChecking.projectPath') = (
+          SELECT workspace_root FROM projection_projects WHERE project_id = thread.project_id))
+  `;
+  return awaited.length > 0;
+});
+
 /** Stores one step of a goal's daily check. `committed` is whether clients have to hear of it. */
 export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(function* (
   sql: SqlClient.SqlClient,

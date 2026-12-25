@@ -61,12 +61,14 @@ const decodeWatched = Schema.decodeUnknownEffect(
 type Watched = Effect.Success<ReturnType<typeof decodeWatched>>[number];
 
 class GoalLookStartError extends Schema.TaggedError<GoalLookStartError>()("GoalLookStartError", {
-  reason: Schema.Literals(["project", "codex", "results"]),
+  reason: Schema.Literals(["project", "folder", "codex", "results"]),
 }) {
   override get message(): string {
     switch (this.reason) {
       case "project":
         return "The goal's project no longer exists.";
+      case "folder":
+        return "The project has another folder than when you started this check, so no agent looked. Start the check again to look there.";
       case "codex":
         return "Looks at a goal need an enabled Codex provider.";
       case "results":
@@ -201,6 +203,8 @@ const make = Effect.gen(function* () {
   ) {
     const project = yield* projects.get(projectId);
     if (Option.isNone(project)) return yield* new GoalLookStartError({ reason: "project" });
+    if (watch.projectPath !== undefined && watch.projectPath !== project.value.workspaceRoot)
+      return yield* new GoalLookStartError({ reason: "folder" });
     const modelSelection = yield* modelFor(project.value);
     const results = yield* resultsPath(watch);
     const logs = yield* logPaths;
@@ -261,7 +265,18 @@ const make = Effect.gen(function* () {
     const look = watch.pending;
     if (look !== undefined) pending.add(look.id);
     if (look?.startedAt === undefined || started.has(look.id)) return;
-    yield* startLook({ ...goal, watch }, look);
+    yield* startLook({ ...goal, watch }, look).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "GoalLookStartError" && error.reason === "folder",
+        ({ message }) =>
+          groups.answerLook(goal.goalId, {
+            lookId: look.id,
+            verdict: "unsure",
+            sentence: message,
+            evidence: [],
+          }),
+      ),
+    );
     started.add(look.id);
   });
 
