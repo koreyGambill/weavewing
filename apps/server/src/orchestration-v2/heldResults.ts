@@ -47,7 +47,11 @@ export const heldResults = (
   );
 
 /** Names held results to the lead, which would otherwise call them pending. Empty for none. */
-export const heldResultsContext = (held: ReturnType<typeof heldResults>): string =>
+export const heldResultsContext = (
+  held: ReadonlyArray<
+    Pick<OrchestrationV2Subagent, "id" | "title" | "prompt" | "status" | "result">
+  >,
+): string =>
   held.length === 0
     ? ""
     : [
@@ -56,5 +60,5 @@ export const heldResultsContext = (held: ReturnType<typeof heldResults>): string
           (task) =>
             `-${taskLabel(task)} ${subagentEndedWithoutResult(task.status, task.result) ? "ended without a result" : task.status} (taskId ${task.id})`,
         ),
-        "Read each with task_status before you say what is done, pending or passed: a completed review can still ask for changes. The group's report leaves out what you have read. Let the helpers that still work go on, and do not start these again.",
+        "Read each with task_status before you say what is done, pending or passed: a completed review can still ask for changes. The group's report leaves out what you have read. Let the helpers that still work go on.",
       ].join("\n");
