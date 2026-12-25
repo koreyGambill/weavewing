@@ -4,6 +4,8 @@ import {
   GroupId,
   MAX_GOAL_LOOK_ANSWERS,
   MAX_GOAL_LOOK_DAYS,
+  ProjectId,
+  ThreadId,
   type GoalLookAnswer,
   type GoalLookVerdict,
   type GoalPendingLook,
@@ -21,6 +23,21 @@ const UNSURE_DAYS = 3;
 const FALSE_ALARMS = 2;
 const LOOK_LIMIT_MS = 45 * 60_000;
 
+/** One Feed post. It names everything itself, because the goal may be gone by then. */
+export const CheckingNews = Schema.Struct({
+  kind: Schema.Literals(["wrong", "unsure", "dropped", "deleted", "reopened"]),
+  goal: Schema.String,
+  /** Whether a removed goal was red. */
+  wasRed: Schema.optionalKey(Schema.Boolean),
+  arcId: Schema.NullOr(GroupId),
+  /** Everything the goal was in, the arc included. */
+  above: Schema.Array(GroupId),
+  projectId: ProjectId,
+  /** The look that confirmed it, or the agent that removed or reopened the goal. */
+  threadId: Schema.NullOr(ThreadId),
+});
+export type CheckingNews = typeof CheckingNews.Type;
+
 /**
  * Apart from every other group event, because a daily look is no edit of the goal. These events are
  * only a record: the goal itself holds the state, and nothing may build it from them.
@@ -36,16 +53,23 @@ export const GoalCheckingEntry = Schema.Struct({
     "look-missed",
     "answered",
     "ended",
-    /** The goal went away or was dropped, not by the user, while something was wrong with it. */
-    "removed-while-wrong",
+    /** The goal went away or was dropped, not by the user, while the user had it checked. */
+    "removed",
+    /** An agent reopened the goal while a second look was due or running. */
+    "reopened",
+    /** The news of an earlier step is in the Feed. */
+    "told",
   ]),
   /** What the step changed, as `checkingChange` gives it. Null once nothing checks the goal. */
   change: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+  /** What the Feed owes the user, stored with the step so that a crash cannot lose it. */
+  news: Schema.optionalKey(CheckingNews),
 });
 type CheckingChange = typeof GoalCheckingEntry.Type.change;
 export interface CheckingStep {
   readonly step: typeof GoalCheckingEntry.Type.step;
   readonly after: GoalKeepChecking | null;
+  readonly news?: Pick<CheckingNews, "kind" | "threadId" | "wasRed">;
 }
 
 /**
@@ -102,17 +126,25 @@ export function checkingClock(now: DateTime.Utc): CheckingClock {
   };
 }
 
-/** What the user has to hear of, once each. */
-export type CheckingNews = "wrong" | "unsure";
 interface Change {
   readonly next: GoalKeepChecking;
-  readonly news?: CheckingNews;
+  /** What the user has to hear of, once each. */
+  readonly news?: "wrong" | "unsure";
 }
 
 type Days = GoalKeepChecking["days"];
 
+/** Control and formatting characters could disguise the text where the user reads it. */
+export const plainLine = (text: string) =>
+  text
+    .replaceAll(/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/gu, "")
+    .replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ")
+    .trim();
+
 const addDays = (day: string, days: number) =>
   DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(`${day}T00:00:00Z`), { days }));
+const hourAfter = (at: string) =>
+  DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(at), { hours: 1 }));
 /** Either way, because the clock can be set back while a look runs. */
 const isOverLimit = (startedAt: string, now: string) =>
   Math.abs(Date.parse(now) - Date.parse(startedAt)) >= LOOK_LIMIT_MS;
@@ -142,35 +174,58 @@ function withDay(
 }
 
 /**
- * Leaves out what a clock that ran far ahead stored for later days. One day ahead is kept, because
- * a small correction must not repeat a day.
+ * Starts the check over when a clock that ran more than a day ahead left a verdict, because nobody
+ * can tell what it did to the earlier ones. What is really wrong turns red again after two looks.
+ * One day ahead is kept, because a small correction must not repeat a day.
  */
-function withoutFuture(current: GoalKeepChecking, today: string): GoalKeepChecking {
-  const isAhead = (day = "") => day > addDays(today, 1);
-  const { pending, ...rest } = current;
-  const kept = isAhead(current.days.at(-1)?.day)
-    ? { ...rest, days: current.days.filter(({ day }) => day <= today) }
-    : rest;
-  if (pending === undefined) return kept;
-  if (!isAhead(pending.day)) return { ...kept, pending };
-  return kept.state === "second-look" ? { ...kept, state: "quiet" } : kept;
+function withoutFuture(
+  stored: GoalKeepChecking,
+  { now, day }: CheckingClock,
+  freshId: () => string,
+): GoalKeepChecking {
+  const { pending, resumed: _resumed, ...rest } = stored;
+  const isAhead = (other = "") => other > addDays(day, 1);
+  const isLookAhead = isAhead(pending?.day);
+  if (isAhead(stored.days.at(-1)?.day) || (isLookAhead && pending?.look === "second"))
+    return {
+      ...rest,
+      state: "quiet",
+      since: day,
+      answers: [],
+      days: [],
+      falseAlarms: stored.falseAlarms.filter(({ at }) => Date.parse(at) <= Date.parse(now)),
+      pending: { id: freshId(), look: "first", day, dueAt: now },
+    };
+  if (!isLookAhead) return stored;
+  const { pending: _unanswered, ...kept } = stored;
+  return kept;
 }
 
 /**
  * What a change of the goal's status leaves of its watch. A look that was under way when the goal
- * was reopened gets a new id and waits, so that nothing found before counts afterwards.
+ * was reopened gets a new id and waits, so that nothing found before counts afterwards. It waits an
+ * hour from its start, so that finishing a goal again and again does not start a look each time.
  */
 export function checkingAfterStatus(
   current: GoalKeepChecking,
   isDone: boolean,
   now: string,
   freshId: string,
+  byUser: boolean,
 ): GoalKeepChecking {
   if (isDone) return { ...current, resumed: checkingClock(DateTime.makeUnsafe(now)).day };
   const { pending, ...rest } = current;
   if (pending === undefined) return current;
-  const { startedAt: _startedAt, ...waiting } = pending;
-  return { ...rest, pending: { ...waiting, id: freshId } };
+  const { startedAt, ...waiting } = pending;
+  return {
+    ...rest,
+    pending: {
+      ...waiting,
+      id: freshId,
+      ...(pending.look === "second" && !byUser ? { reopened: true } : {}),
+      ...(startedAt === undefined ? {} : { dueAt: hourAfter(startedAt) }),
+    },
+  };
 }
 
 /** Settles the pending look. Only a second look that agrees turns a goal red. */
@@ -196,7 +251,7 @@ function settle(
           id: freshId(),
           look: "second",
           day: look.day,
-          dueAt: DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(now), { hours: 1 })),
+          dueAt: hourAfter(now),
         },
       },
     };
@@ -222,20 +277,28 @@ export function decideChecking(input: {
   readonly goal: Group;
   readonly clock: CheckingClock;
   readonly freshId: () => string;
+  /** Where the command's results path leads. Absent when it leads nowhere. */
+  readonly resultsTarget?: string | undefined;
+  readonly projectPath?: string | undefined;
 }): GroupError | CheckingStep {
-  const { command, actor, goal, clock, freshId } = input;
+  const { command, actor, goal, clock, freshId, resultsTarget, projectPath } = input;
   const current = goal.keepChecking;
   if (actor.kind !== "user") return new GroupError({ reason: "checking-user-only" });
   if (command.type === "group.keep-checking") {
     if (goal.status !== "done") return new GroupError({ reason: "checking-goal-not-done" });
-    const { promise, look, until } = command;
+    const { promise, look, results, until } = command;
     if (until < clock.day) return new GroupError({ reason: "checking-until-past" });
+    if (results !== undefined && resultsTarget === undefined)
+      return new GroupError({ reason: "checking-results-missing" });
     // Earlier answers were about another sentence, so a new one starts over.
     const goesOn =
       current !== undefined &&
       current.state !== "paused" &&
       current.promise === promise &&
-      current.look === look;
+      current.look === look &&
+      current.results === results &&
+      current.resultsTarget === resultsTarget &&
+      current.projectPath === projectPath;
     if (goesOn && current.until === until) return new GroupError({ reason: "checking-already" });
     if (goesOn) return { step: "started", after: { ...current, until } };
     return {
@@ -244,6 +307,9 @@ export function decideChecking(input: {
         id: freshId(),
         promise,
         look,
+        goalName: plainLine(goal.name),
+        ...(results === undefined || resultsTarget === undefined ? {} : { results, resultsTarget }),
+        ...(projectPath === undefined ? {} : { projectPath }),
         until,
         state: "quiet",
         since: clock.day,
@@ -279,7 +345,7 @@ export function planLook(
   freshId: () => string,
 ): CheckingPlan {
   if (stored.state === "paused") return { kind: "wait" };
-  const current = withoutFuture(stored, clock.day);
+  const current = withoutFuture(stored, clock, freshId);
   const { pending } = current;
   let settled: Change = { next: current };
   if (pending !== undefined) {
@@ -303,7 +369,7 @@ export function planLook(
     const start = { id: freshId(), look: "first", day, dueAt: now, startedAt: now } as const;
     return { kind: "changed", ...settled, next: { ...next, pending: start }, start };
   }
-  return pending === undefined ? { kind: "wait" } : { kind: "changed", ...settled };
+  return next === stored ? { kind: "wait" } : { kind: "changed", ...settled };
 }
 
 /** Records an answer, once, and only for the look that is running and within its time limit. */

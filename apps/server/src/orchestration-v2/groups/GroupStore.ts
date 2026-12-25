@@ -46,6 +46,8 @@ import {
   GoalCheckingEntry,
   GOAL_CHECKING_EVENT,
   isShownChange,
+  CheckingNews,
+  plainLine,
   type CheckingStep,
 } from "./keepChecking.ts";
 import { numberedFindings, type PhaseResult } from "./phaseTimeline.ts";
@@ -1001,7 +1003,10 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       readonly entry: GoalReviewEntry;
       readonly open: Group["openReviews"] & {};
     };
-    readonly checking?: CheckingStep & { readonly goalId: GroupId };
+    readonly checking?: Omit<CheckingStep, "news"> & {
+      readonly goalId: GroupId;
+      readonly news?: CheckingNews;
+    };
     readonly recordingTurn?: GroupHistoryRecordingTurn;
     readonly checkReporting?: string;
   },
@@ -1041,6 +1046,7 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
               checking: {
                 goalId: checking.goalId,
                 step: checking.step,
+                ...(checking.news === undefined ? {} : { news: checking.news }),
                 change: checkingChange(
                   input.before.groups.find(({ id }) => id === checking.goalId)?.keepChecking,
                   checking.after,
@@ -1082,6 +1088,79 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
   return row!.sequence;
 });
 
+const groupsAbove = (groups: ReadonlyArray<Group>, group: Group): Group[] => {
+  const parent = groups.find(({ id }) => id === group.parentId);
+  return parent === undefined ? [] : [parent, ...groupsAbove(groups, parent)];
+};
+
+const decodeOwedNews = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      sequence: PositiveInt,
+      goalId: GroupId,
+      news: Schema.fromJsonString(CheckingNews),
+    }),
+  ),
+);
+const toldCommandId = (sequence: number) => `goal-checking-told:${sequence}`;
+/** News of daily checks after `sequence` that is not in the Feed yet, oldest first. */
+export const readOwedCheckingNews = Effect.fn("GroupStore.readOwedCheckingNews")(function* (
+  sql: SqlClient.SqlClient,
+  after: number,
+) {
+  return yield* decodeOwedNews(
+    yield* sql`
+      SELECT sequence, json_extract(payload_json, '$.checking.goalId') AS "goalId",
+        json_extract(payload_json, '$.checking.news') AS news
+      FROM orchestration_group_events AS event
+      WHERE event_type = ${GOAL_CHECKING_EVENT} AND sequence > ${after}
+        AND json_type(payload_json, '$.checking.news') IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_group_events
+          WHERE command_id = ${toldCommandId(0).slice(0, -1)} || event.sequence
+        )
+      ORDER BY sequence
+    `.pipe(NodeSqliteClient.readOnly),
+  );
+});
+
+/** Marks that news as told. False when it already was, so call it where the post is stored. */
+export const claimCheckingNews = Effect.fn("GroupStore.claimCheckingNews")(function* (
+  sql: SqlClient.SqlClient,
+  { sequence, goalId }: { readonly sequence: number; readonly goalId: GroupId },
+  now: string,
+) {
+  const claimed = yield* sql`
+    INSERT INTO orchestration_group_events
+      (event_id, event_type, command_id, occurred_at, actor_json, payload_json)
+    VALUES (${SecureRandom.uuidV4Unsafe()}, ${GOAL_CHECKING_EVENT}, ${toldCommandId(sequence)},
+      ${now}, '{"kind":"system"}', json_object('checking',
+        json_object('goalId', ${goalId}, 'step', 'told', 'change', json_object())))
+    ON CONFLICT (command_id) DO NOTHING RETURNING sequence
+  `;
+  return claimed.length > 0;
+});
+
+/** Whether the goal still waits for the look of this thread, in the project the user meant. */
+export const isLookAwaited = Effect.fn("GroupStore.isLookAwaited")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+) {
+  const awaited = yield* sql`
+    SELECT 1 FROM orchestration_v2_projection_threads AS thread
+    JOIN orchestration_group_projection AS goal
+      ON goal.group_id = json_extract(thread.payload_json, '$.lineage.goalLook.goalId')
+    WHERE thread.thread_id = ${threadId}
+      AND json_extract(goal.payload_json, '$.status') = 'done'
+      AND json_extract(goal.payload_json, '$.keepChecking.pending.id')
+        = json_extract(thread.payload_json, '$.lineage.goalLook.lookId')
+      AND (json_extract(goal.payload_json, '$.keepChecking.projectPath') IS NULL
+        OR json_extract(goal.payload_json, '$.keepChecking.projectPath') = (
+          SELECT workspace_root FROM projection_projects WHERE project_id = thread.project_id))
+  `;
+  return awaited.length > 0;
+});
+
 /** Stores one step of a goal's daily check. `committed` is whether clients have to hear of it. */
 export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(function* (
   sql: SqlClient.SqlClient,
@@ -1089,6 +1168,7 @@ export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(fun
     goal,
     step,
     after,
+    news,
     ...input
   }: CheckingStep & {
     readonly goal: Group;
@@ -1097,11 +1177,27 @@ export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(fun
       "before" | "now" | "actor" | "command" | "recordingTurn"
     >,
 ) {
+  const above = groupsAbove(input.before.groups, goal);
   const sequence = yield* recordGroupChange(sql, {
     ...input,
     type: GOAL_CHECKING_EVENT,
     after: input.before,
-    checking: { goalId: goal.id, step, after },
+    checking: {
+      goalId: goal.id,
+      step,
+      after,
+      ...(news === undefined
+        ? {}
+        : {
+            news: {
+              ...news,
+              goal: goal.keepChecking?.goalName ?? plainLine(goal.name),
+              arcId: above.find(({ kind }) => kind === "initiative")?.id ?? null,
+              above: above.map(({ id }) => id),
+              projectId: goal.homeProject.projectId,
+            },
+          }),
+    },
   });
   return { committed: isShownChange(checkingChange(goal.keepChecking, after)), sequence };
 });

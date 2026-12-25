@@ -17,6 +17,7 @@ export type StubTool = {
   readonly description?: unknown;
   readonly input_schema?: unknown;
   readonly alwaysLoad?: boolean;
+  readonly annotations?: Json;
 };
 export type StubAnswer = { readonly text: string; readonly isError: boolean };
 export type StubCall = (name: string, input: unknown, toolUseId: string) => Promise<StubAnswer>;
@@ -40,6 +41,7 @@ export const mcpReply = async (request: Json, tools: ReadonlyArray<StubTool>, ca
         name: tool.name,
         description: tool.description,
         inputSchema: tool.input_schema,
+        ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
         ...(tool.alwaysLoad ? { _meta: { "anthropic/alwaysLoad": true } } : {}),
       })),
     });

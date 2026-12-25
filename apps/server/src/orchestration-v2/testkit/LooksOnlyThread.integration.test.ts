@@ -15,6 +15,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
@@ -167,5 +169,13 @@ it.live(
         const forked = yield* send(forkId, "In the fork", CLAUDE_MODEL_SELECTION);
         assert.deepEqual(forked.projection.thread.looksOnly, { readablePaths: ["/evidence"] });
       }).pipe(Effect.provide(server("restarted")));
+
+      // A hidden checkpoint is a write to the repository it looks at.
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const refs = yield* spawner.string(
+        ChildProcess.make("git", ["for-each-ref", "--format=%(refname)"], { cwd }),
+      );
+      assert.notInclude(refs, "checkpoint");
+      assert.notInclude(refs, "refs/weave");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

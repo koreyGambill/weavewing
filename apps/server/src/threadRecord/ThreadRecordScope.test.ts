@@ -546,6 +546,58 @@ it.effect("delivers every instruction that reaches a thread whole, without propo
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("finds other threads' rules by key, archived or not, but never deleted ones", () =>
+  Effect.gen(function* () {
+    const record = yield* ThreadRecord.ThreadRecord;
+    const sql = yield* SqlClient.SqlClient;
+    const reader = yield* createThread("reach-reader");
+    let everyThread = 1;
+    let sameProject = 1;
+    for (const kind of ["project", "everywhere"] as const) {
+      for (const state of ["open", "archived", "deleted"] as const) {
+        const project = kind === "project" ? "project-a" : "project-b";
+        const source = yield* createThread(`reach-${kind}-${state}`, project);
+        everyThread += 1;
+        if (kind === "project") sameProject += 1;
+        const label = `${kind} ${state}`;
+        const added = yield* record.add({ threadId: source, entry: { ...draft, label } }, "user");
+        yield* record.rescope(
+          {
+            threadId: source,
+            id: added.id,
+            expectedRevision: added.revision,
+            scope: kind === "project" ? projectScope(project) : { kind },
+            widening: { threadCount: kind === "project" ? sameProject : everyThread },
+          },
+          "user",
+        );
+      }
+    }
+    const at = "2026-01-01T00:00:00Z";
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at} WHERE thread_id LIKE '%archived'`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${at} WHERE thread_id LIKE '%deleted'`;
+
+    const queries: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const capture: Statement.Transformer = (statement) => {
+      const compiled = statement.compile();
+      if (compiled[0].includes("'$.scope.projectId'")) queries.push(compiled);
+      return Effect.succeed(statement);
+    };
+    const { entries } = yield* record
+      .preview(reader)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, capture));
+    expect(entries.map(({ entry }) => entry.label)).toEqual([
+      "project open",
+      "project archived",
+      "everywhere open",
+      "everywhere archived",
+    ]);
+    const [query, params] = queries[0]!;
+    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+    expect(plan.map(({ detail }) => detail).join()).not.toMatch(/SCAN (source|orchestration)/);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("names only delivered entries that reached their end date unchanged", () =>
   Effect.gen(function* () {
     const record = yield* ThreadRecord.ThreadRecord;

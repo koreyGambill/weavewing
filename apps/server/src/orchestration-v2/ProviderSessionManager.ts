@@ -696,6 +696,7 @@ export const layerWithOptions = (
         const looksOnly = thread?.looksOnly;
         return {
           subagent,
+          goalLook: thread?.lineage.goalLook,
           looksOnly:
             looksOnly === undefined
               ? undefined
@@ -725,6 +726,7 @@ export const layerWithOptions = (
                 const access = yield* agentAccessSettings(threadId);
                 const {
                   subagent,
+                  goalLook,
                   looksOnly,
                   questions: questionTools,
                 } = yield* threadToolAccess(threadId, cwd);
@@ -803,6 +805,7 @@ export const layerWithOptions = (
                   browserToolsAvailable,
                   capabilities,
                   subagent,
+                  goalLook,
                   ...(looksOnly === undefined ? {} : { looksOnly }),
                 });
                 yield* mcpSessions.set({

@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -250,6 +251,49 @@ it.effect("takes a decision out of force when the user withdraws it or deletes i
     expect((yield* decisions.inForce(sibling)).map(({ id }) => id)).toEqual([second.id]);
     yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-01-01T00:00:00Z' WHERE thread_id = ${source}`;
     expect(yield* decisions.inForce(sibling)).toEqual([]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("finds what other threads decided by key, archived or not, but never deleted ones", () =>
+  Effect.gen(function* () {
+    const decisions = yield* Decisions.Decisions;
+    const sql = yield* SqlClient.SqlClient;
+    const here = ThreadId.make("reach-here");
+    yield* createThread(here);
+    const confirmed: Record<string, string> = {};
+    for (const kind of ["project", "everywhere"] as const) {
+      for (const state of ["open", "archived", "deleted"] as const) {
+        const source = ThreadId.make(`reach-${kind}-${state}`);
+        yield* createThread(source, kind === "project" ? "project" : "other-project");
+        const { scopes } = yield* decisions.list({ threadId: source });
+        const { id } = yield* decisions.create(proposal(source));
+        const scope = scopes.find((option) => option.scope.kind === kind)!.scope;
+        yield* decisions.confirm({ id, scope });
+        confirmed[`${kind} ${state}`] = id;
+      }
+    }
+    const at = "2026-01-01T00:00:00Z";
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at} WHERE thread_id LIKE '%archived'`;
+    yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${at} WHERE thread_id LIKE '%deleted'`;
+
+    const queries: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const capture: Statement.Transformer = (statement) => {
+      const compiled = statement.compile();
+      if (compiled[0].includes("state = 'confirmed'")) queries.push(compiled);
+      return Effect.succeed(statement);
+    };
+    const inForce = yield* decisions
+      .inForce(here)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, capture));
+    expect(inForce.map(({ id }) => id)).toEqual([
+      confirmed["project open"],
+      confirmed["project archived"],
+      confirmed["everywhere open"],
+      confirmed["everywhere archived"],
+    ]);
+    const [query, params] = queries[0]!;
+    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
+    expect(plan.map(({ detail }) => detail).join()).not.toMatch(/SCAN (source|orchestration)/);
   }).pipe(Effect.provide(layer)),
 );
 

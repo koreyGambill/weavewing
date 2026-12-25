@@ -65,7 +65,6 @@ import {
   isCheckingCommand,
   planLook,
   recordLookAnswer,
-  type CheckingNews,
   type CheckingStep,
 } from "./keepChecking.ts";
 import { changesLead, GroupDecision, refusesProgram, reorganizesGroups } from "./GroupDecision.ts";
@@ -88,6 +87,7 @@ import {
   requireOpenGoal,
   validateGoalEvidence,
 } from "./GroupStore.ts";
+import { goalLookThreadId } from "./goalLookThread.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
 import {
   openFindings,
@@ -210,10 +210,7 @@ export class GroupService extends Context.Service<
      */
     readonly takeDueLook: (
       goalId: GroupId,
-    ) => Effect.Effect<
-      { readonly look?: GoalPendingLook; readonly news?: CheckingNews },
-      GroupError
-    >;
+    ) => Effect.Effect<{ readonly look?: GoalPendingLook }, GroupError>;
     /**
      * Records what a look found. Call it only for the agent that runs this look; no command and no
      * client reaches it. The first answer counts, and one for a look that is over changes nothing.
@@ -221,10 +218,7 @@ export class GroupService extends Context.Service<
     readonly answerLook: (
       goalId: GroupId,
       said: Omit<GoalLookAnswer, "look" | "at">,
-    ) => Effect.Effect<
-      { readonly kind: "recorded" | "repeat" | "late"; readonly news?: CheckingNews },
-      GroupError
-    >;
+    ) => Effect.Effect<{ readonly kind: "recorded" | "repeat" | "late" }, GroupError>;
     readonly ticketStates: (initiativeId: GroupId) => Effect.Effect<GroupTicketStates, GroupError>;
     /**
      * Asks an agent to settle the tickets a finished goal leaves open. Empty with none. A tracker
@@ -725,12 +719,22 @@ const make = Effect.gen(function* () {
               return yield* new GroupError({ reason: "evidence-conflict" });
             const { goal } = yield* ownGoal(before, checking.groupId);
             const clock = checkingClock(yield* DateTime.now);
+            const results = checking.type === "group.keep-checking" ? checking.results : undefined;
+            const resultsTarget =
+              results === undefined || !path.isAbsolute(results)
+                ? undefined
+                : yield* fs.realPath(results).pipe(Effect.orElseSucceed(() => undefined));
+            const [project] = yield* sql<{ readonly path: string }>`
+              SELECT workspace_root AS path FROM projection_projects
+              WHERE project_id = ${goal.homeProject.projectId}`;
             const decided = decideChecking({
               command: checking,
               actor: input.actor,
               goal,
               clock,
               freshId: SecureRandom.uuidV4Unsafe,
+              resultsTarget,
+              projectPath: project?.path,
             });
             if (isGroupError(decided)) return yield* decided;
             return yield* recordCheckingStep(sql, {
@@ -895,12 +899,26 @@ const make = Effect.gen(function* () {
           });
           const kept = new Map(after.groups.map((group) => [group.id, group.keepChecking]));
           for (const goal of before.groups) {
-            const isLost = goal.keepChecking?.state === "wrong" && kept.get(goal.id) === undefined;
-            if (!isLost || actor.kind === "user") continue;
+            const state = goal.keepChecking?.state ?? "paused";
+            const left = kept.get(goal.id) ?? null;
+            const { pending } = goal.keepChecking ?? {};
+            const isReopened = left?.pending?.reopened === true && pending?.reopened !== true;
+            // A paused check ended for the user before.
+            if (state === "paused" || (left !== null && !isReopened) || actor.kind === "user")
+              continue;
             yield* recordCheckingStep(sql, {
               goal,
-              step: "removed-while-wrong",
-              after: null,
+              step: isReopened ? "reopened" : "removed",
+              news: {
+                kind: isReopened
+                  ? "reopened"
+                  : after.groups.some(({ id }) => id === goal.id)
+                    ? "dropped"
+                    : "deleted",
+                threadId: actor.kind === "thread" ? actor.threadId : null,
+                wasRed: state === "wrong",
+              },
+              after: left,
               before,
               now,
               actor,
@@ -1090,26 +1108,24 @@ const make = Effect.gen(function* () {
       ),
     ),
     takeDueLook: Effect.fn("GroupService.takeDueLook")((goalId: GroupId) =>
-      stepLook<{ readonly look?: GoalPendingLook; readonly news?: CheckingNews }>(
-        goalId,
-        ({ status, keepChecking }, clock) => {
-          if (keepChecking === undefined || status !== "done") return { result: {} };
-          const plan = planLook(keepChecking, clock, SecureRandom.uuidV4Unsafe);
-          if (plan.kind === "wait") return { result: {} };
-          if (plan.kind === "ended") return { entry: { step: "ended", after: null }, result: {} };
-          const { next, start, news } = plan;
-          return {
-            entry: { step: start === undefined ? "look-missed" : "look-started", after: next },
-            result: {
-              ...(start === undefined ? {} : { look: start }),
-              ...(news === undefined ? {} : { news }),
-            },
-          };
-        },
-      ),
+      stepLook<{ readonly look?: GoalPendingLook }>(goalId, ({ status, keepChecking }, clock) => {
+        if (keepChecking === undefined || status !== "done") return { result: {} };
+        const plan = planLook(keepChecking, clock, SecureRandom.uuidV4Unsafe);
+        if (plan.kind === "wait") return { result: {} };
+        if (plan.kind === "ended") return { entry: { step: "ended", after: null }, result: {} };
+        const { next, start, news } = plan;
+        return {
+          entry: {
+            step: start === undefined ? "look-missed" : "look-started",
+            after: next,
+            ...(news === undefined ? {} : { news: { kind: news, threadId: null } }),
+          },
+          result: start === undefined ? {} : { look: start },
+        };
+      }),
     ),
     answerLook: Effect.fn("GroupService.answerLook")((goalId, said) =>
-      stepLook<{ readonly kind: "recorded" | "repeat" | "late"; readonly news?: CheckingNews }>(
+      stepLook<{ readonly kind: "recorded" | "repeat" | "late" }>(
         goalId,
         ({ keepChecking }, { now }) => {
           const answer = recordLookAnswer(
@@ -1120,8 +1136,14 @@ const make = Effect.gen(function* () {
           if (answer.kind !== "recorded") return { result: answer };
           const { kind, next, news } = answer;
           return {
-            entry: { step: "answered", after: next },
-            result: { kind, ...(news === undefined ? {} : { news }) },
+            entry: {
+              step: "answered",
+              after: next,
+              ...(news === undefined
+                ? {}
+                : { news: { kind: news, threadId: goalLookThreadId(said.lookId) } }),
+            },
+            result: { kind },
           };
         },
       ),

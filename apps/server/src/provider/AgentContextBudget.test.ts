@@ -53,13 +53,15 @@ const codexAdditionalContext = () =>
     .map((entry) => entry.value)
     .join("");
 
-// Weave never lists these to an agent: tools only a linked environment's server sees, and the
-// pre-rename `t3_` aliases, which answer calls but tools/list hides.
+// Weave never lists these to an agent the user talks to: tools only a linked environment's server
+// or a hidden look at a goal sees, and the pre-rename `t3_` aliases, which answer calls but
+// tools/list hides.
 const seenByAgents = ({ annotations, tool }: McpServer.McpServer["Service"]["tools"][number]) =>
   Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
     McpInvocationContext.onlyForLinkedServers &&
   Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
     McpInvocationContext.onlyForOutsideClients &&
+  tool.name !== McpInvocationContext.GOAL_LOOK_TOOL &&
   !McpHttpServer.isLegacyToolAlias(tool.name);
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(

@@ -958,6 +958,17 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             (${subgoal}, ${groupPayload(subgoal, "goal", {
               parentId: leadGoal,
               status: "done",
+              keepChecking: {
+                id: "watch",
+                promise: "It stays fast.",
+                look: "The trace",
+                until: "2027-03-01",
+                state: "quiet",
+                since: "2026-12-02",
+                answers: [],
+                days: [],
+                falseAlarms: [],
+              },
               homeProject: { projectId: "project-remote", environmentId: "remote-id" },
             })}),
             (${deepGoal}, ${groupPayload(deepGoal, "goal", {
@@ -1046,6 +1057,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
             const parents = new Map(groups.map((group) => [String(group.id), group.parentId]));
             assert.equal(parents.get(subgoal), leadGoal, "a kept goal keeps its subgoals");
             assert.equal(parents.get(deepGoal), subgoal);
+            assert.isTrue(groups.every((group) => group.keepChecking === undefined));
             const kept = groups.find((group) => group.id === initiative);
             assert.equal(kept?.parentId, null);
             const home = { projectId: "project-kept", environmentId: devId };
