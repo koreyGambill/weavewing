@@ -3466,6 +3466,15 @@ export const layer: Layer.Layer<
                       }),
                     ),
                   );
+            const noteHeld = Effect.sync(() => {
+              for (const { id } of deliveredHeld) toldHeldResults.add(id);
+            });
+            const onPromptRead =
+              deliveredHeld.length === 0
+                ? recordReplay
+                : recordReplay === undefined
+                  ? noteHeld
+                  : Effect.andThen(noteHeld, recordReplay);
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
             const { resume: _resume, ...contextInput } = startInput;
@@ -3484,8 +3493,8 @@ export const layer: Layer.Layer<
                 : start({
                     ...(context === "" ? startInput : contextInput),
                     message: { ...turnInput.message, text: renderedText },
-                    ...(recordReplay !== undefined && session.acknowledgesPrompts === true
-                      ? { onPromptAcknowledged: recordReplay }
+                    ...(onPromptRead !== undefined && session.acknowledgesPrompts === true
+                      ? { onPromptAcknowledged: onPromptRead }
                       : {}),
                     // Everything before the user's own words, including the origin header.
                     ...(renderedText === userText
@@ -3510,7 +3519,6 @@ export const layer: Layer.Layer<
             acceptDocuments?.();
             // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
             const nativeThreadId = runningProviderThread.nativeThreadRef?.nativeId;
-            for (const { id } of deliveredHeld) toldHeldResults.add(id);
             if (deliveredUpkeep !== undefined) {
               upkeepDeliveries.note(runningProviderThread, {
                 attemptId: attempt.id,
@@ -3520,9 +3528,9 @@ export const layer: Layer.Layer<
             yield* Effect.forEach(
               [
                 delivery.delivered,
-                ...(recordReplay === undefined || session.acknowledgesPrompts === true
+                ...(onPromptRead === undefined || session.acknowledgesPrompts === true
                   ? []
-                  : [recordReplay]),
+                  : [onPromptRead]),
                 ...(threadRecord === undefined || deliveredRecord === undefined
                   ? []
                   : [
