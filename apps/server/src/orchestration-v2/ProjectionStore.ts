@@ -406,6 +406,9 @@ export interface ProjectionRuntimeResponseContext {
   readonly session: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
 }
 
+/** What the item says that Weavewing writes while it prepares a run's checkout. */
+export const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
+
 export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
@@ -628,6 +631,8 @@ export interface ProjectionStoreV2Shape {
     limit: number,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  /** Whether the thread's agent ever used a tool. Weavewing preparing its workspace is not one. */
+  readonly hasToolUse: (threadId: ThreadId) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
@@ -7361,6 +7366,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const hasToolUse: ProjectionStoreV2Shape["hasToolUse"] = (threadId) =>
+      sql`SELECT 1 FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${threadId}
+          AND type IN ('command_execution', 'file_change', 'file_search', 'web_search',
+            'dynamic_tool', 'subagent', 'todo_list')
+          AND NOT (type = 'command_execution'
+            AND json_extract(payload_json, '$.input') IS ${WORKSPACE_PREPARATION_INPUT})
+        LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(controlReadError(threadId)),
+      );
     const listAppOwnedChildThreadIds: ProjectionStoreV2Shape["listAppOwnedChildThreadIds"] = (
       threadId,
     ) =>
@@ -11254,6 +11270,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       countUserPromptsAfter: readOnReader(countUserPromptsAfter),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
+      hasToolUse: readOnReader(hasToolUse),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       getParentThreadIds: readOnReader(getParentThreadIds),
       getAppOwnedChildThreadIds: readOnReader(getAppOwnedChildThreadIds),
