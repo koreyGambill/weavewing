@@ -1741,7 +1741,12 @@ export function codexThreadRuntimeParams(input: {
       // without Weave's tools Codex keeps it. An automation's limits remove it either way.
       ...(input.runtimePolicy?.disableNativeSubagents ||
       (mcpSession !== undefined && !input.nativeSubagents)
-        ? { "features.multi_agent": false, "features.multi_agent_v2": false }
+        ? {
+            "features.multi_agent": false,
+            "features.multi_agent_v2": false,
+            // Without this, the model's own setting wins over the two flags.
+            "agents.enabled": false,
+          }
         : {}),
       // Weave's question_ask replaces Codex's own ask tool, in Plan and Default mode alike.
       ...(mcpSession?.capabilities?.has("questions") === true

@@ -750,7 +750,11 @@ const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
 const NATIVE_SUBAGENTS_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({
   nativeSubagents: true,
 });
-const NATIVE_SUBAGENTS_OFF = { "features.multi_agent": false, "features.multi_agent_v2": false };
+const NATIVE_SUBAGENTS_OFF = {
+  "features.multi_agent": false,
+  "features.multi_agent_v2": false,
+  "agents.enabled": false,
+};
 
 /** Expect the replayed thread/start to carry these keys beside the base thread config. */
 const withThreadStartConfig = (
