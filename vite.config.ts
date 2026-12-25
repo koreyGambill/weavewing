@@ -234,6 +234,8 @@ export default defineConfig({
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
+      // A sample project for agents, in its own plain style.
+      "evals/long-project/{shop,solution,dana}/**",
     ],
     plugins: ["eslint", "oxc", "react", "unicorn", "typescript"],
     jsPlugins: ["./oxlint-plugin-weave/index.ts", "@shadcn/lint"],

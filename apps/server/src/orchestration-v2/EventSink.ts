@@ -48,7 +48,11 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { isGoalLookThread } from "./groups/goalLookThread.ts";
-import { recordThreadGroupChanges, type GroupCreationMembership } from "./groups/GroupStore.ts";
+import {
+  isLookAwaited,
+  recordThreadGroupChanges,
+  type GroupCreationMembership,
+} from "./groups/GroupStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -960,18 +964,12 @@ const layerBase: Layer.Layer<
           }
 
           // The user or an agent can stop the check or reopen the goal while a look is prepared.
-          if (input.commandType === "message.dispatch" && isGoalLookThread(input.threadId)) {
-            const awaited = yield* sql`
-              SELECT 1 FROM orchestration_v2_projection_threads AS thread
-              JOIN orchestration_group_projection AS goal
-                ON goal.group_id = json_extract(thread.payload_json, '$.lineage.goalLook.goalId')
-              WHERE thread.thread_id = ${input.threadId}
-                AND json_extract(goal.payload_json, '$.status') = 'done'
-                AND json_extract(goal.payload_json, '$.keepChecking.pending.id')
-                  = json_extract(thread.payload_json, '$.lineage.goalLook.lookId')
-            `;
-            if (awaited.length === 0) return yield* new EventSinkGoalLookOverError(input);
-          }
+          if (
+            input.commandType === "message.dispatch" &&
+            isGoalLookThread(input.threadId) &&
+            !(yield* isLookAwaited(sql, input.threadId))
+          )
+            return yield* new EventSinkGoalLookOverError(input);
 
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.

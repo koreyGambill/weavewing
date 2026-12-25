@@ -1,15 +1,13 @@
 import {
-  DEFAULT_MODEL_BY_PROVIDER,
+  DEFAULT_MODEL,
   GoalKeepChecking,
   GroupId,
   ProviderDriverKind,
   type GoalPendingLook,
-  type ModelSelection,
   ProjectId,
   type ThreadId,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
-import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -31,7 +29,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { forkParked } from "../../serverActivation.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { EventSinkV2 } from "../EventSink.ts";
-import { type ProjectRow, ProjectStoreV2 } from "../ProjectStore.ts";
+import { ProjectStoreV2 } from "../ProjectStore.ts";
 import * as ThreadManagement from "../ThreadManagementService.ts";
 import { opensWeaveData } from "../weaveDataFolders.ts";
 import { goalLookPrompt } from "./goalLookPrompt.ts";
@@ -61,12 +59,14 @@ const decodeWatched = Schema.decodeUnknownEffect(
 type Watched = Effect.Success<ReturnType<typeof decodeWatched>>[number];
 
 class GoalLookStartError extends Schema.TaggedError<GoalLookStartError>()("GoalLookStartError", {
-  reason: Schema.Literals(["project", "codex", "results"]),
+  reason: Schema.Literals(["project", "folder", "codex", "results"]),
 }) {
   override get message(): string {
     switch (this.reason) {
       case "project":
         return "The goal's project no longer exists.";
+      case "folder":
+        return "The project has another folder than when you started this check, so no agent looked. Start the check again to look there.";
       case "codex":
         return "Looks at a goal need an enabled Codex provider.";
       case "results":
@@ -91,6 +91,12 @@ function checkingPost({ kind, goal, wasRed }: Pick<CheckingNews, "kind" | "goal"
         title: `Not sure whether ${name} still holds`,
         body: "No daily look could tell for three days.",
         outcome: "warn" as const,
+      };
+    case "reopened":
+      return {
+        title: `An agent reopened ${name} before a doubt was checked`,
+        body: "One look raised a doubt. The second one waits until the goal is finished again.",
+        outcome: "none" as const,
       };
     case "dropped":
     case "deleted":
@@ -178,20 +184,22 @@ const make = Effect.gen(function* () {
       .map((name) => path.join(dir, name));
   });
 
-  const modelFor = Effect.fn("GoalLookRunner.modelFor")(function* (project: ProjectRow) {
+  /**
+   * The server's Codex model for new threads. The project's own choice does not count: agents can
+   * change it, and a small model says "fine" too easily.
+   */
+  const lookModel = Effect.gen(function* () {
     const instances = (yield* providers.listInstances).filter(
       ({ enabled, driverKind }) => enabled && driverKind === CODEX,
     );
-    const { defaultModelSelection } = resolveProjectSettings(
-      yield* settings.getSettings,
-      project.projectId,
-      project,
-    ).settings;
-    if (instances.some(({ instanceId }) => instanceId === defaultModelSelection?.instanceId))
-      return defaultModelSelection as ModelSelection;
+    const { defaultModelSelection: chosen } = yield* settings.getSettings;
+    if (chosen !== null && instances.some(({ instanceId }) => instanceId === chosen.instanceId))
+      return chosen;
     const [codex] = instances;
     if (codex === undefined) return yield* new GoalLookStartError({ reason: "codex" });
-    return { instanceId: codex.instanceId, model: DEFAULT_MODEL_BY_PROVIDER[CODEX]! };
+    const { models } = yield* codex.snapshot.getSnapshot;
+    const listed = models.find(({ isDefault }) => isDefault);
+    return { instanceId: codex.instanceId, model: listed?.slug ?? DEFAULT_MODEL };
   });
 
   /** Every id comes from the look, so a second start finds the first one's receipts. */
@@ -201,7 +209,9 @@ const make = Effect.gen(function* () {
   ) {
     const project = yield* projects.get(projectId);
     if (Option.isNone(project)) return yield* new GoalLookStartError({ reason: "project" });
-    const modelSelection = yield* modelFor(project.value);
+    if (watch.projectPath !== undefined && watch.projectPath !== project.value.workspaceRoot)
+      return yield* new GoalLookStartError({ reason: "folder" });
+    const modelSelection = yield* lookModel;
     const results = yield* resultsPath(watch);
     const logs = yield* logPaths;
     const threadId = goalLookThreadId(look.id);
@@ -261,7 +271,18 @@ const make = Effect.gen(function* () {
     const look = watch.pending;
     if (look !== undefined) pending.add(look.id);
     if (look?.startedAt === undefined || started.has(look.id)) return;
-    yield* startLook({ ...goal, watch }, look);
+    yield* startLook({ ...goal, watch }, look).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "GoalLookStartError" && error.reason === "folder",
+        ({ message }) =>
+          groups.answerLook(goal.goalId, {
+            lookId: look.id,
+            verdict: "unsure",
+            sentence: message,
+            evidence: [],
+          }),
+      ),
+    );
     started.add(look.id);
   });
 

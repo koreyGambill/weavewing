@@ -48,6 +48,11 @@
       // knip run beside it in check:changed must not report.
       "ignore": ["npm-launcher/**", ".knip-test-*/**"],
     },
+    "evals": {
+      // Files the long project hands to agents, and the scripts it runs inside a sandbox by path.
+      "entry": ["long-project/{bots,inside,hidden/checks}.mjs"],
+      "ignore": ["long-project/{shop,solution,dana}/**"],
+    },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [

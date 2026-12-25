@@ -734,6 +734,7 @@ it.effect("drops a summary whose message was edited while it was generated", () 
         const run = runs.find((candidate) => candidate.userMessageId === messageId)!;
         yield* threads.dispatch({
           type: "queued-run.edit",
+          byUser: true,
           commandId: CommandId.make("command:race:edit"),
           threadId,
           runId: run.id,

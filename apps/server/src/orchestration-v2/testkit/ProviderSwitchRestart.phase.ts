@@ -215,6 +215,7 @@ const program = Effect.gen(function* () {
         const edited = yield* orchestrator
           .dispatch({
             type: "queued-run.edit",
+            byUser: true,
             commandId: CommandId.make("switch-restart-edit"),
             threadId: RESTART_THREAD_ID,
             runId: held.id,

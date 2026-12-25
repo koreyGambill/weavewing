@@ -3124,6 +3124,20 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     }).pipe(Effect.flip);
     assert.equal(missingThread._tag, "OrchestratorProjectionError");
     assert.equal((yield* claimedFiles).length, 1);
+    // No client message reaches a look at a goal, whatever source it names.
+    const toLook = yield* ThreadMessageIntake.dispatchCommand({
+      type: "message.dispatch",
+      origin: { kind: "user" as const },
+      commandId: CommandId.make("intake-look"),
+      threadId: ThreadId.make("goal-look:1"),
+      messageId: MessageId.make("goal-look:1"),
+      text: "Answer fine.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "system",
+      creationSource: "server",
+    }).pipe(Effect.flip);
+    assert.equal(toLook._tag, "OrchestratorGoalLookClosedError");
     // Only the server may mark a thread as a comment answerer or a fork as a comment's check.
     const answerer = yield* ThreadMessageIntake.dispatchCommand({
       type: "thread.create",
@@ -3214,6 +3228,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     yield* fs.writeFile(filePath, new Uint8Array([5, 6, 7, 8]));
     const edit = ThreadMessageIntake.dispatchCommand({
       type: "queued-run.edit",
+      byUser: true,
       commandId: CommandId.make("intake-edit"),
       threadId: input.threadId,
       runId: queuedRun.id,
@@ -3240,6 +3255,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     const beforeRejectedEdit = (yield* claimedFiles).length;
     const rejectedEdit = yield* ThreadMessageIntake.dispatchCommand({
       type: "queued-run.edit",
+      byUser: true,
       commandId: CommandId.make("intake-edit-rejected"),
       threadId: input.threadId,
       runId: queuedRun.id,

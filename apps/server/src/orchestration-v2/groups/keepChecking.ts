@@ -25,7 +25,7 @@ const LOOK_LIMIT_MS = 45 * 60_000;
 
 /** One Feed post. It names everything itself, because the goal may be gone by then. */
 export const CheckingNews = Schema.Struct({
-  kind: Schema.Literals(["wrong", "unsure", "dropped", "deleted"]),
+  kind: Schema.Literals(["wrong", "unsure", "dropped", "deleted", "reopened"]),
   goal: Schema.String,
   /** Whether a removed goal was red. */
   wasRed: Schema.optionalKey(Schema.Boolean),
@@ -33,7 +33,7 @@ export const CheckingNews = Schema.Struct({
   /** Everything the goal was in, the arc included. */
   above: Schema.Array(GroupId),
   projectId: ProjectId,
-  /** The look that confirmed it, or the agent that removed the goal. */
+  /** The look that confirmed it, or the agent that removed or reopened the goal. */
   threadId: Schema.NullOr(ThreadId),
 });
 export type CheckingNews = typeof CheckingNews.Type;
@@ -56,6 +56,8 @@ export const GoalCheckingEntry = Schema.Struct({
     "ended",
     /** The goal went away or was dropped, not by the user, while the user had it checked. */
     "removed",
+    /** An agent reopened the goal while a second look was due or running. */
+    "reopened",
     /** The news of an earlier step is in the Feed. */
     "told",
   ]),
@@ -175,51 +177,32 @@ function withDay(
   return [...days, ...added].slice(-MAX_GOAL_LOOK_DAYS);
 }
 
-/** The state that the days say, for when the verdict behind the stored one is gone. */
-function stateFromDays(
-  { state, since, days, falseAlarms }: GoalKeepChecking,
-  today: string,
-): Pick<GoalKeepChecking, "state" | "since"> {
-  if (state === "wrong" && since <= today) return { state, since };
-  const wrong = days.findLast(({ verdict }) => verdict !== "unsure");
-  const isFalse = falseAlarms.some(
-    ({ at }) => checkingClock(DateTime.makeUnsafe(at)).day >= (wrong?.day ?? ""),
-  );
-  if (wrong?.verdict === "wrong" && !isFalse) {
-    const red = days.slice(days.findLastIndex(({ verdict }) => verdict === "fine") + 1);
-    return { state: "wrong", since: red.find(({ verdict }) => verdict === "wrong")!.day };
-  }
-  const streak = unsureStreak(days);
-  return streak.length < UNSURE_DAYS
-    ? { state: "quiet", since: today }
-    : { state: "unsure", since: streak[0]!.day };
-}
-
 /**
- * Leaves out what a clock that ran far ahead stored for later days, and what it made of the state.
+ * Starts the check over when a clock that ran more than a day ahead left a verdict, because nobody
+ * can tell what it did to the earlier ones. What is really wrong turns red again after two looks.
  * One day ahead is kept, because a small correction must not repeat a day.
  */
-function withoutFuture(stored: GoalKeepChecking, { now, day: today }: CheckingClock) {
-  const isAhead = (day = "") => day > addDays(today, 1);
-  const { pending, ...rest } = stored;
-  const areDaysAhead = isAhead(stored.days.at(-1)?.day);
-  if (!areDaysAhead && !isAhead(pending?.day)) return stored;
-  const kept: GoalKeepChecking = {
-    ...rest,
-    ...(areDaysAhead
-      ? {
-          // The jump itself may have counted today as a day without a look.
-          days: stored.days.filter(
-            ({ day, verdict }) => day < today || (day === today && verdict !== "unsure"),
-          ),
-          answers: stored.answers.filter(({ at }) => Date.parse(at) <= Date.parse(now)),
-        }
-      : {}),
-    ...(pending === undefined || isAhead(pending.day) ? {} : { pending }),
-  };
-  return areDaysAhead || kept.state === "second-look"
-    ? { ...kept, ...stateFromDays(kept, today) }
-    : kept;
+function withoutFuture(
+  stored: GoalKeepChecking,
+  { now, day }: CheckingClock,
+  freshId: () => string,
+): GoalKeepChecking {
+  const { pending, resumed: _resumed, ...rest } = stored;
+  const isAhead = (other = "") => other > addDays(day, 1);
+  const isLookAhead = isAhead(pending?.day);
+  if (isAhead(stored.days.at(-1)?.day) || (isLookAhead && pending?.look === "second"))
+    return {
+      ...rest,
+      state: "quiet",
+      since: day,
+      answers: [],
+      days: [],
+      falseAlarms: stored.falseAlarms.filter(({ at }) => Date.parse(at) <= Date.parse(now)),
+      pending: { id: freshId(), look: "first", day, dueAt: now },
+    };
+  if (!isLookAhead) return stored;
+  const { pending: _unanswered, ...kept } = stored;
+  return kept;
 }
 
 /**
@@ -233,6 +216,7 @@ export function checkingAfterStatus(
   isDone: boolean,
   now: string,
   freshId: string,
+  byUser: boolean,
 ): GoalKeepChecking {
   if (isDone) return { ...current, resumed: checkingClock(DateTime.makeUnsafe(now)).day };
   const { pending, ...rest } = current;
@@ -243,6 +227,7 @@ export function checkingAfterStatus(
     pending: {
       ...waiting,
       id: freshId,
+      ...(pending.look === "second" && !byUser ? { reopened: true } : {}),
       ...(startedAt === undefined ? {} : { dueAt: hourAfter(startedAt) }),
     },
   };
@@ -307,8 +292,9 @@ export function decideChecking(input: {
   readonly freshId: () => string;
   /** Where the command's results path leads. Absent when it leads nowhere. */
   readonly resultsTarget?: string | undefined;
+  readonly projectPath?: string | undefined;
 }): GroupError | CheckingStep {
-  const { command, actor, goal, clock, freshId, resultsTarget } = input;
+  const { command, actor, goal, clock, freshId, resultsTarget, projectPath } = input;
   const current = goal.keepChecking;
   if (actor.kind !== "user") return new GroupError({ reason: "checking-user-only" });
   if (command.type === "group.keep-checking") {
@@ -324,7 +310,8 @@ export function decideChecking(input: {
       current.promise === promise &&
       current.look === look &&
       current.results === results &&
-      current.resultsTarget === resultsTarget;
+      current.resultsTarget === resultsTarget &&
+      current.projectPath === projectPath;
     if (goesOn && current.until === until) return new GroupError({ reason: "checking-already" });
     if (goesOn) return { step: "started", after: { ...current, until } };
     return {
@@ -335,6 +322,7 @@ export function decideChecking(input: {
         look,
         goalName: plainLine(goal.name),
         ...(results === undefined || resultsTarget === undefined ? {} : { results, resultsTarget }),
+        ...(projectPath === undefined ? {} : { projectPath }),
         until,
         state: "quiet",
         since: clock.day,
@@ -376,10 +364,8 @@ export function planLook(
   freshId: () => string,
 ): CheckingPlan {
   if (stored.state === "paused") return { kind: "wait" };
-  const current = withoutFuture(stored, clock);
+  const current = withoutFuture(stored, clock, freshId);
   const { pending } = current;
-  const unstarted: CheckingPlan =
-    current === stored ? { kind: "wait" } : { kind: "changed", next: current };
   let settled: Change = { next: current };
   if (pending !== undefined) {
     const overdueBy = Date.parse(clock.now) - Date.parse(pending.dueAt);
@@ -388,7 +374,7 @@ export function planLook(
         ? clock.day > pending.day && clock.dailyTime && overdueBy >= LOOK_LIMIT_MS
         : isOverLimit(pending.startedAt, clock.now);
     if (!isMissed) {
-      if (pending.startedAt !== undefined || overdueBy < 0) return unstarted;
+      if (pending.startedAt !== undefined || overdueBy < 0) return { kind: "wait" };
       const start = { ...pending, startedAt: clock.now };
       return { kind: "changed", next: { ...current, pending: start }, start };
     }
@@ -402,7 +388,7 @@ export function planLook(
     const start = { id: freshId(), look: "first", day, dueAt: now, startedAt: now } as const;
     return { kind: "changed", ...settled, next: { ...next, pending: start }, start };
   }
-  return pending === undefined ? unstarted : { kind: "changed", ...settled };
+  return next === stored ? { kind: "wait" } : { kind: "changed", ...settled };
 }
 
 /** Records an answer, once, and only for the look that is running and within its time limit. */

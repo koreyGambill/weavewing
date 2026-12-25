@@ -432,6 +432,7 @@ it.effect("refuses a queued edit that keeps a file another edit already deleted"
     const edit = (attachments: ReadonlyArray<typeof kept>) =>
       dispatchCommand({
         type: "queued-run.edit",
+        byUser: true,
         commandId: CommandId.make(`queued-edit-${attachments.length}`),
         threadId: ThreadId.make("thread-queued-edit"),
         runId: RunId.make("run-queued-edit"),
@@ -476,6 +477,7 @@ it.effect("an edit may keep another thread's file only when its message already 
     const edit = (commandId: string, attachments: ReadonlyArray<typeof carried>) =>
       dispatchCommand({
         type: "queued-run.edit",
+        byUser: true,
         commandId: CommandId.make(commandId),
         threadId,
         runId,
@@ -620,6 +622,7 @@ it.effect(
       const edit = (id: string, text: string, records: ReadonlyArray<WaitingItemContextRecord>) =>
         dispatchCommand({
           type: "queued-run.edit",
+          byUser: true,
           commandId: CommandId.make(id),
           threadId: ThreadId.make("thread-discuss"),
           runId: RunId.make("run-discuss"),
@@ -671,6 +674,7 @@ it.effect("drops page answers from another thread's page before the message is d
     }).pipe(Effect.provide(accepted));
     yield* dispatchCommand({
       type: "queued-run.edit",
+      byUser: true,
       commandId: CommandId.make("command-page-answer-edit"),
       threadId,
       runId: RunId.make("run-page-answer"),

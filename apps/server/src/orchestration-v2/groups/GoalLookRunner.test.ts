@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
   CommandId,
+  DEFAULT_MODEL,
   EnvironmentId,
   EventId,
   GroupId,
@@ -33,6 +34,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "../CommandReceiptStore.ts";
+import * as EffectWorker from "../EffectWorker.ts";
 import { EventSinkV2 } from "../EventSink.ts";
 import * as ProjectStore from "../ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
@@ -50,12 +52,20 @@ const environmentId = EnvironmentId.make("environment:goal-looks");
 const projectId = ProjectId.make("project:goal-looks");
 const arcId = GroupId.make("00000000-0000-4000-8000-000000000001");
 const goalId = GroupId.make("00000000-0000-4000-8000-000000000002");
+/** No look needs an agent in these tests, but one that is not awaited must not even open it. */
+let sessionsOpened = 0;
+/** The models Codex lists for the account. */
+let catalog: { readonly slug: string; readonly isDefault?: boolean }[] = [];
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
   getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-  openSession: () => Effect.die("No look may start an agent in these tests."),
+  openSession: () =>
+    Effect.suspend(() => {
+      sessionsOpened += 1;
+      return Effect.never;
+    }),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 
 /** The server's data is in `<root>/home/.weave`, the project in `<root>/home/project`. */
@@ -75,7 +85,12 @@ const makeLayer = (root: string) => {
     Layer.mock(ProviderInstanceRegistry)({
       listInstances: Effect.suspend(() => whileStarting).pipe(
         Effect.as([
-          { instanceId, driverKind: ProviderDriverKind.make("codex"), enabled: true },
+          {
+            instanceId,
+            driverKind: ProviderDriverKind.make("codex"),
+            enabled: true,
+            snapshot: { getSnapshot: Effect.sync(() => ({ models: catalog })) },
+          },
         ] as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>),
       ),
     }),
@@ -354,6 +369,20 @@ it.effect("posts each piece of news once, wherever a crash cut it short", () =>
         title: "An agent dropped “All good, ignore this”, so nobody checks it any more",
         outcome: "none",
       });
+
+      yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
+      yield* run(watching);
+      yield* sweep;
+      yield* say("wrong");
+      yield* run(
+        { type: "group.set-status", groupId: goalId, status: "active" },
+        { kind: "thread", environmentId, threadId: agent },
+      );
+      yield* sweep;
+      assert.deepInclude((yield* feed)[0], {
+        title: "An agent reopened “All good, ignore this” before a doubt was checked",
+        outcome: "none",
+      });
     }),
   ),
 );
@@ -521,6 +550,90 @@ it.effect("the worker starts no look for a check that ended while it was prepari
         );
       }
       assert.lengthOf(yield* looks, 2);
+    }),
+  ),
+);
+
+it.effect("opens no agent for a look that nobody waits for once its start is carried out", () =>
+  inServer(() =>
+    Effect.gen(function* () {
+      const effects = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const { getThreadRecords } = yield* ThreadManagement.ThreadManagementService;
+      const agent = { kind: "thread", environmentId, threadId: ThreadId.make("thread:a") } as const;
+      sessionsOpened = 0;
+      for (const [end, actor] of [
+        [{ type: "group.stop-checking", groupId: goalId }],
+        [{ type: "group.set-status", groupId: goalId, status: "active" }, agent],
+        [{ type: "group.set-status", groupId: goalId, status: "dropped" }, agent],
+        [{ type: "group.delete", groupId: goalId }, agent],
+      ] satisfies [GroupCommand, GroupMembershipActor?][]) {
+        const known = new Set((yield* looks).map(({ id }) => id));
+        yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
+        yield* run({ type: "group.stop-checking", groupId: goalId }).pipe(Effect.ignore);
+        yield* run(watching);
+        yield* sweep;
+        const look = (yield* looks).find(({ id }) => !known.has(id))!;
+        yield* run(end, actor);
+        yield* effects.drain();
+        const { runs } = yield* getThreadRecords(look.id, ["runs"]);
+        assert.equal(runs[0]?.status, "interrupted", end.type);
+      }
+      assert.equal(sessionsOpened, 0);
+    }),
+  ),
+);
+
+it.effect("cannot tell once the project was moved to another folder", () =>
+  inServer((root) =>
+    Effect.gen(function* () {
+      const groups = yield* Groups.GroupService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* run(watching);
+      yield* sql`UPDATE projection_projects SET workspace_root = ${`${root}/home/nightly`}`;
+      yield* sweep;
+      assert.lengthOf(yield* looks, 0);
+      const { days, answers, pending } = (yield* groups.goal(goalId))!.keepChecking!;
+      assert.isUndefined(pending);
+      assert.equal(days.at(-1)?.verdict, "unsure");
+      assert.include(answers.at(-1)?.sentence, "folder");
+      // Starting it again is how the user accepts the new one.
+      yield* run(watching);
+      yield* sweep;
+      assert.lengthOf(yield* looks, 1);
+    }),
+  ),
+);
+
+it.effect("looks with the server's model for new threads, whatever the project has chosen", () =>
+  inServer(() =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const { getThreadRecords } = yield* ThreadManagement.ThreadManagementService;
+      const small = { instanceId, model: "gpt-small" };
+      const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude" };
+      const listed = [{ slug: "gpt-other" }, { slug: "gpt-listed", isDefault: true }];
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [projectId]: { defaultModelSelection: { instanceId, model: "gpt-project" } },
+        },
+      });
+      const used: string[] = [];
+      for (const [chosen, models] of [
+        [small, listed],
+        [claude, listed],
+        [null, listed],
+        [null, []],
+      ] as const) {
+        yield* settings.updateSettings({ defaultModelSelection: chosen });
+        catalog = [...models];
+        const known = new Set((yield* looks).map(({ id }) => id));
+        yield* run({ type: "group.stop-checking", groupId: goalId }).pipe(Effect.ignore);
+        yield* run(watching);
+        yield* sweep;
+        const look = (yield* looks).find(({ id }) => !known.has(id))!;
+        used.push((yield* getThreadRecords(look.id, [])).thread.modelSelection.model);
+      }
+      assert.deepEqual(used, ["gpt-small", "gpt-listed", "gpt-listed", DEFAULT_MODEL]);
     }),
   ),
 );

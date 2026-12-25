@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { GroupDecision } from "../../apps/server/src/orchestration-v2/groups/GroupDecision.ts";
 import {
   renderTicketReminder,
+  shownTrackerLinks,
   ticketsToSettle,
 } from "../../apps/server/src/orchestration-v2/groups/ticketReminder.ts";
 
@@ -27,6 +28,7 @@ export const LayoutGroup = Schema.Struct({
   /** Active unless given. */
   status: Schema.optional(Group.fields.status),
   statusReason: Group.fields.statusReason,
+  waitsForGoalId: Group.fields.waitsForGoalId,
   /** Linked Bitwing tickets, `closed` as the tracker tells it or null when it cannot. */
   tickets: Schema.optional(
     Schema.Array(Schema.Struct({ key: Schema.String, closed: Schema.NullOr(Schema.Boolean) })),
@@ -68,7 +70,12 @@ const commandsFor = (input: OrchestratorMcpThreadGroupUpdateInput): ReadonlyArra
           kind: "goal",
           parentId: input.parentGoalId ?? input.initiativeId,
         },
+        ...(input.notes === undefined
+          ? []
+          : [{ type: "group.set-notes" as const, groupId, notes: input.notes }]),
       ];
+    case "link_ticket":
+      return [{ type: "group.add-tracker-link", groupId, link: input.trackerLink }];
     case "move":
       return [{ type: "group.move", groupId, parentId: input.parentId }];
     case "rename":
@@ -237,6 +244,7 @@ export function listGroupLayout(
         groups: [summary(group)],
         ...(group.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
         notes: group.notes,
+        ...shownTrackerLinks(group),
         decisions: [],
         checks: [],
       };

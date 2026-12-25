@@ -14,6 +14,7 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -63,6 +64,24 @@ export const send = (text: string, modelSelection: ModelSelection): SwitchComman
   dispatchMode: { type: "start_immediately" },
   contextCarry: { mode: "whole" },
 });
+
+/**
+ * The latest run is the one that ended last. A virtual machine can set its clock back by half a
+ * second, longer than these runs take, so a later run would seem to end first.
+ */
+const neverBackwards = (clock: Clock.Clock): Clock.Clock => {
+  let latest = 0;
+  const now = () => (latest = Math.max(latest, clock.currentTimeMillisUnsafe()));
+  return {
+    currentTimeMillisUnsafe: now,
+    currentTimeMillis: Effect.sync(now),
+    currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+    currentTimeNanos: clock.currentTimeNanos,
+    monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: clock.monotonicTimeNanos,
+    sleep: (duration) => clock.sleep(duration),
+  };
+};
 
 /**
  * Runs `body` against the real consent service over replay storage, after six Claude turns whose
@@ -342,4 +361,8 @@ export const withConsent = <A, E, R>(
         ),
       });
     }).pipe(Effect.provide(Layer.provideMerge(ProviderSwitchConsentService.layer, runtime)));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+  }).pipe(
+    Effect.updateService(Clock.Clock, neverBackwards),
+    Effect.scoped,
+    Effect.provide(NodeServices.layer),
+  );

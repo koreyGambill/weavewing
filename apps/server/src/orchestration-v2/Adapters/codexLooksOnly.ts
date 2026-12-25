@@ -127,12 +127,14 @@ export class CodexLooksOnlyDataFolderError extends Schema.TaggedError<CodexLooks
 }
 
 /**
- * Weavewing data that a readable workspace must not open: what a development server keeps in any
- * checkout inside it, and this server's own database. The pattern is matched anew for each command,
- * so it covers folders that appear later. A path needs to exist, or the sandbox cannot cover it.
+ * Weavewing data that no readable folder may open: what a development server keeps in any checkout
+ * inside one, and this server's own database. A path needs to exist, or the sandbox cannot cover it.
+ * The patterns are matched when a command starts, so that command can read a `.weave` folder which
+ * is created while it runs.
  */
 export const weaveDataPaths = Effect.fn("weaveDataPaths")(function* (
   cwd: string,
+  readablePaths: ReadonlyArray<string>,
   config: Pick<ServerConfig["Service"], "baseDir" | "stateDir" | "dbPath">,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -144,7 +146,7 @@ export const weaveDataPaths = Effect.fn("weaveDataPaths")(function* (
   const files = yield* Effect.filter([dbPath, `${dbPath}-wal`, `${dbPath}-shm`], (file) =>
     fs.exists(file).pipe(Effect.orElseSucceed(() => false)),
   );
-  return [path.join(cwd, "**", ".weave", "**"), ...files];
+  return [...readablePaths.map((folder) => path.join(folder, "**", ".weave", "**")), ...files];
 });
 
 /** Codex runs itself inside its sandbox, so the sandbox has to see the program. */

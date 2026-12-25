@@ -371,6 +371,8 @@ export const GoalPendingLook = Schema.Struct({
   startedAt: Schema.optionalKey(IsoDateTime),
   /** The user asked for this look, so the goal page says that it is under way. */
   asked: Schema.optionalKey(Schema.Literal(true)),
+  /** An agent reopened the goal while this doubt was open, and the user was told. */
+  reopened: Schema.optionalKey(Schema.Boolean),
 });
 export type GoalPendingLook = typeof GoalPendingLook.Type;
 
@@ -401,6 +403,8 @@ export const GoalKeepChecking = Schema.Struct({
   goalName: Schema.optionalKey(Schema.String),
   /** Where `results` led when the user started this. A look is refused once it leads elsewhere. */
   resultsTarget: Schema.optionalKey(Schema.String),
+  /** The project's folder when the user started this. A look is refused once it is another. */
+  projectPath: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["quiet", "second-look", "wrong", "unsure", "paused"]),
   /** The day the state began. */
   since: CalendarDate,
@@ -1052,6 +1056,10 @@ export const GroupCommandResult = Schema.Struct({
   restoredQuestions: Schema.optionalKey(Schema.String),
   checkReporting: Schema.optionalKey(Schema.String),
   ticketReminder: Schema.optionalKey(Schema.String),
+  /** After link_ticket, when the goal does not hold the link that was sent. */
+  ticketLink: Schema.optionalKey(Schema.String),
+  /** After a goal was reopened: the goals still blocked on it, to bring up to date. */
+  waitingGoals: Schema.optionalKey(Schema.String),
 });
 export type GroupCommandResult = typeof GroupCommandResult.Type;
 

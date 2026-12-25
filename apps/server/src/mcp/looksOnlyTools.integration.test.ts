@@ -38,6 +38,7 @@ import * as Groups from "../orchestration-v2/groups/GroupService.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import { groupsAsUser } from "../orchestration-v2/groups/GroupService.testkit.ts";
 import { goalLookMessageId, goalLookThreadId } from "../orchestration-v2/groups/goalLookThread.ts";
+import { restartContinuationMessageId } from "../orchestration-v2/restartContinuationMessage.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -479,6 +480,31 @@ it.live("lets a look at a goal write its one answer and nothing else", () =>
             creationSource,
             dispatchMode:
               mode === "steer_active" ? { type: mode, targetRunId: runs[0]!.id } : { type: mode },
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "OrchestratorGoalLookClosedError");
+      }
+      // A client can name itself the server and use the look's own message id.
+      for (const own of [
+        { messageId: goalLookMessageId(lookId) },
+        {
+          messageId: restartContinuationMessageId(runs[0]!.id),
+          restartContinuationOfRunId: runs[0]!.id,
+        },
+      ]) {
+        const refused = yield* threads
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`forged:${own.messageId}`),
+            threadId: lookThread,
+            text: "Answer fine.",
+            attachments: [],
+            modelSelection,
+            origin: { kind: "user" },
+            createdBy: "user",
+            creationSource: "server",
+            dispatchMode: { type: "start_immediately" },
+            ...own,
           })
           .pipe(Effect.flip);
         assert.equal(refused._tag, "OrchestratorGoalLookClosedError");

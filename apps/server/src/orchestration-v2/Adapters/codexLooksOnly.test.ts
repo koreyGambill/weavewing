@@ -271,6 +271,26 @@ describe("Codex threads that may only look", () => {
       // A sandbox mode replaces the profile, and with it the denied paths.
       assert.notProperty(resumed, "sandbox");
 
+      // Codex knows a project by its real path, so a link alone would leave it trusted, and its
+      // AGENTS.md would instruct the look. What else the thread may read is held to the same rules.
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      yield* fs.makeDirectory(`${root}/project`);
+      yield* fs.symlink(`${root}/project`, `${root}/link`);
+      yield* sessions.set({
+        ...grant,
+        looksOnly: { cwd: `${root}/link`, readablePaths: ["/evidence"] },
+      });
+      yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy: ordinaryPolicy });
+      const config = last("thread/start")?.params.config as {
+        projects: Record<string, unknown>;
+        [key: string]: { filesystem?: Record<string, string> };
+      };
+      assert.sameMembers(Object.keys(config.projects), [`${root}/link`, `${root}/project`]);
+      const { filesystem } = config[`permissions.${CODEX_LOOKS_ONLY_PROFILE}`]!;
+      assert.equal(filesystem?.["/evidence/**/.weave/**"], "deny");
+      assert.equal(filesystem?.[`${root}/link/**/.weave/**`], "deny");
+
       const fork = ThreadId.make("thread-looking-fork");
       yield* sessions.set({ ...grant, threadId: fork, looksOnly });
       yield* runtime
@@ -382,12 +402,13 @@ describe("findGitFolder", () => {
       const { fs, at, write } = yield* folders;
       const dbPath = at("data/state/statev2.sqlite");
       const config = { baseDir: at("data"), stateDir: at("data/state"), dbPath };
-      const nested = at("main/**/.weave/**");
-      assert.deepEqual(yield* weaveDataPaths(at("main"), config), [nested]);
+      const nested = [at("main/**/.weave/**"), at("results/**/.weave/**")];
+      const readable = [at("main"), at("results")];
+      assert.deepEqual(yield* weaveDataPaths(at("main"), readable, config), nested);
       yield* write("data/state/statev2.sqlite", "");
       yield* write("data/state/statev2.sqlite-wal", "");
-      assert.deepEqual(yield* weaveDataPaths(at("main"), config), [
-        nested,
+      assert.deepEqual(yield* weaveDataPaths(at("main"), readable, config), [
+        ...nested,
         dbPath,
         `${dbPath}-wal`,
       ]);
@@ -395,7 +416,7 @@ describe("findGitFolder", () => {
       yield* fs.symlink(at("data"), at("linked-data"));
       for (const cwd of ["data", "data/state", "linked-data", "."])
         assert.equal(
-          (yield* weaveDataPaths(at(cwd), config).pipe(Effect.flip))._tag,
+          (yield* weaveDataPaths(at(cwd), [], config).pipe(Effect.flip))._tag,
           "CodexLooksOnlyDataFolderError",
           cwd,
         );

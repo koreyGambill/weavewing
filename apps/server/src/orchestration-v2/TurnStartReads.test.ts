@@ -275,8 +275,44 @@ it.effect.each(["sqlite"] as const)(
         (yield* store.getTimelinePage(threadId, { view: "messages", limit: 1 })).items,
         [],
       );
+      for (const origin of ["app_owned", "provider_native"] as const) {
+        const id = NodeId.make(`startup:${origin}`);
+        yield* store.apply({
+          id: EventId.make(`startup:${origin}-event`),
+          type: "subagent.updated",
+          threadId,
+          nodeId: id,
+          occurredAt: now,
+          payload: {
+            id,
+            threadId,
+            runId: oldRunId,
+            parentNodeId: run.rootNodeId!,
+            origin,
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Do the work",
+            title: null,
+            model: null,
+            status: "completed",
+            result: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+      }
       const context = yield* store.getTurnStartContext(threadId, runId);
       assert.equal(context.thread.id, threadId);
+      // A delegated task has runs of its own, so its events are not routed to this turn.
+      assert.deepEqual(
+        context.subagents.map((subagent) => subagent.origin),
+        ["provider_native"],
+      );
       assert.deepEqual(
         context.checkpointScopes.map((scope) => scope.id),
         [scopeId],

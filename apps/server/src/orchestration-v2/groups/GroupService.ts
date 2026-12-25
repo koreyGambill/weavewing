@@ -724,6 +724,9 @@ const make = Effect.gen(function* () {
               results === undefined || !path.isAbsolute(results)
                 ? undefined
                 : yield* fs.realPath(results).pipe(Effect.orElseSucceed(() => undefined));
+            const [project] = yield* sql<{ readonly path: string }>`
+              SELECT workspace_root AS path FROM projection_projects
+              WHERE project_id = ${goal.homeProject.projectId}`;
             const decided = decideChecking({
               command: checking,
               actor: input.actor,
@@ -731,6 +734,7 @@ const make = Effect.gen(function* () {
               clock,
               freshId: SecureRandom.uuidV4Unsafe,
               resultsTarget,
+              projectPath: project?.path,
             });
             if (isGroupError(decided)) return yield* decided;
             return yield* recordCheckingStep(sql, {
@@ -896,18 +900,25 @@ const make = Effect.gen(function* () {
           const kept = new Map(after.groups.map((group) => [group.id, group.keepChecking]));
           for (const goal of before.groups) {
             const state = goal.keepChecking?.state ?? "paused";
+            const left = kept.get(goal.id) ?? null;
+            const { pending } = goal.keepChecking ?? {};
+            const isReopened = left?.pending?.reopened === true && pending?.reopened !== true;
             // A paused check ended for the user before.
-            if (state === "paused" || kept.get(goal.id) !== undefined || actor.kind === "user")
+            if (state === "paused" || (left !== null && !isReopened) || actor.kind === "user")
               continue;
             yield* recordCheckingStep(sql, {
               goal,
-              step: "removed",
+              step: isReopened ? "reopened" : "removed",
               news: {
-                kind: after.groups.some(({ id }) => id === goal.id) ? "dropped" : "deleted",
+                kind: isReopened
+                  ? "reopened"
+                  : after.groups.some(({ id }) => id === goal.id)
+                    ? "dropped"
+                    : "deleted",
                 threadId: actor.kind === "thread" ? actor.threadId : null,
                 wasRed: state === "wrong",
               },
-              after: null,
+              after: left,
               before,
               now,
               actor,

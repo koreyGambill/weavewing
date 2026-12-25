@@ -789,6 +789,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             finishedBackground.push({
               kind: item.kind === "subagent" ? "subagent" : "background_task",
               label: item.objective ?? item.entryId ?? item.fallbackText,
+              runId: turn.input.runId,
               outcome:
                 status === "completed"
                   ? "completed"

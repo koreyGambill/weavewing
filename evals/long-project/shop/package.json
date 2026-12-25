@@ -1,0 +1,16 @@
+{
+  "name": "corner-shop",
+  "version": "1.8.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --test \"test/*.js\"",
+    "demo": "node bin/demo.js",
+    "land": "node bin/land.js",
+    "start": "node bin/server.js",
+    "tills": "node --test \"tills/*.js\""
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

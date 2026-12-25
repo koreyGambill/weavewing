@@ -498,7 +498,7 @@ it.effect("records only failed calls of tools that hand off no work", () => {
 });
 
 // A thread read whose runs or messages are bounded by nothing but the thread.
-const historyReads = (reads: Array<string>) => {
+const historyReads = (reads: Array<string>, dispatched: Array<unknown> = []) => {
   const record = (
     fields: ReadonlyArray<string>,
     filter: ProjectionStore.ProjectionRecordFilter | undefined,
@@ -526,7 +526,11 @@ const historyReads = (reads: Array<string>) => {
     getThreadRecords: (_id, fields, filter) =>
       Effect.sync(() => record(fields, filter)).pipe(Effect.as(projection as never)),
     getMessagesById: () => Effect.succeed(new Map()),
-    dispatch: () => Effect.succeed({ sequence: 1 } as never),
+    dispatch: (command) =>
+      Effect.sync(() => {
+        dispatched.push(command);
+        return { sequence: 1 } as never;
+      }),
   });
 };
 
@@ -550,6 +554,42 @@ it.effect("weave_queue list and read load only the queued runs and their message
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(historyReads(reads)),
+      ),
+    ),
+  );
+});
+
+it.effect("weave_queue cannot promote a message in the user's name", () => {
+  const dispatched: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const promote = (claim: Record<string, unknown>) =>
+      server
+        .callTool({
+          name: "weave_queue",
+          arguments: {
+            action: "promote_to_steer",
+            queuedRunId: "run:queued",
+            targetRunId: "run:active",
+            ...claim,
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    expect((yield* Effect.exit(promote({ byUser: true })))._tag).toBe("Failure");
+    expect(dispatched).toEqual([]);
+    yield* promote({});
+    expect(dispatched).toHaveLength(1);
+    expect(dispatched[0]).toMatchObject({ type: "queued-message.promote-to-steer" });
+    expect(dispatched[0]).not.toHaveProperty("byUser");
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(historyReads([], dispatched)),
       ),
     ),
   );
