@@ -50,6 +50,7 @@ const REVIEWED_MEDIA_SINKS = {
   "apps/web/src/components/files/extendedDocumentPreview.ts": "markup for sandboxed DocumentPages",
   "apps/web/src/components/files/NotebookPreview.tsx": "notebook data URLs",
   "apps/web/src/components/initiative/GoalPictureGallery.tsx": "signed asset route",
+  "apps/web/src/components/initiative/GoalReviewDialog.tsx": "signed asset route",
   "apps/web/src/components/media/AttachmentImage.tsx": "attachments",
   "apps/web/src/components/media/mediaContent.ts": "comment only",
   "apps/web/src/components/media/MediaVideoPlayer.tsx": "sources its callers gate",
