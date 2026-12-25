@@ -210,21 +210,12 @@ const normalizeMcpHttpResponse = (
     : response;
 };
 
-const sessionEnded = HttpServerResponse.jsonUnsafe(
-  {
-    error: "invalid_mcp_credential",
-    message: "This Weavewing MCP credential was revoked or expired while the request was running.",
-  },
-  { status: 401, headers: { "cache-control": "no-store" } },
-);
-
 /**
- * Ends a request whose session is invalidated while it runs: a waiting call answers 401 and is
- * interrupted, and a response already streaming stops there. The transport answers each call
- * with one body today; the stream case holds if it is ever given a framed serialization.
+ * Ends a request whose session is invalidated while it runs: a waiting call gets `ended` and is
+ * interrupted, and a response already streaming stops there, with no result.
  */
 export const cutOffWhen =
-  (invalidated: Effect.Effect<void>) =>
+  (invalidated: Effect.Effect<void>, ended: HttpServerResponse.HttpServerResponse) =>
   <E, R>(
     httpEffect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
   ): Effect.Effect<HttpServerResponse.HttpServerResponse, E, R> =>
@@ -243,7 +234,7 @@ export const cutOffWhen =
             : response,
         ),
       ),
-      invalidated.pipe(Effect.as(sessionEnded)),
+      invalidated.pipe(Effect.as(ended)),
     );
 
 // Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
@@ -386,7 +377,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       Effect.map(normalizeMcpHttpResponse),
       admitted.client === undefined || awaitInvalidation === undefined
         ? (effect) => effect
-        : cutOffWhen(awaitInvalidation(admitted.client.sessionId)),
+        : cutOffWhen(
+            awaitInvalidation(admitted.client.sessionId),
+            // The same answer its next request would get, so the client signs in again.
+            unauthorized({ request, presentedToken: true, offerOAuth: true }),
+          ),
     );
   }) satisfies McpAuthMiddleware;
 }).pipe(Effect.withSpan("McpHttpServer.makeAuthMiddleware"));

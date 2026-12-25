@@ -24,7 +24,7 @@ import {
 import { DEFAULT_HOSTED_APP_URL } from "@weave/shared/hostedApp";
 import { encodeOAuthScope } from "@weave/shared/oauthScope";
 import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
+import * as Schedule from "effect/Schedule";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -679,9 +679,6 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(McpOAuth, make);
 
-/** How often a running /mcp call rereads its session, to see a revocation another process wrote. */
-export const MCP_SESSION_RECHECK_INTERVAL = Duration.seconds(5);
-
 export const layerMcpClientAuthenticator = Layer.effect(
   McpHttpServer.McpClientAuthenticator,
   Effect.gen(function* () {
@@ -698,23 +695,13 @@ export const layerMcpClientAuthenticator = Layer.effect(
     const sessions = yield* SessionStore.SessionStore;
     return McpHttpServer.McpClientAuthenticator.of({
       awaitInvalidation: Effect.fn("McpHttpServer.McpClientAuthenticator.awaitInvalidation")(
-        function* (sessionId) {
-          const invalidated = sessions
-            .awaitInvalidation(AuthSessionId.make(sessionId))
-            .pipe(Effect.as(true));
-          const recheck = Effect.sleep(MCP_SESSION_RECHECK_INTERVAL).pipe(Effect.as(false));
-          // `weavewing auth session revoke` writes the row from another process, which wakes
-          // nothing here. Each restart of the wait rereads the row, so it starts over on a timer.
-          while (!(yield* Effect.raceFirst(invalidated, recheck))) {
-            // Still valid; wait again.
-          }
-        },
-        // A lookup that fails leaves the request to finish: the next one is verified again anyway.
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not watch an MCP client session for revocation.", {
-            cause,
-          }).pipe(Effect.andThen(Effect.never)),
+        (sessionId: string) => sessions.awaitInvalidation(AuthSessionId.make(sessionId)),
+        // A failed read must neither end a healthy call nor stop the watch, so it is tried again.
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not watch an MCP client session for revocation.", { cause }),
         ),
+        Effect.retry(Schedule.spaced(SessionStore.EXTERNAL_REVOCATION_CHECK_INTERVAL)),
+        Effect.orDie,
       ),
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {

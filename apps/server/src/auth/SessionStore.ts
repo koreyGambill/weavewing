@@ -561,6 +561,10 @@ function toAuthClientSession(input: Omit<AuthClientSession, "current">): AuthCli
   };
 }
 
+/** How soon a live connection learns of a revoke made by another process, such as the CLI. */
+export const EXTERNAL_REVOCATION_CHECK_INTERVAL = Duration.seconds(5);
+const EXTERNAL_REVOCATION_LOOKBACK = Duration.seconds(30);
+
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -622,6 +626,39 @@ const make = Effect.gen(function* () {
       type: "clientRemoved",
       sessionId,
     }).pipe(Effect.asVoid);
+
+  // A revoke by another process, such as the CLI, writes the row but cannot publish here. This
+  // announces those rows so sockets, calls and session lists learn of them like any other revoke.
+  // One made here is announced a second time, which every listener already tolerates.
+  const announcedExternally = new Map<AuthSessionId, number>();
+  const announceExternalRevocations = Effect.fn("SessionStore.announceExternalRevocations")(
+    function* () {
+      const now = (yield* DateTime.now).epochMilliseconds;
+      // A revoke is stamped before it commits, so each check looks back past the last one.
+      const since = now - Duration.toMillis(EXTERNAL_REVOCATION_LOOKBACK);
+      const revoked = yield* authSessions.listRevokedSince({ since: DateTime.makeUnsafe(since) });
+      for (const [sessionId, announcedAt] of announcedExternally) {
+        if (announcedAt < since) announcedExternally.delete(sessionId);
+      }
+      const unannounced = revoked.filter((sessionId) => !announcedExternally.has(sessionId));
+      if (unannounced.length === 0) return;
+      for (const sessionId of unannounced) announcedExternally.set(sessionId, now);
+      yield* Ref.update(connectedSessionsRef, (current) => {
+        const next = new Map(current);
+        for (const sessionId of unannounced) next.delete(sessionId);
+        return next;
+      });
+      yield* Effect.forEach(unannounced, emitRemoved, { discard: true });
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not check for sessions revoked by another process.", { cause }),
+    ),
+  );
+  yield* announceExternalRevocations().pipe(
+    Effect.delay(EXTERNAL_REVOCATION_CHECK_INTERVAL),
+    Effect.forever,
+    Effect.forkScoped,
+  );
 
   const loadActiveSession = Effect.fn("SessionStore.loadActiveSession")(function* (
     sessionId: AuthSessionId,
