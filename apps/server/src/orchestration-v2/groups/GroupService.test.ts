@@ -4573,7 +4573,8 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
       yield* run({ ...start, groupId: goalId });
       const running = (yield* groups.takeDueLook(goalId)).look!;
       yield* run(end);
-      assert.equal((yield* groups.goal(goalId))?.keepChecking, undefined);
+      const after = (yield* groups.list()).groups.find(({ id }) => id === goalId);
+      assert.equal(after?.keepChecking, undefined);
       const late = groups
         .answerLook(goalId, {
           lookId: running.id,
