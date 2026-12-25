@@ -369,6 +369,8 @@ export const GoalPendingLook = Schema.Struct({
   dueAt: IsoDateTime,
   /** Absent while it waits. */
   startedAt: Schema.optionalKey(IsoDateTime),
+  /** The user asked for this look, so the goal page says that it is under way. */
+  asked: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GoalPendingLook = typeof GoalPendingLook.Type;
 
@@ -859,7 +861,7 @@ export const GroupCommand = Schema.Union([
     answer: GoalReviewAnswer,
   }),
   /**
-   * From the user alone, like the two below. Starts the daily look at a finished goal. With the
+   * From the user alone, like the three below. Starts the daily look at a finished goal. With the
    * same promise, look and results it only moves the end of a running one; otherwise it starts over.
    */
   Schema.Struct({
@@ -868,6 +870,8 @@ export const GroupCommand = Schema.Union([
     ...KeepCheckingFields,
   }),
   Schema.Struct({ type: Schema.Literal("group.stop-checking"), ...GroupTarget }),
+  /** Looks at the goal once more without waiting for the daily time. */
+  Schema.Struct({ type: Schema.Literal("group.check-now"), ...GroupTarget }),
   /** Says that a goal found wrong is well, and why. */
   Schema.Struct({
     type: Schema.Literal("group.false-alarm"),
@@ -1162,6 +1166,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "checking-already",
     "checking-not-found",
     "checking-not-wrong",
+    "checking-under-way",
     "document-link-conflict",
     "document-link-already-attached",
     "document-link-limit",
@@ -1256,6 +1261,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "This goal is already being checked.";
       case "checking-not-found":
         return "This goal is not being checked.";
+      case "checking-under-way":
+        return "A look at this goal is already under way or waiting.";
       case "checking-not-wrong":
         return "Nothing is reported wrong on this goal now.";
       case "evidence-attachment":

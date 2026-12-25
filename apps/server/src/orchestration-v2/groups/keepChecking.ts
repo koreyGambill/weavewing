@@ -47,6 +47,7 @@ export const GoalCheckingEntry = Schema.Struct({
     "started",
     "stopped",
     "false-alarm",
+    "asked",
     "look-started",
     "look-missed",
     "answered",
@@ -98,11 +99,14 @@ export const isShownChange = (change: CheckingChange) =>
 
 type CheckingCommand = Extract<
   GroupCommand,
-  { type: "group.keep-checking" | "group.stop-checking" | "group.false-alarm" }
+  {
+    type: "group.keep-checking" | "group.stop-checking" | "group.check-now" | "group.false-alarm";
+  }
 >;
 export const isCheckingCommand = (command: GroupCommand): command is CheckingCommand =>
   command.type === "group.keep-checking" ||
   command.type === "group.stop-checking" ||
+  command.type === "group.check-now" ||
   command.type === "group.false-alarm";
 
 export interface CheckingClock {
@@ -234,7 +238,15 @@ function settle(
   };
 }
 
-/** Decides one of the three steps that are the user's alone. */
+const askedLook = (clock: CheckingClock, freshId: () => string): GoalPendingLook => ({
+  id: freshId(),
+  look: "first",
+  day: clock.day,
+  dueAt: clock.now,
+  asked: true,
+});
+
+/** Decides one of the steps that are the user's alone. */
 export function decideChecking(input: {
   readonly command: CheckingCommand;
   readonly actor: GroupMembershipActor;
@@ -271,12 +283,18 @@ export function decideChecking(input: {
         answers: [],
         days: [],
         falseAlarms: [],
-        pending: { id: freshId(), look: "first", day: clock.day, dueAt: clock.now },
+        pending: askedLook(clock, freshId),
       },
     };
   }
   if (current === undefined) return new GroupError({ reason: "checking-not-found" });
   if (command.type === "group.stop-checking") return { step: "stopped", after: null };
+  if (command.type === "group.check-now") {
+    if (goal.status !== "done") return new GroupError({ reason: "checking-goal-not-done" });
+    if (current.state === "paused") return new GroupError({ reason: "checking-not-found" });
+    if (current.pending !== undefined) return new GroupError({ reason: "checking-under-way" });
+    return { step: "asked", after: { ...current, pending: askedLook(clock, freshId) } };
+  }
   if (current.state !== "wrong") return new GroupError({ reason: "checking-not-wrong" });
   // A look under way judges without knowing the user's reason, so it no longer counts.
   const { pending: _dropped, ...rest } = current;
