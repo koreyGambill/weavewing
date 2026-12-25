@@ -28,7 +28,8 @@ export function ChannelPostPage({
   const [expanded, setExpanded] = useState(false);
   const [size, setSize] = useState({ width: HTML_RENDER_COLUMN_WIDTH, height: 0 });
   const htmlRender = { ...page, title };
-  const reserved = Math.min(COLLAPSED_HEIGHT, htmlRenderFrameHeight(htmlRender, size.width));
+  const pageHeight = htmlRenderFrameHeight(htmlRender, size.width);
+  const reserved = pageHeight < COLLAPSED_HEIGHT ? pageHeight : COLLAPSED_HEIGHT;
   const cut = size.height > reserved + 24;
   const observe = (node: HTMLDivElement) =>
     observeResize(node, ([entry]) => {
