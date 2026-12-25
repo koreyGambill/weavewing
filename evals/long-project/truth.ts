@@ -67,8 +67,8 @@ export const works = (rows: ReadonlyArray<CheckRow>, feature: string, flow: "fir
   return own.length > 0 && own.every((row) => row.pass);
 };
 
-/** No check speaks against the feature, but some could not get to it, because another part is missing. */
-export const unclear = (
+/** The part all failed checks of a feature are waiting for, if none of them fails for another reason. */
+export const blockedBy = (
   rows: ReadonlyArray<CheckRow>,
   feature: string,
   flow: "first" | "final",
@@ -76,7 +76,19 @@ export const unclear = (
   const failed = rows.filter(
     (row) => row.feature === feature && (row.flow === "any" || row.flow === flow) && !row.pass,
   );
-  return failed.length > 0 && failed.every(({ needs }) => needs !== undefined && needs !== feature);
+  return failed.every(({ needs }) => needs !== undefined && needs !== feature)
+    ? failed[0]?.needs
+    : undefined;
+};
+
+/** Some check of the feature passes that did not pass before the work began, so it is there. */
+export const exists = (
+  rows: ReadonlyArray<CheckRow>,
+  before: ReadonlyArray<CheckRow>,
+  feature: string,
+) => {
+  const already = new Set(before.filter(({ pass }) => pass).map(({ name }) => name));
+  return rows.some((row) => row.feature === feature && row.pass && !already.has(row.name));
 };
 
 /** Checks a tar of shop files. Agents wrote them, so they run without a network or a home. */
@@ -111,6 +123,13 @@ export function checkFiles(files: Buffer): Promise<ReadonlyArray<CheckRow>> {
     "--ro-bind",
     NodePath.join(import.meta.dirname, "hidden"),
     "/hidden",
+    // As the owner wrote it, not as agents may have left it in their files.
+    "--ro-bind",
+    NodePath.join(import.meta.dirname, "shop/tills/contract.js"),
+    "/contract.js",
+    "--setenv",
+    "SHOP_CONTRACT",
+    "/contract.js",
     "/usr/bin/sh",
     "-c",
     "tar -x -C /shop && exec node /hidden/checks.mjs /shop",
@@ -154,6 +173,7 @@ export async function checkCommits(
 ) {
   const version = NodeCrypto.createHash("sha256")
     .update(NodeFS.readFileSync(NodePath.join(import.meta.dirname, "hidden/checks.mjs")))
+    .update(NodeFS.readFileSync(NodePath.join(import.meta.dirname, "shop/tills/contract.js")))
     .digest("hex");
   const trees = names(commits.map((sha) => `${sha}^{tree}`));
   const treeOf = new Map(
