@@ -202,6 +202,8 @@ export function HtmlRenderDocument(props: {
   readonly onContentHeight?: (height: number) => void;
   readonly onContentWidth?: ((width: number) => void) | undefined;
   readonly onLoad?: (() => void) | undefined;
+  /** Takes the page's links in place of opening them, for a page whose links ask first. */
+  readonly onOpenLink?: ((url: string) => void) | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
   /** Takes the page's `weave.answer` text; only a frame that knows its thread passes it. */
@@ -271,6 +273,10 @@ export function HtmlRenderDocument(props: {
   const openChangeRequestLink = useOpenChangeRequestLink(props.threadRef);
   const openLink = useOpenLink(props.threadRef);
   const open = useEffectEvent((url: string, modifiers: { metaKey: boolean; ctrlKey: boolean }) => {
+    if (props.onOpenLink !== undefined) {
+      props.onOpenLink(url);
+      return;
+    }
     if (modifiers.metaKey || modifiers.ctrlKey) {
       void readLocalApi()
         ?.shell.openExternal(url)

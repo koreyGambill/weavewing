@@ -1,5 +1,6 @@
 import * as ContextRecords from "../../../threadInsights/ContextRecords.ts";
 import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
+import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as NotificationService from "../../../notifications/NotificationService.ts";
 import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
@@ -29,6 +30,7 @@ import * as AutomationLimits from "../../../scheduledTasks/AutomationLimits.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   dispatchFailure,
+  loadCaller,
   newCommandId,
   readCaller,
   readThread,
@@ -42,6 +44,7 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
+import { htmlRenderFailure } from "../html/handlers.ts";
 import { frameChannelReports } from "./channelReportFrame.ts";
 import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
 import { callerLinkOrigin } from "../../linkOrigin.ts";
@@ -204,10 +207,35 @@ const channelFailure = (error: ChannelError) =>
     message: error.message,
   });
 
-/** Posts as the caller; a Post-to-feeds client's post stays within its grant. */
-export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* (
-  post: ChannelPostInput,
+const refusedPage = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+/** Only this environment's own agents may post a page; anyone else's post stays Markdown. */
+const storePostPage = Effect.fn("ThreadHandlers.storePostPage")(function* (
+  html: string,
+  body: string | undefined,
 ) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.thread === undefined) {
+    return yield* refusedPage(
+      "Only agents in this environment can post html. Post body as Markdown.",
+    );
+  }
+  if (!body?.trim()) {
+    return yield* refusedPage("Pass body too: it is the post's text where html cannot show.");
+  }
+  const { limits } = yield* loadCaller();
+  const htmlRender = yield* HtmlRender.HtmlRender;
+  return yield* htmlRender
+    .storeForFeed({ html, localImages: limits.runtimeMode === "full-access" })
+    .pipe(Effect.mapError(htmlRenderFailure));
+});
+
+/** Posts as the caller; a Post-to-feeds client's post stays within its grant. */
+export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* ({
+  html,
+  ...post
+}: ChannelPostInput & { readonly html?: string }) {
   const notifications = yield* NotificationService.NotificationService;
   const caller = yield* McpInvocationContext.McpInvocationContext;
   const client = caller.thread === undefined ? caller.client : undefined;
@@ -223,9 +251,12 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
     caller.thread !== undefined &&
     Option.isSome(limits) &&
     !(yield* limits.value.allowsNotify(caller.thread.threadId));
+  const htmlRender = yield* HtmlRender.HtmlRender;
+  const page = html === undefined ? undefined : yield* storePostPage(html, post.body);
   return yield* notifications
     .postChannel(post, author, {
       suppressNotification,
+      ...(page === undefined ? {} : { page }),
       ...(caller.client === undefined
         ? {}
         : { sourceIdentity: clientPostingIdentity(caller.client) }),
@@ -233,7 +264,12 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
         ? { feedGrant: { key: client.sessionId, channels: client.feedChannels ?? [] } }
         : {}),
     })
-    .pipe(Effect.mapError(channelFailure));
+    .pipe(
+      Effect.onError(() =>
+        page === undefined ? Effect.void : htmlRender.discard([page.attachmentId]),
+      ),
+      Effect.mapError(channelFailure),
+    );
 });
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {

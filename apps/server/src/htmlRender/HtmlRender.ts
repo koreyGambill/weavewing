@@ -1,4 +1,4 @@
-import type { ThreadId } from "@weave/contracts";
+import { ThreadId } from "@weave/contracts";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { isNetworkPath } from "@weave/shared/path";
@@ -185,6 +185,14 @@ export class HtmlRender extends Context.Service<
       readonly html: string;
       readonly localImages: boolean;
     }) => Effect.Effect<string, HtmlRenderPrepareError | HtmlRenderStoreError>;
+    /** Saves a feed post's page under the feeds, so it outlives the thread that posted it. */
+    readonly storeForFeed: (input: {
+      readonly html: string;
+      readonly localImages: boolean;
+    }) => Effect.Effect<
+      Omit<HtmlRenderReference, "title">,
+      HtmlRenderPrepareError | HtmlRenderStoreError
+    >;
     /** Removes pages `store` saved, as when what would show them was never written. */
     readonly discard: (attachmentIds: ReadonlyArray<string>) => Effect.Effect<void>;
     readonly preview: (
@@ -336,6 +344,10 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
     missing: files.filter((file) => !dataUris.has(file.path)).map((file) => file.path),
   };
 });
+
+// Not a thread's id, so deleting a thread never takes a post's page with it.
+const FEED_PAGE_OWNER = ThreadId.make("feed_page");
+const FEED_PAGE_UNMEASURED_HEIGHT = 320;
 
 const MIN_PREVIEW_WIDTH = 240;
 const MAX_PREVIEW_WIDTH = 1_600;
@@ -496,19 +508,36 @@ const make = Effect.gen(function* () {
       : Effect.succeed({ attachmentId, filePath });
   };
 
-  const store = Effect.fn("HtmlRender.store")(function* (input: {
-    readonly threadId: ThreadId;
-    readonly html: string;
-    readonly localImages: boolean;
-  }) {
-    const html = yield* prepare(input.html, input.localImages);
-    const { attachmentId, filePath } = yield* newPage(input.threadId);
+  const save = Effect.fn("HtmlRender.save")(function* (threadId: ThreadId, html: string) {
+    const { attachmentId, filePath } = yield* newPage(threadId);
     yield* fileSystem.writeFileString(filePath, html).pipe(
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.onError(() => fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore)),
       Effect.uninterruptible,
     );
     return attachmentId;
+  });
+
+  const store = Effect.fn("HtmlRender.store")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly html: string;
+    readonly localImages: boolean;
+  }) {
+    return yield* save(input.threadId, yield* prepare(input.html, input.localImages));
+  });
+
+  const storeForFeed = Effect.fn("HtmlRender.storeForFeed")(function* (input: {
+    readonly html: string;
+    readonly localImages: boolean;
+  }) {
+    const html = yield* prepare(input.html, input.localImages);
+    const heights = yield* measure(html);
+    const attachmentId = yield* save(FEED_PAGE_OWNER, html);
+    return {
+      attachmentId,
+      height: FEED_PAGE_UNMEASURED_HEIGHT,
+      ...(heights === undefined ? {} : { heights }),
+    };
   });
 
   const discard = Effect.fn("HtmlRender.discard")(function* (attachmentIds: ReadonlyArray<string>) {
@@ -613,7 +642,7 @@ const make = Effect.gen(function* () {
     } satisfies HtmlPreview;
   });
 
-  return HtmlRender.of({ prepare, publish, store, discard, preview });
+  return HtmlRender.of({ prepare, publish, store, storeForFeed, discard, preview });
 });
 
 export const layer = Layer.effect(HtmlRender, make);

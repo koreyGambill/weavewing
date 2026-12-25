@@ -7,12 +7,15 @@ import {
   ChannelPost,
   ChannelPostEvent,
   ChannelPostInput,
+  ChannelPostPage,
   ChannelPostsInput,
+  ChannelReply,
   ChannelSubscription,
   type ChannelEventKind,
   ChannelPostGoalCheck,
   type ChannelList,
   type ChannelPostsPage,
+  MAX_CHANNEL_REPLIES,
   Notification,
   OVERRIDE_NOTIFICATION_PREFIX,
   NotificationError,
@@ -145,6 +148,8 @@ export class NotificationService extends Context.Service<
         readonly sourceIdentity?: string;
         /** Limits the post to a Post-to-feeds grant's feeds and hourly rate, and marks it. */
         readonly feedGrant?: FeedGrant;
+        /** A stored HTML page the post shows in place of its body, which must still say it in text. */
+        readonly page?: ChannelPostPage;
       },
     ) => Effect.Effect<ChannelPost, ChannelError>;
     readonly dispatchChannel: (
@@ -211,6 +216,7 @@ interface Row {
   readonly verification_json: string | null;
   readonly repeat_count: number;
   readonly event_json: string | null;
+  readonly page_json: string | null;
 }
 
 const decodeChannel = Schema.decodeUnknownEffect(Channel);
@@ -218,6 +224,10 @@ const channelAuthorJson = Schema.fromJsonString(ChannelPost.fields.author);
 const decodeChannelAuthor = Schema.decodeUnknownEffect(channelAuthorJson);
 const encodeChannelAuthor = Schema.encodeEffect(channelAuthorJson);
 const decodePost = Schema.decodeUnknownEffect(ChannelPost);
+const decodeReply = Schema.decodeUnknownEffect(ChannelReply);
+const pageJson = Schema.fromJsonString(ChannelPostPage);
+const decodePage = Schema.decodeUnknownEffect(pageJson);
+const encodePage = Schema.encodeEffect(pageJson);
 const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
 const subscriptionsJson = Schema.fromJsonString(Schema.Array(ChannelSubscription));
 const decodeSubscriptions = Schema.decodeUnknownEffect(subscriptionsJson);
@@ -840,6 +850,7 @@ const make = Effect.gen(function* () {
         : event.kind === "goal-check"
           ? { goalCheck: event }
           : { event }),
+      ...(row.page_json === null ? {} : { page: yield* decodePage(row.page_json) }),
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -958,6 +969,35 @@ const make = Effect.gen(function* () {
     Effect.catch(failChannelStorage("list")),
   );
 
+  const repliesFor = Effect.fn("NotificationService.repliesFor")(function* (
+    postIds: ReadonlyArray<string>,
+  ) {
+    const replies = new Map<string, Array<ChannelReply>>();
+    if (postIds.length === 0) return replies;
+    const rows = yield* sql<{
+      id: number;
+      notification_id: string;
+      source_json: string;
+      body: string;
+      created_at: string;
+    }>`SELECT * FROM channel_replies WHERE ${sql.in("notification_id", postIds)} ORDER BY id`;
+    for (const row of rows) {
+      const source = yield* decodeSource(row.source_json);
+      if (source.kind !== "report") continue;
+      const reply = yield* decodeReply({
+        id: row.id,
+        author: { kind: source.authorKind, id: source.authorId },
+        body: row.body,
+        createdAt: row.created_at,
+        ...(source.postedThrough === "feed-grant"
+          ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
+          : {}),
+      });
+      replies.set(row.notification_id, [...(replies.get(row.notification_id) ?? []), reply]);
+    }
+    return replies;
+  });
+
   const pageChannel = Effect.fn("NotificationService.pageChannel")(
     function* (input: ChannelPostsInput, includeOverrideAlerts = true) {
       const limit = input.limit ?? 50;
@@ -981,8 +1021,14 @@ const make = Effect.gen(function* () {
           ELSE 0 END)
         AND ${retained(now)}
       ORDER BY channel_sequence DESC LIMIT ${limit + 1}`;
-      const decoded = yield* Effect.forEach(rows.slice(0, limit), (row) =>
+      const pageRows = rows.slice(0, limit);
+      const replies = yield* repliesFor(pageRows.map((row) => row.id));
+      const decoded = yield* Effect.forEach(pageRows, (row) =>
         toPost(row).pipe(
+          Effect.map((post) => {
+            const answers = replies.get(row.id);
+            return answers === undefined ? post : { ...post, replies: answers };
+          }),
           Effect.asSome,
           Effect.catch((error) =>
             Effect.logWarning("Skipping a channel post that does not decode", {
@@ -1037,8 +1083,15 @@ const make = Effect.gen(function* () {
         readonly suppressNotification?: boolean;
         readonly sourceIdentity?: string;
         readonly feedGrant?: FeedGrant;
+        readonly page?: ChannelPostPage;
       },
     ) {
+      const page = options?.page;
+      // An outside poster's page never reaches the feed, and a page always has text beside it.
+      if (page !== undefined && (options?.feedGrant !== undefined || !raw.body?.trim())) {
+        return yield* new ChannelError({ reason: "invalid-input" });
+      }
+      const pageColumn = page === undefined ? null : yield* encodePage(page);
       const input = yield* decodePostInput(raw).pipe(
         Effect.mapError(() => new ChannelError({ reason: "invalid-input" })),
       );
@@ -1119,12 +1172,15 @@ const make = Effect.gen(function* () {
                   body: string | null;
                   source_label: string | null;
                   outcome: string;
-                }>`SELECT id, created_at, title, body, source_label, outcome FROM notifications
+                  page_json: string | null;
+                }>`SELECT id, created_at, title, body, source_label, outcome, page_json FROM notifications
                   WHERE channel_id = ${existing.id} AND dedupe_key = ${dedupeKey} AND ${delivered}
                   ORDER BY channel_sequence DESC LIMIT 1`
               : [];
           const fold =
             latestReport !== undefined &&
+            page === undefined &&
+            latestReport.page_json === null &&
             latestReport.created_at > windowStart &&
             latestReport.title === input.title &&
             latestReport.body === (input.body ?? null) &&
@@ -1170,11 +1226,13 @@ const make = Effect.gen(function* () {
           } else if (repeat === undefined) {
             yield* sql`INSERT INTO notifications (
               id, created_at, updated_at, severity, title, body, source_json,
-              dedupe_key, channel_id, source_url, source_label, outcome, channel_notify_suppressed
+              dedupe_key, channel_id, source_url, source_label, outcome, channel_notify_suppressed,
+              page_json
             ) VALUES (
               ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
               ${authorJson}, ${dedupeKey}, ${existing?.id ?? channelId},
-              ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}, ${options?.suppressNotification ?? false}
+              ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}, ${options?.suppressNotification ?? false},
+              ${pageColumn}
             )`;
           } else {
             yield* sql`UPDATE notifications SET updated_at = ${now},
@@ -1326,6 +1384,23 @@ const make = Effect.gen(function* () {
               );
               yield* sql`UPDATE notifications SET read_at = coalesce(read_at, ${now}),
               acknowledged_by = coalesce(acknowledged_by, ${encodedAuthor}) WHERE id = ${row.id}`;
+              break;
+            }
+            case "reply": {
+              if (alerts) return yield* new ChannelError({ reason: "invalid-input" });
+              const [answered] = yield* sql<{
+                count: number;
+              }>`SELECT count(*) AS count FROM channel_replies WHERE notification_id = ${row.id}`;
+              if ((answered?.count ?? 0) >= MAX_CHANNEL_REPLIES) {
+                return yield* new ChannelError({ reason: "invalid-input" });
+              }
+              const source = yield* encodeSource({
+                kind: "report",
+                authorKind: author.kind,
+                authorId: author.id,
+              }).pipe(Effect.mapError(() => new ChannelError({ reason: "invalid-input" })));
+              yield* sql`INSERT INTO channel_replies (notification_id, source_json, body, created_at)
+                VALUES (${row.id}, ${source}, ${action.body}, ${now})`;
               break;
             }
             case "unacknowledge":

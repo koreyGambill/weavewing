@@ -162,6 +162,21 @@ export const ChannelPostGoalCheck = Schema.Struct({
   threadId: ChannelPostEvent.fields.threadId,
 });
 
+/**
+ * The sandboxed HTML page a post shows in place of its body. The body stays the post's text for
+ * notifications, search and clients that do not know pages.
+ */
+export const ChannelPostPage = Schema.Struct({
+  attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  /** The height to reserve before the page loads, in CSS pixels. */
+  height: NonNegativeInt,
+  /** Heights measured at common widths, as [width, height]. */
+  heights: Schema.optionalKey(
+    Schema.Array(Schema.Tuple([NonNegativeInt, NonNegativeInt])).check(Schema.isMaxLength(24)),
+  ),
+});
+export type ChannelPostPage = typeof ChannelPostPage.Type;
+
 const postFields = {
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   body: ChannelBody,
@@ -169,6 +184,24 @@ const postFields = {
   link: Schema.optionalKey(TrackerLinkUrl),
   linkLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 };
+
+const PostedThrough = Schema.Struct({
+  kind: Schema.Literal("feed-grant"),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+});
+
+export const MAX_CHANNEL_REPLIES = 100;
+const ChannelReplyBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
+
+/** An answer under a post, oldest first. */
+export const ChannelReply = Schema.Struct({
+  id: Schema.Int,
+  author: ChannelAuthor,
+  body: ChannelReplyBody,
+  createdAt: Timestamp,
+  postedThrough: Schema.optionalKey(PostedThrough),
+});
+export type ChannelReply = typeof ChannelReply.Type;
 
 /** A retained report with server-assigned attribution and creation time. */
 export const ChannelPost = Schema.Struct({
@@ -204,16 +237,13 @@ export const ChannelPost = Schema.Struct({
   /** Set on a post the server wrote for a subscribed event. */
   event: Schema.optionalKey(ChannelPostEvent),
   goalCheck: Schema.optionalKey(ChannelPostGoalCheck),
+  page: Schema.optionalKey(ChannelPostPage),
   /**
    * Set on a post from an outside agent or linked environment that holds only a Post-to-feeds
    * grant. The name is the one the grant was issued under here, never one the poster chose.
    */
-  postedThrough: Schema.optionalKey(
-    Schema.Struct({
-      kind: Schema.Literal("feed-grant"),
-      name: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
-    }),
-  ),
+  postedThrough: Schema.optionalKey(PostedThrough),
+  replies: Schema.optionalKey(Schema.Array(ChannelReply)),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 
@@ -286,6 +316,7 @@ export const ChannelDispatchInput = Schema.Union([
         ]),
       }),
       Schema.Struct({ type: Schema.Literal("snooze"), until: SnoozeTimestamp }),
+      Schema.Struct({ type: Schema.Literal("reply"), body: ChannelReplyBody }),
     ]),
   }),
   Schema.Struct({
