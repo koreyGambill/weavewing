@@ -114,6 +114,10 @@ timings ended 54 to 123 ms before the thread was visible. Other actions can diff
 The spans say nothing about what was clicked, typed or shown. Their time, kind and length do show
 when somebody was using the app, and they go to an outside service if you export traces.
 
+The desktop app sends these and its other spans to its own primary server, whichever server a thread
+runs on. On Windows with an extra WSL backend that is the Windows server, so look in the trace file of
+the Windows home, not the one in WSL. The phone app doesn't record them.
+
 ### Metrics
 
 Metrics are not written to a local file.
