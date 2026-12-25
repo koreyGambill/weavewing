@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import {
   CommandId,
   ForwardCompatibleNullable,
+  ForwardCompatibleOptional,
   IsoDateTime,
   MessageId,
   NonNegativeInt,
@@ -11,6 +12,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { CalendarDate } from "./calendar.ts";
 import { ScopedProjectRef, ScopedThreadRef } from "./environment.ts";
 import { GoalCheckTestReport } from "./goalCheckTestReport.ts";
 
@@ -341,6 +343,69 @@ export const OpenGoalReview = Schema.Struct({
 });
 export type OpenGoalReview = typeof OpenGoalReview.Type;
 
+/** What a look at a finished goal found. `unsure` is an honest "I can't tell". */
+export const GoalLookVerdict = Schema.Literals(["fine", "wrong", "unsure"]);
+export type GoalLookVerdict = typeof GoalLookVerdict.Type;
+const GoalLookKind = Schema.Literals(["first", "second"]);
+const GoalLookId = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
+/** An agent wrote the texts, so show them as plain text. */
+export const GoalLookAnswer = Schema.Struct({
+  lookId: GoalLookId,
+  look: GoalLookKind,
+  at: IsoDateTime,
+  verdict: GoalLookVerdict,
+  sentence: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
+  evidence: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).check(
+    Schema.isMaxLength(5),
+  ),
+});
+export type GoalLookAnswer = typeof GoalLookAnswer.Type;
+/** The look that waits or runs. */
+export const GoalPendingLook = Schema.Struct({
+  id: GoalLookId,
+  look: GoalLookKind,
+  /** The day it counts for. A second look counts for the day of the first. */
+  day: CalendarDate,
+  dueAt: IsoDateTime,
+  /** Absent while it waits. */
+  startedAt: Schema.optionalKey(IsoDateTime),
+});
+export type GoalPendingLook = typeof GoalPendingLook.Type;
+
+const KeepCheckingFields = {
+  /** The one sentence that must stay true. */
+  promise: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
+  /** Where to look for it. */
+  look: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  /** The last day with a daily look. */
+  until: CalendarDate,
+};
+export const MAX_GOAL_LOOK_ANSWERS = 7;
+export const MAX_GOAL_LOOK_DAYS = 14;
+/**
+ * The daily look at a finished goal. Days are dates on the server's clock. Only a second look that
+ * agrees with the first makes the state `wrong`; `paused` waits for the user to start it again.
+ */
+export const GoalKeepChecking = Schema.Struct({
+  /** New whenever the user starts it over, so nothing from before counts. */
+  id: GoalLookId,
+  ...KeepCheckingFields,
+  state: Schema.Literals(["quiet", "second-look", "wrong", "unsure", "paused"]),
+  /** The day the state began. */
+  since: CalendarDate,
+  /** The latest ones, oldest first. */
+  answers: Schema.Array(GoalLookAnswer).check(Schema.isMaxLength(MAX_GOAL_LOOK_ANSWERS)),
+  /** One verdict a day, oldest first. A day without a look is `unsure`. */
+  days: Schema.Array(Schema.Struct({ day: CalendarDate, verdict: GoalLookVerdict })).check(
+    Schema.isMaxLength(MAX_GOAL_LOOK_DAYS),
+  ),
+  falseAlarms: Schema.Array(
+    Schema.Struct({ at: IsoDateTime, reason: Schema.String.check(Schema.isMaxLength(280)) }),
+  ),
+  pending: Schema.optionalKey(GoalPendingLook),
+});
+export type GoalKeepChecking = typeof GoalKeepChecking.Type;
+
 export const Group = Schema.Struct({
   id: GroupId,
   name: GroupName,
@@ -380,6 +445,8 @@ export const Group = Schema.Struct({
   reportedSequence: Schema.optionalKey(NonNegativeInt),
   /** Offers for the user's eye that nobody has answered. They never wait for the user. */
   openReviews: Schema.optionalKey(Schema.Array(OpenGoalReview)),
+  /** Only on a finished goal the user keeps checking. A client that cannot read it shows none. */
+  keepChecking: ForwardCompatibleOptional(GoalKeepChecking),
   /** When and by whom a goal was last confirmed or updated. Absent until the first one. */
   confirmed: Schema.optionalKey(GroupConfirmation),
   createdAt: IsoDateTime,
@@ -781,6 +848,22 @@ export const GroupCommand = Schema.Union([
     reviewId: GoalReviewId,
     answer: GoalReviewAnswer,
   }),
+  /**
+   * From the user alone, like the two below. Starts the daily look at a finished goal. With the
+   * same promise and look it only moves the end of a running one; otherwise it starts over.
+   */
+  Schema.Struct({
+    type: Schema.Literal("group.keep-checking"),
+    ...GroupTarget,
+    ...KeepCheckingFields,
+  }),
+  Schema.Struct({ type: Schema.Literal("group.stop-checking"), ...GroupTarget }),
+  /** Says that a goal found wrong is well, and why. */
+  Schema.Struct({
+    type: Schema.Literal("group.false-alarm"),
+    ...GroupTarget,
+    reason: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
+  }),
   Schema.Struct({
     type: Schema.Literal("group.record-check"),
     ...GroupTarget,
@@ -1063,6 +1146,11 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "review-user-only",
     "review-agent-only",
     "review-empty",
+    "checking-user-only",
+    "checking-goal-not-done",
+    "checking-until-past",
+    "checking-not-found",
+    "checking-not-wrong",
     "document-link-conflict",
     "document-link-already-attached",
     "document-link-limit",
@@ -1147,6 +1235,16 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Only an agent can offer or withdraw a review.";
       case "review-empty":
         return "Say what is off, on the picture or below it.";
+      case "checking-user-only":
+        return "Only the user can start or stop checking a finished goal, or call a false alarm.";
+      case "checking-goal-not-done":
+        return "Only a finished goal can be kept checked.";
+      case "checking-until-past":
+        return "Choose an end date that is today or later.";
+      case "checking-not-found":
+        return "This goal is not being checked.";
+      case "checking-not-wrong":
+        return "Nothing is reported wrong on this goal now.";
       case "evidence-attachment":
         return "Name a report's files by their path, not by a stored copy.";
       case "document-link-conflict":
