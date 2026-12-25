@@ -96,8 +96,8 @@ const threadCommands = OrchestrationV2Command.members.flatMap((member) => {
 const setup = Effect.fnUntraced(function* (seed: number) {
   const pick = randomFrom(seed);
   const sql = yield* SqlClient.SqlClient;
-  const sink = yield* EventSink.EventSinkV2;
-  const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+  let sink = yield* EventSink.EventSinkV2;
+  let events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -229,31 +229,29 @@ const setup = Effect.fnUntraced(function* (seed: number) {
   });
   const helpers: Array<ThreadId> = [];
   /** Adds to a thread's transcript, which the shell leaves out for a helper. */
-  const say = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const say = Effect.fnUntraced(function* (threadId: ThreadId, times = 1) {
     step += 1;
     yield* sink.write({
-      events: [
-        {
-          id: EventId.make(`event-${step}`),
-          type: "message.updated",
+      events: Array.from({ length: times }, (_, index) => ({
+        id: EventId.make(`event-${step}-${index}`),
+        type: "message.updated" as const,
+        threadId,
+        occurredAt: now(),
+        payload: {
+          id: MessageId.make(`message-${step}`),
           threadId,
-          occurredAt: now(),
-          payload: {
-            id: MessageId.make(`message-${step}`),
-            threadId,
-            runId: null,
-            nodeId: null,
-            role: "assistant",
-            text: `Said ${step}`,
-            attachments: [],
-            streaming: false,
-            createdBy: "agent",
-            creationSource: "provider",
-            createdAt: now(),
-            updatedAt: now(),
-          },
+          runId: null,
+          nodeId: null,
+          role: "assistant" as const,
+          text: `Said ${step}`,
+          attachments: [],
+          streaming: false,
+          createdBy: "agent" as const,
+          creationSource: "provider" as const,
+          createdAt: now(),
+          updatedAt: now(),
         },
-      ],
+      })),
     });
   }, Effect.orDie);
   const writeThread = Effect.fnUntraced(function* () {
@@ -337,6 +335,23 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     getShellSnapshot: (options: Parameters<typeof store.getShellSnapshot>[0]) =>
       store.getShellSnapshot(options).pipe(Effect.tap(writeMeanwhile)),
   } as unknown as ThreadManagement.ThreadManagementService["Service"];
+  /** The event store and its writer as a restarted server has them: the same log, no memory. */
+  const restarted = Layer.build(
+    Layer.fresh(
+      EventSink.layer.pipe(
+        Layer.provideMerge(EventStore.layer),
+        Layer.provideMerge(OrchestrationEventStore.layer),
+        Layer.provide(Layer.succeed(ProjectionStore.ProjectionStoreV2, store)),
+        Layer.provide(Layer.succeed(ProjectStore.ProjectStoreV2, projects)),
+        Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+      ),
+    ),
+  ).pipe(
+    Effect.map((services) => ({
+      sink: Context.get(services, EventSink.EventSinkV2),
+      events: Context.get(services, OrchestrationEventStore.OrchestrationEventStore),
+    })),
+  );
   const enrichment = yield* PubSub.unbounded();
   const subscribe = (afterSequence?: number, trimmed = false) =>
     subscribeOrchestrationV2Shell({
@@ -344,6 +359,7 @@ const setup = Effect.fnUntraced(function* (seed: number) {
       ...(afterSequence === undefined ? {} : { afterSequence }),
       requestCompletionMarker: true,
     }).pipe(
+      Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, events),
       Effect.provideService(ThreadManagement.ThreadManagementService, management),
       Effect.provideService(ProjectStore.ProjectStoreV2, projects),
       Effect.provideService(ProjectService.ProjectService, {
@@ -382,13 +398,16 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     store,
     sql,
     events,
-    /** The event store as a restarted server has it: the same log, nothing remembered. */
-    restarted: Layer.build(Layer.fresh(OrchestrationEventStore.layer)).pipe(
-      Effect.map((services) =>
-        Context.get(services, OrchestrationEventStore.OrchestrationEventStore),
-      ),
-      Effect.provideService(SqlClient.SqlClient, sql),
-    ),
+    restarted,
+    /** From here on, writes and connections go through a server that remembers nothing. */
+    restart: Effect.map(restarted, (next) => {
+      sink = next.sink;
+      events = {
+        ...next.events,
+        recentChangesSince: (cursor) =>
+          next.events.recentChangesSince(cursor).pipe(Effect.tap(writeMeanwhile)),
+      };
+    }),
     subscribe,
     fresh,
     fullLoads: () => fullLoads,
@@ -521,14 +540,17 @@ const connect = Effect.fnUntraced(function* (
   world: World,
   held: OrchestrationV2ShellSnapshot,
   trimmed: boolean,
+  pruned = true,
 ) {
   // Replay is refused below the pruned boundary, as it is after a very long absence.
-  yield* world.sql`
+  if (pruned) {
+    yield* world.sql`
     INSERT INTO orchestration_v2_projection_metadata
       (projection_name, schema_version, last_sequence, updated_at)
     VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 2,
       (SELECT MAX(sequence) FROM orchestration_events), '2026-12-01T00:00:00.000Z')
     ON CONFLICT (projection_name) DO UPDATE SET last_sequence = excluded.last_sequence`;
+  }
   const title = `Marker ${world.nextMarker()}`;
   return yield* (yield* world.subscribe(held.snapshotSequence, trimmed)).pipe(
     Stream.tap((item) => {
@@ -637,7 +659,7 @@ it.live.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
           // `connect` marks everything as pruned, which only the memory answers across.
           yield* world.sql`DELETE FROM orchestration_v2_projection_metadata
             WHERE projection_name = ${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}`;
-          const logged = yield* (yield* world.restarted).recentChangesSince(cursor);
+          const logged = yield* (yield* world.restarted).events.recentChangesSince(cursor);
           assert.isNotNull(remembered);
           assert.isNotNull(logged);
           assert.strictEqual(logged.through, remembered.through);
@@ -785,6 +807,29 @@ it.live("an update written while the list is read arrives on the same connection
       ["Before", "synchronized", "While reading", "thread.updated"],
     );
     yield* assertCurrent(world, receive(held, items), true);
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.live("a change written once a restarted server has read its log arrives", () =>
+  Effect.gen(function* () {
+    const world = yield* setup(6);
+    yield* settledLongAgo(world, 3);
+    const held = yield* world.fresh(true);
+    yield* world.change(ThreadId.make("thread-1"), { title: "Before the restart" });
+    // More events than are replayed one by one.
+    yield* world.say(BUSY, 1_001);
+    yield* world.restart;
+    const loads = world.fullLoads();
+    // A thread nothing else changed, so no other read can bring its new title along.
+    world.onRead(world.change(ThreadId.make("thread-2"), { title: "Once the log was read" }));
+    const items = yield* connect(world, held, true, false);
+    assert.strictEqual(world.fullLoads(), loads);
+    const now = receive(held, items);
+    assert.includeMembers(
+      now.threads.map(({ title }) => title),
+      ["Before the restart", "Once the log was read"],
+    );
+    yield* assertCurrent(world, now, true);
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

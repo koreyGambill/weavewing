@@ -82,7 +82,14 @@ export const planShellResume = Effect.fnUntraced(function* (
   if (afterSequence > through) return null;
   if (yield* canReplayShell(events, afterSequence, through)) return replay;
   // What commits after this is replayed from there by the live stream.
-  const recent = yield* events.recentChangesSince(afterSequence);
+  const recent = yield* events.recentChangesSince(afterSequence).pipe(
+    // The whole list does not read the log, so it still works when a row there cannot be read.
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not read what changed for a returning client", { cause }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
   return recent && { kind: "changes", through: recent.through, changes: recent.changes };
 });
 

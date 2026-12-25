@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
+import { planShellResume } from "../orchestration-v2/ShellStream.ts";
 import { makeRecentChanges } from "./recentChanges.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
@@ -276,5 +277,21 @@ it.effect("tells a sent message from an agent's transcript in the log", () =>
       (yield* store.recentChangesSince(0))?.changes.map(({ otherAt }) => otherAt),
       [1, 0],
     );
+  }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
+);
+
+it.effect("asks for the whole list when a row of the log cannot be read", () =>
+  Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    yield* seedThreads(1_100);
+    assert.strictEqual((yield* planShellResume(store, 0))?.kind, "changes");
+    yield* seedEvents([
+      {
+        ...eventRow(1_100, "thread", 2, "broken"),
+        event_type: "turn-item.updated",
+        payload_json: "{",
+      },
+    ]);
+    assert.isNull(yield* planShellResume(store, 0));
   }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
 );
