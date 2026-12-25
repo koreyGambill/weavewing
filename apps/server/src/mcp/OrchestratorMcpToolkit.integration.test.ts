@@ -273,6 +273,8 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
             },
             prompt === delegatedPrompt ? prompt : quotedText(prompt),
             environmentId,
+            1,
+            prompt === delegatedPrompt,
           ),
         ),
       );
