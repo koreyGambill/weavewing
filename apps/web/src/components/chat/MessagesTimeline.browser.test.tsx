@@ -331,6 +331,33 @@ function renderTimeline(entries: ReadonlyArray<Entry>, props: Partial<TimelinePr
   );
 }
 
+const lines = (count: number) =>
+  Array.from({ length: count }, (_, index) => `Line ${index}`).join("\n");
+
+const LINE_COUNTS = [1, 24, 2, 40, 1, 20, 1, 2, 1, 6, 1, 20];
+/** Lines per message, below zero for a reply. Only the user's long messages fold. */
+const ROTATED_MESSAGE_MIXES = LINE_COUNTS.map((_, shift) =>
+  Array.from({ length: 48 }, (_, index) => {
+    const count = LINE_COUNTS[(index + shift) % LINE_COUNTS.length]!;
+    return index % 2 ? -count : count;
+  }),
+);
+/** The last messages of nine sample threads, by length only. */
+const RECORDED_MESSAGE_MIXES = [
+  [
+    -13, -18, -16, 6, -3, -9, -14, -11, -10, 23, -8, -13, -3, -13, 15, -10, 19, -12, 6, -10, -7,
+    -11,
+  ],
+  [-3, -27, 21, -19, -17, -30, -21, 18, -13, 2, -14, -2, -19, -25, 15, -2, -3, 1, 2, -3, -2, -39],
+  [-34, 52, -3, -16, 3, -2, -1, -7, -39, 60, -3, 9, -2, -2, -2, -2, -2, -31, 60, -2, -2, -45],
+  [17, -1, 4, -1, 18, -1, 6, -1, 7, -1, 5, -1, 5, -1, 5, -1, 13, -1, 7, -1, 6, -1],
+  [-3, -2, -2, -4, -3, -3, -3, -2, -3, -4, -3, -3, -2, -3, -3, -3, -30, 6, -2, -1, -9, -6],
+  [35, -4, -5, -4, -60, 2, -35, 4, -40, 11, -3, -3, -4, -3, -4, -14, -2, -3, 16, -1, -3, -3],
+  [-4, -4, -4, -5, -3, -6, 17, -1, -3, -4, -4, -4, -3, -3, -3, -3, -4, -8, -1, 13, -2, -3],
+  [-2, -1, -1, -2, -2, -2, -2, -2, -2, 3, -35, -2, -16, 3, -1, 1, -2, -2, -2, 1, -2, -29],
+  [-3, -2, -3, -3, -3, -3, -3, -4, -1, -2, -2, -3, -3, -2, -2, -29, 22, -11, 3, -9, 20, -7],
+];
+
 interface PaintedRows {
   readonly fromEnd: number;
   readonly unfolded: number;
@@ -1231,29 +1258,28 @@ describe("MessagesTimeline messages", () => {
 
   it("folds a user message only when the fold hides at least as much as it shows", async () => {
     setup();
-    const lines = (count: number) =>
-      Array.from({ length: count }, (_, index) => `Line ${index}`).join("\n");
     await using screen = await renderTimeline([
       message(lines(12), {}, "medium"),
       message(lines(60), {}, "long"),
     ]);
-    await vi.waitFor(() => expect(screen.buttons("Show full message")).toHaveLength(1));
+    const shown = () =>
+      screen.buttons("Show full message").filter((button) => button.checkVisibility());
+    await vi.waitFor(() => expect(shown()).toHaveLength(1));
     const [medium, long] = [
       ...screen.container.querySelectorAll<HTMLElement>("[data-user-message-body]"),
     ];
     expect(medium!.dataset.userMessageCollapsible).toBe("false");
     expect(medium!.textContent).toContain("Line 11");
     const foldedHeight = long!.offsetHeight;
-    await click(screen.button("Show full message"));
+    await click(shown()[0]!);
     expect(long!.offsetHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
   });
 
   it("opens at the end of long folded messages without moving afterwards", async () => {
     setup();
     const props = baseProps();
-    const lines = Array.from({ length: 60 }, (_, index) => `Line ${index}`).join("\n");
     const entries = Array.from({ length: 24 }, (_, index) =>
-      message(lines, index % 2 ? { role: "assistant" } : {}, `long-${index}`),
+      message(lines(60), index % 2 ? { role: "assistant" } : {}, `long-${index}`),
     );
     const painted = recordPaintedRows(props.listRef);
     await using _screen = await renderElement(
@@ -1267,20 +1293,21 @@ describe("MessagesTimeline messages", () => {
   });
 
   // The list must not show its rows while a message can still fold and leave a gap above it.
-  it.each([600, 850])(
-    "shows every row in place from the first frame in a view %ipx high",
-    async (height) => {
+  it.each(
+    [600, 850, 1200].flatMap((height) => [
+      { height, mixes: "made-up", messages: ROTATED_MESSAGE_MIXES },
+      { height, mixes: "recorded", messages: RECORDED_MESSAGE_MIXES },
+    ]),
+  )(
+    "shows every row in place from the first frame, $mixes mixes in a view $height px high",
+    async ({ height, messages }) => {
       setup();
-      // Long messages from the user fold; the others keep their height.
-      const lineCounts = [1, 24, 2, 40, 1, 20, 1, 2, 1, 6, 1, 20];
       const failed: unknown[] = [];
-      for (let shift = 0; shift < lineCounts.length; shift++) {
+      for (const [mix, lineCounts] of messages.entries()) {
         const props = baseProps();
-        const entries = Array.from({ length: 48 }, (_, index) => {
-          const count = lineCounts[(index + shift) % lineCounts.length]!;
-          const lines = Array.from({ length: count }, (_, line) => `Line ${line}`).join("\n");
-          return message(lines, index % 2 ? { role: "assistant" } : {}, `mixed-${index}`);
-        });
+        const entries = lineCounts.map((count, index) =>
+          message(lines(Math.abs(count)), count < 0 ? { role: "assistant" } : {}, `mixed-${index}`),
+        );
         const painted = recordPaintedRows(props.listRef);
         await using _screen = await renderElement(
           <div style={{ height, display: "flex", flexDirection: "column" }}>
@@ -1289,11 +1316,113 @@ describe("MessagesTimeline messages", () => {
         );
         await vi.waitFor(() => expect(painted.length).toBeGreaterThan(12));
         const wrong = outOfPlace(painted);
-        if (wrong.length > 0) failed.push({ shift, first: wrong[0] });
+        if (wrong.length > 0) failed.push({ mix, first: wrong[0] });
       }
       expect(failed).toEqual([]);
     },
   );
+
+  it("folds a message that grows past the limit, and keeps one open that the reader opened", async () => {
+    setup();
+    const props = baseProps();
+    const timeline = (grown: number) => (
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[
+          message(lines(grown), {}, "growing"),
+          message(lines(30 + grown), {}, "opened"),
+          message("Done", { role: "assistant" }, "reply"),
+        ]}
+      />
+    );
+    await using screen = await renderElement(timeline(2));
+    const body = (id: string) =>
+      screen.container.querySelector<HTMLElement>(
+        `[data-timeline-row-id="entry-${id}"] [data-user-message-body]`,
+      )!;
+    const collapsed = () => [
+      body("growing").dataset.userMessageCollapsed,
+      body("opened").dataset.userMessageCollapsed,
+    ];
+    await vi.waitFor(() => expect(collapsed()).toEqual(["false", "true"]));
+    const foldedHeight = body("opened").offsetHeight;
+    await click(screen.buttons("Show full message").find((button) => button.checkVisibility())!);
+    expect(collapsed()).toEqual(["false", "false"]);
+
+    await screen.rerender(timeline(40));
+    await vi.waitFor(() => expect(collapsed()).toEqual(["true", "false"]));
+    expect(body("growing").offsetHeight).toBe(foldedHeight);
+    expect(body("opened").offsetHeight).toBeGreaterThan(foldedHeight * 4);
+  });
+
+  it("keeps the clipped part of a message in reach of the keyboard and a selection", async () => {
+    setup();
+    await using screen = await renderTimeline([
+      message(`${lines(40)}\n\n[The last link](https://example.com/last)`, {}, "long"),
+      message("Short", {}, "short"),
+    ]);
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-user-message-collapsed="true"]')).not.toBeNull(),
+    );
+    const link = [...screen.container.querySelectorAll("a")].find(
+      (anchor) => anchor.textContent === "The last link",
+    )!;
+    link.focus();
+    expect(document.activeElement).toBe(link);
+    const selected = (id: string) => {
+      const row = screen.container.querySelector(`[data-timeline-row-id="entry-${id}"]`)!;
+      window.getSelection()!.selectAllChildren(row);
+      return window.getSelection()!.toString();
+    };
+    expect(selected("long")).toContain("Line 39");
+    expect(selected("short")).not.toContain("Show full message");
+  });
+
+  it("reveals a find match in the clipped part of the user's own message", async () => {
+    setup();
+    await using screen = await renderTimeline([message(`${lines(40)}\nThe needle`)], {
+      findExpanded: true,
+      findQuery: "needle",
+      activeFindMatch: { entryId: "entry-message-1", runId: null, occurrence: 0 },
+    });
+    const body = screen.container.querySelector<HTMLElement>("[data-user-message-body]")!;
+    await vi.waitFor(() => expect(body.dataset.userMessageCollapsed).toBe("false"));
+    const { range } = collectThreadFindRanges(screen.container, "needle")[0]!;
+    expect(range.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+      body.getBoundingClientRect().bottom,
+    );
+  });
+
+  it.each([
+    { count: 4, folded: false },
+    { count: 60, folded: true },
+  ])("shows a workflow script of $count lines in place at once", async ({ count, folded }) => {
+    setup();
+    const props = baseProps();
+    const painted = recordPaintedRows(props.listRef);
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={[
+          message(lines(count), {}, "script"),
+          message(lines(30), { role: "assistant" }, "reply"),
+        ]}
+        workflowOpening={{
+          messageId: "script",
+          script: lines(count),
+          name: "Check everything",
+          description: null,
+          driver: null,
+          providerInstanceId: null,
+          group: null,
+        }}
+      />,
+    );
+    await vi.waitFor(() => expect(painted.length).toBeGreaterThan(12));
+    expect(screen.text()).toContain("Check everything");
+    expect(screen.button("Show full script").checkVisibility()).toBe(folded);
+    expect(outOfPlace(painted)).toEqual([]);
+  });
 
   it("keeps the first and last message headings reachable from either end", async () => {
     setup();

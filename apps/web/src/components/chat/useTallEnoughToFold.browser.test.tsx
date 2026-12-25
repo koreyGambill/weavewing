@@ -7,9 +7,17 @@ import { useTallEnoughToFold } from "./useTallEnoughToFold";
 function Message({ name, rem, enabled = true }: { name: string; rem: number; enabled?: boolean }) {
   const { ref, tallEnough } = useTallEnoughToFold(enabled);
   return (
-    <div aria-label={name} data-folded={tallEnough}>
-      <div ref={ref} style={{ height: `${rem}rem` }}>
-        {name}
+    <div
+      aria-label={name}
+      data-folded={tallEnough}
+      data-tall-fold=""
+      data-tall={tallEnough ? "" : undefined}
+    >
+      <style>{"[data-tall] > div { max-height: 11rem; overflow: hidden }"}</style>
+      <div>
+        <div ref={ref} data-content="" style={{ height: `${rem}rem` }}>
+          {name}
+        </div>
       </div>
     </div>
   );
@@ -39,38 +47,35 @@ function recordPaintedFolds(name: string) {
   return painted;
 }
 
-it("paints tall messages folded from the first frame, measuring none while rows are being placed", async () => {
-  const readsDuringCommit: string[] = [];
-  let committing = true;
-  const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!;
-  using _reads = vi
-    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
-    .mockImplementation(function (this: HTMLElement) {
-      if (committing) readsDuringCommit.push(this.innerText);
-      return height.get!.call(this);
-    });
-  function List() {
-    // A list measures and places its rows in its own effect, which runs after theirs.
-    useLayoutEffect(() => {
-      committing = false;
-    }, []);
-    return (
-      <>
-        <Message name="tall" rem={30} />
-        <Message name="short" rem={5} />
-      </>
-    );
-  }
-  const tall = recordPaintedFolds("tall");
-  const short = recordPaintedFolds("short");
+it.each([
+  { rem: 5, folded: false },
+  { rem: 21.9, folded: false },
+  { rem: 22, folded: true },
+  { rem: 60, folded: true },
+])(
+  "gives a message of $rem rem its final height before a list measures it",
+  async ({ rem, folded }) => {
+    const measured: number[] = [];
+    function List() {
+      // A list measures and places its rows in its own effect, which runs after theirs.
+      useLayoutEffect(() => {
+        measured.push(
+          document.querySelector('[aria-label="message"]')!.getBoundingClientRect().height,
+        );
+      }, []);
+      return <Message name="message" rem={rem} />;
+    }
+    const painted = recordPaintedFolds("message");
+    await using screen = await render(<List />, { router: false }); // renders no links
 
-  await using _screen = await render(<List />, { router: false }); // renders no links
-
-  await vi.waitFor(() => expect(short.length).toBeGreaterThan(5));
-  expect(new Set(tall)).toEqual(new Set(["true"]));
-  expect(new Set(short)).toEqual(new Set(["false"]));
-  expect(readsDuringCommit).toEqual([]);
-});
+    await vi.waitFor(() => expect(painted.length).toBeGreaterThan(5));
+    expect(new Set(painted)).toEqual(new Set([String(folded)]));
+    const { height } = screen.getByLabelText("message").element().getBoundingClientRect();
+    expect(measured).toEqual([height]);
+    const content = document.querySelector("[data-content]")!.getBoundingClientRect().height;
+    expect(height < content - 1).toBe(folded);
+  },
+);
 
 it("never paints a fold left over from taller content", async () => {
   await using screen = await render(<Message name="message" rem={30} />, { router: false }); // renders no links

@@ -208,10 +208,13 @@ function WorkflowScript(props: { readonly script: string }) {
   const { ref: contentRef, tallEnough: canFold } = useTallEnoughToFold();
   const folded = canFold && !expanded;
   return (
-    <div>
+    <div className="group/fold" data-tall-fold="" data-tall={canFold ? "" : undefined}>
       <div
         ref={revealRef}
-        className={cn("relative", folded && "max-h-44 overflow-hidden")}
+        className={cn(
+          "relative",
+          !expanded && "group-data-tall/fold:max-h-44 group-data-tall/fold:overflow-hidden",
+        )}
         data-thread-find-text="true"
         data-thread-find-fold={folded ? "" : undefined}
         style={
@@ -224,20 +227,18 @@ function WorkflowScript(props: { readonly script: string }) {
           <ChatMarkdown text={scriptMarkdown(props.script)} cwd={undefined} />
         </div>
       </div>
-      {canFold ? (
-        <div className="-ms-1">
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost-muted"
-            aria-expanded={expanded}
-            data-scroll-anchor-ignore
-            onClick={() => setExpanded((value) => !value)}
-          >
-            {expanded ? "Show less" : "Show full script"}
-          </Button>
-        </div>
-      ) : null}
+      <div className="-ms-1 hidden group-data-tall/fold:block">
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={expanded}
+          data-scroll-anchor-ignore
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? "Show less" : "Show full script"}
+        </Button>
+      </div>
     </div>
   );
 }
