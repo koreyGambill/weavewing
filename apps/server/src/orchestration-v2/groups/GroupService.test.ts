@@ -4659,6 +4659,34 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("takes up a daily check again that an older server lost", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    const sql = yield* SqlClient.SqlClient;
+    let count = 0;
+    const run = (command: GroupCommand) =>
+      groups.dispatch({ commandId: CommandId.make(`older-${++count}`), commands: [command] });
+    const restart = Effect.provide(Groups.GroupService, Groups.layer, { local: true });
+    const lose = sql`UPDATE orchestration_group_projection
+      SET payload_json = json_remove(payload_json, '$.keepChecking')`;
+    for (const groupId of [second, third]) {
+      yield* run({ type: "group.set-status", groupId, status: "done" });
+      yield* run({ type: "group.keep-checking", groupId, ...checking });
+    }
+    const before = yield* groups.goal(second);
+    yield* run({ type: "group.set-status", groupId: third, status: "dropped" });
+    yield* run({ type: "group.set-status", groupId: third, status: "done" });
+    yield* lose;
+    yield* restart;
+    assert.deepEqual(yield* groups.goal(second), before);
+    // Dropping the goal ended this one for good, and so does the user's stop.
+    assert.equal((yield* groups.goal(third))?.keepChecking, undefined);
+    yield* run({ type: "group.stop-checking", groupId: second });
+    yield* restart;
+    assert.equal((yield* groups.goal(second))?.keepChecking, undefined);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("runs no look for a goal whose home is another server", () =>
   Effect.gen(function* () {
     const groups = yield* seedCurationGoals();

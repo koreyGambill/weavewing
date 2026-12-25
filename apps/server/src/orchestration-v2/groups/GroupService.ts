@@ -86,6 +86,7 @@ import {
   readThreadAccess,
   recordGroupChange,
   requireOpenGoal,
+  restoreLostChecking,
   validateGoalEvidence,
 } from "./GroupStore.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
@@ -351,6 +352,9 @@ const make = Effect.gen(function* () {
   const externalDocuments = yield* Effect.serviceOption(ExternalDocumentRegistry);
   const environmentId = yield* identity.getEnvironmentId;
   const scope = yield* Effect.scope;
+  yield* restoreLostChecking(sql).pipe(
+    Effect.catch((cause) => Effect.logWarning("Could not restore lost daily checks", { cause })),
+  );
 
   const list = Effect.fn("GroupService.list")(function* (
     threadId?: ThreadId,

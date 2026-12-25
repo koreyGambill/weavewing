@@ -41,7 +41,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { presentedShellRunId } from "../presentedRunSql.ts";
 import { GroupDecision, type GroupThreadAccess } from "./GroupDecision.ts";
 import { GoalReviewEntry, type GOAL_REVIEW_EVENT } from "./goalReviews.ts";
-import { GoalCheckingEntry, type GOAL_CHECKING_EVENT } from "./keepChecking.ts";
+import { GoalCheckingEntry, GOAL_CHECKING_EVENT } from "./keepChecking.ts";
 import { numberedFindings, type PhaseResult } from "./phaseTimeline.ts";
 import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
 
@@ -1063,6 +1063,26 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       WHERE group_id = ${input.evidence.entry.goalId}`;
   return row!.sequence;
 });
+
+/**
+ * Puts back watches that the goals' own events still know but the goals do not. A server from
+ * before watches drops one when it edits its goal; every other end is an event.
+ */
+export const restoreLostChecking = Effect.fn("GroupStore.restoreLostChecking")(
+  (sql: SqlClient.SqlClient) => sql`
+    UPDATE orchestration_group_projection
+    SET payload_json = json_set(payload_json, '$.keepChecking', json(latest.watch))
+    FROM (
+      SELECT json_extract(payload_json, '$.checking.goalId') AS goal_id,
+        json_extract(payload_json, '$.checking.after') AS watch, MAX(sequence)
+      FROM orchestration_group_events WHERE event_type = ${GOAL_CHECKING_EVENT} GROUP BY 1
+    ) AS latest
+    WHERE group_id = latest.goal_id AND latest.watch IS NOT NULL
+      AND json_extract(payload_json, '$.kind') = 'goal'
+      AND json_extract(payload_json, '$.status') IS NOT 'dropped'
+      AND json_type(payload_json, '$.keepChecking') IS NULL
+  `,
+);
 
 /** An explicit group start, a goal assigned by a delegating thread, or the initiative of a fork. */
 export type GroupCreationMembership = { readonly environmentId: EnvironmentId } & (
