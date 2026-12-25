@@ -1087,9 +1087,9 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
   return row!.sequence;
 });
 
-const groupsAbove = (groups: ReadonlyArray<Group>, group: Group): GroupId[] => {
+const groupsAbove = (groups: ReadonlyArray<Group>, group: Group): Group[] => {
   const parent = groups.find(({ id }) => id === group.parentId);
-  return parent === undefined ? [] : [parent.id, ...groupsAbove(groups, parent)];
+  return parent === undefined ? [] : [parent, ...groupsAbove(groups, parent)];
 };
 
 const decodeOwedNews = Schema.decodeUnknownEffect(
@@ -1156,6 +1156,7 @@ export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(fun
       "before" | "now" | "actor" | "command" | "recordingTurn"
     >,
 ) {
+  const above = groupsAbove(input.before.groups, goal);
   const sequence = yield* recordGroupChange(sql, {
     ...input,
     type: GOAL_CHECKING_EVENT,
@@ -1170,7 +1171,8 @@ export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(fun
             news: {
               ...news,
               goal: goal.name,
-              above: groupsAbove(input.before.groups, goal),
+              arcId: above.find(({ kind }) => kind === "initiative")?.id ?? null,
+              above: above.map(({ id }) => id),
               projectId: goal.homeProject.projectId,
             },
           }),

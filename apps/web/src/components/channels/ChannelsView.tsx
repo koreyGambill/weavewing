@@ -31,6 +31,7 @@ import {
 } from "@weave/contracts";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { openInitiative } from "../initiative/openInitiative";
 import { useOpenThread } from "../ThreadOpenLink";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { createContext, memo, useContext, useRef, useState } from "react";
@@ -130,6 +131,7 @@ const EVENT_KINDS = {
   "goal-finished": { label: "Goal finished", Icon: TargetIcon },
   "initiative-done": { label: "Arc done", Icon: MilestoneIcon },
 } as const;
+const GOAL_CHECK_KIND = { label: "Goal check", Icon: TargetIcon } as const;
 
 /** Shows eligible channel attention in the rail, picker and overflow menu. */
 export function ChannelsMark({ mark }: Pick<ViewCountProps, "mark">) {
@@ -1005,8 +1007,10 @@ const PostMessage = memo(function PostMessage({
   });
   const openThreadRef = useOpenThread();
   const utc = useSideToolPreferences((state) => state.utc);
-  const thread = post.alert?.threadId ?? post.event?.threadId ?? null;
-  const eventKind = post.event ? EVENT_KINDS[post.event.kind] : null;
+  const { goalCheck } = post;
+  const event = post.event ?? goalCheck;
+  const thread = post.alert?.threadId ?? event?.threadId ?? null;
+  const eventKind = post.event ? EVENT_KINDS[post.event.kind] : goalCheck ? GOAL_CHECK_KIND : null;
   const openThread = (threadId: string) =>
     openThreadRef(scopeThreadRef(environmentId, ThreadId.make(threadId)));
   // The post's own link asks first like body links: its label is the poster's to write.
@@ -1076,20 +1080,43 @@ const PostMessage = memo(function PostMessage({
         <div className="flex min-w-0 items-start gap-1 text-xs text-muted-foreground">
           <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
             <span className="sr-only">{senderKind} sender: </span>
-            {post.event && eventKind ? (
+            {event && eventKind ? (
               <span className="min-w-0 font-semibold text-foreground">
                 <span>{eventKind.label}</span> <span aria-hidden>·</span>{" "}
-                {thread ? (
+                {goalCheck?.arcId ? (
+                  <button
+                    type="button"
+                    className="cursor-pointer text-start hover:underline"
+                    onClick={() =>
+                      openInitiative(environmentId, goalCheck.arcId!, { goalId: goalCheck.groupId })
+                    }
+                  >
+                    {goalCheck.subject}
+                  </button>
+                ) : thread && !goalCheck ? (
                   <button
                     type="button"
                     className="cursor-pointer text-start hover:underline"
                     onClick={() => openThread(thread)}
                   >
-                    {post.event.subject}
+                    {event.subject}
                   </button>
                 ) : (
-                  post.event.subject
+                  event.subject
                 )}
+                {goalCheck && thread ? (
+                  <>
+                    {" "}
+                    <span aria-hidden>·</span>{" "}
+                    <button
+                      type="button"
+                      className="cursor-pointer text-start hover:underline"
+                      onClick={() => openThread(thread)}
+                    >
+                      Agent’s thread
+                    </button>
+                  </>
+                ) : null}
               </span>
             ) : senderId ? (
               <Tooltip>

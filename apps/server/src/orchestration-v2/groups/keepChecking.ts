@@ -27,7 +27,8 @@ const LOOK_LIMIT_MS = 45 * 60_000;
 export const CheckingNews = Schema.Struct({
   kind: Schema.Literals(["wrong", "unsure", "dropped", "deleted"]),
   goal: Schema.String,
-  /** The arc and any goals above it. */
+  arcId: Schema.NullOr(GroupId),
+  /** Everything the goal was in, the arc included. */
   above: Schema.Array(GroupId),
   projectId: ProjectId,
   /** The look that confirmed it, or the agent that removed the goal. */

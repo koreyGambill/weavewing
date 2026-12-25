@@ -312,7 +312,7 @@ it.effect("posts each piece of news once, wherever a crash cut it short", () =>
       assert.deepInclude(post, {
         title: "“Opening is fast” no longer holds",
         outcome: "fail",
-        goalCheck: { subject: "Opening is fast", threadId: confirming, groupId: goalId },
+        goalCheck: { subject: "Opening is fast", threadId: confirming, arcId, groupId: goalId },
       });
       assert.notInclude(post!.body, "Seen.");
 
@@ -328,7 +328,7 @@ it.effect("posts each piece of news once, wherever a crash cut it short", () =>
       assert.lengthOf(posts, 2);
       assert.deepInclude(posts[0], {
         title: "An agent dropped “Opening is fast” while it was red",
-        goalCheck: { subject: "Opening is fast", threadId: agent, groupId: goalId },
+        goalCheck: { subject: "Opening is fast", threadId: agent, arcId, groupId: goalId },
       });
     }),
   ),

@@ -333,6 +333,7 @@ const make = Effect.gen(function* () {
         subject: news.goal,
         threadId: news.threadId,
         groupId: goalId,
+        arcId: news.arcId,
         projectId: news.projectId,
         groupIds: [goalId, ...news.above],
         claim: claimCheckingNews(sql, { sequence, goalId }, now),

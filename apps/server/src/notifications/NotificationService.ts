@@ -81,25 +81,30 @@ export interface RaiseInput {
 }
 
 /** A server event to post to every channel that subscribes to it. */
-export interface ChannelEventInput {
-  /** News of a goal's daily check goes wherever finished goals are posted. */
-  readonly kind: ChannelEventKind | "goal-check";
-  readonly outcome?: "ok" | "warn" | "fail";
-  /**
-   * Runs in the transaction that stores the posts. False means they were posted before, so a
-   * caller that records it there posts exactly once.
-   */
-  readonly claim?: Effect.Effect<boolean, SqlError.SqlError>;
+export type ChannelEventInput = {
   /** The thread or group name a post shows beside the event kind. */
   readonly subject: string;
   readonly title: string;
   readonly body?: string | undefined;
   readonly threadId: ThreadId | null;
-  readonly groupId: GroupId | null;
   readonly projectId: ProjectId | null;
   /** Groups the event belongs to, matched against initiative subscriptions. */
   readonly groupIds: ReadonlyArray<GroupId>;
-}
+} & (
+  | { readonly kind: ChannelEventKind; readonly groupId: GroupId | null }
+  | {
+      /** News of a goal's daily check, which goes wherever finished goals are posted. */
+      readonly kind: "goal-check";
+      readonly groupId: GroupId;
+      readonly arcId: GroupId | null;
+      readonly outcome: "warn" | "fail";
+      /**
+       * Runs in the transaction that stores the posts. False means they were posted before, so a
+       * caller that records it there posts exactly once.
+       */
+      readonly claim: Effect.Effect<boolean, SqlError.SqlError>;
+    }
+);
 
 /** A post committed to a channel, with the channel's name when it was posted. */
 export interface CommittedChannelPost {
@@ -1414,7 +1419,7 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
-          if (event.claim !== undefined && !(yield* event.claim)) return false;
+          if (event.kind === "goal-check" && !(yield* event.claim)) return false;
           const created = event.kind !== "initiative-done" && (yield* ensureProgress(now));
           const channels = yield* sql<{
             id: string;
@@ -1449,12 +1454,15 @@ const make = Effect.gen(function* () {
             authorKind: "system",
             authorId: EVENT_AUTHOR_ID,
           });
-          const eventColumn = yield* encodeEvent({
-            kind: event.kind,
+          const about = {
             subject: event.subject.trim().slice(0, 512) || event.title,
             threadId: event.threadId,
-            groupId: event.groupId,
-          });
+          };
+          const eventColumn = yield* encodeEvent(
+            event.kind === "goal-check"
+              ? { ...about, kind: event.kind, groupId: event.groupId, arcId: event.arcId }
+              : { ...about, kind: event.kind, groupId: event.groupId },
+          );
           const title = event.title.trim().slice(0, 120);
           let wrote = false;
           for (const channel of targets) {
@@ -1481,7 +1489,7 @@ const make = Effect.gen(function* () {
               thread_id, project_id, channel_id, outcome, event_json
             ) VALUES (
               ${id}, ${now}, ${now}, 'info', ${title}, ${event.body ?? null}, ${source}, ${id},
-              ${event.threadId}, ${event.projectId}, ${channel.id}, ${event.outcome ?? "ok"},
+              ${event.threadId}, ${event.projectId}, ${channel.id}, ${event.kind === "goal-check" ? event.outcome : "ok"},
               ${eventColumn}
             )`;
             yield* pruneChannel(channel.id, now);

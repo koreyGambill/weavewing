@@ -152,9 +152,15 @@ export const ChannelPostEvent = Schema.Struct({
  * What a post about a goal the user keeps checking is about. It is no `ChannelPostEvent`, because
  * older clients refuse a whole page over an event kind they do not know.
  */
-export const ChannelPostGoalCheck = ChannelPostEvent.mapFields(
-  ({ kind: _kind, ...fields }) => fields,
-);
+export const ChannelPostGoalCheck = Schema.Struct({
+  /** The goal's name when it was posted. */
+  subject: ChannelPostEvent.fields.subject,
+  groupId: GroupId,
+  /** The arc to open the goal in. */
+  arcId: Schema.NullOr(GroupId),
+  /** The look that confirmed it, or the agent that removed the goal. */
+  threadId: ChannelPostEvent.fields.threadId,
+});
 
 const postFields = {
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
