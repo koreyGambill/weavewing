@@ -89,6 +89,7 @@ import {
   layoutTicketReminder,
   listGroupLayout,
   replayGroupLayout,
+  storedTrackerLink,
 } from "./groupLayout.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { renderTicketLink } from "../../apps/server/src/orchestration-v2/groups/ticketReminder.ts";
@@ -1080,7 +1081,7 @@ const onlyForLinkedServers = enabledWhen(McpInvocationContext.onlyForLinkedServe
 // Weave lists the question tools only to sessions the Waiting-on-you cards setting grants them.
 // Weave lists context_rewind to Claude sessions and context_rewind_turn to Codex sessions whose
 // provider setting turns rewind on.
-const visibleWeave = (options: {
+export const visibleWeave = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
   readonly questionTools?: boolean;
@@ -3136,7 +3137,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
           ? renderTicketLink(
               after.groups,
               GroupId.make(String(input.groupId)),
-              decodeTrackerLink(input.trackerLink),
+              // The replay above already accepted this input.
+              decodeTrackerLink(storedTrackerLink(input.trackerLink as { key: string })),
             )
           : "";
       const waitingGoals = renderWaitingGoals(
