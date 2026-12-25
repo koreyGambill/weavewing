@@ -13,6 +13,7 @@ import {
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSessionId,
   LEGACY_MCP_PEER_LINK_SOFTWARE_ID,
   MCP_PEER_LINK_SOFTWARE_ID,
   EnvironmentId,
@@ -23,6 +24,7 @@ import {
 import { DEFAULT_HOSTED_APP_URL } from "@weave/shared/hostedApp";
 import { encodeOAuthScope } from "@weave/shared/oauthScope";
 import * as Clock from "effect/Clock";
+import * as Schedule from "effect/Schedule";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -42,6 +44,7 @@ import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as AuthAttemptBackoff from "./AuthAttemptBackoff.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
+import * as SessionStore from "./SessionStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import {
   base64UrlDecodeUtf8,
@@ -689,7 +692,17 @@ export const layerMcpClientAuthenticator = Layer.effect(
         ),
       ),
     );
+    const sessions = yield* SessionStore.SessionStore;
     return McpHttpServer.McpClientAuthenticator.of({
+      awaitInvalidation: Effect.fn("McpHttpServer.McpClientAuthenticator.awaitInvalidation")(
+        (sessionId: string) => sessions.awaitInvalidation(AuthSessionId.make(sessionId)),
+        // A failed read must neither end a healthy call nor stop the watch, so it is tried again.
+        Effect.tapError((cause) =>
+          Effect.logWarning("Could not watch an MCP client session for revocation.", { cause }),
+        ),
+        Effect.retry(Schedule.spaced(SessionStore.EXTERNAL_REVOCATION_CHECK_INTERVAL)),
+        Effect.orDie,
+      ),
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {
           return environmentAuth.authenticateMcpClient(request).pipe(

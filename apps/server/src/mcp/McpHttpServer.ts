@@ -13,7 +13,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   DeviceToolError,
   OrchestratorMcpFailure,
@@ -176,6 +176,11 @@ export class McpClientAuthenticator extends Context.Service<
       McpInvocationContext.McpInvocationScope | undefined,
       AuthAttemptBackoffError
     >;
+    /**
+     * Completes when a client session is revoked or expires. `/mcp` admits a credential once
+     * per request, so a long call or an open response stream is cut off by racing this.
+     */
+    readonly awaitInvalidation?: (sessionId: string) => Effect.Effect<void>;
   }
 >()("weave/mcp/McpHttpServer/McpClientAuthenticator") {}
 
@@ -204,6 +209,33 @@ const normalizeMcpHttpResponse = (
     ? HttpServerResponse.setStatus(response, 202)
     : response;
 };
+
+/**
+ * Ends a request whose session is invalidated while it runs: a waiting call gets `ended` and is
+ * interrupted, and a response already streaming stops there, with no result.
+ */
+export const cutOffWhen =
+  (invalidated: Effect.Effect<void>, ended: HttpServerResponse.HttpServerResponse) =>
+  <E, R>(
+    httpEffect: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+  ): Effect.Effect<HttpServerResponse.HttpServerResponse, E, R> =>
+    Effect.raceFirst(
+      httpEffect.pipe(
+        Effect.map((response) =>
+          response.body._tag === "Stream"
+            ? HttpServerResponse.setBody(
+                response,
+                HttpBody.stream(
+                  Stream.interruptWhen(response.body.stream, invalidated),
+                  response.body.contentType,
+                  response.body.contentLength,
+                ),
+              )
+            : response,
+        ),
+      ),
+      invalidated.pipe(Effect.as(ended)),
+    );
 
 // Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
 const looksLikeProviderToken = (token: string) => token.length > 0 && !token.includes(".");
@@ -338,10 +370,18 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (request.headers.origin !== undefined) return HttpServerResponse.empty({ status: 403 });
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const awaitInvalidation = Option.getOrUndefined(clients)?.awaitInvalidation;
     return yield* httpEffect.pipe(
       withAuthenticatedBodyLimit,
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
+      admitted.client === undefined || awaitInvalidation === undefined
+        ? (effect) => effect
+        : cutOffWhen(
+            awaitInvalidation(admitted.client.sessionId),
+            // The same answer its next request would get, so the client signs in again.
+            unauthorized({ request, presentedToken: true, offerOAuth: true }),
+          ),
     );
   }) satisfies McpAuthMiddleware;
 }).pipe(Effect.withSpan("McpHttpServer.makeAuthMiddleware"));
