@@ -39,6 +39,7 @@ import * as ThreadManagement from "../ThreadManagementService.ts";
 import * as GoalLookRunner from "./GoalLookRunner.ts";
 import { goalLookThreadId } from "./goalLookThread.ts";
 import * as Groups from "./GroupService.ts";
+import { claimCheckingNews, readOwedCheckingNews } from "./GroupStore.ts";
 import { groupsAsUser } from "./GroupService.testkit.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -305,8 +306,11 @@ it.effect("posts each piece of news once, wherever a crash cut it short", () =>
       yield* sweep;
       yield* sql`DROP TRIGGER no_posts`;
       assert.lengthOf(yield* feed, 0);
+      const [owed] = yield* readOwedCheckingNews(sql, 0);
       yield* sweep;
       yield* sweep;
+      // Another server that also found it owed comes too late.
+      assert.isFalse(yield* claimCheckingNews(sql, owed!, "2026-12-02T14:00:00.000Z"));
       const [post, ...more] = yield* feed;
       assert.lengthOf(more, 0);
       assert.deepInclude(post, {
@@ -373,7 +377,10 @@ it.effect("ends the agent of a look that is over and puts its thread away", () =
       yield* run({ type: "group.stop-checking", groupId: goalId });
       // It has a minute to end its turn itself.
       assert.isTrue(yield* runner.sweep);
-      assert.equal((yield* looks)[0]?.archived, 0);
+      const { getThreadRecords } = yield* ThreadManagement.ThreadManagementService;
+      const [look] = yield* looks;
+      const running = ThreadManagement.latestActiveRun(yield* getThreadRecords(look!.id, ["runs"]));
+      assert.isDefined(running);
       yield* at(2, 12, 2);
       yield* runner.sweep;
       yield* runner.sweep;

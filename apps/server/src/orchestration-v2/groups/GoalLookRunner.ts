@@ -159,8 +159,7 @@ const make = Effect.gen(function* () {
     const refused = new GoalLookStartError({ reason: "results" });
     const target = yield* real(named);
     if (!path.isAbsolute(named) || Option.isNone(target)) return yield* refused;
-    const home = Option.getOrElse(yield* real(homeFolder), () => homeFolder);
-    if (holds(target.value, home)) return yield* refused;
+    // A path that holds the home folder holds Weavewing's folder in it, too.
     for (const own of [
       config.baseDir,
       config.stateDir,
