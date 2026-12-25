@@ -403,6 +403,8 @@ export const GoalKeepChecking = Schema.Struct({
     Schema.Struct({ at: IsoDateTime, reason: Schema.String.check(Schema.isMaxLength(280)) }),
   ),
   pending: Schema.optionalKey(GoalPendingLook),
+  /** The day the goal was last finished again. No look was due between its reopening and then. */
+  resumed: Schema.optionalKey(CalendarDate),
 });
 export type GoalKeepChecking = typeof GoalKeepChecking.Type;
 
@@ -445,7 +447,10 @@ export const Group = Schema.Struct({
   reportedSequence: Schema.optionalKey(NonNegativeInt),
   /** Offers for the user's eye that nobody has answered. They never wait for the user. */
   openReviews: Schema.optionalKey(Schema.Array(OpenGoalReview)),
-  /** Only on a finished goal the user keeps checking. A client that cannot read it shows none. */
+  /**
+   * On a goal the user keeps checking. While the goal is open again nobody looks, but what was
+   * found stays. A client that cannot read it shows none.
+   */
   keepChecking: ForwardCompatibleOptional(GoalKeepChecking),
   /** When and by whom a goal was last confirmed or updated. Absent until the first one. */
   confirmed: Schema.optionalKey(GroupConfirmation),

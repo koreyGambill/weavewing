@@ -31,6 +31,8 @@ export const GoalCheckingEntry = Schema.Struct({
     "look-missed",
     "answered",
     "ended",
+    /** The goal went away or was dropped, not by the user, while something was wrong with it. */
+    "removed-while-wrong",
   ]),
   /** Null once nothing checks the goal any more. */
   after: Schema.NullOr(GoalKeepChecking),
@@ -72,19 +74,66 @@ interface Change {
 
 type Days = GoalKeepChecking["days"];
 
-const dayAfter = (day: string) =>
-  DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(`${day}T00:00:00Z`), { days: 1 }));
+const addDays = (day: string, days: number) =>
+  DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(`${day}T00:00:00Z`), { days }));
+/** Either way, because the clock can be set back while a look runs. */
+const isOverLimit = (startedAt: string, now: string) =>
+  Math.abs(Date.parse(now) - Date.parse(startedAt)) >= LOOK_LIMIT_MS;
 
 const unsureStreak = (days: Days) =>
   days.slice(days.findLastIndex(({ verdict }) => verdict !== "unsure") + 1);
 
-/** Adds the day's verdict. Days since the last one on which no look ran count as not sure. */
-function withDay(current: Days, day: string, verdict: GoalLookVerdict): Days {
+/**
+ * Adds the day's verdict. Days since the last one on which a look was due but none ran count as
+ * not sure.
+ */
+function withDay(
+  { days: current, resumed = "" }: GoalKeepChecking,
+  day: string,
+  verdict: GoalLookVerdict,
+): Days {
   const days = current.filter((entry) => entry.day !== day);
-  const gaps: Array<Days[number]> = [];
-  for (let gap = dayAfter(days.at(-1)?.day ?? day); gap < day; gap = dayAfter(gap))
-    gaps.push({ day: gap, verdict: "unsure" });
-  return [...days, ...gaps, { day, verdict }].slice(-MAX_GOAL_LOOK_DAYS);
+  const last = days.at(-1)?.day ?? day;
+  const added: Array<Days[number]> = [{ day, verdict }];
+  for (
+    let gap = addDays(day, -1);
+    gap > last && gap >= resumed && added.length < MAX_GOAL_LOOK_DAYS;
+    gap = addDays(gap, -1)
+  )
+    added.unshift({ day: gap, verdict: "unsure" });
+  return [...days, ...added].slice(-MAX_GOAL_LOOK_DAYS);
+}
+
+/**
+ * Leaves out what a clock that ran far ahead stored for later days. One day ahead is kept, because
+ * a small correction must not repeat a day.
+ */
+function withoutFuture(current: GoalKeepChecking, today: string): GoalKeepChecking {
+  const isAhead = (day = "") => day > addDays(today, 1);
+  const { pending, ...rest } = current;
+  const kept = isAhead(current.days.at(-1)?.day)
+    ? { ...rest, days: current.days.filter(({ day }) => day <= today) }
+    : rest;
+  if (pending === undefined) return kept;
+  if (!isAhead(pending.day)) return { ...kept, pending };
+  return kept.state === "second-look" ? { ...kept, state: "quiet" } : kept;
+}
+
+/**
+ * What a change of the goal's status leaves of its watch. A look that was under way when the goal
+ * was reopened gets a new id and waits, so that nothing found before counts afterwards.
+ */
+export function checkingAfterStatus(
+  current: GoalKeepChecking,
+  isDone: boolean,
+  now: string,
+  freshId: string,
+): GoalKeepChecking {
+  if (isDone) return { ...current, resumed: checkingClock(DateTime.makeUnsafe(now)).day };
+  const { pending, ...rest } = current;
+  if (pending === undefined) return current;
+  const { startedAt: _startedAt, ...waiting } = pending;
+  return { ...rest, pending: { ...waiting, id: freshId } };
 }
 
 /** Settles the pending look. Only a second look that agrees turns a goal red. */
@@ -114,7 +163,7 @@ function settle(
         },
       },
     };
-  const days = withDay(current.days, look.day, verdict);
+  const days = withDay(current, look.day, verdict);
   if (verdict === "fine") return { next: { ...to("quiet"), days } };
   // What is known to be wrong stays so until a look finds it well.
   if (current.state === "wrong") return { next: { ...rest, days } };
@@ -187,22 +236,22 @@ type CheckingPlan =
 
 /** What is due now. Decide it in the transaction that stores `next`, so that a look starts once. */
 export function planLook(
-  current: GoalKeepChecking,
+  stored: GoalKeepChecking,
   clock: CheckingClock,
   freshId: () => string,
 ): CheckingPlan {
-  if (current.state === "paused") return { kind: "wait" };
+  if (stored.state === "paused") return { kind: "wait" };
+  const current = withoutFuture(stored, clock.day);
   const { pending } = current;
   let settled: Change = { next: current };
   if (pending !== undefined) {
-    const since = (time: string) => Date.parse(clock.now) - Date.parse(time);
+    const overdueBy = Date.parse(clock.now) - Date.parse(pending.dueAt);
     const isMissed =
       pending.startedAt === undefined
-        ? clock.day > pending.day && clock.dailyTime && since(pending.dueAt) >= LOOK_LIMIT_MS
-        : // A clock that was set back must not keep a look running forever.
-          Math.abs(since(pending.startedAt)) >= LOOK_LIMIT_MS;
+        ? clock.day > pending.day && clock.dailyTime && overdueBy >= LOOK_LIMIT_MS
+        : isOverLimit(pending.startedAt, clock.now);
     if (!isMissed) {
-      if (pending.startedAt !== undefined || since(pending.dueAt) < 0) return { kind: "wait" };
+      if (pending.startedAt !== undefined || overdueBy < 0) return { kind: "wait" };
       const start = { ...pending, startedAt: clock.now };
       return { kind: "changed", next: { ...current, pending: start }, start };
     }
@@ -219,7 +268,7 @@ export function planLook(
   return pending === undefined ? { kind: "wait" } : { kind: "changed", ...settled };
 }
 
-/** Records an answer, once, and only for the look that is running. */
+/** Records an answer, once, and only for the look that is running and within its time limit. */
 export function recordLookAnswer(
   current: GoalKeepChecking | undefined,
   said: Omit<GoalLookAnswer, "look">,
@@ -229,6 +278,7 @@ export function recordLookAnswer(
   const look = current?.pending;
   if (current === undefined || look?.id !== said.lookId || look.startedAt === undefined)
     return { kind: "late" };
+  if (isOverLimit(look.startedAt, said.at)) return { kind: "late" };
   const answers = [...current.answers, { ...said, look: look.look }].slice(-MAX_GOAL_LOOK_ANSWERS);
   return {
     kind: "recorded",

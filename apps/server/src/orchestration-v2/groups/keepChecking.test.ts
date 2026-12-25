@@ -239,10 +239,33 @@ it("two watchs on one database start one look", () => {
   assert.deepEqual(watch.looks, ["first"]);
 });
 
-it("a clock set back does not repeat a day", () => {
+it("a clock set back repeats no day, but one that jumped far ahead stops no look", () => {
   const watch = new Watch();
-  watch.day(5, "fine");
+  watch.day(4, "fine");
   assert.equal(watch.tick(clock(3)), "wait");
+  // Once with a second look left waiting there, once with a verdict.
+  for (const [n, verdict] of [
+    [5, "wrong"],
+    [6, "fine"],
+  ] as const) {
+    watch.day(20, verdict);
+    watch.tick(clock(n));
+    assert.equal(watch.state!.state, "quiet");
+    watch.day(n, "fine");
+    assert.deepEqual(watch.state!.days.at(-1), { day: day(n), verdict: "fine" });
+    assert.equal(watch.state!.state, "quiet");
+  }
+});
+
+it("an answer after the time limit counts for nothing, also before the next tick", () => {
+  const watch = new Watch();
+  watch.day(1, "wrong");
+  watch.tick(clock(1, "07:02"));
+  assert.equal(watch.say("wrong", clock(1, "07:47")), "late");
+  assert.equal(watch.state!.state, "second-look");
+  assert.deepEqual(watch.told, []);
+  watch.tick(clock(1, "07:48"));
+  assert.deepEqual(watch.state!.days.at(-1), { day: day(1), verdict: "unsure" });
 });
 
 it("the same answer twice counts once, and a different second one changes nothing", () => {
@@ -347,8 +370,11 @@ it("a false alarm is refused until the goal is red, and then drops a look that i
   watch.send(falseAlarm("The test's own file"), clock(2, "06:01"));
   assert.equal(watch.state!.state, "quiet");
   assert.equal(watch.say("wrong", clock(2, "06:02"), look), "late");
-  // The next one can know the reason, still on the same day.
+  // The day's look starts over once, and can know the reason.
   assert.equal(watch.tick(clock(2, "06:03")), "changed");
+  watch.say("fine", clock(2, "06:05"));
+  assert.equal(watch.tick(clock(2, "20:00")), "wait");
+  assert.deepEqual(watch.state!.days.at(-1), { day: day(2), verdict: "fine" });
 });
 
 it("the second false alarm stops the watch until the user starts it again", () => {

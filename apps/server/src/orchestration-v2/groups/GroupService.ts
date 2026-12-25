@@ -896,6 +896,29 @@ const make = Effect.gen(function* () {
             ...recording,
             ...(checkReporting === undefined ? {} : { checkReporting }),
           });
+          const kept = new Map(after.groups.map((group) => [group.id, group.keepChecking]));
+          for (const goal of before.groups) {
+            const arc = arcOf(before.groups, goal);
+            if (goal.keepChecking === undefined || kept.get(goal.id) !== undefined || !arc)
+              continue;
+            const isTold = goal.keepChecking.state === "wrong" && actor.kind !== "user";
+            yield* recordGroupChange(sql, {
+              type: GOAL_CHECKING_EVENT,
+              before,
+              after: before,
+              now,
+              actor,
+              checking: {
+                initiativeId: arc.id,
+                entry: {
+                  goalId: goal.id,
+                  step: isTold ? "removed-while-wrong" : "ended",
+                  after: null,
+                },
+              },
+              ...recording,
+            });
+          }
           // Imported goals bring their history with them; it is not news here.
           if (input.type === "dispatch")
             yield* recordGoalUpdates(sql, {
@@ -934,7 +957,7 @@ const make = Effect.gen(function* () {
   const stepLook = Effect.fn("GroupService.stepLook")(function* <A>(
     goalId: GroupId,
     decide: (
-      current: Group["keepChecking"],
+      goal: Group,
       clock: ReturnType<typeof checkingClock>,
     ) => { readonly entry?: Omit<GoalCheckingEntry, "goalId">; readonly result: A },
   ) {
@@ -944,7 +967,7 @@ const make = Effect.gen(function* () {
         const before = yield* list();
         const { goal, arc } = yield* ownGoal(before, goalId);
         const clock = checkingClock(yield* DateTime.now);
-        const decided = decide(goal.keepChecking, clock);
+        const decided = decide(goal, clock);
         result = decided.result;
         if (decided.entry === undefined) return { committed: false, sequence: before.sequence };
         const sequence = yield* recordGroupChange(sql, {
@@ -1083,9 +1106,9 @@ const make = Effect.gen(function* () {
     takeDueLook: Effect.fn("GroupService.takeDueLook")((goalId: GroupId) =>
       stepLook<{ readonly look?: GoalPendingLook; readonly news?: CheckingNews }>(
         goalId,
-        (current, clock) => {
-          if (current === undefined) return { result: {} };
-          const plan = planLook(current, clock, SecureRandom.uuidV4Unsafe);
+        ({ status, keepChecking }, clock) => {
+          if (keepChecking === undefined || status !== "done") return { result: {} };
+          const plan = planLook(keepChecking, clock, SecureRandom.uuidV4Unsafe);
           if (plan.kind === "wait") return { result: {} };
           if (plan.kind === "ended") return { entry: { step: "ended", after: null }, result: {} };
           const { next, start, news } = plan;
@@ -1102,8 +1125,12 @@ const make = Effect.gen(function* () {
     answerLook: Effect.fn("GroupService.answerLook")((goalId, said) =>
       stepLook<{ readonly kind: "recorded" | "repeat" | "late"; readonly news?: CheckingNews }>(
         goalId,
-        (current, { now }) => {
-          const answer = recordLookAnswer(current, { ...said, at: now }, SecureRandom.uuidV4Unsafe);
+        ({ keepChecking }, { now }) => {
+          const answer = recordLookAnswer(
+            keepChecking,
+            { ...said, at: now },
+            SecureRandom.uuidV4Unsafe,
+          );
           if (answer.kind !== "recorded") return { result: answer };
           const { kind, next, news } = answer;
           return {

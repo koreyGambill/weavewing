@@ -28,6 +28,7 @@ import {
 } from "@weave/contracts";
 
 import * as Schema from "effect/Schema";
+import { checkingAfterStatus } from "./keepChecking.ts";
 import { exceededDispatchModeLimit, type DispatchModes } from "../DispatchModeLimit.ts";
 
 const isGoalStatus = Schema.is(GoalStatus);
@@ -229,7 +230,7 @@ export class GroupDecision {
       ...(next.kind === "goal" && next.status === "blocked" && waitsForGoalId !== undefined
         ? { waitsForGoalId }
         : {}),
-      ...(next.kind === "goal" && next.status === "done" && keepChecking !== undefined
+      ...(next.kind === "goal" && next.status !== "dropped" && keepChecking !== undefined
         ? { keepChecking }
         : {}),
     };
@@ -936,10 +937,21 @@ export class GroupDecision {
           const failure = this.waitFailure(current.id, waitsForGoalId);
           if (failure !== undefined) return failure;
         }
+        const isDone = status === "done";
         if (current.status !== status)
           update({
             status,
             statusChangedAt: this.now,
+            ...(current.keepChecking !== undefined && isDone !== (current.status === "done")
+              ? {
+                  keepChecking: checkingAfterStatus(
+                    current.keepChecking,
+                    isDone,
+                    this.now,
+                    context.freshId,
+                  ),
+                }
+              : {}),
             ...(current.status === "paused" && status === "active" && context.actor.kind === "user"
               ? { userResumedAt: this.now }
               : {}),
