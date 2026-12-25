@@ -86,3 +86,35 @@ it("never paints a fold left over from taller content", async () => {
   await vi.waitFor(() => expect(painted.length).toBeGreaterThan(5));
   expect(new Set(painted)).toEqual(new Set(["false"]));
 });
+
+it("reads no height while a card that is not in a list mounts", async () => {
+  function Card() {
+    const { ref, tallEnough } = useTallEnoughToFold();
+    return (
+      <div aria-label="card" data-folded={tallEnough}>
+        <div ref={ref} style={{ height: "30rem" }} />
+      </div>
+    );
+  }
+  const readsWhileMounting: string[] = [];
+  let mounting = true;
+  const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!;
+  using _reads = vi
+    .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      if (mounting) readsWhileMounting.push(this.tagName);
+      return height.get!.call(this);
+    });
+  function Panel() {
+    useLayoutEffect(() => {
+      mounting = false;
+    }, []);
+    return <Card />;
+  }
+  const painted = recordPaintedFolds("card");
+  await using _screen = await render(<Panel />, { router: false }); // renders no links
+
+  await vi.waitFor(() => expect(painted.length).toBeGreaterThan(5));
+  expect(new Set(painted)).toEqual(new Set(["true"]));
+  expect(readsWhileMounting).toEqual([]);
+});

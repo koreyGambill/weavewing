@@ -240,9 +240,11 @@ const TIMELINE_LIST_FADE_HEADER = (
 function TimelineListFooter({
   composerInset,
   onGrow,
+  syncStatus,
   children,
 }: {
   readonly composerInset: number;
+  readonly syncStatus: ReactNode;
   readonly onGrow: (() => void) | undefined;
   readonly children?: ReactNode;
 }) {
@@ -261,6 +263,10 @@ function TimelineListFooter({
   return (
     <div>
       <div ref={contentRef}>{children}</div>
+      {/* Comes and goes within a second, so it lies over the space kept for the composer. */}
+      <div className="relative">
+        <div className="absolute inset-x-0 top-0">{syncStatus}</div>
+      </div>
       <div aria-hidden style={{ height: composerInset }} />
       <div aria-hidden className="h-3 sm:h-4" />
     </div>
@@ -339,6 +345,8 @@ interface MessagesTimelineProps {
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
   footer?: ReactNode;
+  /** A sync line after everything else, which must not move the rows as it comes and goes. */
+  syncStatus?: ReactNode;
 
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
@@ -481,6 +489,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   providerStartingLabel = null,
   worktreeSetup = null,
   footer = null,
+  syncStatus = null,
   onCancelWorktreeSetup,
   retryableWorkspacePreparationRunIds = EMPTY_RUN_IDS,
   onRetryWorkspacePreparation,
@@ -1072,7 +1081,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !isWorking &&
     parentThreadLink === null &&
     historyControls === undefined &&
-    footer === null;
+    footer === null &&
+    syncStatus === null;
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !showsEmptyState, listIdentityKey),
   );
@@ -1875,6 +1885,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
       onGrow={inFlow ? undefined : onFooterGrow}
+      syncStatus={syncStatus}
     >
       {footer}
       {unmatchedPendingApprovals.length > 0 ? (
@@ -1971,7 +1982,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   keyExtractor={keyExtractor}
                   getItemType={getItemType}
                   renderItem={renderItem}
-                  estimatedItemSize={90}
+                  // Close to the average row. A lower guess mounts more rows before the first paint.
+                  estimatedItemSize={rememberedPosition?.atEnd === false ? 90 : 190}
                   initialScrollAtEnd={
                     !findActive && citationRequest === null && rememberedPosition?.atEnd !== false
                   }

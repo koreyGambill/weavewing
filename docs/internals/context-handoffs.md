@@ -113,7 +113,8 @@ pending record's stored `history.carry`. Without any carry record, delivery keep
 fork, merge-back, rewind-summary and side-chat records deliver as they did before carries existed:
 
 Every delivered item is a heading that names its sender, then its text as one `quotedText` line,
-the format the chat replay after a compaction uses, so no item can pass for a message from the user. A summary names its writer and is quoted the same way.
+the format the chat replay after a compaction uses, so no item can pass for a message from the user. When the user did not write an item, a line after
+its quote says so again. A summary names its writer and is quoted the same way.
 
 - `messages` uses `selectHistory`: the user's newest messages in a share reserved for them, the
   latest request and answer and the first request, then conversation newest first, then tool output
