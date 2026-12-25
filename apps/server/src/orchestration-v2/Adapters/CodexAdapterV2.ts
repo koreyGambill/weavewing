@@ -8126,13 +8126,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const home = yield* resolveCodexHomeLayout(
             withEnvironmentCodexHome(launchSettings, environment),
           ).pipe(Effect.provideService(Path.Path, path));
+          const granted = [cwd, ...(ownPolicy?.readOnlyRoots ?? grant?.readablePaths ?? [])];
           const [git, programPaths, weaveData] = yield* Effect.all([
             findGitFolder(cwd),
             codexProgramPaths(launchSettings.binaryPath, environment),
-            weaveDataPaths(cwd, serverConfig),
+            weaveDataPaths(cwd, granted, serverConfig),
           ]).pipe(
             Effect.provideService(Path.Path, path),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
+          );
+          const projects = [cwd, ...(git?.checkouts ?? [])];
+          // Codex looks a project up by its real path.
+          const realProjects = yield* Effect.forEach(projects, (folder) =>
+            fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder)),
           );
           return {
             ...resolved,
@@ -8143,10 +8149,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               config: resolved.config,
               lock: {
                 readablePaths: [
-                  cwd,
+                  ...granted,
                   ...(git === undefined ? [] : [git.gitFolder]),
                   ...programPaths,
-                  ...(ownPolicy?.readOnlyRoots ?? grant?.readablePaths ?? []),
                 ],
                 unreadablePaths: [
                   path.join(home.sharedHomePath, "auth.json"),
@@ -8156,7 +8161,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   serverConfig.secretsDir,
                   ...weaveData,
                 ],
-                untrustedProjects: [...new Set([cwd, ...(git?.checkouts ?? [])])],
+                untrustedProjects: [...new Set([...projects, ...realProjects])],
               },
             }),
           };
