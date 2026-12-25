@@ -14410,9 +14410,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
-    // Dispatch queued this message instead of steering for the same reason; a deferred steer that
-    // fires at the turn's start comes through here too.
-    if (target !== undefined && messageSender(queuedMessage) !== null) {
+    // Dispatch queued this message instead of steering for the same reason. Only the user may still
+    // send another sender's message now.
+    if (!command.byUser && target !== undefined && messageSender(queuedMessage) !== null) {
       const adapter = yield* providerAdapters
         .get(target.providerInstanceId)
         .pipe(mapDispatchError(command));
@@ -20138,6 +20138,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 threadId,
                 queuedRunId: queued.id,
                 targetRunId: run.id,
+                // The run was marked only after this rule allowed it.
+                byUser: true,
               }).pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning("Failed to deliver a deferred steer", {

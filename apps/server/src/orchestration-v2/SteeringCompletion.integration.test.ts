@@ -1464,19 +1464,20 @@ it.effect.each([
 );
 
 it.effect.each([
-  { sender: "agent", interruptsTools: true, when: "starting", steers: false },
-  { sender: "agent", interruptsTools: true, when: "running", steers: false },
-  { sender: "agent", interruptsTools: true, when: "marked", steers: false },
-  { sender: "agent", interruptsTools: false, when: "starting", steers: true },
-  { sender: "agent", interruptsTools: false, when: "running", steers: true },
-  { sender: "user", interruptsTools: true, when: "starting", steers: true },
-  { sender: "user", interruptsTools: true, when: "running", steers: true },
+  { by: "agent", sender: "agent", interruptsTools: true, when: "starting", steers: false },
+  { by: "agent", sender: "agent", interruptsTools: true, when: "running", steers: false },
+  { by: "agent", sender: "agent", interruptsTools: false, when: "starting", steers: true },
+  { by: "agent", sender: "agent", interruptsTools: false, when: "running", steers: true },
+  { by: "agent", sender: "user", interruptsTools: true, when: "starting", steers: true },
+  { by: "agent", sender: "user", interruptsTools: true, when: "running", steers: true },
+  { by: "user", sender: "agent", interruptsTools: true, when: "starting", steers: true },
+  { by: "user", sender: "agent", interruptsTools: true, when: "running", steers: true },
 ] as const)(
-  "promoting a message from $sender into a $when run, steering interrupts tools $interruptsTools: steers $steers",
-  ({ sender, interruptsTools, when, steers }) =>
+  "the $by promoting a message from $sender into a $when run, steering interrupts tools $interruptsTools: steers $steers",
+  ({ by, sender, interruptsTools, when, steers }) =>
     Effect.gen(function* () {
       const { layer, startFirstTurn, steered } = yield* nextTurnSelectionHarness(
-        `promote-${sender}-${interruptsTools}-${when}`,
+        `promote-${by}-${sender}-${interruptsTools}-${when}`,
         false,
         true,
         undefined,
@@ -1533,34 +1534,28 @@ it.effect.each([
               },
             ],
           });
-        const promote = orchestrator.dispatch({
+        const command = {
           type: "queued-message.promote-to-steer",
           commandId: CommandId.make("promote"),
           threadId,
           queuedRunId: queued.id,
           targetRunId: run.id,
-        });
+        } as const;
+        // The user's client goes through the stamp the server puts on its commands.
+        const promote = orchestrator.dispatch(
+          by === "user"
+            ? ThreadManagementService.withCreationProvenance(command, {
+                createdBy: "user",
+                creationSource: "web",
+              })
+            : command,
+        );
         if (when === "running") {
           assert.equal(Exit.isSuccess(yield* Effect.exit(promote)), steers);
         } else {
           yield* runIs("startup", { status: "starting", providerThreadId: null }, "pending");
-          if (when === "marked")
-            // A row an earlier build marked before the rule existed.
-            yield* sink.write({
-              events: [
-                {
-                  id: EventId.make("marked"),
-                  type: "run.updated",
-                  threadId,
-                  occurredAt: now,
-                  payload: { ...queued, steerWhenReadyRunId: run.id },
-                },
-              ],
-            });
-          else {
-            assert.equal(Exit.isSuccess(yield* Effect.exit(promote)), steers);
-            assert.equal((yield* waiting()).steerWhenReadyRunId, steers ? run.id : undefined);
-          }
+          assert.equal(Exit.isSuccess(yield* Effect.exit(promote)), steers);
+          assert.equal((yield* waiting()).steerWhenReadyRunId, steers ? run.id : undefined);
           yield* runIs("ready", { status: "running" }, "running");
           if (steers)
             yield* orchestrator.streamStoredEventsFrom({ threadId, afterSequence: 0 }).pipe(

@@ -449,7 +449,7 @@ Sends a message to any ordinary or delegated thread in the environment:
 - `queue` creates a separate follow-up run after active work;
 - `steer` requires a steerable active provider turn. On Claude and Cursor, whose steering cancels
   running tools, `steer` and `auto` queue the message instead. `queuedUntil` in the result says what
-  it waits for. Promoting a queued message there fails unless the user wrote it; and
+  it waits for. An agent can promote a queued message there only if the user wrote it; and
 - `restart` requires an active provider turn and uses the orchestrator's
   interrupt-and-restart path. On a provider that can stop a turn and queue
   messages but not restart a turn with new input, it stops the turn and queues
