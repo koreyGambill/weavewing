@@ -70,7 +70,8 @@ and `thread/fork` config, with the provider-session token in an
 Code Mode yields a script after about 30 seconds, so the model polls a blocking
 `weave_thread_wait` or `delegate_task` with `mode: "wait"`, resending its context
 on each poll. The second entry makes both direct tool calls, like Codex's own
-wait tools. Codex reports calls as `<server>.<tool>`, so
+wait tools. The `weave_direct_tools` context entry says so, because some models
+otherwise search Code Mode only and report the tools missing. Codex reports calls as `<server>.<tool>`, so
 `packages/shared/src/weaveMcpToolPresentation.ts` must resolve both server names.
 Tool display and pending-work detection depend on it.
 

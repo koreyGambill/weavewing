@@ -12,6 +12,10 @@ import {
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 
+/** CodexAdapterV2 keeps these tools out of Code Mode, where Codex looks for every other Weave tool. */
+const WEAVE_DIRECT_TOOL_INSTRUCTIONS =
+  "Weave tools in your `mcp__weave_direct` namespace, such as `delegate_task`, are never in `ALL_TOOLS` or on `tools`. Call them directly, outside `exec`.";
+
 export interface WeaveToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
@@ -53,6 +57,7 @@ export function buildCodexAdditionalContext(
         { kind: "application" as const, value: section },
       ]),
     ),
+    weave_direct_tools: { kind: "application", value: WEAVE_DIRECT_TOOL_INSTRUCTIONS },
     weave_runtime: {
       kind: "application",
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),

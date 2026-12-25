@@ -81,6 +81,14 @@ describe("Codex orchestration context", () => {
   });
 });
 
+describe("Codex direct tools", () => {
+  it("says where the tools are that Code Mode does not have", () => {
+    const { value } = buildCodexAdditionalContext({ model: "gpt-6-luna" }).weave_direct_tools!;
+
+    NodeAssert.match(value, /`mcp__weave_direct`.*outside `exec`/);
+  });
+});
+
 describe("Codex device context", () => {
   it("adds the shared device block only when the session holds device access", () => {
     const tools = (device: boolean) =>
