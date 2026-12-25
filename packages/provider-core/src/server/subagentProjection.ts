@@ -187,6 +187,10 @@ export function makeSubagentConversationArtifacts(input: {
 /** What a delegated task records when its turn completed with no text, or with only a reaction. */
 export const SUBAGENT_NO_RESULT = "Child task ended without a result.";
 
+/** What it records instead when its first turn only acknowledged the task. */
+export const SUBAGENT_NEVER_STARTED =
+  "The helper never started: it only acknowledged its task. Send it again, or do it yourself.";
+
 /** A delegated result, led by a note when the provider reported running another model than requested. */
 export function withExecutedModelNote(
   result: string,
@@ -261,7 +265,7 @@ export const taskResultText = (
 export const subagentEndedWithoutResult = (status: string, result: string | null): boolean =>
   status === "completed" &&
   result !== null &&
-  subagentReportText(result, status) === SUBAGENT_NO_RESULT;
+  [SUBAGENT_NO_RESULT, SUBAGENT_NEVER_STARTED].includes(subagentReportText(result, status));
 
 /** Tells the parent that a report may not be the last word: a helper can forget to mark a job. */
 export function unawaitedJobsNote(

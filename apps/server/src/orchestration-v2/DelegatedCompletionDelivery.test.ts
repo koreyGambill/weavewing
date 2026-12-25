@@ -5588,17 +5588,18 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       { origin: "first task", text: "[react 1:ack]", ended: true },
       { origin: "first task", text: null, ended: true },
       { origin: "first task", text: "[react 1:ack]", page: "Retry chart", ended: false },
+      { origin: "first task", text: "[react 1:ack]", tool: "Read", ended: true },
       { origin: "follow-up", reply: "expected" as const, text: "[react 1:ack]", ended: true },
       { origin: "follow-up", reply: "not expected" as const, text: "[react 1:ack]", ended: false },
       { origin: "follow-up", reply: "not expected" as const, text: null, ended: false },
     ])(
       "tells the parent when a task ends without a result: %j",
-      ({ origin, reply, text, page, ended }) =>
+      ({ origin, reply, text, page, tool, ended }) =>
         Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const eventSink = yield* EventSink.EventSinkV2;
           const now = yield* DateTime.now;
-          const name = `no-result-${origin}-${reply}-${text}-${page}`;
+          const name = `no-result-${origin}-${reply}-${text}-${page}-${tool}`;
           const parentThreadId = ThreadId.make(`thread:${name}`);
           const projectId = ProjectId.make(`project:${name}`);
           const parentRunId = RunId.make(`run:${name}`);
@@ -5654,7 +5655,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           if (origin === "first task") {
             const events = answer(child.childThreadId, child.childRunId);
             if (events.length > 0) yield* eventSink.write({ events });
-            if (page !== undefined)
+            if ((page ?? tool) !== undefined)
               yield* eventSink.write({
                 events: [
                   {
@@ -5679,9 +5680,11 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                       startedAt: now,
                       completedAt: now,
                       updatedAt: now,
-                      toolName: "mcp__weave__html_render",
+                      toolName: tool ?? "mcp__weave__html_render",
                       input: {},
-                      output: { htmlRender: { attachmentId: "page", title: page, height: 300 } },
+                      output: tool ?? {
+                        htmlRender: { attachmentId: "page", title: page, height: 300 },
+                      },
                     },
                   },
                 ],
@@ -5733,6 +5736,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           const wake = Orchestrator.delegatedCompletionWakeDetail([taskId], [task]);
           assert.equal(wake.includes(`(${taskId}) [ended without a result]`), ended, wake);
           assert.equal(wake.includes(`(${taskId}) [completed]`), !ended, wake);
+          // Only a first turn that did nothing but acknowledge its task never started.
+          assert.equal(
+            wake.includes("The helper never started"),
+            origin === "first task" && text !== null && page === undefined && tool === undefined,
+            wake,
+          );
           if (page !== undefined)
             assert.include(
               wake,
