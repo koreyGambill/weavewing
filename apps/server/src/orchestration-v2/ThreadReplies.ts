@@ -1,5 +1,6 @@
 import {
   isReactionOnlyAssistantText,
+  numberedTurnOrigins,
   parseAssistantReactions,
 } from "@weave/shared/messageReactions";
 import { senderParent } from "./senderParent.ts";
@@ -16,6 +17,7 @@ import {
   MessageId,
   type OrchestrationV2Notification,
   type OrchestrationV2Run,
+  type RunId,
   ThreadId,
   isChildThread,
 } from "@weave/contracts";
@@ -140,6 +142,31 @@ const make = Effect.gen(function* () {
       : `${text.slice(0, REPLY_TEXT_LIMIT)}\n\n[Cut off. Read the rest with weave_thread_read.]`;
   });
 
+  /** Whether the thread already sent the asker a message that names this one in `replyTo`. */
+  const answered = (senderThreadId: ThreadId, messageId: MessageId) =>
+    sql`
+      SELECT 1 FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${senderThreadId} AND role = 'user'
+        AND json_extract(payload_json, '$.origin.replyToMessageId') = ${messageId}
+      LIMIT 1
+    `.pipe(Effect.map((rows) => rows.length > 0));
+
+  /** Whether the run's reaction line acknowledges the request by its number in that turn. */
+  const acknowledged = Effect.fn("ThreadReplies.acknowledged")(function* (
+    request: ThreadReplyRequest,
+    run: OrchestrationV2Run,
+    reactions: ReadonlyMap<number, unknown>,
+  ) {
+    if (reactions.size === 0) return false;
+    const ids = run.inputMessageIds ?? [run.userMessageId];
+    const { messages } = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
+      messageIds: ids,
+    });
+    return numberedTurnOrigins(
+      ids.flatMap((id) => messages.find((message) => message.id === id) ?? []),
+    ).some(({ message, index }) => message.id === request.messageId && reactions.has(index));
+  });
+
   const markDelivered = (request: ThreadReplyRequest) =>
     DateTime.now.pipe(
       Effect.flatMap(
@@ -159,13 +186,22 @@ const make = Effect.gen(function* () {
     if (sender.thread.deletedAt !== null || sender.thread.archivedAt !== null) {
       return yield* markDelivered(request);
     }
+    if (yield* answered(request.senderThreadId, request.messageId))
+      return yield* markDelivered(request);
     const target = yield* threads.getThreadRecords(request.targetThreadId, []);
     const outcome = "run" in ended ? outcomeOf(ended.run) : "failed";
-    const reply = "run" in ended ? yield* replyText(request.targetThreadId, ended.run) : "";
-    const parsed = parseAssistantReactions(reply);
-    const reactionOnly = isReactionOnlyAssistantText(reply);
-    // Reaction-only replies close the request so recovery never wakes the sender.
-    if (reactionOnly && outcome === "completed") return yield* markDelivered(request);
+    let answer = "";
+    if ("run" in ended && outcome === "completed") {
+      const reply = yield* replyText(request.targetThreadId, ended.run);
+      const { body, reactions } = parseAssistantReactions(reply);
+      // An acknowledged request closes, so recovery never wakes the sender.
+      if (
+        isReactionOnlyAssistantText(reply) ||
+        (yield* acknowledged(request, ended.run, reactions))
+      )
+        return yield* markDelivered(request);
+      answer = body;
+    }
     const status =
       "gone" in ended
         ? ended.gone
@@ -207,7 +243,7 @@ const make = Effect.gen(function* () {
           : {}),
         ...(parent === undefined ? {} : { parent }),
       },
-      text: reactionOnly || reply.length === 0 ? `${status}.` : parsed.body,
+      text: answer || `${status}.`,
       notification: {
         source: { kind: "thread_reply", threadId: request.targetThreadId },
         outcome,
@@ -221,7 +257,7 @@ const make = Effect.gen(function* () {
     yield* markDelivered(request);
   });
 
-  /** Waits out the request's run and the work it awaits, then delivers its outcome. */
+  /** Waits out the run that read the request, not the helpers it leaves running. */
   const follow = Effect.fn("ThreadReplies.follow")(function* (request: ThreadReplyRequest) {
     while (true) {
       const located = yield* locate(request);
@@ -232,7 +268,6 @@ const make = Effect.gen(function* () {
           threadId: request.targetThreadId,
           ...(located.runId === null ? {} : { runId: located.runId }),
           timeoutMs: FOLLOW_WAIT_MS,
-          untilDelegatedWorkSettled: true,
         })
         .pipe(
           Effect.catchTags({
@@ -245,9 +280,8 @@ const make = Effect.gen(function* () {
       // A queued message promoted to a steer moves to the running turn.
       const after = yield* locate(request);
       if (after.gone === undefined && after.runId !== located.runId) continue;
-      const run = waited.resultRun ?? waited.run;
-      if (run === null) return yield* deliver(request, { gone: "has no run to reply from" });
-      return yield* deliver(request, { run });
+      if (waited.run === null) return yield* deliver(request, { gone: "has no run to reply from" });
+      return yield* deliver(request, { run: waited.run });
     }
   });
 
@@ -281,8 +315,8 @@ const make = Effect.gen(function* () {
     answer: string,
   ) {
     const parsed = parseAssistantReactions(answer);
-    const reactionOnly = isReactionOnlyAssistantText(answer);
-    if (reactionOnly && outcome === "completed") return yield* markDelivered(request);
+    if (outcome === "completed" && isReactionOnlyAssistantText(answer))
+      return yield* markDelivered(request);
     const sender = yield* threads.getThreadRecords(request.senderThreadId, []);
     if (sender.thread.deletedAt !== null || sender.thread.archivedAt !== null)
       return yield* markDelivered(request);
@@ -299,7 +333,7 @@ const make = Effect.gen(function* () {
         environmentId: remote.environmentId,
       },
       text:
-        reactionOnly || answer.length === 0
+        answer.length === 0
           ? `${outcome === "completed" ? "finished" : outcome === "failed" ? "failed" : "was stopped"}.`
           : parsed.body,
       notification: {
@@ -319,12 +353,13 @@ const make = Effect.gen(function* () {
     yield* markDelivered(request);
   });
 
-  const followRemote = Effect.fn("ThreadReplies.followRemote")(function* (
+  /** Replies from the run, or returns the run its message moved to meanwhile. */
+  const followRemoteRun = Effect.fn("ThreadReplies.followRemoteRun")(function* (
     request: ThreadReplyRequest,
     remote: RemoteRequest,
-    accepted?: OrchestratorMcpThreadSendResult,
+    messageId: MessageId,
+    runId: RunId,
   ) {
-    const sent = accepted ?? (yield* sendThere(remote));
     let ended;
     do {
       ended = yield* remoteCall(
@@ -332,14 +367,17 @@ const make = Effect.gen(function* () {
         "weave_thread_wait",
         {
           threadId: request.targetThreadId,
-          runId: sent.runId,
+          runId,
           timeoutMs: 50_000,
-          untilDelegatedWorkSettled: true,
         },
         OrchestratorMcpThreadWaitResult,
       );
     } while (ended.timedOut);
-    const resultRunId = ended.resultRun?.runId ?? ended.runId;
+    if (yield* answered(request.senderThreadId, messageId)) {
+      yield* markDelivered(request);
+      return undefined;
+    }
+    let readBy = runId;
     let afterPosition: number | undefined;
     let answer = "";
     let title = "a thread";
@@ -357,9 +395,10 @@ const make = Effect.gen(function* () {
         OrchestratorMcpThreadReadResult,
       );
       title = read.thread.title.trim() || "a thread";
+      readBy = read.items.find((item) => item.messageId === messageId)?.runId ?? readBy;
       const candidates = read.items.filter(
         (item) =>
-          item.type === "assistant_message" && item.runId === resultRunId && item.text?.trim(),
+          item.type === "assistant_message" && item.runId === ended.runId && item.text?.trim(),
       );
       const item =
         candidates.findLast((item) => !isReactionOnlyAssistantText(item.text!)) ??
@@ -370,14 +409,26 @@ const make = Effect.gen(function* () {
       if (!read.hasMore || read.nextPosition === null) break;
       afterPosition = read.nextPosition;
     }
-    const status = ended.resultRun?.status ?? ended.status;
+    if (readBy !== runId) return readBy;
+    const { status } = ended;
     yield* deliverRemote(
       request,
       remote,
       status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled",
       title,
-      answer,
+      status === "completed" ? answer : "",
     );
+  });
+
+  const followRemote = Effect.fn("ThreadReplies.followRemote")(function* (
+    request: ThreadReplyRequest,
+    remote: RemoteRequest,
+    accepted?: OrchestratorMcpThreadSendResult,
+  ) {
+    const sent = accepted ?? (yield* sendThere(remote));
+    let runId: RunId | undefined = sent.runId;
+    while (runId !== undefined)
+      runId = yield* followRemoteRun(request, remote, sent.messageId, runId);
   });
 
   const isFinalRemoteFailure = (error: OrchestratorMcpFailure) =>

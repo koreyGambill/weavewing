@@ -465,6 +465,11 @@ and `steer` fails with `thread_not_sendable`. On Claude and Cursor both queue an
 while an approval waits. The same holds for a `/goal` command that would stop the turn. A
 refusal is final: a send to a linked environment is not retried after one.
 
+A send that asks for a reply gets the final answer of the turn that read it, as soon as that turn
+ends. Nothing is sent when that turn already answered with `replyTo` or acknowledged the message. A
+turn that failed or was stopped is reported as such. The reply does not wait for work the turn
+delegated; the thread sends a later result itself.
+
 The target runtime and interaction modes may not be broader than the caller's.
 Stable command and message IDs are derived from `clientRequestId` for
 idempotent retries.
