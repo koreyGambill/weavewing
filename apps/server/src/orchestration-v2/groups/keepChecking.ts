@@ -11,6 +11,8 @@ import {
   type GroupCommand,
   type GroupMembershipActor,
 } from "@weave/contracts";
+import * as NodeUtil from "node:util";
+
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -34,10 +36,70 @@ export const GoalCheckingEntry = Schema.Struct({
     /** The goal went away or was dropped, not by the user, while something was wrong with it. */
     "removed-while-wrong",
   ]),
-  /** Null once nothing checks the goal any more. */
-  after: Schema.NullOr(GoalKeepChecking),
+  /** What the step changed, as `checkingChange` gives it. Null once nothing checks the goal. */
+  change: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
 });
-export type GoalCheckingEntry = typeof GoalCheckingEntry.Type;
+type CheckingChange = typeof GoalCheckingEntry.Type.change;
+export interface CheckingStep {
+  readonly step: typeof GoalCheckingEntry.Type.step;
+  readonly after: GoalKeepChecking | null;
+}
+
+/** The lists that only grow, each with what tells its entries apart. */
+const LISTS = [
+  ["answers", "lookId", MAX_GOAL_LOOK_ANSWERS],
+  ["days", "day", MAX_GOAL_LOOK_DAYS],
+  ["falseAlarms", "at", FALSE_ALARMS],
+] as const;
+
+/**
+ * The fields a step changed, with only the new entries of a list and null for a field that went.
+ * A watch that starts over is given whole. Years of daily looks stay small this way.
+ */
+export function checkingChange(
+  before: GoalKeepChecking | undefined,
+  after: GoalKeepChecking | null,
+): CheckingChange {
+  if (after === null) return null;
+  if (before?.id !== after.id) return { ...after };
+  const past = new Map(Object.entries(before));
+  const next = new Map(Object.entries(after));
+  const change: Record<string, unknown> = {};
+  for (const key of new Set([...past.keys(), ...next.keys()]))
+    if (!NodeUtil.isDeepStrictEqual(past.get(key), next.get(key)))
+      change[key] = next.get(key) ?? null;
+  for (const [list] of LISTS)
+    if (list in change)
+      change[list] = after[list].filter(
+        (entry) => !before[list].some((old) => NodeUtil.isDeepStrictEqual(old, entry)),
+      );
+  return change;
+}
+
+/** Whether a client shows anything of the change. */
+export const isShownChange = (change: CheckingChange) =>
+  change === null || Object.keys(change).some((key) => key !== "pending");
+
+const decodeWatch = Schema.decodeUnknownOption(GoalKeepChecking);
+/** The watch that a goal's stored changes, oldest first, lead to. */
+export function replayChecking(changes: ReadonlyArray<CheckingChange>) {
+  let watch: Record<string, unknown> | null = null;
+  for (const change of changes) {
+    if (change === null || "id" in change) watch = change;
+    if (change === null || watch === null || "id" in change) continue;
+    const next: Record<string, unknown> = { ...watch, ...change };
+    for (const [list, key, kept] of LISTS) {
+      const entries = [watch[list], change[list] ?? []].flat() as Record<string, string>[];
+      const unique = new Map(entries.map((entry) => [entry[key]!, entry]));
+      next[list] = [...unique.values()]
+        .toSorted((a, b) => (list === "days" ? a.day!.localeCompare(b.day!) : 0))
+        .slice(-kept);
+    }
+    if (next.pending === null) delete next.pending;
+    watch = next;
+  }
+  return decodeWatch(watch);
+}
 
 type CheckingCommand = Extract<
   GroupCommand,
@@ -185,7 +247,7 @@ export function decideChecking(input: {
   readonly goal: Group;
   readonly clock: CheckingClock;
   readonly freshId: () => string;
-}): GroupError | Omit<GoalCheckingEntry, "goalId"> {
+}): GroupError | CheckingStep {
   const { command, actor, goal, clock, freshId } = input;
   const current = goal.keepChecking;
   if (actor.kind !== "user") return new GroupError({ reason: "checking-user-only" });

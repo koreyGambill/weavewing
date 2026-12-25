@@ -62,12 +62,11 @@ import {
 import {
   checkingClock,
   decideChecking,
-  GOAL_CHECKING_EVENT,
   isCheckingCommand,
   planLook,
   recordLookAnswer,
   type CheckingNews,
-  type GoalCheckingEntry,
+  type CheckingStep,
 } from "./keepChecking.ts";
 import { changesLead, GroupDecision, refusesProgram, reorganizesGroups } from "./GroupDecision.ts";
 import {
@@ -84,6 +83,7 @@ import {
   readPhaseResults,
   readRecordingTurn,
   readThreadAccess,
+  recordCheckingStep,
   recordGroupChange,
   requireOpenGoal,
   restoreLostChecking,
@@ -727,7 +727,7 @@ const make = Effect.gen(function* () {
           if (input.type === "dispatch" && checking !== undefined) {
             if (input.request.commands.length !== 1)
               return yield* new GroupError({ reason: "evidence-conflict" });
-            const { goal, arc } = yield* ownGoal(before, checking.groupId);
+            const { goal } = yield* ownGoal(before, checking.groupId);
             const clock = checkingClock(yield* DateTime.now);
             const decided = decideChecking({
               command: checking,
@@ -737,18 +737,15 @@ const make = Effect.gen(function* () {
               freshId: SecureRandom.uuidV4Unsafe,
             });
             if (isGroupError(decided)) return yield* decided;
-            const { step, after } = decided;
-            const sequence = yield* recordGroupChange(sql, {
-              type: GOAL_CHECKING_EVENT,
+            return yield* recordCheckingStep(sql, {
+              ...decided,
+              goal,
               command: { id: commandId, requestDigest },
               before,
-              after: before,
               now: clock.now,
               actor: input.actor,
-              checking: { initiativeId: arc.id, entry: { goalId: goal.id, step, after } },
               ...recording,
             });
-            return { committed: true, sequence };
           }
           const priorLeads = new Map(before.groups.map((group) => [group.id, group.leadThread]));
           const threadIds =
@@ -902,24 +899,15 @@ const make = Effect.gen(function* () {
           });
           const kept = new Map(after.groups.map((group) => [group.id, group.keepChecking]));
           for (const goal of before.groups) {
-            const arc = arcOf(before.groups, goal);
-            if (goal.keepChecking === undefined || kept.get(goal.id) !== undefined || !arc)
-              continue;
+            if (goal.keepChecking === undefined || kept.get(goal.id) !== undefined) continue;
             const isTold = goal.keepChecking.state === "wrong" && actor.kind !== "user";
-            yield* recordGroupChange(sql, {
-              type: GOAL_CHECKING_EVENT,
+            yield* recordCheckingStep(sql, {
+              goal,
+              step: isTold ? "removed-while-wrong" : "ended",
+              after: null,
               before,
-              after: before,
               now,
               actor,
-              checking: {
-                initiativeId: arc.id,
-                entry: {
-                  goalId: goal.id,
-                  step: isTold ? "removed-while-wrong" : "ended",
-                  after: null,
-                },
-              },
               ...recording,
             });
           }
@@ -963,26 +951,24 @@ const make = Effect.gen(function* () {
     decide: (
       goal: Group,
       clock: ReturnType<typeof checkingClock>,
-    ) => { readonly entry?: Omit<GoalCheckingEntry, "goalId">; readonly result: A },
+    ) => { readonly entry?: CheckingStep; readonly result: A },
   ) {
     let result: A | undefined;
     yield* commitGroupChange(
       Effect.gen(function* () {
         const before = yield* list();
-        const { goal, arc } = yield* ownGoal(before, goalId);
+        const { goal } = yield* ownGoal(before, goalId);
         const clock = checkingClock(yield* DateTime.now);
         const decided = decide(goal, clock);
         result = decided.result;
         if (decided.entry === undefined) return { committed: false, sequence: before.sequence };
-        const sequence = yield* recordGroupChange(sql, {
-          type: GOAL_CHECKING_EVENT,
+        return yield* recordCheckingStep(sql, {
+          ...decided.entry,
+          goal,
           before,
-          after: before,
           now: clock.now,
           actor: { kind: "system" },
-          checking: { initiativeId: arc.id, entry: { goalId, ...decided.entry } },
         });
-        return { committed: true, sequence };
       }),
     );
     return result!;

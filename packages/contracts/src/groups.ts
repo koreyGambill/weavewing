@@ -360,7 +360,7 @@ export const GoalLookAnswer = Schema.Struct({
   ),
 });
 export type GoalLookAnswer = typeof GoalLookAnswer.Type;
-/** The look that waits or runs. */
+/** The look that waits or runs. A client is not told of its start, so it cannot tell which. */
 export const GoalPendingLook = Schema.Struct({
   id: GoalLookId,
   look: GoalLookKind,

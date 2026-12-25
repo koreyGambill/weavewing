@@ -71,6 +71,7 @@ import * as QuestionTargets from "./QuestionTargets.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isDocumentSource = Schema.is(GroupDocumentSource);
 const isGroupHistoryInput = Schema.is(GroupHistoryInput);
 const environmentId = EnvironmentId.make("environment:replay");
@@ -4669,11 +4670,35 @@ it.effect("takes up a daily check again that an older server lost", () =>
     const restart = Effect.provide(Groups.GroupService, Groups.layer, { local: true });
     const lose = sql`UPDATE orchestration_group_projection
       SET payload_json = json_remove(payload_json, '$.keepChecking')`;
+    yield* at(2, 12);
     for (const groupId of [second, third]) {
       yield* run({ type: "group.set-status", groupId, status: "done" });
       yield* run({ type: "group.keep-checking", groupId, ...checking });
     }
+    // Found wrong, called a false alarm, looked at for weeks and found wrong again.
+    const look = Effect.fnUntraced(function* (verdict: "fine" | "wrong") {
+      const { look } = yield* groups.takeDueLook(second);
+      yield* groups.answerLook(second, {
+        lookId: look!.id,
+        verdict,
+        sentence: "Seen.",
+        evidence: [],
+      });
+    });
+    yield* look("wrong");
+    yield* at(2, 14);
+    yield* look("wrong");
+    yield* run({ type: "group.false-alarm", groupId: second, reason: "The test's own file" });
+    for (let day = 3; day < 20; day++) {
+      yield* at(day, 12);
+      yield* look("fine");
+    }
+    yield* at(20, 12);
+    yield* look("wrong");
+    yield* at(20, 14);
+    yield* look("wrong");
     const before = yield* groups.goal(second);
+    assert.equal(before?.keepChecking?.state, "wrong");
     yield* run({ type: "group.set-status", groupId: third, status: "dropped" });
     yield* run({ type: "group.set-status", groupId: third, status: "done" });
     yield* lose;
@@ -4707,5 +4732,44 @@ it.effect("runs no look for a goal whose home is another server", () =>
     assert.equal((yield* Effect.flip(groups.takeDueLook(second))).reason, "group-not-found");
     assert.equal((yield* Effect.flip(run(start))).reason, "group-not-found");
     assert.deepEqual(yield* groups.goal(second), before);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("stores and sends of a look only what it changed", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    const sql = yield* SqlClient.SqlClient;
+    let count = 0;
+    const run = (command: GroupCommand) =>
+      groups.dispatch({ commandId: CommandId.make(`small-${++count}`), commands: [command] });
+    yield* at(2, 12);
+    yield* run({ type: "group.set-status", groupId: second, status: "done" });
+    yield* run({ type: "group.keep-checking", groupId: second, ...checking });
+    const changes = yield* (yield* EventSinkV2).subscribeGroupChanges;
+    const sent = PubSub.takeUpTo(changes, 9).pipe(Effect.map((all) => all.length));
+    for (let day = 2; day < 12; day++) {
+      yield* at(day, 12);
+      const { look } = yield* groups.takeDueLook(second);
+      // Nobody sees that a look has started.
+      assert.equal(yield* sent, 0);
+      const said = { lookId: look!.id, verdict: "fine", sentence: "Seen.", evidence: [] } as const;
+      yield* groups.answerLook(second, said);
+      assert.equal(yield* sent, 1);
+    }
+    const [last] = yield* sql<{ readonly change: string }>`
+      SELECT json_extract(payload_json, '$.checking.change') AS change
+      FROM orchestration_group_events ORDER BY sequence DESC LIMIT 1
+    `;
+    const at11 = (yield* groups.goal(second))!.keepChecking!;
+    assert.deepEqual(yield* decodeJson(last!.change), {
+      answers: at11.answers.slice(-1),
+      days: at11.days.slice(-1),
+      pending: null,
+    });
+    const listed = yield* sql`
+      SELECT 1 FROM orchestration_initiative_history JOIN orchestration_group_events USING (sequence)
+      WHERE event_type = 'goal.checking'
+    `;
+    assert.equal(listed.length, 0);
   }).pipe(Effect.provide(layer)),
 );
