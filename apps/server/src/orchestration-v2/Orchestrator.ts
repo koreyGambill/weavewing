@@ -163,6 +163,7 @@ import {
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
 import { matchAdoptedHandoffs } from "./ApprovedSwitchAdoption.ts";
+import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import {
   delegatedCompletionNotification,
   notificationTurnItem,
@@ -242,6 +243,7 @@ import {
   endRunlessRootTurns,
   makeSubagentChildThread,
   subagentResultForRun,
+  SUBAGENT_NEVER_STARTED,
   SUBAGENT_NO_RESULT,
   deliveredResultText,
   subagentEndedWithoutResult,
@@ -17996,25 +17998,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { ...childRun, status: outcome },
       );
       const writtenAt = result.reportRun.completedAt;
-      const delivered =
+      const toolItems =
         result.text === SUBAGENT_NO_RESULT
-          ? deliveredResultText(
-              (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
-                turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
-                  (run) => run.id,
-                ),
-                turnItemTypes: ["dynamic_tool"],
-                turnItemStatuses: ["completed"],
-              })).turnItems.flatMap((item) => (item.type === "dynamic_tool" ? [item] : [])),
-              { threadId: childThreadId },
-            )
-          : undefined;
+          ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+              turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
+                (run) => run.id,
+              ),
+              turnItemTypes: ["dynamic_tool", "command_execution", "file_change"],
+            })).turnItems
+          : [];
+      const delivered = deliveredResultText(
+        toolItems.flatMap((item) =>
+          item.type === "dynamic_tool" && item.status === "completed" ? [item] : [],
+        ),
+        { threadId: childThreadId },
+      );
+      const neverStarted =
+        childRun.ordinal === 1 &&
+        toolItems.length === 0 &&
+        result.text === SUBAGENT_NO_RESULT &&
+        childResult.messages.some(({ text }) => isReactionOnlyAssistantText(text));
       const resultText =
         result.text !== SUBAGENT_NO_RESULT &&
         writtenAt !== null &&
         DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
           ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
-          : (delivered ?? taskResultText(task, result.text));
+          : neverStarted
+            ? SUBAGENT_NEVER_STARTED
+            : (delivered ?? taskResultText(task, result.text));
       const restartNotices =
         childRun.status === "cancelled" && !cancelled
           ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
