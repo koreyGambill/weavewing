@@ -244,6 +244,7 @@ import {
   subagentEndedWithoutResult,
   subagentReportText,
   taskResultText,
+  unawaitedJobsNote,
   withExecutedModelNote,
   delegatedTaskProgress,
   subagentThreadTitle,
@@ -18012,7 +18013,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...task,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
-        result: settledText,
+        result:
+          terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
+            ? `${settledText}${unawaitedJobsNote(childControls.providerThreads)}`
+            : settledText,
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.

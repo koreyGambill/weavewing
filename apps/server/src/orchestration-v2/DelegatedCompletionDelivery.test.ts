@@ -4981,12 +4981,14 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const asked = yield* parentSend({ name, parentThreadId, childThreadId });
         yield* turns.command(true, false);
         yield* turns.finish(asked, "REPORT");
-        assert.deepEqual(yield* tasks, ["REPORT"]);
+        const report =
+          "REPORT\n\nNote from Weavewing: 1 background job of this helper is still running and not marked as awaited. If the helper answers again, you get that answer too.";
+        assert.deepEqual(yield* tasks, [report]);
 
         const woken = yield* turns.wake();
         yield* turns.command(false);
         yield* turns.finish(woken, "THE JOB FAILED");
-        assert.deepEqual(yield* tasks, ["REPORT", "THE JOB FAILED"]);
+        assert.deepEqual(yield* tasks, [report, "THE JOB FAILED"]);
       }),
     );
 

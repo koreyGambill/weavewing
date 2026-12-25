@@ -263,6 +263,23 @@ export const subagentEndedWithoutResult = (status: string, result: string | null
   result !== null &&
   subagentReportText(result, status) === SUBAGENT_NO_RESULT;
 
+/** Tells the parent that a report may not be the last word: a helper can forget to mark a job. */
+export function unawaitedJobsNote(
+  providerThreads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
+  >,
+): string {
+  const jobs = providerThreads
+    .flatMap((thread) => thread.pendingBackgroundTasks ?? [])
+    .filter((task) => task.awaited === undefined && !backgroundWorkHoldsCompletion([task])).length;
+  if (jobs === 0) return "";
+  const running =
+    jobs === 1
+      ? "1 background job of this helper is"
+      : `${jobs} background jobs of this helper are`;
+  return `\n\nNote from Weavewing: ${running} still running and not marked as awaited. If the helper answers again, you get that answer too.`;
+}
+
 /** A child completion always carries a report or explains that none was supplied. */
 export function subagentReportText(text: string, status = "completed"): string {
   const { body } = parseAssistantReactions(text);
