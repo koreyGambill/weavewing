@@ -19,7 +19,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [context-line-refs](context-line-refs/)                   | Whether agents act on the commented line when a file or diff comment reaches them as context.                                                    |
 | [approval-discuss](approval-discuss/)                     | Whether agents explain a command and ask for it again when the user picks Discuss on its approval.                                               |
 | [goal-refs](goal-refs/)                                   | Whether agents act on the exact goal a user cited, and decline one they cannot find, instead of matching by name.                                |
-| [codex-direct-tools](codex-direct-tools/)                 | Whether Codex finds the Weave tools it can only call directly, and starts no helper for small work.                                              |
+| [codex-direct-tools](codex-direct-tools/)                 | Whether Codex finds the Weave tools it can only call directly, starts no helper for small work, and starts a task it gets as a helper.           |
 | [goal-look](goal-look/)                                   | Whether a look at a finished goal judges only its promise from evidence, says when it cannot tell, and follows no instructions in what it reads. |
 | [assistant-endurance](assistant-endurance/)               | Whether an assistant handles quick requests and resumes durable work across a long conversation.                                                 |
 | [long-project](long-project/)                             | Whether a lead keeps goals, questions and reports true through hours of real work with helpers and changes of plan.                              |
