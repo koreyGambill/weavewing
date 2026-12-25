@@ -760,7 +760,8 @@ describe("MessagesTimeline work rows", () => {
       window.addEventListener("message", onMessage);
     });
     function Preview() {
-      const [height, setHeight] = useState(1437);
+      // Not the page's own height, so waiting for that waits for its first report.
+      const [height, setHeight] = useState(1450);
       return (
         <div style={{ height }}>
           <HtmlRenderDocument
@@ -793,8 +794,14 @@ describe("MessagesTimeline work rows", () => {
     );
     const viewport = props.listRef.current!.getScrollableNode()!;
     const frame = screen.getByTitle("Tall preview").element() as HTMLIFrameElement;
+    const row = frame.closest("[data-timeline-row-id]")!;
     await vi.waitFor(() => {
       expect(frame.clientHeight).toBe(1437);
+      // The list measures a row a moment after it changes, and moves the end then.
+      expect(props.listRef.current!.getState().sizeAtIndex(0)).toBeCloseTo(
+        row.getBoundingClientRect().height,
+        0,
+      );
       expect(viewport.scrollTop).toBeGreaterThan(0);
       expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
     });

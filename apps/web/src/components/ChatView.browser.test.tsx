@@ -23,6 +23,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2PrepareSummaryHandoffError,
+  CommentId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -1973,6 +1974,194 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
     },
     { timeout: 5_000 },
   );
+});
+
+/** A thread whose last question is long enough to fold, with a short answer below it. */
+function threadEndingInLongMessage(name: string) {
+  const history = threadWithHistory(name, 6);
+  const text = Array.from({ length: 60 }, (_, line) => `Line ${line} of a long message`).join(
+    "\n\n",
+  );
+  return {
+    ...history,
+    items: history.items.map((item) =>
+      item.type === "user_message" && item.id === `${name}-user-5` ? { ...item, text } : item,
+    ),
+  };
+}
+
+const timelineScroller = () => document.querySelector(".messages-timeline-scroll")!;
+const timelineFromEnd = () => {
+  const { scrollHeight, clientHeight, scrollTop } = timelineScroller();
+  return scrollHeight - clientHeight - scrollTop;
+};
+
+/** Waits until the list has opened at its end; until then its rows are transparent. */
+async function expectOpenedAtEnd(threadId: ThreadId) {
+  const answer = page.getByText(`Answer 5 for ${threadId}.`);
+  await expect.element(answer).toBeVisible();
+  await vi.waitFor(() => {
+    expect(answer.element().checkVisibility({ opacityProperty: true })).toBe(true);
+    expect(timelineFromEnd()).toBeLessThan(2);
+  });
+}
+
+/** Opens the first thread in the whole app, with its styles, at the end. */
+async function openTimelineAtEnd(threads: ReadonlyArray<{ readonly id: ThreadId }>) {
+  const viewport = new AsyncDisposableStack();
+  const initialSize = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initialSize.width, initialSize.height));
+  await page.viewport(1280, 800);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
+  );
+  await router.load();
+  viewport.use(
+    await render(
+      <div style={{ height: 800 }}>
+        <style>{appCss}</style>
+        <AppRoot router={router} />
+      </div>,
+      { router: false },
+    ),
+  );
+  await expectOpenedAtEnd(threads[0]!.id);
+  return Object.assign(viewport, { router });
+}
+
+/** Starts a run in the thread; each call to the result grows its answer to that many lines. */
+async function startAnswer(threadId: ThreadId) {
+  const active = runningRun(threadId, `${threadId}-new`, 7, `${threadId}-new-user`);
+  await act(() => emitThreadEvent(threadId, { type: "run.created", payload: active }));
+  return async (...lengths: ReadonlyArray<number>) => {
+    for (const lines of lengths) {
+      const text = Array.from({ length: lines }, (_, line) => `New line ${line}`).join("\n\n");
+      const answer = assistantItem(threadId, active.id, `${threadId}-answer`, 100, text, true);
+      await act(() => emitThreadEvent(threadId, { type: "turn-item.updated", payload: answer }));
+    }
+    await expect
+      .element(page.getByText(`New line ${lengths.at(-1)! - 1}`, { exact: true }))
+      .toBeInViewport();
+  };
+}
+
+it("unfolding a long message at the end moves nothing, and folding it follows new answers", async () => {
+  const thread = threadEndingInLongMessage("unfold");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const message = () => [...document.querySelectorAll("[data-user-message-body]")].at(-1)!;
+  const before = message().getBoundingClientRect().top;
+
+  await page.getByRole("button", { name: "Show full message" }).click();
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(1_000));
+  expect(message().getBoundingClientRect().top).toBeCloseTo(before, 0);
+
+  await page.getByRole("button", { name: "Show less" }).click();
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(2));
+  const grow = await startAnswer(thread.id);
+  await grow(20, 40, 60);
+});
+
+it("opening a comment at the end still follows the next answer", async () => {
+  const thread = threadWithHistory("marker", 6);
+  using _environment = installFakeEnvironment([thread], { comments: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  const text = "Answer 5 for marker.";
+  const at = "2026-03-17T19:12:28.000Z";
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "comment.updated",
+      payload: {
+        id: CommentId.make("C1"),
+        threadId: thread.id,
+        anchor: {
+          kind: "message",
+          messageId: MessageId.make("marker-assistant-5"),
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+        },
+        state: "open",
+        check: { state: "off", forkThreadId: null, updatedAt: at },
+        note: null,
+        revisedAt: null,
+        createdAt: at,
+        updatedAt: at,
+      },
+    }),
+  );
+  const marker = page.getByRole("button", { name: "Comment #1" });
+  await marker.click();
+  await expect.element(marker).toHaveAttribute("aria-expanded", "true");
+  const grow = await startAnswer(thread.id);
+  await grow(20, 40, 60);
+});
+
+it("pressing a fold twice in a row at the end still follows the next answer", async () => {
+  const thread = threadEndingInLongMessage("double-click");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  page.getByRole("button", { name: "Show full message" }).element().focus();
+  await userEvent.keyboard("{Enter}{Enter}");
+  await expect
+    .element(page.getByRole("button", { name: "Show full message" }))
+    .toHaveAttribute("aria-expanded", "false");
+  const grow = await startAnswer(thread.id);
+  await grow(20, 40, 60);
+});
+
+it("an unfolded message that shrinks again leaves the reader following the next answer", async () => {
+  const thread = threadEndingInLongMessage("shrinking-fold");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  await page.getByRole("button", { name: "Show full message" }).click();
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(1_000));
+  const long = thread.items.find((item) => item.id === "shrinking-fold-user-5")!;
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: { ...long, type: "user_message", text: "Shorter now" } as typeof long,
+    }),
+  );
+  await expect.element(page.getByText("Shorter now", { exact: true })).toBeVisible();
+  // The list settles in a few steps after the row has shrunk.
+  let settled = 0;
+  await vi.waitFor(() => {
+    settled = timelineFromEnd() < 2 ? settled + 1 : 0;
+    expect(settled).toBeGreaterThan(5);
+  });
+  const grow = await startAnswer(thread.id);
+  await grow(20, 40, 60);
+});
+
+it("unfolding a message while an answer streams keeps the answer in view", async () => {
+  const thread = threadEndingInLongMessage("streaming-fold");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const grow = await startAnswer(thread.id);
+  await grow(2);
+  page.getByRole("button", { name: "Show full message" }).element().focus({ preventScroll: true });
+  await userEvent.keyboard("{Enter}");
+  await grow(20, 40, 60);
+});
+
+it("unfolding a message and leaving at once opens the next thread at its end", async () => {
+  const left = threadEndingInLongMessage("left-fold");
+  const next = threadEndingInLongMessage("next-fold");
+  using _environment = installFakeEnvironment([left, next]);
+  await using app = await openTimelineAtEnd([left]);
+  await page.getByRole("button", { name: "Show full message" }).click();
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${next.id}` }));
+  await expectOpenedAtEnd(next.id);
+  const grow = await startAnswer(next.id);
+  await grow(20, 40, 60);
 });
 
 it("selecting a side-chat tab focuses that side chat's composer", async () => {

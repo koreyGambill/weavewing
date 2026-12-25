@@ -701,6 +701,7 @@ export function installFakeEnvironment(
     readonly rewindToReply?: boolean;
     readonly contextCarry?: boolean;
     readonly contextCarrySummary?: boolean;
+    readonly comments?: boolean;
     /** Advertise the links index, so Links reads `links.search`. */
     readonly linksIndex?: boolean;
     readonly xwingEnvironments?: boolean;
@@ -738,6 +739,7 @@ export function installFakeEnvironment(
     options?.messageBookmarkReminders ||
     options?.contextCarry ||
     options?.contextCarrySummary ||
+    options?.comments ||
     options?.linksIndex ||
     options?.xwingEnvironments ||
     options?.threadHandoff ||
@@ -763,6 +765,7 @@ export function installFakeEnvironment(
           ...(options.rewindToReply ? { rewindToReply: true } : {}),
           ...(options.contextCarry ? { contextCarry: true } : {}),
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
+          ...(options.comments ? { comments: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
           ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),

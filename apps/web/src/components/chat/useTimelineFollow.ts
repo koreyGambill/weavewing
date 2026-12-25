@@ -344,7 +344,12 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       contentScrollsUp: timelineRealContentOverflowsViewport,
       awayFromEnd,
     });
-    if (releases) releaseFollowForNavigation();
+    if (releases) {
+      releaseFollowForNavigation();
+      // A press inside the chat releases only away from the end, so coming back to it counts.
+      if (navigation.source === "pointer" && !navigation.onScrollbar)
+        followStore.dispatch(visit, { type: "leftEnd" });
+    }
   };
   const handleNavigationStable = useStableCallback(handleNavigation);
   /**
