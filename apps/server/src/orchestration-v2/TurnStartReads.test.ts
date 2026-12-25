@@ -10,12 +10,14 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  ProviderTurnId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextTransfer,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
@@ -866,6 +868,69 @@ it.effect("reads the forks both ways and the transfers its handoffs name, and no
       },
     });
     assert.deepEqual(yield* names, ["fork-in", "fork-out", "result-named"]);
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("drops the large fields of ended turns only, so ending a running one loses nothing", () =>
+  Effect.gen(function* () {
+    const { store, now } = yield* seedThread();
+    const none = { systemPrompt: 1, tools: 0, mcp: 0, instructions: 0, skills: 0, agents: 0 };
+    const large = {
+      turnTokenUsage: {
+        usageScope: "main_agent" as const,
+        usageStatus: "complete" as const,
+        hasSubagents: false,
+        inputTokens: 7,
+        outputTokens: 3,
+      },
+      contextBreakdown: {
+        measuredAt: DateTime.formatIso(now),
+        totalTokens: 1,
+        categories: { ...none, conversation: 0, other: 0 },
+        deferredTokens: 0,
+        mcpServers: [],
+      },
+    };
+    const put = (turn: OrchestrationV2ProviderTurn, key: string) =>
+      store.apply({
+        id: EventId.make(`event:turn:${turn.id}:${key}`),
+        type: "provider-turn.updated",
+        threadId,
+        occurredAt: now,
+        payload: turn,
+      });
+    for (const [ordinal, status] of [
+      [1, "completed"],
+      [2, "running"],
+    ] as const)
+      yield* put(
+        {
+          id: ProviderTurnId.make(status),
+          providerThreadId: ProviderThreadId.make("provider-thread"),
+          nodeId: NodeId.make(`node:${status}`),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal,
+          status,
+          startedAt: now,
+          completedAt: null,
+          tokenUsage: { usedTokens: 5, updatedAt: DateTime.formatIso(now) },
+          ...large,
+        },
+        "seed",
+      );
+    const { providerTurns } = yield* store.getTurnStartContext(threadId, runId);
+    const [ended, running] = providerTurns;
+    assert.equal(ended?.tokenUsage?.usedTokens, 5);
+    assert.notProperty(ended, "turnTokenUsage");
+    assert.notProperty(ended, "contextBreakdown");
+
+    yield* put({ ...running!, status: "interrupted", completedAt: now }, "end");
+    const stored = (yield* store.getThreadRecords(threadId, ["providerTurns"])).providerTurns;
+    assert.deepInclude(
+      stored.find((turn) => turn.id === running!.id),
+      large,
+    );
   }).pipe(Effect.provide(layerDatabase)),
 );
 
