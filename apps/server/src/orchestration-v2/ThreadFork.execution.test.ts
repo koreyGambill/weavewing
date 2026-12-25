@@ -1338,6 +1338,7 @@ it.effect(
       const queuedRun = afterReplay.runs.find((run) => run.userMessageId === command.messageId)!;
       yield* orchestrator.dispatch({
         type: "queued-run.edit",
+        byUser: true,
         threadId: child,
         runId: queuedRun.id,
         commandId: CommandId.make("refresh-edit"),

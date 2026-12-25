@@ -1260,7 +1260,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
       queueHeld = false;
       requests = [];
       expect(yield* waitsFor(mode)).toBe(
-        "Not read before the running turn ends. If that is too late, send it again with `restart`, which interrupts that turn.",
+        "Not read before the running turn ends. If that is too late, send it again with `restart`, which interrupts that turn; this copy stays queued.",
       );
       requests = [
         {

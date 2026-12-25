@@ -281,6 +281,8 @@ describe("OrchestratorMcpService", () => {
         assert.equal(result.latestTerminalRunId, childRunId);
         assert.equal(result.latestTerminalStatus, "completed");
         assert.equal(result.resultContextTransferId, resultTransferId);
+        assert.lengthOf(yield* Ref.get(acknowledgementCommandIds), 1);
+        yield* service.taskStatus(scope, taskId);
         const commandIds = yield* Ref.get(acknowledgementCommandIds);
         assert.equal(commandIds.length, 2);
         assert.notEqual(commandIds[0], commandIds[1]);
@@ -421,7 +423,8 @@ describe("OrchestratorMcpService", () => {
         assert.equal(settled.status, "cancelled");
         assert.equal(settled.latestTerminalRunId, continuationRunId);
         assert.equal(settled.latestTerminalStatus, "cancelled");
-        assert.equal(yield* Ref.get(dispatched), 1);
+        // Until the task records its result, the lead may not have seen all of it.
+        assert.equal(yield* Ref.get(dispatched), 0);
 
         // A continuation cancelled before it started leaves the cut run as the result.
         childRuns = [
@@ -446,6 +449,22 @@ describe("OrchestratorMcpService", () => {
         const chained = yield* service.taskStatus(scope, taskId);
         assert.isNull(chained.latestTerminalRunId);
         assert.isNull(chained.latestTerminalStatus);
+
+        // A follow-up just failed after a report; the recorded result will carry both.
+        childRuns = [
+          { ...childProjection.runs[0]!, status: "completed" },
+          { ...continuationRun, status: "failed", restartContinuationOfRunId: undefined },
+        ];
+        const failing = yield* service.taskStatus(scope, taskId);
+        assert.equal(failing.status, "failed");
+        assert.equal(yield* Ref.get(dispatched), 0);
+        Object.assign(parentProjection.subagents[0]!, {
+          status: "failed",
+          result: "It failed.\n\nEarlier report:\n\nREPORT",
+        });
+        const recorded = yield* service.taskStatus(scope, taskId);
+        assert.include(recorded.summary, "REPORT");
+        assert.equal(yield* Ref.get(dispatched), 1);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );

@@ -3193,6 +3193,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     yield* fs.writeFile(filePath, new Uint8Array([5, 6, 7, 8]));
     const edit = ThreadMessageIntake.dispatchCommand({
       type: "queued-run.edit",
+      byUser: true,
       commandId: CommandId.make("intake-edit"),
       threadId: input.threadId,
       runId: queuedRun.id,
@@ -3219,6 +3220,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     const beforeRejectedEdit = (yield* claimedFiles).length;
     const rejectedEdit = yield* ThreadMessageIntake.dispatchCommand({
       type: "queued-run.edit",
+      byUser: true,
       commandId: CommandId.make("intake-edit-rejected"),
       threadId: input.threadId,
       runId: queuedRun.id,

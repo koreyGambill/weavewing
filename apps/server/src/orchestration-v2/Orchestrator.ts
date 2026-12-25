@@ -14723,6 +14723,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "Automatic completion deliveries cannot be edited.",
       });
     }
+    // The edited text would still read as the user's own.
+    if (!command.byUser && messageSender(queuedMessage) === null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "Only the user can edit a message the user wrote. Send a message of your own instead.",
+      });
+    }
     const sideChatRefresh = queuedMessage.context?.sideChatRefresh;
     const sideChatRefreshBefore = queuedMessage.context?.sideChatRefreshBefore;
     const sideChatRefreshAfterArchive = queuedMessage.context?.sideChatRefreshAfterArchive;
@@ -17663,13 +17672,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
     const askedByOthers = new Set<RunId | null>();
     const startedBy = new Map<RunId | null, RunId>();
+    const selfQueued = new Set<RunId | null>();
     for (const { runId, notification, delegatedCompletion, senderThreadId } of child.messages) {
       if (delegatedCompletion !== undefined) startedBy.set(runId, delegatedCompletion.parentRunId);
-      else if (notification === undefined && senderThreadId !== child.thread.id)
-        askedByOthers.add(runId);
+      else if (notification === undefined)
+        (senderThreadId === child.thread.id ? selfQueued : askedByOthers).add(runId);
     }
-    // Each run's place, by the run whose work it continues. Most wakes do not record that run; it
-    // is certain only while there is one. Otherwise both answers stay, as a lost one is worse.
+    // Each run's place, by the run whose work it continues. Most wakes do not record that run. One
+    // candidate is certain for a message the child queued, which joins the sending run's task, and
+    // for a wake in a thread that ran nothing else: an earlier task can leave work running too.
+    // Otherwise both answers stay, as a lost one is worse.
     const places = new Map<RunId, RunId>();
     const latestByPlace = new Map<
       RunId,
@@ -17679,7 +17691,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     for (const run of taskRuns.toSorted((left, right) => left.ordinal - right.ordinal)) {
       if (run.ordinal > resultRun.ordinal || monitorRunIds.has(run.id)) continue;
       const known = places.get(run.restartContinuationOfRunId ?? startedBy.get(run.id) ?? run.id);
-      const only = new Set(places.values()).size === 1 ? [...places.values()][0] : undefined;
+      const certain =
+        selfQueued.has(run.id) ||
+        child.runs.every(
+          ({ id, ordinal, startedAt }) =>
+            ordinal >= run.ordinal || startedAt === null || places.has(id),
+        );
+      const only =
+        certain && new Set(places.values()).size === 1 ? [...places.values()][0] : undefined;
       const place = askedByOthers.has(run.id) ? run.id : (known ?? only ?? run.id);
       places.set(run.id, place);
       if (!counted.has(run.id)) continue;

@@ -2631,8 +2631,10 @@ const make = Effect.gen(function* () {
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
         ? result
         : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
+    // Before the task records its result, this answer can lack an earlier report.
     if (
       acknowledgeTerminal &&
+      task.result !== null &&
       isTerminalTaskStatus(status) &&
       task.completionDelivery?.state !== "acknowledged" &&
       task.completionDelivery?.state !== "disposed"
@@ -5654,7 +5656,7 @@ const make = Effect.gen(function* () {
                 result.run.queueHeld === true
                   ? "Not read until the paused queue there resumes."
                   : waitingApproval === undefined
-                    ? "Not read before the running turn ends. If that is too late, send it again with `restart`, which interrupts that turn."
+                    ? "Not read before the running turn ends. If that is too late, send it again with `restart`, which interrupts that turn; this copy stays queued."
                     : "Not read before the running turn ends, which waits for the user. `restart` fails until the user answers.",
             }
           : {}),

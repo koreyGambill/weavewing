@@ -6499,8 +6499,11 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           );
           const followup = childTasks.find((task) => task.id === followupTaskId);
           assert.equal(followup?.status, "completed");
-          // The wake that ends the task reports alone; the earlier interim line is not prepended.
-          assert.equal(followup?.result, "FINAL CHECK-OK");
+          // The original task could have left the work running, so the follow-up's line stays.
+          assert.match(
+            followup?.result ?? "",
+            /^INTERIM\n\nLater answer, written at [^\n]+:\n\nFINAL CHECK-OK$/u,
+          );
         }),
     );
 

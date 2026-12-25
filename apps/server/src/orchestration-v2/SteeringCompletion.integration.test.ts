@@ -1464,6 +1464,64 @@ it.effect.each([
 );
 
 it.effect.each([
+  { by: "agent", sender: "user", edits: false },
+  { by: "agent", sender: "agent", edits: true },
+  { by: "user", sender: "user", edits: true },
+  { by: "user", sender: "agent", edits: true },
+] as const)(
+  "the $by editing a queued message from $sender: allowed $edits",
+  ({ by, sender, edits }) =>
+    Effect.gen(function* () {
+      const { layer, startFirstTurn } = yield* nextTurnSelectionHarness(`edit-${by}-${sender}`);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* startFirstTurn;
+        const messageId = MessageId.make("message:waiting");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          commandId: CommandId.make("waiting"),
+          threadId,
+          messageId,
+          text: "original",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: sender,
+          creationSource: sender === "user" ? "web" : "mcp",
+        });
+        const waiting = orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.map(({ messages }) => messages.find((row) => row.id === messageId)!));
+        const command = {
+          type: "queued-run.edit",
+          commandId: CommandId.make("edit"),
+          threadId,
+          runId: (yield* waiting).runId!,
+          text: "rewritten",
+        } as const;
+        const exit = yield* Effect.exit(
+          orchestrator.dispatch(
+            by === "user"
+              ? ThreadManagementService.withCreationProvenance(command, {
+                  createdBy: "user",
+                  creationSource: "web",
+                })
+              : command,
+          ),
+        );
+        assert.equal(Exit.isSuccess(exit), edits);
+        if (Exit.isFailure(exit))
+          // The agent's tool passes this reason on as its message.
+          assert.include(
+            (Cause.squash(exit.cause) as { readonly cause?: string }).cause ?? "",
+            "Only the user can edit",
+          );
+        assert.equal((yield* waiting).text, edits ? "rewritten" : "original");
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect.each([
   { by: "agent", sender: "agent", interruptsTools: true, when: "starting", steers: false },
   { by: "agent", sender: "agent", interruptsTools: true, when: "running", steers: false },
   { by: "agent", sender: "agent", interruptsTools: false, when: "starting", steers: true },
@@ -1633,6 +1691,7 @@ it.effect.each(
         )!;
         yield* orchestrator.dispatch({
           type: "queued-run.edit",
+          byUser: true,
           commandId: CommandId.make("edit-steer-to-compact"),
           threadId,
           runId: edited.id,
@@ -3292,6 +3351,7 @@ it.effect("checks an edited scheduled /goal against the thread's current provide
         const editError = yield* orchestrator
           .dispatch({
             type: "queued-run.edit",
+            byUser: true,
             commandId: CommandId.make("edit"),
             threadId,
             runId: queuedRun.id,
