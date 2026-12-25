@@ -436,6 +436,39 @@ it("requires channel post image consent even after the same URL was approved in 
   expect(feed.element().querySelector("img")).toBeNull();
 });
 
+it.each([
+  { thread: "an ordinary", looksOnly: undefined, held: false },
+  { thread: "a looks-only", looksOnly: { readablePaths: [] }, held: true },
+])("holds remote media in the answer of $thread thread: $held", async (testCase) => {
+  const name = `media-${testCase.held ? "held" : "open"}`;
+  const ordinary = threadWithHistory(name, 1);
+  const thread = {
+    ...ordinary,
+    ...(testCase.looksOnly === undefined ? {} : { looksOnly: testCase.looksOnly }),
+    items: ordinary.items.map((item) =>
+      item.type === "assistant_message"
+        ? { ...item, text: `![Chart](https://example.com/${name}.png)` }
+        : item,
+    ),
+  };
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => setFakeAutoLoadRemoteMedia(true));
+  const load = screen.getByRole("button", { name: "Load image from example.com" });
+  if (testCase.held) {
+    await vi.waitFor(() =>
+      expect(
+        appAtomRegistry.get(serverEnvironment.configValueAtom(ENVIRONMENT_ID))?.settings
+          .autoLoadRemoteMedia,
+      ).toBe(true),
+    );
+    await expect.element(load).toBeVisible();
+    expect(screen.container.querySelector(`[src*="${name}"]`)).toBeNull();
+  } else {
+    await expect.element(load).not.toBeInTheDocument();
+  }
+});
+
 it("opens the exact Alerts post by desktop notification ID", async () => {
   const id = "notification:exact";
   const read = vi.fn((input: ChannelPostsInput) =>

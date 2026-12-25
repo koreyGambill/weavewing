@@ -365,6 +365,7 @@ import {
 } from "./chat/threadBookmarkActions";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+import { RemoteMediaConsentContext } from "./chat/RemoteMediaGate";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { ImportedSessionProgress } from "./chat/ImportedSessionProgress";
 import { useWorkspaceSupport } from "./reviews/useWorkspaceSupport";
@@ -3981,195 +3982,208 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
             <WorkspaceMutationIdContext value={workspaceMutationId}>
-              <ThreadTimeline
-                inFlow={inlineSideChat}
-                pendingApprovals={pendingApprovals}
-                approvalStatuses={approvalCards.statuses}
-                discussingApproval={approvalCards.discussing}
-                heldApprovalRequestIds={heldApprovalRequestIds}
-                respondingRequestIds={respondingRequestIds}
-                onRespondToApproval={onRespondToApprovalStable}
-                canOperateThread={canOperateThread}
-                threadDetailRef={routeThreadDetailRef}
-                entriesInput={timelineEntriesInput}
-                inlineArchiveRunIds={inlineArchiveRunIds}
-                contextArchives={contextArchives.length > 0 ? contextArchives : undefined}
-                archiveImportedHistory={serverProjection?.thread.historyOrigin === "v1_import"}
-                renderContextArchive={
-                  displayedThreadRef === null || contextArchives.length === 0
-                    ? undefined
-                    : (row, onToggle) => (
-                        <ContextArchiveRow
-                          parent={displayedThreadRef}
-                          host={(parentPanel ?? sideChatParentPanel).hostRef}
-                          threadId={row.threadId}
-                          expanded={row.expanded}
-                          onToggle={onToggle}
-                          content={
-                            row.expanded && row.splitAfterRunOrdinal !== undefined ? (
-                              <SideChatPane
-                                hostRef={(parentPanel ?? sideChatParentPanel).hostRef}
-                                threadId={row.threadId}
-                                inlineParentRef={displayedThreadRef}
-                                inlineDepth={inlineSideChatDepth + 1}
-                                inlineExpansion={inlineExpansion}
-                                onFocusParentComposer={scheduleComposerFocusStable}
-                                onOpenTab={() =>
-                                  useRightPanelStore
-                                    .getState()
-                                    .openSideChat(
-                                      (parentPanel ?? sideChatParentPanel).hostRef,
-                                      row.threadId,
-                                      getClientSettings().linkTileDestination,
+              {/* Unknown until the thread loads, and a remembered timeline can show before that. */}
+              <RemoteMediaConsentContext
+                value={
+                  isServerThread &&
+                  (serverProjection == null || serverProjection.thread.looksOnly !== undefined)
+                }
+              >
+                <ThreadTimeline
+                  inFlow={inlineSideChat}
+                  pendingApprovals={pendingApprovals}
+                  approvalStatuses={approvalCards.statuses}
+                  discussingApproval={approvalCards.discussing}
+                  heldApprovalRequestIds={heldApprovalRequestIds}
+                  respondingRequestIds={respondingRequestIds}
+                  onRespondToApproval={onRespondToApprovalStable}
+                  canOperateThread={canOperateThread}
+                  threadDetailRef={routeThreadDetailRef}
+                  entriesInput={timelineEntriesInput}
+                  inlineArchiveRunIds={inlineArchiveRunIds}
+                  contextArchives={contextArchives.length > 0 ? contextArchives : undefined}
+                  archiveImportedHistory={serverProjection?.thread.historyOrigin === "v1_import"}
+                  renderContextArchive={
+                    displayedThreadRef === null || contextArchives.length === 0
+                      ? undefined
+                      : (row, onToggle) => (
+                          <ContextArchiveRow
+                            parent={displayedThreadRef}
+                            host={(parentPanel ?? sideChatParentPanel).hostRef}
+                            threadId={row.threadId}
+                            expanded={row.expanded}
+                            onToggle={onToggle}
+                            content={
+                              row.expanded && row.splitAfterRunOrdinal !== undefined ? (
+                                <SideChatPane
+                                  hostRef={(parentPanel ?? sideChatParentPanel).hostRef}
+                                  threadId={row.threadId}
+                                  inlineParentRef={displayedThreadRef}
+                                  inlineDepth={inlineSideChatDepth + 1}
+                                  inlineExpansion={inlineExpansion}
+                                  onFocusParentComposer={scheduleComposerFocusStable}
+                                  onOpenTab={() =>
+                                    useRightPanelStore
+                                      .getState()
+                                      .openSideChat(
+                                        (parentPanel ?? sideChatParentPanel).hostRef,
+                                        row.threadId,
+                                        getClientSettings().linkTileDestination,
+                                      )
+                                  }
+                                  parentPanel={parentPanel ?? sideChatParentPanel}
+                                />
+                              ) : undefined
+                            }
+                            onBringBack={
+                              canOperateThread
+                                ? () =>
+                                    void bringArchiveBack(
+                                      displayedThreadRef,
+                                      scopeThreadRef(
+                                        displayedThreadRef.environmentId,
+                                        row.threadId,
+                                      ),
                                     )
-                                }
-                                parentPanel={parentPanel ?? sideChatParentPanel}
-                              />
-                            ) : undefined
-                          }
-                          onBringBack={
-                            canOperateThread
-                              ? () =>
-                                  void bringArchiveBack(
-                                    displayedThreadRef,
-                                    scopeThreadRef(displayedThreadRef.environmentId, row.threadId),
-                                  )
-                              : undefined
-                          }
-                        />
-                      )
-                }
-                draftEntries={isServerThread ? null : draftTimelineEntries}
-                questionDismissals={questionDismissals}
-                historyComplete={!serverThreadHistory.hasMoreHistory}
-                activeThreadKey={activeThreadKey}
-                syncing={threadSyncPhase !== null}
-                detailLoading={threadDetailLoading}
-                citationRequest={citationRequest}
-                citationHistory={citationHistory}
-                onCiteAssistantText={citeAssistantTextStable}
-                onBranchAssistantText={canBranchAssistantText ? branchAssistantText : undefined}
-                stableSideChatRunIds={stableSideChatRunIds}
-                commentsEnabled={commentsEnabled}
-                inlineSideChats={
-                  inlineSideChats.size > 0
-                    ? (messageId) =>
-                        (inlineSideChats.get(messageId) ?? []).map((child) => ({
-                          id: child.id,
-                          anchor: child.lineage.sideChatAnchor,
-                          node: renderInlineBranch(child),
-                        }))
-                    : undefined
-                }
-                inlineBranchHeader={
-                  unplacedSideChats.length > 0 && displayedThreadRef ? (
-                    <div className="mt-1.5 flex flex-col gap-1">
-                      {unplacedSideChats.map(renderInlineBranch)}
-                    </div>
-                  ) : null
-                }
-                branchOriginMessageIds={branchOriginMessageIds}
-                inlineSideChatMarkers={inlineSideChatMarkers}
-                onReplyToResponse={replyToResponseStable}
-                {...(isServerThread &&
-                canOperateThread &&
-                !isSubagentThread &&
-                !activeThread.lineage.sideChat
-                  ? { rewindToReply }
-                  : {})}
-                {...(activeProject
-                  ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
-                  : {})}
-                isWorking={isWorking}
-                runlessWorkActive={runlessWorkStartedAt !== null}
-                isCompacting={isCompacting}
-                awaitingUser={
-                  activePendingApproval !== null
-                    ? "approval"
-                    : activePendingUserInput !== null ||
-                        // A secret request has no runtime request; the shell carries it.
-                        activeThreadShell?.hasPendingUserInput === true
-                      ? "input"
-                      : null
-                }
-                awaitingRequestId={
-                  activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
-                }
-                activeTurnStartedAt={activeWorkStartedAt}
-                providerStartingLabel={activeActivityRun?.providerStartingLabel ?? null}
-                worktreeSetup={worktreeSetup}
-                onCancelWorktreeSetup={onCancelWorktreeSetupStable}
-                retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
-                onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
-                {...(draftId
-                  ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
-                  : {})}
-                {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
-                isPreparingWorktree={isPreparingWorktree}
-                footer={timelineFooter}
-                syncStatus={
-                  shownThreadSyncPhase ? <ThreadSyncLine phase={shownThreadSyncPhase} /> : null
-                }
-                listRef={legendListRef}
-                runs={serverProjection?.runs ?? []}
-                latestRun={activeActivityRun}
-                announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
-                announcedRunReactionOnly={
-                  activeThreadShell?.latestRunReactionOnly === true &&
-                  activeActivityRun?.runId === activeThreadShell.latestRun?.runId
-                }
-                detailBehindShell={isDetailBehindShell(
-                  activeLatestRun,
-                  activeThreadShell?.latestRun ?? null,
-                )}
-                runningRunId={activeRunningTurnId}
-                turnDiffSummaries={turnDiffSummaries}
-                activeThreadEnvironmentId={
-                  displayedThreadRef?.environmentId ?? activeThread.environmentId
-                }
-                routeThreadKey={displayedTimelineKey}
-                displayThreadKey={displayedTimelineKey}
-                announceTurnStatus={!isProviderSubagent}
-                onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
-                // Side chat runs keep no checkpoints to diff, and a fork would promote the side chat.
-                {...(embedded
-                  ? {}
-                  : { onOpenTurnDiff: onOpenTurnDiffStable, onForkFromRun: onForkFromRunStable })}
-                onOpenThread={onOpenRelatedThreadStable}
-                parentThreadLink={parentThreadLink}
-                workflowOpening={workflowOpening}
-                supportsConversationRollback={supportsConversationRollback}
-                threadStartCheckpointAvailable={threadStartCheckpointAvailable}
-                availableRevertTurnCounts={availableRevertTurnCounts}
-                onRevertToTurnCount={onRevertTimelineTurnStable}
-                onUseArtifactTemplate={insertArtifactTemplateStable}
-                onSendAppMessage={sendAppMessageStable}
-                isRevertingCheckpoint={isRevertingCheckpoint}
-                onImageExpand={onExpandTimelineImageStable}
-                onFileOpen={openFileAttachmentStable}
-                onFileDownload={downloadFileAttachmentStable}
-                markdownCwd={gitCwd ?? undefined}
-                resolvedTheme={resolvedTheme}
-                timestampFormat={timestampFormat}
-                workspaceRoot={activeWorkspaceRoot}
-                skills={timelineSkills}
-                anchorMessageId={timelineAnchorMessageId}
-                onAnchorReady={onTimelineAnchorReadyStable}
-                onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}
-                contentInsetEndAdjustment={composerTimelineInset}
-                liveFollowEnabled={timelineLiveFollowEnabled}
-                onIsAtEndChange={onIsAtEndChangeStable}
-                onViewportAttach={attachTimelineViewportStable}
-                onFooterGrow={onTimelineFooterGrowStable}
-                hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
-                emptyPlaceholderInset={composerReservedHeight}
-                topFadeEnabled={!hasTimelineTopBanner}
-                {...(threadHistoryControls === undefined
-                  ? {}
-                  : { historyControls: threadHistoryControls })}
-                {...(userTurns === undefined ? {} : { userTurns, onRevealMessage: revealUserTurn })}
-                {...(isServerThread ? { onRevealBookmark: revealBookmark } : {})}
-              />
+                                : undefined
+                            }
+                          />
+                        )
+                  }
+                  draftEntries={isServerThread ? null : draftTimelineEntries}
+                  questionDismissals={questionDismissals}
+                  historyComplete={!serverThreadHistory.hasMoreHistory}
+                  activeThreadKey={activeThreadKey}
+                  syncing={threadSyncPhase !== null}
+                  detailLoading={threadDetailLoading}
+                  citationRequest={citationRequest}
+                  citationHistory={citationHistory}
+                  onCiteAssistantText={citeAssistantTextStable}
+                  onBranchAssistantText={canBranchAssistantText ? branchAssistantText : undefined}
+                  stableSideChatRunIds={stableSideChatRunIds}
+                  commentsEnabled={commentsEnabled}
+                  inlineSideChats={
+                    inlineSideChats.size > 0
+                      ? (messageId) =>
+                          (inlineSideChats.get(messageId) ?? []).map((child) => ({
+                            id: child.id,
+                            anchor: child.lineage.sideChatAnchor,
+                            node: renderInlineBranch(child),
+                          }))
+                      : undefined
+                  }
+                  inlineBranchHeader={
+                    unplacedSideChats.length > 0 && displayedThreadRef ? (
+                      <div className="mt-1.5 flex flex-col gap-1">
+                        {unplacedSideChats.map(renderInlineBranch)}
+                      </div>
+                    ) : null
+                  }
+                  branchOriginMessageIds={branchOriginMessageIds}
+                  inlineSideChatMarkers={inlineSideChatMarkers}
+                  onReplyToResponse={replyToResponseStable}
+                  {...(isServerThread &&
+                  canOperateThread &&
+                  !isSubagentThread &&
+                  !activeThread.lineage.sideChat
+                    ? { rewindToReply }
+                    : {})}
+                  {...(activeProject
+                    ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
+                    : {})}
+                  isWorking={isWorking}
+                  runlessWorkActive={runlessWorkStartedAt !== null}
+                  isCompacting={isCompacting}
+                  awaitingUser={
+                    activePendingApproval !== null
+                      ? "approval"
+                      : activePendingUserInput !== null ||
+                          // A secret request has no runtime request; the shell carries it.
+                          activeThreadShell?.hasPendingUserInput === true
+                        ? "input"
+                        : null
+                  }
+                  awaitingRequestId={
+                    activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
+                  }
+                  activeTurnStartedAt={activeWorkStartedAt}
+                  providerStartingLabel={activeActivityRun?.providerStartingLabel ?? null}
+                  worktreeSetup={worktreeSetup}
+                  onCancelWorktreeSetup={onCancelWorktreeSetupStable}
+                  retryableWorkspacePreparationRunIds={retryableWorkspacePreparationRunIds}
+                  onRetryWorkspacePreparation={onRetryWorkspacePreparationStable}
+                  {...(draftId
+                    ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
+                    : {})}
+                  {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
+                  isPreparingWorktree={isPreparingWorktree}
+                  footer={timelineFooter}
+                  syncStatus={
+                    shownThreadSyncPhase ? <ThreadSyncLine phase={shownThreadSyncPhase} /> : null
+                  }
+                  listRef={legendListRef}
+                  runs={serverProjection?.runs ?? []}
+                  latestRun={activeActivityRun}
+                  announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
+                  announcedRunReactionOnly={
+                    activeThreadShell?.latestRunReactionOnly === true &&
+                    activeActivityRun?.runId === activeThreadShell.latestRun?.runId
+                  }
+                  detailBehindShell={isDetailBehindShell(
+                    activeLatestRun,
+                    activeThreadShell?.latestRun ?? null,
+                  )}
+                  runningRunId={activeRunningTurnId}
+                  turnDiffSummaries={turnDiffSummaries}
+                  activeThreadEnvironmentId={
+                    displayedThreadRef?.environmentId ?? activeThread.environmentId
+                  }
+                  routeThreadKey={displayedTimelineKey}
+                  displayThreadKey={displayedTimelineKey}
+                  announceTurnStatus={!isProviderSubagent}
+                  onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
+                  // Side chat runs keep no checkpoints to diff, and a fork would promote the side chat.
+                  {...(embedded
+                    ? {}
+                    : { onOpenTurnDiff: onOpenTurnDiffStable, onForkFromRun: onForkFromRunStable })}
+                  onOpenThread={onOpenRelatedThreadStable}
+                  parentThreadLink={parentThreadLink}
+                  workflowOpening={workflowOpening}
+                  supportsConversationRollback={supportsConversationRollback}
+                  threadStartCheckpointAvailable={threadStartCheckpointAvailable}
+                  availableRevertTurnCounts={availableRevertTurnCounts}
+                  onRevertToTurnCount={onRevertTimelineTurnStable}
+                  onUseArtifactTemplate={insertArtifactTemplateStable}
+                  onSendAppMessage={sendAppMessageStable}
+                  isRevertingCheckpoint={isRevertingCheckpoint}
+                  onImageExpand={onExpandTimelineImageStable}
+                  onFileOpen={openFileAttachmentStable}
+                  onFileDownload={downloadFileAttachmentStable}
+                  markdownCwd={gitCwd ?? undefined}
+                  resolvedTheme={resolvedTheme}
+                  timestampFormat={timestampFormat}
+                  workspaceRoot={activeWorkspaceRoot}
+                  skills={timelineSkills}
+                  anchorMessageId={timelineAnchorMessageId}
+                  onAnchorReady={onTimelineAnchorReadyStable}
+                  onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}
+                  contentInsetEndAdjustment={composerTimelineInset}
+                  liveFollowEnabled={timelineLiveFollowEnabled}
+                  onIsAtEndChange={onIsAtEndChangeStable}
+                  onViewportAttach={attachTimelineViewportStable}
+                  onFooterGrow={onTimelineFooterGrowStable}
+                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  emptyPlaceholderInset={composerReservedHeight}
+                  topFadeEnabled={!hasTimelineTopBanner}
+                  {...(threadHistoryControls === undefined
+                    ? {}
+                    : { historyControls: threadHistoryControls })}
+                  {...(userTurns === undefined
+                    ? {}
+                    : { userTurns, onRevealMessage: revealUserTurn })}
+                  {...(isServerThread ? { onRevealBookmark: revealBookmark } : {})}
+                />
+              </RemoteMediaConsentContext>
             </WorkspaceMutationIdContext>
 
             {!inlineSideChat &&

@@ -298,6 +298,7 @@ vi.mock("@effect/atom-react", () => ({
           }
         );
       }
+      if (atom.kind === "looksOnly") return false;
       if (atom.kind === "queueWorkflow") {
         return harness.queueWorkflowById.get(atom.threadId ?? "") ?? null;
       }
@@ -346,6 +347,7 @@ vi.mock("../../state/threads", () => ({
       kind: "approvalCards",
       threadId: ref.threadId,
     }),
+    looksOnlyAtom: () => ({ kind: "looksOnly" }),
     queueWorkflowAtom: (ref: { threadId: ThreadId }) => ({
       kind: "queueWorkflow",
       threadId: ref.threadId,

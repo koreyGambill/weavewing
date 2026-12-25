@@ -1,9 +1,15 @@
 import { remoteMediaHost } from "@weave/shared/weavewingOutbound";
 import { ImageIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { createContext, use, useState, type ReactNode } from "react";
 
 // Rows remount as the timeline virtualizes; a loaded URL stays loaded for the session.
 const loadedRemoteMedia = new Set<string>();
+
+/**
+ * True below a thread whose agent may read but not send: the address of remote media could carry
+ * out what it read, so every item waits for a click whatever the environment allows.
+ */
+export const RemoteMediaConsentContext = createContext(false);
 
 /** Remote media waits for consent unless the environment allows automatic loading. */
 export function RemoteMediaGate(props: {
@@ -16,12 +22,13 @@ export function RemoteMediaGate(props: {
   readonly children: ReactNode;
 }) {
   const [loadedUri, setLoadedUri] = useState<string | null>(null);
+  const requireExplicitConsent = use(RemoteMediaConsentContext) || props.requireExplicitConsent;
   const { uri } = props;
   const host = uri === null ? null : remoteMediaHost(uri);
   if (
     uri === null ||
     host === null ||
-    (props.requireExplicitConsent
+    (requireExplicitConsent
       ? loadedUri === uri
       : props.autoLoad === true || loadedRemoteMedia.has(uri))
   ) {
@@ -39,7 +46,7 @@ export function RemoteMediaGate(props: {
         // A linked image would otherwise follow its link on the same click.
         event.preventDefault();
         event.stopPropagation();
-        if (!props.requireExplicitConsent) loadedRemoteMedia.add(uri);
+        if (!requireExplicitConsent) loadedRemoteMedia.add(uri);
         setLoadedUri(uri);
       }}
     >

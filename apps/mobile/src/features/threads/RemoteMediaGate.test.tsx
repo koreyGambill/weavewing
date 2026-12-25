@@ -10,6 +10,7 @@ const harness = await vi.hoisted(async () => {
   const { Atom, AtomRegistry } = await import("effect/reactivity");
   return {
     registry: AtomRegistry.make(),
+    looksOnlyAtom: Atom.family((_threadId: string) => Atom.make<boolean | null>(null)),
     configValueAtom: Atom.family((_environmentId: string) =>
       Atom.make<{ settings: { autoLoadRemoteMedia: boolean } } | null>(null),
     ),
@@ -34,6 +35,11 @@ vi.mock("../../components/ui/AppText", () => ({
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: harness.registry,
 }));
+vi.mock("../../state/threads", () => ({
+  environmentThreadDetails: {
+    looksOnlyAtom: (ref: { threadId: string }) => harness.looksOnlyAtom(ref.threadId),
+  },
+}));
 vi.mock("../../state/server", () => ({
   serverEnvironment: { configValueAtom: harness.configValueAtom },
 }));
@@ -46,6 +52,7 @@ import {
   useRemoteMediaImageSource,
 } from "./remoteMediaConsent";
 import { messageImageGallery } from "./messageImageGallery";
+import { useThreadMediaEnvironment } from "./useThreadMediaEnvironment";
 import type { MarkdownImageSourceResolver } from "../../native/SelectableMarkdownText.types";
 
 function setAutoLoad(environmentId: EnvironmentId, autoLoadRemoteMedia: boolean) {
@@ -99,6 +106,43 @@ it("loads remote media directly when its environment allows automatic loading", 
   setAutoLoad(environmentId, true);
   const { container, root } = await renderGates(environmentId, ["https://cdn.example.com/c.png"]);
   expect(container.querySelector("button")).toBeNull();
+  expect(container.querySelector("img")).not.toBeNull();
+  await act(async () => root.unmount());
+});
+
+it("waits for a tap in a looks-only thread even when its environment loads media itself", async () => {
+  const environmentId = EnvironmentId.make("env-looks-only");
+  setAutoLoad(environmentId, true);
+  const threadId = ThreadId.make("thread-looks-only");
+  function Gate() {
+    return (
+      <RemoteMediaGate
+        environmentId={useThreadMediaEnvironment(environmentId, { environmentId, threadId })}
+        uri="https://cdn.example.com/looks-only.png"
+        kind="image"
+      >
+        <img alt="remote" />
+      </RemoteMediaGate>
+    );
+  }
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={harness.registry}>
+        <Gate />
+      </RegistryContext.Provider>,
+    ),
+  );
+  // Not loaded yet, so it might be such a thread.
+  expect(container.querySelector("img")).toBeNull();
+  await act(async () => harness.registry.set(harness.looksOnlyAtom(threadId), true));
+  expect(container.querySelector("img")).toBeNull();
+  await act(async () => {
+    harness.registry.set(harness.looksOnlyAtom(threadId), false);
+    // The registry drops the setting while nothing reads it.
+    setAutoLoad(environmentId, true);
+  });
   expect(container.querySelector("img")).not.toBeNull();
   await act(async () => root.unmount());
 });
@@ -241,7 +285,12 @@ it("leaves held remote images out of a message's preview gallery", () => {
       {
         text: "![held](https://cdn.example.com/gallery.png)\n\n![local](data:image/png;base64,AAAA)",
       },
-      { environmentId, threadId: ThreadId.make("thread-gallery"), workspaceRoot: "/work" },
+      {
+        environmentId,
+        mediaEnvironmentId: environmentId,
+        threadId: ThreadId.make("thread-gallery"),
+        workspaceRoot: "/work",
+      },
     ).map((item) => ("uri" in item ? item.uri : item.kind));
   expect(gallery()).toEqual(["data:image/png;base64,AAAA"]);
   loadRemoteMedia("https://cdn.example.com/gallery.png");

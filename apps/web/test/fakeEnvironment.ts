@@ -225,6 +225,7 @@ function run(
 
 export interface FakeThread {
   readonly worktreePath?: string;
+  readonly looksOnly?: OrchestrationV2ThreadProjection["thread"]["looksOnly"];
   /** Shell fields the scenario sets, such as pull request links or the starting automation. */
   readonly shell?: Partial<
     Pick<
@@ -408,6 +409,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       interactionMode: shell.interactionMode,
       branch: shell.branch,
       worktreePath: shell.worktreePath,
+      ...(thread.looksOnly === undefined ? {} : { looksOnly: thread.looksOnly }),
       activeProviderThreadId: shell.activeProviderThreadId,
       lineage: shell.lineage,
       forkedFrom: null,

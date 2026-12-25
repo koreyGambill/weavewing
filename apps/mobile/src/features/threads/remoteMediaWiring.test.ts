@@ -83,3 +83,15 @@ it("filters held remote images out of every Markdown preview gallery", () => {
     ),
   ).toEqual([]);
 });
+
+it("lets a thread's own rows load media only through the thread's consent environment", () => {
+  for (const name of ["ThreadFeed.tsx", "InlineSideChat.tsx"]) {
+    const { source } = files.find((file) => file.name === `features/threads/${name}`)!;
+    expect(source, name).toMatch(/useThreadMediaEnvironment\(/);
+    // The plain environment would load media itself in a thread that may only look.
+    expect(source, name).not.toMatch(
+      /<RemoteMediaGate[^>]*environmentId=\{(props\.)?environmentId\}/,
+    );
+    expect(source, name).not.toMatch(/useRemoteMediaImageSource\(\s*(props\.)?environmentId\b/);
+  }
+});

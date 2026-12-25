@@ -9,6 +9,8 @@ export function messageImageGallery(
   message: { readonly text: string; readonly attachments?: readonly ChatAttachment[] },
   context: {
     environmentId: EnvironmentId;
+    /** Null holds every remote image; see `useThreadMediaEnvironment`. */
+    mediaEnvironmentId: EnvironmentId | null;
     threadId: ThreadId;
     workspaceRoot: string | null | undefined;
   },
@@ -32,5 +34,5 @@ export function messageImageGallery(
     const preview = resolveMarkdownMediaPreview(href, { ...context, imageEmbed: true });
     if (preview?.kind === "image") images.push(preview.source);
   }
-  return allowedRemoteMediaItems(context.environmentId, images);
+  return allowedRemoteMediaItems(context.mediaEnvironmentId, images);
 }
