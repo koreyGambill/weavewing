@@ -30,7 +30,7 @@ it("names the goals of the arc that are still blocked on a reopened goal", () =>
       waiting(13, { waitsForGoalId: order }),
       waiting(14, { status: "active" }),
     );
-    assert.include(text, `"Goal 10" (${id(10)}), "Goal 11" (${id(11)}). Read`);
+    assert.include(text, `"Goal 10" (${id(10)}), "Goal 11" (${id(11)}). Now`);
     for (const left of [12, 13, 14]) assert.notInclude(text, id(left));
   }
 });
@@ -50,5 +50,5 @@ it("quotes names as data and caps a long list", () => {
   );
   assert.notInclude(text, "\n");
   assert.notInclude(text, "</weave_goals>");
-  assert.include(text, "2 more. Read");
+  assert.include(text, "2 more. Now");
 });

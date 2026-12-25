@@ -27,5 +27,5 @@ export function renderWaitingGoals(
   if (waiting.length === 0) return "";
   const named = waiting.slice(0, MAX_NAMED).map(({ id, name }) => `${quote(name, 120)} (${id})`);
   if (waiting.length > MAX_NAMED) named.push(`${waiting.length - MAX_NAMED} more`);
-  return `Still blocked on the goal you reopened: ${named.join(", ")}. Before you reply, read the notes of each: call weave_group_list with its goalId, since the plain list leaves notes out. Correct a reason or notes that are no longer true, and leave the rest as they are.`;
+  return `Still blocked on the goal you reopened: ${named.join(", ")}. Now that it is active, their reasons and notes may be untrue, and keeping those current is part of reopening a goal. Before you reply, read the notes of each: only weave_group_list with its goalId shows them. Correct a reason or notes that are no longer true, and leave the rest as they are.`;
 }
