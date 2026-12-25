@@ -189,6 +189,19 @@ export async function assetInventory(dir: string, names: readonly string[]) {
   return inventory;
 }
 
+/** Keep the small draft record independently of the upload workspace. */
+export async function recordReleaseInventory(dir: string, evidence: string, names: readonly string[]) {
+  const inventory = await assetInventory(dir, names);
+  const sums = inventory.map((asset) => `${asset.sha256}  ${asset.name}\n`).join("");
+  FS.writeFileSync(Path.join(dir, "SHA256SUMS"), sums);
+  const records = Path.join(evidence, "assets");
+  FS.mkdirSync(records, { recursive: true });
+  for (const name of ["SHA256SUMS", ...names.filter((name) => name === "release-metadata.json" || name.endsWith(".yml"))])
+    FS.copyFileSync(Path.join(dir, name), Path.join(records, name));
+  inventory.push(...await assetInventory(dir, ["SHA256SUMS"]));
+  FS.writeFileSync(Path.join(evidence, "artifacts.json"), JSON.stringify(inventory, null, 2));
+}
+
 export async function verifyChecksums(dir: string, names: readonly string[], checksums: string) {
   const parsed = new Map<string, string>();
   for (const line of checksums.trim().split("\n")) {
@@ -210,7 +223,9 @@ export async function verifyPromotionAssets(download: string, names: readonly st
     throw new Error("Draft evidence does not match the release commit or a CI-verified draft");
   const local = Path.join(evidence, "assets");
   const checksums = FS.readFileSync(Path.join(local, "SHA256SUMS"), "utf8");
-  await verifyChecksums(local, names, checksums);
+  const inventory: { name: string; sha256: string }[] = JSON.parse(FS.readFileSync(Path.join(evidence, "artifacts.json"), "utf8"));
+  if (inventory.find((asset) => asset.name === "SHA256SUMS")?.sha256 !== Crypto.createHash("sha256").update(checksums).digest("hex"))
+    throw new Error("Draft SHA256SUMS differs from the recorded inventory");
   await verifyChecksums(download, names, checksums);
   if (FS.readFileSync(Path.join(download, "SHA256SUMS"), "utf8") !== checksums)
     throw new Error("Uploaded SHA256SUMS differs from local draft evidence");

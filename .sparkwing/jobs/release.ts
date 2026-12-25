@@ -6,7 +6,7 @@ import * as Path from "node:path";
 import { ConcurrencyGroup, type Context, definePipeline, workDir } from "@sparkwing/sdk";
 
 import { checkout, checkoutArgs, checkoutAt, git, isCommittedCheckout, logged, type Checkout } from "../lib/checkout.ts";
-import { APPLE_SIGNING_SECRETS, assertCleanBundle, assertMacSigningNotes, assertPushedCommit, assertTagAbsent, assetInventory, buildEnvironment, cliArchives, draftMacSigning, expectedAssets, macCleanup, macHost, macPreflight, normalizeArtifacts, PLATFORMS, RELEASE_REPOSITORY, releaseInputs, releaseFlags, releaseNotes, verifyChecksums, verifyPromotionAssets } from "../lib/release.ts";
+import { APPLE_SIGNING_SECRETS, assertCleanBundle, assertMacSigningNotes, assertPushedCommit, assertTagAbsent, buildEnvironment, cliArchives, draftMacSigning, expectedAssets, macCleanup, macHost, macPreflight, normalizeArtifacts, PLATFORMS, recordReleaseInventory, RELEASE_REPOSITORY, releaseInputs, releaseFlags, releaseNotes, verifyChecksums, verifyPromotionAssets } from "../lib/release.ts";
 
 import { smokeCi, verifiedCi } from "../lib/release-ci.ts";
 
@@ -20,7 +20,12 @@ interface Release {
 }
 
 const input = (ctx: Pick<Context, "args">) => releaseInputs(ctx.args.version ?? "", ctx.args.platforms ?? "linux,win,mac", ctx.args.channel);
-const assets = (co: Checkout) => Path.join(co.evidence, "assets");
+// The parent and committed-source child can have different temporary directories.
+function stagePath(stage: string) {
+  if (!Path.isAbsolute(stage) || !/^weavewing-release-[a-f0-9-]{36}$/.test(Path.basename(stage)) || !FS.lstatSync(stage).isDirectory())
+    throw new Error("Missing release staging directory. Start a fresh release run.");
+  return stage;
+}
 
 async function gh(ctx: Context, co: Checkout, ...args: string[]) {
   const token = await ctx.secret("WEAVEWING_RELEASE_GH_TOKEN");
@@ -110,12 +115,13 @@ export const releasePipeline = definePipeline({
         const names = [...expectedAssets(version, PLATFORMS, channel), "SHA256SUMS"];
         if (release.assets.length !== names.length || names.some((name) => !release.assets.some((asset) => asset.name === name)))
           throw new Error("Draft does not have the complete three-platform release asset set");
-        const download = Path.join(co.evidence, "promote-assets");
-        FS.mkdirSync(download, { recursive: true });
+        using temp = FS.mkdtempDisposableSync(Path.join(OS.tmpdir(), "weavewing-promote-"));
+        const download = temp.path;
         await gh(ctx, co, "release", "download", tag, "--repo", RELEASE_REPOSITORY, "--dir", download, "--clobber");
         const appleSigningConfigured = (await Promise.all(APPLE_SIGNING_SECRETS.map((name) => ctx.secret(name)))).some(Boolean);
         const signing = await verifyPromotionAssets(download, names.filter((name) => name !== "SHA256SUMS"), draftEvidence, tag, commit, channel, { appleSigningConfigured });
         assertMacSigningNotes(release.body ?? "", signing);
+        FS.copyFileSync(Path.join(download, "SHA256SUMS"), Path.join(co.evidence, "SHA256SUMS"));
         await assertNoTag(ctx, co);
         await gh(ctx, co, "release", "edit", tag, "--repo", RELEASE_REPOSITORY, "--draft=false", ...releaseFlags(channel, "promote"));
         const ref = JSON.parse(await gh(ctx, co, "api", `repos/${RELEASE_REPOSITORY}/git/ref/tags/${tag}`));
@@ -125,6 +131,7 @@ export const releasePipeline = definePipeline({
         if (object.type !== "commit" || object.sha !== commit) throw new Error("Published tag does not match the release commit; follow the release rollback procedure");
         const url = `https://github.com/${RELEASE_REPOSITORY}/releases/tag/${tag}`;
         ctx.log.info(url);
+        FS.writeFileSync(Path.join(co.evidence, "published.json"), JSON.stringify({ commit, tag, url, channel, releaseId: release.id, assets: release.assets, draftEvidence }, null, 2));
         return { commit, url };
       }).risk("prod").result();
       return;
@@ -139,7 +146,9 @@ export const releasePipeline = definePipeline({
         ".sparkwing/lib/release-ci.test.ts", ".sparkwing/jobs/release.test.ts",
         Path.resolve(import.meta.dirname, "../lib/release-windows.test.ts"),
       ]);
-      return result;
+      const staging = Path.join(OS.tmpdir(), `weavewing-release-${randomUUID()}`);
+      FS.mkdirSync(staging, { mode: 0o700 });
+      return { ...result, staging };
     }).inline().cores(0.25);
 
     const ci = !buildOnly && (channel === "stable" || run.args["force-ci"] === "true") ? p.job("ci", async (ctx) => {
@@ -154,13 +163,13 @@ export const releasePipeline = definePipeline({
 
     const localBuild = p.job("build", async (ctx) => {
       const co = checkout(ctx);
-      const { commit, tree } = (await ctx.output(preflight))!;
+      const { commit, tree, staging } = (await ctx.output(preflight))!;
       if (git(co.root, "rev-parse", "HEAD") !== commit || git(co.root, "status", "--porcelain"))
         throw new Error("Release source changed after preflight");
       const built = await ctx.runPipeline<{ commit: string; tree: string }>("release-build", "build", {
         // An explicit child revision selects its pipeline code as well as its checkout.
         branch: git(import.meta.dirname, "rev-parse", "HEAD"),
-        args: { commit, tree, version, channel, platforms: platforms.join(","), evidence: co.evidence },
+        args: { commit, tree, staging, version, channel, platforms: platforms.join(","), evidence: co.evidence },
       });
       if (built.commit !== commit || built.tree !== tree) throw new Error("Release build provenance differs from preflight");
       return built;
@@ -168,7 +177,7 @@ export const releasePipeline = definePipeline({
 
     const mac = p.job("mac", async (ctx) => {
       const co = checkout(ctx);
-      const { commit } = (await ctx.output(preflight))!;
+      const { commit, staging } = (await ctx.output(preflight))!;
       const host = macHost(await ctx.variable("WEAVEWING_MAC_HOST"));
       const secrets = Object.fromEntries(await Promise.all(APPLE_SIGNING_SECRETS.map(async (key) => [key, (await ctx.secret(key)) ?? ""])));
       const attempt = `${ctx.run.id}-${randomUUID()}`;
@@ -177,7 +186,7 @@ export const releasePipeline = definePipeline({
         description: "Remove the current Mac release workspace",
       });
       // Node would print the secret payload it pipes to ssh while these are set.
-      await logged(ctx, co, "mac", ["node", ".sparkwing/lib/release-mac.ts", "--worktree", co.root, "--commit", commit, "--version", version, "--channel", channel, "--run", attempt, "--evidence", co.evidence, "--host", host], { ...secrets, NODE_DEBUG: "", NODE_DEBUG_NATIVE: "", NODE_OPTIONS: "" });
+      await logged(ctx, co, "mac", ["node", ".sparkwing/lib/release-mac.ts", "--worktree", co.root, "--commit", commit, "--version", version, "--channel", channel, "--run", attempt, "--evidence", co.evidence, "--assets", Path.join(stagePath(staging), "assets"), "--host", host], { ...secrets, NODE_DEBUG: "", NODE_DEBUG_NATIVE: "", NODE_OPTIONS: "" });
       await cleanup.unregister();
       return { platform: "mac" };
     }).inline().cores(1).needs(preflight, ...ciDeps).skipIf(() => !platforms.includes("mac"))
@@ -185,14 +194,16 @@ export const releasePipeline = definePipeline({
 
     p.job("publish-draft", async (ctx) => {
       const co = checkout(ctx);
-      const { commit, tag, tree } = (await ctx.output(preflight))!;
+      const { commit, tag, tree, staging } = (await ctx.output(preflight))!;
+      const stage = stagePath(staging);
+      using cleanup = { [Symbol.dispose]() { FS.rmSync(stage, { recursive: true, force: true }); } };
       const names = expectedAssets(version, platforms, channel);
-      const dir = assets(co);
+      const dir = Path.join(stage, "assets");
       const release = await findRelease(ctx, co);
       if (release && (!release.draft || release.target_commitish !== commit))
         throw new Error("Existing release is public or has a different target commit. Delete its draft before rebuilding.");
       if (ctx.args.stage === "draft" && platforms.length !== PLATFORMS.length && release?.assets.length) {
-        const previous = Path.join(co.evidence, "previous-draft-assets");
+        const previous = Path.join(stage, "previous-draft-assets");
         FS.mkdirSync(previous, { recursive: true });
         const previousNames = release.assets.map((asset) => asset.name).filter((name) => name !== "SHA256SUMS");
         const allowed = expectedAssets(version, PLATFORMS, channel);
@@ -205,8 +216,7 @@ export const releasePipeline = definePipeline({
         }
         names.sort();
       }
-      const inventory = await assetInventory(dir, names);
-      FS.writeFileSync(Path.join(dir, "SHA256SUMS"), inventory.map((asset) => `${asset.sha256}  ${asset.name}\n`).join(""));
+      await recordReleaseInventory(dir, co.evidence, names);
       // The draft's Mac assets may come from this run or an earlier draft; their bytes select the signing.
       const mac = await draftMacSigning(dir, names);
       const generated = releaseNotes(co.root, version, commit, { draftBody: release?.body, notesFile: ctx.args["notes-file"], macSigning: mac });
@@ -214,7 +224,6 @@ export const releasePipeline = definePipeline({
       const notes = ci || buildOnly || generated.includes(smokeNotice) ? generated : `${smokeNotice}\n\n${generated}`;
       const notesFile = Path.join(co.evidence, "notes.md");
       FS.writeFileSync(notesFile, notes);
-      FS.writeFileSync(Path.join(co.evidence, "artifacts.json"), JSON.stringify(await assetInventory(dir, [...names, "SHA256SUMS"]), null, 2));
       const ciEvidence = buildOnly ? undefined : ci ? await ctx.output(ci) : smokeCi(co, ctx.run.id, channel);
       FS.writeFileSync(Path.join(co.evidence, "release.json"), JSON.stringify({ repository: RELEASE_REPOSITORY, tag, target: commit, title: `Weavewing ${version}`, channel, prerelease: channel === "test", latest: false, draft: true, ci: buildOnly ? "skipped: build-only plan" : ci ? "passed" : `smoke: ${channel} channel`, ciEvidence, macSigning: mac ?? "no macOS assets", tree, assets: [...names, "SHA256SUMS"], notesFile }, null, 2));
       if (ctx.args.stage === "plan") {
@@ -267,14 +276,15 @@ function build(ctx: Context, co: Checkout, name: string, argv: readonly [string,
 export const releaseBuildPipeline = definePipeline({
   name: "ReleaseBuild",
   short: "Internal committed-source build for the release pipeline",
-  args: ["commit", "tree", "version", "channel", "platforms", "evidence"].map((name) => ({ name, type: "string", required: true })),
+  args: ["commit", "tree", "version", "channel", "platforms", "evidence", "staging"].map((name) => ({ name, type: "string", required: true })),
   plan(p, run) {
     const version = run.args.version || (run.args.channel === "test" ? "0.0.0-nightly.20000101.0" : "0.0.0");
     const { platforms, channel } = releaseInputs(version, run.args.platforms || "linux,win,mac", run.args.channel);
+    const assets = () => Path.join(stagePath(run.args.staging ?? ""), "assets");
     const keepDesktopAssets = (co: Checkout, staging: string, platform: "linux" | "win") => {
       const names = expectedAssets(version, [platform], channel).filter((name) =>
         name !== "release-metadata.json" && (platform !== "linux" || !cliArchives(version, "linux-x64.tar.gz").includes(name)));
-      for (const name of names) FS.copyFileSync(Path.join(staging, name), Path.join(assets(co), name));
+      for (const name of names) FS.copyFileSync(Path.join(staging, name), Path.join(assets(), name));
       const metadata = Path.join(scratch(co), "build-metadata", platform);
       if (FS.existsSync(metadata)) FS.cpSync(metadata, Path.join(co.evidence, "build-metadata", platform), { recursive: true });
     };
@@ -310,23 +320,23 @@ export const releaseBuildPipeline = definePipeline({
       assertCleanBundle(source(co));
       const launcher = Path.join(scratch(co), "launcher");
       await build(ctx, co, "release-metadata", ["node", "scripts/build-npm-launcher.ts", "--version", version, "--output-dir", launcher]);
-      FS.mkdirSync(assets(co), { recursive: true });
-      FS.copyFileSync(Path.join(launcher, "weave/package.json"), Path.join(assets(co), "release-metadata.json"));
+      FS.mkdirSync(assets(), { recursive: true });
+      FS.copyFileSync(Path.join(launcher, "weave/package.json"), Path.join(assets(), "release-metadata.json"));
       return { clean: true };
     }).needs(bundle);
 
     const linux = packageRelease.step("linux-x64", async (ctx) => {
       const co = requireBundle(ctx, ctx.stepOutput(bundle));
-      FS.mkdirSync(assets(co), { recursive: true });
+      FS.mkdirSync(assets(), { recursive: true });
       await build(ctx, co, "linux-monitor", ["cargo", "build", "--locked", "--release", "--manifest-path", "native/resource-monitor/Cargo.toml", "--target", "x86_64-unknown-linux-gnu"]);
       const monitor = Path.join(source(co), "release-monitors/linux-x64");
       FS.mkdirSync(monitor, { recursive: true });
       FS.copyFileSync(Path.join(source(co), "native/resource-monitor/target/x86_64-unknown-linux-gnu/release/weave-resource-monitor"), Path.join(monitor, "weave-resource-monitor"));
       await build(ctx, co, "linux-exe", ["node", "apps/server/scripts/cli.ts", "build-exe"]);
-      await build(ctx, co, "linux-cli", ["node", "scripts/build-cli-archive.ts", "--platform", "linux", "--arch", "x64", "--version", version, "--resource-monitor-dir", Path.dirname(monitor), "--output-dir", assets(co), "--legacy-t3-copy"]);
-      const archive = Path.join(assets(co), `weave-${version}-linux-x64.tar.gz`);
+      await build(ctx, co, "linux-cli", ["node", "scripts/build-cli-archive.ts", "--platform", "linux", "--arch", "x64", "--version", version, "--resource-monitor-dir", Path.dirname(monitor), "--output-dir", assets(), "--legacy-t3-copy"]);
+      const archive = Path.join(assets(), `weave-${version}-linux-x64.tar.gz`);
       await build(ctx, co, "linux-cli-smoke", ["node", "scripts/smoke-cli-archive.ts", "--archive", archive, "--expect-version", version]);
-      await build(ctx, co, "linux-legacy-cli-smoke", ["node", "scripts/smoke-cli-archive.ts", "--archive", Path.join(assets(co), `t3-${version}-linux-x64.tar.gz`), "--expect-version", version]);
+      await build(ctx, co, "linux-legacy-cli-smoke", ["node", "scripts/smoke-cli-archive.ts", "--archive", Path.join(assets(), `t3-${version}-linux-x64.tar.gz`), "--expect-version", version]);
       if (platforms.includes("linux")) {
         const staging = Path.join(scratch(co), "linux-assets");
         await build(ctx, co, "linux-desktop", ["vp", "run", "dist:desktop:artifact", "--platform", "linux", "--target", "AppImage", "--arch", "x64", "--build-version", version, "--skip-build", "--output-dir", staging, "--verbose"]);

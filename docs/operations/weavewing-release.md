@@ -100,13 +100,18 @@ Edit the draft notes before promoting if needed, but leave the section between t
 `<!-- weavewing:macos-signing -->` markers to the pipeline. First-release generated notes list
 at most 40 first-parent merge subjects since the fork point and link to the full comparison.
 
-Artifacts, checksums, notes, commit and tree IDs, signing records and command logs live below
-`~/.xwing/evidence/projects/weavewing/sparkwing/runs/release/<run id>/`. `--evidence` selects another
-absolute directory. Keep the generated `release.json` and `artifacts.json` with
-the release evidence, including `assets/SHA256SUMS` and the original assets needed
-for promotion. Choose a fresh evidence directory for each run so its files describe
-one build. Source, installed dependencies and staging files live in the temporary
-build workspace. Windows native checks copy the NSIS staging payload to a
+The release keeps its logs, notes, signing records, updater manifests, commit and tree IDs in
+`~/.xwing/evidence/projects/weavewing/sparkwing/runs/release/<run id>/`. Use a fresh directory
+for each run. `--evidence` selects another absolute directory. Keep `release.json`,
+`artifacts.json` and `assets/SHA256SUMS` together. Promotion checks the downloaded draft
+against the inventory and checksums, then records the release URL and asset IDs in `published.json`.
+
+The pipeline stages packages and previous draft downloads in a private temporary directory.
+Plan and draft runs discard those files when the publication step exits, including on errors.
+A plan leaves no installable packages. Use a draft to retain the packages on GitHub.
+Promotion removes its downloads when it exits. If the build stops before publication or the
+runner is killed, check for abandoned staging directories as described above.
+Windows native checks copy the NSIS staging payload to a
 new Windows temporary directory and run its native probes and CLI smoke there.
 They do not execute NSIS registration because it could replace an existing app.
 
