@@ -208,21 +208,34 @@ describe("check:changed", () => {
       "apps/server/src/persistence/Migrations.ts",
       "apps/server/src/persistence/Migrations/142_ConnectionAttempts.ts",
     ]) {
-      assert.deepStrictEqual(unscannedTests([file], []), migrationTests);
+      assert.includeMembers(unscannedTests([file], []), migrationTests);
     }
-    assert.deepStrictEqual(unscannedTests(["apps/server/src/persistence/Sqlite.ts"], []), []);
+    const other = unscannedTests(["apps/server/src/persistence/Sqlite.ts"], []);
+    for (const test of migrationTests) assert.notInclude(other, test);
     for (const test of migrationTests) {
       assert.isTrue(NodeFS.existsSync(NodePath.join(import.meta.dirname, "..", test)), test);
     }
   });
 
-  it("runs the remote media guard when a mobile source file changes", () => {
-    const guard = "apps/mobile/src/features/threads/remoteMediaWiring.test.ts";
-    assert.deepStrictEqual(unscannedTests(["apps/mobile/src/features/feed/FeedPostBody.tsx"], []), [
-      guard,
-    ]);
-    assert.deepStrictEqual(unscannedTests(["apps/mobile/package.json"], []), []);
-    assert.isTrue(NodeFS.existsSync(NodePath.join(import.meta.dirname, "..", guard)), guard);
+  it("runs the guards that scan a source tree when a file in it changes", () => {
+    const outbound = "apps/web/src/weavewingOutbound.test.ts";
+    const cases: Record<string, ReadonlyArray<string>> = {
+      "apps/web/src/components/chat/NewImage.tsx": [outbound, "apps/web/src/themeCssHooks.test.ts"],
+      "apps/web/src/index.css": ["apps/web/src/themeCssHooks.test.ts"],
+      "packages/shared/src/htmlRender.ts": [outbound],
+      "packages/client-runtime/src/environment.ts": [outbound],
+      "apps/server/src/ws.ts": ["apps/server/src/telemetry/WeavewingAnalytics.test.ts"],
+      "apps/mobile/src/features/feed/FeedPostBody.tsx": [
+        "apps/mobile/src/dependency-graph.test.ts",
+        "apps/mobile/src/features/threads/remoteMediaWiring.test.ts",
+      ],
+      "apps/mobile/package.json": [],
+    };
+    for (const [file, guards] of Object.entries(cases)) {
+      assert.deepStrictEqual(unscannedTests([file], []), guards, file);
+      for (const guard of guards)
+        assert.isTrue(NodeFS.existsSync(NodePath.join(import.meta.dirname, "..", guard)), guard);
+    }
   });
 
   it("hides brand suggestions but keeps the error that failed the typecheck step", () => {
