@@ -44,6 +44,7 @@ import "~/index.css";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { ChangedFilesCard } from "./ChangedFilesTree";
+import { ThreadSyncLine } from "./ThreadNow";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { ThreadTimeline } from "./ThreadTimeline";
 import { ContextArchiveRow } from "./ContextArchiveRow";
@@ -1317,6 +1318,29 @@ describe("MessagesTimeline messages", () => {
 
     expect(document.querySelector('[data-user-message-collapsed="true"]')).not.toBeNull();
     expect(painted.frames.filter(({ unfolded }) => unfolded > 0)).toEqual([]);
+    expect(outOfPlace(painted.frames)).toEqual([]);
+  });
+
+  it("moves no row while a sync line comes and goes", async () => {
+    setup();
+    const props = { ...baseProps(), contentInsetEndAdjustment: 200 };
+    const entries = Array.from({ length: 20 }, (_, index) =>
+      message(lines(6), index % 2 ? { role: "assistant" } : {}, `synced-${index}`),
+    );
+    const timeline = (syncStatus: ReactNode) => (
+      <MessagesTimeline {...props} timelineEntries={entries} syncStatus={syncStatus} />
+    );
+    using painted = recordPaintedRows(props.listRef);
+    await using screen = await renderElement(timeline(null));
+    await vi.waitFor(() => expect(painted.frames.length).toBeGreaterThan(5));
+    for (const status of [<ThreadSyncLine key="sync" phase="syncing" />, null]) {
+      const before = painted.frames.length;
+      await screen.rerender(timeline(status));
+      expect(screen.container.querySelector("[data-composer-sync-status]") !== null).toBe(
+        status !== null,
+      );
+      await vi.waitFor(() => expect(painted.frames.length).toBeGreaterThan(before + 5));
+    }
     expect(outOfPlace(painted.frames)).toEqual([]);
   });
 
