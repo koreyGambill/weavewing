@@ -35,6 +35,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 /** How long one wait on the replying thread lasts before it looks again. */
@@ -100,6 +101,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
   const retry = yield* ReplyRetrySchedule;
   const environmentId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
@@ -137,9 +139,18 @@ const make = Effect.gen(function* () {
       },
     );
     const text = subagentResultForRun(records, run, { requireReport: false }).text.trim();
-    return text.length <= REPLY_TEXT_LIMIT
-      ? text
-      : `${text.slice(0, REPLY_TEXT_LIMIT)}\n\n[Cut off. Read the rest with weave_thread_read.]`;
+    const last =
+      records.turnItems.findLast((item) => item.type === "assistant_message" && item.text.trim()) ??
+      records.messages.findLast((message) => message.text.trim());
+    return {
+      text:
+        text.length <= REPLY_TEXT_LIMIT
+          ? text
+          : `${text.slice(0, REPLY_TEXT_LIMIT)}\n\n[Cut off. Read the rest with weave_thread_read.]`,
+      /** The turn's closing reactions, even when `text` is an earlier message. */
+      reactions: parseAssistantReactions(last !== undefined && "text" in last ? last.text : text)
+        .reactions,
+    };
   });
 
   /** Whether the thread already sent the asker a message that names this one in `replyTo`. */
@@ -151,20 +162,18 @@ const make = Effect.gen(function* () {
       LIMIT 1
     `.pipe(Effect.map((rows) => rows.length > 0));
 
-  /** Whether the run's reaction line acknowledges the request by its number in that turn. */
-  const acknowledged = Effect.fn("ThreadReplies.acknowledged")(function* (
+  /** The number an agent uses for the request in that run's reactions. */
+  const numberIn = Effect.fn("ThreadReplies.numberIn")(function* (
     request: ThreadReplyRequest,
     run: OrchestrationV2Run,
-    reactions: ReadonlyMap<number, unknown>,
   ) {
-    if (reactions.size === 0) return false;
     const ids = run.inputMessageIds ?? [run.userMessageId];
     const { messages } = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
       messageIds: ids,
     });
     return numberedTurnOrigins(
       ids.flatMap((id) => messages.find((message) => message.id === id) ?? []),
-    ).some(({ message, index }) => message.id === request.messageId && reactions.has(index));
+    ).find(({ message }) => message.id === request.messageId)?.index;
   });
 
   const markDelivered = (request: ThreadReplyRequest) =>
@@ -192,15 +201,12 @@ const make = Effect.gen(function* () {
     const outcome = "run" in ended ? outcomeOf(ended.run) : "failed";
     let answer = "";
     if ("run" in ended && outcome === "completed") {
-      const reply = yield* replyText(request.targetThreadId, ended.run);
-      const { body, reactions } = parseAssistantReactions(reply);
+      const { text, reactions } = yield* replyText(request.targetThreadId, ended.run);
+      const number = reactions.size === 0 ? undefined : yield* numberIn(request, ended.run);
       // An acknowledged request closes, so recovery never wakes the sender.
-      if (
-        isReactionOnlyAssistantText(reply) ||
-        (yield* acknowledged(request, ended.run, reactions))
-      )
+      if (number === undefined ? isReactionOnlyAssistantText(text) : reactions.has(number))
         return yield* markDelivered(request);
-      answer = body;
+      answer = parseAssistantReactions(text).body;
     }
     const status =
       "gone" in ended
@@ -257,6 +263,19 @@ const make = Effect.gen(function* () {
     yield* markDelivered(request);
   });
 
+  /** A run can fail or stop before its steer settles, which may still move the message on. */
+  const awaitSteer = Effect.fn("ThreadReplies.awaitSteer")(function* (request: ThreadReplyRequest) {
+    const steers = yield* sql<{ readonly effect_id: string }>`
+      SELECT effect_id FROM orchestration_v2_effect_outbox
+      WHERE thread_id = ${request.targetThreadId} AND effect_type = 'provider-turn.steer'
+        AND status IN ('pending', 'running')
+        AND json_extract(payload_json, '$.messageId') = ${request.messageId}
+    `;
+    yield* Effect.forEach(steers, ({ effect_id }) => outbox.awaitSettled(effect_id), {
+      discard: true,
+    });
+  });
+
   /** Waits out the run that read the request, not the helpers it leaves running. */
   const follow = Effect.fn("ThreadReplies.follow")(function* (request: ThreadReplyRequest) {
     while (true) {
@@ -277,7 +296,8 @@ const make = Effect.gen(function* () {
         );
       if ("gone" in waited) return yield* deliver(request, waited);
       if (waited.timedOut) continue;
-      // A queued message promoted to a steer moves to the running turn.
+      yield* awaitSteer(request);
+      // A queued message promoted to a steer moves to the running turn, a declined one to the next.
       const after = yield* locate(request);
       if (after.gone === undefined && after.runId !== located.runId) continue;
       if (waited.run === null) return yield* deliver(request, { gone: "has no run to reply from" });

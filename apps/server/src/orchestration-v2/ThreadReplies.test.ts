@@ -29,6 +29,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -172,6 +173,7 @@ const serve = <A, E>(
           Layer.mergeAll(
             threadsFor(world, waited, delivered, sql),
             environment,
+            EffectOutbox.layer,
             Layer.mock(PeerMcpClient.PeerMcpClient)(
               world.peerCall === undefined ? {} : { call: world.peerCall },
             ),
@@ -655,6 +657,38 @@ describe("ThreadReplies", () => {
   );
 
   it.effect.each([
+    { asked: 1, priorAnswers: [], reply: null },
+    { asked: 1, priorAnswers: ["Looking at the build."], reply: null },
+    { asked: 2, priorAnswers: [], reply: "finished." },
+    { asked: 2, priorAnswers: ["Answer: X"], reply: "Answer: X" },
+  ])(
+    "a closing [react 1:ack] after $priorAnswers answers message $asked with $reply",
+    ({ asked, priorAnswers, reply }) =>
+      Effect.gen(function* () {
+        yield* admit;
+        const other = MessageId.make("message:replies:other");
+        const numbered = asked === 1 ? [request.messageId, other] : [other, request.messageId];
+        const world: World = {
+          waits: [
+            {
+              ends: { ...run("run:replies:steered", "completed"), inputMessageIds: numbered },
+            },
+          ],
+          messageRunId: RunId.make("run:replies:steered"),
+          targetDeleted: false,
+          numbered,
+          priorAnswers,
+          answerText: "[react 1:ack]",
+        };
+        if (reply === null) return expect(yield* closedWithoutReply(world)).toBe(true);
+        const sent = yield* serve(world, (replies, delivered) =>
+          replies.start().pipe(Effect.andThen(Deferred.await(delivered))),
+        );
+        expect(sent.text).toBe(reply);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect.each([
     { status: "cancelled", text: "was stopped." },
     { status: "interrupted", text: "was stopped." },
     { status: "failed", text: "failed." },
@@ -847,6 +881,7 @@ describe("ThreadReplies", () => {
             Layer.mock(ServerEnvironment.ServerEnvironment)({
               getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:late")),
             }),
+            EffectOutbox.layer,
             Layer.mock(PeerMcpClient.PeerMcpClient)({}),
           ),
         ),
