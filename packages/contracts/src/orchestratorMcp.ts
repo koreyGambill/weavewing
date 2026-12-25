@@ -825,6 +825,12 @@ export type OrchestratorMcpGoalReviewInput = typeof OrchestratorMcpGoalReviewInp
 export const OrchestratorMcpGoalReviewResult = Schema.Struct({ reviewId: GoalReviewId });
 export type OrchestratorMcpGoalReviewResult = typeof OrchestratorMcpGoalReviewResult.Type;
 
+/** Without an `id` the server makes one. */
+const AgentTrackerLink = Schema.Struct({
+  ...GroupTrackerLinkInput.fields,
+  id: Schema.optionalKey(GroupTrackerLinkInput.fields.id),
+});
+
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   Schema.Struct({
     ...ThreadGroupUpdateFields,
@@ -860,12 +866,12 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     name: GoalName,
     purpose: Schema.optionalKey(Purpose),
     notes: Schema.optionalKey(GoalNotes),
-    trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
+    trackerLink: Schema.optionalKey(AgentTrackerLink),
   }),
   Schema.Struct({
     ...GroupUpdateFields,
     action: Schema.Literal("link_ticket"),
-    trackerLink: GroupTrackerLinkInput,
+    trackerLink: AgentTrackerLink,
   }),
   Schema.Struct({
     ...GroupUpdateFields,

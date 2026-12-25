@@ -1743,6 +1743,46 @@ describe("orchestrator MCP toolkit", () => {
             group.trackerLinks.map(({ key }) => key),
           );
           expect(linkedKeys).toEqual(["BW-1", "BW-2"]);
+          const withoutId = (key: string, clientRequestId?: string) =>
+            invoke("weave_thread_group_update", {
+              action: "link_ticket",
+              groupId: goalId,
+              trackerLink: { tracker: "bitwing", target: "ticket", key },
+              ...(clientRequestId === undefined ? {} : { clientRequestId }),
+            });
+          const linkedOnce = yield* withoutId("BW-9", "link-without-id");
+          expect(linkedOnce.isError).not.toBe(true);
+          expect(linkedOnce.structuredContent).not.toHaveProperty("ticketLink");
+          // The repeat is the same request, so it answers from its receipt.
+          expect((yield* withoutId("BW-9", "link-without-id")).structuredContent).toEqual(
+            linkedOnce.structuredContent,
+          );
+          expect((yield* withoutId("BW-9")).structuredContent).toMatchObject({
+            ticketLink: "BW-9 was already linked to this goal. Nothing more to do.",
+          });
+          expect((yield* withoutId("BW-10")).structuredContent).not.toHaveProperty("ticketLink");
+          const linkedGoal = {
+            action: "create_goal",
+            groupId: "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b40",
+            initiativeId: groupId,
+            name: "Goal with a ticket",
+            trackerLink: { tracker: "bitwing", target: "ticket", key: "BW-11" },
+            clientRequestId: "create-with-ticket",
+          };
+          const createdGoal = yield* invoke("weave_thread_group_update", linkedGoal);
+          expect(createdGoal.isError).not.toBe(true);
+          expect(
+            (yield* invoke("weave_thread_group_update", linkedGoal)).structuredContent,
+          ).toEqual(createdGoal.structuredContent);
+          const allLinks = (yield* groups.list()).groups.flatMap((group) => group.trackerLinks);
+          expect(allLinks.map(({ key }) => key)).toEqual([
+            "BW-1",
+            "BW-2",
+            "BW-9",
+            "BW-10",
+            "BW-11",
+          ]);
+          expect(new Set(allLinks.map(({ id }) => id)).size).toBe(5);
           const { trackerLink: detailed } = ticket("BW-7", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b27");
           const extra = { title: "Trace slow requests", url: "https://tickets.example/BW-7" };
           yield* groups.dispatch({
@@ -1762,7 +1802,7 @@ describe("orchestrator MCP toolkit", () => {
             trackerLink: { ...detailed, ...extra },
           });
           const { structuredContent: withLinks } = yield* invoke("weave_group_list", { goalId });
-          expect(withLinks).toMatchObject({ trackerLinksLeftOut: 2 });
+          expect(withLinks).toMatchObject({ trackerLinksLeftOut: 4 });
           expect(withLinks).toHaveProperty("trackerLinks", [
             { tracker: "Bitwing", key: "BW-7", ...extra },
             ...[6, 5, 4, 3].map((number) => ({ tracker: "bitwing", key: `BW-${number}` })),
