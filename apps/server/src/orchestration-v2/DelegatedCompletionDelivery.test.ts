@@ -1620,6 +1620,32 @@ const runEvent = (input: {
   },
 });
 
+/** A tool step of a helper, outside any of its turns. */
+const toolUseEvent = (threadId: ThreadId, now: DateTime.Utc, input = "npm test") => ({
+  id: EventId.make(`event:${threadId}:tool`),
+  type: "turn-item.updated" as const,
+  threadId,
+  occurredAt: now,
+  payload: {
+    id: TurnItemId.make(`item:${threadId}:tool`),
+    type: "command_execution" as const,
+    threadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "completed" as const,
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    input,
+  },
+});
+
 const seedRestartCancelledChild = (input: {
   readonly parentThreadId: ThreadId;
   readonly projectId: ProjectId;
@@ -1634,6 +1660,8 @@ const seedRestartCancelledChild = (input: {
   readonly runStatus?: "cancelled" | "completed" | "failed" | "running";
   readonly lostWork?: OrchestrationV2Run["restartCancelledBackgroundWork"];
   readonly title?: string;
+  /** Helpers have used a tool unless a test says otherwise. */
+  readonly toolUse?: false;
   readonly now: DateTime.Utc;
 }) =>
   Effect.gen(function* () {
@@ -1713,6 +1741,7 @@ const seedRestartCancelledChild = (input: {
             updatedAt: input.now,
           },
         },
+        ...(input.toolUse === false ? [] : [toolUseEvent(childThreadId, input.now)]),
       ],
     });
     const childRun = runEvent({
@@ -5649,6 +5678,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             completionWake: "always",
             continuationPending: false,
             runStatus: "completed",
+            toolUse: false,
             now,
           });
           let taskId = child.taskId;
@@ -5742,12 +5772,64 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             origin === "first task" && text !== null && page === undefined && tool === undefined,
             wake,
           );
+          // There is no report whose origin the parent could doubt.
+          assert.notInclude(wake, "tool use was recorded");
           if (page !== undefined)
             assert.include(
               wake,
               `- page "${page}". Open it: weave_thread_read with threadId ${child.childThreadId} and itemId item:page`,
             );
         }),
+    );
+
+    it.effect.each([
+      { helper: "used no tool", tool: undefined, noted: true },
+      { helper: "only had its workspace prepared", tool: "Preparing workspace", noted: true },
+      { helper: "used a tool outside this turn", tool: "npm run tills", noted: false },
+    ])("says under a report whether tool use was recorded: $helper", ({ helper, tool, noted }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const name = `tool-use-${helper.replaceAll(" ", "-")}`;
+        const parentThreadId = ThreadId.make(`thread:${name}`);
+        const projectId = ProjectId.make(`project:${name}`);
+        const parentRunId = RunId.make(`run:${name}`);
+        const rootNodeId = NodeId.make(`node:${name}`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make(`node:seed-${name}`),
+          deliveryState: "acknowledged",
+          now,
+        });
+        const { taskId, childThreadId } = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `child-${name}`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "running",
+          toolUse: false,
+          now,
+        });
+        if (tool !== undefined)
+          yield* eventSink.write({ events: [toolUseEvent(childThreadId, now, tool)] });
+        const run = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        yield* childTurns(name, parentThreadId, childThreadId).finish(run, "3 of 3 pass.");
+        yield* orchestrator.recoverDelegatedTasks;
+        const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+        assert.equal(
+          subagents.find((task) => task.id === taskId)?.result,
+          noted
+            ? "3 of 3 pass.\n\nNote from Weavewing: no command, file change or other tool use was recorded for this helper in this task."
+            : "3 of 3 pass.",
+        );
+      }),
     );
 
     it.effect("a follow-up's untagged wake that writes nothing keeps the follow-up's report", () =>
@@ -9021,6 +9103,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         });
 
         const beforeEnd = yield* sink.latestSequence();
+        yield* sink.write({ events: [toolUseEvent(blocked.childThreadId, now)] });
         yield* sink.write({ events: [blockerEvent(true)] });
         yield* sink.write({
           events: [

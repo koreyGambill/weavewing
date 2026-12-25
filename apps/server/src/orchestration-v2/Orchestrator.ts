@@ -224,6 +224,7 @@ import {
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
   type ThreadWaitingEntry,
+  WORKSPACE_PREPARATION_INPUT,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
@@ -243,6 +244,7 @@ import {
   endRunlessRootTurns,
   makeSubagentChildThread,
   subagentResultForRun,
+  NO_TOOL_USE_NOTE,
   SUBAGENT_NEVER_STARTED,
   SUBAGENT_NO_RESULT,
   deliveredResultText,
@@ -1027,8 +1029,6 @@ function delegatedTasksStopEffect(command: {
     },
   };
 }
-
-const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
 /** The running item `prepared-run.release` completes once the run's checkout is ready. */
 function workspacePreparationTurnItem(input: {
@@ -18067,13 +18067,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate): candidate is Extract<OrchestrationV2TurnItem, { type: "subagent" }> =>
           candidate.type === "subagent" && candidate.subagentId === task.id,
       );
+      // A follow-up's report can rest on tools of an earlier turn, so the whole thread counts.
+      const toolUseNote =
+        terminalStatus === "completed" &&
+        result.text !== SUBAGENT_NO_RESULT &&
+        !(yield* projectionStore.hasToolUse(childThreadId))
+          ? NO_TOOL_USE_NOTE
+          : "";
       const updatedTask: OrchestrationV2Subagent = {
         ...task,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result:
           terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
-            ? `${settledText}${unawaitedJobsNote(childControls.providerThreads)}`
+            ? `${settledText}${toolUseNote}${unawaitedJobsNote(childControls.providerThreads)}`
             : settledText,
         completedAt: now,
         updatedAt: now,
