@@ -461,6 +461,8 @@ export const OrchestrationV2ContextTransfer = Schema.Struct({
   sourceThreadId: ThreadId,
   targetThreadId: ThreadId,
   sourcePoint: OrchestrationV2ContextSourcePoint,
+  /** For a `subagent_result`: every run whose answer the parent was told, oldest first. */
+  reportedRunIds: Schema.optional(Schema.Array(RunId)),
   basePoint: Schema.NullOr(OrchestrationV2ContextSourcePoint),
   sourceProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   sourceTokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),

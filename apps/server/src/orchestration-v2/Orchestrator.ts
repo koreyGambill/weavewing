@@ -17603,10 +17603,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
   );
 
-  // A task can end on a wake after its report, such as background work finishing. A wake that
-  // writes no report, such as a bare reaction, falls back to the latest earlier one; the parent
-  // gets one message, never an interim status joined to a later report. A run that did not
-  // succeed keeps its own outcome and carries the earlier report after it.
+  // The parent gets one message with every answer of the task, oldest first. A run the child started
+  // for itself, such as a wake for its background work, continues the turn before it: its answer
+  // replaces that turn's interim one, and without an answer of its own that one stands. A run that
+  // did not succeed keeps its own outcome and carries the earlier answers after it.
   const withEarlierTaskReport = Effect.fn("Orchestrator.withEarlierTaskReport")(function* (
     child: ProjectionRecords<"runs" | "messages" | "providerTurns">,
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
@@ -17615,7 +17615,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const latest = subagentResultForRun(projection, resultRun);
     const succeeded = resultRun.status === "completed";
-    if (succeeded && latest.messageId !== null) return { ...latest, reportRun: resultRun };
     const monitorRunIds = new Set(
       child.messages
         .filter((message) => message.notification?.source.kind === "monitor")
@@ -17632,46 +17631,65 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !monitorRunIds.has(run.id),
       )
       .toSorted((left, right) => right.ordinal - left.ordinal);
-    if (earlier.length === 0) return { ...latest, reportRun: resultRun };
     const earlierIds = earlier.map((run) => run.id);
-    const records = yield* projectionStore.getThreadRecords(
-      child.thread.id,
-      ["messages", "turnItems"],
-      {
-        messageRoles: ["assistant"],
-        messageRunIds: earlierIds,
-        turnItemRunIds: earlierIds,
-        turnItemTypes: ["assistant_message"],
-      },
+    const records =
+      earlier.length === 0
+        ? { messages: [], turnItems: [] }
+        : yield* projectionStore.getThreadRecords(child.thread.id, ["messages", "turnItems"], {
+            messageRoles: ["assistant"],
+            messageRunIds: earlierIds,
+            turnItemRunIds: earlierIds,
+            turnItemTypes: ["assistant_message"],
+          });
+    const askedByOthers = new Set(
+      child.messages.flatMap((message) =>
+        message.notification === undefined &&
+        message.delegatedCompletion === undefined &&
+        message.senderThreadId !== child.thread.id
+          ? [message.runId]
+          : [],
+      ),
     );
-    // Without provider turns the reports carry no model note; the result run's is added once.
-    const report = earlier
-      .map((run) => ({
-        ...subagentResultForRun({ ...records, providerTurns: [] }, run),
-        reportRun: run,
-      }))
-      .find((candidate) => candidate.messageId !== null);
-    if (report === undefined) return { ...latest, reportRun: resultRun };
+    const answers: Array<{ readonly text: string; readonly run: OrchestrationV2Run }> = [];
+    let replaced = false;
+    for (const run of succeeded ? [resultRun, ...earlier] : earlier) {
+      // Without provider turns the answers carry no model note; the result run's is added once.
+      const source = run === resultRun ? projection : records;
+      const answer = subagentResultForRun({ ...source, providerTurns: [] }, run);
+      if (answer.messageId === null) continue;
+      if (!replaced) answers.unshift({ text: answer.text, run });
+      replaced = run.restartContinuationOfRunId !== undefined || !askedByOthers.has(run.id);
+    }
+    const reportRun = answers.at(-1)?.run;
+    const reportedRunIds = answers.map(({ run }) => run.id);
+    if (reportRun === undefined) return { ...latest, reportRun: resultRun, reportedRunIds };
+    const written = (label: string, { text, run }: (typeof answers)[number]) =>
+      `${label}${run.completedAt === null ? "" : `, written at ${DateTime.formatIso(run.completedAt)}`}:\n\n${text}`;
     if (!succeeded) {
-      const { completedAt } = report.reportRun;
-      const written = completedAt === null ? "" : `, written at ${DateTime.formatIso(completedAt)}`;
       return {
         ...latest,
         reportRun: resultRun,
-        text: `${latest.text}\n\nEarlier report${written}:\n\n${report.text}`,
+        reportedRunIds: [...reportedRunIds, resultRun.id],
+        text: [latest.text, ...answers.map((answer) => written("Earlier report", answer))].join(
+          "\n\n",
+        ),
       };
     }
+    const text = answers
+      .map((answer, index) => (index === 0 ? answer.text : written("Later answer", answer)))
+      .join("\n\n");
     const executedModel = latestProviderTurnForAttempt(
       projection.providerTurns,
       resultRun.activeAttemptId,
     )?.model;
     return {
       ...latest,
-      reportRun: report.reportRun,
+      reportRun,
+      reportedRunIds,
       text:
         executedModel === undefined
-          ? report.text
-          : withExecutedModelNote(report.text, resultRun.modelSelection.model, executedModel),
+          ? text
+          : withExecutedModelNote(text, resultRun.modelSelection.model, executedModel),
     };
   });
 
@@ -17950,6 +17968,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...contextSourcePointForRun(childProjection, childRun),
           ...(result.turnItemId === null ? {} : { turnItemId: result.turnItemId }),
         },
+        reportedRunIds: result.reportedRunIds,
         basePoint: null,
         sourceProviderInstanceId: childRun.providerInstanceId,
         targetProviderInstanceId:

@@ -68,6 +68,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import { makeSubagentConversationArtifacts } from "@weave/provider-core/server/subagentProjection";
 import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
@@ -5016,6 +5017,264 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           assert.include(settled.result, "ONLY REPORT");
           assert.equal(settled.completionDelivery?.state, "claimed");
           assert.equal(settled.status, owner === "a follow-up" ? "completed" : ending);
+        }),
+    );
+
+    // One child turn as each provider records it: what asked for it, then what it wrote.
+    const taskTurn = Effect.fnUntraced(function* (input: {
+      readonly name: string;
+      readonly childThreadId: ThreadId;
+      readonly ordinal: number;
+      readonly provider: "claude" | "codex" | "replay";
+      readonly asked: "another thread" | "the user" | "its own background work";
+      readonly answer: string;
+      readonly status?: "completed" | "failed";
+    }) {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const { childThreadId, provider } = input;
+      const key = `${input.name}:${input.ordinal}`;
+      const run = runEvent({
+        threadId: childThreadId,
+        runId: RunId.make(`run:${key}`),
+        ordinal: input.ordinal,
+        status: input.status ?? "completed",
+        now,
+      }).payload;
+      const says = (part: string, role: "user" | "assistant", text: string, ordinal: number) =>
+        makeSubagentConversationArtifacts({
+          messageId: MessageId.make(`message:${key}:${part}`),
+          turnItemId: TurnItemId.make(`item:${key}:${part}`),
+          threadId: childThreadId,
+          rootNodeId: NodeId.make(`node:${key}`),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          role,
+          text,
+          ordinal,
+          now,
+        });
+      const written = [
+        // Codex and Claude say what they are doing before they answer.
+        ...(provider === "replay"
+          ? []
+          : [says("progress", "assistant", "Looking.", input.ordinal * 10)]),
+        says("answer", "assistant", input.answer, input.ordinal * 10 + 1),
+      ];
+      const asked = says("asked", "user", "Message", input.ordinal * 10 - 1).message;
+      yield* sink.write({
+        commandId: reconcileCommandId(`${key}-turn`),
+        events: [
+          {
+            id: EventId.make(`event:${key}:asked`),
+            type: "message.updated",
+            threadId: childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              ...asked,
+              runId: run.id,
+              createdBy: input.asked === "the user" ? "user" : "agent",
+              ...(input.asked === "another thread"
+                ? { senderThreadId: ThreadId.make(`thread:${input.name}-other`) }
+                : {}),
+              ...(input.asked === "its own background work"
+                ? {
+                    notification: {
+                      source: { kind: "background_task" as const },
+                      outcome: "updated" as const,
+                      summary: "Background activity updated",
+                    },
+                  }
+                : {}),
+            },
+          },
+          ...written.flatMap(({ message, turnItem }, index) => [
+            {
+              id: EventId.make(`event:${key}:message:${index}`),
+              type: "message.updated" as const,
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...message, runId: run.id },
+            },
+            {
+              id: EventId.make(`event:${key}:item:${index}`),
+              type: "turn-item.updated" as const,
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                ...turnItem,
+                runId: run.id,
+                ...(provider === "codex" && turnItem.type === "assistant_message"
+                  ? {
+                      phase:
+                        index === written.length - 1
+                          ? ("final_answer" as const)
+                          : ("commentary" as const),
+                    }
+                  : {}),
+              },
+            },
+          ]),
+          {
+            id: EventId.make(`event:${key}:ended`),
+            type: "run.created",
+            threadId: childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      return { run, at: DateTime.formatIso(now) };
+    });
+
+    it.effect.each([
+      { provider: "claude", last: "Noted.", expected: ["REPORT", "Noted."] },
+      { provider: "codex", last: "Noted.", expected: ["REPORT", "Noted."] },
+      { provider: "replay", last: "Noted.", expected: ["REPORT", "Noted."] },
+      { provider: "replay", last: "[react 1:ack]", expected: ["REPORT"] },
+    ] as const)(
+      "gives the lead a $provider helper's report when a message after it is answered with $last",
+      ({ provider, last, expected }) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const name = `late-message-${provider}-${expected.length}`;
+          const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+          const { childThreadId } = child;
+          const turns = childTurns(name, parentThreadId, childThreadId);
+          const task = (id: NodeId) =>
+            orchestrator
+              .getThreadProjection(parentThreadId)
+              .pipe(Effect.map(({ subagents }) => subagents.find((row) => row.id === id)!));
+          const first = (yield* task(child.taskId)).result;
+          // The lead's own follow-up starts a task of its own.
+          yield* turns.command(true);
+          const followUp = yield* parentSend({ name, parentThreadId, childThreadId });
+          yield* turns.finish(followUp, "REPORT");
+          const late = yield* taskTurn({
+            name,
+            childThreadId,
+            ordinal: followUp.ordinal + 1,
+            provider,
+            asked: "another thread",
+            answer: last,
+          });
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            commandId: reconcileCommandId(`${name}-tagged`),
+            events: [
+              {
+                id: EventId.make(`event:${name}:tagged`),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: late.run.id,
+                occurredAt: now,
+                payload: {
+                  ...late.run,
+                  startedAt: now,
+                  completedAt: now,
+                  delegatedTaskId: followUp.delegatedTaskId,
+                },
+              },
+            ],
+          });
+          yield* turns.command(false);
+          yield* orchestrator.recoverDelegatedTasks;
+          const settled = yield* task(followUp.delegatedTaskId!);
+          assert.equal(
+            settled.result,
+            expected.length === 1
+              ? "REPORT"
+              : `REPORT\n\nLater answer, written at ${late.at}:\n\nNoted.`,
+          );
+          assert.equal(settled.completionDelivery?.state, "claimed");
+          // What the lead was told before is neither changed nor told again.
+          assert.equal((yield* task(child.taskId)).result, first);
+          const transfers = (yield* orchestrator.getThreadProjection(childThreadId))
+            .contextTransfers;
+          assert.deepEqual(
+            transfers.find((transfer) => transfer.sourcePoint.runId === late.run.id)
+              ?.reportedRunIds,
+            expected.length === 1 ? [followUp.id] : [followUp.id, late.run.id],
+          );
+        }),
+    );
+
+    it.effect(
+      "keeps every answer in order, and only a self-started run replaces the one before",
+      () =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const now = yield* DateTime.now;
+          const name = "answers-in-order";
+          const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+          const projectId = ProjectId.make(`project:${name}`);
+          const parentRunId = RunId.make(`run:${name}-parent`);
+          const rootNodeId = NodeId.make(`node:${name}-parent`);
+          yield* seedParentWithTerminalTask({
+            threadId: parentThreadId,
+            projectId,
+            runId: parentRunId,
+            rootNodeId,
+            taskId: NodeId.make(`node:${name}-seed`),
+            deliveryState: "acknowledged",
+            parentRunStatus: "completed",
+            now,
+          });
+          const child = yield* seedRestartCancelledChild({
+            parentThreadId,
+            projectId,
+            parentRunId,
+            rootNodeId,
+            name: `${name}-child`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "running",
+            now,
+          });
+          const { childThreadId } = child;
+          const turns = childTurns(name, parentThreadId, childThreadId);
+          yield* turns.command(true);
+          const first = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+          yield* turns.finish(first, "Tests are running.");
+          const turn = (
+            ordinal: number,
+            asked: Parameters<typeof taskTurn>[0]["asked"],
+            answer: string,
+            status?: "failed",
+          ) =>
+            taskTurn({
+              name,
+              childThreadId,
+              ordinal,
+              provider: "claude",
+              asked,
+              answer,
+              ...(status === undefined ? {} : { status }),
+            });
+          yield* turn(2, "its own background work", "REPORT");
+          const { at } = yield* turn(3, "another thread", "Answer one.");
+          yield* turn(4, "the user", "Answer two.");
+          yield* turns.command(false);
+          yield* orchestrator.recoverDelegatedTasks;
+          const settled = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+            (row) => row.id === child.taskId,
+          )!;
+          assert.equal(
+            settled.result,
+            [
+              "REPORT",
+              `Later answer, written at ${at}:`,
+              "Answer one.",
+              `Later answer, written at ${at}:`,
+              "Answer two.",
+            ].join("\n\n"),
+          );
         }),
     );
 

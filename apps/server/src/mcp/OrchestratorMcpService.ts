@@ -931,24 +931,32 @@ function pageIncludesTerminalTaskResult(input: {
 }): boolean {
   const transfer = taskResultTransfer(input.parentThreadId, input.target, input.task);
   if (transfer === undefined) return false;
-  const run =
+  const resultRun =
     transfer.sourcePoint.runId === undefined
       ? delegatedTaskRun(input.target, input.task)
       : input.target.runs.find((run) => run.id === transfer.sourcePoint.runId);
-  if (run === undefined || !isTerminalTaskStatus(taskStatusForRun(run))) return false;
+  if (resultRun === undefined || !isTerminalTaskStatus(taskStatusForRun(resultRun))) return false;
 
-  const result = subagentResultForRun(input.target, run);
-  if (result.messageId === null && result.turnItemId === null) return false;
-
-  return input.items.some((item) => {
-    if (item.sourceThreadId !== input.target.thread.id) return false;
-    const matchesResult =
-      (result.turnItemId !== null && item.itemId === result.turnItemId) ||
-      (result.messageId !== null &&
-        item.type === "assistant_message" &&
-        item.messageId === result.messageId);
-    return matchesResult && item.text !== null && !item.textTruncated;
-  });
+  // The page must show every answer the result holds, not only the latest.
+  const runIds = new Set(
+    transfer.reportedRunIds?.length ? transfer.reportedRunIds : [resultRun.id],
+  );
+  const runs = input.target.runs.filter((run) => runIds.has(run.id));
+  return (
+    runs.length === runIds.size &&
+    runs.every((run) => {
+      const result = subagentResultForRun(input.target, run);
+      return input.items.some((item) => {
+        if (item.sourceThreadId !== input.target.thread.id) return false;
+        const matchesResult =
+          (result.turnItemId !== null && item.itemId === result.turnItemId) ||
+          (result.messageId !== null &&
+            item.type === "assistant_message" &&
+            item.messageId === result.messageId);
+        return matchesResult && item.text !== null && !item.textTruncated;
+      });
+    })
+  );
 }
 
 function latestTerminalResultRun(
@@ -2465,9 +2473,12 @@ const make = Effect.gen(function* () {
       taskWorkState === "result_available" &&
       taskResultRun !== undefined &&
       subagentResultForRun(childProjection, taskResultRun).text === SUBAGENT_NO_RESULT;
-    // After an empty last turn the task records an earlier turn's report, so none is missing yet.
+    // The recorded result can hold earlier turns' answers too, so the last turn's alone is partial.
     const awaitsRecord =
-      wroteNothing &&
+      task.result === null &&
+      taskWorkState === "result_available" &&
+      taskRunStatus === "completed" &&
+      taskResultRun !== undefined &&
       (followupRuns ?? childControls.runs).some(
         (run) => run.ordinal < taskResultRun.ordinal && !monitorRunIds.has(run.id),
       );
@@ -5436,7 +5447,10 @@ const make = Effect.gen(function* () {
         for (const task of tasks) {
           const transfer = taskResultTransfer(parent.thread.id, target, task);
           const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
-          const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
+          const resultRunIds = [
+            ...(transfer?.reportedRunIds ?? []),
+            ...(resultRunId === undefined ? [] : [resultRunId]),
+          ];
           const resultRecords = yield* threadManagement
             .getThreadRecords(target.thread.id, ["messages", "turnItems"], {
               messageRoles: ["assistant"],

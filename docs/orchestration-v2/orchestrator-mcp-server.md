@@ -302,6 +302,11 @@ active work, a finished turn waiting for children, and an available result. The
 task remains nonterminal until its known work finishes. Its published `summary`
 and result transfer then remain stable across later follow-ups.
 
+The summary holds every answer of the task, oldest first, so a report is not lost when a queued message
+follows it. A run the child started for itself, such as a wake from its own background work, replaces
+the interim answer before it. Reading the child's thread acknowledges the result only when one page
+shows every answer in full.
+
 Every task's result is sent to the parent, with the time the task finished. If the
 child's other work held the task open for more than a minute after its report, the
 result also starts with the time the report was written. Results of one parent run
