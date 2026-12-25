@@ -63,6 +63,7 @@ const watched: GoalKeepChecking = {
 type Command = Parameters<typeof decideChecking>[0]["command"];
 const starts = (input: Partial<typeof INPUT> = {}) =>
   ({ type: "group.keep-checking", groupId: goal.id, ...INPUT, ...input }) as const;
+const checksNow = { type: "group.check-now", groupId: goal.id } as const;
 const stops = { type: "group.stop-checking", groupId: goal.id } as const;
 const falseAlarm = (reason: string) =>
   ({ type: "group.false-alarm", groupId: goal.id, reason }) as const;
@@ -412,7 +413,7 @@ it("starting looks at once, a new end date keeps the history and a new sentence 
 it("only the user starts, stops or corrects, and only on a finished goal", () => {
   const red = { ...watched, state: "wrong" } as const;
   const thread = { kind: "thread", environmentId, threadId: ThreadId.make("a") } as const;
-  for (const command of [starts(), stops, falseAlarm("Not true")])
+  for (const command of [starts(), stops, checksNow, falseAlarm("Not true")])
     for (const actor of [thread, { kind: "system", program: "Release bot" } as const]) {
       const watch = new Watch(red);
       assert.equal(watch.send(command, clock(1), {}, actor), "checking-user-only");
@@ -424,7 +425,31 @@ it("only the user starts, stops or corrects, and only on a finished goal", () =>
     assert.equal(none.send(starts(), clock(1), { status }), "checking-goal-not-done");
   assert.equal(none.send(starts({ until: day(0) }), clock(1)), "checking-until-past");
   assert.equal(none.send(stops, clock(1)), "checking-not-found");
+  assert.equal(none.send(checksNow, clock(1)), "checking-not-found");
   assert.equal(none.send(falseAlarm("Not true"), clock(1)), "checking-not-found");
+});
+
+it("a look the user asks for starts at once, but gives an agent no way around the hour", () => {
+  const watch = new Watch();
+  watch.day(1, "fine");
+  assert.equal(
+    watch.send(checksNow, clock(1, "08:00"), { status: "active" }),
+    "checking-goal-not-done",
+  );
+  assert.equal(watch.send(checksNow, clock(1, "08:00")), undefined);
+  assert.equal(watch.send(checksNow, clock(1, "08:00")), "checking-under-way");
+  watch.tick(clock(1, "08:00"));
+  assert.isTrue(watch.state!.pending!.asked);
+  for (const isDone of [false, true])
+    watch.state = checkingAfterStatus(watch.state!, isDone, clock(1, "08:01").now, freshId());
+  assert.equal(watch.tick(clock(1, "08:59")), "wait");
+  // Nobody sees it as under way while it waits.
+  assert.isUndefined(watch.state!.pending!.asked);
+  watch.tick(clock(1, "09:00"));
+  assert.deepEqual(watch.looks, ["first", "first", "first"]);
+  watch.say("fine", clock(1, "09:02"));
+  watch.state = { ...watch.state!, state: "paused" };
+  assert.equal(watch.send(checksNow, clock(1, "10:00")), "checking-not-found");
 });
 
 it("a clock set back takes a red goal back to what the days that remain say", () => {

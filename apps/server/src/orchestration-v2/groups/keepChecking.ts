@@ -225,7 +225,8 @@ function withoutFuture(stored: GoalKeepChecking, { now, day: today }: CheckingCl
 /**
  * What a change of the goal's status leaves of its watch. A look that was under way when the goal
  * was reopened gets a new id and waits, so that nothing found before counts afterwards. It waits an
- * hour from its start, so that finishing a goal again and again does not start a look each time.
+ * hour from its start, so that finishing a goal again and again does not start a look each time. It
+ * is then no longer the look the user asked for and watches.
  */
 export function checkingAfterStatus(
   current: GoalKeepChecking,
@@ -236,7 +237,7 @@ export function checkingAfterStatus(
   if (isDone) return { ...current, resumed: checkingClock(DateTime.makeUnsafe(now)).day };
   const { pending, ...rest } = current;
   if (pending === undefined) return current;
-  const { startedAt, ...waiting } = pending;
+  const { startedAt, asked: _asked, ...waiting } = pending;
   return {
     ...rest,
     pending: {
