@@ -1052,6 +1052,7 @@ export const GroupCommandResult = Schema.Struct({
   restoredQuestions: Schema.optionalKey(Schema.String),
   checkReporting: Schema.optionalKey(Schema.String),
   ticketReminder: Schema.optionalKey(Schema.String),
+  alreadyLinked: Schema.optionalKey(Schema.String),
   /** After a goal was reopened: the goals still blocked on it, to bring up to date. */
   waitingGoals: Schema.optionalKey(Schema.String),
 });
@@ -1146,7 +1147,6 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "thread-not-found",
     "group-exists",
     "link-exists",
-    "ticket-linked",
     "tracker-link-limit",
     "completion-not-found",
     "evidence-conflict",
@@ -1306,8 +1306,6 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return `An arc, goal or folder can have up to ${MAX_GROUP_TRACKER_LINKS} tracker links.`;
       case "link-exists":
         return "A tracker link already has this id.";
-      case "ticket-linked":
-        return "This goal already links that ticket.";
       case "membership-not-found":
         return "The thread is no longer in this arc, goal or folder.";
       case "goal-required":

@@ -11,6 +11,7 @@ import type {
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
+import { renderAlreadyLinked } from "../orchestration-v2/groups/ticketReminder.ts";
 import { renderWaitingGoals } from "../orchestration-v2/groups/waitingGoals.ts";
 import { GoalPictures, identifyReviewFiles } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
@@ -5265,6 +5266,18 @@ const make = Effect.gen(function* () {
               ),
             );
           return ticketReminder === "" ? dispatched : { ...dispatched, ticketReminder };
+        }
+        if (input.action === "link_ticket") {
+          const { trackerLink } = input;
+          const alreadyLinked = yield* service.list().pipe(
+            Effect.map(({ groups }) => renderAlreadyLinked(groups, groupId, trackerLink)),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read a goal's ticket links", { cause }).pipe(
+                Effect.as(""),
+              ),
+            ),
+          );
+          return alreadyLinked === "" ? dispatched : { ...dispatched, alreadyLinked };
         }
         if (!reopens) return dispatched;
         const waitingGoals = yield* service.list().pipe(

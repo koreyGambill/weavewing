@@ -1703,12 +1703,17 @@ describe("orchestrator MCP toolkit", () => {
           const linkTicket = ticket("BW-2", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b12");
           const onArc = yield* invoke("weave_thread_group_update", { ...linkTicket, groupId });
           expect(onArc.isError).toBe(true);
-          expect((yield* invoke("weave_thread_group_update", linkTicket)).isError).not.toBe(true);
+          const linked = yield* invoke("weave_thread_group_update", linkTicket);
+          expect(linked.isError).not.toBe(true);
+          expect(linked.structuredContent).not.toHaveProperty("alreadyLinked");
           const relinked = yield* invoke(
             "weave_thread_group_update",
             ticket("BW-1", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b13"),
           );
-          expect(JSON.stringify(relinked.content)).toContain("already links that ticket");
+          expect(relinked.isError).not.toBe(true);
+          expect(relinked.structuredContent).toMatchObject({
+            alreadyLinked: "BW-1 was already linked to this goal. Nothing more to do.",
+          });
           const linkedKeys = (yield* groups.list()).groups.flatMap((group) =>
             group.trackerLinks.map(({ key }) => key),
           );

@@ -1008,7 +1008,7 @@ export class GroupDecision {
               link.key === key &&
               link.tracker.toLowerCase() === tracker.toLowerCase(),
           );
-          if (linked) return new GroupError({ reason: "ticket-linked" });
+          if (linked) break;
         }
         if (current.trackerLinks.length >= MAX_GROUP_TRACKER_LINKS) {
           return new GroupError({ reason: "tracker-link-limit" });

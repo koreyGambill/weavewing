@@ -63,6 +63,7 @@ import {
   ProviderThreadId,
   PullRequestState,
   GroupId,
+  GroupTrackerLinkId,
   RunId,
   ThreadId,
   ThreadRecordDraft,
@@ -91,6 +92,7 @@ import {
   replayGroupLayout,
 } from "./groupLayout.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
+import { renderAlreadyLinked } from "../../apps/server/src/orchestration-v2/groups/ticketReminder.ts";
 import { renderWaitingGoals } from "../../apps/server/src/orchestration-v2/groups/waitingGoals.ts";
 import {
   inputHeading,
@@ -3129,6 +3131,13 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       if (failure !== undefined) return failed(failure);
       sample.groupUpdates.push(input);
       const ticketReminder = layoutTicketReminder(layout, after, input);
+      const alreadyLinked =
+        input.action === "link_ticket" && isRecord(input.trackerLink)
+          ? renderAlreadyLinked(after.groups, GroupId.make(String(input.groupId)), {
+              id: GroupTrackerLinkId.make(String(input.trackerLink.id)),
+              key: String(input.trackerLink.key),
+            })
+          : "";
       const waitingGoals = renderWaitingGoals(
         before,
         after.groups,
@@ -3137,6 +3146,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       return toolResult(call.id, {
         sequence: sample.groupUpdates.length,
         ...(ticketReminder === "" ? {} : { ticketReminder }),
+        ...(alreadyLinked === "" ? {} : { alreadyLinked }),
         ...(waitingGoals === "" ? {} : { waitingGoals }),
       });
     }

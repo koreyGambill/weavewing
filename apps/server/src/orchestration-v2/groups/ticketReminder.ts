@@ -46,3 +46,15 @@ export function renderTicketReminder(
     .filter((line) => line !== false)
     .join("\n");
 }
+
+/** Tells an agent that its `link_ticket` changed nothing, because another link names the ticket. */
+export const renderAlreadyLinked = (
+  groups: ReadonlyArray<Group>,
+  groupId: GroupId,
+  link: Pick<GroupTrackerLink, "id" | "key">,
+) =>
+  groups.some(
+    ({ id, trackerLinks }) => id === groupId && trackerLinks.some((l) => l.id === link.id),
+  )
+    ? ""
+    : `${link.key} was already linked to this goal. Nothing more to do.`;
