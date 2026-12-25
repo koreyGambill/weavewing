@@ -611,7 +611,7 @@ These runs cost $1.01 as the CLI reported; 14 stopped samples reported no cost. 
 | held-review-is-read-before-status       | 6/6 → 6/6 | 5/6 → 6/6 |
 | held-result-leaves-running-helper-alone | 5/6 → 6/6 | 6/6 → 6/6 |
 
-Codex Sol is where the fault came from. Its recorded session, resumed right before the two turns, called the ended review pending in most tries without the text.
+Codex Sol is where the fault came from. In its recorded session, resumed right before the two turns, it called the ended review pending in 21 of 40 tries without the text and in none of 40 with it.
 
 ## Turn sender cases
 
