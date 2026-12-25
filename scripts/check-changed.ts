@@ -271,8 +271,17 @@ export const splitTests = (tests: Iterable<string>) => {
 // IMPORTING_TEST_LIMIT, so a migration change would otherwise leave to CI these
 // two, which migrate to the latest migration.
 const MIGRATION = /^apps\/server\/src\/persistence\/Migrations(?:\.ts$|\/)/;
-// The remote media guard reads mobile sources from disk and imports none.
-const MOBILE_SOURCE = /^apps\/mobile\/src\/.*\.tsx?$/;
+// Guards that read a whole source tree from disk and import none of it, by what they read.
+const SOURCE_GUARDS: ReadonlyArray<readonly [reads: RegExp, test: string]> = [
+  [
+    /^(?:apps\/web|packages\/(?:client-runtime|shared))\/src\/.*\.tsx?$/,
+    "apps/web/src/weavewingOutbound.test.ts",
+  ],
+  [/^apps\/web\/src\/.*\.(?:tsx?|css)$/, "apps/web/src/themeCssHooks.test.ts"],
+  [/^apps\/server\/src\/.*\.ts$/, "apps/server/src/telemetry/WeavewingAnalytics.test.ts"],
+  [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/dependency-graph.test.ts"],
+  [/^apps\/mobile\/src\/.*\.tsx?$/, "apps/mobile/src/features/threads/remoteMediaWiring.test.ts"],
+];
 export const unscannedTests = (files: ReadonlyArray<string>, affected: ReadonlyArray<string>) => [
   ...(affected.includes("weave") ? ["apps/server/src/provider/AgentContextBudget.test.ts"] : []),
   ...(files.some((file) => MIGRATION.test(file))
@@ -281,9 +290,9 @@ export const unscannedTests = (files: ReadonlyArray<string>, affected: ReadonlyA
         "apps/server/scripts/migrate-dev-db.test.ts",
       ]
     : []),
-  ...(files.some((file) => MOBILE_SOURCE.test(file))
-    ? ["apps/mobile/src/features/threads/remoteMediaWiring.test.ts"]
-    : []),
+  ...SOURCE_GUARDS.filter(([reads]) => files.some((file) => reads.test(file))).map(
+    ([, test]) => test,
+  ),
 ];
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

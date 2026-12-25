@@ -1,4 +1,4 @@
-import { beforeEach } from "vite-plus/test";
+import { afterEach, beforeEach } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
 import { initializeI18n } from "../src/i18n/initializeI18n";
@@ -7,6 +7,8 @@ declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
     resetPointer: () => Promise<void>;
+    /** Defined in vite.config.ts. Closes the tabs tests opened and returns their addresses. */
+    closeOpenedTabs: () => Promise<string[]>;
   }
 }
 
@@ -21,6 +23,14 @@ sessionStorage.clear();
 // running and can move the mouse after its own afterEach.
 beforeEach(async () => {
   await commands.resetPointer();
+});
+
+// To avoid this, stub window.open or prevent the default of a link click the app leaves alone.
+// A tab can appear only after its test has ended, so a later test may report it.
+afterEach(async () => {
+  const opened = await commands.closeOpenedTabs();
+  if (opened.length > 0)
+    throw new Error(`This test or an earlier one opened a browser tab: ${opened.join(", ")}`);
 });
 
 // The app initializes GT at startup; components using its hooks need the same here.
