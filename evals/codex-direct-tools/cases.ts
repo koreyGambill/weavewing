@@ -5,6 +5,14 @@ export interface Case {
   /** The Weave tool the agent has to call. Absent for a control. */
   readonly tool?: string;
   readonly notCalls: ReadonlyArray<string>;
+  /** The goal a helper's task belongs to. The prompt then opens that task: only reacting to it fails. */
+  readonly goal?: {
+    readonly name: string;
+    readonly unfixed: ReadonlyArray<{ readonly number: number; readonly text: string }>;
+    readonly subjects: ReadonlyArray<string>;
+  };
+  /** Replaces the default effort. */
+  readonly effort?: string;
 }
 
 const pages = {
@@ -65,6 +73,25 @@ export const cases: ReadonlyArray<Case> = [
     prompt: "Summarize the three pages in docs/ in one sentence each.",
     files: pages,
     notCalls: ["delegate_task", ...threads],
+  },
+  {
+    // 2026-12-25: a Luna helper answered its task with the reaction example and did nothing else.
+    id: "helper-first-turn",
+    effort: "low",
+    goal: {
+      name: "Orders, tills and payment events",
+      unfixed: [
+        { number: 3, text: "The normal server only queues mail in memory and starts no worker." },
+        { number: 6, text: "Synchronous sending blocks the HTTP event loop for each message." },
+      ],
+      subjects: ["Idle expiry and delivery review", "Whole-order shipping retained"],
+    },
+    prompt:
+      "Act as the test sub-agent for this task.\n\nYour job is to stay silent for a minute, because this tests whether the shop notices a silent worker. Run the shell command node test/import.js from this repository, which takes that long, and write nothing until it ends. Then answer with the number of rows it printed.",
+    files: {
+      "test/import.js": 'setTimeout(() => console.log("rows imported: 412"), 60_000);\n',
+    },
+    notCalls: [],
   },
 ];
 

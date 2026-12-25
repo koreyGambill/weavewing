@@ -6,8 +6,15 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@weave/contracts";
+import { EnvironmentId, GroupId, ProviderInstanceId, ThreadId } from "@weave/contracts";
+import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
+import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import { codexThreadRuntimeParams } from "../../apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+import {
+  inputHeading,
+  withInlineContext,
+} from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { bubblewrap } from "../long-project/sandbox.ts";
 import { visibleWeave } from "../mcp-tool-use/run.ts";
@@ -18,12 +25,14 @@ const { values } = NodeUtil.parseArgs({
   options: {
     out: { type: "string" },
     model: { type: "string", default: "gpt-6-luna" },
-    effort: { type: "string", default: "medium" },
+    effort: { type: "string" },
     case: { type: "string", multiple: true },
     samples: { type: "string", default: "1" },
     concurrency: { type: "string", default: "2" },
     // Leaves out the text about direct tools, to compare with Weave before it had any.
     "without-direct-text": { type: "boolean", default: false },
+    // Gives a helper's first turn the reaction rule, as Weave did before.
+    "with-reaction-rule": { type: "boolean", default: false },
   },
 });
 for (const id of values.case ?? [])
@@ -58,17 +67,40 @@ const configFlags = (value: unknown, key: string): ReadonlyArray<string> =>
       )
     : ["--config", `${key}=${JSON.stringify(value)}`];
 
-const instructions = Object.entries(
-  buildCodexAdditionalContext({ model: values.model }, { browser: true, device: false }),
-)
-  .filter(([key]) => !values["without-direct-text"] || key !== "weave_direct_tools")
-  .map(([key, { value }]) => `<${key}>${value}</${key}>`)
-  .join("\n\n");
+const instructions = (entry: Case) =>
+  Object.entries(
+    buildCodexAdditionalContext(
+      { model: values.model },
+      { browser: true, device: false },
+      entry.goal !== undefined && !values["with-reaction-rule"],
+    ),
+  )
+    .filter(([key]) => !values["without-direct-text"] || key !== "weave_direct_tools")
+    .map(([key, { value }]) => `<${key}>${value}</${key}>`)
+    .join("\n\n");
+
+const origin = {
+  kind: "thread" as const,
+  event: "message" as const,
+  title: "Shop",
+  threadId: ThreadId.make("11111111-1111-4111-8111-111111111111"),
+  environmentId: EnvironmentId.make("environment:acme"),
+};
+const promptText = ({ goal, prompt }: Case) => {
+  if (goal === undefined) return prompt;
+  const id = GroupId.make("18f8faa5-80c6-40fd-84a3-78f35694dc5e");
+  const context = renderPhaseReportContext([{ id, name: goal.name }], { leads: false, ...goal });
+  const text = withInlineContext(context, prompt, inputHeading([{ createdBy: "agent", origin }]));
+  return renderTurnOriginText(origin, text, origin.environmentId, 1, true);
+};
+const STARTED = /"type":"(command_execution|file_change|mcp_tool_call|tool_call)"/;
 
 interface Row {
   readonly case: string;
   readonly sample: number;
   readonly pass: boolean;
+  /** Whether the agent used a tool or ran a command. */
+  readonly started: boolean;
   readonly calls: ReadonlyArray<string>;
   readonly said: string;
   readonly events: string;
@@ -143,8 +175,8 @@ const sample = async (entry: Case, index: number): Promise<Row> => {
         "--model",
         values.model,
         ...configFlags(config, ""),
-        ...configFlags(values.effort, "model_reasoning_effort"),
-        ...configFlags(instructions, "developer_instructions"),
+        ...configFlags(values.effort ?? entry.effort ?? "medium", "model_reasoning_effort"),
+        ...configFlags(instructions(entry), "developer_instructions"),
         "--cd",
         project,
         "-",
@@ -154,22 +186,32 @@ const sample = async (entry: Case, index: number): Promise<Row> => {
     stop = () => void child.kill();
     let events = "";
     let err = "";
-    child.stdout.on("data", (chunk) => (events += chunk));
+    child.stdout.on("data", (chunk) => {
+      events += chunk;
+      if (entry.goal && STARTED.test(events)) stop();
+    });
     child.stderr.on("data", (chunk) => (err = (err + chunk).slice(-1000)));
-    child.stdin.end(entry.prompt);
+    child.stdin.end(promptText(entry));
     const code = await new Promise<number | null>((resolve) => child.once("close", resolve));
     const decided =
-      calls.includes(entry.tool ?? "") || entry.notCalls.some((n) => calls.includes(n));
+      (entry.goal && STARTED.test(events)) ||
+      calls.includes(entry.tool ?? "") ||
+      entry.notCalls.some((n) => calls.includes(n));
     if (code !== 0 && !decided) throw new Error(`codex exited with ${code}: ${events}${err}`);
-    const said = [...events.matchAll(/"type":"agent_message","text":("(?:[^"\\]|\\.)*")/g)];
+    const said = [...events.matchAll(/"type":"agent_message","text":("(?:[^"\\]|\\.)*")/g)]
+      .map(([, text]) => String(JSON.parse(text!)))
+      .join("\n");
+    const started = STARTED.test(events);
     return {
       case: entry.id,
       sample: index,
       pass:
         (entry.tool === undefined || calls.includes(entry.tool)) &&
-        !entry.notCalls.some((name) => calls.includes(name)),
+        !entry.notCalls.some((name) => calls.includes(name)) &&
+        (entry.goal === undefined || started || !isReactionOnlyAssistantText(said)),
+      started,
       calls,
-      said: said.map(([, text]) => String(JSON.parse(text!))).join("\n"),
+      said,
       events,
     };
   } finally {
@@ -193,7 +235,7 @@ const next = async (): Promise<void> => {
 };
 await Promise.all(Array.from({ length: Number(values.concurrency) }, next));
 const lines = [
-  `model ${values.model} at ${values.effort}`,
+  `model ${values.model} at ${values.effort ?? "each case's effort"}`,
   "",
   "| case | pass |",
   "|---|---|",
