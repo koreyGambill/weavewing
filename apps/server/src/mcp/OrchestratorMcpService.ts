@@ -11,6 +11,7 @@ import type {
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
+import { renderWaitingGoals } from "../orchestration-v2/groups/waitingGoals.ts";
 import { GoalPictures, identifyReviewFiles } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
@@ -5220,12 +5221,16 @@ const make = Effect.gen(function* () {
           scope.capabilities.has("questions")
             ? scope.thread?.threadId
             : undefined;
+        const reopens =
+          input.action === "wait_over" ||
+          (input.action === "set_status" && input.status === "active");
+        const before = reopens
+          ? (yield* service.list().pipe(Effect.mapError(threadManagementFailure))).groups
+          : [];
         const wasPaused =
           resumeThreadId !== undefined &&
-          (yield* service.list().pipe(Effect.mapError(threadManagementFailure))).groups.some(
-            (group) => group.id === groupId && group.status === "paused",
-          );
-        const result = yield* service
+          before.some((group) => group.id === groupId && group.status === "paused");
+        const dispatched = yield* service
           .dispatch(
             { commandId, commands },
             actor,
@@ -5255,8 +5260,18 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
-          return ticketReminder === "" ? result : { ...result, ticketReminder };
+          return ticketReminder === "" ? dispatched : { ...dispatched, ticketReminder };
         }
+        if (!reopens) return dispatched;
+        const waitingGoals = yield* service.list().pipe(
+          Effect.map(({ groups }) => renderWaitingGoals(before, groups, groupId)),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read the goals that wait for a reopened goal", {
+              cause,
+            }).pipe(Effect.as("")),
+          ),
+        );
+        const result = waitingGoals === "" ? dispatched : { ...dispatched, waitingGoals };
         if (!wasPaused || resumeThreadId === undefined) return result;
         // Read the committed state: a retry of an earlier resume changes nothing.
         const restoredQuestions = yield* Effect.all([

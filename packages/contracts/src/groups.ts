@@ -1039,6 +1039,8 @@ export const GroupCommandResult = Schema.Struct({
   restoredQuestions: Schema.optionalKey(Schema.String),
   checkReporting: Schema.optionalKey(Schema.String),
   ticketReminder: Schema.optionalKey(Schema.String),
+  /** After a goal was reopened: the goals still blocked on it, to bring up to date. */
+  waitingGoals: Schema.optionalKey(Schema.String),
 });
 export type GroupCommandResult = typeof GroupCommandResult.Type;
 
