@@ -56,6 +56,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import { ArgumentRefusal, refuseOtherActionsArguments } from "../../argumentRefusal.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -326,7 +327,11 @@ const ThreadGroupUpdateTool = Tool.make("weave_thread_group_update", {
   dependencies,
 })
   .annotate(Tool.Title, "Update arcs, goals and folders")
-  .annotate(Tool.Destructive, true);
+  .annotate(Tool.Destructive, true)
+  .annotate(
+    ArgumentRefusal,
+    refuseOtherActionsArguments(OrchestratorMcpThreadGroupUpdateInput.members),
+  );
 
 const GoalReviewTool = Tool.make("weave_goal_review", {
   description:
