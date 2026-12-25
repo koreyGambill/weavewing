@@ -1360,6 +1360,79 @@ it.effect("a compacted thread reads every run, and run records only for its rece
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("record reads find the messages with context and the attempts of some runs", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("context-filter");
+    const now = yield* DateTime.now;
+    for (const [id, context] of [
+      ["plain", undefined],
+      ["answer", { version: 1 as const, records: [] }],
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`context-filter:${id}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: MessageId.make(id),
+          threadId,
+          runId: null,
+          nodeId: null,
+          createdBy: "user",
+          creationSource: "web",
+          role: "user",
+          text: id,
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+          ...(context === undefined ? {} : { context }),
+        },
+      });
+    }
+    const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["user"],
+      messagesWithContextOnly: true,
+    });
+    assert.deepEqual(
+      messages.map((message) => message.id),
+      ["answer"],
+    );
+
+    const runIds = [RunId.make("run:first"), RunId.make("run:second")];
+    for (const runId of runIds) {
+      yield* store.apply({
+        id: EventId.make(`context-filter:${runId}`),
+        type: "run-attempt.created",
+        threadId,
+        runId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: RunAttemptId.make(`attempt:${runId}`),
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId: NodeId.make(`node:${runId}`),
+          providerThreadId: ProviderThreadId.make("provider-thread:context-filter"),
+          providerTurnId: null,
+          providerInstanceId,
+          reason: "initial",
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+    }
+    const attemptsOf = (attemptRunIds: ReadonlyArray<RunId>) =>
+      store
+        .getThreadRecords(threadId, ["attempts"], { attemptRunIds })
+        .pipe(Effect.map(({ attempts }) => attempts.map((attempt) => attempt.id)));
+    assert.deepEqual(yield* attemptsOf([runIds[1]!]), [RunAttemptId.make("attempt:run:second")]);
+    assert.deepEqual(yield* attemptsOf([]), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("record reads filter notification sources without dropping matching message bodies", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
