@@ -23,7 +23,12 @@ import type * as CodexClient from "effect-codex-app-server/client";
 
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
-import { CODEX_LOOKS_ONLY_PROFILE, codexLooksOnlyConfig, findGitFolder } from "./codexLooksOnly.ts";
+import {
+  CODEX_LOOKS_ONLY_PROFILE,
+  codexLooksOnlyConfig,
+  findGitFolder,
+  weaveDataPaths,
+} from "./codexLooksOnly.ts";
 
 const decodeSettings = Schema.decodeEffect(CodexSettings);
 
@@ -374,6 +379,22 @@ describe("findGitFolder", () => {
         gitFolder: at("main/.git"),
         checkouts: [at("linked"), at("main")],
       });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("names the Weavewing data a readable workspace would open", () =>
+    Effect.gen(function* () {
+      const { at, write } = yield* folders;
+      const database = at("main/state/statev2.sqlite");
+      assert.deepEqual(yield* weaveDataPaths(at("main"), database), []);
+      yield* write("main/.weave/dev/statev2.sqlite", "");
+      yield* write("main/state/statev2.sqlite", "");
+      yield* write("main/state/statev2.sqlite-wal", "");
+      assert.deepEqual(yield* weaveDataPaths(at("main"), database), [
+        at("main/.weave"),
+        database,
+        `${database}-wal`,
+      ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

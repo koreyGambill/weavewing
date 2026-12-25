@@ -7,6 +7,7 @@ import {
   codexLooksOnlyConfig,
   codexProgramPaths,
   findGitFolder,
+  weaveDataPaths,
 } from "./codexLooksOnly.ts";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
@@ -8125,9 +8126,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const home = yield* resolveCodexHomeLayout(
             withEnvironmentCodexHome(launchSettings, environment),
           ).pipe(Effect.provideService(Path.Path, path));
-          const [git, programPaths] = yield* Effect.all([
+          const [git, programPaths, weaveData] = yield* Effect.all([
             findGitFolder(cwd),
             codexProgramPaths(launchSettings.binaryPath, environment),
+            weaveDataPaths(cwd, serverConfig.dbPath),
           ]).pipe(
             Effect.provideService(Path.Path, path),
             Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -8152,6 +8154,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ? []
                     : [path.join(home.effectiveHomePath, "auth.json")]),
                   serverConfig.secretsDir,
+                  ...weaveData,
                 ],
                 untrustedProjects: [...new Set([cwd, ...(git?.checkouts ?? [])])],
               },

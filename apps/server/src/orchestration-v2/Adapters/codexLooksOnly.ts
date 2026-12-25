@@ -114,6 +114,20 @@ export const findGitFolder = Effect.fn("findGitFolder")(function* (cwd: string) 
   }
 });
 
+/**
+ * Weavewing data that a readable workspace would open: the copied database a development server
+ * keeps in its checkout, and this server's own one. Only what exists, because the sandbox cannot
+ * cover a path that is not there.
+ */
+export const weaveDataPaths = Effect.fn("weaveDataPaths")(function* (cwd: string, dbPath: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* Effect.filter(
+    [path.join(cwd, ".weave"), dbPath, `${dbPath}-wal`, `${dbPath}-shm`],
+    (file) => fs.exists(file).pipe(Effect.orElseSucceed(() => false)),
+  );
+});
+
 /** Codex runs itself inside its sandbox, so the sandbox has to see the program. */
 export const codexProgramPaths = Effect.fn("codexProgramPaths")(function* (
   binaryPath: string,
