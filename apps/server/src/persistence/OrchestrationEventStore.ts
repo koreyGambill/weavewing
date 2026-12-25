@@ -99,10 +99,12 @@ export class OrchestrationEventStore extends Context.Service<
     readonly latestApplicationSequence: Effect.Effect<number, OrchestrationEventStoreError>;
 
     /**
-     * What changed after one sequence, from memory. Null when it changed before this process first
-     * published an event, or when too much did.
+     * What changed after one sequence, from memory, or from the log for what this process did not
+     * publish. Null when too much changed or when any event since then is missing.
      */
-    readonly recentChangesSince: (afterSequence: number) => Effect.Effect<RecentChanges | null>;
+    readonly recentChangesSince: (
+      afterSequence: number,
+    ) => Effect.Effect<RecentChanges | null, OrchestrationEventStoreError>;
 
     /** Replay from a cursor below this misses pruned events; resync from a snapshot instead. */
     readonly prunedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
@@ -169,6 +171,8 @@ const ProjectEventPersistedRowSchema = Schema.Struct({
 });
 
 const READ_PAGE_SIZE = 500;
+/** A device further behind gets the whole list instead of what changed. */
+const LOGGED_CHANGES_MAX_GAP = 20_000;
 
 interface ApplicationEventRow {
   readonly sequence: number;
@@ -734,6 +738,54 @@ const makeEventStore = Effect.gen(function* () {
       ),
     );
 
+  // The log goes through the same recorder as published events, so both name the same changes, and
+  // a pruned or missing event leaves a gap in the sequence that it does not answer across.
+  const loggedChangesSince = Effect.fn("OrchestrationEventStore.loggedChangesSince")(
+    function* (afterSequence: number) {
+      const through = yield* latestApplicationSequence;
+      if (through - afterSequence > LOGGED_CHANGES_MAX_GAP) return null;
+      const logged = makeRecentChanges();
+      let changes: RecentChanges | null = null;
+      for (let cursor = afterSequence; cursor < through; cursor += READ_PAGE_SIZE) {
+        const rows = yield* sql<
+          Pick<ApplicationEventRow, "sequence" | "aggregate_kind" | "stream_id" | "event_type"> & {
+            readonly item_type: string | null;
+          }
+        >`
+          SELECT sequence, aggregate_kind, stream_id, event_type,
+            CASE WHEN event_type = 'turn-item.updated'
+              THEN json_extract(payload_json, '$.type') END AS item_type
+          FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
+          WHERE sequence > ${cursor} AND sequence <= ${Math.min(cursor + READ_PAGE_SIZE, through)}
+            AND (
+              aggregate_kind = 'project'
+              OR (application_event_version = 2 AND aggregate_kind = 'thread')
+            )
+          ORDER BY sequence ASC
+        `.pipe(NodeSqliteClient.readOnly);
+        for (const { sequence, aggregate_kind, stream_id, event_type: type, item_type } of rows) {
+          logged.record(
+            aggregate_kind === "project"
+              ? {
+                  sequence,
+                  aggregateKind: aggregate_kind,
+                  aggregateId: ProjectId.make(stream_id),
+                  type: type as ApplicationProjectEvent["type"],
+                }
+              : {
+                  sequence,
+                  event: { threadId: ThreadId.make(stream_id), type, payload: { type: item_type } },
+                },
+          );
+        }
+        changes = logged.since(afterSequence);
+        if (changes === null) return null;
+      }
+      return changes?.through === through ? changes : null;
+    },
+    Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.loggedChangesSince:query")),
+  );
+
   const streamProjectedApplicationEvents: OrchestrationEventStore["Service"]["streamProjectedApplicationEvents"] =
     (input) =>
       replayAndBufferProjectedLiveEvents<
@@ -772,7 +824,11 @@ const makeEventStore = Effect.gen(function* () {
     getReplayStats,
     latestAgentSequence,
     latestApplicationSequence,
-    recentChangesSince: (afterSequence) => Effect.sync(() => recentChanges.since(afterSequence)),
+    recentChangesSince: (afterSequence) =>
+      Effect.suspend(() => {
+        const remembered = recentChanges.since(afterSequence);
+        return remembered === null ? loggedChangesSince(afterSequence) : Effect.succeed(remembered);
+      }),
     prunedThroughSequence,
     readApplicationEvents: catchUpApplicationEvents,
     publishCommitted: (events) =>

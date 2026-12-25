@@ -16,6 +16,7 @@ import {
 } from "@weave/contracts";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,6 +36,7 @@ import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./orchestration-v2/testkit/ProviderReplayHarness.ts";
+import { shellChangesToPublish } from "./orchestration-v2/ShellStream.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
@@ -369,6 +371,7 @@ const setup = Effect.fnUntraced(function* (seed: number) {
   });
   return {
     pick,
+    threadIds,
     nextMarker: () => (markers += 1),
     write,
     rollBack,
@@ -379,6 +382,13 @@ const setup = Effect.fnUntraced(function* (seed: number) {
     store,
     sql,
     events,
+    /** The event store as a restarted server has it: the same log, nothing remembered. */
+    restarted: Layer.build(Layer.fresh(OrchestrationEventStore.layer)).pipe(
+      Effect.map((services) =>
+        Context.get(services, OrchestrationEventStore.OrchestrationEventStore),
+      ),
+      Effect.provideService(SqlClient.SqlClient, sql),
+    ),
     subscribe,
     fresh,
     fullLoads: () => fullLoads,
@@ -620,6 +630,19 @@ it.live.each(Array.from({ length: 12 }, (_, seed) => seed + 1))(
         const device = world.pick(2);
         if (world.pick(3) === 0) {
           world.onRead(world.change(BUSY, { title: `While reading ${round}` }));
+        }
+        const cursor = devices[device]!.held.snapshotSequence;
+        if (cursor < (yield* world.events.latestApplicationSequence)) {
+          const remembered = yield* world.events.recentChangesSince(cursor);
+          const logged = yield* (yield* world.restarted).recentChangesSince(cursor);
+          assert.isNotNull(remembered);
+          assert.strictEqual(logged?.through, remembered.through);
+          for (const helpers of [new Set<ThreadId>(), new Set(world.threadIds)]) {
+            assert.deepEqual(
+              shellChangesToPublish(logged.changes, cursor, helpers),
+              shellChangesToPublish(remembered.changes, cursor, helpers),
+            );
+          }
         }
         const items = yield* connect(world, devices[device]!.held, trimmed);
         assert.notStrictEqual(items[0]?.kind, "snapshot");

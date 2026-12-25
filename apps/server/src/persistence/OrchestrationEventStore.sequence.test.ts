@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
+import { makeRecentChanges } from "./recentChanges.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const layerEventStore = OrchestrationEventStore.layer.pipe(
@@ -204,4 +205,76 @@ it.effect(
       );
       assert.isAbove(liveSequence, highWater);
     }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
+);
+
+const seedThreads = Effect.fn("test.seedThreads")(function* (count: number, from = 0) {
+  const rows = Arr.makeBy(count, (index) =>
+    eventRow(from + index, "thread", 2, `thread-${index % 7}`),
+  );
+  // SQLite bounds the values of one statement.
+  for (const chunk of Arr.chunksOf(rows, 1_000)) yield* seedEvents(chunk);
+});
+
+it.effect.each([
+  ["an event in the middle is gone", "sequence = 700"],
+  ["the first event is gone", "sequence = 101"],
+  ["everything up to a point was pruned but one event", "sequence < 600 AND sequence <> 101"],
+] as const)("does not say what changed when %s", ([, gone]) =>
+  Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const sql = yield* SqlClient.SqlClient;
+    yield* seedThreads(1_400);
+    assert.lengthOf((yield* store.recentChangesSince(100))?.changes ?? [], 7);
+    yield* sql`DELETE FROM orchestration_events WHERE ${sql.literal(gone)}`;
+    assert.isNull(yield* store.recentChangesSince(100));
+    assert.lengthOf((yield* store.recentChangesSince(700))?.changes ?? [], 7);
+  }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
+);
+
+it.effect("reads what changed for up to 20,000 events, and for none past the newest", () =>
+  Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    yield* seedThreads(20_001);
+    assert.isNull(yield* store.recentChangesSince(0));
+    assert.strictEqual((yield* store.recentChangesSince(1))?.through, 20_001);
+    assert.isNull(yield* store.recentChangesSince(20_002), "a cursor from a newer database");
+  }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
+);
+
+it.effect("names a point that covers every change it lists while more events arrive", () =>
+  Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    yield* seedThreads(3_000);
+    const [answer] = yield* Effect.all(
+      [
+        store.recentChangesSince(0),
+        Effect.forEach(Arr.range(0, 9), (round) =>
+          seedThreads(50, 3_000 + round * 50).pipe(Effect.andThen(Effect.yieldNow)),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    );
+    assert.isNotNull(answer);
+    const memory = makeRecentChanges();
+    yield* store
+      .readApplicationEvents({ afterSequence: 0, throughSequence: answer.through })
+      .pipe(Stream.runForEach((event) => Effect.sync(() => memory.record(event))));
+    assert.deepEqual(answer, memory.since(0));
+  }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
+);
+
+it.effect("tells a sent message from an agent's transcript in the log", () =>
+  Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const item = (ordinal: number, type: string) => ({
+      ...eventRow(ordinal, "thread", 2, type),
+      event_type: "turn-item.updated",
+      payload_json: encodeJson({ type }),
+    });
+    yield* seedEvents([item(1, "user_message"), item(2, "assistant_message")]);
+    assert.deepEqual(
+      (yield* store.recentChangesSince(0))?.changes.map(({ otherAt }) => otherAt),
+      [1, 0],
+    );
+  }).pipe(Effect.provide(Layer.fresh(layerEventStore))),
 );
