@@ -5962,7 +5962,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             `.pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
             const contextTransfers = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_context_transfers
-              WHERE source_thread_id = ${threadId} OR target_thread_id = ${threadId} ORDER BY rowid ASC
+              -- Forks either way and what the handoffs name; most rows are delegated tasks' and unread.
+              WHERE (source_thread_id = ${threadId} OR target_thread_id = ${threadId})
+                AND (type = 'fork' OR context_transfer_id IN ${sql.in(contextHandoffs.flatMap((handoff) => (handoff.transferId == null ? [] : [handoff.transferId])))}) ORDER BY rowid ASC
             `.pipe(Effect.flatMap(decodeRows(decodeContextTransferPayload, threadId)));
             const turnItems = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_turn_items
