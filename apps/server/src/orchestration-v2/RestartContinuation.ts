@@ -4,7 +4,6 @@ import {
   CommandId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
-  MessageId,
   type OrchestrationV2Run,
   type RunId,
   type ThreadId,
@@ -20,6 +19,7 @@ import type {
 
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import { restartContinuationMessageId } from "./restartContinuationMessage.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   awaitingProviderThreadId,
@@ -236,10 +236,6 @@ export function restartContinuationRun(
     return;
   return run;
 }
-
-/** The message that goes on with a run the server's restart interrupted. */
-export const restartContinuationMessageId = (sourceRunId: RunId) =>
-  MessageId.make(`message:restart-continuation:${sourceRunId}`);
 
 export const continueRestartedRun = Effect.fn("RestartContinuation.continueRestartedRun")(
   function* (input: {

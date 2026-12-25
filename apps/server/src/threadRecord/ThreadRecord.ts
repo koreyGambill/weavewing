@@ -47,6 +47,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
 import * as Notifications from "../notifications/NotificationService.ts";
+import { isGoalLookThread } from "../orchestration-v2/groups/goalLookThread.ts";
 
 import {
   currentUserMessage,
@@ -594,6 +595,8 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     nowMs: number,
   ) {
+    // Agents write entries too, and none may tell a look at a goal what to find.
+    if (isGoalLookThread(threadId)) return [];
     const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));
     if (thread === undefined) return yield* new ThreadRecordError({ code: "not_found" });
     const own = yield* ownInForce(threadId, nowMs);
@@ -675,7 +678,9 @@ const make = Effect.gen(function* () {
   const overview = Effect.fn("ThreadRecord.overview")(function* (threadId: ThreadId) {
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const inForce = yield* reaching(threadId, nowMs);
-    const proposed = (yield* open(threadId, nowMs)).filter(({ state }) => state === "proposed");
+    const proposed = isGoalLookThread(threadId)
+      ? []
+      : (yield* open(threadId, nowMs)).filter(({ state }) => state === "proposed");
     return { inForce, proposed };
   });
 
@@ -1185,7 +1190,7 @@ const make = Effect.gen(function* () {
       threadId,
       scope = { kind: "thread" },
     }) {
-      return yield* sql<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>`
+      const running = yield* sql<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>`
         SELECT thread.thread_id AS "threadId", thread.project_id AS "projectId"
         FROM orchestration_v2_projection_threads AS thread
         WHERE thread.deleted_at IS NULL AND thread.archived_at IS NULL
@@ -1201,6 +1206,7 @@ const make = Effect.gen(function* () {
           }
         ORDER BY thread.thread_id
       `.pipe(Effect.mapError(storage));
+      return running.filter((thread) => !isGoalLookThread(thread.threadId));
     }),
     activity: Effect.fn("ThreadRecord.activity")(function* ({ threadId, before, pendingOnly }) {
       const thread = yield* readScopeThread(sql, threadId).pipe(Effect.mapError(storage));

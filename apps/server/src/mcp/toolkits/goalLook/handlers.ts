@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 
 import { isGoalLookRun } from "../../../orchestration-v2/groups/goalLookThread.ts";
 import { GroupService } from "../../../orchestration-v2/groups/GroupService.ts";
+import { plainLine } from "../../../orchestration-v2/groups/keepChecking.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -16,9 +17,6 @@ const MESSAGES = {
 
 const refuse = (message: string) =>
   Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message }));
-
-/** Control and formatting characters could disguise the text where the user reads it. */
-const plainLine = (text: string) => text.replaceAll(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
 
 /**
  * The one write a looks-only thread has. The goal and the look come from the thread's own

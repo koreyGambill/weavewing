@@ -18,8 +18,8 @@ export const buildPrompt = (
     verdict: "wrong",
   };
   return goalLookPrompt({
-    goal: { name: "The finished work" },
     watch: {
+      goalName: "The finished work",
       promise: entry.promise,
       look: entry.look,
       state: claim === undefined ? "quiet" : "second-look",

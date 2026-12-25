@@ -1,10 +1,9 @@
 import type { GoalKeepChecking, GoalPendingLook } from "@weave/contracts";
 
 export interface GoalLookPromptInput {
-  readonly goal: { readonly name: string; readonly purpose?: string | undefined };
   readonly watch: Pick<
     GoalKeepChecking,
-    "promise" | "look" | "answers" | "falseAlarms" | "state" | "since"
+    "goalName" | "promise" | "look" | "answers" | "falseAlarms" | "state" | "since"
   >;
   readonly look: Pick<GoalPendingLook, "look">;
   readonly today: string;
@@ -20,7 +19,7 @@ const quote = (value: unknown) => JSON.stringify(value);
 
 /** What the agent of one look is told. Its only way to answer is `report_goal_look`. */
 export function goalLookPrompt(input: GoalLookPromptInput) {
-  const { goal, watch, look, projectPath, logPaths, resultsPath } = input;
+  const { watch, look, projectPath, logPaths, resultsPath } = input;
   const claim = look.look === "second" ? watch.answers.at(-1) : undefined;
   const earlier = watch.answers.filter((answer) => answer !== claim);
   const lines = [
@@ -29,7 +28,9 @@ export function goalLookPrompt(input: GoalLookPromptInput) {
     "## Your task",
     `- The promise: ${quote(watch.promise)}`,
     `- Where to look, in the user's words: ${quote(watch.look)}`,
-    `- The finished goal it belongs to: ${quote({ name: goal.name, ...(goal.purpose === undefined ? {} : { purpose: goal.purpose }) })}`,
+    ...(watch.goalName === undefined
+      ? []
+      : [`- The finished goal it belongs to: ${quote(watch.goalName)}`]),
     `- Today is ${input.today}. Weavewing ${input.version} is running.`,
     "",
     "Judge this promise and nothing else. Another problem you notice does not count, however bad it is.",

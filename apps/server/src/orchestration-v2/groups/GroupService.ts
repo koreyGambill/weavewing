@@ -719,12 +719,18 @@ const make = Effect.gen(function* () {
               return yield* new GroupError({ reason: "evidence-conflict" });
             const { goal } = yield* ownGoal(before, checking.groupId);
             const clock = checkingClock(yield* DateTime.now);
+            const results = checking.type === "group.keep-checking" ? checking.results : undefined;
+            const resultsTarget =
+              results === undefined || !path.isAbsolute(results)
+                ? undefined
+                : yield* fs.realPath(results).pipe(Effect.orElseSucceed(() => undefined));
             const decided = decideChecking({
               command: checking,
               actor: input.actor,
               goal,
               clock,
               freshId: SecureRandom.uuidV4Unsafe,
+              resultsTarget,
             });
             if (isGroupError(decided)) return yield* decided;
             return yield* recordCheckingStep(sql, {
@@ -889,14 +895,17 @@ const make = Effect.gen(function* () {
           });
           const kept = new Map(after.groups.map((group) => [group.id, group.keepChecking]));
           for (const goal of before.groups) {
-            const isLost = goal.keepChecking?.state === "wrong" && kept.get(goal.id) === undefined;
-            if (!isLost || actor.kind === "user") continue;
+            const state = goal.keepChecking?.state ?? "paused";
+            // A paused check ended for the user before.
+            if (state === "paused" || kept.get(goal.id) !== undefined || actor.kind === "user")
+              continue;
             yield* recordCheckingStep(sql, {
               goal,
-              step: "removed-while-wrong",
+              step: "removed",
               news: {
                 kind: after.groups.some(({ id }) => id === goal.id) ? "dropped" : "deleted",
                 threadId: actor.kind === "thread" ? actor.threadId : null,
+                wasRed: state === "wrong",
               },
               after: null,
               before,

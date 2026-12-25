@@ -111,6 +111,7 @@ import {
   isContextRewindContinuation,
 } from "./contextRewind.ts";
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
+import { isGoalLookMessage, isGoalLookThread } from "./groups/goalLookThread.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { recordThreadOpen } from "@weave/shared/paletteSearch";
 import { approvalSummary, waitingApprovals } from "@weave/shared/waitingApprovals";
@@ -134,6 +135,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import { McpInvocationContext } from "../mcp/McpInvocationContext.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import {
   isCheckpointRestoreIsolated,
@@ -340,6 +342,15 @@ export class OrchestratorSubagentThreadReadOnlyError extends Schema.TaggedError<
   }
 }
 
+export class OrchestratorGoalLookClosedError extends Schema.TaggedError<OrchestratorGoalLookClosedError>()(
+  "OrchestratorGoalLookClosedError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return "This thread takes one look at a finished goal and takes no messages. Write on the goal instead.";
+  }
+}
+
 export class OrchestratorAdvisorySkippedError extends Schema.TaggedError<OrchestratorAdvisorySkippedError>()(
   "OrchestratorAdvisorySkippedError",
   { threadId: ThreadId, reason: Schema.Literals(["idle", "unsupported", "unavailable"]) },
@@ -525,6 +536,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandPreviouslyRejectedError,
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
+  OrchestratorGoalLookClosedError,
   OrchestratorIdleCheckinSkippedError,
   OrchestratorAdvisorySkippedError,
   OrchestratorThreadAboveModeLimitError,
@@ -8924,6 +8936,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    if (isGoalLookThread(command.threadId) && !isGoalLookMessage(command))
+      return yield* new OrchestratorGoalLookClosedError(command);
     const plannedEvents = yield* Ref.get(events);
     const plannedEffects = yield* Ref.get(effects);
     return yield* dispatchMessageAsAsked(command, events, effects).pipe(
@@ -19309,6 +19323,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (Option.isSome(existingReceipt)) {
       return yield* replayCommandReceipt(command, existingReceipt.value);
     }
+
+    // Agents reach threads through many tools; this is the one place all of them pass.
+    if (
+      isGoalLookThread(commandThreadId(command)) &&
+      Option.isSome(yield* Effect.serviceOption(McpInvocationContext))
+    )
+      return yield* new OrchestratorGoalLookClosedError({
+        commandId: command.commandId,
+        threadId: commandThreadId(command),
+      });
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
