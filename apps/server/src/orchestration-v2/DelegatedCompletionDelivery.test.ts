@@ -4820,7 +4820,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           ],
         });
       });
-      const command = Effect.fnUntraced(function* (running: boolean) {
+      const command = Effect.fnUntraced(function* (running: boolean, awaited?: boolean) {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const now = yield* DateTime.now;
@@ -4840,15 +4840,93 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                 id: ProviderThreadId.make(`provider-thread:${name}-child`),
                 appThreadId: childThreadId,
                 pendingBackgroundTasks: running
-                  ? [{ taskId: "gate", kind: "command" as const }]
+                  ? [
+                      {
+                        taskId: "gate",
+                        kind: "command" as const,
+                        ...(awaited === undefined ? {} : { awaited }),
+                      },
+                    ]
                   : [],
               },
             },
           ],
         });
       });
-      return { finish, command };
+      /** Starts the turn that the end of a background command wakes the child for. */
+      const wake = Effect.fnUntraced(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const messageId = MessageId.make(`message:${name}-command-ended`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          createdBy: "agent",
+          creationSource: "provider",
+          commandId: CommandId.make(`command:${name}-command-ended`),
+          threadId: childThreadId,
+          messageId,
+          text: "Background activity updated",
+          notification: {
+            source: { kind: "command" },
+            outcome: "completed",
+            summary: "Background command finished",
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        return (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+          (run) => run.userMessageId === messageId,
+        )!;
+      });
+      return { finish, command, wake };
     };
+
+    it.effect.each([
+      { name: "writes nothing", text: null },
+      { name: "only reacts", text: "[react 1:ack]" },
+    ])(
+      "tells the parent nothing when a job ends after the report and the child $name",
+      ({ text }) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const name = `empty-wake-${text === null ? "silent" : "reaction"}`;
+          const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+          const turns = childTurns(name, parentThreadId, child.childThreadId);
+          const run = yield* turns.wake();
+          yield* turns.finish(run, text);
+          yield* orchestrator.recoverDelegatedTasks;
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          const task = parent.subagents.find((row) => row.id === run.delegatedTaskId);
+          assert.equal(task?.status, "completed");
+          assert.equal(task?.completionDelivery?.state, "disposed");
+          assert.isNull(parent.runs[0]!.delegatedCompletion?.delivery ?? null);
+        }),
+    );
+
+    it.effect("keeps a finished child unsettled while a job it released still runs", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const name = "running-job-unsettled";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const turns = childTurns(name, parentThreadId, child.childThreadId);
+        const settle = (attempt: string) =>
+          orchestrator
+            .dispatch({
+              type: "thread.delegate.settle",
+              commandId: CommandId.make(`command:${name}-${attempt}`),
+              threadId: child.childThreadId,
+              basis: "delivery",
+            })
+            .pipe(
+              Effect.andThen(orchestrator.getThreadShell(child.childThreadId)),
+              Effect.map((shell) => shell?.settledOverride),
+            );
+        yield* turns.command(true, false);
+        assert.isNull(yield* settle("running"));
+        yield* turns.command(false);
+        assert.equal(yield* settle("ended"), "settled");
+      }),
+    );
 
     const startParentRun = Effect.fnUntraced(function* (name: string, parentThreadId: ThreadId) {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

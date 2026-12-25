@@ -17990,6 +17990,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             restartNotices.some((item) => item.id === recoveryNoticeId),
             resultText,
           );
+      // A turn that only noticed the end of a background job has nothing to report.
+      const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
+      const emptyWake =
+        subagentEndedWithoutResult(terminalStatus, settledText) &&
+        childControls.messages.some(
+          (message) =>
+            message.id === openedBy?.userMessageId &&
+            (message.notification !== undefined || message.delegatedCompletion !== undefined),
+        );
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,
@@ -18012,7 +18021,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cancelledRunId: childRun.id,
               completionDelivery: { state: "disposed" as const, observedByRunId: null },
             }
-          : cohortWoken
+          : cohortWoken || emptyWake
             ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
             : {}),
       };
@@ -18714,7 +18723,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(mapDispatchError(command));
     if (
       child.runtimeRequests.some((request) => request.status === "pending") ||
-      child.runs.some((run) => run.status === "queued" || isActiveRun(run))
+      child.runs.some((run) => run.status === "queued" || isActiveRun(run)) ||
+      // Settling stops background jobs. One the helper did not wait for can still bring an answer.
+      child.providerThreads.some((row) => (row.pendingBackgroundTasks ?? []).length > 0)
     )
       return false;
     const progress = delegatedTaskProgress(child);
