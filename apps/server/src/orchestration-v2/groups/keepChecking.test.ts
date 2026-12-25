@@ -11,7 +11,13 @@ import {
   type GroupMembershipActor,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import { decideChecking, planLook, recordLookAnswer, type CheckingClock } from "./keepChecking.ts";
+import {
+  checkingAfterStatus,
+  decideChecking,
+  planLook,
+  recordLookAnswer,
+  type CheckingClock,
+} from "./keepChecking.ts";
 
 const INPUT = {
   promise: "No test opens the real database.",
@@ -419,4 +425,89 @@ it("only the user starts, stops or corrects, and only on a finished goal", () =>
   assert.equal(none.send(starts({ until: day(0) }), clock(1)), "checking-until-past");
   assert.equal(none.send(stops, clock(1)), "checking-not-found");
   assert.equal(none.send(falseAlarm("Not true"), clock(1)), "checking-not-found");
+});
+
+it("a clock set back takes a red goal back to what the days that remain say", () => {
+  const watch = new Watch();
+  watch.day(20, "wrong", "wrong");
+  assert.equal(watch.state!.state, "wrong");
+  watch.tick(clock(5));
+  assert.equal(watch.state!.state, "quiet");
+  assert.isAtMost(Date.parse(watch.state!.since), Date.parse(day(5)));
+  assert.isFalse(watch.state!.answers.some(({ at }) => at > clock(5).now));
+  // A new red takes two looks again.
+  watch.say("wrong", clock(5, "06:02"));
+  assert.equal(watch.state!.state, "second-look");
+
+  // Also on a day that has had its look.
+  const looked = new Watch();
+  looked.day(5, "fine");
+  looked.day(12, "wrong", "wrong");
+  looked.tick(clock(5, "14:00"));
+  assert.equal(looked.state!.state, "quiet");
+  assert.deepEqual(looked.looks, ["first", "first", "second"]);
+});
+
+it("a clock set back keeps what was red before it jumped, unless the user called that false", () => {
+  const red = new Watch();
+  red.day(2, "wrong", "wrong");
+  red.day(12, "fine");
+  red.tick(clock(5));
+  assert.equal(red.state!.state, "wrong");
+  assert.equal(red.state!.since, day(2));
+
+  const still = new Watch();
+  still.day(2, "wrong", "wrong");
+  still.day(12, "wrong");
+  still.tick(clock(5));
+  assert.equal(still.state!.since, day(2));
+
+  const called = new Watch();
+  called.day(2, "wrong", "wrong");
+  called.send(falseAlarm("Not true"), clock(2, "14:00"));
+  called.day(12, "wrong", "wrong");
+  called.tick(clock(5));
+  assert.notEqual(called.state!.state, "wrong");
+  // Today is looked at again, though the jump had counted it as a day without a look.
+  assert.equal(called.state!.pending?.day, day(5));
+});
+
+it("finishing a goal again and again starts no more than one look an hour", () => {
+  const watch = new Watch();
+  watch.tick(clock(1));
+  for (const minute of ["01", "02", "03"]) {
+    const at = clock(1, `06:${minute}`);
+    for (const isDone of [false, true])
+      watch.state = checkingAfterStatus(watch.state!, isDone, at.now, freshId());
+    assert.equal(watch.tick(at), "wait");
+  }
+  watch.tick(clock(1, "07:00"));
+  assert.deepEqual(watch.looks, ["first", "first"]);
+});
+
+it("keeps the goal's name and the results folder as they were when the user started it", () => {
+  const watch = new Watch();
+  watch.state = undefined;
+  const command = { ...starts(), results: "/results/latest" };
+  const start = (resultsTarget: string, name: string) => {
+    const decided = decideChecking({
+      command,
+      actor: { kind: "user" },
+      goal: { ...goal, name, ...(watch.state === undefined ? {} : { keepChecking: watch.state }) },
+      clock: clock(1),
+      freshId,
+      resultsTarget,
+    });
+    if (isGroupError(decided)) return decided.reason;
+    watch.state = decided.after ?? undefined;
+  };
+  start("/results/1", "It\u202e is\u200b fast\n");
+  assert.equal(watch.state!.goalName, "It is fast");
+  assert.equal(watch.state!.resultsTarget, "/results/1");
+  const { id } = watch.state!;
+  assert.equal(start("/results/1", "Renamed"), "checking-already");
+  // Starting it again is how the user accepts another folder.
+  start("/results/2", "Renamed");
+  assert.notEqual(watch.state!.id, id);
+  assert.equal(watch.state!.resultsTarget, "/results/2");
 });

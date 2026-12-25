@@ -47,6 +47,7 @@ import {
   GOAL_CHECKING_EVENT,
   isShownChange,
   CheckingNews,
+  plainLine,
   type CheckingStep,
 } from "./keepChecking.ts";
 import { numberedFindings, type PhaseResult } from "./phaseTimeline.ts";
@@ -1170,7 +1171,7 @@ export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(fun
         : {
             news: {
               ...news,
-              goal: goal.name,
+              goal: goal.keepChecking?.goalName ?? plainLine(goal.name),
               arcId: above.find(({ kind }) => kind === "initiative")?.id ?? null,
               above: above.map(({ id }) => id),
               projectId: goal.homeProject.projectId,
