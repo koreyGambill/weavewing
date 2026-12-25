@@ -10,6 +10,7 @@ import {
   ChannelPostsInput,
   ChannelSubscription,
   type ChannelEventKind,
+  ChannelPostGoalCheck,
   type ChannelList,
   type ChannelPostsPage,
   Notification,
@@ -42,6 +43,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import { reviewNotificationDedupeKey } from "../monitoring/reviewNotification.ts";
@@ -80,7 +82,14 @@ export interface RaiseInput {
 
 /** A server event to post to every channel that subscribes to it. */
 export interface ChannelEventInput {
-  readonly kind: ChannelEventKind;
+  /** News of a goal's daily check goes wherever finished goals are posted. */
+  readonly kind: ChannelEventKind | "goal-check";
+  readonly outcome?: "ok" | "warn" | "fail";
+  /**
+   * Runs in the transaction that stores the posts. False means they were posted before, so a
+   * caller that records it there posts exactly once.
+   */
+  readonly claim?: Effect.Effect<boolean, SqlError.SqlError>;
   /** The thread or group name a post shows beside the event kind. */
   readonly subject: string;
   readonly title: string;
@@ -208,7 +217,12 @@ const decodePostInput = Schema.decodeUnknownEffect(ChannelPostInput);
 const subscriptionsJson = Schema.fromJsonString(Schema.Array(ChannelSubscription));
 const decodeSubscriptions = Schema.decodeUnknownEffect(subscriptionsJson);
 const encodeSubscriptions = Schema.encodeEffect(subscriptionsJson);
-const eventJson = Schema.fromJsonString(ChannelPostEvent);
+const eventJson = Schema.fromJsonString(
+  Schema.Union([
+    ChannelPostEvent,
+    Schema.Struct({ kind: Schema.Literal("goal-check"), ...ChannelPostGoalCheck.fields }),
+  ]),
+);
 const decodeEvent = Schema.decodeUnknownEffect(eventJson);
 const encodeEvent = Schema.encodeEffect(eventJson);
 const decodeNotification = Schema.decodeUnknownEffect(Notification);
@@ -816,7 +830,11 @@ const make = Effect.gen(function* () {
           };
     const event = row.event_json === null ? undefined : yield* decodeEvent(row.event_json);
     return yield* decodePost({
-      ...(event === undefined ? {} : { event }),
+      ...(event === undefined
+        ? {}
+        : event.kind === "goal-check"
+          ? { goalCheck: event }
+          : { event }),
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -1352,7 +1370,7 @@ const make = Effect.gen(function* () {
   );
 
   const subscribes = (subscription: ChannelSubscription, event: ChannelEventInput) =>
-    subscription.event === event.kind &&
+    subscription.event === (event.kind === "goal-check" ? "goal-finished" : event.kind) &&
     (subscription.from === undefined ||
       (subscription.from.kind === "project"
         ? subscription.from.projectId === event.projectId
@@ -1396,7 +1414,8 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(yield* DateTime.now);
       const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
-          const created = event.kind === "goal-finished" && (yield* ensureProgress(now));
+          if (event.claim !== undefined && !(yield* event.claim)) return false;
+          const created = event.kind !== "initiative-done" && (yield* ensureProgress(now));
           const channels = yield* sql<{
             id: string;
             name: string;
@@ -1413,7 +1432,13 @@ const make = Effect.gen(function* () {
               targets.push(channel);
           }
           if (targets.length === 0) return created;
-          if (event.threadId !== null && !(yield* reserveThreadEvent(event.threadId))) {
+          // These are few, and an agent that posts much must not be able to push one out.
+          const isLimited = event.kind !== "goal-check";
+          if (
+            isLimited &&
+            event.threadId !== null &&
+            !(yield* reserveThreadEvent(event.threadId))
+          ) {
             yield* Effect.logInfo("Skipping an event post over its thread's hourly limit", {
               kind: event.kind,
             });
@@ -1433,20 +1458,22 @@ const make = Effect.gen(function* () {
           const title = event.title.trim().slice(0, 120);
           let wrote = false;
           for (const channel of targets) {
-            if (yield* channelBacklogFull(channel.id)) {
+            if (isLimited && (yield* channelBacklogFull(channel.id))) {
               yield* Effect.logInfo("Skipping an event post to a channel awaiting acknowledgment", {
                 channel: channel.name,
               });
               continue;
             }
-            const reserved = yield* reservePost(channel.id, channel.posts_per_hour).pipe(
-              Effect.as(true),
-              Effect.catch(() =>
-                Effect.logInfo("Skipping an event post over its channel's hourly limit", {
-                  channel: channel.name,
-                }).pipe(Effect.as(false)),
-              ),
-            );
+            const reserved =
+              !isLimited ||
+              (yield* reservePost(channel.id, channel.posts_per_hour).pipe(
+                Effect.as(true),
+                Effect.catch(() =>
+                  Effect.logInfo("Skipping an event post over its channel's hourly limit", {
+                    channel: channel.name,
+                  }).pipe(Effect.as(false)),
+                ),
+              ));
             if (!reserved) continue;
             const id = `notification:${yield* random.uuidV4()}`;
             yield* sql`INSERT INTO notifications (
@@ -1454,7 +1481,8 @@ const make = Effect.gen(function* () {
               thread_id, project_id, channel_id, outcome, event_json
             ) VALUES (
               ${id}, ${now}, ${now}, 'info', ${title}, ${event.body ?? null}, ${source}, ${id},
-              ${event.threadId}, ${event.projectId}, ${channel.id}, 'ok', ${eventColumn}
+              ${event.threadId}, ${event.projectId}, ${channel.id}, ${event.outcome ?? "ok"},
+              ${eventColumn}
             )`;
             yield* pruneChannel(channel.id, now);
             wrote = true;

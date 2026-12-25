@@ -11,13 +11,7 @@ import {
   type GroupMembershipActor,
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import {
-  decideChecking,
-  planLook,
-  recordLookAnswer,
-  type CheckingClock,
-  type CheckingNews,
-} from "./keepChecking.ts";
+import { decideChecking, planLook, recordLookAnswer, type CheckingClock } from "./keepChecking.ts";
 
 const INPUT = {
   promise: "No test opens the real database.",
@@ -70,7 +64,7 @@ const falseAlarm = (reason: string) =>
 /** One goal's stored state with the steps a server takes on it. */
 class Watch {
   state: GoalKeepChecking | undefined;
-  readonly told: CheckingNews[] = [];
+  readonly told: ("wrong" | "unsure")[] = [];
   readonly looks: string[] = [];
   constructor(state: GoalKeepChecking = watched) {
     this.state = state;
@@ -121,37 +115,38 @@ class Watch {
   }
 }
 
-const rows: ReadonlyArray<[string, (s: Watch) => void, GoalKeepChecking["state"], CheckingNews[]]> =
+const rows: ReadonlyArray<
+  [string, (s: Watch) => void, GoalKeepChecking["state"], ("wrong" | "unsure")[]]
+> = [
+  ["a clear day", (s) => s.day(1, "fine"), "quiet", []],
+  ["a first look alone", (s) => s.day(1, "wrong"), "second-look", []],
+  ["a second look that agrees", (s) => s.day(1, "wrong", "wrong"), "wrong", ["wrong"]],
+  ["a second look that disagrees", (s) => s.day(1, "wrong", "fine"), "quiet", []],
+  ["a second look that cannot tell", (s) => s.day(1, "wrong", "unsure"), "quiet", []],
+  ["two days not sure", (s) => [1, 2].forEach((n) => s.day(n, "unsure")), "quiet", []],
   [
-    ["a clear day", (s) => s.day(1, "fine"), "quiet", []],
-    ["a first look alone", (s) => s.day(1, "wrong"), "second-look", []],
-    ["a second look that agrees", (s) => s.day(1, "wrong", "wrong"), "wrong", ["wrong"]],
-    ["a second look that disagrees", (s) => s.day(1, "wrong", "fine"), "quiet", []],
-    ["a second look that cannot tell", (s) => s.day(1, "wrong", "unsure"), "quiet", []],
-    ["two days not sure", (s) => [1, 2].forEach((n) => s.day(n, "unsure")), "quiet", []],
-    [
-      "a week not sure",
-      (s) => [1, 2, 3, 4, 5, 6, 7].forEach((n) => s.day(n, "unsure")),
-      "unsure",
-      ["unsure"],
-    ],
-    [
-      "a red goal still wrong, then not sure for days",
-      (s) => (
-        s.day(1, "wrong", "wrong"),
-        s.day(2, "wrong"),
-        [3, 4, 5, 6].forEach((n) => s.day(n, "unsure"))
-      ),
-      "wrong",
-      ["wrong"],
-    ],
-    [
-      "a red goal found well",
-      (s) => (s.day(1, "wrong", "wrong"), s.day(2, "fine")),
-      "quiet",
-      ["wrong"],
-    ],
-  ];
+    "a week not sure",
+    (s) => [1, 2, 3, 4, 5, 6, 7].forEach((n) => s.day(n, "unsure")),
+    "unsure",
+    ["unsure"],
+  ],
+  [
+    "a red goal still wrong, then not sure for days",
+    (s) => (
+      s.day(1, "wrong", "wrong"),
+      s.day(2, "wrong"),
+      [3, 4, 5, 6].forEach((n) => s.day(n, "unsure"))
+    ),
+    "wrong",
+    ["wrong"],
+  ],
+  [
+    "a red goal found well",
+    (s) => (s.day(1, "wrong", "wrong"), s.day(2, "fine")),
+    "quiet",
+    ["wrong"],
+  ],
+];
 it.each(rows)("%s", (_name, play, state, told) => {
   const watch = new Watch();
   play(watch);

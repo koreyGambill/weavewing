@@ -148,6 +148,14 @@ export const ChannelPostEvent = Schema.Struct({
   groupId: Schema.NullOr(GroupId),
 });
 
+/**
+ * What a post about a goal the user keeps checking is about. It is no `ChannelPostEvent`, because
+ * older clients refuse a whole page over an event kind they do not know.
+ */
+export const ChannelPostGoalCheck = ChannelPostEvent.mapFields(
+  ({ kind: _kind, ...fields }) => fields,
+);
+
 const postFields = {
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
   body: ChannelBody,
@@ -189,6 +197,7 @@ export const ChannelPost = Schema.Struct({
   ),
   /** Set on a post the server wrote for a subscribed event. */
   event: Schema.optionalKey(ChannelPostEvent),
+  goalCheck: Schema.optionalKey(ChannelPostGoalCheck),
   /**
    * Set on a post from an outside agent or linked environment that holds only a Post-to-feeds
    * grant. The name is the one the grant was issued under here, never one the poster chose.

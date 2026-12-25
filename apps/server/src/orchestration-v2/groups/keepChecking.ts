@@ -4,6 +4,8 @@ import {
   GroupId,
   MAX_GOAL_LOOK_ANSWERS,
   MAX_GOAL_LOOK_DAYS,
+  ProjectId,
+  ThreadId,
   type GoalLookAnswer,
   type GoalLookVerdict,
   type GoalPendingLook,
@@ -20,6 +22,18 @@ const DAILY_HOUR = 6;
 const UNSURE_DAYS = 3;
 const FALSE_ALARMS = 2;
 const LOOK_LIMIT_MS = 45 * 60_000;
+
+/** One Feed post. It names everything itself, because the goal may be gone by then. */
+export const CheckingNews = Schema.Struct({
+  kind: Schema.Literals(["wrong", "unsure", "dropped", "deleted"]),
+  goal: Schema.String,
+  /** The arc and any goals above it. */
+  above: Schema.Array(GroupId),
+  projectId: ProjectId,
+  /** The look that confirmed it, or the agent that removed the goal. */
+  threadId: Schema.NullOr(ThreadId),
+});
+export type CheckingNews = typeof CheckingNews.Type;
 
 /**
  * Apart from every other group event, because a daily look is no edit of the goal. These events are
@@ -38,14 +52,19 @@ export const GoalCheckingEntry = Schema.Struct({
     "ended",
     /** The goal went away or was dropped, not by the user, while something was wrong with it. */
     "removed-while-wrong",
+    /** The news of an earlier step is in the Feed. */
+    "told",
   ]),
   /** What the step changed, as `checkingChange` gives it. Null once nothing checks the goal. */
   change: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
+  /** What the Feed owes the user, stored with the step so that a crash cannot lose it. */
+  news: Schema.optionalKey(CheckingNews),
 });
 type CheckingChange = typeof GoalCheckingEntry.Type.change;
 export interface CheckingStep {
   readonly step: typeof GoalCheckingEntry.Type.step;
   readonly after: GoalKeepChecking | null;
+  readonly news?: Pick<CheckingNews, "kind" | "threadId">;
 }
 
 /**
@@ -102,11 +121,10 @@ export function checkingClock(now: DateTime.Utc): CheckingClock {
   };
 }
 
-/** What the user has to hear of, once each. */
-export type CheckingNews = "wrong" | "unsure";
 interface Change {
   readonly next: GoalKeepChecking;
-  readonly news?: CheckingNews;
+  /** What the user has to hear of, once each. */
+  readonly news?: "wrong" | "unsure";
 }
 
 type Days = GoalKeepChecking["days"];
@@ -228,14 +246,15 @@ export function decideChecking(input: {
   if (actor.kind !== "user") return new GroupError({ reason: "checking-user-only" });
   if (command.type === "group.keep-checking") {
     if (goal.status !== "done") return new GroupError({ reason: "checking-goal-not-done" });
-    const { promise, look, until } = command;
+    const { promise, look, results, until } = command;
     if (until < clock.day) return new GroupError({ reason: "checking-until-past" });
     // Earlier answers were about another sentence, so a new one starts over.
     const goesOn =
       current !== undefined &&
       current.state !== "paused" &&
       current.promise === promise &&
-      current.look === look;
+      current.look === look &&
+      current.results === results;
     if (goesOn && current.until === until) return new GroupError({ reason: "checking-already" });
     if (goesOn) return { step: "started", after: { ...current, until } };
     return {
@@ -244,6 +263,7 @@ export function decideChecking(input: {
         id: freshId(),
         promise,
         look,
+        ...(results === undefined ? {} : { results }),
         until,
         state: "quiet",
         since: clock.day,

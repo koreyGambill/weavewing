@@ -377,6 +377,11 @@ const KeepCheckingFields = {
   promise: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
   /** Where to look for it. */
   look: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  /**
+   * One folder or file with results that a look may read beside the project, such as the nightly
+   * check's. Only the user names it.
+   */
+  results: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
   /** The last day with a daily look. */
   until: CalendarDate,
 };
@@ -855,7 +860,7 @@ export const GroupCommand = Schema.Union([
   }),
   /**
    * From the user alone, like the two below. Starts the daily look at a finished goal. With the
-   * same promise and look it only moves the end of a running one; otherwise it starts over.
+   * same promise, look and results it only moves the end of a running one; otherwise it starts over.
    */
   Schema.Struct({
     type: Schema.Literal("group.keep-checking"),

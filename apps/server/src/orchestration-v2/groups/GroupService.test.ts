@@ -4547,7 +4547,7 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
     yield* at(2, 14);
     const { look } = yield* groups.takeDueLook(second);
     assert.equal(look?.look, "second");
-    assert.equal((yield* say(look!.id, "wrong")).news, "wrong");
+    assert.equal((yield* say(look!.id, "wrong")).kind, "recorded");
     assert.equal((yield* watch)?.state, "wrong");
     yield* run({ type: "group.false-alarm", groupId: second, reason: "The test's own file" });
     assert.equal((yield* watch)?.state, "quiet");
@@ -4628,7 +4628,7 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
     yield* setStatus("done");
     const fresh = (yield* take)!;
     assert.equal((yield* say(stale.id, "wrong")).kind, "late");
-    assert.equal((yield* say(fresh.id, "wrong")).news, "wrong");
+    assert.equal((yield* say(fresh.id, "wrong")).kind, "recorded");
 
     yield* setStatus("active");
     assert.equal((yield* watch)?.state, "wrong");
