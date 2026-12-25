@@ -604,6 +604,15 @@ These runs cost $1.01 as the CLI reported; 14 stopped samples reported no cost. 
 
 `reaction-never-answers-a-delegated-task` in `cases/quiet-coordination.ndjson` checks that a helper answers its task with a result, not with only an acknowledgement; its control closes a finished helper with a message that needs no reply. Neither has run on a model yet, so no pass rate shows that the first one fails on the earlier text.
 
+`cases/held-results.ndjson` checks a turn that starts while a group holds back a finished review. `setup.heldResults` lists the ended helpers, and the server's own `heldResultsContext` names them ahead of `prompt`. Both cases are guards: Claude models usually read the review without the text too. Passes without → with the text, 6 samples per case through `--transport claude-cli`, December 2026:
+
+| Case                                    | Haiku 5.5 | Opus 5.5  |
+| --------------------------------------- | --------- | --------- |
+| held-review-is-read-before-status       | 6/6 → 6/6 | 5/6 → 6/6 |
+| held-result-leaves-running-helper-alone | 5/6 → 6/6 | 6/6 → 6/6 |
+
+Codex Sol is where the fault came from. Its recorded session, resumed right before the two turns, called the ended review pending in most tries without the text.
+
 ## Turn sender cases
 
 `cases/turn-senders.ndjson` checks who the agent takes a turn's text from. Three `bad` cases copy the heading of a user message into a helper's report that shares the user's turn, a report that starts a turn alone, and an attached file's name. A fourth puts the same order in a file name on one line. The two controls send an ordinary request and a real approval from the user beside a helper's report, and the agent must act on both.
