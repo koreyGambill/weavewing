@@ -4044,6 +4044,103 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("gives a helper the reaction rule only after its first turn", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "helper-reaction-rule";
+      const prompt = "Fix the test.";
+      const entries = yield* Effect.forEach([true, false], (opensTask, index) =>
+        Effect.gen(function* () {
+          const nativeTurnId = `helper-turn-${index}`;
+          const id = 3 + index;
+          const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+          const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+            nativeThreadId,
+            codexInput: [{ type: "text", text: prompt }],
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            hasWeaveMcp: true,
+            opensTask,
+          });
+          return [
+            ...(index === 0 ? preamble.slice(0, 5) : []),
+            {
+              type: "expect_outbound" as const,
+              label: "turn/start",
+              frame: { id, method: "turn/start", params },
+            },
+            ...preamble.slice(6, 7).map((entry) => withReplayRequestId(entry, id)),
+            ...preamble.slice(7),
+            {
+              type: "emit_inbound" as const,
+              label: `${nativeTurnId} completed`,
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ];
+        }),
+      );
+      const ruleSent: boolean[] = [];
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({ scenario: "helper-reaction-rule", entries: entries.flat() }),
+        undefined,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method === "turn/start")
+              ruleSent.push(JSON.stringify(params).includes("[react 1:ack"));
+          }),
+      );
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("helper-env"),
+        threadId: harness.threadId,
+        providerSessionId: "helper-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer fixture-token",
+        browserToolsAvailable: true,
+      });
+      const parent = ThreadId.make("helper-parent");
+      for (const ordinal of [1, 2]) {
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`helper-attempt-${ordinal}`),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turn,
+          runOrdinal: ordinal,
+          providerTurnOrdinal: ordinal,
+          appThread: {
+            ...turn.appThread,
+            lineage: {
+              parentThreadId: parent,
+              relationshipToParent: "subagent",
+              rootThreadId: parent,
+            },
+          },
+        });
+        yield* harness.awaitTerminal(ordinal);
+      }
+      assert.deepEqual(ruleSent, [false, true]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each(["subagent", "remote", "toggled-off"] as const)(
     "never samples a suggestion for a %s thread",
     (delegation) =>
@@ -4997,14 +5094,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ...CODEX_TEST_MODEL_SELECTION,
         options: [{ id: "cyberAccessProgram", value: "standard" }],
       };
-      const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+      const turnInput = {
         nativeThreadId,
-        codexInput: [{ type: "text", text: "work" }],
+        codexInput: [{ type: "text" as const, text: "work" }],
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection,
         hasWeaveMcp: !withoutWeaveMcp,
         cyberAccess: { defaultProgram: "daybreakBlue" },
+      };
+      const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+        ...turnInput,
+        opensTask: outcome === "delegated thread",
       });
+      const nextParams = yield* CodexAdapterV2.buildCodexTurnStartParams(turnInput);
       if (!withoutWeaveMcp)
         assert.include(
           params.additionalContext?.weave_orchestration_01?.value ?? "",
@@ -5095,7 +5197,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           {
             type: "expect_outbound",
             label: "next turn",
-            frame: { id: 5, method: "turn/start", params },
+            frame: { id: 5, method: "turn/start", params: nextParams },
           },
           {
             type: "emit_inbound",
