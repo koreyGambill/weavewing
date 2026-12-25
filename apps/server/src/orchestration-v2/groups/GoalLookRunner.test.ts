@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
   CommandId,
+  DEFAULT_MODEL,
   EnvironmentId,
   EventId,
   GroupId,
@@ -53,6 +54,8 @@ const arcId = GroupId.make("00000000-0000-4000-8000-000000000001");
 const goalId = GroupId.make("00000000-0000-4000-8000-000000000002");
 /** No look needs an agent in these tests, but one that is not awaited must not even open it. */
 let sessionsOpened = 0;
+/** The models Codex lists for the account. */
+let catalog: { readonly slug: string; readonly isDefault?: boolean }[] = [];
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -82,7 +85,12 @@ const makeLayer = (root: string) => {
     Layer.mock(ProviderInstanceRegistry)({
       listInstances: Effect.suspend(() => whileStarting).pipe(
         Effect.as([
-          { instanceId, driverKind: ProviderDriverKind.make("codex"), enabled: true },
+          {
+            instanceId,
+            driverKind: ProviderDriverKind.make("codex"),
+            enabled: true,
+            snapshot: { getSnapshot: Effect.sync(() => ({ models: catalog })) },
+          },
         ] as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>),
       ),
     }),
@@ -592,6 +600,40 @@ it.effect("cannot tell once the project was moved to another folder", () =>
       yield* run(watching);
       yield* sweep;
       assert.lengthOf(yield* looks, 1);
+    }),
+  ),
+);
+
+it.effect("looks with the server's model for new threads, whatever the project has chosen", () =>
+  inServer(() =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const { getThreadRecords } = yield* ThreadManagement.ThreadManagementService;
+      const small = { instanceId, model: "gpt-small" };
+      const claude = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude" };
+      const listed = [{ slug: "gpt-other" }, { slug: "gpt-listed", isDefault: true }];
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [projectId]: { defaultModelSelection: { instanceId, model: "gpt-project" } },
+        },
+      });
+      const used: string[] = [];
+      for (const [chosen, models] of [
+        [small, listed],
+        [claude, listed],
+        [null, listed],
+        [null, []],
+      ] as const) {
+        yield* settings.updateSettings({ defaultModelSelection: chosen });
+        catalog = [...models];
+        const known = new Set((yield* looks).map(({ id }) => id));
+        yield* run({ type: "group.stop-checking", groupId: goalId }).pipe(Effect.ignore);
+        yield* run(watching);
+        yield* sweep;
+        const look = (yield* looks).find(({ id }) => !known.has(id))!;
+        used.push((yield* getThreadRecords(look.id, [])).thread.modelSelection.model);
+      }
+      assert.deepEqual(used, ["gpt-small", "gpt-listed", "gpt-listed", DEFAULT_MODEL]);
     }),
   ),
 );
