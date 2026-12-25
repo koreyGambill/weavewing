@@ -1703,16 +1703,41 @@ describe("orchestrator MCP toolkit", () => {
           const linkTicket = ticket("BW-2", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b12");
           const onArc = yield* invoke("weave_thread_group_update", { ...linkTicket, groupId });
           expect(onArc.isError).toBe(true);
+          const project = { ...linkTicket.trackerLink, target: "project" };
+          const onProject = yield* invoke("weave_thread_group_update", {
+            ...linkTicket,
+            trackerLink: project,
+          });
+          expect(JSON.stringify(onProject.content)).toContain("takes only a trackerLink");
+          const unlinked = {
+            ...ticket("BW-8", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b28"),
+            clientRequestId: "link-then-remove",
+          };
+          yield* invoke("weave_thread_group_update", unlinked);
+          yield* groups.dispatch({
+            commandId: CommandId.make("remove-linked-ticket"),
+            commands: [
+              {
+                type: "group.remove-tracker-link",
+                groupId: goalId,
+                linkId: GroupTrackerLinkId.make(unlinked.trackerLink.id),
+              },
+            ],
+          });
+          const relinkedLater = yield* invoke("weave_thread_group_update", unlinked);
+          expect(relinkedLater.structuredContent).toMatchObject({
+            ticketLink: "BW-8 is not linked to this goal now.",
+          });
           const linked = yield* invoke("weave_thread_group_update", linkTicket);
           expect(linked.isError).not.toBe(true);
-          expect(linked.structuredContent).not.toHaveProperty("alreadyLinked");
+          expect(linked.structuredContent).not.toHaveProperty("ticketLink");
           const relinked = yield* invoke(
             "weave_thread_group_update",
             ticket("BW-1", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b13"),
           );
           expect(relinked.isError).not.toBe(true);
           expect(relinked.structuredContent).toMatchObject({
-            alreadyLinked: "BW-1 was already linked to this goal. Nothing more to do.",
+            ticketLink: "BW-1 was already linked to this goal. Nothing more to do.",
           });
           const linkedKeys = (yield* groups.list()).groups.flatMap((group) =>
             group.trackerLinks.map(({ key }) => key),

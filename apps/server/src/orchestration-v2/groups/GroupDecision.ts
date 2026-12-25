@@ -29,6 +29,7 @@ import {
 
 import * as Schema from "effect/Schema";
 import { checkingAfterStatus } from "./keepChecking.ts";
+import { isSameTicket } from "./ticketReminder.ts";
 import { exceededDispatchModeLimit, type DispatchModes } from "../DispatchModeLimit.ts";
 
 const isGoalStatus = Schema.is(GoalStatus);
@@ -1001,14 +1002,7 @@ export class GroupDecision {
       case "group.add-tracker-link":
         if (context.actor.kind !== "user") {
           if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
-          const { tracker, target, key } = command.link;
-          const linked = current.trackerLinks.some(
-            (link) =>
-              link.target === target &&
-              link.key === key &&
-              link.tracker.toLowerCase() === tracker.toLowerCase(),
-          );
-          if (linked) break;
+          if (current.trackerLinks.some((link) => isSameTicket(link, command.link))) break;
         }
         if (current.trackerLinks.length >= MAX_GROUP_TRACKER_LINKS) {
           return new GroupError({ reason: "tracker-link-limit" });

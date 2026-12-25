@@ -149,7 +149,7 @@ const make = Effect.gen(function* () {
       });
   });
 
-  /** What a stalled task's group holds back. `task_status` hands a result over, so none comes twice. */
+  /** What a stalled task's group holds back. A result counts as read once `task_status` has answered. */
   const heldGroupText = Effect.fn("DelegatedTaskStallReactor.heldGroupText")(function* (
     leadThreadId: ThreadId,
     task: OrchestrationV2Subagent,
@@ -175,7 +175,7 @@ const make = Effect.gen(function* () {
       " Its group reports only once all its tasks end.",
       names.length === 0
         ? ""
-        : ` Already finished: ${names.join(", ")}. Read each result now with task_status; what you read is not sent again.`,
+        : ` Already finished: ${names.join(", ")}. Read each result now with task_status. Once it has answered, the group's report may leave that result out.`,
       running ? " Results of the group's other tasks wait too once they finish." : "",
     ].join("");
   });

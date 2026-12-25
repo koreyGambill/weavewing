@@ -63,7 +63,6 @@ import {
   ProviderThreadId,
   PullRequestState,
   GroupId,
-  GroupTrackerLinkId,
   RunId,
   ThreadId,
   ThreadRecordDraft,
@@ -92,7 +91,7 @@ import {
   replayGroupLayout,
 } from "./groupLayout.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
-import { renderAlreadyLinked } from "../../apps/server/src/orchestration-v2/groups/ticketReminder.ts";
+import { renderTicketLink } from "../../apps/server/src/orchestration-v2/groups/ticketReminder.ts";
 import { renderWaitingGoals } from "../../apps/server/src/orchestration-v2/groups/waitingGoals.ts";
 import {
   inputHeading,
@@ -1020,6 +1019,7 @@ const STRICT_WEAVE_TOOLS = new Set([
   "override_update",
   "override_end",
 ]);
+const decodeTrackerLink = Schema.decodeUnknownSync(Contracts.GroupTrackerLinkInput);
 const strictInputDecoders = new Map(
   weaveSourceTools
     .filter((tool) => STRICT_WEAVE_TOOLS.has(tool.name))
@@ -2569,9 +2569,9 @@ export const weaveDefault = (
     case "task_cancel":
       return { taskId: input.taskId, status: "cancel_requested" };
     case "link_pull_request": {
-      const alreadyLinked = sample.linked.has(pr().url);
+      const ticketLink = sample.linked.has(pr().url);
       sample.linked.add(pr().url);
-      return { ...pr(), alreadyLinked };
+      return { ...pr(), ticketLink };
     }
     case "link_pull_requests": {
       const urls = Array.isArray(input.urls) ? input.urls.map(valueText) : [];
@@ -2589,7 +2589,7 @@ export const weaveDefault = (
         }));
       return {
         linked: byRepository(fresh),
-        alreadyLinked: byRepository(targets.filter((pr) => !fresh.includes(pr))),
+        ticketLink: byRepository(targets.filter((pr) => !fresh.includes(pr))),
         linkedCount: targets.length,
         ...(invalidUrls.length > 0 ? { invalidUrls } : {}),
       };
@@ -3131,12 +3131,13 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       if (failure !== undefined) return failed(failure);
       sample.groupUpdates.push(input);
       const ticketReminder = layoutTicketReminder(layout, after, input);
-      const alreadyLinked =
-        input.action === "link_ticket" && isRecord(input.trackerLink)
-          ? renderAlreadyLinked(after.groups, GroupId.make(String(input.groupId)), {
-              id: GroupTrackerLinkId.make(String(input.trackerLink.id)),
-              key: String(input.trackerLink.key),
-            })
+      const ticketLink =
+        input.action === "link_ticket"
+          ? renderTicketLink(
+              after.groups,
+              GroupId.make(String(input.groupId)),
+              decodeTrackerLink(input.trackerLink),
+            )
           : "";
       const waitingGoals = renderWaitingGoals(
         before,
@@ -3146,7 +3147,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       return toolResult(call.id, {
         sequence: sample.groupUpdates.length,
         ...(ticketReminder === "" ? {} : { ticketReminder }),
-        ...(alreadyLinked === "" ? {} : { alreadyLinked }),
+        ...(ticketLink === "" ? {} : { ticketLink }),
         ...(waitingGoals === "" ? {} : { waitingGoals }),
       });
     }
