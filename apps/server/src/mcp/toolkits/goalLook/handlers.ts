@@ -1,7 +1,7 @@
 import { OrchestratorMcpFailure } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 
-import { goalLookMessageId } from "../../../orchestration-v2/groups/goalLookThread.ts";
+import { isGoalLookRun } from "../../../orchestration-v2/groups/goalLookThread.ts";
 import { GroupService } from "../../../orchestration-v2/groups/GroupService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -32,7 +32,7 @@ export const layer = McpToolAccess.toLayer(GoalLookToolkit, {
       const look = thread.goalLook;
       if (thread.looksOnly !== true || look === undefined)
         return yield* refuse("Only a look at a goal can answer.");
-      const records = yield* (yield* ThreadManagement.ThreadManagementService)
+      const { runs } = yield* (yield* ThreadManagement.ThreadManagementService)
         .getThreadRecords(thread.threadId, ["runs"])
         .pipe(
           Effect.mapError(
@@ -43,9 +43,7 @@ export const layer = McpToolAccess.toLayer(GoalLookToolkit, {
               }),
           ),
         );
-      // A later message in the same thread starts another turn, and that one is not the look.
-      const run = ThreadManagement.latestActiveRun(records);
-      if (run?.userMessageId !== goalLookMessageId(look.lookId))
+      if (!isGoalLookRun(ThreadManagement.latestActiveRun({ runs }), runs, look.lookId))
         return yield* refuse("Only the turn that was started for this look can answer.");
       const said = { sentence: plainLine(sentence), evidence: evidence.map(plainLine) };
       if (said.sentence === "" || said.evidence.includes(""))

@@ -237,6 +237,10 @@ export function restartContinuationRun(
   return run;
 }
 
+/** The message that goes on with a run the server's restart interrupted. */
+export const restartContinuationMessageId = (sourceRunId: RunId) =>
+  MessageId.make(`message:restart-continuation:${sourceRunId}`);
+
 export const continueRestartedRun = Effect.fn("RestartContinuation.continueRestartedRun")(
   function* (input: {
     readonly threadId: ThreadId;
@@ -247,7 +251,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return;
     const threads = yield* ThreadManagementService.ThreadManagementService;
-    const messageId = MessageId.make(`message:restart-continuation:${input.sourceRunId}`);
+    const messageId = restartContinuationMessageId(input.sourceRunId);
     const projection = yield* threads.getThreadRecords(
       input.threadId,
       ["messages", "runs", "providerTurns", "attempts", "runtimeRequests", "turnItems"],
