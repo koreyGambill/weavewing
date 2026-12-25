@@ -18113,6 +18113,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(harness.continuationRequests[0]?.providerThreadId, harness.providerThread.id);
       assert.equal(harness.continuationRequests[0]?.driver, ClaudeAdapterV2.CLAUDE_PROVIDER);
       assert.equal(harness.continuationRequests[0]?.detail, WAKE_SUMMARY);
+      assert.equal(
+        harness.continuationRequests[0]?.notification?.startedByRunId,
+        "run-attempt-claude-wake-1",
+      );
 
       yield* harness.offerAndWait(wakeResult);
       assert.lengthOf(harness.continuationRequests, 1);
@@ -18931,6 +18935,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           "the subagent's wake must get its own continuation",
         );
         assert.equal(harness.continuationRequests[1]?.detail, "Agent finished");
+        assert.equal(
+          harness.continuationRequests[1]?.notification?.startedByRunId,
+          "run-attempt-claude-wake-later-subagent",
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
