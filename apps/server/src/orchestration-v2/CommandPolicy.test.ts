@@ -119,6 +119,33 @@ it("resolves automatic message delivery from authoritative provider capabilities
   );
 });
 
+it.each([
+  { sentByUser: false, interruptsTools: true, type: "queue_after_active" },
+  { sentByUser: false, interruptsTools: false, type: "steer_active" },
+  { sentByUser: true, interruptsTools: true, type: "steer_active" },
+] as const)(
+  "sent by the user $sentByUser, steering interrupts tools $interruptsTools: $type",
+  ({ sentByUser, interruptsTools, type }) => {
+    const projection = dispatchProjection(
+      capabilities((current) => ({
+        ...current,
+        turns: { ...current.turns, activeSteeringInterruptsTools: interruptsTools },
+      })),
+    );
+    const target = { type: "steer_active", targetRunId: activeRunId } as const;
+    for (const intent of ["auto", "steer", undefined] as const)
+      assert.equal(
+        CommandPolicy.resolveMessageDispatchIntent(projection, target, intent, sentByUser).type,
+        type,
+      );
+    // An explicit restart is the sender's choice.
+    assert.equal(
+      CommandPolicy.resolveMessageDispatchIntent(projection, target, "restart", sentByUser).type,
+      "restart_active",
+    );
+  },
+);
+
 it.each(["preparing", "starting"] as const)(
   "queues an automatic message while the handoff run is %s",
   (status) => {

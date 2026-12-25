@@ -190,6 +190,7 @@ import {
   decideCommentCommand,
   isCommentDecisionError,
 } from "../comments/commentDecisions.ts";
+import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
@@ -9386,10 +9387,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
+    const sentByUser = messageSender(command) === null;
     let dispatchMode = resolveMessageDispatchIntent(
       projection,
       command.dispatchMode,
       command.deliveryIntent,
+      sentByUser,
     );
     let runtimeModeRestartRequired =
       command.runtimeMode !== undefined && dispatchMode.type === "restart_active";
@@ -9820,8 +9823,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             capabilities,
           })
           .pipe(mapDispatchError(command));
-        yield* ensureSteeringMessage(command, command);
-        steerWhenReadyRunId = target.id;
+        if (sentByUser || !capabilities.turns.activeSteeringInterruptsTools) {
+          yield* ensureSteeringMessage(command, command);
+          steerWhenReadyRunId = target.id;
+        }
         dispatchMode = { type: "queue_after_active" };
       }
     }

@@ -1082,6 +1082,7 @@ it("taskStatus returns task.providerInstanceId rather than the driver kind", asy
 it("readThread and sendToThread reach threads in other projects", async () => {
   let parentShell: OrchestrationV2ThreadShell | null = null;
   const sentOrigins: Array<unknown> = [];
+  let delivery = "started";
   let parentRuns: ReadonlyArray<unknown> = [
     makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
   ];
@@ -1180,7 +1181,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
             sentOrigins.push(input.origin);
             return Effect.succeed({
               run: { id: "run-foreign", status: "queued" },
-              delivery: "started",
+              delivery,
             } as unknown as ThreadManagementService.ThreadManagementSendResult);
           },
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
@@ -1225,6 +1226,20 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     });
     expect(sent.threadId).toBe(foreignThreadId);
     expect(sentOrigins[0]).not.toHaveProperty("relationship");
+    expect(sent).not.toHaveProperty("queuedUntil");
+    delivery = "queued";
+    for (const mode of ["auto", "steer", "queue"] as const) {
+      const queued = yield* service.sendToThread(makeScope(), {
+        threadId: foreignThreadId,
+        message: "hi",
+        mode,
+      });
+      // Only a send that could have steered needs to hear that it did not.
+      expect(queued.queuedUntil?.includes("`restart`") ?? false).toBe(mode !== "queue");
+      expect(queued.delivery).toBe("queued");
+    }
+    delivery = "started";
+    sentOrigins.splice(1);
     // A delegated child's send names the receiver as its parent, which an idle child's missing shell cannot.
     Object.assign(parentProjection.thread, {
       delegatedFrom: { environmentId, threadId: foreignThreadId, title: "Foreign" },

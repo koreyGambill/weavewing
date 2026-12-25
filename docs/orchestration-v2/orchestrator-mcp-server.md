@@ -446,7 +446,9 @@ Sends a message to any ordinary or delegated thread in the environment:
 - `auto` starts an idle thread, steers a fully active turn, or queues behind a
   turn that is not yet steerable;
 - `queue` creates a separate follow-up run after active work;
-- `steer` requires a steerable active provider turn; and
+- `steer` requires a steerable active provider turn. On Claude and Cursor, whose steering cancels
+  running tools, `steer` and `auto` queue the message instead, and `queuedUntil` in the result says
+  when it is read; and
 - `restart` requires an active provider turn and uses the orchestrator's
   interrupt-and-restart path. On a provider that can stop a turn and queue
   messages but not restart a turn with new input, it stops the turn and queues
@@ -456,8 +458,8 @@ Sends a message to any ordinary or delegated thread in the environment:
   or the turn or the new message is `/compact` or `/logout`.
 
 An agent's send never closes an approval the user has not answered. Where a steer would close it,
-because the provider stops the pending tool or restarts the turn, `auto` queues and names the
-approval in `waitingApproval`, and `steer` fails with `thread_not_sendable`. `restart` always fails
+because the provider restarts the turn, `auto` queues and names the approval in `waitingApproval`,
+and `steer` fails with `thread_not_sendable`. On Claude and Cursor both queue and name it. `restart` always fails
 while an approval waits. The same holds for a `/goal` command that would stop the turn. A
 refusal is final: a send to a linked environment is not retried after one.
 

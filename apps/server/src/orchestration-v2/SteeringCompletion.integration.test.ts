@@ -1406,6 +1406,63 @@ it.effect("sends a selected held message once and preserves the remaining queue 
   }),
 );
 
+it.effect.each([
+  { sender: "agent", interruptsTools: true, joins: false },
+  { sender: "agent", interruptsTools: false, joins: true },
+  { sender: "user", interruptsTools: true, joins: true },
+] as const)(
+  "a message from $sender to a run without a session yet, steering interrupts tools $interruptsTools: joins it $joins",
+  ({ sender, interruptsTools, joins }) =>
+    Effect.gen(function* () {
+      const { layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        `startup-steer-${sender}-${interruptsTools}`,
+        false,
+        true,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        [],
+        {},
+        interruptsTools,
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* startFirstTurn;
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("setup-run"),
+              type: "run.updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...runs[0]!, status: "starting", providerThreadId: null },
+            },
+          ],
+        });
+        const messageId = MessageId.make("message:early");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          commandId: CommandId.make("early"),
+          threadId,
+          messageId,
+          text: "early",
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId: runs[0]!.id },
+          createdBy: sender,
+          creationSource: sender === "user" ? "web" : "mcp",
+        });
+        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === messageId,
+        );
+        assert.equal(queued?.status, "queued");
+        assert.equal(queued?.steerWhenReadyRunId, joins ? runs[0]!.id : undefined);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect.each(
   (["preparing", "starting", "running"] as const).flatMap((status) =>
     [false, true].map((direct) => ({ status, direct })),
@@ -2254,7 +2311,7 @@ describe("a send into a turn that waits for an approval", () => {
   it.effect.each(
     [
       { provider: closes, mode: "auto", sender: "agent", expected: "queued" },
-      { provider: closes, mode: "steer", sender: "agent", expected: "refused" },
+      { provider: closes, mode: "steer", sender: "agent", expected: "queued" },
       { provider: closes, mode: "restart", sender: "agent", expected: "refused" },
       { provider: closes, mode: "queue", sender: "agent", expected: "queued" },
       { provider: closes, mode: "promote", sender: "agent", expected: "refused" },

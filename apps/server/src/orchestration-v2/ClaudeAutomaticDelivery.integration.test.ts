@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   ClaudeSettings,
   CommandId,
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -129,6 +130,8 @@ const result = (uuid: string, aborted: boolean) =>
 const deliveries = [
   "child completion",
   "scheduled message",
+  "another thread's steering",
+  "a goal update's steering",
   "user steering",
   "promoted queued message",
 ] as const;
@@ -358,6 +361,31 @@ it.effect.each(deliveries)(
               ),
             ),
           );
+        } else if (
+          delivery === "another thread's steering" ||
+          delivery === "a goal update's steering"
+        ) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            origin:
+              delivery === "a goal update's steering"
+                ? { kind: "system", event: "goal update" }
+                : {
+                    kind: "thread",
+                    event: "message",
+                    title: "Other",
+                    threadId: ThreadId.make("thread:other"),
+                    environmentId: EnvironmentId.make("environment:other"),
+                  },
+            commandId: CommandId.make("other-steer"),
+            threadId,
+            messageId,
+            text: "One more thing.",
+            attachments: [],
+            dispatchMode: { type: "steer_active", targetRunId: parent.id },
+            createdBy: "agent",
+            creationSource: "server",
+          });
         } else if (delivery === "user steering") {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
@@ -467,7 +495,11 @@ it.effect.each(deliveries)(
             assert.equal(after.subagents[0]?.completionDelivery?.state, "delivered");
           } else {
             assert.equal(
-              after.messages.filter((message) => message.scheduledTaskId !== undefined).length,
+              after.messages.filter((message) =>
+                delivery === "scheduled message"
+                  ? message.scheduledTaskId !== undefined
+                  : message.id === messageId,
+              ).length,
               1,
             );
           }

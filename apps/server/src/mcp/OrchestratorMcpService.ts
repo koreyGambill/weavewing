@@ -5602,27 +5602,28 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
-      const waitingApproval =
-        mode === "auto" && result.delivery === "queued"
-          ? yield* threadManagement
-              .getThreadRecords(input.threadId, ["runtimeRequests", "turnItems"], {
-                turnItemTypes: ["approval_request"],
-                turnItemStatuses: ["waiting"],
-              })
-              .pipe(
-                Effect.map(({ runtimeRequests, turnItems }) => {
-                  const request = waitingApprovals(runtimeRequests)[0];
-                  if (request === undefined) return undefined;
-                  const item = turnItems.find(
-                    (candidate) =>
-                      candidate.type === "approval_request" && candidate.requestId === request.id,
-                  );
-                  return `Not steered: the agent there is waiting for the user to let it ${approvalSummary(item?.type === "approval_request" ? item : undefined)}. It reads this message after that turn.`;
-                }),
-                // The message is sent; only its explanation is missing.
-                Effect.orElseSucceed(() => undefined),
-              )
-          : undefined;
+      const queuedNotSteered =
+        (mode === "auto" || mode === "steer") && result.delivery === "queued";
+      const waitingApproval = queuedNotSteered
+        ? yield* threadManagement
+            .getThreadRecords(input.threadId, ["runtimeRequests", "turnItems"], {
+              turnItemTypes: ["approval_request"],
+              turnItemStatuses: ["waiting"],
+            })
+            .pipe(
+              Effect.map(({ runtimeRequests, turnItems }) => {
+                const request = waitingApprovals(runtimeRequests)[0];
+                if (request === undefined) return undefined;
+                const item = turnItems.find(
+                  (candidate) =>
+                    candidate.type === "approval_request" && candidate.requestId === request.id,
+                );
+                return `Not steered: the agent there is waiting for the user to let it ${approvalSummary(item?.type === "approval_request" ? item : undefined)}. It reads this message after that turn.`;
+              }),
+              // The message is sent; only its explanation is missing.
+              Effect.orElseSucceed(() => undefined),
+            )
+        : undefined;
       const followedReply = Option.isSome(replies)
         ? yield* replies.value.followCommitted(messageId)
         : false;
@@ -5641,6 +5642,12 @@ const make = Effect.gen(function* () {
         delivery: result.delivery,
         reply,
         ...(waitingApproval === undefined ? {} : { waitingApproval }),
+        ...(queuedNotSteered && waitingApproval === undefined
+          ? {
+              queuedUntil:
+                "Read when the turn running there ends. If it can't wait, `restart` interrupts what is running.",
+            }
+          : {}),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
