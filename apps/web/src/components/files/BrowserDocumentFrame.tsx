@@ -9,6 +9,7 @@ import {
 import {
   type HtmlRenderShortcut,
   htmlRenderError,
+  htmlRenderFontMessage,
   htmlRenderShortcutsMessage,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -46,6 +47,7 @@ import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { readLocalApi } from "~/localApi";
+import { loadHtmlRenderFont } from "~/lib/htmlRenderFont";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
 import { AGENT_HTML_SANDBOX } from "@weave/shared/weavewingOutbound";
@@ -219,6 +221,11 @@ export function HtmlRenderDocument(props: {
   };
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- posts the current theme to the sandboxed iframe's window
   useEffect(postTheme, [theme]);
+  const postFont = async () => {
+    const font = await loadHtmlRenderFont();
+    if (font !== null)
+      frameRef.current?.contentWindow?.postMessage(htmlRenderFontMessage(font), "*");
+  };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const environmentKeybindings = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef?.environmentId ?? null),
@@ -382,6 +389,7 @@ export function HtmlRenderDocument(props: {
           setLoaded(true);
           // Covers a theme change that landed while the page was loading.
           postTheme();
+          void postFont();
           postShortcuts();
           props.onLoad?.();
         }}

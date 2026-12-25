@@ -37,6 +37,7 @@ export function useHtmlRenderTheme() {
   );
   const sans = useClientSettings((settings) => settings.fontFamilySans);
   const mono = useClientSettings((settings) => settings.fontFamilyCode);
+  const interfaceSize = useClientSettings((settings) => settings.fontSizeInterface);
   return htmlRenderTheme(
     Object.fromEntries(
       Object.entries(colors).map(([role, color]) => [role, themeColorToHex(color) ?? color]),
@@ -45,6 +46,8 @@ export function useHtmlRenderTheme() {
     {
       sans: appearanceFontStack(sans, HTML_RENDER_DEFAULT_FONTS.sans),
       mono: appearanceFontStack(mono, HTML_RENDER_DEFAULT_FONTS.mono),
+      // The app's body text is 0.875rem, and the interface size sets the root.
+      size: interfaceSize * 0.875,
     },
   );
 }
