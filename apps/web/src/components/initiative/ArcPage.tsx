@@ -1,3 +1,4 @@
+import { BrokenMark } from "./GoalKeepChecking";
 import { useAtomValue } from "@effect/atom-react";
 import { goalLinkedThreads, siblingOrders } from "@weave/client-runtime/goals";
 import { goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
@@ -30,7 +31,13 @@ import {
 import { arcPlace, arcSection, type ArcSection } from "./arcSection";
 import { ArcSummary } from "./ArcSummary";
 import { backToArcList, pushArcPlace } from "./arcHistory";
-import { createArcViews, keepArcViews, listedGoals, type ArcView } from "./arcView.logic";
+import {
+  isFoundWrong,
+  createArcViews,
+  keepArcViews,
+  listedGoals,
+  type ArcView,
+} from "./arcView.logic";
 import { GoalRow } from "./GoalRows";
 import { filterInitiatives, type InitiativeSection } from "./initiativeBrowser.logic";
 import {
@@ -593,7 +600,11 @@ function GoalHeading({
       </p>
       <div className="flex min-w-0 items-start gap-2.5">
         <span className="flex h-7 items-center">
-          <WorkStatusMark status={status} text={goalWorkStatusText(row, status)} size="md" />
+          {isFoundWrong(row.goal) ? (
+            <BrokenMark className="size-4" />
+          ) : (
+            <WorkStatusMark status={status} text={goalWorkStatusText(row, status)} size="md" />
+          )}
         </span>
         <h2 className="min-w-0 text-xl leading-7 font-semibold tracking-tight wrap-anywhere select-text">
           {row.goal.name}

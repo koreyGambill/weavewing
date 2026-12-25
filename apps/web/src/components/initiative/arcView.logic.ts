@@ -16,14 +16,21 @@ import {
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { arcNeeds } from "@weave/client-runtime/thread-activity";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
+import type { Group } from "@weave/contracts";
 import * as Equal from "effect/Equal";
 import { initiativeSection, type InitiativeSection } from "./initiativeBrowser.logic";
+
+/** Whether the daily check found that this finished goal no longer holds. */
+export const isFoundWrong = ({ status, keepChecking }: Pick<Group, "status" | "keepChecking">) =>
+  status === "done" && keepChecking?.state === "wrong";
 
 /** What stands under a goal's name, for a goal that stands out from the others. */
 export type GoalNote =
   | { readonly kind: "ask"; readonly asks: readonly GoalAsk[] }
   | { readonly kind: "halted"; readonly text: string }
-  | { readonly kind: "failed"; readonly text: string; readonly more: number };
+  | { readonly kind: "failed"; readonly text: string; readonly more: number }
+  /** A finished goal whose daily check found that it no longer holds. */
+  | { readonly kind: "broken" };
 
 export interface ArcLine {
   readonly row: InitiativeGoalRow;
@@ -50,6 +57,7 @@ export interface ArcView {
 /** Goals that stand out: one that asks, then one that is held up, then one that failed a check. */
 function goalNote(row: InitiativeGoalRow, status: WorkStatus, asks: readonly GoalAsk[]) {
   if (asks.length > 0 || status === "needs you") return { kind: "ask", asks } as const;
+  if (isFoundWrong(row.goal)) return { kind: "broken" } as const;
   const halted = status === "blocked" || status === "paused" ? goalReason(row.goal) : null;
   if (halted) return { kind: "halted", text: halted.reason } as const;
   const [failed, ...more] = goalFinished(row.goal.status)
@@ -114,7 +122,8 @@ export const createArcViews = () =>
 
 /**
  * The goals an open arc lists: the unfinished ones, or the ones a search found. One that asks
- * something never waits behind the finished ones, and a goal always comes with those above it.
+ * something or no longer holds never waits behind the finished ones, and a goal always comes with
+ * those above it.
  */
 export function listedGoals(
   { section, lines }: Pick<ArcView, "section" | "lines">,
@@ -135,7 +144,8 @@ export function listedGoals(
   );
   const parents = new Map<string, string | null>(rows.map(({ goal }) => [goal.id, goal.parentId]));
   for (const { row, note } of lines)
-    if (matching === null && note?.kind === "ask") listed.add(row.goal.id);
+    if (matching === null && (note?.kind === "ask" || note?.kind === "broken"))
+      listed.add(row.goal.id);
   if (selected !== null && parents.has(selected)) listed.add(selected);
   for (const id of listed) {
     const parent = parents.get(id);

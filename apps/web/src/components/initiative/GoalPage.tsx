@@ -24,6 +24,7 @@ import { GoalAssignments, ThreadLink } from "./GoalAssignments";
 import { GoalCompletion } from "./GoalCompletion";
 import { GoalDecisions } from "./GoalDecisions";
 import { GoalHistory } from "./GoalHistory";
+import { GoalKeepChecking } from "./GoalKeepChecking";
 import { GoalTimeline } from "./GoalMore";
 import { GoalPhaseList, PhaseDocument } from "./GoalPhaseList";
 import {
@@ -342,6 +343,7 @@ export function GoalPage({
             statusAt={goal.notesEditedAt}
             reason={goalReason(goal) ? reason : null}
           />
+          <GoalKeepChecking {...{ goal, environmentId }} />
           {(!brief.closed || brief.asks.length > 0 || openReviewsOf(goal).length > 0) && (
             <GoalYou
               {...{ row, brief, environmentId, everyAsk }}
