@@ -8129,7 +8129,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const [git, programPaths, weaveData] = yield* Effect.all([
             findGitFolder(cwd),
             codexProgramPaths(launchSettings.binaryPath, environment),
-            weaveDataPaths(cwd, serverConfig.dbPath),
+            weaveDataPaths(cwd, serverConfig),
           ]).pipe(
             Effect.provideService(Path.Path, path),
             Effect.provideService(FileSystem.FileSystem, fileSystem),

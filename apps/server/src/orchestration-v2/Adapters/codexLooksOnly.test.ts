@@ -13,6 +13,7 @@ import {
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -30,6 +31,10 @@ import {
   weaveDataPaths,
 } from "./codexLooksOnly.ts";
 
+const services = Layer.merge(
+  NodeServices.layer,
+  Layer.succeed(HostProcess.HomeDirectory, "/nonexistent/home"),
+);
 const decodeSettings = Schema.decodeEffect(CodexSettings);
 
 const FEATURE_PAGES = [
@@ -281,12 +286,7 @@ describe("Codex threads that may only look", () => {
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, services, NodeCrypto.layer),
       ),
     ),
   );
@@ -317,12 +317,7 @@ describe("Codex threads that may only look", () => {
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, services, NodeCrypto.layer),
       ),
     ),
   );
@@ -379,23 +374,32 @@ describe("findGitFolder", () => {
         gitFolder: at("main/.git"),
         checkouts: [at("linked"), at("main")],
       });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   );
 
   it.effect("names the Weavewing data a readable workspace would open", () =>
     Effect.gen(function* () {
-      const { at, write } = yield* folders;
-      const database = at("main/state/statev2.sqlite");
-      assert.deepEqual(yield* weaveDataPaths(at("main"), database), []);
-      yield* write("main/.weave/dev/statev2.sqlite", "");
-      yield* write("main/state/statev2.sqlite", "");
-      yield* write("main/state/statev2.sqlite-wal", "");
-      assert.deepEqual(yield* weaveDataPaths(at("main"), database), [
-        at("main/.weave"),
-        database,
-        `${database}-wal`,
+      const { fs, at, write } = yield* folders;
+      const dbPath = at("data/state/statev2.sqlite");
+      const config = { baseDir: at("data"), stateDir: at("data/state"), dbPath };
+      const nested = at("main/**/.weave/**");
+      assert.deepEqual(yield* weaveDataPaths(at("main"), config), [nested]);
+      yield* write("data/state/statev2.sqlite", "");
+      yield* write("data/state/statev2.sqlite-wal", "");
+      assert.deepEqual(yield* weaveDataPaths(at("main"), config), [
+        nested,
+        dbPath,
+        `${dbPath}-wal`,
       ]);
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      // A project can be pointed at Weavewing's own folder, at one that holds it, or through a link.
+      yield* fs.symlink(at("data"), at("linked-data"));
+      for (const cwd of ["data", "data/state", "linked-data", "."])
+        assert.equal(
+          (yield* weaveDataPaths(at(cwd), config).pipe(Effect.flip))._tag,
+          "CodexLooksOnlyDataFolderError",
+          cwd,
+        );
+    }).pipe(Effect.scoped, Effect.provide(services)),
   );
 
   it.effect("opens no repository that does not list the workspace as its worktree", () =>
@@ -411,7 +415,7 @@ describe("findGitFolder", () => {
       for (const workspace of ["direct", "borrowed", "forged"]) {
         assert.isUndefined(yield* findGitFolder(at(workspace)), workspace);
       }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   );
 
   it.effect("says so when .git is a link to another folder", () =>
@@ -421,6 +425,6 @@ describe("findGitFolder", () => {
       yield* fs.symlink(at("main/.git"), at("symlinked/.git"));
       const refused = yield* findGitFolder(at("symlinked")).pipe(Effect.flip);
       assert.equal(refused._tag, "CodexLooksOnlyGitLinkError");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   );
 });
