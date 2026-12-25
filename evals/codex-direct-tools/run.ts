@@ -137,6 +137,9 @@ const sample = async (entry: Case, index: number): Promise<Row> => {
         "--skip-git-repo-check",
         "--sandbox",
         "workspace-write",
+        // Codex otherwise leaves empty .git and similar folders in /tmp when a sample is stopped.
+        ...configFlags(true, "sandbox_workspace_write.exclude_slash_tmp"),
+        ...configFlags(true, "sandbox_workspace_write.exclude_tmpdir_env_var"),
         "--model",
         values.model,
         ...configFlags(config, ""),
