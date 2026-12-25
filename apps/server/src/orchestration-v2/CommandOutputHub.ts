@@ -4,6 +4,7 @@ import {
   type OrchestrationV2CommandOutputFrame,
   type OrchestrationV2SubscribeCommandOutputInput,
   type OrchestrationV2TurnItem,
+  type ThreadId,
 } from "@weave/contracts";
 import {
   appendTerminalOutput,
@@ -54,6 +55,8 @@ export interface CommandOutputHubShape {
   readonly append: (input: CommandOutputTarget & { readonly chunk: string }) => Effect.Effect<void>;
   /** Retains the tail briefly for settlements without output; otherwise rows use persisted output. */
   readonly finish: (input: CommandOutputTarget) => Effect.Effect<void>;
+  /** When a command of these threads last printed, in epoch milliseconds, or 0. */
+  readonly lastPrintedAt: (threadIds: ReadonlyArray<ThreadId>) => Effect.Effect<number>;
   readonly subscribe: (
     input: CommandOutputTarget,
   ) => Stream.Stream<OrchestrationV2CommandOutputFrame, OrchestrationV2CommandOutputError>;
@@ -109,6 +112,7 @@ export const make = Effect.gen(function* () {
   const tails = new Map<string, TerminalOutputState>();
   const finished = new Map<string, TerminalOutputState>();
   const subscribers = new Map<string, Set<Subscriber>>();
+  const printedAt = new Map<string, number>();
 
   const wakeAll = (key: string, chunk: string) =>
     Effect.forEach(
@@ -128,9 +132,10 @@ export const make = Effect.gen(function* () {
     );
 
   const append: CommandOutputHubShape["append"] = ({ chunk, ...target }) =>
-    Effect.suspend(() => {
+    Clock.clockWith((clock) => {
       if (chunk.length === 0) return Effect.void;
       const key = commandKey(target);
+      setBounded(printedAt, target.threadId, clock.currentTimeMillisUnsafe(), MAX_LIVE_COMMANDS);
       const tail = appendTerminalOutput(tails.get(key) ?? EMPTY_TERMINAL_OUTPUT, chunk);
       setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
         // Eviction invalidates viewers' state; resync on their next frame.
@@ -297,7 +302,10 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  return CommandOutputHub.of({ append, finish, subscribe });
+  const lastPrintedAt: CommandOutputHubShape["lastPrintedAt"] = (threadIds) =>
+    Effect.sync(() => Math.max(0, ...threadIds.map((id) => printedAt.get(id) ?? 0)));
+
+  return CommandOutputHub.of({ append, finish, lastPrintedAt, subscribe });
 });
 
 export const layer: Layer.Layer<

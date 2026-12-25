@@ -6,6 +6,7 @@ import {
   WEAVE_DEVICE_TOOL_INSTRUCTIONS,
   WEAVE_ORCHESTRATION_SECTIONS,
   WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+  WEAVE_REACTION_RULE,
   WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
 } from "@weave/provider-core/server/orchestrationInstructions";
 
@@ -46,6 +47,8 @@ export interface CodexRuntimeInfo {
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | WeaveToolAvailability = true,
+  /** The turn opens a helper's task. Small models copy the rule's example instead of starting. */
+  opensTask = false,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
@@ -54,7 +57,10 @@ export function buildCodexAdditionalContext(
     ...Object.fromEntries(
       WEAVE_ORCHESTRATION_SECTIONS.map((section, index) => [
         `weave_orchestration_${String(index + 1).padStart(2, "0")}`,
-        { kind: "application" as const, value: section },
+        {
+          kind: "application" as const,
+          value: opensTask ? section.replace(`${WEAVE_REACTION_RULE}\n`, "") : section,
+        },
       ]),
     ),
     weave_direct_tools: { kind: "application", value: WEAVE_DIRECT_TOOL_INSTRUCTIONS },
