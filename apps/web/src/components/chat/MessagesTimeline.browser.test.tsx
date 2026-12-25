@@ -1552,6 +1552,8 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(headings()[0]).toBe(headingFor("First turn"));
       expect(headings().at(-1)).toBe(headingFor("Last turn"));
+      // Legend keeps rows transparent and undoes scrolls until its initial scroll settles.
+      expect(headings()[0]!.checkVisibility({ opacityProperty: true })).toBe(true);
     });
 
     await expectHeadingInView("First turn", "Turn 1:");
@@ -1614,6 +1616,9 @@ describe("MessagesTimeline messages", () => {
           .map((strip) => strip.dataset.inView),
       ).toEqual(["true", "true"]);
       expect(screen.button("Previous turn")).not.toBeDisabled();
+      // Legend keeps rows transparent and undoes scrolls until its initial scroll settles.
+      const row = viewport.querySelector("[data-timeline-row-id]");
+      expect(row?.checkVisibility({ opacityProperty: true })).toBe(true);
     });
 
     expect(screen.button("Next turn")).toBeDisabled();
