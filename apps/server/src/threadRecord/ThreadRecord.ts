@@ -610,8 +610,10 @@ const make = Effect.gen(function* () {
             AND json_extract(payload_json, '$.scope.projectId') = ${thread.project_id})
           OR json_extract(payload_json, '$.scope.kind') = 'everywhere'
         )
-        AND thread_id IN (
-          SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL)
+        -- Every turn start reads this: look up each source instead of listing all threads.
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads AS source
+          WHERE source.thread_id = thread_record_revisions.thread_id AND source.deleted_at IS NULL)
       ORDER BY sequence
     `.pipe(Effect.mapError(storage));
     const received = yield* Effect.forEach(others, ({ payload_json }) => decode(payload_json)).pipe(

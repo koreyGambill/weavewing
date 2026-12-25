@@ -426,8 +426,10 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<Row>`
       SELECT number, payload_json FROM decisions
       WHERE state = 'confirmed' AND (expires_at_ms IS NULL OR expires_at_ms > ${nowMs})
-        AND source_thread_id IN (
-          SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL)
+        -- Every turn start reads this: look up each source instead of listing all threads.
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads AS source
+          WHERE source.thread_id = decisions.source_thread_id AND source.deleted_at IS NULL)
         AND (
           (scope_kind = 'thread' AND source_thread_id = ${threadId})
           OR (scope_kind = 'project' AND scope_target = ${thread.project_id})
