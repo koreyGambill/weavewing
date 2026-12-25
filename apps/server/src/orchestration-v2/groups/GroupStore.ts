@@ -2,6 +2,7 @@ import {
   GoalCheck,
   GoalEvidence,
   GoalEvidenceReport,
+  GoalKeepChecking,
   Group,
   GroupError,
   GroupHistoryActor,
@@ -40,6 +41,13 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { presentedShellRunId } from "../presentedRunSql.ts";
 import { GroupDecision, type GroupThreadAccess } from "./GroupDecision.ts";
 import { GoalReviewEntry, type GOAL_REVIEW_EVENT } from "./goalReviews.ts";
+import {
+  checkingChange,
+  GoalCheckingEntry,
+  GOAL_CHECKING_EVENT,
+  isShownChange,
+  type CheckingStep,
+} from "./keepChecking.ts";
 import { numberedFindings, type PhaseResult } from "./phaseTimeline.ts";
 import type { HelperActivity, InventoryGoal } from "./goalCurationContext.ts";
 
@@ -84,6 +92,7 @@ const encodeChange = Schema.encodeEffect(
       ...GroupChange.fields,
       evidence: Schema.optionalKey(GoalEvidence),
       review: Schema.optionalKey(GoalReviewEntry),
+      checking: Schema.optionalKey(GoalCheckingEntry),
       recordingTurn: Schema.optionalKey(GroupHistoryRecordingTurn),
       checkReporting: Schema.optionalKey(Schema.String),
     }),
@@ -91,6 +100,7 @@ const encodeChange = Schema.encodeEffect(
 );
 const encodeGroup = Schema.encodeEffect(Schema.fromJsonString(Group));
 const encodeOpenReviews = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(OpenGoalReview)));
+const encodeKeepChecking = Schema.encodeEffect(Schema.fromJsonString(GoalKeepChecking));
 const decodeGoal = Schema.decodeUnknownEffect(Schema.fromJsonString(Group));
 const encodeMembership = Schema.encodeEffect(Schema.fromJsonString(GroupMembership));
 
@@ -883,10 +893,10 @@ function initiativeHistory(
     addAncestors(afterId, nextGroups, initiatives);
     for (const id of initiatives) (entries[id] ??= []).push(entry);
   }
-  // Immutable source snapshots belong to the goal, not each edit in its local history.
+  // Source snapshots and the daily check belong to the goal, not each edit in its local history.
   function localHistory(group: Group | undefined) {
-    if (!group?.sourceCheckSnapshots) return group ?? null;
-    const { sourceCheckSnapshots: _snapshots, ...local } = group;
+    if (group === undefined) return null;
+    const { sourceCheckSnapshots: _snapshots, keepChecking: _keepChecking, ...local } = group;
     return local;
   }
   for (const group of change.groups)
@@ -978,7 +988,8 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       | "memberships.inherited"
       | "memberships.thread-deleted"
       | "watches.ended"
-      | typeof GOAL_REVIEW_EVENT;
+      | typeof GOAL_REVIEW_EVENT
+      | typeof GOAL_CHECKING_EVENT;
     readonly command?: { readonly id: CommandId; readonly requestDigest: string };
     readonly before: GroupProjection;
     readonly after: Pick<GroupProjection, "groups" | "memberships">;
@@ -990,14 +1001,16 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       readonly entry: GoalReviewEntry;
       readonly open: Group["openReviews"] & {};
     };
+    readonly checking?: CheckingStep & { readonly goalId: GroupId };
     readonly recordingTurn?: GroupHistoryRecordingTurn;
     readonly checkReporting?: string;
   },
 ) {
   // Older apps list every change of an arc, so what they cannot read is kept out of that list.
   const apart = input.evidence ?? input.review;
+  const { checking } = input;
   const change =
-    apart === undefined
+    apart === undefined && checking === undefined
       ? groupChange(input.before, input.after)
       : {
           groups: [],
@@ -1007,6 +1020,7 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
           deletedTrackerLinkIds: [],
         };
   if (
+    checking === undefined &&
     input.command === undefined &&
     Object.values(change).every((records) => records.length === 0)
   ) {
@@ -1021,6 +1035,18 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
         ...change,
         ...(input.evidence === undefined ? {} : { evidence: input.evidence.entry }),
         ...(input.review === undefined ? {} : { review: input.review.entry }),
+        ...(checking === undefined
+          ? {}
+          : {
+              checking: {
+                goalId: checking.goalId,
+                step: checking.step,
+                change: checkingChange(
+                  input.before.groups.find(({ id }) => id === checking.goalId)?.keepChecking,
+                  checking.after,
+                ),
+              },
+            }),
         ...(input.recordingTurn === undefined ? {} : { recordingTurn: input.recordingTurn }),
         ...(input.checkReporting === undefined ? {} : { checkReporting: input.checkReporting }),
       })})
@@ -1039,12 +1065,45 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
       SET payload_json = json_set(payload_json, '$.openReviews',
         json(${yield* encodeOpenReviews(input.review.open)}))
       WHERE group_id = ${input.review.entry.goalId}`;
-  else if (input.evidence === undefined) yield* applyChange(sql, change);
+  else if (checking !== undefined) {
+    const { goalId, after } = checking;
+    yield* sql`UPDATE orchestration_group_projection
+      SET payload_json = ${
+        after === null
+          ? sql`json_remove(payload_json, '$.keepChecking')`
+          : sql`json_set(payload_json, '$.keepChecking', json(${yield* encodeKeepChecking(after)}))`
+      }
+      WHERE group_id = ${goalId}`;
+  } else if (input.evidence === undefined) yield* applyChange(sql, change);
   else
     yield* sql`UPDATE orchestration_group_projection
       SET payload_json = json_set(payload_json, '$.reportedSequence', ${row!.sequence})
       WHERE group_id = ${input.evidence.entry.goalId}`;
   return row!.sequence;
+});
+
+/** Stores one step of a goal's daily check. `committed` is whether clients have to hear of it. */
+export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(function* (
+  sql: SqlClient.SqlClient,
+  {
+    goal,
+    step,
+    after,
+    ...input
+  }: CheckingStep & {
+    readonly goal: Group;
+  } & Pick<
+      Parameters<typeof recordGroupChange>[1],
+      "before" | "now" | "actor" | "command" | "recordingTurn"
+    >,
+) {
+  const sequence = yield* recordGroupChange(sql, {
+    ...input,
+    type: GOAL_CHECKING_EVENT,
+    after: input.before,
+    checking: { goalId: goal.id, step, after },
+  });
+  return { committed: isShownChange(checkingChange(goal.keepChecking, after)), sequence };
 });
 
 /** An explicit group start, a goal assigned by a delegating thread, or the initiative of a fork. */

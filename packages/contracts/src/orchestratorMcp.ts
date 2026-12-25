@@ -676,6 +676,7 @@ const GroupWithoutAttachments = Group.mapFields(
     documentLinks: _links,
     documentLinkRevision: _revision,
     sourceCheckSnapshots: _snapshots,
+    keepChecking: _keepChecking,
     ...fields
   }) => fields,
 );

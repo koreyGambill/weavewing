@@ -28,6 +28,7 @@ import {
 } from "@weave/contracts";
 
 import * as Schema from "effect/Schema";
+import { checkingAfterStatus } from "./keepChecking.ts";
 import { exceededDispatchModeLimit, type DispatchModes } from "../DispatchModeLimit.ts";
 
 const isGoalStatus = Schema.is(GoalStatus);
@@ -214,6 +215,7 @@ export class GroupDecision {
       checks,
       sourceCheckSnapshots,
       documentLinks,
+      keepChecking,
       ...next
     } = { ...current, ...patch, updatedAt: this.now };
     const metadata = {
@@ -227,6 +229,9 @@ export class GroupDecision {
       ...(next.kind === "goal" && waitId !== undefined ? { waitId } : {}),
       ...(next.kind === "goal" && next.status === "blocked" && waitsForGoalId !== undefined
         ? { waitsForGoalId }
+        : {}),
+      ...(next.kind === "goal" && next.status !== "dropped" && keepChecking !== undefined
+        ? { keepChecking }
         : {}),
     };
     this.groups.set(
@@ -838,7 +843,10 @@ export class GroupDecision {
       case "group.offer-review":
       case "group.withdraw-review":
       case "group.answer-review":
-        // Each stands alone and is decided with the goal's reviews at hand.
+      case "group.keep-checking":
+      case "group.stop-checking":
+      case "group.false-alarm":
+        // Each stands alone and is decided with more at hand than the goals.
         return new GroupError({ reason: "evidence-conflict" });
       case "group.record-decision":
       case "group.withdraw-decision": {
@@ -929,10 +937,21 @@ export class GroupDecision {
           const failure = this.waitFailure(current.id, waitsForGoalId);
           if (failure !== undefined) return failure;
         }
+        const isDone = status === "done";
         if (current.status !== status)
           update({
             status,
             statusChangedAt: this.now,
+            ...(current.keepChecking !== undefined && isDone !== (current.status === "done")
+              ? {
+                  keepChecking: checkingAfterStatus(
+                    current.keepChecking,
+                    isDone,
+                    this.now,
+                    context.freshId,
+                  ),
+                }
+              : {}),
             ...(current.status === "paused" && status === "active" && context.actor.kind === "user"
               ? { userResumedAt: this.now }
               : {}),
@@ -1047,6 +1066,7 @@ export class GroupDecision {
             checks: _checks,
             sourceCheckSnapshots: _snapshots,
             documentLinks: _links,
+            keepChecking: _keepChecking,
             ...plain
           } = child;
           const promoted =
