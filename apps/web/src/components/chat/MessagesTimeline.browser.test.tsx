@@ -1237,14 +1237,16 @@ describe("MessagesTimeline messages", () => {
       message(lines(12), {}, "medium"),
       message(lines(60), {}, "long"),
     ]);
-    await vi.waitFor(() => expect(screen.buttons("Show full message")).toHaveLength(1));
+    const shown = () =>
+      screen.buttons("Show full message").filter((button) => button.checkVisibility());
+    await vi.waitFor(() => expect(shown()).toHaveLength(1));
     const [medium, long] = [
       ...screen.container.querySelectorAll<HTMLElement>("[data-user-message-body]"),
     ];
     expect(medium!.dataset.userMessageCollapsible).toBe("false");
     expect(medium!.textContent).toContain("Line 11");
     const foldedHeight = long!.offsetHeight;
-    await click(screen.button("Show full message"));
+    await click(shown()[0]!);
     expect(long!.offsetHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
   });
 
@@ -1267,7 +1269,7 @@ describe("MessagesTimeline messages", () => {
   });
 
   // The list must not show its rows while a message can still fold and leave a gap above it.
-  it.each([600, 850])(
+  it.each([600, 850, 1200])(
     "shows every row in place from the first frame in a view %ipx high",
     async (height) => {
       setup();
