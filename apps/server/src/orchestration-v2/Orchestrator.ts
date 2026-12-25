@@ -17766,21 +17766,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
-  /** Jobs that woke the child, did not end well and drew no word from it. Empty without any. */
+  /** The messages a run started with. A wake can be merged with other input. */
+  const inputMessages = (
+    child: Pick<OrchestrationV2ThreadProjection, "messages">,
+    run: OrchestrationV2Run,
+  ) => child.messages.filter(({ id }) => (run.inputMessageIds ?? [run.userMessageId]).includes(id));
+
+  /** Failed jobs that woke the child and drew no word from it. Empty without any. */
   const unmentionedFailures = Effect.fn("Orchestrator.unmentionedFailures")(function* (
     child: ProjectionRecords<"messages" | "subagents">,
     runs: ReadonlyArray<OrchestrationV2Run>,
   ) {
-    const failed = runs.flatMap((run) => {
-      const wake = child.messages.find((message) => message.id === run.userMessageId);
-      const notification =
-        wake?.delegatedCompletion === undefined
-          ? wake?.notification
-          : delegatedCompletionNotification(wake.delegatedCompletion, child.subagents);
-      return notification?.outcome === "failed" || notification?.outcome === "cancelled"
-        ? [{ runId: run.id, summary: notification.summary }]
-        : [];
-    });
+    const failed = runs.flatMap((run) =>
+      inputMessages(child, run).flatMap((wake) => {
+        const notification =
+          wake.delegatedCompletion === undefined
+            ? wake.notification
+            : delegatedCompletionNotification(wake.delegatedCompletion, child.subagents);
+        return notification?.outcome === "failed"
+          ? [{ runId: run.id, summary: notification.summary }]
+          : [];
+      }),
+    );
     if (failed.length === 0) return "";
     const { messages } = yield* projectionStore.getThreadRecords(child.thread.id, ["messages"], {
       messageRoles: ["assistant"],
@@ -18034,11 +18041,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A turn that only noticed the end of a background job has nothing to report.
       const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
       const emptyWake =
+        openedBy !== undefined &&
         subagentEndedWithoutResult(terminalStatus, settledText) &&
-        childControls.messages.some(
+        inputMessages(childControls, openedBy).every(
           (message) =>
-            message.id === openedBy?.userMessageId &&
-            (message.notification !== undefined || message.delegatedCompletion !== undefined),
+            message.notification !== undefined || message.delegatedCompletion !== undefined,
         );
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
@@ -20297,7 +20304,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-thread.updated" })
     .pipe(
       Stream.filter(({ event }) => {
-        if (event.type !== "provider-thread.updated") return false;
+        if (
+          event.type !== "provider-thread.updated" ||
+          !IdAllocator.isDelegatedTaskThread(event.threadId)
+        )
+          return false;
         if ((event.payload.pendingBackgroundTasks ?? []).length === 0)
           return providerThreadsWithJobs.delete(event.payload.id);
         providerThreadsWithJobs.add(event.payload.id);

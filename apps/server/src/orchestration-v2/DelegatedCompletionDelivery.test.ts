@@ -4854,7 +4854,9 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         });
       });
       /** Starts the turn that the end of a background command wakes the child for. */
-      const wake = Effect.fnUntraced(function* (failed?: "failed") {
+      const wake = Effect.fnUntraced(function* (
+        ended: "completed" | "failed" | "cancelled" = "completed",
+      ) {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const messageId = MessageId.make(`message:${name}-command-ended`);
         yield* orchestrator.dispatch({
@@ -4868,8 +4870,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           text: "Background activity updated",
           notification: {
             source: { kind: "command" },
-            outcome: failed ?? "completed",
-            summary: `Background command "Run tests" ${failed ?? "finished"}`,
+            outcome: ended,
+            summary: `Background command "Run tests" ${ended}`,
           },
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
@@ -4882,17 +4884,18 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     };
 
     it.effect.each([
-      { name: "writes nothing", text: null },
-      { name: "only reacts", text: "[react 1:ack]" },
-    ])(
+      { name: "writes nothing", text: null, ended: "completed" },
+      { name: "only reacts", text: "[react 1:ack]", ended: "completed" },
+      { name: "had stopped it", text: null, ended: "cancelled" },
+    ] as const)(
       "tells the parent nothing when a job ends after the report and the child $name",
-      ({ text }) =>
+      ({ text, ended }) =>
         Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const name = `empty-wake-${text === null ? "silent" : "reaction"}`;
+          const name = `empty-wake-${ended}-${text === null ? "silent" : "reaction"}`;
           const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
           const turns = childTurns(name, parentThreadId, child.childThreadId);
-          const run = yield* turns.wake();
+          const run = yield* turns.wake(ended);
           yield* turns.finish(run, text);
           yield* orchestrator.recoverDelegatedTasks;
           const parent = yield* orchestrator.getThreadProjection(parentThreadId);
@@ -4903,23 +4906,31 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }),
     );
 
-    it.effect("names a job that failed when the child says nothing about it", () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const name = "silent-failure";
-        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
-        const turns = childTurns(name, parentThreadId, child.childThreadId);
-        const run = yield* turns.wake("failed");
-        yield* turns.finish(run, "[react 1:ack]");
-        yield* orchestrator.recoverDelegatedTasks;
-        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
-        const task = parent.subagents.find((row) => row.id === run.delegatedTaskId);
-        assert.equal(
-          task?.result,
-          'Note from Weavewing: Background command "Run tests" failed. The helper said nothing about it.',
-        );
-        assert.equal(task?.completionDelivery?.state, "claimed");
-      }),
+    it.effect.each(["alone", "merged behind other input"] as const)(
+      "names a job that failed when the child says nothing about it (%s)",
+      (wake) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const name = `silent-failure-${wake.replaceAll(" ", "-")}`;
+          const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+          const turns = childTurns(name, parentThreadId, child.childThreadId);
+          const run = yield* turns.wake("failed");
+          const other = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs[0]!;
+          const merged = {
+            ...run,
+            userMessageId: other.userMessageId,
+            inputMessageIds: [other.userMessageId, run.userMessageId],
+          };
+          yield* turns.finish(wake === "alone" ? run : merged, "[react 1:ack]");
+          yield* orchestrator.recoverDelegatedTasks;
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          const task = parent.subagents.find((row) => row.id === run.delegatedTaskId);
+          assert.equal(
+            task?.result,
+            'Note from Weavewing: Background command "Run tests" failed. The helper said nothing about it.',
+          );
+          assert.equal(task?.completionDelivery?.state, "claimed");
+        }),
     );
 
     it.effect.each(["silent wake", "no wake"] as const)(
@@ -4928,7 +4939,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const sink = yield* EventSink.EventSinkV2;
-          const name = `jobs-ended-${ending.replace(" ", "-")}`;
+          const name = `delegated-task:jobs-ended-${ending.replace(" ", "-")}`;
           const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
           const { childThreadId } = child;
           const turns = childTurns(name, parentThreadId, childThreadId);
