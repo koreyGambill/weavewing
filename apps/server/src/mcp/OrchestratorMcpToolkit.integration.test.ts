@@ -1547,6 +1547,41 @@ describe("orchestrator MCP toolkit", () => {
 
           const withoutQuestions = yield* invoke("weave_thread_group_update", resume);
           expect(withoutQuestions.structuredContent).not.toHaveProperty("restoredQuestions");
+          expect(withoutQuestions.structuredContent).not.toHaveProperty("waitingGoals");
+          const waitingId = "b7d8635c-43f1-44f4-9cbd-29d0748eae41";
+          const waitingGoal = yield* invoke("weave_thread_group_update", {
+            action: "create_goal",
+            groupId: waitingId,
+            initiativeId: groupId,
+            name: "Publish the report",
+          });
+          expect(waitingGoal.isError).not.toBe(true);
+          const waits = yield* invoke("weave_thread_group_update", {
+            action: "set_status",
+            groupId: waitingId,
+            status: "blocked",
+            reason: "Waits for the user's word on slow requests.",
+            waitsForGoalId: goalId,
+          });
+          expect(waits.isError).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          const reopened = yield* invoke("weave_thread_group_update", resume);
+          expect(reopened.structuredContent).toMatchObject({
+            waitingGoals: expect.stringContaining(`"Publish the report" (${waitingId})`),
+          });
+          const again = yield* invoke("weave_thread_group_update", resume);
+          expect(again.structuredContent).not.toHaveProperty("waitingGoals");
+          const block = { ...pause, status: "blocked", reason: "The bank has not answered." };
+          expect((yield* invoke("weave_thread_group_update", block)).isError).not.toBe(true);
+          const afterWait = yield* invoke("weave_thread_group_update", {
+            action: "wait_over",
+            groupId: goalId,
+          });
+          expect(afterWait.structuredContent).toHaveProperty("waitingGoals");
+          yield* groups.dispatch({
+            commandId: CommandId.make("delete-waiting-goal"),
+            commands: [{ type: "group.delete", groupId: GroupId.make(waitingId) }],
+          });
           expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
           const questionScope: McpInvocationContext.McpInvocationScope = {
             ...invocation,

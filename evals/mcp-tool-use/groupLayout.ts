@@ -27,6 +27,7 @@ export const LayoutGroup = Schema.Struct({
   /** Active unless given. */
   status: Schema.optional(Group.fields.status),
   statusReason: Group.fields.statusReason,
+  waitsForGoalId: Group.fields.waitsForGoalId,
   /** Linked Bitwing tickets, `closed` as the tracker tells it or null when it cannot. */
   tickets: Schema.optional(
     Schema.Array(Schema.Struct({ key: Schema.String, closed: Schema.NullOr(Schema.Boolean) })),

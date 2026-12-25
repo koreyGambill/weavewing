@@ -91,6 +91,7 @@ import {
   replayGroupLayout,
 } from "./groupLayout.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
+import { renderWaitingGoals } from "../../apps/server/src/orchestration-v2/groups/waitingGoals.ts";
 import {
   inputHeading,
   loneMessageText,
@@ -3119,13 +3120,20 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         : toolResult(call.id, listed);
     }
     if (name === "weave_thread_group_update") {
+      const { groups: before } = replayGroupLayout(layout, sample.groupUpdates);
       const { failure, ...after } = replayGroupLayout(layout, [...sample.groupUpdates, input]);
       if (failure !== undefined) return failed(failure);
       sample.groupUpdates.push(input);
       const ticketReminder = layoutTicketReminder(layout, after, input);
+      const waitingGoals = renderWaitingGoals(
+        before,
+        after.groups,
+        GroupId.make(String(input.groupId)),
+      );
       return toolResult(call.id, {
         sequence: sample.groupUpdates.length,
         ...(ticketReminder === "" ? {} : { ticketReminder }),
+        ...(waitingGoals === "" ? {} : { waitingGoals }),
       });
     }
   }
