@@ -16,6 +16,7 @@ import {
   GroupHistoryEntry,
   GroupHistoryPage,
   GroupId,
+  GroupTrackerLinkId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -38,7 +39,6 @@ import {
   CommandId,
   GoalCheckId,
   EnvironmentId,
-  GroupTrackerLinkId,
   isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
@@ -1685,21 +1685,34 @@ describe("orchestrator MCP toolkit", () => {
             })).isError,
           ).not.toBe(true);
           expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          const trackerLink = {
+            id: GroupTrackerLinkId.make("7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b11"),
+            tracker: "bitwing",
+            target: "ticket" as const,
+            key: "BW-1",
+          };
           yield* groups.dispatch({
             commandId: CommandId.make("link-goal-ticket"),
-            commands: [
-              {
-                type: "group.add-tracker-link",
-                groupId: goalId,
-                link: {
-                  id: GroupTrackerLinkId.make("7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b11"),
-                  tracker: "bitwing",
-                  target: "ticket",
-                  key: "BW-1",
-                },
-              },
-            ],
+            commands: [{ type: "group.add-tracker-link", groupId: goalId, link: trackerLink }],
           });
+          const ticket = (key: string, id: string) => ({
+            action: "link_ticket",
+            groupId: goalId,
+            trackerLink: { ...trackerLink, id, key, tracker: "Bitwing" },
+          });
+          const linkTicket = ticket("BW-2", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b12");
+          const onArc = yield* invoke("weave_thread_group_update", { ...linkTicket, groupId });
+          expect(onArc.isError).toBe(true);
+          expect((yield* invoke("weave_thread_group_update", linkTicket)).isError).not.toBe(true);
+          const relinked = yield* invoke(
+            "weave_thread_group_update",
+            ticket("BW-1", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b13"),
+          );
+          expect(JSON.stringify(relinked.content)).toContain("already links that ticket");
+          const linkedKeys = (yield* groups.list()).groups.flatMap((group) =>
+            group.trackerLinks.map(({ key }) => key),
+          );
+          expect(linkedKeys).toEqual(["BW-1", "BW-2"]);
           const done = yield* invoke("weave_thread_group_update", finish);
           expect(done.isError).not.toBe(true);
           const retriedDone = yield* invoke("weave_thread_group_update", finish);
@@ -2027,6 +2040,10 @@ describe("orchestrator MCP toolkit", () => {
           expect((yield* invoke("weave_group_list", { groupId }, linkedInvocation)).isError).toBe(
             true,
           );
+          const anotherTicket = ticket("BW-3", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b14");
+          expect(
+            (yield* invoke("weave_thread_group_update", anotherTicket, linkedInvocation)).isError,
+          ).toBe(true);
           expect(
             (yield* invoke("weave_thread_group_update", attach, linkedInvocation)).isError,
           ).toBe(true);

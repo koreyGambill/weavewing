@@ -999,6 +999,17 @@ export class GroupDecision {
         if (current.briefRef !== command.briefRef) update({ briefRef: command.briefRef });
         break;
       case "group.add-tracker-link":
+        if (context.actor.kind !== "user") {
+          if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
+          const { tracker, target, key } = command.link;
+          const linked = current.trackerLinks.some(
+            (link) =>
+              link.target === target &&
+              link.key === key &&
+              link.tracker.toLowerCase() === tracker.toLowerCase(),
+          );
+          if (linked) return new GroupError({ reason: "ticket-linked" });
+        }
         if (current.trackerLinks.length >= MAX_GROUP_TRACKER_LINKS) {
           return new GroupError({ reason: "tracker-link-limit" });
         }

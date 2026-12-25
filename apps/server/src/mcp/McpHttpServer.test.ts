@@ -718,7 +718,7 @@ it.effect("refuses a goal argument its action would drop, naming the actions tha
     const started = yield* Effect.flip(update({ ...created, status: "active", reason: "Now" }));
     expect(calls).toEqual([]);
     expect(linked.message).toContain(
-      'Nothing was changed. "add" does not take "trackerLink"; use it with create_goal',
+      'Nothing was changed. "add" does not take "trackerLink"; use it with create_goal or link_ticket.',
     );
     expect(started.message).toContain('does not take "status"; use it with set_status.');
     expect(started.message).toContain('does not take "reason"; use it with set_status.');

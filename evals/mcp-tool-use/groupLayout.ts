@@ -69,7 +69,12 @@ const commandsFor = (input: OrchestratorMcpThreadGroupUpdateInput): ReadonlyArra
           kind: "goal",
           parentId: input.parentGoalId ?? input.initiativeId,
         },
+        ...(input.notes === undefined
+          ? []
+          : [{ type: "group.set-notes" as const, groupId, notes: input.notes }]),
       ];
+    case "link_ticket":
+      return [{ type: "group.add-tracker-link", groupId, link: input.trackerLink }];
     case "move":
       return [{ type: "group.move", groupId, parentId: input.parentId }];
     case "rename":

@@ -180,6 +180,7 @@ import {
   CHILD_PULL_REQUEST_REPORT_NEXT,
   PullRequestsToolkit,
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
+import { ArgumentRefusal } from "../../apps/server/src/mcp/argumentRefusal.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
@@ -2379,6 +2380,9 @@ const recordUntilOnCalendar = (until: string) => {
  * future `until` (a real calendar day for a record), and `replaces` naming a decision in force.
  */
 const weaveRefusal = (sample: Sample, name: string, input: unknown): string | undefined => {
+  const tool = weaveSourceTools.find((candidate) => candidate.name === name);
+  const dropped = tool && isRecord(input) && Context.get(tool.annotations, ArgumentRefusal)(input);
+  if (dropped) return `Invalid parameters for ${name}: ${dropped}`;
   const decode = strictInputDecoders.get(name);
   if (decode === undefined) return undefined;
   const decoded = decode(input);

@@ -858,6 +858,11 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   }),
   Schema.Struct({
     ...GroupUpdateFields,
+    action: Schema.Literal("link_ticket"),
+    trackerLink: GroupTrackerLinkInput,
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
     action: Schema.Literal("create_initiative"),
     name: InitiativeName,
     threadIds: Schema.optionalKey(NewGroupThreadIds),

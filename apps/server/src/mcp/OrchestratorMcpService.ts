@@ -4757,6 +4757,7 @@ const make = Effect.gen(function* () {
         if (
           input.action === "create_goal" ||
           input.action === "create_initiative" ||
+          input.action === "link_ticket" ||
           input.action === "create_group" ||
           input.action === "move" ||
           input.action === "rename" ||
@@ -4825,6 +4826,9 @@ const make = Effect.gen(function* () {
                 commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
               break;
             }
+            case "link_ticket":
+              commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
+              break;
             case "create_group":
             case "create_initiative": {
               const leadThreadId =
