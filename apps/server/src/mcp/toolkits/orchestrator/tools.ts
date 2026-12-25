@@ -174,7 +174,7 @@ const WorkflowStopTool = Tool.make("weave_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("weave_background_wait", {
   description:
-    "Keep this thread in Working while background work runs. Pass its task ID once started. Not for work left running (dev server, watcher). `waiting=false` clears. Doesn't stop tasks. Claude/OpenCode only.",
+    "Keep this thread in Working, and a helper's report back, while background work runs. Pass its task ID. Not for servers or watchers. `waiting=false` clears. Doesn't stop tasks. Claude/OpenCode only.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
