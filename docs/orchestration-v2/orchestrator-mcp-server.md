@@ -304,8 +304,9 @@ and result transfer then remain stable across later follow-ups.
 
 The summary holds every answer of the task, oldest first, so a report is not lost when a queued message
 follows it. A run the child started for itself, such as a wake from its own background work, replaces
-the interim answer before it. Reading the child's thread acknowledges the result only when one page
-shows every answer in full.
+the interim answer of the run that began the work. Most wakes do not record that run, so when several
+runs could have begun it, both answers stay. Reading the child's thread acknowledges the result only
+when one page shows every answer from its start, and a failed run's error together with its text.
 
 Every task's result is sent to the parent, with the time the task finished. If the
 child's other work held the task open for more than a minute after its report, the
@@ -447,8 +448,8 @@ Sends a message to any ordinary or delegated thread in the environment:
   turn that is not yet steerable;
 - `queue` creates a separate follow-up run after active work;
 - `steer` requires a steerable active provider turn. On Claude and Cursor, whose steering cancels
-  running tools, `steer` and `auto` queue the message instead, and `queuedUntil` in the result says
-  when it is read; and
+  running tools, `steer` and `auto` queue the message instead. `queuedUntil` in the result says what
+  it waits for. Promoting a queued message there fails unless the user wrote it; and
 - `restart` requires an active provider turn and uses the orchestrator's
   interrupt-and-restart path. On a provider that can stop a turn and queue
   messages but not restart a turn with new input, it stops the turn and queues

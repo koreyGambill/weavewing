@@ -1031,7 +1031,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   reply: Schema.optional(Schema.Boolean),
   /** Why an `auto` send waits: the approval the user has not answered there. */
   waitingApproval: Schema.optional(Schema.String),
-  /** When a send that could have steered is read instead, and what is faster. */
+  /** What a send that could have steered waits for instead. */
   queuedUntil: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;

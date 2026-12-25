@@ -1463,6 +1463,124 @@ it.effect.each([
     }),
 );
 
+it.effect.each([
+  { sender: "agent", interruptsTools: true, when: "starting", steers: false },
+  { sender: "agent", interruptsTools: true, when: "running", steers: false },
+  { sender: "agent", interruptsTools: true, when: "marked", steers: false },
+  { sender: "agent", interruptsTools: false, when: "starting", steers: true },
+  { sender: "agent", interruptsTools: false, when: "running", steers: true },
+  { sender: "user", interruptsTools: true, when: "starting", steers: true },
+  { sender: "user", interruptsTools: true, when: "running", steers: true },
+] as const)(
+  "promoting a message from $sender into a $when run, steering interrupts tools $interruptsTools: steers $steers",
+  ({ sender, interruptsTools, when, steers }) =>
+    Effect.gen(function* () {
+      const { layer, startFirstTurn, steered } = yield* nextTurnSelectionHarness(
+        `promote-${sender}-${interruptsTools}-${when}`,
+        false,
+        true,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        [],
+        {},
+        interruptsTools,
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = yield* startFirstTurn;
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const run = before.runs[0]!;
+        const turn = before.providerTurns[0]!;
+        const now = yield* DateTime.now;
+        const messageId = MessageId.make("message:waiting");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          commandId: CommandId.make("waiting"),
+          threadId,
+          messageId,
+          text: "waiting",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: sender,
+          creationSource: sender === "user" ? "web" : "mcp",
+        });
+        const waiting = () =>
+          orchestrator
+            .getThreadProjection(threadId)
+            .pipe(Effect.map(({ runs }) => runs.find((row) => row.userMessageId === messageId)!));
+        const queued = yield* waiting();
+        const runIs = (id: string, payload: Partial<typeof run>, status: "pending" | "running") =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make(`${id}-run`),
+                type: "run.updated",
+                threadId,
+                occurredAt: now,
+                payload: { ...run, ...payload },
+              },
+              {
+                id: EventId.make(`${id}-turn`),
+                type: "provider-turn.updated",
+                threadId,
+                occurredAt: now,
+                payload: { ...turn, status },
+              },
+            ],
+          });
+        const promote = orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote"),
+          threadId,
+          queuedRunId: queued.id,
+          targetRunId: run.id,
+        });
+        if (when === "running") {
+          assert.equal(Exit.isSuccess(yield* Effect.exit(promote)), steers);
+        } else {
+          yield* runIs("startup", { status: "starting", providerThreadId: null }, "pending");
+          if (when === "marked")
+            // A row an earlier build marked before the rule existed.
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make("marked"),
+                  type: "run.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: { ...queued, steerWhenReadyRunId: run.id },
+                },
+              ],
+            });
+          else {
+            assert.equal(Exit.isSuccess(yield* Effect.exit(promote)), steers);
+            assert.equal((yield* waiting()).steerWhenReadyRunId, steers ? run.id : undefined);
+          }
+          yield* runIs("ready", { status: "running" }, "running");
+          if (steers)
+            yield* orchestrator.streamStoredEventsFrom({ threadId, afterSequence: 0 }).pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.updated" &&
+                  event.payload.id === queued.id &&
+                  event.payload.status !== "queued",
+              ),
+              Stream.runHead,
+            );
+          else for (let round = 0; round < 50; round += 1) yield* Effect.yieldNow;
+        }
+        yield* worker.drain();
+        assert.lengthOf(steered, steers ? 1 : 0);
+        assert.equal((yield* waiting()).status === "queued", !steers);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect.each(
   (["preparing", "starting", "running"] as const).flatMap((status) =>
     [false, true].map((direct) => ({ status, direct })),
@@ -2499,8 +2617,13 @@ describe("a send into a turn that waits for an approval", () => {
           assert.equal(interrupted.length, expected === "cancelled" ? 1 : 0);
           if (expected === "refused") {
             const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
-            assert.instanceOf(error, Orchestrator.OrchestratorApprovalWaitingError);
-            assert.include(error.message, "run a command: npm test");
+            // There an agent's message is refused before the approval matters.
+            if (mode === "promote" && provider.interruptsTools)
+              assert.instanceOf(error, Orchestrator.OrchestratorDispatchError);
+            else {
+              assert.instanceOf(error, Orchestrator.OrchestratorApprovalWaitingError);
+              assert.include(error.message, "run a command: npm test");
+            }
           } else {
             assert.isTrue(Exit.isSuccess(exit));
           }

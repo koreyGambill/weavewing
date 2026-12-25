@@ -14410,6 +14410,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
+    // Dispatch queued this message instead of steering for the same reason; a deferred steer that
+    // fires at the turn's start comes through here too.
+    if (target !== undefined && messageSender(queuedMessage) !== null) {
+      const adapter = yield* providerAdapters
+        .get(target.providerInstanceId)
+        .pipe(mapDispatchError(command));
+      const { turns } = yield* adapter.getCapabilities().pipe(mapDispatchError(command));
+      if (turns.activeSteeringInterruptsTools)
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "Steering with a message the user did not write would cancel the tools running here. It stays queued.",
+        });
+    }
     if (
       (target?.status === "preparing" ||
         target?.status === "starting" ||
@@ -17609,9 +17624,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // The parent gets one message with every answer of the task, oldest first. A run the child started
-  // for itself, such as a wake for its background work, continues the turn before it: its answer
-  // replaces that turn's interim one, and without an answer of its own that one stands. A run that
-  // did not succeed keeps its own outcome and carries the earlier answers after it.
+  // for itself, such as a wake for its background work, continues the run that began the work: its
+  // answer replaces that run's interim one. A run that did not succeed keeps its own outcome and
+  // carries the earlier answers after it.
   const withEarlierTaskReport = Effect.fn("Orchestrator.withEarlierTaskReport")(function* (
     child: ProjectionRecords<"runs" | "messages" | "providerTurns">,
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems" | "providerTurns">,
@@ -17646,25 +17661,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             turnItemRunIds: earlierIds,
             turnItemTypes: ["assistant_message"],
           });
-    const askedByOthers = new Set(
-      child.messages.flatMap((message) =>
-        message.notification === undefined &&
-        message.delegatedCompletion === undefined &&
-        message.senderThreadId !== child.thread.id
-          ? [message.runId]
-          : [],
-      ),
-    );
-    const answers: Array<{ readonly text: string; readonly run: OrchestrationV2Run }> = [];
-    let replaced = false;
-    for (const run of succeeded ? [resultRun, ...earlier] : earlier) {
-      // Without provider turns the answers carry no model note; the result run's is added once.
-      const source = run === resultRun ? projection : records;
-      const answer = subagentResultForRun({ ...source, providerTurns: [] }, run);
-      if (answer.messageId === null) continue;
-      if (!replaced) answers.unshift({ text: answer.text, run });
-      replaced = run.restartContinuationOfRunId !== undefined || !askedByOthers.has(run.id);
+    const askedByOthers = new Set<RunId | null>();
+    const startedBy = new Map<RunId | null, RunId>();
+    for (const { runId, notification, delegatedCompletion, senderThreadId } of child.messages) {
+      if (delegatedCompletion !== undefined) startedBy.set(runId, delegatedCompletion.parentRunId);
+      else if (notification === undefined && senderThreadId !== child.thread.id)
+        askedByOthers.add(runId);
     }
+    // Each run's place, by the run whose work it continues. Most wakes do not record that run; it
+    // is certain only while there is one. Otherwise both answers stay, as a lost one is worse.
+    const places = new Map<RunId, RunId>();
+    const latestByPlace = new Map<
+      RunId,
+      { readonly text: string; readonly run: OrchestrationV2Run }
+    >();
+    const counted = new Set(succeeded ? [resultRun.id, ...earlierIds] : earlierIds);
+    for (const run of taskRuns.toSorted((left, right) => left.ordinal - right.ordinal)) {
+      if (run.ordinal > resultRun.ordinal || monitorRunIds.has(run.id)) continue;
+      const known = places.get(run.restartContinuationOfRunId ?? startedBy.get(run.id) ?? run.id);
+      const only = new Set(places.values()).size === 1 ? [...places.values()][0] : undefined;
+      const place = askedByOthers.has(run.id) ? run.id : (known ?? only ?? run.id);
+      places.set(run.id, place);
+      if (!counted.has(run.id)) continue;
+      // Without provider turns the answers carry no model note; the result run's is added once.
+      const source = run.id === resultRun.id ? projection : records;
+      const answer = subagentResultForRun({ ...source, providerTurns: [] }, run);
+      if (answer.messageId !== null) latestByPlace.set(place, { text: answer.text, run });
+    }
+    const answers = [...latestByPlace.values()].toSorted(
+      (left, right) => left.run.ordinal - right.run.ordinal,
+    );
     const reportRun = answers.at(-1)?.run;
     const reportedRunIds = answers.map(({ run }) => run.id);
     if (reportRun === undefined) return { ...latest, reportRun: resultRun, reportedRunIds };

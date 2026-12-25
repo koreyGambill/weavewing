@@ -338,13 +338,20 @@ it.each([
   { shown: "only the last answer", first: 1, cut: false, acknowledged: 0 },
   { shown: "the report cut short", first: 0, cut: true, acknowledged: 0 },
   { shown: "every answer", first: 0, cut: false, acknowledged: 1 },
-])("a page showing $shown acknowledges a combined result $acknowledged times", async (page) => {
+  { shown: "all of a lone answer", kind: "lone", acknowledged: 1 },
+  { shown: "a lone answer from its middle on", kind: "lone", textOffset: 40, acknowledged: 0 },
+  { shown: "only the error of a failed run", kind: "failed", first: 1, acknowledged: 0 },
+  { shown: "a failed run's text and error", kind: "failed", acknowledged: 1 },
+])("a page showing $shown acknowledges the result $acknowledged times", async (input) => {
+  const page = { kind: "combined", first: 0, cut: false, textOffset: undefined, ...input };
   const reportText = "The report. ".repeat(80);
   const runs = [
     makeRun({ id: childRunId, ordinal: 1, status: "completed" }),
     makeRun({ id: activeRunId, ordinal: 2, status: "completed" }),
   ];
-  const answers = [reportText, "Noted."].map((text, index) => ({
+  if (page.kind !== "combined") runs.pop();
+  if (page.kind === "failed") runs[0]!.status = "failed";
+  const answers = runs.map((_run, index) => ({
     id: TurnItemId.make(`answer-${index}`),
     type: "assistant_message",
     messageId: MessageId.make(`answer-${index}`),
@@ -352,9 +359,20 @@ it.each([
     ordinal: index,
     status: "completed",
     title: null,
-    text,
+    text: index === 0 ? reportText : "Noted.",
     updatedAt: now,
   }));
+  const error = {
+    id: TurnItemId.make("error"),
+    type: "error",
+    runId: childRunId,
+    ordinal: 5,
+    status: "failed",
+    title: null,
+    failure: { class: "unknown", message: "Connection lost", code: null, retryable: false },
+    updatedAt: now,
+  };
+  const items = [...answers, ...(page.kind === "failed" ? [error] : [])];
   const messages = answers.map((item) => ({
     id: item.messageId,
     runId: item.runId,
@@ -406,7 +424,7 @@ it.each([
         type: "subagent_result",
         sourceThreadId: childThreadId,
         targetThreadId: parentThreadId,
-        sourcePoint: { runId: activeRunId },
+        sourcePoint: { runId: runs.at(-1)!.id },
         reportedRunIds: runs.map((run) => run.id),
       },
     ],
@@ -418,7 +436,7 @@ it.each([
         : {
             ...child,
             messages: messages.filter((row) => runIds?.includes(row.runId) ?? true),
-            turnItems: answers.filter((row) => runIds?.includes(row.runId) ?? true),
+            turnItems: items.filter((row) => runIds?.includes(row.runId) ?? true),
           }) as unknown as OrchestrationV2ThreadProjection,
     );
   const dispatched: Array<string> = [];
@@ -428,14 +446,14 @@ it.each([
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getTimelinePage: () =>
             Effect.succeed({
-              items: answers.slice(page.first).map((item, position) => ({
+              items: items.slice(page.first).map((item, position) => ({
                 position,
                 visibility: "visible",
                 sourceThreadId: childThreadId,
                 sourceItemId: item.id,
                 item,
               })) as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
-              totalItems: answers.length,
+              totalItems: items.length,
               hasMore: false,
               hasEarlier: page.first > 0,
             }),
@@ -471,6 +489,9 @@ it.each([
     yield* service.readThread(makeScope(), {
       threadId: childThreadId,
       ...(page.cut ? {} : { maxCharsPerItem: 5_000 }),
+      ...(page.textOffset === undefined
+        ? {}
+        : { itemId: answers[0]!.id, textOffset: page.textOffset }),
     });
     expect(
       dispatched.filter((type) => type === "delegated_task.completion-delivery.acknowledge"),
@@ -1083,6 +1104,8 @@ it("readThread and sendToThread reach threads in other projects", async () => {
   let parentShell: OrchestrationV2ThreadShell | null = null;
   const sentOrigins: Array<unknown> = [];
   let delivery = "started";
+  let queueHeld = false;
+  let requests: ReadonlyArray<unknown> = [];
   let parentRuns: ReadonlyArray<unknown> = [
     makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
   ];
@@ -1137,7 +1160,8 @@ it("readThread and sendToThread reach threads in other projects", async () => {
         },
       ],
       providerTurns: [],
-      runtimeRequests: [],
+      turnItems: [],
+      runtimeRequests: requests,
       messages: [],
       contextTransfers: [],
       subagents: [],
@@ -1180,7 +1204,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
           sendToThread: (input) => {
             sentOrigins.push(input.origin);
             return Effect.succeed({
-              run: { id: "run-foreign", status: "queued" },
+              run: { id: "run-foreign", status: "queued", queueHeld },
               delivery,
             } as unknown as ThreadManagementService.ThreadManagementSendResult);
           },
@@ -1228,16 +1252,32 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     expect(sentOrigins[0]).not.toHaveProperty("relationship");
     expect(sent).not.toHaveProperty("queuedUntil");
     delivery = "queued";
-    for (const mode of ["auto", "steer", "queue"] as const) {
-      const queued = yield* service.sendToThread(makeScope(), {
-        threadId: foreignThreadId,
-        message: "hi",
-        mode,
-      });
-      // Only a send that could have steered needs to hear that it did not.
-      expect(queued.queuedUntil?.includes("`restart`") ?? false).toBe(mode !== "queue");
-      expect(queued.delivery).toBe("queued");
+    const waitsFor = (mode: "auto" | "steer" | "queue") =>
+      service
+        .sendToThread(makeScope(), { threadId: foreignThreadId, message: "hi", mode })
+        .pipe(Effect.map((result) => result.queuedUntil));
+    for (const mode of ["auto", "steer"] as const) {
+      queueHeld = false;
+      requests = [];
+      expect(yield* waitsFor(mode)).toBe(
+        "Not read before the running turn ends. `restart` is sooner but interrupts it.",
+      );
+      requests = [
+        {
+          id: "request-approval",
+          status: "pending",
+          kind: "command",
+          responseCapability: { type: "live" },
+        },
+      ];
+      expect(yield* waitsFor(mode)).toBe(
+        "Not read before the running turn ends, which waits for the user. `restart` fails until the user answers.",
+      );
+      queueHeld = true;
+      expect(yield* waitsFor(mode)).toBe("Not read until the paused queue there resumes.");
     }
+    // Only a send that could have steered needs to hear that it did not.
+    expect(yield* waitsFor("queue")).toBeUndefined();
     delivery = "started";
     sentOrigins.splice(1);
     // A delegated child's send names the receiver as its parent, which an idle child's missing shell cannot.

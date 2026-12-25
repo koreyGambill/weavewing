@@ -745,19 +745,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
           case "promote_to_steer": {
             const targetRunId = yield* required(input.targetRunId, "targetRunId");
-            const { projection } = yield* readThread(input.threadId, ["providerSessions"]);
-            if (
-              projection.providerSessions.some(
-                (session) =>
-                  session.providerInstanceId === projection.thread.providerInstanceId &&
-                  session.capabilities.turns.activeSteeringInterruptsTools,
-              )
-            )
-              return yield* new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message:
-                  "Steering would cancel the tools running there in the user's name. The message stays queued and is read when that turn ends.",
-              });
             return yield* dispatch(input.threadId, (common) => ({
               ...common,
               type: "queued-message.promote-to-steer",

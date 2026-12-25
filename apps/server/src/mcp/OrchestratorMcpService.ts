@@ -942,19 +942,25 @@ function pageIncludesTerminalTaskResult(input: {
     transfer.reportedRunIds?.length ? transfer.reportedRunIds : [resultRun.id],
   );
   const runs = input.target.runs.filter((run) => runIds.has(run.id));
+  const shows = (result: ReturnType<typeof subagentResultForRun>) =>
+    input.items.some((item) => {
+      if (item.sourceThreadId !== input.target.thread.id) return false;
+      const matchesResult =
+        (result.turnItemId !== null && item.itemId === result.turnItemId) ||
+        (result.messageId !== null &&
+          item.type === "assistant_message" &&
+          item.messageId === result.messageId);
+      return matchesResult && item.text !== null && !item.textTruncated;
+    });
   return (
     runs.length === runIds.size &&
     runs.every((run) => {
-      const result = subagentResultForRun(input.target, run);
-      return input.items.some((item) => {
-        if (item.sourceThreadId !== input.target.thread.id) return false;
-        const matchesResult =
-          (result.turnItemId !== null && item.itemId === result.turnItemId) ||
-          (result.messageId !== null &&
-            item.type === "assistant_message" &&
-            item.messageId === result.messageId);
-        return matchesResult && item.text !== null && !item.textTruncated;
-      });
+      // A failed run's result is its error, with the text it wrote before.
+      const written = subagentResultForRun(input.target, { ...run, status: "completed" });
+      return (
+        shows(subagentResultForRun(input.target, run)) &&
+        (written.messageId === null || shows(written))
+      );
     })
   );
 }
@@ -5441,9 +5447,9 @@ const make = Effect.gen(function* () {
               target,
               returnedRunIds,
             );
-      // A read past the end of an item's text shows the agent nothing to acknowledge.
-      const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
-      if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
+      // A read that starts inside an item's text does not show the whole answer.
+      const startsInside = input.itemId !== undefined && (input.textOffset ?? 0) > 0;
+      if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !startsInside) {
         for (const task of tasks) {
           const transfer = taskResultTransfer(parent.thread.id, target, task);
           const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
@@ -5618,7 +5624,7 @@ const make = Effect.gen(function* () {
                   (candidate) =>
                     candidate.type === "approval_request" && candidate.requestId === request.id,
                 );
-                return `Not steered: the agent there is waiting for the user to let it ${approvalSummary(item?.type === "approval_request" ? item : undefined)}. It reads this message after that turn.`;
+                return `Not steered: the agent there is waiting for the user to let it ${approvalSummary(item?.type === "approval_request" ? item : undefined)}.`;
               }),
               // The message is sent; only its explanation is missing.
               Effect.orElseSucceed(() => undefined),
@@ -5642,10 +5648,14 @@ const make = Effect.gen(function* () {
         delivery: result.delivery,
         reply,
         ...(waitingApproval === undefined ? {} : { waitingApproval }),
-        ...(queuedNotSteered && waitingApproval === undefined
+        ...(queuedNotSteered
           ? {
               queuedUntil:
-                "Read when the turn running there ends. If it can't wait, `restart` interrupts what is running.",
+                result.run.queueHeld === true
+                  ? "Not read until the paused queue there resumes."
+                  : waitingApproval === undefined
+                    ? "Not read before the running turn ends. `restart` is sooner but interrupts it."
+                    : "Not read before the running turn ends, which waits for the user. `restart` fails until the user answers.",
             }
           : {}),
       } satisfies OrchestratorMcpThreadSendResult;

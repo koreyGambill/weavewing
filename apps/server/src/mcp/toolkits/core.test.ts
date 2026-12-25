@@ -555,64 +555,6 @@ it.effect("weave_queue list and read load only the queued runs and their message
   );
 });
 
-it.effect.each([true, false])(
-  "weave_queue promotes a message only where steering keeps running tools (interrupts: %s)",
-  (activeSteeringInterruptsTools) => {
-    const dispatched: Array<string> = [];
-    const idle = McpToolAccessTestkit.idleThreadProjection(
-      McpToolAccessTestkit.liveThreadShell(threadId),
-    );
-    const projection = {
-      ...idle,
-      providerSessions: [
-        {
-          providerInstanceId: idle.thread.providerInstanceId,
-          capabilities: { turns: { activeSteeringInterruptsTools } },
-        },
-      ],
-    };
-    return Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const result = yield* server
-        .callTool({
-          name: "weave_queue",
-          arguments: {
-            action: "promote_to_steer",
-            queuedRunId: "run:queued",
-            targetRunId: "run:active",
-          },
-        })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(dispatched).toEqual(
-        activeSteeringInterruptsTools ? [] : ["queued-message.promote-to-steer"],
-      );
-      expect(JSON.stringify(result).includes("stays queued")).toBe(activeSteeringInterruptsTools);
-    }).pipe(
-      Effect.provide(
-        layerThreadToolkit.pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(NodeCrypto.layer),
-          Layer.provide(
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
-              getProjectThreadRecords: () => Effect.succeed(projection as never),
-              getThreadRecords: () => Effect.succeed(projection as never),
-              dispatch: (command) =>
-                Effect.sync(() => {
-                  dispatched.push(command.type);
-                  return { sequence: 1 } as never;
-                }),
-            }),
-          ),
-        ),
-      ),
-    );
-  },
-);
-
 it.effect("handoff analytics read only the caller's active run and its message", () => {
   const reads: Array<string> = [];
   const recorded = Deferred.makeUnsafe<void>();

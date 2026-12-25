@@ -2885,7 +2885,7 @@ describe("orchestrator MCP toolkit", () => {
         }
         expect(text).toBe(result);
         // The acknowledgement reads the task and its spawning run by id, not the parent's history.
-        expect(acknowledgementReads.length).toBeGreaterThan(0);
+        expect(acknowledgementReads.length > 0).toBe(result.length <= 500);
         expect(
           acknowledgementReads.filter(
             (query) =>
@@ -2900,7 +2900,8 @@ describe("orchestrator MCP toolkit", () => {
         expect(
           afterRead.subagents.find((task) => task.id === queuedFollowup.taskId)?.completionDelivery
             ?.state,
-        ).toBe("acknowledged");
+          // Read in parts, no page showed the whole answer.
+        ).toBe(result.length > 500 ? "claimed" : "acknowledged");
 
         if (label === "distinct") {
           const stoppedEdit = yield* invoke(

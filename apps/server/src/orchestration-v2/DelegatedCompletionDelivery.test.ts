@@ -5029,6 +5029,9 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       readonly asked: "another thread" | "the user" | "its own background work";
       readonly answer: string;
       readonly status?: "completed" | "failed";
+      /** The run whose sub-helper finished. */
+      readonly startedByRun?: RunId;
+      readonly restartOf?: RunId;
     }) {
       const sink = yield* EventSink.EventSinkV2;
       const now = yield* DateTime.now;
@@ -5079,6 +5082,15 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               ...(input.asked === "another thread"
                 ? { senderThreadId: ThreadId.make(`thread:${input.name}-other`) }
                 : {}),
+              ...(input.startedByRun === undefined
+                ? {}
+                : {
+                    delegatedCompletion: {
+                      parentRunId: input.startedByRun,
+                      generation: 1,
+                      taskIds: [NodeId.make(`node:${key}-sub-helper`)],
+                    },
+                  }),
               ...(input.asked === "its own background work"
                 ? {
                     notification: {
@@ -5125,7 +5137,14 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             threadId: childThreadId,
             runId: run.id,
             occurredAt: now,
-            payload: { ...run, startedAt: now, completedAt: now },
+            payload: {
+              ...run,
+              startedAt: now,
+              completedAt: now,
+              ...(input.restartOf === undefined
+                ? {}
+                : { restartContinuationOfRunId: input.restartOf }),
+            },
           },
         ],
       });
@@ -5276,6 +5295,82 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             ].join("\n\n"),
           );
         }),
+    );
+
+    it.effect.each([
+      { wake: "of unknown origin", expected: ["Tests are running.", "Noted.", "REPORT"] },
+      { wake: "for the first run's sub-helper", expected: ["Noted.", "REPORT"] },
+      { wake: "continuing the first run after a restart", expected: ["Noted.", "REPORT"] },
+    ] as const)("a run $wake replaces no other run's answer in between", ({ wake, expected }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const now = yield* DateTime.now;
+        const name = `wake-${expected.length}-${wake.length}`;
+        const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+        const projectId = ProjectId.make(`project:${name}`);
+        const parentRunId = RunId.make(`run:${name}-parent`);
+        const rootNodeId = NodeId.make(`node:${name}-parent`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make(`node:${name}-seed`),
+          deliveryState: "acknowledged",
+          parentRunStatus: "completed",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `${name}-child`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "running",
+          now,
+        });
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        yield* turns.command(true);
+        const first = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        yield* turns.finish(first, "Tests are running.");
+        const turn = (
+          ordinal: number,
+          asked: Parameters<typeof taskTurn>[0]["asked"],
+          answer: string,
+          origin: Partial<Parameters<typeof taskTurn>[0]> = {},
+        ) =>
+          taskTurn({
+            name,
+            childThreadId,
+            ordinal,
+            provider: "claude",
+            asked,
+            answer,
+            ...origin,
+          });
+        yield* turn(2, "another thread", "Noted.");
+        yield* turn(
+          3,
+          "its own background work",
+          "REPORT",
+          wake === "for the first run's sub-helper"
+            ? { startedByRun: first.id }
+            : wake === "continuing the first run after a restart"
+              ? { restartOf: first.id }
+              : {},
+        );
+        yield* turns.command(false);
+        yield* orchestrator.recoverDelegatedTasks;
+        const { result } = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (row) => row.id === child.taskId,
+        )!;
+        assert.deepEqual(result?.split(/\n\n(?:Later answer, written at [^\n]+:\n\n)?/u), [
+          ...expected,
+        ]);
+      }),
     );
 
     it.effect("a continuation that writes nothing keeps the report its cut run wrote", () =>
