@@ -25,6 +25,7 @@ import {
   type NetworkStatus,
   type PreparedConnection,
   type SupervisorConnectionState,
+  mayAskBeforeConfig,
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -287,6 +288,8 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly target: ConnectionTarget;
     readonly state: SubscriptionRef.SubscriptionRef<SupervisorConnectionState>;
     readonly session: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
+    /** For the open thread only: there before `session` when `mayAskBeforeConfig` allows it. */
+    readonly threadSession?: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession.RpcSession>>;
     readonly prepared: SubscriptionRef.SubscriptionRef<Option.Option<PreparedConnection>>;
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
@@ -333,6 +336,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         : connectingState(initialIntent, 0, 1, null),
   );
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none());
+  const threadSession = yield* SubscriptionRef.make(Option.none<RpcSession.RpcSession>());
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
   // Learned routes arrive while a session is live, so the route list is read
   // fresh by each attempt and check instead of being fixed at creation.
@@ -451,7 +455,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
 
   const clearLease = Effect.all(
-    [SubscriptionRef.set(session, Option.none()), SubscriptionRef.set(prepared, Option.none())],
+    [
+      SubscriptionRef.set(threadSession, Option.none()),
+      SubscriptionRef.set(session, Option.none()),
+      SubscriptionRef.set(prepared, Option.none()),
+    ],
     { discard: true },
   );
 
@@ -474,6 +482,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     if ("prepared" in progress) {
       yield* SubscriptionRef.set(prepared, Option.some(progress.prepared));
     }
+    // Any other stage starts a new attempt or route, which withdraws the one before.
+    yield* SubscriptionRef.set(
+      threadSession,
+      progress.stage === "synchronizing" && mayAskBeforeConfig(progress.prepared)
+        ? Option.some(progress.session)
+        : Option.none(),
+    );
     yield* setState(
       connectingState(yield* Ref.get(intent), generation, attempt, lastFailure, progress.stage),
     );
@@ -1074,6 +1089,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const connectedAt = yield* Clock.currentTimeMillis;
     yield* SubscriptionRef.set(prepared, Option.some(connectedLease.prepared));
     yield* SubscriptionRef.set(session, Option.some(connectedLease.session));
+    // Setting the same session again would subscribe the thread twice.
+    if (Option.getOrNull(yield* SubscriptionRef.get(threadSession)) !== connectedLease.session) {
+      yield* SubscriptionRef.set(threadSession, Option.some(connectedLease.session));
+    }
     if (options?.learnRoutes !== undefined) {
       yield* learnRoutesFrom(options.learnRoutes, connectedLease).pipe(Effect.forkScoped);
     }
@@ -1401,6 +1420,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     target,
     state,
     session,
+    threadSession,
     prepared,
     connect,
     disconnect,

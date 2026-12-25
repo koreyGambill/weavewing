@@ -10,11 +10,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
-import type {
-  ConnectionAttemptError,
-  ConnectionAttemptStage,
-  PreparedConnection,
-} from "./model.ts";
+import type { ConnectionAttemptError, PreparedConnection } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
@@ -33,9 +29,11 @@ export type ConnectionDriverProgress =
   | {
       readonly stage: "preparing";
     }
+  | { readonly stage: "opening"; readonly prepared: PreparedConnection }
   | {
-      readonly stage: Exclude<ConnectionAttemptStage, "preparing">;
+      readonly stage: "synchronizing";
       readonly prepared: PreparedConnection;
+      readonly session: RpcSession.RpcSession;
     };
 
 export interface EnvironmentConnectionLease {
@@ -247,7 +245,7 @@ export const make = Effect.gen(function* () {
         const prepared = yield* resolver.prepare(routeEntry(entry, route));
         yield* reportProgress({ stage: "opening", prepared });
         const session = yield* sessions.connect(prepared);
-        yield* reportProgress({ stage: "synchronizing", prepared });
+        yield* reportProgress({ stage: "synchronizing", prepared, session });
         yield* session.ready;
         return { prepared, session } satisfies EnvironmentConnectionLease;
       }),
