@@ -23,6 +23,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -66,6 +67,8 @@ interface World {
   peerCall?: PeerMcpClient.PeerMcpClient["Service"]["call"];
   /** The turn's input messages from other threads, numbered in this order. */
   numbered?: readonly MessageId[];
+  /** Replaces the wait for an undelivered steer. */
+  awaitSteer?: Effect.Effect<void>;
 }
 
 const threadsFor = (
@@ -173,7 +176,9 @@ const serve = <A, E>(
           Layer.mergeAll(
             threadsFor(world, waited, delivered, sql),
             environment,
-            EffectOutbox.layer,
+            world.awaitSteer === undefined
+              ? EffectOutbox.layer
+              : Layer.mock(EffectOutbox.EffectOutboxV2)({ awaitSettled: () => world.awaitSteer! }),
             Layer.mock(PeerMcpClient.PeerMcpClient)(
               world.peerCall === undefined ? {} : { call: world.peerCall },
             ),
@@ -575,6 +580,38 @@ describe("ThreadReplies", () => {
         replies.followCommitted(request.messageId).pipe(Effect.andThen(Deferred.await(delivered))),
       );
       expect(reply.notification?.outcome).toBe("failed");
+      expect(reply.text).toContain("was deleted before it replied");
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("tells the sender when the thread is deleted while a steer never settles", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const looked = yield* Deferred.make<void>();
+      const world: World = {
+        waits: [{ ends: run("run:replies:steered", "failed") }],
+        messageRunId: RunId.make("run:replies:steered"),
+        targetDeleted: false,
+        awaitSteer: Deferred.succeed(looked, undefined).pipe(Effect.andThen(Effect.never)),
+      };
+      yield* admit;
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox
+          (effect_id, command_id, thread_id, effect_type, status, payload_json, attempt_count,
+           available_at, created_at, updated_at)
+        VALUES ('effect:replies:steer', 'command:replies:steer', ${target}, 'provider-turn.steer',
+          'pending', ${JSON.stringify({ messageId: request.messageId })}, 0,
+          '2026-11-07T00:00:00Z', '2026-11-07T00:00:00Z', '2026-11-07T00:00:00Z')
+      `;
+      const reply = yield* serve(world, (replies, delivered) =>
+        Effect.gen(function* () {
+          yield* replies.followCommitted(request.messageId);
+          yield* Deferred.await(looked);
+          world.targetDeleted = true;
+          yield* TestClock.adjust("11 minutes");
+          return yield* Deferred.await(delivered);
+        }),
+      );
       expect(reply.text).toContain("was deleted before it replied");
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );

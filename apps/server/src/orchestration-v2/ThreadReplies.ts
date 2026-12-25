@@ -27,6 +27,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -271,9 +272,9 @@ const make = Effect.gen(function* () {
         AND status IN ('pending', 'running')
         AND json_extract(payload_json, '$.messageId') = ${request.messageId}
     `;
-    yield* Effect.forEach(steers, ({ effect_id }) => outbox.awaitSettled(effect_id), {
+    return yield* Effect.forEach(steers, ({ effect_id }) => outbox.awaitSettled(effect_id), {
       discard: true,
-    });
+    }).pipe(Effect.timeoutOption(FOLLOW_WAIT_MS), Effect.map(Option.isSome));
   });
 
   /** Waits out the run that read the request, not the helpers it leaves running. */
@@ -296,7 +297,8 @@ const make = Effect.gen(function* () {
         );
       if ("gone" in waited) return yield* deliver(request, waited);
       if (waited.timedOut) continue;
-      yield* awaitSteer(request);
+      // Look again after a while: the thread may be gone, and then nothing settles the steer.
+      if (!(yield* awaitSteer(request))) continue;
       // A queued message promoted to a steer moves to the running turn, a declined one to the next.
       const after = yield* locate(request);
       if (after.gone === undefined && after.runId !== located.runId) continue;
