@@ -74,6 +74,7 @@ import {
   ThreadFlagReason,
   threadFlagWaitingRows,
   type ThreadFlagWaitingRow,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@weave/contracts";
 import { flagIdFromToolItem, sentMessageFromToolItem } from "@weave/shared/toolOutput";
@@ -115,6 +116,7 @@ import {
   questionDiscussions,
   questionSentNotes,
   type DiscussNote,
+  runsOfMessages,
   runsWithProviderTurn,
   type QuestionDiscussion,
 } from "./questionDelivery.ts";
@@ -846,12 +848,21 @@ const make = Effect.gen(function* () {
   // Answers ride ordinary user messages, so where each one went is read from the thread itself.
   // Written without a new revision: nothing the user or agent wrote changed.
   // A draft save reads too, so only a full read looks for messages carrying unsent drafts.
-  const threadRecords = (threadId: ThreadId) =>
-    orchestrator
-      .getThreadRecords(threadId, ["messages", "runs", "attempts", "providerTurns"], {
-        messageRoles: ["user"],
-      })
-      .pipe(Effect.mapError(storage));
+  // Answers, comments and references all travel as a message's context, and few messages have one.
+  const threadRecords = Effect.fn("ThreadWorkspace.threadRecords")(function* (threadId: ThreadId) {
+    const { messages, runs } = yield* orchestrator.getThreadRecords(
+      threadId,
+      ["messages", "runs"],
+      { messageRoles: ["user"], messagesWithContextOnly: true },
+    );
+    const { attempts } = yield* orchestrator.getThreadRecords(threadId, ["attempts"], {
+      attemptRunIds: runsOfMessages(messages, runs),
+    });
+    const { providerTurns } = yield* orchestrator.getThreadRecords(threadId, ["providerTurns"], {
+      providerTurnAttemptIds: attempts.map((attempt) => attempt.id),
+    });
+    return { messages, runs, accepted: runsWithProviderTurn(attempts, providerTurns) };
+  }, Effect.mapError(storage));
   const deliverAnswers = Effect.fn("ThreadWorkspace.deliverAnswers")(function* (
     workspace: Workspace,
     scan: "drafts" | "sent",
@@ -872,7 +883,7 @@ const make = Effect.gen(function* () {
     )
       return workspace;
     const records = loaded ?? (yield* threadRecords(workspace.threadId));
-    const accepted = runsWithProviderTurn(records.attempts, records.providerTurns);
+    const { accepted } = records;
     const deliveries = questionDeliveries(
       workspace.questions,
       records.messages,
@@ -1311,10 +1322,14 @@ const make = Effect.gen(function* () {
   const briefFreshness = Effect.fn("ThreadWorkspace.briefFreshness")(function* (
     stored: Workspace,
     input: ThreadWorkspaceGetInput,
+    /** The thread's runs when the caller already read them. */
+    loaded?: ReadonlyArray<OrchestrationV2Run>,
   ) {
     const brief = stored.brief;
     const runs =
-      brief === undefined && !input.includeBriefSource ? [] : yield* briefRuns(input.threadId);
+      brief === undefined && !input.includeBriefSource
+        ? []
+        : (loaded ?? (yield* briefRuns(input.threadId)));
     const completed = runs.filter((run) => run.status === "completed");
     const latest = completed.reduce<(typeof completed)[number] | undefined>(
       (prior, run) => (prior === undefined || run.ordinal > prior.ordinal ? run : prior),
@@ -1349,16 +1364,14 @@ const make = Effect.gen(function* () {
     input: ThreadWorkspaceGetInput,
   ) {
     const stored = yield* load(input.threadId);
-    const freshness = yield* briefFreshness(stored, input);
-    if (stored.questions.length === 0)
+    if (stored.questions.length === 0) {
+      const freshness = yield* briefFreshness(stored, input);
       return { ...(yield* deliverAnswers(stored, "drafts")), ...freshness };
+    }
     const records = yield* threadRecords(stored.threadId);
+    const freshness = yield* briefFreshness(stored, input, records.runs);
     const workspace = yield* deliverAnswers(stored, "drafts", records);
-    const sentNotes = questionSentNotes(
-      records.messages,
-      records.runs,
-      runsWithProviderTurn(records.attempts, records.providerTurns),
-    );
+    const sentNotes = questionSentNotes(records.messages, records.runs, records.accepted);
     return { ...workspace, sentNotes, ...freshness };
   }, lock.withPermit);
   // Link states come from the ticket tracker and other threads and change nothing here, so they
@@ -1558,7 +1571,7 @@ const make = Effect.gen(function* () {
   }, lock.withPermit);
   const recordTrackedRunRemoval = Effect.fn("ThreadWorkspace.recordTrackedRunRemoval")(function* (
     threadId: ThreadId,
-    run: import("@weave/contracts").OrchestrationV2Run,
+    run: OrchestrationV2Run,
   ) {
     if (run.status !== "rolled_back" && (run.status !== "cancelled" || run.mergedIntoRunId)) return;
     const current = yield* load(threadId);
