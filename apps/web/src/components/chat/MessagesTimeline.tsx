@@ -1971,8 +1971,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   keyExtractor={keyExtractor}
                   getItemType={getItemType}
                   renderItem={renderItem}
-                  // Close to the average row. A lower guess mounts more rows before the first paint.
-                  estimatedItemSize={rememberedPosition?.atEnd === false ? 90 : 190}
+                  estimatedItemSize={90}
                   initialScrollAtEnd={
                     !findActive && citationRequest === null && rememberedPosition?.atEnd !== false
                   }

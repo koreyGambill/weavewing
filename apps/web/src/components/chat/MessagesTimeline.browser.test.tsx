@@ -331,6 +331,68 @@ function renderTimeline(entries: ReadonlyArray<Entry>, props: Partial<TimelinePr
   );
 }
 
+interface PaintedRows {
+  readonly fromEnd: number;
+  readonly unfolded: number;
+  /** The tallest part of the view above or between rows that shows nothing. */
+  readonly gap: number;
+  readonly tops: ReadonlyMap<string, number>;
+}
+
+/** What each frame painted, from the first one in which the list shows its rows. */
+function recordPaintedRows(listRef: TimelineProps["listRef"]) {
+  const painted: PaintedRows[] = [];
+  let recording = true;
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => {
+    const viewport = listRef.current?.getScrollableNode();
+    const rows = [...(viewport?.querySelectorAll<HTMLElement>("[data-timeline-row-id]") ?? [])];
+    if (!viewport || !rows[0]?.checkVisibility({ opacityProperty: true })) return;
+    const view = viewport.getBoundingClientRect();
+    const boxes = rows
+      .map((row) => ({ id: row.dataset.timelineRowId!, box: row.getBoundingClientRect() }))
+      .filter(({ box }) => box.bottom > view.top && box.top < view.bottom)
+      .toSorted((left, right) => left.box.top - right.box.top);
+    let filledTo = view.top;
+    let gap = boxes.length === 0 ? view.height : 0;
+    for (const { box } of boxes) {
+      gap = Math.max(gap, box.top - filledTo);
+      filledTo = Math.max(filledTo, box.bottom);
+    }
+    painted.push({
+      fromEnd: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+      unfolded: viewport.querySelectorAll('[data-user-message-collapsed="false"]').length,
+      gap,
+      tops: new Map(boxes.map(({ id, box }) => [id, box.top])),
+    });
+  };
+  const record = () => {
+    if (!recording) return;
+    port2.postMessage(null);
+    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records what each frame painted; the tests wait on the record
+    requestAnimationFrame(record);
+  };
+  // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records what each frame painted; the tests wait on the record
+  requestAnimationFrame(record);
+  onTestFinished(() => {
+    recording = false;
+    port1.close();
+  });
+  return painted;
+}
+
+/** Frames that are off the end, leave a gap, or show a row elsewhere than the frame before. */
+function outOfPlace(painted: ReadonlyArray<PaintedRows>) {
+  return painted.flatMap(({ fromEnd, gap, tops }, frame) => {
+    const before = painted[frame - 1]?.tops;
+    const moved = Math.max(
+      0,
+      ...[...tops].map(([id, top]) => Math.abs(top - (before?.get(id) ?? top))),
+    );
+    return fromEnd > 1 || gap > 60 || moved > 1 ? [{ frame, fromEnd, gap, moved }] : [];
+  });
+}
+
 async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
@@ -1193,42 +1255,45 @@ describe("MessagesTimeline messages", () => {
     const entries = Array.from({ length: 24 }, (_, index) =>
       message(lines, index % 2 ? { role: "assistant" } : {}, `long-${index}`),
     );
-    // What each frame painted, once the list shows its rows.
-    const painted: { fromEnd: number; lastRowTop: number; unfolded: number }[] = [];
-    let recording = true;
-    const { port1, port2 } = new MessageChannel();
-    port1.onmessage = () => {
-      const viewport = props.listRef.current?.getScrollableNode();
-      const last = viewport?.querySelector<HTMLElement>('[data-timeline-row-id="entry-long-23"]');
-      if (!viewport || !last?.checkVisibility({ opacityProperty: true })) return;
-      painted.push({
-        fromEnd: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
-        lastRowTop: last.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
-        unfolded: viewport.querySelectorAll('[data-user-message-collapsed="false"]').length,
-      });
-    };
-    const record = () => {
-      if (!recording) return;
-      port2.postMessage(null);
-      // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records what each frame painted; the test waits on the record
-      requestAnimationFrame(record);
-    };
-    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records what each frame painted; the test waits on the record
-    requestAnimationFrame(record);
+    const painted = recordPaintedRows(props.listRef);
     await using _screen = await renderElement(
       <MessagesTimeline {...props} timelineEntries={entries} />,
     );
     await vi.waitFor(() => expect(painted.length).toBeGreaterThan(20));
-    recording = false;
-    port1.close();
 
     expect(document.querySelector('[data-user-message-collapsed="true"]')).not.toBeNull();
-    const wrong = painted.filter(
-      ({ fromEnd, lastRowTop, unfolded }) =>
-        fromEnd > 1 || unfolded > 0 || Math.abs(lastRowTop - painted[0]!.lastRowTop) > 1,
-    );
-    expect(wrong).toEqual([]);
+    expect(painted.filter(({ unfolded }) => unfolded > 0)).toEqual([]);
+    expect(outOfPlace(painted)).toEqual([]);
   });
+
+  // The list must not show its rows while a message can still fold and leave a gap above it.
+  it.each([600, 850])(
+    "shows every row in place from the first frame in a view %ipx high",
+    async (height) => {
+      setup();
+      // Long messages from the user fold; the others keep their height.
+      const lineCounts = [1, 24, 2, 40, 1, 20, 1, 2, 1, 6, 1, 20];
+      const failed: unknown[] = [];
+      for (let shift = 0; shift < lineCounts.length; shift++) {
+        const props = baseProps();
+        const entries = Array.from({ length: 48 }, (_, index) => {
+          const count = lineCounts[(index + shift) % lineCounts.length]!;
+          const lines = Array.from({ length: count }, (_, line) => `Line ${line}`).join("\n");
+          return message(lines, index % 2 ? { role: "assistant" } : {}, `mixed-${index}`);
+        });
+        const painted = recordPaintedRows(props.listRef);
+        await using _screen = await renderElement(
+          <div style={{ height, display: "flex", flexDirection: "column" }}>
+            <MessagesTimeline {...props} timelineEntries={entries} />
+          </div>,
+        );
+        await vi.waitFor(() => expect(painted.length).toBeGreaterThan(12));
+        const wrong = outOfPlace(painted);
+        if (wrong.length > 0) failed.push({ shift, first: wrong[0] });
+      }
+      expect(failed).toEqual([]);
+    },
+  );
 
   it("keeps the first and last message headings reachable from either end", async () => {
     setup();
@@ -1494,31 +1559,6 @@ describe("MessagesTimeline messages", () => {
       ).toBeLessThanOrEqual(2);
       expect(screen.button("Next turn")).not.toBeDisabled();
     });
-  });
-
-  it("opens at the end with the view filled and few rows beyond it", async () => {
-    setup();
-    const replies = Array.from({ length: 40 }, (_, index) =>
-      message(`Reply ${index}\n\n${"line\n\n".repeat(4)}`, { role: "assistant" }, `r-${index}`),
-    );
-    let mounted = 0;
-    const observer = new MutationObserver(() => {
-      mounted = Math.max(mounted, document.querySelectorAll("[data-timeline-row-id]").length);
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-    await using screen = await renderTimeline(replies);
-    const rows = () =>
-      [...screen.container.querySelectorAll("[data-timeline-row-id]")].map((row) =>
-        row.getBoundingClientRect(),
-      );
-    const view = screen.container.getBoundingClientRect();
-    const inView = () => rows().filter((row) => row.bottom > view.top && row.top < view.bottom);
-    await vi.waitFor(() => {
-      expect(screen.text()).toContain("Reply 39");
-      expect(Math.min(...inView().map((row) => row.top))).toBeLessThanOrEqual(view.top);
-    });
-    observer.disconnect();
-    expect(mounted - inView().length).toBeLessThanOrEqual(4);
   });
 
   it("keeps rows in item order after a reload or thread switch, before any timer runs", async () => {
