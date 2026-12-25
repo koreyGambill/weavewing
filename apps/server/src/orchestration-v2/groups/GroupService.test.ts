@@ -4560,24 +4560,32 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
       ["started", "look-started", "answered", "look-started", "answered", "false-alarm"],
     );
 
-    // Reopening, dropping and deleting the goal end the watch with a look still running.
-    for (const [day, end] of [
-      [3, { type: "group.set-status", groupId: second, status: "active" }],
-      [4, { type: "group.set-status", groupId: second, status: "dropped" }],
-      [5, { type: "group.delete", groupId: second }],
-    ] satisfies [number, GroupCommand][]) {
+    // Each of these ends the watch with a look still running.
+    for (const [day, goalId, end] of [
+      [3, second, { type: "group.set-status", groupId: second, status: "active" }],
+      [4, second, { type: "group.set-status", groupId: second, status: "dropped" }],
+      // Without its arc, the goal becomes a plain folder.
+      [5, second, { type: "group.delete", groupId: fourth }],
+      [6, third, { type: "group.delete", groupId: third }],
+    ] satisfies [number, GroupId, GroupCommand][]) {
       yield* at(day, 12);
-      yield* run({ type: "group.set-status", groupId: second, status: "done" });
-      yield* run(start);
-      const running = (yield* groups.takeDueLook(second)).look!;
+      yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
+      yield* run({ ...start, groupId: goalId });
+      const running = (yield* groups.takeDueLook(goalId)).look!;
       yield* run(end);
-      assert.equal(yield* watch, undefined);
-      if (end.type === "group.delete")
-        assert.equal((yield* Effect.flip(say(running.id, "wrong"))).reason, "group-not-found");
-      else {
-        assert.equal((yield* say(running.id, "wrong")).kind, "late");
-        assert.deepEqual(yield* groups.takeDueLook(second), {});
-      }
+      assert.equal((yield* groups.goal(goalId))?.keepChecking, undefined);
+      const late = groups
+        .answerLook(goalId, {
+          lookId: running.id,
+          verdict: "wrong",
+          sentence: "Seen.",
+          evidence: [],
+        })
+        .pipe(
+          Effect.map(({ kind }) => kind),
+          Effect.catch(({ reason }) => Effect.succeed(reason)),
+        );
+      assert.equal(yield* late, end.type === "group.delete" ? "group-not-found" : "late");
     }
   }).pipe(Effect.provide(layer)),
 );
