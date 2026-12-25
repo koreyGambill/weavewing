@@ -2257,7 +2257,13 @@ export const buildMessages = (sample: Sample) => {
   const tagged =
     testCase.origin === undefined || batched
       ? withContext
-      : renderTurnOriginText(testCase.origin, withContext, receivingEnvironmentId);
+      : renderTurnOriginText(
+          testCase.origin,
+          withContext,
+          receivingEnvironmentId,
+          1,
+          (testCase.setup.priorTurns ?? []).length === 0,
+        );
   const prompt = Effect.runSync(
     providerMessageTextWithAttachmentPaths({
       text: tagged,

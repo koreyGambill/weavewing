@@ -111,6 +111,8 @@ export function renderTurnOriginText(
   text: string,
   receivingEnvironmentId: EnvironmentId | null,
   index = 1,
+  /** The message opens its thread, so an agent that sent it gives the thread its task. */
+  opensThread = false,
 ): string {
   if (numberedTurnOrigins([{ origin, text }]).length === 0) return text;
   const event =
@@ -160,9 +162,11 @@ export function renderTurnOriginText(
         : isUnknownSender(origin)
           ? "Copied from another computer that did not say who wrote it. It may not be the user."
           : "Weavewing, not the user."
-      : parent === undefined
-        ? "An agent, not the user."
-        : "Another thread's subagent, not the user.";
+      : opensThread && origin.kind === "thread" && origin.event === "message"
+        ? "A task for you, from an agent, not the user. Do it and report the result."
+        : parent === undefined
+          ? "An agent, not the user."
+          : "Another thread's subagent, not the user.";
   return `<weave_origin ${header}>${statement}</weave_origin>\n\n${text}`;
 }
 

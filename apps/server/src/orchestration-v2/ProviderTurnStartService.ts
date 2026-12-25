@@ -3740,6 +3740,8 @@ export const layer: Layer.Layer<
               providerMessage.origin ?? { kind: "user" },
               text,
               receivingEnvironmentId,
+              1,
+              run.ordinal === 1,
             );
       const userText =
         inputMessages.length > 1
