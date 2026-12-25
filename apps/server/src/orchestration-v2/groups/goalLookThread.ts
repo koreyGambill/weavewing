@@ -28,9 +28,11 @@ export const goalLookCommandId = (lookId: string, step: string) =>
 export const isGoalLookMessage = ({
   threadId,
   messageId,
+  createdBy,
   creationSource,
   restartContinuationOfRunId: source,
 }: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>) =>
+  createdBy !== "user" &&
   creationSource === "server" &&
   (messageId === goalLookMessageId(threadId.slice(THREAD_PREFIX.length)) ||
     (source !== undefined && messageId === restartContinuationMessageId(source)));
