@@ -197,7 +197,6 @@ export function runStopNowItem(input: {
 export function backgroundWorkNowItem(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly lineage: ThreadStructure["thread"]["lineage"];
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
   readonly projection: ThreadStructure | null;
@@ -209,7 +208,6 @@ export function backgroundWorkNowItem(input: {
   const { onOpenThread } = input;
   const presentation = presentPendingBackgroundWork(
     input.tasks,
-    input.lineage,
     input.projection === null ? [] : derivePendingDelegatedTaskGroups(input.projection),
   );
   if (presentation === null) return null;

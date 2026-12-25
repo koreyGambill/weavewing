@@ -42,7 +42,7 @@ interface ThreadSpec {
   readonly completedMin?: number;
   readonly updatedMin?: number;
   readonly questions?: number;
-  readonly commandTask?: boolean;
+  readonly commandTask?: boolean | "unmarked";
   readonly childTasks?: ReadonlyArray<string>;
   /** Shaped as the server sends it: the run stays `running` while it waits on a thread. */
   readonly waitsOnThreads?: boolean;
@@ -106,8 +106,15 @@ function thread(spec: ThreadSpec): WorkMapThread {
       ? {}
       : { waitingCounts: { question: spec.questions, task: 0 } }),
     pendingBackgroundTasks: [
-      ...(spec.commandTask === true
-        ? [{ taskId: `${spec.id}-suite`, kind: "command" as const, command: "vp test run" }]
+      ...(spec.commandTask
+        ? [
+            {
+              taskId: `${spec.id}-suite`,
+              kind: "command" as const,
+              awaited: spec.commandTask !== "unmarked",
+              command: "vp test run",
+            },
+          ]
         : []),
       ...(spec.childTasks ?? []).map((child) => ({
         taskId: `${child}-task`,
@@ -584,7 +591,7 @@ describe("deriveWorkMap edge cases", () => {
     const map = deriveWorkMap({
       now: NOW,
       environments: pcOnly,
-      threads: [thread({ id: "lone", branch: "lone", status: "waiting", commandTask: true })],
+      threads: [thread({ id: "lone", branch: "lone", status: "waiting", commandTask: "unmarked" })],
       taskOutputAt: new Map([["env-pc:lone:lone-suite", ago(60)]]),
     });
     expect(item(map, "lone").state).not.toBe("blocked");

@@ -859,7 +859,6 @@ function ThreadDetailBody(
   };
   const pendingBackgroundWork = presentPendingBackgroundWork(
     props.selectedThread.pendingBackgroundTasks,
-    undefined,
     pendingDelegatedTaskGroups,
   );
   const extensionStatus = props.extensionStatuses?.length

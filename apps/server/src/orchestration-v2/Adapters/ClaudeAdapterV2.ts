@@ -10967,6 +10967,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         }) {
           const message = input.message;
           let rosterChanged = false;
+          // A helper must not settle between a job's end and the turn it wakes, or its answer is lost.
           const delegated =
             (yield* Ref.get(lastTurnRouteByNativeThread)).get(input.nativeThreadId)?.delegated ===
             true;
@@ -11014,7 +11015,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 input.nativeThreadId,
               )) {
                 if (
-                  backgroundWorkHoldsCompletion([task], { awaitUnmarked: delegated }) &&
+                  ((delegated && task.awaited === undefined) ||
+                    backgroundWorkHoldsCompletion([task])) &&
                   !listedTaskIds.has(taskId)
                 )
                   nextTasks.push(task);
@@ -11092,7 +11094,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (
               input.activeContext === null &&
               pending !== undefined &&
-              backgroundWorkHoldsCompletion([pending], { awaitUnmarked: delegated })
+              ((delegated && pending.awaited === undefined) ||
+                backgroundWorkHoldsCompletion([pending]))
             ) {
               return false;
             }

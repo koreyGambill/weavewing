@@ -107,10 +107,7 @@ function restartWorkKind(task: OrchestrationV2PendingBackgroundTask): Work["kind
   }
 }
 
-export function cancelledRosterTaskWork(
-  task: OrchestrationV2PendingBackgroundTask,
-  options?: { readonly awaitUnmarked?: boolean },
-): Work {
+export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTask): Work {
   if (task.parentTaskId !== undefined && task.awaited !== false) {
     return {
       kind: "subagent",
@@ -127,7 +124,7 @@ export function cancelledRosterTaskWork(
         description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
       ) ?? "background task",
     id: task.taskId,
-    ...((task.awaited ?? options?.awaitUnmarked) === true ? { awaited: true as const } : {}),
+    ...(task.awaited === true ? { awaited: true as const } : {}),
   };
 }
 

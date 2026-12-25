@@ -4820,7 +4820,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           ],
         });
       });
-      const command = Effect.fnUntraced(function* (running: boolean, awaited?: boolean) {
+      const command = Effect.fnUntraced(function* (running: boolean, awaited = true) {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const now = yield* DateTime.now;
@@ -4844,7 +4844,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                       {
                         taskId: "gate",
                         kind: "command" as const,
-                        ...(awaited === undefined ? {} : { awaited }),
+                        ...(awaited ? { awaited } : {}),
                       },
                     ]
                   : [],
@@ -4903,7 +4903,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }),
     );
 
-    it.effect("keeps a finished child unsettled while a job it released still runs", () =>
+    it.effect("keeps a finished child unsettled while a job it does not wait for still runs", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const name = "running-job-unsettled";
@@ -4963,6 +4963,32 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       });
       return run.id;
     });
+
+    it.effect("reports while a job it does not wait for runs, and again when that job ends", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const name = "unmarked-job";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        const tasks = Effect.gen(function* () {
+          yield* orchestrator.recoverDelegatedTasks;
+          const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+          return subagents.flatMap((task) =>
+            task.childThreadId === childThreadId && task.id !== child.taskId ? [task.result] : [],
+          );
+        });
+        const asked = yield* parentSend({ name, parentThreadId, childThreadId });
+        yield* turns.command(true, false);
+        yield* turns.finish(asked, "REPORT");
+        assert.deepEqual(yield* tasks, ["REPORT"]);
+
+        const woken = yield* turns.wake();
+        yield* turns.command(false);
+        yield* turns.finish(woken, "THE JOB FAILED");
+        assert.deepEqual(yield* tasks, ["REPORT", "THE JOB FAILED"]);
+      }),
+    );
 
     it.effect("reports an original task's latest turn after a restart tagged an older one", () =>
       Effect.gen(function* () {
@@ -6961,8 +6987,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             });
           if (outcome === "backgroundHeld") {
             yield* writeChildRoster("held", [
-              { taskId: "background-tests", kind: "command" },
-              { taskId: "dev-server", kind: "command", awaited: false },
+              { taskId: "background-tests", kind: "command", awaited: true },
+              { taskId: "dev-server", kind: "command" },
             ]);
           }
           if (cancelled) {

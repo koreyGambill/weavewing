@@ -32,11 +32,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const groups = useAtomValue(environmentThreadDetails.pendingDelegatedTaskGroupsAtom(threadRef));
-  const presentation = presentPendingBackgroundWork(
-    thread?.pendingBackgroundTasks ?? [],
-    undefined,
-    groups,
-  );
+  const presentation = presentPendingBackgroundWork(thread?.pendingBackgroundTasks ?? [], groups);
   const openThread = (threadId: ThreadId, environmentId?: EnvironmentId) => {
     void Haptics.selectionAsync();
     // A thread replaces the leaf sheet so workspace back navigation still works.

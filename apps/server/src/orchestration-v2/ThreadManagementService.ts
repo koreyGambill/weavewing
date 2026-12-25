@@ -1294,7 +1294,7 @@ const make = Effect.gen(function* () {
     const trackBackground = (thread: OrchestrationV2ThreadProjection["providerThreads"][number]) =>
       track(
         `background:${thread.id}`,
-        backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [], { awaitUnmarked: true }),
+        backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
       );
     // The evaluation owns the span; the wait scope owns its continuation fibers.
     const watchContinuation = Effect.fnUntraced(function* (run: OrchestrationV2Run) {

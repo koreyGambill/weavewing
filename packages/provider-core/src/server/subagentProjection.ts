@@ -406,7 +406,7 @@ export function delegatedTaskProgress(projection: {
   const children =
     projection.subagents.some(subagentHoldsCompletion) ||
     projection.providerThreads.some((thread) =>
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [], { awaitUnmarked: true }),
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
   const resultRun = workRuns
     .filter((run) => terminal(run) && (run.startedAt !== null || run.ordinal === 1))

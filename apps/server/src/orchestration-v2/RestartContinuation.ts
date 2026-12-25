@@ -156,11 +156,7 @@ function hasOpenAwaitedWork(
     openItem ||
     (providerThread.ownerNodeId === null &&
       (providerThread.pendingBackgroundTasks ?? []).some((task) =>
-        isAwaitedWork(
-          cancelledRosterTaskWork(task, {
-            awaitUnmarked: projection.thread.lineage?.relationshipToParent === "subagent",
-          }),
-        ),
+        isAwaitedWork(cancelledRosterTaskWork(task)),
       ))
   );
 }

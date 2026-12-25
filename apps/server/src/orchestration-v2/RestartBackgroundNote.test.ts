@@ -104,15 +104,12 @@ it("names a lost subagent by the id the agent resumes it with", () => {
   assert.isTrue(isAwaitedWork(ownShell));
   assert.isFalse(
     isAwaitedWork(
-      cancelledRosterTaskWork(
-        {
-          kind: "command",
-          taskId: "dev-server",
-          parentTaskId: "agent-1",
-          awaited: false,
-        },
-        { awaitUnmarked: true },
-      ),
+      cancelledRosterTaskWork({
+        kind: "command",
+        taskId: "dev-server",
+        parentTaskId: "agent-1",
+        awaited: false,
+      }),
     ),
   );
   const long = cancelledRosterTaskWork({

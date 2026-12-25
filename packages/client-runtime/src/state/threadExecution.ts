@@ -363,7 +363,6 @@ export function deriveThreadStructureRuntime(
     ACTIVITY_RUN_STATUSES.has(run.status),
   );
   const backgroundWorkHoldsRun = threadBackgroundWorkHoldsCompletion({
-    lineage: projection.thread.lineage,
     pendingBackgroundTasks: derivePendingBackgroundWork({
       latestRun: latestRunProjection,
       providerThreads: projection.providerThreads,
@@ -691,7 +690,6 @@ export function isBackgroundWorkStopPending(
 
 export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-  lineage?: Pick<OrchestrationV2ThreadProjection["thread"]["lineage"], "relationshipToParent">,
   groups: ReadonlyArray<PendingDelegatedTaskGroup> = [],
 ): PendingBackgroundWorkPresentation | null {
   if (groups.length > 0) {
@@ -699,7 +697,6 @@ export function presentPendingBackgroundWork(
     const groupedIds = new Set(groupedItems.map((item) => item.taskId));
     const remaining = presentPendingBackgroundWork(
       tasks.filter((task) => !groupedIds.has(task.taskId)),
-      lineage,
     );
     const done = groups.reduce((count, group) => count + group.done, 0);
     const total = groups.reduce((count, group) => count + group.total, 0);
@@ -718,7 +715,7 @@ export function presentPendingBackgroundWork(
     };
   }
   if (tasks.length === 0) return null;
-  const waiting = threadBackgroundWorkHoldsCompletion({ pendingBackgroundTasks: tasks, lineage });
+  const waiting = threadBackgroundWorkHoldsCompletion({ pendingBackgroundTasks: tasks });
   const items = tasks
     .map((task): PendingBackgroundWorkItem => {
       const description = task.description?.trim();
@@ -785,7 +782,6 @@ interface ThreadWaitSource {
   readonly blockedOnThreadWait?: boolean | undefined;
   readonly awaitedThreads?: EnvironmentThreadShell["awaitedThreads"] | undefined;
   readonly pendingBackgroundTasks: EnvironmentThreadShell["pendingBackgroundTasks"];
-  readonly lineage?: Pick<EnvironmentThreadShell["lineage"], "relationshipToParent"> | undefined;
 }
 
 interface WaitNoun {
@@ -881,7 +877,7 @@ export function presentThreadWait(
     );
   }
   const holding = threadBackgroundTasksHoldingCompletion(thread);
-  const presentation = presentPendingBackgroundWork(holding, thread.lineage);
+  const presentation = presentPendingBackgroundWork(holding);
   if (presentation === null) return null;
   const nouns = new Map<BackgroundWorkKind, WaitNoun>();
   return presentWaitItems(

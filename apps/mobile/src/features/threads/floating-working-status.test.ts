@@ -57,7 +57,7 @@ function status(
   supportsThreadStop = true,
 ) {
   return backgroundWorkFloatingStatus({
-    presentation: presentPendingBackgroundWork(tasks, undefined, groups),
+    presentation: presentPendingBackgroundWork(tasks, groups),
     onPress: () => {},
     stop: backgroundWorkStopTargets(tasks, groups, supportsThreadStop).length > 0 ? stop : null,
   });
