@@ -4562,6 +4562,7 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
       ["started", "look-started", "answered", "look-started", "answered", "false-alarm"],
     );
 
+    yield* run({ type: "group.stop-checking", groupId: second });
     // Each of these ends the watch with a look still running.
     for (const [day, goalId, end] of [
       [4, second, { type: "group.set-status", groupId: second, status: "dropped" }],
@@ -4589,9 +4590,6 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
         );
       assert.equal(yield* late, end.type === "group.delete" ? "group-not-found" : "late");
     }
-    const told = yield* sql`SELECT 1 FROM orchestration_group_events
-      WHERE json_extract(payload_json, '$.checking.step') = 'removed-while-wrong'`;
-    assert.equal(told.length, 0);
   }).pipe(Effect.provide(layer)),
 );
 
@@ -4648,18 +4646,26 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
       ["2026-12-02 wrong", "2026-12-07 unsure", "2026-12-08 fine"],
     );
 
-    // An agent that drops a red goal is on record for it.
-    yield* sql`UPDATE orchestration_group_projection
-      SET payload_json = json_set(payload_json, '$.keepChecking.state', 'wrong')
-      WHERE group_id = ${second}`;
-    yield* setStatus("dropped");
-    assert.equal(yield* watch, undefined);
-    const [last] = yield* sql<{ readonly step: string; readonly thread: string }>`
-      SELECT json_extract(payload_json, '$.checking.step') AS step,
-        json_extract(actor_json, '$.threadId') AS thread
-      FROM orchestration_group_events ORDER BY sequence DESC LIMIT 1
-    `;
-    assert.deepEqual(last, { step: "removed-while-wrong", thread: asLead.threadId });
+    // Only an agent that drops a red goal is on record for it.
+    const user = { kind: "user" } as const;
+    for (const [state, actor, steps] of [
+      ["quiet", asLead, 0],
+      ["wrong", user, 0],
+      ["wrong", asLead, 1],
+    ] as const) {
+      yield* sql`UPDATE orchestration_group_projection
+        SET payload_json = json_set(payload_json, '$.keepChecking.state', ${state})
+        WHERE group_id = ${second}`;
+      yield* run({ type: "group.set-status", groupId: second, status: "dropped" }, actor);
+      assert.equal(yield* watch, undefined);
+      const told = yield* sql<{ readonly thread: string }>`
+        SELECT json_extract(actor_json, '$.threadId') AS thread FROM orchestration_group_events
+        WHERE json_extract(payload_json, '$.checking.step') = 'removed-while-wrong'
+      `;
+      assert.deepEqual(told, steps === 0 ? [] : [{ thread: asLead.threadId }]);
+      yield* setStatus("done");
+      yield* run({ type: "group.keep-checking", groupId: second, ...checking });
+    }
   }).pipe(Effect.provide(layer)),
 );
 
