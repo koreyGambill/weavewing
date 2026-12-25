@@ -171,51 +171,32 @@ function withDay(
   return [...days, ...added].slice(-MAX_GOAL_LOOK_DAYS);
 }
 
-/** The state that the days say, for when the verdict behind the stored one is gone. */
-function stateFromDays(
-  { state, since, days, falseAlarms }: GoalKeepChecking,
-  today: string,
-): Pick<GoalKeepChecking, "state" | "since"> {
-  if (state === "wrong" && since <= today) return { state, since };
-  const wrong = days.findLast(({ verdict }) => verdict !== "unsure");
-  const isFalse = falseAlarms.some(
-    ({ at }) => checkingClock(DateTime.makeUnsafe(at)).day >= (wrong?.day ?? ""),
-  );
-  if (wrong?.verdict === "wrong" && !isFalse) {
-    const red = days.slice(days.findLastIndex(({ verdict }) => verdict === "fine") + 1);
-    return { state: "wrong", since: red.find(({ verdict }) => verdict === "wrong")!.day };
-  }
-  const streak = unsureStreak(days);
-  return streak.length < UNSURE_DAYS
-    ? { state: "quiet", since: today }
-    : { state: "unsure", since: streak[0]!.day };
-}
-
 /**
- * Leaves out what a clock that ran far ahead stored for later days, and what it made of the state.
+ * Starts the check over when a clock that ran more than a day ahead left a verdict, because nobody
+ * can tell what it did to the earlier ones. What is really wrong turns red again after two looks.
  * One day ahead is kept, because a small correction must not repeat a day.
  */
-function withoutFuture(stored: GoalKeepChecking, { now, day: today }: CheckingClock) {
-  const isAhead = (day = "") => day > addDays(today, 1);
-  const { pending, ...rest } = stored;
-  const areDaysAhead = isAhead(stored.days.at(-1)?.day);
-  if (!areDaysAhead && !isAhead(pending?.day)) return stored;
-  const kept: GoalKeepChecking = {
-    ...rest,
-    ...(areDaysAhead
-      ? {
-          // The jump itself may have counted today as a day without a look.
-          days: stored.days.filter(
-            ({ day, verdict }) => day < today || (day === today && verdict !== "unsure"),
-          ),
-          answers: stored.answers.filter(({ at }) => Date.parse(at) <= Date.parse(now)),
-        }
-      : {}),
-    ...(pending === undefined || isAhead(pending.day) ? {} : { pending }),
-  };
-  return areDaysAhead || kept.state === "second-look"
-    ? { ...kept, ...stateFromDays(kept, today) }
-    : kept;
+function withoutFuture(
+  stored: GoalKeepChecking,
+  { now, day }: CheckingClock,
+  freshId: () => string,
+): GoalKeepChecking {
+  const { pending, resumed: _resumed, ...rest } = stored;
+  const isAhead = (other = "") => other > addDays(day, 1);
+  const isLookAhead = isAhead(pending?.day);
+  if (isAhead(stored.days.at(-1)?.day) || (isLookAhead && pending?.look === "second"))
+    return {
+      ...rest,
+      state: "quiet",
+      since: day,
+      answers: [],
+      days: [],
+      falseAlarms: stored.falseAlarms.filter(({ at }) => Date.parse(at) <= Date.parse(now)),
+      pending: { id: freshId(), look: "first", day, dueAt: now },
+    };
+  if (!isLookAhead) return stored;
+  const { pending: _unanswered, ...kept } = stored;
+  return kept;
 }
 
 /**
@@ -357,10 +338,8 @@ export function planLook(
   freshId: () => string,
 ): CheckingPlan {
   if (stored.state === "paused") return { kind: "wait" };
-  const current = withoutFuture(stored, clock);
+  const current = withoutFuture(stored, clock, freshId);
   const { pending } = current;
-  const unstarted: CheckingPlan =
-    current === stored ? { kind: "wait" } : { kind: "changed", next: current };
   let settled: Change = { next: current };
   if (pending !== undefined) {
     const overdueBy = Date.parse(clock.now) - Date.parse(pending.dueAt);
@@ -369,7 +348,7 @@ export function planLook(
         ? clock.day > pending.day && clock.dailyTime && overdueBy >= LOOK_LIMIT_MS
         : isOverLimit(pending.startedAt, clock.now);
     if (!isMissed) {
-      if (pending.startedAt !== undefined || overdueBy < 0) return unstarted;
+      if (pending.startedAt !== undefined || overdueBy < 0) return { kind: "wait" };
       const start = { ...pending, startedAt: clock.now };
       return { kind: "changed", next: { ...current, pending: start }, start };
     }
@@ -383,7 +362,7 @@ export function planLook(
     const start = { id: freshId(), look: "first", day, dueAt: now, startedAt: now } as const;
     return { kind: "changed", ...settled, next: { ...next, pending: start }, start };
   }
-  return pending === undefined ? unstarted : { kind: "changed", ...settled };
+  return next === stored ? { kind: "wait" } : { kind: "changed", ...settled };
 }
 
 /** Records an answer, once, and only for the look that is running and within its time limit. */

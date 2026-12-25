@@ -427,49 +427,47 @@ it("only the user starts, stops or corrects, and only on a finished goal", () =>
   assert.equal(none.send(falseAlarm("Not true"), clock(1)), "checking-not-found");
 });
 
-it("a clock set back takes a red goal back to what the days that remain say", () => {
-  const watch = new Watch();
-  watch.day(20, "wrong", "wrong");
-  assert.equal(watch.state!.state, "wrong");
-  watch.tick(clock(5));
-  assert.equal(watch.state!.state, "quiet");
-  assert.isAtMost(Date.parse(watch.state!.since), Date.parse(day(5)));
-  assert.isFalse(watch.state!.answers.some(({ at }) => at > clock(5).now));
-  // A new red takes two looks again.
-  watch.say("wrong", clock(5, "06:02"));
-  assert.equal(watch.state!.state, "second-look");
-
-  // Also on a day that has had its look.
-  const looked = new Watch();
-  looked.day(5, "fine");
-  looked.day(12, "wrong", "wrong");
-  looked.tick(clock(5, "14:00"));
-  assert.equal(looked.state!.state, "quiet");
-  assert.deepEqual(looked.looks, ["first", "first", "second"]);
+it("a clock set back starts the check over, whatever the wrong days had made of it", () => {
+  const red = (n: number) => (watch: Watch) => watch.day(n, "wrong", "wrong");
+  const says = (n: number, reason: string) => (watch: Watch) =>
+    watch.send(falseAlarm(reason), clock(n, "14:00"));
+  for (const before of [
+    [red(20)],
+    // A real red from before the jump, once pushed out of the shown days and once called false there.
+    [red(2), (watch: Watch) => watch.day(25, "fine")],
+    [red(2), (watch: Watch) => watch.day(12, "fine"), red(13), says(13, "Later")],
+    [(watch: Watch) => watch.day(5, "fine"), (watch: Watch) => watch.day(20, "wrong")],
+  ]) {
+    const watch = new Watch();
+    for (const step of before) step(watch);
+    const { looks } = watch;
+    looks.length = 0;
+    watch.tick(clock(5, "14:00"));
+    const { state, since, days, answers, falseAlarms } = watch.state!;
+    assert.deepEqual(
+      { state, since, days, answers, falseAlarms },
+      { state: "quiet", since: day(5), days: [], answers: [], falseAlarms: [] },
+    );
+    // It looks at once, and what is really wrong is red again after two looks.
+    assert.deepEqual(looks, ["first"]);
+    watch.say("wrong", clock(5, "14:02"));
+    assert.equal(watch.state!.state, "second-look");
+    watch.tick(clock(5, "15:02"));
+    watch.say("wrong", clock(5, "15:04"));
+    assert.equal(watch.state!.state, "wrong");
+  }
 });
 
-it("a clock set back keeps what was red before it jumped, unless the user called that false", () => {
-  const red = new Watch();
-  red.day(2, "wrong", "wrong");
-  red.day(12, "fine");
-  red.tick(clock(5));
-  assert.equal(red.state!.state, "wrong");
-  assert.equal(red.state!.since, day(2));
-
-  const still = new Watch();
-  still.day(2, "wrong", "wrong");
-  still.day(12, "wrong");
-  still.tick(clock(5));
-  assert.equal(still.state!.since, day(2));
-
-  const called = new Watch();
-  called.day(2, "wrong", "wrong");
-  called.send(falseAlarm("Not true"), clock(2, "14:00"));
-  called.day(12, "wrong", "wrong");
-  called.tick(clock(5));
-  assert.notEqual(called.state!.state, "wrong");
-  // Today is looked at again, though the jump had counted it as a day without a look.
-  assert.equal(called.state!.pending?.day, day(5));
+it("a clock set back keeps a false alarm the user gave before it jumped", () => {
+  const watch = new Watch();
+  watch.day(2, "wrong", "wrong");
+  watch.send(falseAlarm("The test's own file"), clock(2, "14:00"));
+  watch.day(20, "fine");
+  watch.tick(clock(5));
+  assert.deepEqual(
+    watch.state!.falseAlarms.map(({ reason }) => reason),
+    ["The test's own file"],
+  );
 });
 
 it("finishing a goal again and again starts no more than one look an hour", () => {
