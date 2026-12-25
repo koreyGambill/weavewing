@@ -182,6 +182,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
 import { isStallCurrent } from "./delegatedTaskStall.ts";
+import { completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResults.ts";
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
@@ -1271,35 +1272,6 @@ export function delegatedCompletionWakeDetail(
         : `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
-}
-
-function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]): boolean {
-  return (
-    status === "completed" ||
-    status === "failed" ||
-    status === "cancelled" ||
-    status === "interrupted"
-  );
-}
-
-/** A grouped task's result waits for every app-owned task of its parent run and group to end. */
-function completionGroupHeld(
-  task: Pick<OrchestrationV2Subagent, "id" | "runId" | "completionGroup">,
-  tasks: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "id" | "origin" | "runId" | "completionGroup" | "status">
-  >,
-): boolean {
-  return (
-    task.completionGroup !== undefined &&
-    tasks.some(
-      (other) =>
-        other.id !== task.id &&
-        other.origin === "app_owned" &&
-        other.runId === task.runId &&
-        other.completionGroup === task.completionGroup &&
-        !isTerminalDelegatedTaskStatus(other.status),
-    )
-  );
 }
 
 function delegatedTaskTerminalStatus(

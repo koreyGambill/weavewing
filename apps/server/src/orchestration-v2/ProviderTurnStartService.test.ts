@@ -5580,6 +5580,75 @@ effectIt.effect("leaves delegated children to their own runs when the parent sta
   }),
 );
 
+effectIt.effect("names results that a working group holds back, each once", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "What's done?",
+      goalContext: { checkpoint: "", changes: "" },
+    });
+    const projection = harness.projection();
+    const task = (
+      name: string,
+      status: "completed" | "failed" | "running",
+      extra: Partial<OrchestrationV2ThreadProjection["subagents"][number]> = {},
+    ): OrchestrationV2ThreadProjection["subagents"][number] => ({
+      id: NodeId.make(`task:${name}`),
+      threadId: projection.thread.id,
+      runId: RunId.make("run:earlier"),
+      parentNodeId: NodeId.make("node:earlier"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerThreadId: null,
+      childThreadId: ThreadId.make(`thread:${name}`),
+      nativeTaskRef: null,
+      completionGroup: "checks",
+      completionDelivery: { state: "pending", observedByRunId: null },
+      prompt: "work",
+      title: name,
+      model: null,
+      status,
+      result: status === "running" ? null : "Review did not pass.",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: projection.updatedAt,
+      ...extra,
+    });
+    const prompts = (
+      ...turns: ReadonlyArray<ReadonlyArray<OrchestrationV2ThreadProjection["subagents"][number]>>
+    ) =>
+      Effect.gen(function* () {
+        const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        harness.startTurn.mockClear();
+        for (const subagents of turns) {
+          harness.setProjection({ ...projection, subagents });
+          yield* service.start({ threadId: projection.thread.id, runId: projection.runs[0]!.id });
+        }
+        return harness.startTurn.mock.calls.map(([turn]) => turn.message.text);
+      }).pipe(Effect.provide(harness.layer));
+
+    const load = task("load", "running");
+    const read = task("read", "completed", {
+      completionDelivery: { state: "acknowledged", observedByRunId: null },
+    });
+    const other = task("other group", "completed", { completionGroup: "other" });
+    const review = task("review", "completed");
+    const [first, second, third] = yield* prompts(
+      [load, read, other, review],
+      [load, read, other, review],
+      [load, read, other, review, task("docs", "failed")],
+    );
+    expect(first).toContain('- "review" completed (taskId task:review)');
+    expect(first).not.toMatch(/task:(load|read|other)/);
+    expect(second).toBe("What's done?");
+    expect(third).toContain('- "docs" failed (taskId task:docs)');
+    expect(third).not.toContain("task:review");
+    // With nothing running, the group's own report is on its way.
+    expect(yield* prompts([review])).toEqual(["What's done?"]);
+  }),
+);
+
 effectIt.effect("does not start another turn when abandoned-turn cleanup fails", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({

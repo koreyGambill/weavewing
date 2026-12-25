@@ -105,6 +105,7 @@ import {
   conversationTurns,
   makeBriefUpkeepDeliveries,
 } from "./briefUpkeep.ts";
+import { heldResults, heldResultsContext } from "./heldResults.ts";
 import {
   handoffSizing,
   type HandoffSizing,
@@ -623,6 +624,8 @@ export const layer: Layer.Layer<
     );
     const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
     const upkeepDeliveries = makeBriefUpkeepDeliveries();
+    /** Tasks whose held results a lead was told of. After a restart it may hear of one again. */
+    const toldHeldResults = new Set<NodeId>();
     const documentDeliveries = new Map<
       OrchestrationV2ProviderThread["id"],
       { scope: string; receipts: readonly RetainedDelivery[]; nextOffset: number }
@@ -3448,6 +3451,7 @@ export const layer: Layer.Layer<
               deliveredDecisions,
               deliveredGuidanceOrdinal,
               deliveredUpkeep,
+              deliveredHeld,
               replayedCompactionId,
             } = prompt;
             const recordReplay =
@@ -3506,6 +3510,7 @@ export const layer: Layer.Layer<
             acceptDocuments?.();
             // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
             const nativeThreadId = runningProviderThread.nativeThreadRef?.nativeId;
+            for (const { id } of deliveredHeld) toldHeldResults.add(id);
             if (deliveredUpkeep !== undefined) {
               upkeepDeliveries.note(runningProviderThread, {
                 attemptId: attempt.id,
@@ -3843,6 +3848,18 @@ export const layer: Layer.Layer<
                   ),
                 ),
               );
+      const held = !available.lists
+        ? []
+        : yield* projectionStore
+            .getThreadRecords(projection.thread.id, ["subagents"], { omitSettledSubagents: true })
+            .pipe(
+              Effect.map(({ subagents }) => heldResults(subagents, toldHeldResults)),
+              Effect.catch((error) =>
+                Effect.logWarning("Could not read held results for the turn", error).pipe(
+                  Effect.as([]),
+                ),
+              ),
+            );
       // Adapters without their own channel for the owner's notes get them inline, and only where
       // the Weave tools the notes name are attached.
       const channelGuidance =
@@ -4317,6 +4334,7 @@ export const layer: Layer.Layer<
                 questions,
                 deferred || input.resume ? "" : goals,
                 deferred || input.resume ? "" : phaseReport,
+                deferred || input.resume ? "" : heldResultsContext(held),
                 upkeepNote,
                 orderStandingGuidance({
                   guidance,
@@ -4433,6 +4451,7 @@ export const layer: Layer.Layer<
               : { ordinal: recordLatest, fingerprint: recordDelivery.fingerprint },
           deliveredGuidanceOrdinal: guidance === "" ? undefined : recordLatest,
           deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
+          deliveredHeld: deferred || input.resume ? [] : held,
           deliveredUpkeep:
             upkeep === null ? undefined : { windowStart: upkeep.windowStart, stage: upkeep.stage },
         };
