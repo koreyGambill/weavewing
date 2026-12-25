@@ -4,6 +4,7 @@ import type {
   OrchestrationV2NotificationSource,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
+  RunId,
   ThreadId,
 } from "@weave/contracts";
 
@@ -11,6 +12,7 @@ type NotificationOutcome = OrchestrationV2Notification["outcome"];
 
 export type BackgroundWork = {
   readonly label?: string | undefined;
+  readonly runId?: RunId | null | undefined;
 } & (
   | { readonly kind: "subagent"; readonly childThreadId?: ThreadId | undefined }
   | { readonly kind: "command"; readonly exitCode?: number | undefined }
@@ -166,6 +168,10 @@ export function backgroundWorkNotification(
     source: reportsSource([first, ...rest]),
     outcome,
     summary: reportsSummary([first, ...rest]),
+    // Work of several runs has no one run to continue.
+    ...(first.runId != null && rest.every((report) => report.runId === first.runId)
+      ? { startedByRunId: first.runId }
+      : {}),
   };
 }
 

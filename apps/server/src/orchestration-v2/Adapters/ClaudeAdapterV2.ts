@@ -6671,6 +6671,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
         // Roster entries carry only Claude's task id; the timeline item is keyed by the tool call.
         const toolUseIdsByTaskId = yield* Ref.make(new Map<string, string>());
+        const runIdsByTaskId = new Map<string, RunId>();
         const claudeMonitors = yield* Ref.make<{
           readonly calls: ReadonlySet<string>;
           readonly tasks: ReadonlyMap<
@@ -6837,17 +6838,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             updated.delete(message.task_id);
             return updated;
           });
-          const outcome = claudeTaskOutcome(message.status);
-          const label = task?.description;
+          const shared = {
+            label: task?.description,
+            outcome: claudeTaskOutcome(message.status),
+            runId: runIdsByTaskId.get(message.task_id),
+          } as const;
           switch (task?.kind) {
             case "subagent":
-              return { kind: "subagent", label, outcome, childThreadId: task.childThreadId };
+              return { ...shared, kind: "subagent", childThreadId: task.childThreadId };
             case "monitor":
             case "background_task":
-              return { kind: task.kind, label, outcome };
+              return { ...shared, kind: task.kind };
             case "command":
             case undefined:
-              return { kind: "command", label, outcome };
+              return { ...shared, kind: "command" };
           }
         });
         // `end` is the offered wake's last frame once known: its result, or the last frame a user turn absorbed.
@@ -10619,6 +10623,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : undefined),
               outcome: claudeTaskOutcome(message.status),
               childThreadId: registered?.childThreadId,
+              runId: registered?.task.runId,
             });
           }
           if (message.type === "result") {
@@ -10985,6 +10990,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           } else if (message.type === "system" && message.subtype === "task_started") {
             if (!isClaudeNonSubagentTask(message)) {
               return false;
+            }
+            if (input.activeContext !== null) {
+              runIdsByTaskId.set(message.task_id, input.activeContext.input.runId);
+              // Foreground commands never report back, so drop the oldest.
+              if (runIdsByTaskId.size > 1_000)
+                for (const oldest of [...runIdsByTaskId.keys()].slice(0, 500))
+                  runIdsByTaskId.delete(oldest);
             }
             const toolUseId = message.tool_use_id?.trim() || undefined;
             if (toolUseId !== undefined) {
@@ -12174,6 +12186,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   label: registered?.task.title ?? undefined,
                   outcome: claudeTaskOutcome(message.status),
                   childThreadId: registered?.childThreadId,
+                  runId: registered?.task.runId,
                 });
               }
             }

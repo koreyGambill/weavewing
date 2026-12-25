@@ -1982,6 +1982,8 @@ export const OrchestrationV2Notification = Schema.Struct({
   outcome: OrchestrationV2NotificationOutcome,
   summary: TrimmedNonEmptyString,
   detail: Schema.optional(Schema.String),
+  /** The run that began the finished work, when the provider's adapter knows it. */
+  startedByRunId: Schema.optional(RunId),
 });
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
 

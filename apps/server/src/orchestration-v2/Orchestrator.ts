@@ -17675,13 +17675,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const selfQueued = new Set<RunId | null>();
     for (const { runId, notification, delegatedCompletion, senderThreadId } of child.messages) {
       if (delegatedCompletion !== undefined) startedBy.set(runId, delegatedCompletion.parentRunId);
+      else if (notification?.startedByRunId !== undefined)
+        startedBy.set(runId, notification.startedByRunId);
       else if (notification === undefined)
         (senderThreadId === child.thread.id ? selfQueued : askedByOthers).add(runId);
     }
-    // Each run's place, by the run whose work it continues. Most wakes do not record that run. One
-    // candidate is certain for a message the child queued, which joins the sending run's task, and
-    // for a wake in a thread that ran nothing else: an earlier task can leave work running too.
-    // Otherwise both answers stay, as a lost one is worse.
+    // Each run's place, by the run whose work it continues. Where a wake does not record that run,
+    // one candidate is certain for a message the child queued, which joins the sending run's task,
+    // and in a thread that ran nothing else: an earlier task can leave work running too. Otherwise
+    // both answers stay, as a lost one is worse.
     const places = new Map<RunId, RunId>();
     const latestByPlace = new Map<
       RunId,
@@ -17690,7 +17692,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const counted = new Set(succeeded ? [resultRun.id, ...earlierIds] : earlierIds);
     for (const run of taskRuns.toSorted((left, right) => left.ordinal - right.ordinal)) {
       if (run.ordinal > resultRun.ordinal || monitorRunIds.has(run.id)) continue;
-      const known = places.get(run.restartContinuationOfRunId ?? startedBy.get(run.id) ?? run.id);
+      const origin = run.restartContinuationOfRunId ?? startedBy.get(run.id);
       const certain =
         selfQueued.has(run.id) ||
         child.runs.every(
@@ -17699,7 +17701,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       const only =
         certain && new Set(places.values()).size === 1 ? [...places.values()][0] : undefined;
-      const place = askedByOthers.has(run.id) ? run.id : (known ?? only ?? run.id);
+      const continues = origin === undefined ? only : places.get(origin);
+      const place = askedByOthers.has(run.id) ? run.id : (continues ?? run.id);
       places.set(run.id, place);
       if (!counted.has(run.id)) continue;
       // Without provider turns the answers carry no model note; the result run's is added once.

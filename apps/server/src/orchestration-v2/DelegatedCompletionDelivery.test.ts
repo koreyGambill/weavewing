@@ -5031,6 +5031,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       readonly status?: "completed" | "failed";
       /** The run whose sub-helper finished. */
       readonly startedByRun?: RunId;
+      /** The run whose background command finished. */
+      readonly commandOf?: RunId;
       readonly restartOf?: RunId;
     }) {
       const sink = yield* EventSink.EventSinkV2;
@@ -5097,6 +5099,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                       source: { kind: "background_task" as const },
                       outcome: "updated" as const,
                       summary: "Background activity updated",
+                      ...(input.commandOf === undefined ? {} : { startedByRunId: input.commandOf }),
                     },
                   }
                 : {}),
@@ -5300,6 +5303,11 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     it.effect.each([
       { wake: "of unknown origin", expected: ["Tests are running.", "Noted.", "REPORT"] },
       { wake: "for the first run's sub-helper", expected: ["Noted.", "REPORT"] },
+      { wake: "for the first run's own command", expected: ["Noted.", "REPORT"] },
+      {
+        wake: "for a command of another task",
+        expected: ["Tests are running.", "Noted.", "REPORT"],
+      },
       { wake: "continuing the first run after a restart", expected: ["Noted.", "REPORT"] },
     ] as const)("a run $wake replaces no other run's answer in between", ({ wake, expected }) =>
       Effect.gen(function* () {
@@ -5358,9 +5366,13 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           "REPORT",
           wake === "for the first run's sub-helper"
             ? { startedByRun: first.id }
-            : wake === "continuing the first run after a restart"
-              ? { restartOf: first.id }
-              : {},
+            : wake === "for the first run's own command"
+              ? { commandOf: first.id }
+              : wake === "for a command of another task"
+                ? { commandOf: RunId.make("run:elsewhere") }
+                : wake === "continuing the first run after a restart"
+                  ? { restartOf: first.id }
+                  : {},
         );
         yield* turns.command(false);
         yield* orchestrator.recoverDelegatedTasks;
@@ -6431,6 +6443,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               source: { kind: "command" },
               outcome: "completed",
               summary: 'Command "sleep 90" finished',
+              startedByRunId: followupRun.id,
             },
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
@@ -6499,11 +6512,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           );
           const followup = childTasks.find((task) => task.id === followupTaskId);
           assert.equal(followup?.status, "completed");
-          // The original task could have left the work running, so the follow-up's line stays.
-          assert.match(
-            followup?.result ?? "",
-            /^INTERIM\n\nLater answer, written at [^\n]+:\n\nFINAL CHECK-OK$/u,
-          );
+          // The wake that ends the task reports alone; the earlier interim line is not prepended.
+          assert.equal(followup?.result, "FINAL CHECK-OK");
         }),
     );
 

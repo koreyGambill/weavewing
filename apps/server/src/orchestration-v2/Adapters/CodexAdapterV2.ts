@@ -6122,6 +6122,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                                   ? "unknown"
                                   : "failed",
                             exitCode: payload.item.exitCode ?? undefined,
+                            runId: context.projectionRunId,
                           },
                         ]),
                         detail: payload.item.command,
@@ -7528,6 +7529,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         label: codexNativeSubagentLabel(task),
                         outcome: input.status,
                         childThreadId: input.context.subagent.childThreadId,
+                        runId: parent.projectionRunId,
                       },
                     ]),
                   });
