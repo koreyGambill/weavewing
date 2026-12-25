@@ -19,6 +19,7 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import { McpServerRequests } from "../orchestration-v2/McpServerRequests.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+import { GroupService } from "../orchestration-v2/groups/GroupService.ts";
 import { ThreadMarks } from "../threadWorkspace/ThreadMarks.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { ThreadRecord } from "../threadRecord/ThreadRecord.ts";
@@ -56,6 +57,7 @@ import * as Terminal from "../terminal/Manager.ts";
 export const toolHandlerServices = Layer.mergeAll(
   Layer.mock(CommentService.CommentService)({}),
   Layer.mock(McpServerRequests)({}),
+  Layer.mock(GroupService)({}),
   Layer.mock(ThreadRecord)({}),
   Layer.mock(Decisions.Decisions)({}),
   Layer.mock(MonitoringDialogue)({}),

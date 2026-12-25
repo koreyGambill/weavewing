@@ -117,6 +117,8 @@ import * as Guide from "../guide/Guide.ts";
 import * as AnswerHandlers from "./toolkits/answers/handlers.ts";
 import * as FlagHandlers from "./toolkits/flags/handlers.ts";
 import { FlagToolkit } from "./toolkits/flags/tools.ts";
+import * as GoalLookHandlers from "./toolkits/goalLook/handlers.ts";
+import { GoalLookToolkit } from "./toolkits/goalLook/tools.ts";
 import { AnswerToolkit } from "./toolkits/answers/tools.ts";
 import * as CommentHandlers from "./toolkits/comments/handlers.ts";
 import {
@@ -1323,12 +1325,17 @@ const feedPostersOnlyPost = McpServer.visibility(
 /**
  * The one gate for looks-only threads, whichever toolkit registers a tool and wherever it would
  * run: all but `LOOKS_ONLY_TOOLS` is hidden from their lists and refused as not found when called.
+ * A look at a goal has `GOAL_LOOK_TOOL` alone, which nobody else has.
  */
 const looksOnlyThreadsOnlyRead = McpServer.visibility(
   // Untraced: it runs once per registration on every list request.
   Effect.fnUntraced(function* ({ target }: McpServer.MiddlewareOptions) {
     const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-    if (Option.isNone(scope) || scope.value.thread?.looksOnly !== true) return true;
+    const thread = Option.getOrUndefined(scope)?.thread;
+    const looksAtGoal = thread?.looksOnly === true && thread.goalLook !== undefined;
+    if (looksAtGoal || target === McpInvocationContext.GOAL_LOOK_TOOL)
+      return looksAtGoal && target === McpInvocationContext.GOAL_LOOK_TOOL;
+    if (thread?.looksOnly !== true) return true;
     return McpInvocationContext.LOOKS_ONLY_TOOLS.has(
       isLegacyToolAlias(target)
         ? `${CURRENT_TOOL_PREFIX}${target.slice(LEGACY_TOOL_PREFIX.length)}`
@@ -1338,11 +1345,16 @@ const looksOnlyThreadsOnlyRead = McpServer.visibility(
   { global: true },
 );
 
-/** A write by a tool on that list, or by anything it calls, fails instead of reaching the database. */
+/**
+ * A write by a tool on that list, or by anything it calls, fails instead of reaching the database.
+ * `GOAL_LOOK_TOOL` is the one exception, and only where the gate above lets it through.
+ */
 const looksOnlyThreadsNeverWrite = McpServer.middleware(
-  (effect) =>
+  (effect, { target }) =>
     Effect.flatMap(Effect.serviceOption(McpInvocationContext.McpInvocationContext), (scope) =>
-      Option.isSome(scope) && scope.value.thread?.looksOnly === true
+      Option.isSome(scope) &&
+      scope.value.thread?.looksOnly === true &&
+      target !== McpInvocationContext.GOAL_LOOK_TOOL
         ? NodeSqliteClient.strictlyReadOnly(effect)
         : effect,
     ),
@@ -1476,6 +1488,8 @@ export const layerGuideToolkit = toolkitRegistration(GuideToolkit, GuideHandlers
 const layerAnswerToolkit = toolkitRegistration(AnswerToolkit, AnswerHandlers.layer).pipe(
   Layer.provide(questionToolsVisible.layer),
 );
+
+const layerGoalLookToolkit = toolkitRegistration(GoalLookToolkit, GoalLookHandlers.layer);
 
 export const layerFlagToolkit = toolkitRegistration(FlagToolkit, FlagHandlers.layer).pipe(
   Layer.provide(questionToolsVisible.layer),
@@ -1660,6 +1674,7 @@ export const layerTools = Layer.mergeAll(
   layerDecisionToolkit,
   layerAnswerToolkit,
   layerFlagToolkit,
+  layerGoalLookToolkit,
   layerCommentToolkit,
   layerGuideToolkit,
   layerContextRewindToolkit,

@@ -13,6 +13,7 @@ import {
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -23,8 +24,17 @@ import type * as CodexClient from "effect-codex-app-server/client";
 
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
-import { CODEX_LOOKS_ONLY_PROFILE, codexLooksOnlyConfig, findGitFolder } from "./codexLooksOnly.ts";
+import {
+  CODEX_LOOKS_ONLY_PROFILE,
+  codexLooksOnlyConfig,
+  findGitFolder,
+  weaveDataPaths,
+} from "./codexLooksOnly.ts";
 
+const services = Layer.merge(
+  NodeServices.layer,
+  Layer.succeed(HostProcess.HomeDirectory, "/nonexistent/home"),
+);
 const decodeSettings = Schema.decodeEffect(CodexSettings);
 
 const FEATURE_PAGES = [
@@ -261,6 +271,26 @@ describe("Codex threads that may only look", () => {
       // A sandbox mode replaces the profile, and with it the denied paths.
       assert.notProperty(resumed, "sandbox");
 
+      // Codex knows a project by its real path, so a link alone would leave it trusted, and its
+      // AGENTS.md would instruct the look. What else the thread may read is held to the same rules.
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      yield* fs.makeDirectory(`${root}/project`);
+      yield* fs.symlink(`${root}/project`, `${root}/link`);
+      yield* sessions.set({
+        ...grant,
+        looksOnly: { cwd: `${root}/link`, readablePaths: ["/evidence"] },
+      });
+      yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy: ordinaryPolicy });
+      const config = last("thread/start")?.params.config as {
+        projects: Record<string, unknown>;
+        [key: string]: { filesystem?: Record<string, string> };
+      };
+      assert.sameMembers(Object.keys(config.projects), [`${root}/link`, `${root}/project`]);
+      const { filesystem } = config[`permissions.${CODEX_LOOKS_ONLY_PROFILE}`]!;
+      assert.equal(filesystem?.["/evidence/**/.weave/**"], "deny");
+      assert.equal(filesystem?.[`${root}/link/**/.weave/**`], "deny");
+
       const fork = ThreadId.make("thread-looking-fork");
       yield* sessions.set({ ...grant, threadId: fork, looksOnly });
       yield* runtime
@@ -276,12 +306,7 @@ describe("Codex threads that may only look", () => {
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, services, NodeCrypto.layer),
       ),
     ),
   );
@@ -312,12 +337,7 @@ describe("Codex threads that may only look", () => {
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
+        Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer, services, NodeCrypto.layer),
       ),
     ),
   );
@@ -374,7 +394,33 @@ describe("findGitFolder", () => {
         gitFolder: at("main/.git"),
         checkouts: [at("linked"), at("main")],
       });
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.effect("names the Weavewing data a readable workspace would open", () =>
+    Effect.gen(function* () {
+      const { fs, at, write } = yield* folders;
+      const dbPath = at("data/state/statev2.sqlite");
+      const config = { baseDir: at("data"), stateDir: at("data/state"), dbPath };
+      const nested = [at("main/**/.weave/**"), at("results/**/.weave/**")];
+      const readable = [at("main"), at("results")];
+      assert.deepEqual(yield* weaveDataPaths(at("main"), readable, config), nested);
+      yield* write("data/state/statev2.sqlite", "");
+      yield* write("data/state/statev2.sqlite-wal", "");
+      assert.deepEqual(yield* weaveDataPaths(at("main"), readable, config), [
+        ...nested,
+        dbPath,
+        `${dbPath}-wal`,
+      ]);
+      // A project can be pointed at Weavewing's own folder, at one that holds it, or through a link.
+      yield* fs.symlink(at("data"), at("linked-data"));
+      for (const cwd of ["data", "data/state", "linked-data", "."])
+        assert.equal(
+          (yield* weaveDataPaths(at(cwd), [], config).pipe(Effect.flip))._tag,
+          "CodexLooksOnlyDataFolderError",
+          cwd,
+        );
+    }).pipe(Effect.scoped, Effect.provide(services)),
   );
 
   it.effect("opens no repository that does not list the workspace as its worktree", () =>
@@ -390,7 +436,7 @@ describe("findGitFolder", () => {
       for (const workspace of ["direct", "borrowed", "forged"]) {
         assert.isUndefined(yield* findGitFolder(at(workspace)), workspace);
       }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   );
 
   it.effect("says so when .git is a link to another folder", () =>
@@ -400,6 +446,6 @@ describe("findGitFolder", () => {
       yield* fs.symlink(at("main/.git"), at("symlinked/.git"));
       const refused = yield* findGitFolder(at("symlinked")).pipe(Effect.flip);
       assert.equal(refused._tag, "CodexLooksOnlyGitLinkError");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   );
 });

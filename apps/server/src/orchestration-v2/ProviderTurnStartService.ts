@@ -24,6 +24,7 @@ import * as Decisions from "../decisions/Decisions.ts";
 import { NotificationService } from "../notifications/NotificationService.ts";
 import { channelGuidanceDigest, readChannelGuidance } from "../provider/ChannelGuidance.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
+import { isGoalLookThread } from "./groups/goalLookThread.ts";
 import { GroupService } from "./groups/GroupService.ts";
 import {
   goalQuestionContext,
@@ -4298,27 +4299,31 @@ export const layer: Layer.Layer<
         const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
         // The user's standing guidance comes last, so a reminder never follows an exception.
         const assemble = (chatReplay: string, upkeepNote: string, attached = "") =>
-          [
-            historicalBrief,
-            chatReplay,
-            input.history,
-            rewindSummaryContext,
-            sideChatContext,
-            restartNote,
-            newestContext,
-            attached,
-            transferredIdentityDue ? transferredGoalIdentity : "",
-            questions,
-            deferred || input.resume ? "" : goals,
-            deferred || input.resume ? "" : phaseReport,
-            upkeepNote,
-            orderStandingGuidance({
-              guidance,
-              record: recordDelivery,
-              decisions: decisionsContext,
-              exceptions: deferred || input.resume ? "" : (recordPrompt?.exceptions ?? ""),
-            }),
-          ]
+          (isGoalLookThread(projection.thread.id)
+            ? // Agents can write to all the rest, and none may tell a look what to find.
+              [chatReplay, input.history, restartNote]
+            : [
+                historicalBrief,
+                chatReplay,
+                input.history,
+                rewindSummaryContext,
+                sideChatContext,
+                restartNote,
+                newestContext,
+                attached,
+                transferredIdentityDue ? transferredGoalIdentity : "",
+                questions,
+                deferred || input.resume ? "" : goals,
+                deferred || input.resume ? "" : phaseReport,
+                upkeepNote,
+                orderStandingGuidance({
+                  guidance,
+                  record: recordDelivery,
+                  decisions: decisionsContext,
+                  exceptions: deferred || input.resume ? "" : (recordPrompt?.exceptions ?? ""),
+                }),
+              ]
+          )
             .filter((part) => part !== "")
             .join("\n\n");
         // A retry delta can carry only runs after compaction, leaving the earlier chat due.

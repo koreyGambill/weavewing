@@ -30,6 +30,7 @@ import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as AttachmentClaims from "./AttachmentClaims.ts";
+import { isGoalLookThread } from "./groups/goalLookThread.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -45,6 +46,7 @@ export function dispatchWasNotAccepted(
     case "OrchestratorCommandPreviouslyRejectedError":
     case "OrchestratorCommandIdConflictError":
     case "OrchestratorSubagentThreadReadOnlyError":
+    case "OrchestratorGoalLookClosedError":
     case "OrchestratorThreadAboveModeLimitError":
     case "OrchestratorApprovalWaitingError":
     case "OrchestratorProviderSelectionBusyError":
@@ -252,6 +254,13 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       commandType: command.type,
       field: "looksOnly",
     });
+  if (command.type === "thread.create" && command.goalLook !== undefined)
+    return yield* new ThreadMessageIntakeServerFieldError({
+      commandType: command.type,
+      field: "goalLook",
+    });
+  if (command.type === "message.dispatch" && isGoalLookThread(command.threadId))
+    return yield* new Orchestrator.OrchestratorGoalLookClosedError(command);
   if (command.type === "thread.fork" && command.comment !== undefined)
     return yield* new ThreadMessageIntakeServerFieldError({
       commandType: command.type,

@@ -7026,7 +7026,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             const threadRows = yield* sql<{ readonly side_chat: number | null }>`
           SELECT COALESCE(
             json_extract(payload_json, '$.lineage.sideChat'),
-            json_extract(payload_json, '$.lineage.commentAnswerer')
+            json_extract(payload_json, '$.lineage.commentAnswerer'),
+            json_type(payload_json, '$.looksOnly') IS NOT NULL
           ) AS side_chat
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} LIMIT 1`;
             if (threadRows[0] === undefined) {

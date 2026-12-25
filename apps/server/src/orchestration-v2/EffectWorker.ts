@@ -34,6 +34,8 @@ import * as MessageSummaryService from "./MessageSummaryService.ts";
 import * as CommentService from "../comments/CommentService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { isGoalLookThread } from "./groups/goalLookThread.ts";
+import { isLookAwaited } from "./groups/GroupStore.ts";
 import { isOverrideSteer } from "./overrideSteer.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
@@ -136,12 +138,30 @@ export const layerExecutor: Layer.Layer<
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    const startRun = (
+    const sql = yield* SqlClient.SqlClient;
+    /** Whether the run is one of a look at a goal that nobody waits for any more. It is then ended. */
+    const endedStaleLook = Effect.fn("OrchestrationEffectExecutorV2.endedStaleLook")(function* (
+      effect: EffectOutbox.OrchestrationEffectV2,
+      runId: RunId,
+    ) {
+      const { threadId } = effect;
+      if (!isGoalLookThread(threadId) || (yield* isLookAwaited(sql, threadId))) return false;
+      yield* threads.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(`${effect.id}:stale-look`),
+        threadId,
+        runId,
+        reason: "Nobody waits for this look any more.",
+      });
+      return true;
+    });
+    const startRun = Effect.fnUntraced(function* (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
-    ) =>
-      providerTurnStart
+    ) {
+      if (yield* endedStaleLook(effect, runId)) return;
+      yield* providerTurnStart
         .start({
           threadId: effect.threadId,
           runId,
@@ -179,6 +199,7 @@ export const layerExecutor: Layer.Layer<
               ),
           ),
         );
+    });
     return OrchestrationEffectExecutorV2.of({
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;

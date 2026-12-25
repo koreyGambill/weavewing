@@ -369,6 +369,8 @@ export const GoalPendingLook = Schema.Struct({
   dueAt: IsoDateTime,
   /** Absent while it waits. */
   startedAt: Schema.optionalKey(IsoDateTime),
+  /** An agent reopened the goal while this doubt was open, and the user was told. */
+  reopened: Schema.optionalKey(Schema.Boolean),
 });
 export type GoalPendingLook = typeof GoalPendingLook.Type;
 
@@ -377,6 +379,11 @@ const KeepCheckingFields = {
   promise: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
   /** Where to look for it. */
   look: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  /**
+   * One folder or file with results that a look may read beside the project, such as the nightly
+   * check's. Only the user names it.
+   */
+  results: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
   /** The last day with a daily look. */
   until: CalendarDate,
 };
@@ -390,6 +397,12 @@ export const GoalKeepChecking = Schema.Struct({
   /** New whenever the user starts it over, so nothing from before counts. */
   id: GoalLookId,
   ...KeepCheckingFields,
+  /** The goal's name when the user started this, so that a later rename changes no post about it. */
+  goalName: Schema.optionalKey(Schema.String),
+  /** Where `results` led when the user started this. A look is refused once it leads elsewhere. */
+  resultsTarget: Schema.optionalKey(Schema.String),
+  /** The project's folder when the user started this. A look is refused once it is another. */
+  projectPath: Schema.optionalKey(Schema.String),
   state: Schema.Literals(["quiet", "second-look", "wrong", "unsure", "paused"]),
   /** The day the state began. */
   since: CalendarDate,
@@ -855,7 +868,7 @@ export const GroupCommand = Schema.Union([
   }),
   /**
    * From the user alone, like the two below. Starts the daily look at a finished goal. With the
-   * same promise and look it only moves the end of a running one; otherwise it starts over.
+   * same promise, look and results it only moves the end of a running one; otherwise it starts over.
    */
   Schema.Struct({
     type: Schema.Literal("group.keep-checking"),
@@ -1156,6 +1169,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "checking-user-only",
     "checking-goal-not-done",
     "checking-until-past",
+    "checking-results-missing",
     "checking-already",
     "checking-not-found",
     "checking-not-wrong",
@@ -1249,6 +1263,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Only a finished goal can be kept checked.";
       case "checking-until-past":
         return "Choose an end date that is today or later.";
+      case "checking-results-missing":
+        return "Choose a results folder or file that exists, by its full path.";
       case "checking-already":
         return "This goal is already being checked.";
       case "checking-not-found":

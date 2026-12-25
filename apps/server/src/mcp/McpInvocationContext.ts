@@ -6,6 +6,7 @@ import {
   PreviewAutomationUnavailableError,
   type ProviderInstanceId,
   type ProviderInteractionMode,
+  type OrchestrationV2GoalLook,
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
   type ThreadId,
@@ -50,6 +51,9 @@ export const LOOKS_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "weave_thread_search",
 ]);
 
+/** The one tool a look at a goal may call, and no other thread sees. It records that look's answer. */
+export const GOAL_LOOK_TOOL = "report_goal_look";
+
 export interface McpThreadCaller {
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
@@ -58,6 +62,8 @@ export interface McpThreadCaller {
   readonly subagent?: boolean;
   /** The thread may look but not touch, so `McpHttpServer` lets it call only `LOOKS_ONLY_TOOLS`. */
   readonly looksOnly?: boolean;
+  /** The one look at a goal this thread was started for. It may then call only `GOAL_LOOK_TOOL`. */
+  readonly goalLook?: OrchestrationV2GoalLook | undefined;
 }
 
 export interface McpClientCaller {

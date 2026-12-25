@@ -12,11 +12,11 @@ import {
 } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import {
+  checkingAfterStatus,
   decideChecking,
   planLook,
   recordLookAnswer,
   type CheckingClock,
-  type CheckingNews,
 } from "./keepChecking.ts";
 
 const INPUT = {
@@ -70,7 +70,7 @@ const falseAlarm = (reason: string) =>
 /** One goal's stored state with the steps a server takes on it. */
 class Watch {
   state: GoalKeepChecking | undefined;
-  readonly told: CheckingNews[] = [];
+  readonly told: ("wrong" | "unsure")[] = [];
   readonly looks: string[] = [];
   constructor(state: GoalKeepChecking = watched) {
     this.state = state;
@@ -121,37 +121,38 @@ class Watch {
   }
 }
 
-const rows: ReadonlyArray<[string, (s: Watch) => void, GoalKeepChecking["state"], CheckingNews[]]> =
+const rows: ReadonlyArray<
+  [string, (s: Watch) => void, GoalKeepChecking["state"], ("wrong" | "unsure")[]]
+> = [
+  ["a clear day", (s) => s.day(1, "fine"), "quiet", []],
+  ["a first look alone", (s) => s.day(1, "wrong"), "second-look", []],
+  ["a second look that agrees", (s) => s.day(1, "wrong", "wrong"), "wrong", ["wrong"]],
+  ["a second look that disagrees", (s) => s.day(1, "wrong", "fine"), "quiet", []],
+  ["a second look that cannot tell", (s) => s.day(1, "wrong", "unsure"), "quiet", []],
+  ["two days not sure", (s) => [1, 2].forEach((n) => s.day(n, "unsure")), "quiet", []],
   [
-    ["a clear day", (s) => s.day(1, "fine"), "quiet", []],
-    ["a first look alone", (s) => s.day(1, "wrong"), "second-look", []],
-    ["a second look that agrees", (s) => s.day(1, "wrong", "wrong"), "wrong", ["wrong"]],
-    ["a second look that disagrees", (s) => s.day(1, "wrong", "fine"), "quiet", []],
-    ["a second look that cannot tell", (s) => s.day(1, "wrong", "unsure"), "quiet", []],
-    ["two days not sure", (s) => [1, 2].forEach((n) => s.day(n, "unsure")), "quiet", []],
-    [
-      "a week not sure",
-      (s) => [1, 2, 3, 4, 5, 6, 7].forEach((n) => s.day(n, "unsure")),
-      "unsure",
-      ["unsure"],
-    ],
-    [
-      "a red goal still wrong, then not sure for days",
-      (s) => (
-        s.day(1, "wrong", "wrong"),
-        s.day(2, "wrong"),
-        [3, 4, 5, 6].forEach((n) => s.day(n, "unsure"))
-      ),
-      "wrong",
-      ["wrong"],
-    ],
-    [
-      "a red goal found well",
-      (s) => (s.day(1, "wrong", "wrong"), s.day(2, "fine")),
-      "quiet",
-      ["wrong"],
-    ],
-  ];
+    "a week not sure",
+    (s) => [1, 2, 3, 4, 5, 6, 7].forEach((n) => s.day(n, "unsure")),
+    "unsure",
+    ["unsure"],
+  ],
+  [
+    "a red goal still wrong, then not sure for days",
+    (s) => (
+      s.day(1, "wrong", "wrong"),
+      s.day(2, "wrong"),
+      [3, 4, 5, 6].forEach((n) => s.day(n, "unsure"))
+    ),
+    "wrong",
+    ["wrong"],
+  ],
+  [
+    "a red goal found well",
+    (s) => (s.day(1, "wrong", "wrong"), s.day(2, "fine")),
+    "quiet",
+    ["wrong"],
+  ],
+];
 it.each(rows)("%s", (_name, play, state, told) => {
   const watch = new Watch();
   play(watch);
@@ -424,4 +425,90 @@ it("only the user starts, stops or corrects, and only on a finished goal", () =>
   assert.equal(none.send(starts({ until: day(0) }), clock(1)), "checking-until-past");
   assert.equal(none.send(stops, clock(1)), "checking-not-found");
   assert.equal(none.send(falseAlarm("Not true"), clock(1)), "checking-not-found");
+});
+
+it("a clock set back starts the check over, whatever the wrong days had made of it", () => {
+  const red = (n: number) => (watch: Watch) => watch.day(n, "wrong", "wrong");
+  const says = (n: number, reason: string) => (watch: Watch) =>
+    watch.send(falseAlarm(reason), clock(n, "14:00"));
+  for (const before of [
+    [red(20)],
+    // A real red from before the jump, once pushed out of the shown days and once called false there.
+    [red(2), (watch: Watch) => watch.day(25, "fine")],
+    [red(2), (watch: Watch) => watch.day(12, "fine"), red(13), says(13, "Later")],
+    [(watch: Watch) => watch.day(5, "fine"), (watch: Watch) => watch.day(20, "wrong")],
+  ]) {
+    const watch = new Watch();
+    for (const step of before) step(watch);
+    const { looks } = watch;
+    looks.length = 0;
+    watch.tick(clock(5, "14:00"));
+    const { state, since, days, answers, falseAlarms } = watch.state!;
+    assert.deepEqual(
+      { state, since, days, answers, falseAlarms },
+      { state: "quiet", since: day(5), days: [], answers: [], falseAlarms: [] },
+    );
+    // It looks at once, and what is really wrong is red again after two looks.
+    assert.deepEqual(looks, ["first"]);
+    watch.say("wrong", clock(5, "14:02"));
+    assert.equal(watch.state!.state, "second-look");
+    watch.tick(clock(5, "15:02"));
+    watch.say("wrong", clock(5, "15:04"));
+    assert.equal(watch.state!.state, "wrong");
+  }
+});
+
+it("a clock set back keeps a false alarm the user gave before it jumped", () => {
+  const watch = new Watch();
+  watch.day(2, "wrong", "wrong");
+  watch.send(falseAlarm("The test's own file"), clock(2, "14:00"));
+  watch.day(20, "fine");
+  watch.tick(clock(5));
+  assert.deepEqual(
+    watch.state!.falseAlarms.map(({ reason }) => reason),
+    ["The test's own file"],
+  );
+});
+
+it("finishing a goal again and again starts no more than one look an hour", () => {
+  const watch = new Watch();
+  watch.tick(clock(1));
+  for (const minute of ["01", "02", "03"]) {
+    const at = clock(1, `06:${minute}`);
+    for (const isDone of [false, true])
+      watch.state = checkingAfterStatus(watch.state!, isDone, at.now, freshId(), false);
+    assert.equal(watch.tick(at), "wait");
+  }
+  watch.tick(clock(1, "07:00"));
+  assert.deepEqual(watch.looks, ["first", "first"]);
+});
+
+it("keeps the goal's name and the results folder as they were when the user started it", () => {
+  const watch = new Watch();
+  watch.state = undefined;
+  const command = { ...starts(), results: "/results/latest" };
+  const start = (resultsTarget: string, name: string, projectPath = "/project") => {
+    const decided = decideChecking({
+      command,
+      actor: { kind: "user" },
+      goal: { ...goal, name, ...(watch.state === undefined ? {} : { keepChecking: watch.state }) },
+      clock: clock(1),
+      freshId,
+      resultsTarget,
+      projectPath,
+    });
+    if (isGroupError(decided)) return decided.reason;
+    watch.state = decided.after ?? undefined;
+  };
+  start("/results/1", "It\u202e is\u200b fast\n");
+  assert.equal(watch.state!.goalName, "It is fast");
+  assert.equal(watch.state!.resultsTarget, "/results/1");
+  const { id } = watch.state!;
+  assert.equal(start("/results/1", "Renamed"), "checking-already");
+  // Starting it again is how the user accepts another folder.
+  start("/results/2", "Renamed");
+  assert.notEqual(watch.state!.id, id);
+  assert.equal(watch.state!.resultsTarget, "/results/2");
+  start("/results/2", "Renamed", "/elsewhere");
+  assert.equal(watch.state!.projectPath, "/elsewhere");
 });

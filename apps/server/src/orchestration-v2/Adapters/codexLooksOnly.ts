@@ -5,6 +5,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import type { ServerConfig } from "../../config.ts";
+import { opensWeaveData } from "../weaveDataFolders.ts";
+
 /** The Codex permission profile a looks-only thread runs under. */
 export const CODEX_LOOKS_ONLY_PROFILE = "weave_looks_only";
 
@@ -112,6 +115,38 @@ export const findGitFolder = Effect.fn("findGitFolder")(function* (cwd: string) 
       ? { gitFolder: common, checkouts: [folder, path.dirname(common)] }
       : undefined;
   }
+});
+
+export class CodexLooksOnlyDataFolderError extends Schema.TaggedError<CodexLooksOnlyDataFolderError>()(
+  "CodexLooksOnlyDataFolderError",
+  { path: Schema.String },
+) {
+  override get message(): string {
+    return "This thread may only look at its workspace, and that would open Weavewing's own data. Give it another project folder.";
+  }
+}
+
+/**
+ * Weavewing data that no readable folder may open: what a development server keeps in any checkout
+ * inside one, and this server's own database. A path needs to exist, or the sandbox cannot cover it.
+ * The patterns are matched when a command starts, so that command can read a `.weave` folder which
+ * is created while it runs.
+ */
+export const weaveDataPaths = Effect.fn("weaveDataPaths")(function* (
+  cwd: string,
+  readablePaths: ReadonlyArray<string>,
+  config: Pick<ServerConfig["Service"], "baseDir" | "stateDir" | "dbPath">,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const workspace = yield* fs.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
+  if (yield* opensWeaveData(workspace, config))
+    return yield* new CodexLooksOnlyDataFolderError({ path: cwd });
+  const { dbPath } = config;
+  const files = yield* Effect.filter([dbPath, `${dbPath}-wal`, `${dbPath}-shm`], (file) =>
+    fs.exists(file).pipe(Effect.orElseSucceed(() => false)),
+  );
+  return [...readablePaths.map((folder) => path.join(folder, "**", ".weave", "**")), ...files];
 });
 
 /** Codex runs itself inside its sandbox, so the sandbox has to see the program. */

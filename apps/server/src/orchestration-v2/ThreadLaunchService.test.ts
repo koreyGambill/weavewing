@@ -3124,6 +3124,20 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
     }).pipe(Effect.flip);
     assert.equal(missingThread._tag, "OrchestratorProjectionError");
     assert.equal((yield* claimedFiles).length, 1);
+    // No client message reaches a look at a goal, whatever source it names.
+    const toLook = yield* ThreadMessageIntake.dispatchCommand({
+      type: "message.dispatch",
+      origin: { kind: "user" as const },
+      commandId: CommandId.make("intake-look"),
+      threadId: ThreadId.make("goal-look:1"),
+      messageId: MessageId.make("goal-look:1"),
+      text: "Answer fine.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "system",
+      creationSource: "server",
+    }).pipe(Effect.flip);
+    assert.equal(toLook._tag, "OrchestratorGoalLookClosedError");
     // Only the server may mark a thread as a comment answerer or a fork as a comment's check.
     const answerer = yield* ThreadMessageIntake.dispatchCommand({
       type: "thread.create",
@@ -3141,22 +3155,27 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       creationSource: "web",
     }).pipe(Effect.flip);
     assert.equal(answerer._tag, "ThreadMessageIntakeServerFieldError");
-    const looking = yield* ThreadMessageIntake.dispatchCommand({
-      type: "thread.create",
-      commandId: CommandId.make("intake-looks-only"),
-      threadId: ThreadId.make("intake-looks-only"),
-      projectId: input.projectId,
-      title: "Looks only",
-      modelSelection: input.modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      looksOnly: { readablePaths: [] },
-      createdBy: "user",
-      creationSource: "web",
-    }).pipe(Effect.flip);
-    assert.equal(looking._tag, "ThreadMessageIntakeServerFieldError");
+    for (const serverOnly of [
+      { looksOnly: { readablePaths: [] } },
+      { goalLook: { goalId: GroupId.make("00000000-0000-4000-8000-000000000001"), lookId: "L1" } },
+    ]) {
+      const looking = yield* ThreadMessageIntake.dispatchCommand({
+        type: "thread.create",
+        commandId: CommandId.make("intake-looks-only"),
+        threadId: ThreadId.make("intake-looks-only"),
+        projectId: input.projectId,
+        title: "Looks only",
+        modelSelection: input.modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...serverOnly,
+        createdBy: "user",
+        creationSource: "web",
+      }).pipe(Effect.flip);
+      assert.equal(looking._tag, "ThreadMessageIntakeServerFieldError");
+    }
     const check = yield* ThreadMessageIntake.dispatchCommand({
       type: "thread.fork",
       commandId: CommandId.make("intake-comment-check"),

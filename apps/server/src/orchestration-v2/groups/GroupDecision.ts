@@ -949,6 +949,7 @@ export class GroupDecision {
                     isDone,
                     this.now,
                     context.freshId,
+                    context.actor.kind === "user",
                   ),
                 }
               : {}),

@@ -4547,7 +4547,7 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
     yield* at(2, 14);
     const { look } = yield* groups.takeDueLook(second);
     assert.equal(look?.look, "second");
-    assert.equal((yield* say(look!.id, "wrong")).news, "wrong");
+    assert.equal((yield* say(look!.id, "wrong")).kind, "recorded");
     assert.equal((yield* watch)?.state, "wrong");
     yield* run({ type: "group.false-alarm", groupId: second, reason: "The test's own file" });
     assert.equal((yield* watch)?.state, "quiet");
@@ -4626,9 +4626,12 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
     yield* setStatus("active");
     assert.equal((yield* say(stale.id, "wrong")).kind, "late");
     yield* setStatus("done");
+    // Not before an hour after the last one started.
+    assert.equal(yield* take, undefined);
+    yield* at(2, 15);
     const fresh = (yield* take)!;
     assert.equal((yield* say(stale.id, "wrong")).kind, "late");
-    assert.equal((yield* say(fresh.id, "wrong")).news, "wrong");
+    assert.equal((yield* say(fresh.id, "wrong")).kind, "recorded");
 
     yield* setStatus("active");
     assert.equal((yield* watch)?.state, "wrong");
@@ -4646,11 +4649,14 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
       ["2026-12-02 wrong", "2026-12-07 unsure", "2026-12-08 fine"],
     );
 
-    // Only an agent that drops a red goal is on record for it.
+    // An agent that drops a goal the user keeps checked is on record for it.
     const user = { kind: "user" } as const;
-    for (const [state, actor, steps] of [
-      ["quiet", asLead, 0],
-      ["wrong", user, 0],
+    const told: { thread: string; wasRed: number }[] = [];
+    for (const [state, actor, wasRed] of [
+      ["wrong", user, undefined],
+      // Two false alarms had ended this one already.
+      ["paused", asLead, undefined],
+      ["second-look", asLead, 0],
       ["wrong", asLead, 1],
     ] as const) {
       yield* sql`UPDATE orchestration_group_projection
@@ -4658,14 +4664,75 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
         WHERE group_id = ${second}`;
       yield* run({ type: "group.set-status", groupId: second, status: "dropped" }, actor);
       assert.equal(yield* watch, undefined);
-      const told = yield* sql<{ readonly thread: string }>`
-        SELECT json_extract(actor_json, '$.threadId') AS thread FROM orchestration_group_events
-        WHERE json_extract(payload_json, '$.checking.step') = 'removed-while-wrong'
-      `;
-      assert.deepEqual(told, steps === 0 ? [] : [{ thread: asLead.threadId }]);
+      if (wasRed !== undefined) told.push({ thread: asLead.threadId, wasRed });
+      assert.deepEqual(
+        yield* sql`
+          SELECT json_extract(actor_json, '$.threadId') AS thread,
+            json_extract(payload_json, '$.checking.news.wasRed') AS "wasRed"
+          FROM orchestration_group_events
+          WHERE json_extract(payload_json, '$.checking.step') = 'removed' ORDER BY sequence
+        `,
+        told,
+      );
       yield* setStatus("done");
       yield* run({ type: "group.keep-checking", groupId: second, ...checking });
     }
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("leaves one post when an agent reopens a goal with an open doubt", () =>
+  Effect.gen(function* () {
+    const groups = yield* seedCurationGoals();
+    const sql = yield* SqlClient.SqlClient;
+    let count = 0;
+    const run = (command: GroupCommand, actor?: GroupMembershipActor) =>
+      groups.dispatch(
+        { commandId: CommandId.make(`doubt-${++count}`), commands: [command] },
+        actor,
+      );
+    const reopen = (actor?: GroupMembershipActor) =>
+      Effect.gen(function* () {
+        for (const status of ["active", "done"] as const)
+          yield* run({ type: "group.set-status", groupId: second, status }, actor);
+      });
+    const news = sql<{ readonly kind: string; readonly thread: string }>`
+      SELECT json_extract(payload_json, '$.checking.news.kind') AS kind,
+        json_extract(payload_json, '$.checking.news.threadId') AS thread
+      FROM orchestration_group_events WHERE json_type(payload_json, '$.checking.news') IS NOT NULL
+      ORDER BY sequence
+    `;
+    const say = Effect.gen(function* () {
+      const { look } = yield* groups.takeDueLook(second);
+      yield* groups.answerLook(second, {
+        lookId: look!.id,
+        verdict: "wrong",
+        sentence: "Seen.",
+        evidence: [],
+      });
+    });
+    yield* at(2, 12);
+    yield* run({ type: "group.set-status", groupId: second, status: "done" });
+    yield* run({ type: "group.keep-checking", groupId: second, ...checking });
+    // Nothing is found yet, so nothing goes unseen.
+    yield* reopen(asLead);
+    yield* say;
+    yield* reopen();
+    assert.lengthOf(yield* news, 0);
+    // The second look is due, then running.
+    yield* reopen(asLead);
+    yield* at(2, 14);
+    yield* groups.takeDueLook(second);
+    yield* reopen(asLead);
+    const reopened = { kind: "reopened", thread: asLead.threadId };
+    assert.deepEqual(yield* news, [reopened]);
+    // Once it is red, the user knows.
+    yield* at(2, 16);
+    yield* say;
+    yield* reopen(asLead);
+    assert.deepEqual(
+      (yield* news).map(({ kind }) => kind),
+      ["reopened", "wrong"],
+    );
   }).pipe(Effect.provide(layer)),
 );
 

@@ -22,6 +22,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  GroupId,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -2937,6 +2938,10 @@ it.effect(
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const registry = yield* McpSessionRegistry.McpSessionRegistry;
         const now = yield* DateTime.now;
+        const goalLook = {
+          goalId: GroupId.make("00000000-0000-4000-8000-000000000001"),
+          lookId: "L1",
+        };
         const open = Effect.fnUntraced(function* (name: string, looksOnly: boolean) {
           const threadId = ThreadId.make(`thread-provider-session-manager-${name}`);
           const providerSessionId = yield* idAllocator.allocate.providerSession({
@@ -2949,7 +2954,11 @@ it.effect(
               looksOnly
                 ? {
                     ...created,
-                    payload: { ...created.payload, looksOnly: { readablePaths: ["/evidence"] } },
+                    payload: {
+                      ...created.payload,
+                      looksOnly: { readablePaths: ["/evidence"] },
+                      lineage: { ...created.payload.lineage, goalLook },
+                    },
                   }
                 : created,
             ],
@@ -2962,6 +2971,7 @@ it.effect(
           return {
             servers: config?.tools?.servers.map((server) => server.name),
             looksOnly: scope?.thread.looksOnly,
+            goalLook: scope?.thread.goalLook,
             readable: config?.looksOnly,
             acting: ["preview", "device", "questions"].filter((capability) =>
               scope?.capabilities.has(capability as McpInvocationContext.McpCapability),
@@ -2971,12 +2981,14 @@ it.effect(
         assert.deepEqual(yield* open("ordinary", false), {
           servers: ["user-server"],
           looksOnly: false,
+          goalLook: undefined,
           readable: undefined,
           acting: ["preview", "questions"],
         });
         const looking = {
           servers: [],
           looksOnly: true,
+          goalLook,
           readable: { cwd: runtimePolicy.cwd, readablePaths: ["/evidence"] },
           acting: [],
         };
