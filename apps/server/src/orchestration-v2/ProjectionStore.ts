@@ -828,13 +828,16 @@ export interface ProjectionStoreV2Shape {
       | "subagents"
       | "providerSessions"
       | "providerThreads"
-      | "providerTurns"
       | "messages"
       | "checkpointScopes"
       | "contextHandoffs"
       | "contextTransfers"
       | "turnItems"
     > & {
+      /** Without the two large fields a start never reads; only running turns still hold them. */
+      readonly providerTurns: ReadonlyArray<
+        Omit<OrchestrationV2ProviderTurn, "contextBreakdown" | "turnTokenUsage">
+      >;
       readonly hasConversation: boolean;
       /**
        * The latest user-typed message before this run's input, read only while a thread
@@ -5949,7 +5952,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               WHERE thread_id = ${threadId} ORDER BY COALESCE(first_run_ordinal, 0), provider_thread_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeProviderThreadPayload, threadId)));
             const providerTurns = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_provider_turns
+              -- A turn still marked running can be written back, so it keeps every field.
+              SELECT CASE WHEN status = 'running' THEN payload_json
+                ELSE json_remove(payload_json, '$.contextBreakdown', '$.turnTokenUsage') END AS payload_json
+              FROM orchestration_v2_projection_provider_turns
               WHERE thread_id = ${threadId} ORDER BY provider_thread_id ASC, ordinal ASC
             `.pipe(Effect.flatMap(decodeRows(decodeProviderTurnPayload, threadId)));
             const checkpointScopes = yield* sql<PayloadRow>`
@@ -5962,7 +5968,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             `.pipe(Effect.flatMap(decodeRows(decodeContextHandoffPayload, threadId)));
             const contextTransfers = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_context_transfers
-              WHERE source_thread_id = ${threadId} OR target_thread_id = ${threadId} ORDER BY rowid ASC
+              -- Forks either way and what the handoffs name; most rows are delegated tasks' and unread.
+              WHERE (source_thread_id = ${threadId} OR target_thread_id = ${threadId})
+                AND (type = 'fork' OR context_transfer_id IN ${sql.in(contextHandoffs.flatMap((handoff) => (handoff.transferId == null ? [] : [handoff.transferId])))}) ORDER BY rowid ASC
             `.pipe(Effect.flatMap(decodeRows(decodeContextTransferPayload, threadId)));
             const turnItems = yield* sql<PayloadRow>`
               SELECT payload_json FROM orchestration_v2_projection_turn_items
