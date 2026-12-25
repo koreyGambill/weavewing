@@ -110,7 +110,13 @@ The pipeline stages packages and previous draft downloads in a private temporary
 Plan and draft runs discard those files when the publication step exits, including on errors.
 A plan leaves no installable packages. Use a draft to retain the packages on GitHub.
 Promotion removes its downloads when it exits. If the build stops before publication or the
-runner is killed, check for abandoned staging directories as described above.
+runner is killed, look in the release host’s temporary directory (usually `/tmp`).
+Build directories start with `weavewing-release-` and promotion downloads with
+`weavewing-promote-`. Match the exact path to the run’s build arguments or logs.
+Check the parent and child runs with `sparkwing runs status --run <id>`. Remove only
+a directory you can identify as abandoned after both runs and all processes using
+it have stopped. If ownership is unclear, leave it in place.
+
 Windows native checks copy the NSIS staging payload to a
 new Windows temporary directory and run its native probes and CLI smoke there.
 They do not execute NSIS registration because it could replace an existing app.
