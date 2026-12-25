@@ -13,6 +13,7 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
+import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1042,6 +1043,9 @@ export const make = Effect.gen(function* () {
         if (Option.isSome(previous) && previous.value.request.type === "provider-runtime.continue")
           processLossCount += previous.value.request.processLossCount ?? 0;
       }
+      const endedJobs = projection.providerThreads.flatMap(
+        (row) => row.pendingBackgroundTasks ?? [],
+      );
       const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = continuationRun
         ? [
             {
@@ -1055,7 +1059,19 @@ export const make = Effect.gen(function* () {
               },
             },
           ]
-        : [];
+        : projection.thread.lineage?.relationshipToParent === "subagent" &&
+            endedJobs.length > 0 &&
+            !backgroundWorkHoldsCompletion(endedJobs)
+          ? [
+              // Its jobs kept a finished helper open, and the restart ended them.
+              {
+                id: `effect:${commandId}:delegated-tasks.settle`,
+                commandId,
+                threadId: projection.thread.id,
+                request: { type: "delegated-tasks.settle", scope: "delivery" },
+              },
+            ]
+          : [];
       const stoppedSessions = projection.providerSessions.filter(
         (candidate) => candidate.status !== "stopped" && candidate.status !== "error",
       ).length;

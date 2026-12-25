@@ -797,7 +797,10 @@ it.effect.each([
                   processLossCount: trigger === "shutdown" ? 0 : 1,
                 },
               ]
-            : [],
+            : // Its unawaited job kept the finished helper open until the restart ended it.
+              delegated
+              ? [{ type: "delegated-tasks.settle", scope: "delivery" }]
+              : [],
         );
         assert.lengthOf(commits, 1);
         const events = commits[0]!.events;

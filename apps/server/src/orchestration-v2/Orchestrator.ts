@@ -20309,16 +20309,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandId: CommandId.make(`command:system:jobs-ended:${event.id}`),
           threadId: event.threadId,
           basis: "delivery",
-        }).pipe(
-          Effect.delay("30 seconds"),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to settle a child after its last job ended", {
-              threadId: event.threadId,
-              cause,
-            }),
-          ),
-          Effect.forkScoped,
-        ),
+        }).pipe(Effect.delay("30 seconds"), Effect.ignore({ log: true }), Effect.forkScoped),
       ),
       Effect.forkScoped,
     );
