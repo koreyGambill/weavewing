@@ -1190,14 +1190,16 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
     props.collapsible !== false && hasVisibleBody,
   );
   const isCollapsed = canCollapse && !expanded;
-  const showCollapseControl = canCollapse;
 
   return (
-    <div>
+    <div className="group/fold" data-tall-fold="" data-tall={canCollapse ? "" : undefined}>
       {hasVisibleBody ? (
         <div
           ref={revealRef}
-          className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
+          className={cn(
+            "relative",
+            !expanded && "group-data-tall/fold:max-h-44 group-data-tall/fold:overflow-hidden",
+          )}
           data-user-message-body="true"
           data-thread-find-text="true"
           data-thread-find-fold={isCollapsed ? "" : undefined}
@@ -1223,23 +1225,22 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
           </div>
         </div>
       ) : null}
-      {showCollapseControl ? (
-        <div className="mt-1.5 flex items-center justify-end gap-2" data-user-message-footer="true">
-          {showCollapseControl ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost-muted"
-              aria-expanded={expanded}
-              data-scroll-anchor-ignore
-              onClick={() => setExpanded((value) => !value)}
-              className="-ml-1"
-            >
-              {expanded ? "Show less" : "Show full message"}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <div
+        className="mt-1.5 hidden items-center justify-end gap-2 group-data-tall/fold:flex"
+        data-user-message-footer="true"
+      >
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={expanded}
+          data-scroll-anchor-ignore
+          onClick={() => setExpanded((value) => !value)}
+          className="-ml-1"
+        >
+          {expanded ? "Show less" : "Show full message"}
+        </Button>
+      </div>
     </div>
   );
 });

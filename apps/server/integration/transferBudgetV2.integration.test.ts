@@ -547,6 +547,30 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
 
           // The transfer thread plus the long-turn thread.
           const earlierThreads = decodedShell.threads.length + 1;
+          // Too many events to replay, but only these two threads changed, so only they are sent.
+          assert.isAbove((yield* readShell("")).snapshotSequence - sequence, 1_000);
+          yield* decodeShellResumable(
+            decoded(yield* get(`/api/orchestration/shell?${clientShellResumeQuery(sequence)}`)),
+          );
+          const longGapResume = yield* open({
+            shell: true,
+            afterSequence: sequence,
+            httpSnapshotFallback: true,
+          });
+          assert.deepEqual(longGapResume.kinds, [
+            "thread.updated",
+            "thread.updated",
+            "synchronized",
+          ]);
+          const currentThreads = (yield* decodeShellSnapshot(
+            decoded(yield* get("/api/orchestration/shell")),
+          )).threads;
+          assert.sameDeepMembers(
+            longGapResume.items.flatMap((item) =>
+              item.kind === "thread.updated" ? [item.thread.id] : [],
+            ),
+            currentThreads.map((thread) => thread.id),
+          );
           // The fleet's project is in a repository. Earlier phases have no project, as on `main`.
           yield* (yield* ProjectStore.ProjectStoreV2).apply(fleetProjectCreated);
           yield* sink.write({ events: shellFleetEvents(provider) });
@@ -573,13 +597,14 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           );
           yield* decodeShellResumable(decoded(fleetShellResumeHttp));
           const fleetShellResume = { http: fleetShellResumeHttp, rows: 0 };
-          // A cursor too old to replay gets the snapshot in the same answer.
-          const staleShellReload = yield* readShell(clientShellResumeQuery(sequence));
+          // A cursor that cannot resume, as from a database since restored, gets the snapshot at once.
+          const unknownCursor = fleetShell.snapshotSequence + 1;
+          const staleShellReload = yield* readShell(clientShellResumeQuery(unknownCursor));
           assert.equal(staleShellReload.rows, fleetShell.rows);
           // When that request fails, the socket tells the client to reload, with no snapshot.
           const staleShellResume = yield* open({
             shell: true,
-            afterSequence: sequence,
+            afterSequence: unknownCursor,
             httpSnapshotFallback: true,
           });
           assert.deepEqual(staleShellResume.kinds, ["snapshot-required"]);

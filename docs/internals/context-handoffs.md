@@ -113,14 +113,17 @@ pending record's stored `history.carry`. Without any carry record, delivery keep
 fork, merge-back, rewind-summary and side-chat records deliver as they did before carries existed:
 
 Every delivered item is a heading that names its sender, then its text as one `quotedText` line,
-the format the chat replay after a compaction uses, so no item can pass for a message from the user. A line after the quote says again when the user did not write it. A summary names its writer and is quoted the same way.
+the format the chat replay after a compaction uses, so no item can pass for a message from the user. When the user did not write an item, a line after
+its quote says so again. A summary names its writer and is quoted the same way.
 
-After a provider switch, the user's last message is repeated right before their new one
+After a provider switch, the user's last typed message stands once more right before their new one
 (`switchRepeat`), because a model that reads a stop only in the history can take a vague "go on" for
-lifting it. The repeat is part of the turn's prompt, not of the history, so it is measured with the
-prompt and stands last in the injected and the inline form. Only a message the user typed in this
-thread is repeated. When their last one is an answer to a card or a review, attachments alone, or was
-imported or inherited, nothing is. Summaries, folder and machine moves, forks and merge-backs repeat
+lifting it. The line above it can only hold back: a stop or limit in it still holds, but it permits
+nothing and says that a request may be done, since a refusal on an approval card or finished work
+leaves no newer typed message. It is part of the turn's prompt, not of the history, so it is measured
+with the prompt and stands last in the injected and the inline form. When the user's last message is
+an answer to a card or a review, attachments alone, from an unknown sender, imported or inherited,
+nothing is repeated. Summaries, folder and machine moves, retries, forks and merge-backs repeat
 nothing.
 
 - `messages` uses `selectHistory`: the user's newest messages in a share reserved for them, the

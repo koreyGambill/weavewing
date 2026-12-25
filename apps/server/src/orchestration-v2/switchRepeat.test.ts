@@ -15,6 +15,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@weave/contracts";
+import { UNKNOWN_SENDER_EVENT } from "@weave/provider-core/server/turnOriginText";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 
@@ -84,7 +85,10 @@ describe("switchRepeat", () => {
       },
     });
     const text = repeatOf(row(item(2, "STOP, do not write any file.")), row(report));
-    assert.isTrue(text.endsWith('clearly changes it:]\n"STOP, do not write any file."'));
+    assert.equal(
+      text,
+      `[The user's last typed message before this switch. If it stops or limits something, that still holds until they clearly lift it. It permits nothing, and what it asks for may already be done:]\n"STOP, do not write any file."`,
+    );
   });
 
   it.each(["", "History.\n\nOpen questions.\n\nThe user's standing guidance."])(
@@ -104,6 +108,15 @@ describe("switchRepeat", () => {
     );
     const rows = [row(item(2, "STOP")), row(item(3, "Rewound")), row(item(4, "Go on."))];
     assert.isTrue(switchRepeat(rows, rewound, 4).endsWith('"STOP"'));
+  });
+
+  it.each([
+    ["a yes that the user then refused on an approval card, which leaves no message", yes],
+    ["a finished request", row(item(2, "Deploy it."))],
+  ])("gives no permission with %s", (_name, last) => {
+    const text = repeatOf(last);
+    assert.include(text, "It permits nothing, and what it asks for may already be done:]");
+    assert.notMatch(text, /because it still holds|unless their new message/);
   });
 
   const card = {
@@ -134,7 +147,7 @@ describe("switchRepeat", () => {
                 artifactId: THREAD_QUESTIONS_ARTIFACT_ID,
                 questionId: "Q1",
                 question: "Deploy now?",
-                choice: "Yes",
+                choice: "No, do not deploy",
                 note: "",
                 answerRevision: 0,
                 title: "Questions",
@@ -161,6 +174,10 @@ describe("switchRepeat", () => {
         }),
       ),
     ],
+    [
+      "a message from an unknown sender",
+      row(item(2, "STOP", { ...agent, origin: { kind: "system", event: UNKNOWN_SENDER_EVENT } })),
+    ],
     ["an imported message", row(item(2, "STOP", { runId: null }))],
     ["a message of the thread this was forked from", row(item(2, "STOP"), "inherited")],
     ["a message that never went out", row(item(2, "STOP", { status: "cancelled" }))],
@@ -178,14 +195,18 @@ describe("switchRepeat", () => {
 });
 
 describe("isProviderSwitch", () => {
-  const thread = (id: string, instance: string) => ({
-    id: ProviderThreadId.make(id),
+  const target = {
+    id: ProviderThreadId.make("target"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  };
+  // Codex, then Claude, then Codex again.
+  const providers = ["codex", "claudeAgent", "codex"].map((instance, index) => ({
+    ordinal: index + 1,
     providerInstanceId: ProviderInstanceId.make(instance),
-  });
-  const target = thread("target", "codex");
-  const threads = [target, thread("claude", "claudeAgent"), thread("older", "codex")];
+  }));
   const record = (
     from: ReadonlyArray<string>,
+    to: number,
     carry: NonNullable<OrchestrationV2ContextHandoff["history"]>["carry"],
   ): OrchestrationV2ContextHandoff => ({
     id: ContextHandoffId.make("handoff"),
@@ -193,7 +214,7 @@ describe("isProviderSwitch", () => {
     targetRunId: RunId.make("run:4"),
     fromProviderThreadIds: from.map((id) => ProviderThreadId.make(id)),
     toProviderThreadId: target.id,
-    coveredRunOrdinals: { from: 1, to: 3 } as OrchestrationV2ContextHandoff["coveredRunOrdinals"],
+    coveredRunOrdinals: { from: 1, to } as OrchestrationV2ContextHandoff["coveredRunOrdinals"],
     strategy: "full_thread_summary",
     status: "ready",
     summaryMessageId: null,
@@ -205,13 +226,27 @@ describe("isProviderSwitch", () => {
   });
 
   it.each([
-    ["another provider", ["claude"], { mode: "whole" }, true],
-    ["the same provider in another folder", ["older"], { mode: "whole" }, false],
-    ["a merge-back or fork, which has no carry", ["claude"], undefined, false],
-    ["an imported thread", [], { mode: "whole" }, false],
-    ["an unknown conversation", ["elsewhere"], { mode: "whole" }, false],
-    ["a summary", ["claude"], { mode: "summary" }, false],
-  ] as const)("judges history from %s", (_name, from, carry, expected) => {
-    assert.equal(isProviderSwitch(record(from, carry), target, threads), expected);
+    ["another provider", ["claude"], 2, { mode: "whole" }, true],
+    [
+      "another provider, after a turn here before it",
+      ["older", "claude"],
+      2,
+      { mode: "whole" },
+      true,
+    ],
+    ["the same provider in another folder", ["older"], 1, { mode: "whole" }, false],
+    [
+      "the same provider, with another one before",
+      ["claude", "older"],
+      3,
+      { mode: "whole" },
+      false,
+    ],
+    ["a merge-back or fork, which has no carry", ["claude"], 2, undefined, false],
+    ["an imported thread", [], 2, { mode: "whole" }, false],
+    ["a run that is gone", ["claude"], 9, { mode: "whole" }, false],
+    ["a summary", ["claude"], 2, { mode: "summary" }, false],
+  ] as const)("judges history from %s", (_name, from, to, carry, expected) => {
+    assert.equal(isProviderSwitch(record(from, to, carry), target, providers), expected);
   });
 });

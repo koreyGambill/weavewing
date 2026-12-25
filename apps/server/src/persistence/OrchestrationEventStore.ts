@@ -26,6 +26,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
+import { makeRecentChanges, type RecentChanges } from "./recentChanges.ts";
 
 import {
   toPersistenceDecodeError,
@@ -96,6 +97,12 @@ export class OrchestrationEventStore extends Context.Service<
     ) => Effect.Effect<number, OrchestrationEventStoreError>;
 
     readonly latestApplicationSequence: Effect.Effect<number, OrchestrationEventStoreError>;
+
+    /**
+     * What changed after one sequence, from memory. Null when it changed before this process first
+     * published an event, or when too much did.
+     */
+    readonly recentChangesSince: (afterSequence: number) => Effect.Effect<RecentChanges | null>;
 
     /** Replay from a cursor below this misses pruned events; resync from a snapshot instead. */
     readonly prunedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
@@ -293,6 +300,7 @@ const makeEventStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
   const promptHints = new Map<string, number>();
+  const recentChanges = makeRecentChanges();
   const restoredPayloadJson = sql`CASE
     WHEN orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
       AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'
@@ -764,9 +772,18 @@ const makeEventStore = Effect.gen(function* () {
     getReplayStats,
     latestAgentSequence,
     latestApplicationSequence,
+    recentChangesSince: (afterSequence) => Effect.sync(() => recentChanges.since(afterSequence)),
     prunedThroughSequence,
     readApplicationEvents: catchUpApplicationEvents,
-    publishCommitted: (events) => PubSub.publishAll(committedEvents, events).pipe(Effect.asVoid),
+    publishCommitted: (events) =>
+      Effect.serviceOption(sql.transactionService).pipe(
+        // Inside a caller's transaction these events can still be rolled back.
+        Effect.map((outer) =>
+          Option.isSome(outer) ? recentChanges.forget() : events.forEach(recentChanges.record),
+        ),
+        Effect.andThen(PubSub.publishAll(committedEvents, events)),
+        Effect.asVoid,
+      ),
     streamApplicationEvents,
     streamProjectedApplicationEvents,
   } satisfies OrchestrationEventStore["Service"];

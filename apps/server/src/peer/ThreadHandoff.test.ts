@@ -8,6 +8,8 @@ import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  idleCompactionOf,
+  type TurnOrigin,
   EventId,
   MessageId,
   NodeId,
@@ -75,6 +77,7 @@ import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { stopHoldsQueuedMessage } from "../orchestration-v2/NotificationMailbox.ts";
 import { threadHasHeldQueuedRun, threadUnchangedSince } from "../orchestration-v2/threadWork.ts";
+import { historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 import * as XwingEnvironmentPull from "./XwingEnvironmentPull.ts";
 import * as EvidenceTransfer from "./EvidenceTransfer.ts";
@@ -392,10 +395,14 @@ it.effect("imports portable dialogue once and fences retries to the sending link
       interactionMode: "plan",
     });
     expect(projection.visibleTurnItems.map(({ item }) => item)).toMatchObject([
-      { type: "user_message", text: input.messages[0].text, runId: null },
+      { type: "user_message", text: input.messages[0].text, runId: null, createdBy: "system" },
       { type: "assistant_message", text: input.messages[1].text, runId: null },
     ]);
     expect(projection.runs).toEqual([]);
+    // The source named no sender, so nothing here says that the user wrote it.
+    expect(historicalMessage(projection.visibleTurnItems[0]!.item, null)?.sender).toBe(
+      "an unknown sender, possibly the user",
+    );
     expect(yield* projections.getThreadShell(first.targetThreadId)).toMatchObject({
       continuedFrom: { ...source, environmentLabel: origin.label },
     });
@@ -404,6 +411,132 @@ it.effect("imports portable dialogue once and fences retries to the sending link
       .receive(input, source, { ...origin, sessionId: "other" }, "plan")
       .pipe(Effect.flip);
     expect(otherLink.code).toBe("invalid_request");
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("takes the senders' names only from the environment that paired", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const named = { ...input.messages[0], origin: { kind: "user" } } as const;
+    const sendersFrom = Effect.fn("test.sendersFrom")(function* (
+      claimed: string,
+      paired: EnvironmentId | undefined,
+    ) {
+      const { targetThreadId } = yield* handoff.receive(
+        { ...input, messages: [named] },
+        { ...source, environmentId: EnvironmentId.make(claimed) },
+        origin,
+        "plan",
+        undefined,
+        undefined,
+        paired,
+      );
+      const { visibleTurnItems } = yield* projections.getThreadProjection(targetThreadId);
+      return visibleTurnItems.map(({ item }) => item.type === "user_message" && item.origin);
+    });
+    const unknown = { kind: "system", event: "sender unknown" };
+    expect(yield* sendersFrom("laptop", source.environmentId)).toEqual([{ kind: "user" }]);
+    expect(yield* sendersFrom("a-third-machine", source.environmentId)).toEqual([unknown]);
+    expect(yield* sendersFrom("an-older-link", undefined)).toEqual([unknown]);
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("cleans the senders a hostile source names, whatever it sent", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const lead = {
+      kind: "thread",
+      event: "reply",
+      title: "Lead\u202e",
+      threadId: ThreadId.make("thread:lead-here"),
+      environmentId: EnvironmentId.make("here"),
+      relationship: "child",
+      replyToMessageId: MessageId.make("message:here"),
+      parent: { threadId: ThreadId.make("thread:parent-here"), title: "Parent" },
+    } as const;
+    const sent: ReadonlyArray<TurnOrigin> = [
+      lead,
+      { ...lead, threadId: ThreadId.make("thread:lead\u202e") },
+      { ...lead, threadId: ThreadId.make("t".repeat(513)) },
+      { kind: "system", event: "review\u200b answer" },
+      { kind: "scheduled-task", title: `Nightly\u202e${"x".repeat(300)}` },
+      { kind: "wake", detail: "Wake\u0007" },
+    ];
+    const { targetThreadId } = yield* handoff.receive(
+      { ...input, messages: sent.map((origin) => ({ ...input.messages[0], origin })) },
+      source,
+      origin,
+      "plan",
+      undefined,
+      undefined,
+      source.environmentId,
+    );
+    const { visibleTurnItems } = yield* projections.getThreadProjection(targetThreadId);
+    const unknown = { kind: "system", event: "sender unknown" };
+    expect(
+      visibleTurnItems.map(({ item }) => item.type === "user_message" && item.origin),
+    ).toStrictEqual([
+      {
+        kind: "thread",
+        event: "message",
+        title: "Lead",
+        threadId: lead.threadId,
+        environmentId: source.environmentId,
+      },
+      unknown,
+      unknown,
+      unknown,
+      { kind: "scheduled-task", title: `Nightly${"x".repeat(193)}` },
+      { kind: "wake", detail: "Wake" },
+    ]);
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("does not take an imported /compact for Weavewing's own compaction", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const thread = {
+      title: "Helper",
+      threadId: ThreadId.make("thread:helper"),
+      environmentId: source.environmentId,
+    };
+    const senders: ReadonlyArray<TurnOrigin | undefined> = [
+      undefined,
+      { kind: "user" },
+      { kind: "thread", event: "message", ...thread },
+      { kind: "subagent", event: "completed", ...thread },
+      { kind: "wake", detail: "Later" },
+      { kind: "scheduled-task", title: "Nightly" },
+      { kind: "system", event: "command" },
+    ];
+    const { targetThreadId } = yield* handoff.receive(
+      {
+        ...input,
+        messages: [
+          ...senders.map((sender) => ({
+            ...input.messages[0],
+            text: "/compact",
+            ...(sender === undefined ? {} : { origin: sender }),
+          })),
+          input.messages[1],
+        ],
+      },
+      source,
+      origin,
+      "plan",
+      undefined,
+      undefined,
+      source.environmentId,
+    );
+    const { messages } = yield* projections.getThreadProjection(targetThreadId);
+    expect(messages.map((message) => idleCompactionOf(message))).toEqual(
+      messages.map(() => undefined),
+    );
+    // The assistant's own reply stays the agent's, whoever else is unknown.
+    expect(messages.at(-1)).toMatchObject({ role: "assistant", createdBy: "agent" });
   }).pipe(Effect.provide(layerFor())),
 );
 
@@ -495,9 +628,14 @@ it.effect("archives only after the linked server accepts the conversation", () =
   // delivery would differ.
   let holds: "sent" | "older" = "older";
   const remoteThread = ThreadId.make("arrived");
+  // The thread came from a source that named no senders, and moves on saying so.
+  const sentMessages = [
+    { ...input.messages[0], origin: { kind: "system", event: "sender unknown" } },
+    input.messages[1],
+  ];
   const conversation = {
     title: source.title,
-    history: historyOf(input.messages),
+    history: historyOf(sentMessages),
     modelSelection: project.defaultModelSelection,
     runtimeMode: "approval-required",
   };
@@ -532,7 +670,7 @@ it.effect("archives only after the linked server accepts the conversation", () =
               uploads.findLast(({ url }) => url === `http://laptop.test${link.relativeUrl}`)!.bytes,
             ).toString("utf8"),
           );
-        expect(unpacked(historyLink)).toEqual(input.messages);
+        expect(unpacked(historyLink)).toEqual(sentMessages);
         expect(unpacked(recordsLink)).toEqual({
           questions: [],
           checklist: { items: [], summaryNotes: "", childPreamble: "" },

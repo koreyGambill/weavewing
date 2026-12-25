@@ -17,12 +17,17 @@ export function useTallEnoughToFold(enabled = true, minimumHeightRem = DEFAULT_M
   useLayoutEffect(() => {
     const content = ref.current;
     if (!enabled || !content) return;
+    const fold = content.closest("[data-tall-fold]");
     const measure = () => {
       const remPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      setTallEnough(content.offsetHeight >= minimumHeightRem * remPx);
+      const tall = content.offsetHeight >= minimumHeightRem * remPx;
+      // The message list measures its rows before React renders the state again. Styles that change
+      // the height follow this attribute, so the list never sees the unfolded height.
+      fold?.toggleAttribute("data-tall", tall);
+      setTallEnough(tall);
     };
-    // The observer also reports the first height, before the paint. Reading it here would lay out
-    // the whole page again for every round of rows the message list mounts.
+    // Reading the height here lays out the page. Outside a list, the observer's first report does.
+    if (fold) measure();
     return observeResize(content, measure);
   }, [enabled, minimumHeightRem]);
   return { ref, tallEnough: enabled && tallEnough };

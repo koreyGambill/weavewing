@@ -5,33 +5,40 @@ import type {
   OrchestrationV2Run,
 } from "@weave/contracts";
 import { quotedBody, shortenText } from "@weave/provider-core/server/handoffBudget";
-import { bringsUsersAnswer, messageSender } from "@weave/provider-core/server/turnOriginText";
+import {
+  bringsUsersAnswer,
+  isUnknownSender,
+  messageSender,
+} from "@weave/provider-core/server/turnOriginText";
 
 import { typedByUser } from "./chatReplaySelection.ts";
 
 /** Long enough for an instruction; a longer message is repeated by its beginning and end. */
 const MAX_CHARS = 2_000;
 
-/** Whether a record hands this conversation's history from another provider to `target`. */
+/** Whether a record hands this conversation's history to `target` right after another provider ran. */
 export const isProviderSwitch = (
   handoff: OrchestrationV2ContextHandoff,
   target: Pick<OrchestrationV2ProviderThread, "id" | "providerInstanceId">,
-  providerThreads: ReadonlyArray<Pick<OrchestrationV2ProviderThread, "id" | "providerInstanceId">>,
-): boolean =>
-  handoff.toProviderThreadId === target.id &&
-  handoff.history?.carry !== undefined &&
-  handoff.history.carry.mode !== "summary" &&
-  handoff.fromProviderThreadIds.length > 0 &&
-  handoff.fromProviderThreadIds.every((id) => {
-    const from = providerThreads.find((thread) => thread.id === id);
-    return from !== undefined && from.providerInstanceId !== target.providerInstanceId;
-  });
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "ordinal" | "providerInstanceId">>,
+): boolean => {
+  if (handoff.toProviderThreadId !== target.id) return false;
+  // Only switches and moves carry a choice, and an imported history names no conversation.
+  if (handoff.history?.carry === undefined || handoff.history.carry.mode === "summary")
+    return false;
+  if (handoff.fromProviderThreadIds.length === 0) return false;
+  const last = runs.find(({ ordinal }) => ordinal === handoff.coveredRunOrdinals.to);
+  return last !== undefined && last.providerInstanceId !== target.providerInstanceId;
+};
+
+/** The message may be done, refused on a card or outdated, so the line only ever holds back. */
+const HEADING =
+  "[The user's last typed message before this switch. If it stops or limits something, that still holds until they clearly lift it. It permits nothing, and what it asks for may already be done:]";
 
 /**
- * The user's last message before a run, to stand right before their new one after a provider switch.
- * Read only in the history, a stop is easily taken for lifted by a vague "go on". Empty unless they
- * typed that message in this thread: an answer to a card or a review, an imported message or one
- * from the thread this was forked from is not repeated, and neither is an older one in its place.
+ * What to put before the user's new message after a provider switch, because a stop read only in the
+ * history is easily taken for lifted. Empty unless their last message was typed in this thread by a
+ * known sender; an older one never takes its place.
  */
 export function switchRepeat(
   rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -40,7 +47,8 @@ export function switchRepeat(
 ): string {
   const row = rows.findLast(({ item, visibility }) => {
     if (item.type !== "user_message") return false;
-    if (messageSender(item) !== null && !bringsUsersAnswer(item.origin)) return false;
+    const sent = bringsUsersAnswer(item.origin) || isUnknownSender(item.origin);
+    if (messageSender(item) !== null && !sent) return false;
     if (item.runId === null || visibility !== "local") return true;
     const run = runs.find(({ id }) => id === item.runId);
     return run !== undefined && run.status !== "rolled_back" && run.ordinal < beforeRunOrdinal;
@@ -52,7 +60,5 @@ export function switchRepeat(
     text.length <= MAX_CHARS
       ? { text, shortened: undefined }
       : shortenText(text, MAX_CHARS, (candidate) => candidate.text.length <= MAX_CHARS);
-  return part === null
-    ? ""
-    : `[The user's last message before this switch, repeated because it still holds unless their new message clearly changes it:]\n${quotedBody(part.text, part.shortened)}`;
+  return part === null ? "" : `${HEADING}\n${quotedBody(part.text, part.shortened)}`;
 }

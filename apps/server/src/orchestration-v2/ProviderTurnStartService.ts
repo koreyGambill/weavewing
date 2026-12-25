@@ -4066,18 +4066,28 @@ export const layer: Layer.Layer<
             );
       const fromAnotherProvider = (
         target: OrchestrationV2ProviderThread,
-        handoffs: ReadonlyArray<OrchestrationV2ContextHandoff> | undefined,
-      ) =>
-        deliveryCarry(handoffs ?? projection.contextHandoffs, run)?.mode !== "summary" &&
-        // Measured before delivery, any switch counts; what was delivered must be nothing else.
-        (handoffs === undefined
-          ? projection.contextHandoffs.some((handoff) =>
-              isProviderSwitch(handoff, target, projection.providerThreads),
-            )
-          : handoffs.length > 0 &&
-            handoffs.every((handoff) =>
-              isProviderSwitch(handoff, target, projection.providerThreads),
-            ));
+        delivered: ReadonlyArray<OrchestrationV2ContextHandoff> | undefined,
+      ) => {
+        const nativeId = target.nativeThreadRef?.nativeId;
+        // Before delivery, whatever this conversation still lacks or this very run was prepared with.
+        const handoffs =
+          delivered ??
+          projection.contextHandoffs.filter(
+            ({ delivery, targetRunId }) =>
+              targetRunId === run.id ||
+              nativeId == null ||
+              delivery?.nativeThreadId !== nativeId ||
+              delivery.status === "pending",
+          );
+        const isSwitch = (handoff: OrchestrationV2ContextHandoff) =>
+          isProviderSwitch(handoff, target, projection.runs);
+        return (
+          deliveryCarry(handoffs, run)?.mode !== "summary" &&
+          (delivered === undefined
+            ? handoffs.some(isSwitch)
+            : handoffs.length > 0 && handoffs.every(isSwitch))
+        );
+      };
       const repeat =
         inputMessages.every((message) => messageSender(message) === null) &&
         fromAnotherProvider(providerThread, undefined)

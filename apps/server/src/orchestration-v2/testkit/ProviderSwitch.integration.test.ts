@@ -108,10 +108,10 @@ import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const REPEAT = "\n\n[The user's last message before this switch,";
+const REPEAT = "\n\n[The user's last typed message before this switch.";
 /** The new turn's prompt after an injected history: the user's last message, then the new one. */
 const promptAfterSwitch = (last: string, current: string) =>
-  `${REPEAT.trim()} repeated because it still holds unless their new message clearly changes it:]\n${quotedText(last)}\n\nUser message:\n${current}`;
+  `${REPEAT.trim()} If it stops or limits something, that still holds until they clearly lift it. It permits nothing, and what it asks for may already be done:]\n${quotedText(last)}\n\nUser message:\n${current}`;
 
 const threadId = ThreadId.make("thread:provider-switch");
 const projectId = ProjectId.make("project:provider-switch");
@@ -1377,7 +1377,7 @@ describe("context carry on a provider switch", () => {
         // In both forms the last thing before the new message, and not part of the approved history.
         assert.isTrue(
           sent.endsWith(
-            `clearly changes it:]\n${quotedText("Request 6")}\n\nUser message:\nSwitch 1`,
+            `may already be done:]\n${quotedText("Request 6")}\n\nUser message:\nSwitch 1`,
           ),
           sent.slice(-300),
         );

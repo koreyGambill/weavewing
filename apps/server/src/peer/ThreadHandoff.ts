@@ -20,6 +20,8 @@ import {
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type TurnOrigin,
   ProjectId,
   type ProviderInstanceId,
   type ProviderInteractionMode,
@@ -31,7 +33,7 @@ import {
   type ThreadHandoffBlobRequest,
   type ThreadHandoffConversation,
   type ThreadHandoffHistory,
-  ThreadHandoffMessage,
+  ThreadHandoffLinkedMessage,
   ThreadTransferTarget,
   type ThreadHandoffLinkedConversation,
   type ThreadHandoffEvidenceReceipt,
@@ -131,6 +133,7 @@ import * as HandoffBlobs from "./HandoffBlobs.ts";
 import * as HandoffImportRecords from "./HandoffImportRecords.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { messageSender, UNKNOWN_SENDER_EVENT } from "@weave/provider-core/server/turnOriginText";
 import { peerText } from "./peerText.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
 import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
@@ -241,7 +244,7 @@ type TransferDestination = Pick<
   | "nativeSession"
   | "contextCarry"
 >;
-type HandoffMessages = ReadonlyArray<ThreadHandoffMessage>;
+type HandoffMessages = ReadonlyArray<ThreadHandoffLinkedMessage>;
 /** A conversation that lands in a project here, before its messages are read. */
 type AdmittedConversation = ThreadHandoffLinkedConversation & { readonly projectId: ProjectId };
 /**
@@ -315,14 +318,16 @@ export class ThreadHandoff extends Context.Service<
 >()("weave/peer/ThreadHandoff") {}
 
 /**
- * The conversation as messages another machine can import. A rewind's summary stands in for the
- * turns it removed, and one not yet delivered would be lost, so it travels as the context the
- * next message carries. A fork shows its parent's summary without owning the record, so the
- * summary on the item stands in for it.
+ * The conversation as messages another machine can import. A rewind's summary travels in place of
+ * the turns it removed; a fork reads its parent's from the item. User-role messages name their
+ * sender, except inline, which only destinations that know no senders read.
  */
 function historyMessages(
   projection: Pick<OrchestrationV2ThreadProjection, "visibleTurnItems" | "contextHandoffs">,
-) {
+  here: EnvironmentId,
+  inline: boolean,
+): HandoffMessages {
+  const from = (origin: TurnOrigin) => (inline ? {} : { origin: ownOrigin(origin, here) });
   const summaries = new Map(
     projection.contextHandoffs.flatMap((handoff) =>
       handoff.strategy === "checkpoint_summary"
@@ -338,6 +343,7 @@ function historyMessages(
           role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
           text: item.text,
           createdAt,
+          ...(item.type === "user_message" ? from(sentOrigin(item, here)) : {}),
         },
       ];
     }
@@ -347,8 +353,74 @@ function historyMessages(
         : summaries.has(item.contextHandoffId)
           ? summaries.get(item.contextHandoffId)
           : item.summary;
-    return summary === undefined ? [] : [{ role: "user" as const, text: summary, createdAt }];
+    return summary === undefined
+      ? []
+      : [
+          {
+            role: "user" as const,
+            text: summary,
+            createdAt,
+            ...from({ kind: "system", event: "summary of earlier turns" }),
+          },
+        ];
   });
+}
+
+const IMPORT_PREFIX = "thread-handoff";
+/** Room for the nested ids of delegated threads. */
+const THREAD_ID_MAX_LENGTH = 512;
+const UNKNOWN_SENDER = { kind: "system", event: UNKNOWN_SENDER_EVENT } as const;
+
+/** Who sent a message here, also for one stored before messages kept their origin. */
+function sentOrigin(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+  here: EnvironmentId,
+): TurnOrigin {
+  if (messageSender(item) === null)
+    // Imports from before senders travelled marked everyone's words as the user's.
+    return item.origin === undefined && item.id.startsWith(`${IMPORT_PREFIX}:`)
+      ? UNKNOWN_SENDER
+      : { kind: "user" };
+  if (item.origin !== undefined && item.origin.kind !== "user") return item.origin;
+  if (item.scheduledTaskId !== undefined) return { kind: "scheduled-task", title: "" };
+  const thread =
+    item.linkedSender ??
+    (item.senderThreadId === undefined
+      ? undefined
+      : { environmentId: here, threadId: item.senderThreadId, title: "" });
+  return thread === undefined ? UNKNOWN_SENDER : { kind: "thread", event: "message", ...thread };
+}
+
+/**
+ * A sender as a machine may name it to another, applied when sending and again when receiving. It
+ * can speak only for its own threads, so every thread counts as one of `source`'s, and references
+ * to messages and parents are left out. What was altered to look like something else is unknown.
+ */
+function ownOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): TurnOrigin {
+  switch (origin?.kind) {
+    case undefined:
+      return UNKNOWN_SENDER;
+    case "user":
+      return { kind: "user" };
+    case "thread":
+    case "subagent": {
+      const { threadId } = origin;
+      if (threadId.length > THREAD_ID_MAX_LENGTH || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(threadId))
+        return UNKNOWN_SENDER;
+      const sender = { title: peerText(origin.title), threadId, environmentId: source };
+      return origin.kind === "thread"
+        ? { kind: "thread", event: "message", ...sender }
+        : { kind: "subagent", event: origin.event, ...sender };
+    }
+    case "scheduled-task":
+      return { kind: "scheduled-task", title: peerText(origin.title) };
+    case "wake":
+      return { kind: "wake", detail: peerText(origin.detail) };
+    case "system":
+      return peerText(origin.event) === origin.event
+        ? { kind: "system", event: origin.event }
+        : UNKNOWN_SENDER;
+  }
 }
 
 /** What decides a carried session's outcome, so a retry with the same session replays it. */
@@ -494,7 +566,7 @@ const encodeGroupIdentity = Schema.encodeEffect(
 );
 const decodeRecords = Schema.decodeUnknownEffect(RecordsJson);
 
-const MessagesJson = Schema.fromJsonString(Schema.Array(ThreadHandoffMessage));
+const MessagesJson = Schema.fromJsonString(Schema.Array(ThreadHandoffLinkedMessage));
 const encodeMessages = Schema.encodeEffect(MessagesJson);
 const decodeMessages = Schema.decodeUnknownEffect(MessagesJson);
 
@@ -2370,7 +2442,10 @@ const make = Effect.gen(function* () {
           }
           if (stoppable || workspacePlan !== null) {
             // Confirm the destination would take it first, so a refused handoff stops nothing.
-            const { history } = yield* describeHistory(historyMessages(projection), inline);
+            const { history } = yield* describeHistory(
+              historyMessages(projection, here, inline),
+              inline,
+            );
             projectId = yield* destinationProject(
               input,
               projection.thread,
@@ -2489,7 +2564,7 @@ const make = Effect.gen(function* () {
             return yield* refused(BUSY_MESSAGE);
           }
 
-          const messages = historyMessages(projection);
+          const messages = historyMessages(projection, here, inline);
           const { json, history } = yield* describeHistory(messages, inline).pipe(
             Effect.mapError((error) => (stopped ? afterStop(error) : error)),
           );
@@ -4190,6 +4265,7 @@ const make = Effect.gen(function* () {
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
     readonly interactionMode: ProviderInteractionMode;
+    readonly pairedEnvironment: EnvironmentId | undefined;
     readonly branch: string | null;
   }) {
     const { conversation, threadId, selection, origin } = input;
@@ -4241,7 +4317,21 @@ const make = Effect.gen(function* () {
             payload: thread,
           },
           ...input.messages.flatMap((message, index) =>
-            importedMessageEvents({ prefix: "thread-handoff", threadId, index, message }),
+            importedMessageEvents({
+              prefix: IMPORT_PREFIX,
+              threadId,
+              index,
+              message: {
+                ...message,
+                // The source names itself; only the environment it paired as may say who wrote what.
+                origin: ownOrigin(
+                  input.pairedEnvironment === input.source.environmentId
+                    ? message.origin
+                    : undefined,
+                  input.source.environmentId,
+                ),
+              },
+            }),
           ),
         ],
       })
@@ -4307,6 +4397,7 @@ const make = Effect.gen(function* () {
     readonly source: OrchestrationV2LinkedSender;
     readonly origin: OrchestrationV2LinkOrigin;
     readonly interactionMode: ProviderInteractionMode;
+    readonly pairedEnvironment: EnvironmentId | undefined;
     readonly workspace: ThreadHandoffWorkspace;
     readonly externalSender?: EnvironmentId;
     readonly target: { readonly repositoryPath: string; readonly remote: string };
@@ -4819,7 +4910,14 @@ const make = Effect.gen(function* () {
             externalSender,
           );
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
-          const common = { conversation, threadId, source, origin, interactionMode };
+          const common = {
+            conversation,
+            threadId,
+            source,
+            origin,
+            interactionMode,
+            pairedEnvironment,
+          };
           if (workspace === undefined || target === null) {
             if (created !== null) yield* createThread({ ...common, ...created, branch: null });
             const imported =

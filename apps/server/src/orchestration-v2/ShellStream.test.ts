@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import type {
   ApplicationStoredEvent,
   OrchestrationV2ShellSnapshot,
@@ -36,6 +36,7 @@ import {
   omitUnchangedWaitingRows,
   skipUnchangedThreadShells,
   waitingRowsForSubscription,
+  planShellResume,
 } from "./ShellStream.ts";
 
 const emptyShellSnapshot = {
@@ -876,3 +877,47 @@ describe("omitUnchangedWaitingRows", () => {
     }),
   );
 });
+
+it.effect("plans how a returning client catches up", () =>
+  Effect.gen(function* () {
+    const plan = (input: {
+      readonly cursor: number;
+      readonly known: boolean;
+      readonly payloadBytes?: number;
+      readonly prunedThrough?: number;
+    }) =>
+      planShellResume(
+        {
+          latestApplicationSequence: Effect.succeed(20_000),
+          prunedThroughSequence: Effect.succeed(input.prunedThrough ?? 0),
+          getReplayStats: () =>
+            Effect.succeed({ eventCount: 1, rawPayloadBytes: input.payloadBytes ?? 1 }),
+          recentChangesSince: () =>
+            Effect.succeed(input.known ? { changes: [], through: 20_000 } : null),
+        },
+        input.cursor,
+      ).pipe(Effect.map((result) => result?.kind ?? "full list"));
+    const known = true;
+
+    assert.deepEqual(
+      yield* Effect.all({
+        nothingMissed: plan({ cursor: 20_000, known: false }),
+        shortGap: plan({ cursor: 19_000, known }),
+        longGap: plan({ cursor: 3_283, known }),
+        longGapUnknown: plan({ cursor: 3_283, known: false }),
+        shortGapWithHugeEvents: plan({ cursor: 19_500, known, payloadBytes: 9 * 1024 * 1024 }),
+        shortGapPruned: plan({ cursor: 19_500, known, prunedThrough: 19_800 }),
+        cursorOfAnotherDatabase: plan({ cursor: 20_001, known }),
+      }),
+      {
+        nothingMissed: "replay",
+        shortGap: "replay",
+        longGap: "changes",
+        longGapUnknown: "full list",
+        shortGapWithHugeEvents: "changes",
+        shortGapPruned: "changes",
+        cursorOfAnotherDatabase: "full list",
+      },
+    );
+  }),
+);

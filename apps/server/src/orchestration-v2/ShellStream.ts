@@ -7,7 +7,6 @@ import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadShellSnapshot,
   OrchestrationV2ShellStreamItem,
-  OrchestrationV2StoredEvent,
   ProjectId,
   ThreadId,
 } from "@weave/contracts";
@@ -20,7 +19,6 @@ import {
   sameWaitingItems,
   waitingTotalWithAnswers,
 } from "@weave/contracts";
-import { turnItemCanChangeUserWait } from "@weave/shared/agentAwareness";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
@@ -37,34 +35,64 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import type * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import type { OrchestrationEventStoreError } from "../persistence/Errors.ts";
+import {
+  isTranscriptUpdate,
+  type RecentChange,
+  type RecentChanges,
+} from "../persistence/recentChanges.ts";
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
 
 type ShellDelta = Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>;
 
-// Replaying each intervening event costs a shell refetch; past this gap a
-// single O(active-threads) snapshot is cheaper and bounded.
+// Replaying reads every event in between. Past this gap the threads that changed are read instead,
+// or the whole list.
 const SHELL_RESUME_MAX_GAP = 1_000;
 // Row counts do not bound large tool payloads; sum stored JSON bytes in SQL and snapshot above budget.
 const SHELL_REPLAY_PAYLOAD_BUDGET_BYTES = 8 * 1024 * 1024;
 
+type ShellResumeEvents = Pick<
+  OrchestrationEventStore.OrchestrationEventStore["Service"],
+  "prunedThroughSequence" | "getReplayStats" | "latestApplicationSequence" | "recentChangesSince"
+>;
+
+export type ShellResumePlan =
+  | { readonly kind: "replay"; readonly through: number }
+  /** What changed since the cursor, for a gap too long to replay. */
+  | {
+      readonly kind: "changes";
+      readonly through: number;
+      readonly changes: RecentChanges["changes"];
+    };
+
 /**
- * Whether the events after a shell cursor can be replayed. The socket resume and the HTTP
- * snapshot's `resumeFrom` ask the same question, so a client the route tells to resume is not
- * refused by the socket.
+ * How a shell cursor can catch up, or null when only a snapshot will do. Either way the client ends
+ * up where staying connected would have left it, so one that left out older settled threads keeps
+ * its snapshot's cut, and pages and counts from there.
  */
-export const canResumeShellFrom = Effect.fnUntraced(function* (
-  events: Pick<
-    OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats"
-  >,
+export const planShellResume = Effect.fnUntraced(function* (
+  events: ShellResumeEvents,
+  afterSequence: number,
+): Effect.fn.Return<ShellResumePlan | null, OrchestrationEventStoreError> {
+  const through = yield* events.latestApplicationSequence;
+  const replay: ShellResumePlan = { kind: "replay", through };
+  // A cursor at the head missed nothing, even where pruning has passed the head.
+  if (afterSequence === through) return replay;
+  if (afterSequence > through) return null;
+  if (yield* canReplayShell(events, afterSequence, through)) return replay;
+  // What commits after this is replayed from there by the live stream.
+  const recent = yield* events.recentChangesSince(afterSequence);
+  return recent && { kind: "changes", through: recent.through, changes: recent.changes };
+});
+
+const canReplayShell = Effect.fnUntraced(function* (
+  events: Pick<ShellResumeEvents, "prunedThroughSequence" | "getReplayStats">,
   afterSequence: number,
   headSequence: number,
 ) {
-  // A cursor at the head missed nothing, even where pruning has passed the head.
-  if (afterSequence === headSequence) return true;
   const replayGap = headSequence - afterSequence;
-  if (replayGap < 0 || replayGap > SHELL_RESUME_MAX_GAP) return false;
+  if (replayGap > SHELL_RESUME_MAX_GAP) return false;
   if (afterSequence < (yield* events.prunedThroughSequence)) return false;
   const stats = yield* events.getReplayStats({ afterSequence, throughSequence: headSequence });
   if (stats.rawPayloadBytes > SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) {
@@ -86,20 +114,13 @@ export const canResumeShellFrom = Effect.fnUntraced(function* (
  * when the socket can replay from that cursor, so the client keeps its rows, else the snapshot.
  */
 export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(input: {
-  readonly events: Pick<
-    OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "prunedThroughSequence" | "getReplayStats" | "latestApplicationSequence"
-  >;
+  readonly events: ShellResumeEvents;
   readonly resumeFrom: number | undefined;
   readonly loadSnapshot: Effect.Effect<A, E, R>;
 }) {
   if (
     input.resumeFrom !== undefined &&
-    (yield* canResumeShellFrom(
-      input.events,
-      input.resumeFrom,
-      yield* input.events.latestApplicationSequence,
-    ))
+    (yield* planShellResume(input.events, input.resumeFrom)) !== null
   ) {
     return { resumable: true as const };
   }
@@ -525,15 +546,7 @@ export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettl
   },
 );
 
-export type ShellApplicationEvent =
-  | Pick<
-      Extract<ApplicationStoredEvent, { readonly aggregateKind: "project" }>,
-      "aggregateKind" | "aggregateId" | "type" | "sequence"
-    >
-  | {
-      readonly sequence: number;
-      readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
-    };
+export type ShellApplicationEvent = RecentChange;
 
 /** Focused subagents receive these updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
@@ -542,26 +555,32 @@ export function shouldPublishShellApplicationEvent(
 ): boolean {
   if ("aggregateKind" in stored) return true;
   const { event } = stored;
-  if (event.type === "thread.created") {
-    if (event.payload.lineage.relationshipToParent === "subagent") {
-      subagentThreadIds.add(event.threadId);
-    }
-    return true;
+  // Replay and the live tail overlap; a deleted thread stays known so late events stay filtered.
+  if (
+    event.type === "thread.created" &&
+    event.payload.lineage.relationshipToParent === "subagent"
+  ) {
+    subagentThreadIds.add(event.threadId);
   }
-  if (event.type === "thread.deleted") {
-    // Replay and the live tail overlap; keep known IDs so late events stay filtered.
-    return true;
-  }
-  if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
-    return true;
-  }
-  return !(
-    subagentThreadIds.has(event.threadId) &&
-    (event.type === "node.updated" ||
-      event.type === "turn-item.updated" ||
-      event.type === "provider-turn.updated" ||
-      event.type === "message.updated")
-  );
+  return !(isTranscriptUpdate(stored) && subagentThreadIds.has(event.threadId));
+}
+
+/**
+ * What `shouldPublishShellApplicationEvent` leaves of the changes since a cursor. A subagent's takes
+ * the place of its last event that counts, so a connection that drops first cannot skip it.
+ */
+export function shellChangesToPublish(
+  changes: RecentChanges["changes"],
+  afterSequence: number,
+  subagentThreadIds: ReadonlySet<string>,
+): ReadonlyArray<RecentChange> {
+  return changes
+    .map(({ change, otherAt }) =>
+      "event" in change && subagentThreadIds.has(change.event.threadId)
+        ? { ...change, sequence: otherAt }
+        : change,
+    )
+    .filter(({ sequence }) => sequence > afterSequence);
 }
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */
