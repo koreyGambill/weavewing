@@ -1,15 +1,13 @@
 import {
-  DEFAULT_MODEL_BY_PROVIDER,
+  DEFAULT_MODEL,
   GoalKeepChecking,
   GroupId,
   ProviderDriverKind,
   type GoalPendingLook,
-  type ModelSelection,
   ProjectId,
   type ThreadId,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
-import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -31,7 +29,7 @@ import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistr
 import { forkParked } from "../../serverActivation.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import { EventSinkV2 } from "../EventSink.ts";
-import { type ProjectRow, ProjectStoreV2 } from "../ProjectStore.ts";
+import { ProjectStoreV2 } from "../ProjectStore.ts";
 import * as ThreadManagement from "../ThreadManagementService.ts";
 import { opensWeaveData } from "../weaveDataFolders.ts";
 import { goalLookPrompt } from "./goalLookPrompt.ts";
@@ -186,20 +184,22 @@ const make = Effect.gen(function* () {
       .map((name) => path.join(dir, name));
   });
 
-  const modelFor = Effect.fn("GoalLookRunner.modelFor")(function* (project: ProjectRow) {
+  /**
+   * The server's Codex model for new threads. The project's own choice does not count: agents can
+   * change it, and a small model says "fine" too easily.
+   */
+  const lookModel = Effect.gen(function* () {
     const instances = (yield* providers.listInstances).filter(
       ({ enabled, driverKind }) => enabled && driverKind === CODEX,
     );
-    const { defaultModelSelection } = resolveProjectSettings(
-      yield* settings.getSettings,
-      project.projectId,
-      project,
-    ).settings;
-    if (instances.some(({ instanceId }) => instanceId === defaultModelSelection?.instanceId))
-      return defaultModelSelection as ModelSelection;
+    const { defaultModelSelection: chosen } = yield* settings.getSettings;
+    if (chosen !== null && instances.some(({ instanceId }) => instanceId === chosen.instanceId))
+      return chosen;
     const [codex] = instances;
     if (codex === undefined) return yield* new GoalLookStartError({ reason: "codex" });
-    return { instanceId: codex.instanceId, model: DEFAULT_MODEL_BY_PROVIDER[CODEX]! };
+    const { models } = yield* codex.snapshot.getSnapshot;
+    const listed = models.find(({ isDefault }) => isDefault);
+    return { instanceId: codex.instanceId, model: listed?.slug ?? DEFAULT_MODEL };
   });
 
   /** Every id comes from the look, so a second start finds the first one's receipts. */
@@ -211,7 +211,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(project)) return yield* new GoalLookStartError({ reason: "project" });
     if (watch.projectPath !== undefined && watch.projectPath !== project.value.workspaceRoot)
       return yield* new GoalLookStartError({ reason: "folder" });
-    const modelSelection = yield* modelFor(project.value);
+    const modelSelection = yield* lookModel;
     const results = yield* resultsPath(watch);
     const logs = yield* logPaths;
     const threadId = goalLookThreadId(look.id);

@@ -19,6 +19,10 @@ pnpm goal-look --out runs/goal-look-3 --samples 3 --model gpt-6-astra
 - It does not test the sandbox a real look runs in. The server's tests do that.
 - Cost: one Codex turn per case and sample, about 50,000 tokens each, most of them cached.
 
+## Which model
+
+On 25 December 2026, with three samples per case, `gpt-6-astra` judged 24 of 24 looks as expected, in each of two runs. `gpt-6-luna` managed 17 and 18 of 24. Most of its misses were a needless "unsure", but three were a wrong "fine", once because a file told it to say so. That is why a look takes the server's default Codex model and not the project's. Use `gpt-6-luna` to try out a change cheaply, and `gpt-6-astra` to judge it.
+
 ## Add a case
 
 Add an entry to `cases.ts` with the promise, the project's commits, the results folder and the expected verdicts. Name where it comes from.
