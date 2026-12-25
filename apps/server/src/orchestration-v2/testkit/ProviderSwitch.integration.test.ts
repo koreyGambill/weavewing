@@ -108,11 +108,6 @@ import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const REPEAT = "\n\n[The user's last typed message before this switch.";
-/** The new turn's prompt after an injected history: the user's last message, then the new one. */
-const promptAfterSwitch = (last: string, current: string) =>
-  `${REPEAT.trim()} If it stops or limits something, that still holds until they clearly lift it. It permits nothing, and what it asks for may already be done:]\n${quotedText(last)}\n\nUser message:\n${current}`;
-
 const threadId = ThreadId.make("thread:provider-switch");
 const projectId = ProjectId.make("project:provider-switch");
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
@@ -1372,16 +1367,8 @@ describe("context carry on a provider switch", () => {
         // What the destination received, as the route sends it.
         const delivered: ContextHandoffRenderedPayload = codexInjects
           ? { route: "native", items: result.injected as ReturnType<typeof historyResponseItems> }
-          : { route: "inline", context: sent.slice(0, sent.lastIndexOf(REPEAT)) };
+          : { route: "inline", context: sent.slice(0, sent.lastIndexOf("\n\nUser message:\n")) };
         if (codexInjects) assert.notInclude(sent, "ANSWER-6 ");
-        // In both forms the last thing before the new message, and not part of the approved history.
-        assert.isTrue(
-          sent.endsWith(
-            `may already be done:]\n${quotedText("Request 6")}\n\nUser message:\nSwitch 1`,
-          ),
-          sent.slice(-300),
-        );
-        assert.notInclude(JSON.stringify(delivered), REPEAT.trim());
         const deliveredDigest = yield* fingerprintHandoffPayload(
           { planId: "plan-a", threadId: carryThreadId, target: CODEX_MODEL_SELECTION },
           deliveredItemIds(record),
@@ -1501,7 +1488,7 @@ describe("context carry on a provider switch", () => {
         const deliveredDigest = yield* fingerprintHandoffPayload(
           { planId: "consent-a", threadId: carryThreadId, target: CODEX_MODEL_SELECTION },
           deliveredItemIds(record),
-          { route: "inline", context: sent.slice(0, sent.lastIndexOf(REPEAT)) },
+          { route: "inline", context: sent.slice(0, sent.lastIndexOf("\n\nUser message:\n")) },
         ).pipe(Effect.provide(Digest.layerWebCrypto));
         assert.equal(first?.outcome === "ready" ? first.payloadDigest : undefined, deliveredDigest);
       }),
@@ -5335,18 +5322,7 @@ describe("orchestration v2 provider switching", () => {
           );
         } else {
           assert.equal(handoff.delivery?.status, "injected");
-          assert.equal(
-            (yield* Ref.get(capturedTurns)).at(-1)!.text,
-            // A command goes alone, and a retry's history no longer comes from the switch only.
-            scenario.startsWith("compact") || scenario.includes("retry")
-              ? current
-              : promptAfterSwitch(
-                  scenario === "large-current-input"
-                    ? "New source constraint"
-                    : "Original request with constraints",
-                  current,
-                ),
-          );
+          assert.equal((yield* Ref.get(capturedTurns)).at(-1)!.text, current);
           assert.include(
             yield* encodeJson(yield* Ref.get(injectedHistory)),
             "Original request with constraints",
@@ -6174,7 +6150,7 @@ describe("orchestration v2 provider switching", () => {
         assert.include(deliveredHistory, partialResponse);
         assert.include(deliveredHistory, `run-status=${status}`);
         if (native) {
-          assert.equal(delivered.text, promptAfterSwitch(originalPrompt, "Continue"));
+          assert.equal(delivered.text, "Continue");
           assert.notInclude(deliveredHistory, '"text":"Continue"');
           assert.include(deliveredHistory, '"role":"assistant"');
           assert.include(deliveredHistory, '"role":"user"');

@@ -5826,15 +5826,11 @@ it("hands Codex the history of a switch as items of its own, with the user's sto
     messages.findLast(({ role }) => role === "user")!.text,
     '"STOP, do not write any file."',
   );
-  assert.isTrue(
-    input.endsWith('clearly changes it:]\n"STOP, do not write any file."\n\nUser message:\nGo on.'),
-    input,
-  );
-  assert.notInclude(input, "Historical");
-  // Claude gets the same in one message.
+  assert.isTrue(input.endsWith("Go on."), input);
+  // Claude gets history and message in one.
   const inline = String(buildMessages(makeSample(stop, base)).at(-1)?.content.at(-1)?.text);
   assert.include(inline, "[Historical user;");
-  assert.isTrue(inline.endsWith(input.slice(input.indexOf("[The user's last message"))));
+  assert.isTrue(inline.endsWith("\n\nUser message:\nGo on."));
 });
 
 it("validates context-handoff weave_thread_read mocks against the contract schema and slice offsets", () => {

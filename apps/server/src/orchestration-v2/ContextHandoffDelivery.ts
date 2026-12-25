@@ -121,19 +121,12 @@ export function inputHeading(messages: ReadonlyArray<SentMessage>): string {
       : messageHeading(messages[0]);
 }
 
-/**
- * The provider prompt for a turn that carries inline context ahead of the message that started it.
- * Nothing stands between `repeat` and that message.
- */
+/** The provider prompt for a turn that carries inline context ahead of the message that started it. */
 export const withInlineContext = (
   context: string,
   inputText: string,
   heading: string = USER_HEADING,
-  repeat = "",
-): string =>
-  [context, repeat, context === "" && repeat === "" ? inputText : `${heading}\n${inputText}`]
-    .filter((part) => part !== "")
-    .join("\n\n");
+): string => (context === "" ? inputText : `${context}\n\n${heading}\n${inputText}`);
 
 const HandoffApprovalBinding = Schema.Struct({
   planId: Schema.String,

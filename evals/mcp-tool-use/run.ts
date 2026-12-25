@@ -98,7 +98,6 @@ import {
   renderInputMessages,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
-import { switchRepeat } from "../../apps/server/src/orchestration-v2/switchRepeat.ts";
 import { stallText } from "../../apps/server/src/orchestration-v2/delegatedTaskStall.ts";
 import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
 import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
@@ -1946,27 +1945,6 @@ const selectContextHandoff = (handoff: NonNullable<McpToolUseCase["setup"]["cont
   });
 };
 
-/** What the app repeats of the user's last message. A case's handoff is always a provider switch. */
-const contextHandoffRepeat = (handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>) => {
-  const threadId = ThreadId.make(handoff.threadId);
-  const items = handoff.items.map((item, index) =>
-    historyTurnItem(threadId, ProviderThreadId.make("provider-thread:previous"), item, index),
-  );
-  return switchRepeat(
-    items.map((item, position) => ({
-      position: NonNegativeInt.make(position),
-      visibility: "local" as const,
-      sourceThreadId: threadId,
-      sourceItemId: item.id,
-      item,
-    })),
-    [...new Set(items.map(({ runId }) => runId))].flatMap((id, index) =>
-      id === null ? [] : [{ id, ordinal: index + 1, status: "completed" as const }],
-    ),
-    Infinity,
-  );
-};
-
 export const makeContextHandoffContext = (
   handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>,
 ): string => {
@@ -2168,10 +2146,6 @@ export const buildMessages = (sample: Sample, options?: { readonly historyInject
     contextHandoff === undefined || options?.historyInjected === true
       ? undefined
       : makeContextHandoffContext(contextHandoff);
-  const repeat =
-    contextHandoff === undefined || testCase.origin !== undefined
-      ? ""
-      : contextHandoffRepeat(contextHandoff);
   const native = role === "native-subagent";
   const notes = [
     native
@@ -2336,7 +2310,7 @@ export const buildMessages = (sample: Sample, options?: { readonly historyInject
     .filter((part) => part !== "")
     .join("\n\n");
   const heading = inputHeading(inputMessages);
-  const withContext = withInlineContext(inlineContext, userText, heading, repeat);
+  const withContext = withInlineContext(inlineContext, userText, heading);
   // A lone sender's tag leads the whole prompt, as Weave sends it; a batch tags each message.
   const tagged =
     testCase.origin === undefined || batched

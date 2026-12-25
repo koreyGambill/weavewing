@@ -226,16 +226,6 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
   };
 }
 
-/** What the user typed in a message, or null when it is anything but a message they wrote. */
-export function typedByUser(item: OrchestrationV2TurnItem): string | null {
-  const candidate = item.type === "user_message" ? chatCandidate(item) : null;
-  return candidate === null ||
-    candidate.answersQuestionCard ||
-    candidate.message.sender !== undefined
-    ? null
-    : candidate.message.text;
-}
-
 /**
  * Groups adjacent chat into units kept or dropped whole. A reply with a named
  * target can start a unit, and dependent follow-ups stay with the latest unit.

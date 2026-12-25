@@ -15,7 +15,7 @@ import * as NodeOS from "node:os";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { settingsForThread } from "@weave/shared/serverSettings";
-import { messageSender, renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
+import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadRecord from "../threadRecord/ThreadRecord.ts";
@@ -136,9 +136,7 @@ import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { readChatReplaySource } from "./ChatReplay.ts";
-import { isProviderSwitch, switchRepeat } from "./switchRepeat.ts";
 import {
-  CHAT_REPLAY_READ_LIMIT,
   chatReplayBudget,
   chatReplayDelivered,
   chatReplayForTurn,
@@ -4064,48 +4062,6 @@ export const layer: Layer.Layer<
                 ),
               ),
             );
-      const fromAnotherProvider = (
-        target: OrchestrationV2ProviderThread,
-        delivered: ReadonlyArray<OrchestrationV2ContextHandoff> | undefined,
-      ) => {
-        const nativeId = target.nativeThreadRef?.nativeId;
-        // Before delivery, whatever this conversation still lacks or this very run was prepared with.
-        const handoffs =
-          delivered ??
-          projection.contextHandoffs.filter(
-            ({ delivery, targetRunId }) =>
-              targetRunId === run.id ||
-              nativeId == null ||
-              delivery?.nativeThreadId !== nativeId ||
-              delivery.status === "pending",
-          );
-        const isSwitch = (handoff: OrchestrationV2ContextHandoff) =>
-          isProviderSwitch(handoff, target, projection.runs);
-        return (
-          deliveryCarry(handoffs, run)?.mode !== "summary" &&
-          (delivered === undefined
-            ? handoffs.some(isSwitch)
-            : handoffs.length > 0 && handoffs.every(isSwitch))
-        );
-      };
-      const repeat =
-        inputMessages.every((message) => messageSender(message) === null) &&
-        fromAnotherProvider(providerThread, undefined)
-          ? yield* projectionStore
-              .getTimelinePage(projection.thread.id, {
-                view: "messages",
-                beforePosition: Number.POSITIVE_INFINITY,
-                limit: CHAT_REPLAY_READ_LIMIT,
-              })
-              .pipe(
-                Effect.map(({ items }) => switchRepeat(items, projection.runs, run.ordinal)),
-                Effect.catch((cause) =>
-                  Effect.logWarning("Failed to read the message to repeat after a switch", {
-                    cause,
-                  }).pipe(Effect.as("")),
-                ),
-              )
-          : "";
       const goalMessages = new Set(
         readsHistory
           ? projection.messages
@@ -4326,13 +4282,6 @@ export const layer: Layer.Layer<
           recordLatest > deliveryState.guidanceCovered ||
           deliveryState.guidanceDigest !== guidanceDigest;
         const guidance = deferred || input.resume || !guidanceDue ? "" : channelGuidance;
-        const repeated =
-          !deferred &&
-          !input.resume &&
-          (input.history !== "" || input.historyInjected === true) &&
-          fromAnotherProvider(input.target, input.handoffs)
-            ? repeat
-            : "";
         // The user's standing guidance comes last, so a reminder never follows an exception.
         const assemble = (chatReplay: string, upkeepNote: string, attached = "") =>
           [
@@ -4394,9 +4343,7 @@ export const layer: Layer.Layer<
           (input.historyInjected !== true || input.injectedHistoryTokens !== undefined)
         ) {
           const inline = briefUpkeepNote(upkeep, brief);
-          const prompt = renderInput(
-            withInlineContext(assemble("", inline), userText, heading, repeated),
-          );
+          const prompt = renderInput(withInlineContext(assemble("", inline), userText, heading));
           // Leave room for the turn to act before compaction. Count the encoded prompt in bytes
           // so a brief with dense text or escaped markup cannot consume the remaining headroom.
           const needed =
@@ -4407,9 +4354,7 @@ export const layer: Layer.Layer<
           if (needed <= limit - report.tokenUsage.usedTokens) upkeepNote = inline;
         }
         const baseContext = assemble("", upkeepNote);
-        const withoutReplay = renderInput(
-          withInlineContext(baseContext, userText, heading, repeated),
-        );
+        const withoutReplay = renderInput(withInlineContext(baseContext, userText, heading));
         const replay =
           !canReplay || (input.replayCharsLeft ?? Infinity) <= 0
             ? null
@@ -4436,9 +4381,8 @@ export const layer: Layer.Layer<
                       maxInlineChars:
                         input.replayCharsLeft +
                         withoutReplay.length -
-                        renderInput(
-                          withInlineContext(assemble(" ", upkeepNote), userText, heading, repeated),
-                        ).length +
+                        renderInput(withInlineContext(assemble(" ", upkeepNote), userText, heading))
+                          .length +
                         1,
                     }),
                 priority: replaySettings.priority,
@@ -4451,13 +4395,10 @@ export const layer: Layer.Layer<
             ? renderInput(userText)
             : replay === null
               ? withoutReplay
-              : renderInput(withInlineContext(context, userText, heading, repeated)),
+              : renderInput(withInlineContext(context, userText, heading)),
           withDocuments: (attached: string) => {
             const context = assemble(replay?.context ?? "", upkeepNote, attached);
-            return {
-              context,
-              text: renderInput(withInlineContext(context, userText, heading, repeated)),
-            };
+            return { context, text: renderInput(withInlineContext(context, userText, heading)) };
           },
           replayCost: replay?.selection.costTokens ?? 0,
           replayedCompactionId: replay === null ? undefined : replaySource?.compaction.id,
