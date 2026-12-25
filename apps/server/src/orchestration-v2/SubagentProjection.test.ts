@@ -343,7 +343,7 @@ it("waits for nested work and retains the report across monitor acknowledgements
     );
   }
   for (const [awaited, state] of [
-    [undefined, "waiting_for_children"],
+    [undefined, "result_available"],
     [true, "waiting_for_children"],
     [false, "result_available"],
   ] as const) {
