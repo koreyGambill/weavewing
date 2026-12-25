@@ -5654,7 +5654,7 @@ const make = Effect.gen(function* () {
                 result.run.queueHeld === true
                   ? "Not read until the paused queue there resumes."
                   : waitingApproval === undefined
-                    ? "Not read before the running turn ends. `restart` is sooner but interrupts it."
+                    ? "Not read before the running turn ends. If that is too late, send it again with `restart`, which interrupts that turn."
                     : "Not read before the running turn ends, which waits for the user. `restart` fails until the user answers.",
             }
           : {}),

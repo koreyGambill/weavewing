@@ -375,7 +375,7 @@ const ThreadUpdateTool = Tool.make("weave_thread_update", {
 
 const ThreadSendTool = Tool.make("weave_thread_send", {
   description:
-    "Send a message to any thread. Set `replyTo` to the current turn's `<weave_origin>` n you are answering. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update; Claude and Cursor threads read it when their turn ends. `restart`: interrupt and restart. A send to your finished child thread starts a fresh task and returns its `taskId`; it reports completion even with `reply:false`. For informational sends use `reply:false` to skip the automatic reply. `reply:true` in the result: its outcome arrives here as a message, so do not wait on or poll it. In your reply, name it as its `link` verbatim.",
+    "Send a message to any thread. Set `replyTo` to the current turn's `<weave_origin>` n you are answering. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update; Claude and Cursor threads read it only when their turn ends; if that is too late, use `restart`: interrupt and restart. A send to your finished child thread starts a fresh task and returns its `taskId`; it reports completion even with `reply:false`. For informational sends use `reply:false` to skip the automatic reply. `reply:true` in the result: its outcome arrives here as a message, so do not wait on or poll it. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,
