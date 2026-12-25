@@ -26,6 +26,8 @@ export const refuseOtherActionsArguments = (
     const refused = Object.entries(input).flatMap(([name, value]) => {
       if (value == null || name in fields) return [];
       const others = [...takes].flatMap(([other, taken]) => (name in taken ? [other] : []));
+      // The server names an argument that no action takes before this check.
+      if (others.length === 0) return [];
       return [`"${String(action)}" does not take "${name}"; use it with ${others.join(" or ")}.`];
     });
     return refused.length === 0 ? undefined : `Nothing was changed. ${refused.join(" ")}`;
