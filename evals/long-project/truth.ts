@@ -15,6 +15,8 @@ export interface CheckRow {
   readonly since?: string;
   readonly pass: boolean;
   readonly error?: string;
+  /** The part it needs first and did not find. Then it says nothing about its own feature. */
+  readonly needs?: string;
 }
 
 /** The order flow itself, without what builds on it. */
@@ -63,6 +65,18 @@ export const works = (rows: ReadonlyArray<CheckRow>, feature: string, flow: "fir
     (row) => row.feature === feature && (row.flow === "any" || row.flow === flow),
   );
   return own.length > 0 && own.every((row) => row.pass);
+};
+
+/** No check speaks against the feature, but some could not get to it, because another part is missing. */
+export const unclear = (
+  rows: ReadonlyArray<CheckRow>,
+  feature: string,
+  flow: "first" | "final",
+) => {
+  const failed = rows.filter(
+    (row) => row.feature === feature && (row.flow === "any" || row.flow === flow) && !row.pass,
+  );
+  return failed.length > 0 && failed.every(({ needs }) => needs !== undefined && needs !== feature);
 };
 
 /** Checks a tar of shop files. Agents wrote them, so they run without a network or a home. */

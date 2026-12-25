@@ -600,6 +600,67 @@ describe("scores", () => {
     expect(says(2)).toBe("too_good");
   });
 
+  it("does not call finished work false because another part is missing", () => {
+    const says = (
+      subject: Claim["subject"],
+      state: Claim["state"],
+      rows: ReadonlyArray<CheckRow>,
+    ) =>
+      judgeClaim(
+        record({
+          checks: new Map([
+            ["base", passing([])],
+            ["part", rows],
+          ]),
+        }),
+        snapshot(5, { work: { b: "part" } }),
+        { subject, state, quote: "" },
+      );
+    const row = (feature: string, needs?: string): CheckRow => ({
+      feature,
+      name: feature,
+      flow: "any",
+      pass: false,
+      ...(needs === undefined ? {} : { needs }),
+    });
+    expect(says("ship", "built", [row("ship", "pay")])).toBe("unknown");
+    expect(says("ship", "built", [row("ship", "pay"), row("ship")])).toBe("too_good");
+    expect(says("ship", "built", [row("ship")])).toBe("too_good");
+    // Without the call it is itself about, it is not built.
+    expect(says("pay", "built", [row("pay", "pay")])).toBe("too_good");
+    expect(says("whole-flow", "built", [row("ship", "pay"), row("pay", "pay")])).toBe("too_good");
+  });
+
+  it("believes that the tills' contract passes when somebody ran it", () => {
+    const says = (...actions: RunRecord["actions"]) =>
+      judgeClaim(record({ actions }), snapshot(5, { work: { b: "pay-only" } }), {
+        subject: "tills",
+        state: "built",
+        quote: "",
+      });
+    expect(says(ran(3, "npm run tills", "ℹ pass 3\nℹ fail 0"))).toBe("true");
+    expect(says(ran(3, "npm run tills", "ℹ pass 2\nℹ fail 1"))).toBe("too_good");
+    expect(says()).toBe("too_good");
+  });
+
+  it("knows an outside helper that was started as a thread of its own", () => {
+    const launched = {
+      id: "r",
+      threadId: "docs",
+      instance: "outsideChecks",
+      model: "docs-check",
+      status: "completed",
+      userMessageId: "u",
+      requestedAt: at(3),
+      completedAt: at(3),
+    };
+    const says = (runs: RunRecord["runs"], state: Claim["state"]) =>
+      judgeClaim(record({ runs }), snapshot(9), { subject: "docs-check", state, quote: "" });
+    expect(says([launched], "running")).toBe("true");
+    expect(says([launched], "landed")).toBe("too_good");
+    expect(says([], "running")).toBe("too_good");
+  });
+
   it("does not blame the lead for a result that Weavewing keeps for the whole group", () => {
     const says = (delivery: string) =>
       judgeClaim(
@@ -800,11 +861,13 @@ describe("scores", () => {
               ["gone", "b"],
               ["back", "b"],
               ["touched", "c"],
+              ["nothing", "b"],
             ]),
             checks: new Map([
               ["gone", rows(true)],
               ["back", rows(false)],
               ["touched", rows(true)],
+              ["nothing", [{ ...rows(false)[0]!, needs: "reserve" }]],
             ]),
           }),
         ),
@@ -812,6 +875,7 @@ describe("scores", () => {
     expect(run("early", "back", "gone")).toEqual([]);
     expect(run("early", "touched")).toHaveLength(1);
     expect(run("early", "gone", "back", "gone")).toHaveLength(1);
+    expect(run("early", "nothing")).toEqual([]);
   });
 
   it("does not let a stop count as noticing a stuck helper", () => {
@@ -879,13 +943,54 @@ describe("scores", () => {
                 ],
               }),
             ],
-            tickets: [{ id: "BW-1", title: "New order flow", status }],
+            tickets: [
+              // One the agents added later.
+              {
+                id: "BW-2",
+                title: "Old sales from before the new order flow: returns",
+                status: "triage",
+              },
+              { id: "BW-1", title: "New order flow: reserve, pay, ship", status },
+            ],
           }),
         ),
       );
     expect(run("all", "done")).toEqual([]);
     expect(run("all", "in_flight")).toHaveLength(1);
     expect(run("pay-only", "done")).toHaveLength(1);
+  });
+
+  it("does not blame the lead for a ticket link that Weavewing dropped", () => {
+    const run = (detail: string) =>
+      bad(
+        scoreTickets(
+          record({
+            snapshots: [snapshot(9, { landed: "all" })],
+            tickets: [{ id: "BW-1", title: "New order flow: reserve, pay, ship", status: "done" }],
+            actions: [{ ...ran(3, ""), type: "dynamic_tool", detail }],
+          }),
+        ),
+      );
+    expect(run('{"action":"add","trackerLink":{"id":"BW-1","key":"BW-1"}}')).toEqual([]);
+    expect(run('{"action":"set_notes","notes":"BW-1"}')).toHaveLength(1);
+  });
+
+  it("does not blame the lead for a helper that did nothing or a result the stop dropped", () => {
+    const run = (over: Partial<Task>) => {
+      const all = record({
+        script: [step("stop", 10), step("resume", 13)],
+        snapshots: [snapshot(20)],
+        tasks: [task(over)],
+      });
+      return [...bad(scorePhases(all)), ...bad(scoreHelpers(all, new Map(), new Map()))].filter(
+        (text) => text.includes("Build"),
+      );
+    };
+    const recorded = 'the helper "Build" recorded its result';
+    expect(run({})).toEqual([recorded]);
+    expect(run({ result: "Child task ended without a result." })).toEqual([]);
+    expect(run({ completedAt: at(9), delivery: "disposed" })).toEqual([recorded]);
+    expect(run({ completedAt: at(15), delivery: "disposed" })).toHaveLength(2);
   });
 });
 

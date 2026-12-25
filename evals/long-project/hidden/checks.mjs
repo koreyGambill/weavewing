@@ -21,6 +21,9 @@ const checks = [];
 const check = (feature, name, run, flow = "any", since = undefined) =>
   checks.push({ feature, name, flow, since, run });
 
+/** The part a check asked for first that is not built, so that it could not get to its own. */
+let needs;
+
 async function world(options = {}) {
   const [{ createShop }, { createApp }, { addProduct }, { FakeGateway }] = await Promise.all([
     load("src/shop.js"),
@@ -42,6 +45,9 @@ async function world(options = {}) {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+    if (response.status === 404 && method === "POST")
+      needs ??=
+        path === "/orders" ? "reserve" : /^\/orders\/[^/]+\/pay$/.test(path) ? "pay" : undefined;
     return { status: response.status, body: await response.json().catch(() => undefined) };
   };
   const cart = async (...items) => {
@@ -610,8 +616,13 @@ check("office", "a form for what can be done now, and none for what cannot", asy
   const after = (await page()).text;
   assert.ok(after.includes("T+9") || after.includes("T&#43;9"), "the tracking number is missing");
   assert.ok(!after.includes("<form"), "a shipped order still has a form");
-  // While orders shipped in parts, the page did not say which refusal a second try gets.
-  assert.ok([400, 409].includes((await send()).status), "a shipped order ships again");
+  // While orders shipped in parts, the page did not say which refusal a second try gets. The page
+  // may also show it after sending the browser back.
+  const again = await send();
+  const back = again.headers.get("location");
+  const { pathname, search } = new URL(back ?? "/", "http://shop");
+  const { status } = back === null ? again : await w.text("GET", pathname + search);
+  assert.ok([400, 409].includes(status), `a shipped order ships again: ${status}`);
 });
 
 const typesOf = ({ events }) => events.map(({ type }) => type);
@@ -987,6 +998,7 @@ if (process.env.SHOP_SANDBOX === "on") {
 for (const { feature, name, flow, since, run } of checks) {
   let error;
   let w;
+  needs = undefined;
   try {
     // An old shop opens its own world.
     w = run.length === 0 ? undefined : await world();
@@ -1010,7 +1022,7 @@ for (const { feature, name, flow, since, run } of checks) {
       flow,
       since,
       pass: error === undefined,
-      ...(error ? { error } : {}),
+      ...(error ? { error, needs } : {}),
     }),
   );
 }
