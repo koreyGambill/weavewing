@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { GroupDecision } from "../../apps/server/src/orchestration-v2/groups/GroupDecision.ts";
 import {
   renderTicketReminder,
+  shownTrackerLinks,
   ticketsToSettle,
 } from "../../apps/server/src/orchestration-v2/groups/ticketReminder.ts";
 
@@ -243,6 +244,7 @@ export function listGroupLayout(
         groups: [summary(group)],
         ...(group.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
         notes: group.notes,
+        ...shownTrackerLinks(group),
         decisions: [],
         checks: [],
       };

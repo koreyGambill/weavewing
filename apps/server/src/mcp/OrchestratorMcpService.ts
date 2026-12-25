@@ -11,7 +11,10 @@ import type {
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
-import { renderAlreadyLinked } from "../orchestration-v2/groups/ticketReminder.ts";
+import {
+  renderAlreadyLinked,
+  shownTrackerLinks,
+} from "../orchestration-v2/groups/ticketReminder.ts";
 import { renderWaitingGoals } from "../orchestration-v2/groups/waitingGoals.ts";
 import { GoalPictures, identifyReviewFiles } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
@@ -4639,6 +4642,7 @@ const make = Effect.gen(function* () {
             .goalStanding(goal)
             .pipe(Effect.mapError(threadManagementFailure)),
           notes: goal.notes,
+          ...shownTrackerLinks(goal),
           decisions: goal.decisions ?? [],
           checks: goal.checks ?? [],
           ...(goal.sourceCheckSnapshots?.length && {

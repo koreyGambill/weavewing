@@ -1718,6 +1718,33 @@ describe("orchestrator MCP toolkit", () => {
             group.trackerLinks.map(({ key }) => key),
           );
           expect(linkedKeys).toEqual(["BW-1", "BW-2"]);
+          const { trackerLink: detailed } = ticket("BW-7", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b27");
+          const extra = { title: "Trace slow requests", url: "https://tickets.example/BW-7" };
+          yield* groups.dispatch({
+            commandId: CommandId.make("link-more-tickets"),
+            commands: [3, 4, 5, 6].map((number) => ({
+              type: "group.add-tracker-link" as const,
+              groupId: goalId,
+              link: {
+                ...trackerLink,
+                id: GroupTrackerLinkId.make(`7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b2${number}`),
+                key: `BW-${number}`,
+              },
+            })),
+          });
+          yield* invoke("weave_thread_group_update", {
+            ...linkTicket,
+            trackerLink: { ...detailed, ...extra },
+          });
+          const { structuredContent: withLinks } = yield* invoke("weave_group_list", { goalId });
+          expect(withLinks).toMatchObject({ trackerLinksLeftOut: 2 });
+          expect(withLinks).toHaveProperty("trackerLinks", [
+            { tracker: "Bitwing", key: "BW-7", ...extra },
+            ...[6, 5, 4, 3].map((number) => ({ tracker: "bitwing", key: `BW-${number}` })),
+          ]);
+          expect(
+            JSON.stringify((yield* invoke("weave_group_list", {})).structuredContent),
+          ).not.toContain("BW-7");
           const done = yield* invoke("weave_thread_group_update", finish);
           expect(done.isError).not.toBe(true);
           const retriedDone = yield* invoke("weave_thread_group_update", finish);

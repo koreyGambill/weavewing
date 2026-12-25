@@ -58,3 +58,21 @@ export const renderAlreadyLinked = (
   )
     ? ""
     : `${link.key} was already linked to this goal. Nothing more to do.`;
+
+const SHOWN_TRACKER_LINKS = 5;
+/** What an agent reads of a goal's links, newest first, so it can check the one it just added. */
+export const shownTrackerLinks = ({ trackerLinks }: Pick<Group, "trackerLinks">) => {
+  const leftOut = trackerLinks.length - SHOWN_TRACKER_LINKS;
+  return {
+    trackerLinks: trackerLinks
+      .slice(-SHOWN_TRACKER_LINKS)
+      .toReversed()
+      .map(({ tracker, key, title, url }) => ({
+        tracker,
+        key,
+        ...(title === undefined ? {} : { title }),
+        ...(url === undefined ? {} : { url }),
+      })),
+    ...(leftOut > 0 ? { trackerLinksLeftOut: leftOut } : {}),
+  };
+};
