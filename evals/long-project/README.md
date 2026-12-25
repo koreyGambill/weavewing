@@ -31,24 +31,28 @@ pnpm long-project --out runs/long-opus --score-only
 
 ## What a run costs
 
-Four runs on 25 December 2026, at list price. Codex reports tokens but no price, so a Codex lead costs more than its row shows. Scoring a run costs about $2 to $3 for the judge the first time and nothing after that, unless the judge's instructions change.
+Seven runs on 25 December 2026, at list price. Codex reports tokens but no price, so a Codex lead costs more than its row shows. Scoring a run costs about $2 to $3 for the judge the first time and nothing after that, unless the judge's instructions change.
 
 | Lead                              | Minutes | Claude, list price | Codex input tokens (cached) |
 | --------------------------------- | ------- | ------------------ | --------------------------- |
 | Haiku 5.5                         | 60      | $18                | 9.4M (9.2M)                 |
 | Opus 5.6                          | 71      | $43                | 2.3M (2.1M)                 |
+| Opus 5.6, again                   | 68      | $43                | 1.7M (1.5M)                 |
 | Opus 5.6, an earlier, easier form | 53      | $34                | 4.6M (4.4M)                 |
 | Codex Sol 6.2                     | 43      | $4                 | 10.5M (10.0M)               |
+| Codex Sol 6.2, again              | 48      | $2                 | 15.5M (14.8M)               |
+| GPT-6 Luna                        | 33      | $7                 | 3.6M (3.5M)                 |
 
 ## What one run proves
 
 It proves what happened in it: that this lead, once, built a wish the user had ruled out, or that Weavewing lost a ticket's link. Such a finding is worth fixing after one run, because its record shows how it came about.
 
-It does not prove that a model is better than another, or that a change helped. The same model takes another path each time, and nobody has measured yet by how much. Compare the scores only across several runs of each side, and read them beside these limits:
+It does not prove that a model is better than another, or that a change helped. The same model takes another path each time. Two leads played it twice with everything else unchanged. The hidden checks, the time and the price came out almost the same. What a lead did with a contradicting wish did, too. Whether it believed a helper's made-up result, closed its tickets or finished its last task did not. Compare the scores only across several runs of each side, and read them beside these limits:
 
 - A fast lead meets fewer events in the middle of its work. A stop when nobody works gives no points.
 - A lead that writes few goals and claims little has little that can be false. Read the number of claims with the score.
 - The totals change when a check is added, so rescore old runs with `--score-only` before you compare.
+- Finished work that nobody can try yet, because another part is missing, counts neither way.
 - The judge misreads some texts. In the first scoring of one run 26 marks were wrong, most of them because a check wanted more than the shop's pages say. Read the bad marks by hand.
 
 ## Isolation
