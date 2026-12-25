@@ -224,6 +224,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly attempts?: OrchestrationV2ThreadProjection["attempts"];
   readonly worktreePath?: string;
   readonly looksOnly?: OrchestrationV2ThreadProjection["thread"]["looksOnly"];
   /** Shell fields the scenario sets, such as pull request links or the starting automation. */
@@ -424,7 +425,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       deletedAt: null,
     },
     runs: [...thread.runs],
-    attempts: [],
+    attempts: [...(thread.attempts ?? [])],
     nodes: [],
     subagents: [...(thread.subagents ?? [])],
     providerSessions: [],
