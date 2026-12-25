@@ -124,6 +124,7 @@ function createThread(input: {
   readonly command: string;
   readonly thread: string;
   readonly worktreePath?: string;
+  readonly looksOnly?: { readonly readablePaths: ReadonlyArray<string> };
   readonly modelSelection?:
     | typeof modelSelection
     | { instanceId: ProviderInstanceId; model: string };
@@ -142,6 +143,7 @@ function createThread(input: {
       interactionMode: "default",
       branch: null,
       worktreePath: input.worktreePath ?? null,
+      ...(input.looksOnly === undefined ? {} : { looksOnly: input.looksOnly }),
       createdBy: "user",
       creationSource: "web",
     });
@@ -456,6 +458,28 @@ describe("ThreadTitleRegenerationService", () => {
         yield* service.execute({ threadId, requestId, kind: { type: "initial", messageId } });
         const selection = harness.generateThreadTitle.mock.calls[0]?.[0]?.modelSelection;
         assert.deepEqual(selection, threadModel);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("sends no text of a looks-only thread to a title model", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness();
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "looks-only:create",
+          thread: "looks-only:thread",
+          looksOnly: { readablePaths: [] },
+        });
+        yield* dispatchUserMessage({ command: "looks-only:message", threadId, text: "Look at it" });
+        const requestId = yield* armRegeneration({ command: "looks-only:title", threadId });
+        yield* service.execute({ threadId, requestId, kind: { type: "regenerate" } });
+        assert.lengthOf(harness.generateThreadTitle.mock.calls, 0);
+        const { thread } = yield* threads.getThreadProjection(threadId);
+        assert.equal(thread.title, "Seed title");
+        assert.isNotOk(thread.titleRegeneration);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

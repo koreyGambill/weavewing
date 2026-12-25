@@ -750,6 +750,12 @@ export const OrchestrationV2ContextCarry = Schema.Union([
 ]);
 export type OrchestrationV2ContextCarry = typeof OrchestrationV2ContextCarry.Type;
 
+export const OrchestrationV2LooksOnly = Schema.Struct({
+  /** Absolute folders and files it may read beside its workspace. Only Codex can use them. */
+  readablePaths: Schema.Array(TrimmedNonEmptyString),
+});
+export type OrchestrationV2LooksOnly = typeof OrchestrationV2LooksOnly.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -783,6 +789,12 @@ export const OrchestrationV2AppThread = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   /** Set on a delegated child when its parent named a role. */
   delegateRole: Schema.optional(OrchestrationV2DelegateRole),
+  /**
+   * The thread may look but not touch: its turns run read-only and it may call only Weave's reading
+   * tools. The server sets this when it creates the thread; nothing clears it, and forks and
+   * subagents inherit it.
+   */
+  looksOnly: Schema.optionalKey(OrchestrationV2LooksOnly),
   lineage: OrchestrationV2AppThreadLineage,
   contextRewind: Schema.optionalKey(OrchestrationV2ContextRewind),
   contextSplit: Schema.optionalKey(
@@ -3959,6 +3971,8 @@ export const OrchestrationV2Command = Schema.Union([
     toolOverrides: Schema.optionalKey(ThreadToolOverrides),
     /** Only the server sets this, for a hidden session that answers comments. */
     commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
+    /** Only the server sets this, for a thread that may look but not touch. */
+    looksOnly: Schema.optionalKey(OrchestrationV2LooksOnly),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */

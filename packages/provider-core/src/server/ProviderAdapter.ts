@@ -64,6 +64,11 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   maxRuntimeMode: Schema.optional(RuntimeMode),
   /** An automation's limits route every subagent through Weavewing, where they are counted. */
   disableNativeSubagents: Schema.optional(Schema.Literal(true)),
+  /**
+   * The thread may look but not touch. The approval and sandbox policies above already say so; an
+   * adapter also turns off what its provider would run outside them, such as the user's own tools.
+   */
+  looksOnly: Schema.optional(Schema.Literal(true)),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

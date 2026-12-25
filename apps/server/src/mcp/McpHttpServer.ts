@@ -50,6 +50,7 @@ import {
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolCatalog from "./McpToolCatalog.ts";
@@ -326,7 +327,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const linkedEnvironments = yield* linksEnabled;
+    // A linked environment checks its own rules, not this thread's, so none of its calls go there.
+    const linkedEnvironments = limited.thread?.looksOnly !== true && (yield* linksEnabled);
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     return { ...limited, linkedEnvironments, origin };
@@ -1318,6 +1320,35 @@ const feedPostersOnlyPost = McpServer.visibility(
   { global: true },
 );
 
+/**
+ * The one gate for looks-only threads, whichever toolkit registers a tool and wherever it would
+ * run: all but `LOOKS_ONLY_TOOLS` is hidden from their lists and refused as not found when called.
+ */
+const looksOnlyThreadsOnlyRead = McpServer.visibility(
+  // Untraced: it runs once per registration on every list request.
+  Effect.fnUntraced(function* ({ target }: McpServer.MiddlewareOptions) {
+    const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    if (Option.isNone(scope) || scope.value.thread?.looksOnly !== true) return true;
+    return McpInvocationContext.LOOKS_ONLY_TOOLS.has(
+      isLegacyToolAlias(target)
+        ? `${CURRENT_TOOL_PREFIX}${target.slice(LEGACY_TOOL_PREFIX.length)}`
+        : target,
+    );
+  }),
+  { global: true },
+);
+
+/** A write by a tool on that list, or by anything it calls, fails instead of reaching the database. */
+const looksOnlyThreadsNeverWrite = McpServer.middleware(
+  (effect) =>
+    Effect.flatMap(Effect.serviceOption(McpInvocationContext.McpInvocationContext), (scope) =>
+      Option.isSome(scope) && scope.value.thread?.looksOnly === true
+        ? NodeSqliteClient.strictlyReadOnly(effect)
+        : effect,
+    ),
+  { global: true },
+);
+
 /** Pre-rename aliases answer calls but are never listed, so they add nothing to the context. */
 const legacyToolAliasesUnlisted = McpServer.visibility(
   ({ method, target }) => Effect.succeed(!(method === "tools/list" && isLegacyToolAlias(target))),
@@ -1637,6 +1668,8 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
   legacyToolAliasesUnlisted,
   feedPostersOnlyPost,
+  looksOnlyThreadsOnlyRead,
+  looksOnlyThreadsNeverWrite,
 );
 
 const layerToolExposure = Layer.effect(

@@ -52,6 +52,7 @@ import {
   type ClaudeLedgerUsage,
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
+import { LOOKS_ONLY_TOOLS } from "../../mcp/McpInvocationContext.ts";
 import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
 import {
   type CanUseTool,
@@ -2549,6 +2550,12 @@ export function makeClaudeQueryOptions(input: {
    * short answers. Pair it with no tools and no MCP servers.
    */
   readonly bareSystemPrompt?: string;
+  /**
+   * The thread may look but not touch: only `tools` and Weave's own MCP server remain. Launch
+   * arguments and the user's and project's settings are left out, because each can add tools, hooks
+   * and plugins or skip permissions.
+   */
+  readonly looksOnly?: boolean;
   readonly permissionMode?: PermissionMode;
   readonly canUseTool?: CanUseTool;
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
@@ -2777,6 +2784,7 @@ export function makeClaudeQueryOptions(input: {
       : {}),
     ...(Object.keys(extraArgs).length === 0 ? {} : { extraArgs }),
   };
+  if (input.looksOnly === true) return holdClaudeQueryToLooking(options, input.cwd);
   const additionalDirectories = [
     ...new Set([
       ...(input.cwd === null ? [] : [input.cwd]),
@@ -2791,6 +2799,33 @@ export function makeClaudeQueryOptions(input: {
   if (input.bareSystemPrompt === undefined) return located;
   const { sessionId: _sessionId, resume: _resume, ...isolated } = lockDownClaudeQuery(located);
   return { ...isolated, ...threadIdentity };
+}
+
+/** `options` comes without the attachments and launch-argument folders, so only `cwd` is readable. */
+function holdClaudeQueryToLooking(
+  options: ClaudeAgentSdkQueryOptions,
+  cwd: string | null,
+): ClaudeAgentSdkQueryOptions {
+  const {
+    extraArgs: _extraArgs,
+    allowDangerouslySkipPermissions: _allowDangerouslySkipPermissions,
+    canUseTool: _canUseTool,
+    ...rest
+  } = options;
+  const settings = typeof options.settings === "object" ? options.settings : {};
+  const weave = options.mcpServers?.[WEAVE_MCP_SERVER_NAME];
+  return {
+    ...rest,
+    ...(cwd === null ? {} : { cwd }),
+    tools: [...CLAUDE_READ_ONLY_ALLOWED_TOOLS],
+    // File reads stay unlisted, so Claude reads its workspace and nothing outside it.
+    allowedTools: Array.from(LOOKS_ONLY_TOOLS, (tool) => `mcp__${WEAVE_MCP_SERVER_NAME}__${tool}`),
+    permissionMode: "dontAsk",
+    settingSources: [],
+    strictMcpConfig: true,
+    mcpServers: weave === undefined ? {} : { [WEAVE_MCP_SERVER_NAME]: weave },
+    settings: { ...settings, env: { ...settings.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" } },
+  };
 }
 
 /**
@@ -13607,6 +13642,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
           // A comment answerer only writes short answers; makeClaudeQueryOptions locks it down.
           const commentAnswerer = turnInput.appThread.lineage.commentAnswerer === true;
+          const looksOnly = turnInput.runtimePolicy.looksOnly === true;
+          // Launch-argument settings can hold hooks and permission rules.
+          const launchArgSdkSettings = looksOnly ? undefined : launchArgSettings;
           const queryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -13634,6 +13672,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : undefined,
               shouldResume,
             ),
+            looksOnly,
             tools: commentAnswerer ? [] : (queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS),
             ...(commentAnswerer ? { bareSystemPrompt: COMMENT_ANSWERER_SYSTEM_PROMPT } : {}),
             ...(queryPolicy.disallowedTools === undefined
@@ -13647,13 +13686,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
             questionToolsAvailable: mcpSession?.capabilities?.has("questions") === true,
-            ...(launchArgSettings === undefined && mcpOverrides.sdkSettings === undefined
+            ...(launchArgSdkSettings === undefined && mcpOverrides.sdkSettings === undefined
               ? {}
               : {
                   sdkSettings: {
-                    ...(launchArgSettings === undefined
+                    ...(launchArgSdkSettings === undefined
                       ? {}
-                      : claudeSdkLaunchArgSettings(launchArgSettings)),
+                      : claudeSdkLaunchArgSettings(launchArgSdkSettings)),
                     ...mcpOverrides.sdkSettings,
                   },
                 }),

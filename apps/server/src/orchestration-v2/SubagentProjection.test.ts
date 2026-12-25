@@ -92,6 +92,7 @@ it("resets a subagent child's snooze, title job, remote delegation and waiting q
     waitingAnswers: [],
     trackedAnswersRevision: 3,
     trackedAsks: [],
+    looksOnly: { readablePaths: ["/evidence"] },
     titleRegeneration: { requestId: CommandId.make("command:parent-title"), startedAt: snoozedAt },
     delegatedFrom: {
       environmentId: EnvironmentId.make("linked-environment"),
@@ -118,6 +119,7 @@ it("resets a subagent child's snooze, title job, remote delegation and waiting q
   assert.isNull(childThread.snoozedAt);
   assert.isNull(childThread.titleRegeneration);
   assert.isUndefined(childThread.delegatedFrom);
+  assert.deepEqual(childThread.looksOnly, { readablePaths: ["/evidence"] });
   // The parent's questions live in the parent's workspace, so the child waits on nobody.
   assert.isUndefined(childThread.waiting);
   assert.isUndefined(childThread.waitingCounts);

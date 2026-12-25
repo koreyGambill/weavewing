@@ -177,7 +177,10 @@ const send = (threadId: ThreadId, command: string, text: string, origin: TurnOri
     );
   });
 
-const createThread = (name: string) =>
+const createThread = (
+  name: string,
+  looksOnly?: { readonly readablePaths: ReadonlyArray<string> },
+) =>
   Effect.gen(function* () {
     const threadId = ThreadId.make(`thread:message-summary:${name}`);
     yield* (yield* ThreadManagement.ThreadManagementService).dispatch({
@@ -191,6 +194,7 @@ const createThread = (name: string) =>
       interactionMode: "default",
       branch: null,
       worktreePath: null,
+      ...(looksOnly === undefined ? {} : { looksOnly }),
       createdBy: "user",
       creationSource: "web",
     });
@@ -242,6 +246,19 @@ it.effect("summarizes each long incoming card once and stores the summary on the
     assert.strictEqual(after.itemSummary, "Done: BW-1 gate green");
     assert.strictEqual(after.text, longReport);
     assert.deepStrictEqual(after.updatedAt, before.updatedAt);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("sends no text of a looks-only thread to a summary model", () => {
+  const harness = makeHarness({});
+  return Effect.gen(function* () {
+    const summaries = yield* MessageSummary.MessageSummaryService;
+    const threadId = yield* createThread("looks-only", { readablePaths: [] });
+    const [messageId] = yield* send(threadId, "command:looks-only", longReport, report);
+    yield* summaries.execute({ threadId, messageId: messageId! });
+    const handoff = yield* summaries.prepareHandoff({ threadId, strategy: "portable" });
+    assert.equal(handoff.kind, "excerpt");
+    assert.lengthOf(harness.generateMessageSummary.mock.calls, 0);
   }).pipe(Effect.provide(harness.layer));
 });
 

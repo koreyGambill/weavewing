@@ -1154,6 +1154,29 @@ it.effect("stops nothing when the destination does not confirm it would accept",
   ),
 );
 
+it.effect("keeps a looks-only thread here, where its mark holds", () => {
+  const scenario = stopFirstScenario("stop-settles");
+  return Effect.gen(function* () {
+    const { handoff, sink, threadId, request } = yield* receiveThread("completed");
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const thread = yield* projections.getThread(threadId);
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("looks-only"),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: thread.updatedAt,
+          payload: { ...thread, looksOnly: { readablePaths: [] } },
+        },
+      ],
+    });
+    const refusal = yield* handoff.move(request).pipe(Effect.flip);
+    expect(refusal.message).toBe("This thread may only look, so it stays on this machine.");
+    expect(scenario.peerActions).toEqual([]);
+  }).pipe(Effect.provide(scenario.layer));
+});
+
 it.effect("refuses a thread with a queued follow-up before stopping it", () => {
   const scenario = stopFirstScenario("stop-settles");
   return Effect.gen(function* () {

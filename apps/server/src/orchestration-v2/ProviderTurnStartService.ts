@@ -1826,6 +1826,15 @@ export const layer: Layer.Layer<
         .pipe(Effect.result);
       if (resolvedPolicy._tag === "Failure") {
         const error = resolvedPolicy.failure;
+        if (error._tag === "RuntimePolicyLooksOnlyError") {
+          yield* settleStartFailure({
+            signal: "looks-only-refused",
+            title: "This thread cannot be held to looking",
+            error,
+            message: error.message,
+          });
+          return;
+        }
         if (error._tag !== "RuntimePolicyAboveCeilingError") return yield* error;
         yield* settleStartFailure({
           signal: "runtime-mode-above-ceiling",
@@ -1858,7 +1867,10 @@ export const layer: Layer.Layer<
       const resolvedRuntimePolicy = {
         ...resolvedPolicy.success,
         ...(threadCompaction === undefined ? {} : { threadCompaction }),
-        ...(isScratch && sandboxed && Option.isSome(managedFolders)
+        ...(isScratch &&
+        sandboxed &&
+        resolvedPolicy.success.looksOnly !== true &&
+        Option.isSome(managedFolders)
           ? {
               readOnlyRoots: Option.toArray(yield* managedFolders.value.scratchRoot),
               cwd: yield* managedFolders.value.sandboxFolderForThread(
@@ -3012,7 +3024,9 @@ export const layer: Layer.Layer<
               "running",
             ).pipe(Effect.ignoreCause);
           }
-          if (Option.isNone(textGeneration)) return null;
+          // Writing a summary runs a provider outside this thread's lock, with the thread's text.
+          if (Option.isNone(textGeneration) || projection.thread.looksOnly !== undefined)
+            return null;
           const generator = textGeneration.value;
           // Full-thread switches from a single strong native conversation try a tool-free native fork first.
           if (

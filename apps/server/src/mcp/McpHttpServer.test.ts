@@ -1608,6 +1608,7 @@ it.effect("hides tools for links and refuses another environment while the beta 
   Effect.scoped(
     Effect.gen(function* () {
       const token = "linksToken";
+      let looksOnly = false;
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: token,
@@ -1650,7 +1651,12 @@ it.effect("hides tools for links and refuses another environment while the beta 
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-            resolve: (presented) => Effect.succeed(presented === token ? scope : undefined),
+            resolve: (presented) =>
+              Effect.sync(() =>
+                presented === token
+                  ? { ...scope, thread: { ...scope.thread, looksOnly } }
+                  : undefined,
+              ),
           }),
         ),
       );
@@ -1721,6 +1727,14 @@ it.effect("hides tools for links and refuses another environment while the beta 
       expect(yield* ranIn(elsewhere)).toMatchObject({
         isError: true,
         content: [{ text: expect.stringContaining("cannot reach linked environments") }],
+      });
+
+      // A looks-only thread stays on this machine even while links are on, reading tools included.
+      looksOnly = true;
+      expect(yield* listed()).toEqual(["where"]);
+      expect(yield* ranIn(elsewhere)).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringContaining("Linked environments is off on this machine") }],
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

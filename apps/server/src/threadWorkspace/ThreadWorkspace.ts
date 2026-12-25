@@ -414,7 +414,10 @@ export class ThreadWorkspace extends Context.Service<
      * closes once its turn starts. Runs until interrupted.
      */
     readonly followQuestionDeliveries: Effect.Effect<void>;
-    readonly artifactList: (input: ThreadWorkspaceGetInput) => Effect.Effect<
+    readonly artifactList: (
+      input: ThreadWorkspaceGetInput,
+      options?: { readonly readOnly: true },
+    ) => Effect.Effect<
       ReadonlyArray<{
         id: string;
         title: string;
@@ -3023,8 +3026,11 @@ const make = Effect.gen(function* () {
       ),
       Effect.withSpan("ThreadWorkspace.followQuestionDeliveries"),
     ),
-    artifactList: Effect.fn("ThreadWorkspace.artifactList")(function* (input) {
-      const workspace = yield* read(input.threadId);
+    artifactList: Effect.fn("ThreadWorkspace.artifactList")(function* (input, options) {
+      if (options?.readOnly) yield* requireThread(input.threadId);
+      const workspace = yield* options?.readOnly
+        ? load(input.threadId, "read_only")
+        : read(input.threadId);
       return workspace.artifacts.flatMap((artifact) => {
         const latest = artifact.versions.at(-1);
         return latest

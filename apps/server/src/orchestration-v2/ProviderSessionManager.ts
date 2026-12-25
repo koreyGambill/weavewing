@@ -680,18 +680,28 @@ export const layerWithOptions = (
       };
       const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
-      // A delegated child reports to its parent instead of asking the user, so a thread whose
-      // lineage cannot be read gets no question tools either.
-      const questionToolsFor = Effect.fn("ProviderSessionManagerV2.questionToolsFor")(function* (
+      // A delegated child reports to its parent instead of asking the user, so a thread that cannot
+      // be read gets no question tools either.
+      const threadToolAccess = Effect.fn("ProviderSessionManagerV2.threadToolAccess")(function* (
         threadId: ThreadId,
+        cwd: string | null = null,
       ) {
-        const lineage = yield* projectionStore.getThread(threadId).pipe(
-          Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-          Effect.option,
-        );
+        // Any other failure says nothing about the thread's mark, so nothing opens on a guess.
+        const thread = yield* projectionStore
+          .getThread(threadId)
+          .pipe(
+            Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+          );
+        const subagent = thread?.lineage.relationshipToParent === "subagent";
+        const looksOnly = thread?.looksOnly;
         return {
-          subagent: Option.getOrElse(lineage, () => false),
-          questions: Option.isSome(lineage) && !lineage.value && (yield* waitingCardsEnabled),
+          subagent,
+          looksOnly:
+            looksOnly === undefined
+              ? undefined
+              : { cwd: thread?.worktreePath ?? cwd, readablePaths: looksOnly.readablePaths },
+          questions:
+            thread !== null && looksOnly === undefined && !subagent && (yield* waitingCardsEnabled),
         };
       });
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
@@ -699,9 +709,10 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        cwd: string | null,
       ): Effect.Effect<
         PreparedMcpCredential,
-        Effect.Error<ReturnType<typeof agentAccessSettings>>
+        Effect.Error<ReturnType<typeof agentAccessSettings> | ReturnType<typeof threadToolAccess>>
       > =>
         options.configureMcp === false
           ? mcpSessions
@@ -711,25 +722,38 @@ export const layerWithOptions = (
               threadId,
               Effect.gen(function* () {
                 // Live MCP clients keep their credential across workspace handoffs.
+                const access = yield* agentAccessSettings(threadId);
                 const {
-                  browser: browserToolsAvailable,
-                  device: deviceToolsAvailable,
-                  tools,
-                } = yield* agentAccessSettings(threadId);
+                  subagent,
+                  looksOnly,
+                  questions: questionTools,
+                } = yield* threadToolAccess(threadId, cwd);
+                const browserToolsAvailable = access.browser && looksOnly === undefined;
+                const deviceToolsAvailable = access.device && looksOnly === undefined;
+                // The user's servers run outside the provider's sandbox and Weave's tool gate.
+                const tools =
+                  looksOnly === undefined
+                    ? access.tools
+                    : {
+                        servers: [],
+                        disabledSkills: access.tools.disabledSkills,
+                        fingerprint: `looks-only:${access.tools.fingerprint}`,
+                      };
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
-                const { subagent, questions: questionTools } = yield* questionToolsFor(threadId);
                 if (questionTools) capabilities.add("questions");
-                const contextRewind = yield* registry.get(providerInstanceId).pipe(
+                const offeredRewind = yield* registry.get(providerInstanceId).pipe(
                   Effect.map((adapter) => adapter.offersContextRewind),
                   Effect.orElseSucceed(() => undefined),
                 );
+                const contextRewind = looksOnly === undefined ? offeredRewind : undefined;
                 if (contextRewind === "tool_calls") capabilities.add("context-rewind");
                 if (contextRewind === "turn") capabilities.add("context-rewind-turn");
-                const onRequestServers = (tools.onRequestMcpServers?.length ?? 0) > 0;
+                const onRequestServers =
+                  looksOnly === undefined && (access.tools.onRequestMcpServers?.length ?? 0) > 0;
                 if (onRequestServers) capabilities.add("mcp-on-request");
                 const existing = yield* mcpSessions.read(threadId);
                 if (existing !== undefined) {
@@ -758,12 +782,16 @@ export const layerWithOptions = (
                     resolved.capabilities.has("context-rewind-turn") ===
                       (contextRewind === "turn") &&
                     resolved.capabilities.has("mcp-on-request") === onRequestServers &&
-                    // A credential issued while the lineage read failed is replaced once it works.
-                    (resolved.thread.subagent === true) === subagent
+                    (resolved.thread.subagent === true) === subagent &&
+                    (resolved.thread.looksOnly === true) === (looksOnly !== undefined)
                   ) {
                     // The credential stays; the user's tools are re-read on
                     // every prepare so a reopened process picks up an edit.
-                    yield* mcpSessions.set({ ...existing, tools });
+                    yield* mcpSessions.set({
+                      ...existing,
+                      tools,
+                      ...(looksOnly === undefined ? {} : { looksOnly }),
+                    });
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
@@ -775,6 +803,7 @@ export const layerWithOptions = (
                   browserToolsAvailable,
                   capabilities,
                   subagent,
+                  ...(looksOnly === undefined ? {} : { looksOnly }),
                 });
                 yield* mcpSessions.set({
                   ...credential.config,
@@ -1972,6 +2001,7 @@ export const layerWithOptions = (
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.providerInstanceId,
+                null,
               ).pipe(
                 Effect.mapError(
                   (cause) =>
@@ -3396,12 +3426,14 @@ export const layerWithOptions = (
 
       return ProviderSessionManagerV2.of({
         shutdown,
-        // Every issued session holds the list tools; questions follow `questionToolsFor`.
+        // Every issued session holds the list tools; questions follow `threadToolAccess`.
         predictMcpTools: (threadId) =>
           options.configureMcp === false
             ? Effect.undefined
-            : questionToolsFor(threadId).pipe(
+            : threadToolAccess(threadId).pipe(
                 Effect.map(({ questions }) => ({ questions, lists: true })),
+                // Opening the session reports a thread that cannot be read.
+                Effect.orElseSucceed(() => ({ questions: false, lists: true })),
               ),
         open: (input) =>
           sessionOpen.withLock(
@@ -3483,6 +3515,7 @@ export const layerWithOptions = (
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
+                input.runtimePolicy.cwd,
               ).pipe(
                 Effect.mapError(
                   (cause) =>

@@ -919,6 +919,32 @@ it.effect.each([
     ),
 );
 
+it.effect("fails a strictly read-only call instead of using the writer", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const write = sql`INSERT INTO entries VALUES ('strict')`;
+      // An inner readOnly must not bring the fallback back.
+      const calls = [
+        write,
+        SqliteClient.readOnly(write),
+        sql.withTransaction(write),
+        sql`SELECT 1`,
+      ];
+      yield* withWorkers(
+        { failWith: "reader start failed" },
+        Effect.forEach(calls, (call) =>
+          Effect.map(Effect.exit(SqliteClient.strictlyReadOnly(call)), (exit) =>
+            assert.isTrue(Exit.isFailure(exit)),
+          ),
+        ),
+      );
+      assert.deepEqual(yield* sql`SELECT count(*) AS count FROM entries WHERE name = 'strict'`, [
+        { count: 0 },
+      ]);
+    }),
+  ),
+);
+
 it.effect("backs off a reader that never starts without logging each retry", () =>
   withLogLines((lines) =>
     withReaderClient((sql) =>

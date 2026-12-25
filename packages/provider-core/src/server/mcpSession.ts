@@ -50,6 +50,11 @@ export interface McpProviderSessionConfig {
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
+  /** Set when the thread may look but not touch: its workspace, and what else it may read. */
+  readonly looksOnly?: {
+    readonly cwd: string | null;
+    readonly readablePaths: ReadonlyArray<string>;
+  };
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** True while a delegated task this thread started will wake it with its result. */
   readonly hasPendingWake?: Effect.Effect<boolean>;

@@ -64,6 +64,8 @@ function monitoringTargetMatches(
   now: number,
 ): boolean {
   if (thread.deletedAt !== null || thread.projectId !== profile.projectId) return false;
+  // A review sends messages to a provider run that lacks this thread's limits.
+  if (thread.looksOnly !== undefined) return false;
   if (profile.targets.threadIds.length && !profile.targets.threadIds.includes(thread.id))
     return false;
   const closed =

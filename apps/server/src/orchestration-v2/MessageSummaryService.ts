@@ -92,7 +92,9 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       });
       const message = messages.find((candidate) => candidate.id === input.messageId);
       const source = message === undefined ? null : incomingCardSummarySource(message);
-      const generate = textGeneration.generateMessageSummary;
+      // Writing a summary runs a provider outside a looks-only thread's lock, with its text.
+      const generate =
+        thread.looksOnly === undefined ? textGeneration.generateMessageSummary : undefined;
       if (!generate || message === undefined || source === null || !(yield* reserveAttempt(input)))
         return;
       const { summary } = yield* generate({
@@ -229,7 +231,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       const transcript = excerpt.reverse().join("\n\n");
       const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
       const generated =
-        settings && textGeneration.generateMessageSummary
+        settings && thread.looksOnly === undefined && textGeneration.generateMessageSummary
           ? yield* textGeneration
               .generateMessageSummary({
                 cwd: NodeOS.tmpdir(),
@@ -376,7 +378,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       providerThreads,
       providerTurns,
     });
-    if (!generate || nativeBoundary === null) {
+    if (!generate || nativeBoundary === null || thread.looksOnly !== undefined) {
       return nativeUnavailable("The source turn has no usable native conversation boundary.");
     }
     const cwd =

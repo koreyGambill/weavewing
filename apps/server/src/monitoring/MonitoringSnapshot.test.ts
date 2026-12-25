@@ -356,3 +356,48 @@ it.effect("windows a turn-end snapshot to messages after each thread's watermark
     ),
   ),
 );
+
+it.effect("leaves looks-only threads out, also when a review names one", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    for (const id of ["ordinary", "looking"]) {
+      const payload = JSON.stringify({
+        id,
+        projectId: "project",
+        title: id,
+        providerInstanceId: "claude",
+        modelSelection: { instanceId: "claude", model: "haiku" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        ...(id === "looking" ? { looksOnly: { readablePaths: [] } } : {}),
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+        forkedFrom: null,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: at,
+        updatedAt: at,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      });
+      yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json) VALUES (${id},'project',${id},'claude','full-access','default',${at},${at},${payload})`;
+    }
+    const snapshots = yield* Snapshot.MonitoringSnapshot;
+    const every = { ...profile, targets: { ...profile.targets, threadIds: [] } };
+    const ids = (snapshot: Snapshot.MonitoringSnapshotData) => snapshot.threads.map(({ id }) => id);
+    assert.deepEqual(ids(yield* snapshots.capture(every)), ["ordinary"]);
+    assert.deepEqual(ids(yield* snapshots.capture(every, ThreadId.make("looking"))), []);
+  }).pipe(
+    Effect.provide(
+      Snapshot.layer.pipe(
+        Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
+        Layer.provideMerge(Sqlite.layerMemory),
+      ),
+    ),
+  ),
+);
