@@ -555,7 +555,9 @@ function WaitingSheet(
         importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
-        keyboardShouldPersistTaps="handled"
+        // "handled" spends the first tap on closing the keyboard, so a task card's button needs two.
+        keyboardShouldPersistTaps="always"
+        keyboardDismissMode="interactive"
         contentContainerStyle={{
           gap: 16,
           ...contentInsets,
