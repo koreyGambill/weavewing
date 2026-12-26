@@ -29,6 +29,7 @@ import {
   filterInitiatives,
   initiativeKey,
   recentInitiativeGoals,
+  type FoundReason,
   type InitiativeFilter,
   type InitiativeSection,
 } from "./initiativeBrowser.logic";
@@ -91,9 +92,10 @@ export function InitiativeBrowser({
   const [disclosures, setDisclosures] = useState(new Map<string, boolean>());
   const [recentGoal, setRecentGoal] = useState<string>();
   const defaultExpanded = query !== "" || filter !== "all";
-  const grouped = matches.map(({ section, rows }) => ({
+  const grouped = matches.map(({ section, rows, reasons }) => ({
     section,
     rows,
+    reasons,
     expanded: disclosures.get(section.key) ?? (defaultExpanded || section.key === initialKey),
     loadThreads: disclosures.get(section.key) ?? section.key === initialKey,
   }));
@@ -200,7 +202,7 @@ export function InitiativeBrowser({
             <SideToolEmpty>No matching goals.</SideToolEmpty>
           ) : (
             <ul aria-label="Recent goals" className="divide-y divide-border">
-              {recent.map(({ section, row }) => {
+              {recent.map(({ section, row, found }) => {
                 const key = initiativeKey(section.environmentId, row.goal);
                 return (
                   <GoalRow
@@ -210,6 +212,7 @@ export function InitiativeBrowser({
                     environmentId={section.environmentId}
                     threads={threads}
                     line={{
+                      found: found?.line,
                       expanded: recentGoal === key,
                       onToggle: () => setRecentGoal(recentGoal === key ? undefined : key),
                       attribution: (
@@ -234,7 +237,7 @@ export function InitiativeBrowser({
           </SideToolEmpty>
         ) : (
           <ul aria-label="Arcs" className="divide-y divide-border">
-            {grouped.map(({ section, rows, expanded, loadThreads }) => (
+            {grouped.map(({ section, rows, reasons, expanded, loadThreads }) => (
               <li key={section.key}>
                 <section aria-label={section.initiative.name}>
                   <InitiativeSummary
@@ -249,6 +252,7 @@ export function InitiativeBrowser({
                     <GroupedGoals
                       section={section}
                       rows={rows}
+                      reasons={reasons}
                       threads={threads}
                       focusedGoal={section.key === initialKey ? focusedGoal : undefined}
                       showMatches={defaultExpanded}
@@ -367,6 +371,7 @@ function InitiativeSummary({
 function GroupedGoals({
   section,
   rows,
+  reasons,
   threads,
   focusedGoal,
   showMatches,
@@ -375,6 +380,7 @@ function GroupedGoals({
 }: {
   section: InitiativeSection;
   rows: InitiativeSection["rows"];
+  reasons: ReadonlyMap<string, FoundReason>;
   threads: readonly EnvironmentThreadShell[];
   focusedGoal: string | undefined;
   showMatches: boolean;
@@ -414,6 +420,7 @@ function GroupedGoals({
                 {...{ row, initiative, environmentId, threads }}
                 context={context.has(row)}
                 line={{
+                  found: reasons.get(row.goal.id)?.line,
                   expanded: expanded === row.goal.id,
                   onToggle: () => setExpanded(expanded === row.goal.id ? undefined : row.goal.id),
                 }}

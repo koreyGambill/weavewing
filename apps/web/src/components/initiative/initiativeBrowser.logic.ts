@@ -121,25 +121,68 @@ export type InitiativeSection = ReturnType<
 >[number];
 export type InitiativeFilter = "all" | "working" | "finished";
 
-function matchesGoal({ goal, assignments }: InitiativeGoalRow, query: string) {
-  const matches = (text?: string | null) => text?.toLowerCase().includes(query);
-  return (
-    matches(goal.name) ||
-    matches(goal.notes) ||
-    (goalStatusTakesReason(goal.status) && matches(goal.statusReason)) ||
-    goal.trackerLinks.some(
-      (link) => matches(link.key) || matches(link.title) || matches(link.url),
-    ) ||
-    assignments.some(({ relation, shell }) => relation === "member" && matches(shell?.title)) ||
-    goal.decisions?.some(
-      (decision) =>
-        !decision.withdrawn &&
-        (matches(decision.choice) ||
-          matches(decision.rationale) ||
-          matches(decision.alternative) ||
-          matches(decision.reconsiderWhen)),
-    )
+/** What a search found that a goal's row does not show. */
+export interface FoundReason {
+  /** Names it in one line, such as `Pull request #812`. */
+  readonly line: string;
+  /** The words it was found in, so a row that shows them already need not repeat them. */
+  readonly text: string;
+}
+
+const EXCERPT_LEAD = 9;
+
+/** One line of `text` that starts shortly before the match, so a cut end still shows it. */
+function excerptAt(text: string, query: string) {
+  const line = text.replace(/\s+/g, " ").trim();
+  const start = line.toLowerCase().indexOf(query) - EXCERPT_LEAD;
+  const word = start > 0 ? line.indexOf(" ", start - 1) + 1 : 0;
+  return word > 0 && word <= start + EXCERPT_LEAD ? `…${line.slice(word)}` : line;
+}
+
+/** Null for a goal found by its name, undefined for one that was not found. */
+function goalFoundBy(
+  { goal, assignments }: InitiativeGoalRow,
+  query: string,
+): FoundReason | null | undefined {
+  const has = (text?: string | null) =>
+    text?.replace(/\s+/g, " ").toLowerCase().includes(query) === true;
+  if (has(goal.name)) return null;
+  const members = assignments.flatMap(({ relation, shell }) =>
+    relation === "member" && shell ? [shell] : [],
   );
+  for (const { number, repository, url, snapshot } of members.flatMap(
+    ({ pullRequests }) => pullRequests,
+  )) {
+    const title = snapshot?.title;
+    if (has(`${repository}#${number}`) || has(url) || has(title)) {
+      const line = `Pull request #${number}${title ? `: ${title}` : ""}`;
+      return { line, text: line };
+    }
+  }
+  for (const { key, title, url } of goal.trackerLinks)
+    if (has(key) || has(title) || has(url)) {
+      const line = `Ticket ${key}${title ? `: ${title}` : ""}`;
+      return { line, text: line };
+    }
+  for (const { withdrawn, title, summary, reason, revision, url } of goal.checks ?? []) {
+    if (withdrawn) continue;
+    if (has(title)) return { line: `Check: ${title}`, text: title };
+    if (has(revision)) return { line: `Check: ${title}, revision ${revision}`, text: revision! };
+    const text = [summary, reason, url].find(has);
+    if (text) return { line: `Check: ${title}, ${excerptAt(text, query)}`, text };
+  }
+  for (const decision of goal.decisions ?? []) {
+    if (decision.withdrawn) continue;
+    const { choice, rationale, alternative, reconsiderWhen } = decision;
+    if (has(choice)) return { line: `Decision: ${choice}`, text: choice };
+    const text = [rationale, alternative, reconsiderWhen].find(has);
+    if (text) return { line: `Decision: ${choice}, ${excerptAt(text, query)}`, text };
+  }
+  if (goalStatusTakesReason(goal.status) && goal.statusReason && has(goal.statusReason))
+    return { line: `Reason: ${excerptAt(goal.statusReason, query)}`, text: goal.statusReason };
+  if (has(goal.notes)) return { line: `Note: ${excerptAt(goal.notes, query)}`, text: goal.notes };
+  const thread = members.find((shell) => has(shell.title));
+  return thread && { line: `Thread: ${thread.title}`, text: thread.title };
 }
 
 export function filterInitiatives(
@@ -154,23 +197,34 @@ export function filterInitiatives(
     const nameMatches = [section.initiative.name, section.environmentLabel].some((name) =>
       name?.toLowerCase().includes(query),
     );
+    const reasons = new Map<string, FoundReason>();
     const rows = section.rows.filter((row) => {
       const { goal, runtime } = row;
-      if (!nameMatches && !matchesGoal(row, query)) return false;
+      if (!nameMatches) {
+        const found = goalFoundBy(row, query);
+        if (found === undefined) return false;
+        if (found) reasons.set(goal.id, found);
+      }
       if (filter === "finished") return section.closed || goalSettled(goal);
       if (filter === "working") return !goalSettled(goal) && runtime.running + runtime.starting > 0;
       return true;
     });
     if (rows.length === 0 && (!nameMatches || (filter === "finished" && !section.closed)))
       return [];
-    return [{ section, rows }];
+    return [{ section, rows, reasons }];
   });
 }
 
 export function recentInitiativeGoals(
-  matches: readonly { section: InitiativeSection; rows: readonly InitiativeGoalRow[] }[],
+  matches: readonly {
+    section: InitiativeSection;
+    rows: readonly InitiativeGoalRow[];
+    reasons: ReadonlyMap<string, FoundReason>;
+  }[],
 ) {
   return matches
-    .flatMap(({ section, rows }) => rows.map((row) => ({ section, row })))
+    .flatMap(({ section, rows, reasons }) =>
+      rows.map((row) => ({ section, row, found: reasons.get(row.goal.id) })),
+    )
     .sort((a, b) => Date.parse(b.row.goal.updatedAt) - Date.parse(a.row.goal.updatedAt));
 }

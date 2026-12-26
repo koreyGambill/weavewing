@@ -169,14 +169,14 @@ function ArcPanes({
   const detail = place !== null && (place.view.kind !== "list" || chosen === undefined);
 
   const query = search.trim().toLowerCase();
-  /** The goals to list of each arc the search finds; null while nothing is searched. */
+  /** The goals to list of each arc the search finds, and why; null while nothing is searched. */
   const matching =
     query === ""
       ? null
       : new Map(
-          filterInitiatives(arcs, false, "all", query).map(({ section, rows }) => [
+          filterInitiatives(arcs, false, "all", query).map(({ section, rows, reasons }) => [
             section.key,
-            new Set(rows.map(({ goal }) => goal.id)),
+            { goals: new Set<string>(rows.map(({ goal }) => goal.id)), reasons },
           ]),
         );
   const matches =
@@ -201,7 +201,7 @@ function ArcPanes({
     if (line === "summary") return digestIn(key) || rows.length === 0;
     if (line === "finished") return matching === null;
     return listedGoals(view, {
-      matching: matching?.get(key) ?? null,
+      matching: matching?.get(key)?.goals ?? null,
       finishedShown: finishedShown.has(key),
       selected: selectedIn(key),
     }).has(line);
