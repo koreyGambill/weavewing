@@ -2823,7 +2823,7 @@ it.effect("opens the approval that a closed goal's line names", () =>
       await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       await goalsButton().click();
       const row = await goalRow("First goal");
-      await row.getByRole("button", { name: "Deployer wants your approval · +2 more" }).click();
+      await row.getByRole("button", { name: "Deployer wants your approval +2" }).click();
       await expect
         .poll(() => document.activeElement?.id, { timeout: 5000 })
         .toBe("pending-approval-deploy-request");
@@ -2940,7 +2940,7 @@ it.effect("names each goal's tagged questions and opens that exact Waiting row",
 
       const first = await goalRow("First goal");
       await expect
-        .element(first.getByRole("button", { name: "Q1 Which callback host? · +1 more" }))
+        .element(first.getByRole("button", { name: "Q1 Which callback host? +1" }))
         .toBeVisible();
       const other = await goalRow("Other goal");
       await expect

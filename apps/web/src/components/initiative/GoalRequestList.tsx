@@ -119,9 +119,7 @@ export function GoalRequestSummary({
           }
         >
           {line.text}
-          {line.more > 0 && (
-            <span className="text-muted-foreground">{` · +${line.more} more`}</span>
-          )}
+          {line.more > 0 && ` +${line.more}`}
         </TooltipTrigger>
         <TooltipPopup className="max-w-80 break-words">{line.text}</TooltipPopup>
       </Tooltip>
