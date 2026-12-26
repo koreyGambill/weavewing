@@ -21,10 +21,7 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@weave/contracts";
-import {
-  normalizeThreadAttachmentId,
-  ownThreadAttachmentSegment,
-} from "@weave/shared/attachmentIds";
+import { hasThreadAttachmentOwnerConflict } from "@weave/shared/attachmentIds";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -161,6 +158,9 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
 
 const createdThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
   events.flatMap((event) => (event.type === "thread.created" ? [event.payload.id] : []));
+const decodeThreadIds = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 
 export interface EventSinkV2Shape {
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
@@ -194,8 +194,6 @@ export interface EventSinkV2Shape {
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
-  /** A preflight for callers preparing a new thread. The write repeats it in its transaction. */
-  readonly checkNewThreadId: (threadId: ThreadId) => Effect.Effect<void, EventSinkV2Error>;
   readonly writeWithEffects: (input: {
     /**
      * Rebuilds each run.updated from the stored row with only its delegatedCompletion replaced.
@@ -590,21 +588,19 @@ const layerBase: Layer.Layer<
     ) {
       if (created.length === 0) return;
       // Tombstones and threads still awaiting V1 import reserve their attachment namespaces too.
-      const rows = yield* sql<{ readonly thread_id: ThreadId }>`
-        SELECT thread_id FROM orchestration_v2_projection_threads
-        UNION
-        SELECT thread_id FROM projection_threads
+      const [row] = yield* sql<{ readonly thread_ids: string }>`
+        SELECT json_group_array(thread_id) AS thread_ids FROM (
+          SELECT thread_id FROM orchestration_v2_projection_threads
+          UNION ALL
+          SELECT thread_id FROM projection_threads
+        )
       `;
-      const normalized = new Set(rows.map((row) => normalizeThreadAttachmentId(row.thread_id)));
-      const segments = new Set(rows.map((row) => ownThreadAttachmentSegment(row.thread_id)));
+      const existingIds = new Set(yield* decodeThreadIds(row?.thread_ids));
       for (const threadId of created) {
-        const name = normalizeThreadAttachmentId(threadId);
-        const segment = ownThreadAttachmentSegment(threadId);
-        if (normalized.has(name) || (segment !== null && segments.has(segment))) {
+        if (hasThreadAttachmentOwnerConflict(threadId, existingIds)) {
           return yield* new EventSinkThreadIdConflictError({ threadId });
         }
-        normalized.add(name);
-        segments.add(segment);
+        existingIds.add(threadId);
       }
     });
 
@@ -1445,14 +1441,6 @@ const layerBase: Layer.Layer<
     return EventSinkV2.of({
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
-      checkNewThreadId: (threadId) =>
-        checkNewThreadIds([threadId]).pipe(
-          Effect.mapError((cause) =>
-            isEventSinkThreadIdConflictError(cause)
-              ? cause
-              : new EventSinkWriteError({ eventCount: 0, cause }),
-          ),
-        ),
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(
           Effect.mapError((cause) =>

@@ -416,10 +416,8 @@ it.effect("declines an incoming handoff when its new thread ID has an attachment
           },
         ],
       });
-      const checked = yield* handoff.check(linked(input), source, origin).pipe(Effect.flip);
       const received = yield* handoff.receive(input, source, origin, "plan").pipe(Effect.flip);
-      expect(checked.message).toContain("another thread's attachment owner");
-      expect(received.message).toBe(checked.message);
+      expect(received.message).toContain("another thread's attachment owner");
       expect(yield* projections.getThreadShell(original.id)).toBeNull();
       expect((yield* projections.getThread(owner)).id).toBe(owner);
     }).pipe(Effect.provide(layerFor()));

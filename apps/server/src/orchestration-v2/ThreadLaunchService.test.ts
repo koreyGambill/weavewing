@@ -3132,6 +3132,38 @@ it.effect(
   },
 );
 
+it.effect(
+  "thread launches keep current owner names distinct from other threads' legacy prefixes",
+  () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      for (const [owner, alias] of [
+        ["owner-short", `owner-short${"_".repeat(80)}notes`],
+        [`owner-long${"_".repeat(80)}notes`, "owner-long"],
+      ]) {
+        yield* launches.launch(launchInput({ command: `create:${owner}`, thread: owner }));
+        const refused = yield* launches
+          .launch(launchInput({ command: `create:${alias}`, thread: alias }))
+          .pipe(Effect.flip);
+        assert.ok(refused._tag === "ThreadLaunchError");
+        assert.propertyVal(refused.cause, "_tag", "OrchestratorCommandRejectedError");
+        assert.propertyVal(
+          refused.cause,
+          "message",
+          "This thread ID matches another thread's attachment owner. Use a different thread ID.",
+        );
+      }
+      const parent = "example-parent-".repeat(7);
+      yield* launches.launch(launchInput({ command: "helper-a", thread: `${parent}a` }));
+      const sibling = yield* launches.launch(
+        launchInput({ command: "helper-b", thread: `${parent}b` }),
+      );
+      assert.equal(sibling.threadId, `${parent}b`);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
 it.effect("a linked launch checks the new owner and the first message's file references", () => {
   const harness = makeHarness();
   return Effect.gen(function* () {

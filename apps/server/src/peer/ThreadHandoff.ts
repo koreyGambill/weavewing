@@ -174,8 +174,6 @@ const unavailable = () =>
     code: "orchestration_error",
     message: "The thread handoff could not be saved. Try again.",
   });
-const importWriteFailure = (error: EventSink.EventSinkV2Error) =>
-  error._tag === "EventSinkThreadIdConflictError" ? refused(error.message) : unavailable();
 const stopFailed = () =>
   new OrchestratorMcpFailure({
     code: "orchestration_error",
@@ -304,7 +302,7 @@ export class ThreadHandoff extends Context.Service<
       pairedEnvironment?: EnvironmentId,
     ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
     /**
-     * Runs every check `receive` does, without importing anything. With `workspace`, answers
+     * Checks whether the destination can import the conversation. With `workspace`, answers
      * whether a workspace would be taken, and issues upload links for its blobs. Given a
      * `repository` in place of a project, it first finds this machine's project for it, or
      * registers or clones its checkout under the folder for new projects, and answers with it.
@@ -3562,7 +3560,6 @@ const make = Effect.gen(function* () {
       }
       return { imported: true } as const;
     }
-    yield* sink.checkNewThreadId(threadId).pipe(Effect.mapError(importWriteFailure));
     const project = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
     if (
       Option.isNone(project) ||
@@ -4342,7 +4339,11 @@ const make = Effect.gen(function* () {
           ),
         ],
       })
-      .pipe(Effect.mapError(importWriteFailure));
+      .pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "EventSinkThreadIdConflictError" ? refused(cause.message) : unavailable(),
+        ),
+      );
   });
 
   /** Shows a notice on the thread; a later notice for the same thread replaces it. */
