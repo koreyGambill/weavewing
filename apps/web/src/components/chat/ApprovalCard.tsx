@@ -237,7 +237,7 @@ export function ApprovalCard({
         ? approvalGrantNotes(approval).map(({ label, text }) => (
             <p
               key={label}
-              className="max-h-40 overflow-auto text-xs text-muted-foreground select-text wrap-anywhere [scrollbar-width:thin]"
+              className="max-h-38 overflow-auto text-xs text-muted-foreground select-text wrap-anywhere [scrollbar-width:thin]"
             >
               <span className="font-medium">{label}:</span> {text}
             </p>
