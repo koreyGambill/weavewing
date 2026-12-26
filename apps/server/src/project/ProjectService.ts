@@ -1,8 +1,10 @@
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   type OrchestrationProjectShell,
   ProjectId,
   type Project,
+  projectCreateHasDefaults,
   type ProjectCreatePayload,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
@@ -36,7 +38,6 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
@@ -316,11 +317,13 @@ export const make = Effect.gen(function* () {
           event: planned.success,
         };
         const changesDefaults =
-          command.type !== "project.delete" &&
-          (command.defaultModelSelection !== undefined ||
-            command.scripts !== undefined ||
-            (command.type === "project.meta.update" &&
-              (command.defaultThreadEnvMode !== undefined || command.autoPull !== undefined)));
+          command.type === "project.create"
+            ? projectCreateHasDefaults(command)
+            : command.type === "project.meta.update" &&
+              (command.defaultModelSelection !== undefined ||
+                command.scripts !== undefined ||
+                command.defaultThreadEnvMode !== undefined ||
+                command.autoPull !== undefined);
         const { receipt } = yield* changesDefaults
           ? serverSettings.withProjectDefaultsWrite(
               projectId,
@@ -374,7 +377,10 @@ export const make = Effect.gen(function* () {
     }
   }, withCommandMetrics);
 
-  const readCommitted = Effect.fn("ProjectService.readCommitted")(function* (projectId: ProjectId) {
+  const readCommitted = Effect.fn("ProjectService.readCommitted")(function* (
+    projectId: ProjectId,
+    settings?: ServerSettingsValue,
+  ) {
     const row = yield* readRow(projectId, { includeDeleted: true });
     if (Option.isNone(row)) {
       return yield* new ProjectOperationError({
@@ -383,7 +389,7 @@ export const make = Effect.gen(function* () {
         cause: "The accepted project command did not produce a project row.",
       });
     }
-    return yield* hydrate(row.value);
+    return yield* hydrate(row.value, settings);
   });
 
   const getById: ProjectService["Service"]["getById"] = Effect.fn("ProjectService.getById")(
@@ -449,7 +455,12 @@ export const make = Effect.gen(function* () {
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
       });
       yield* projectEnrichment.invalidate([workspaceRoot]);
-      return yield* readCommitted(input.projectId);
+      const settings = projectCreateHasDefaults(input)
+        ? undefined
+        : yield* readSettings(input.projectId).pipe(
+            Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
+          );
+      return yield* readCommitted(input.projectId, settings);
     },
   );
 
@@ -590,22 +601,16 @@ export const make = Effect.gen(function* () {
 
   // Best-effort cleanup releases disabled instances kept alive by overrides; crashes have no replay to revisit deletion.
   const clearProjectSettingsOverrides = (projectId: ProjectId) =>
-    serverSettings.getSettings.pipe(
-      Effect.flatMap(({ projectSettingsOverrides }) =>
-        serverSettings.updateSettings({
-          projectSettingsOverrides: {
-            [projectId]: deletedProjectOverridePatch(projectSettingsOverrides[projectId]),
-          },
-        }),
-      ),
-      Effect.asVoid,
-      Effect.catchCause((cause) =>
-        Effect.logWarning(
-          `Failed to clear settings overrides for deleted project ${projectId}.`,
-          cause,
+    serverSettings
+      .pruneProjectSettingsOverrides((id) => (id === projectId ? "deleted" : "active"))
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            `Failed to clear settings overrides for deleted project ${projectId}.`,
+            cause,
+          ),
         ),
-      ),
-    );
+      );
 
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {

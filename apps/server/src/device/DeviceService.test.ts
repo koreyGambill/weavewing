@@ -336,6 +336,7 @@ const fixture = Effect.fn("fixture")(function* (
         worktreeProvider: Effect.succeed("weave"),
         updateProjectMcpServer: () => Effect.die("Unexpected MCP settings write"),
         withProjectDefaultsWrite: () => Effect.die("Unexpected project defaults write"),
+        pruneProjectSettingsOverrides: () => Effect.die("Unexpected project defaults cleanup"),
         updateSettings: (patch) =>
           Ref.updateAndGet(settings, (current) => ({
             ...current,

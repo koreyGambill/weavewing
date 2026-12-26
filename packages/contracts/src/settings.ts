@@ -50,7 +50,12 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { OutsideWorkspaceEditGrant, ProjectScript, type ProjectMutation } from "./project.ts";
+import {
+  OutsideWorkspaceEditGrant,
+  projectCreateHasDefaults,
+  ProjectScript,
+  type ProjectMutation,
+} from "./project.ts";
 import { DEFAULT_LOAD_WATCHERS, LoadWatchers } from "./agentContext.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -2803,11 +2808,13 @@ export function requiredScopesForProjectMutation(
   mutation: ProjectMutation,
 ): ReadonlyArray<AuthEnvironmentScope> {
   const changesDefaults =
-    mutation.type !== "project.delete" &&
-    (mutation.defaultModelSelection !== undefined ||
-      mutation.scripts !== undefined ||
-      (mutation.type === "project.update" &&
-        (mutation.defaultThreadEnvMode !== undefined || mutation.autoPull !== undefined)));
+    mutation.type === "project.create"
+      ? projectCreateHasDefaults(mutation)
+      : mutation.type === "project.update" &&
+        (mutation.defaultModelSelection !== undefined ||
+          mutation.scripts !== undefined ||
+          mutation.defaultThreadEnvMode !== undefined ||
+          mutation.autoPull !== undefined);
   return changesDefaults
     ? [AuthOrchestrationOperateScope, AuthSettingsWriteScope]
     : [AuthOrchestrationOperateScope];

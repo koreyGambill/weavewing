@@ -435,6 +435,7 @@ function makeMutableServerSettingsService(
       worktreeProvider: Effect.succeed("weave" as const),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP settings write"),
       withProjectDefaultsWrite: () => Effect.die("Unexpected project defaults write"),
+      pruneProjectSettingsOverrides: () => Effect.die("Unexpected project defaults cleanup"),
       updateSettings: (patch) =>
         Effect.gen(function* () {
           const current = yield* Ref.get(settingsRef);

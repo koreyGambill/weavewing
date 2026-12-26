@@ -185,6 +185,13 @@ export const ProjectCreatePayload = Schema.Struct({
 });
 export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
 
+/** A null model on creation means the project inherits the environment's default. */
+export function projectCreateHasDefaults(
+  input: Pick<ProjectCreatePayload, "defaultModelSelection" | "scripts">,
+): boolean {
+  return input.defaultModelSelection != null || input.scripts !== undefined;
+}
+
 export const ProjectUpdatePayload = Schema.Struct({
   title: Schema.optional(TrimmedNonEmptyString),
   workspaceRoot: Schema.optional(TrimmedNonEmptyString),

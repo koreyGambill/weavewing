@@ -466,6 +466,28 @@ type ProjectDefaults = Pick<
   "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull" | "scripts"
 >;
 
+type ProjectOverrideStatus = "active" | "deleted" | "missing";
+
+function pruneProjectOverrides(
+  settings: ServerSettings,
+  status: (projectId: ProjectId) => ProjectOverrideStatus,
+): ServerSettings {
+  const current = settings.projectSettingsOverrides;
+  const projectSettingsOverrides = Object.fromEntries(
+    Object.entries(current).flatMap(([id, entry]) => {
+      const state = status(ProjectId.make(id));
+      if (state === "active") return [[id, entry] as const];
+      if (state === "deleted" && entry.worktreeCleanup !== undefined) {
+        return [[id, { worktreeCleanup: entry.worktreeCleanup, providerInstances: {} }] as const];
+      }
+      return [];
+    }),
+  );
+  return Equal.equals(current, projectSettingsOverrides)
+    ? settings
+    : { ...settings, projectSettingsOverrides };
+}
+
 function withoutProjectDefaultsReceipts(settings: ServerSettings): ServerSettings {
   if (
     !Object.values(settings.projectSettingsOverrides).some(
@@ -566,6 +588,11 @@ export class ServerSettingsService extends Context.Service<
       defaults: ProjectDefaults,
       commit: (write: Effect.Effect<void, ServerSettingsError>) => Effect.Effect<A, E>,
     ) => Effect.Effect<A, E | ServerSettingsError>;
+
+    /** Release overrides and pending default-write receipts for projects no longer present. */
+    readonly pruneProjectSettingsOverrides: (
+      status: (projectId: ProjectId) => ProjectOverrideStatus,
+    ) => Effect.Effect<void, ServerSettingsError>;
 
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
@@ -719,6 +746,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
                 ),
           );
         }),
+      ),
+    pruneProjectSettingsOverrides: (status) =>
+      updateTestSettings((current) => Effect.succeed(pruneProjectOverrides(current, status))).pipe(
+        Effect.asVoid,
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -1637,6 +1668,7 @@ const make = Effect.gen(function* () {
         });
       }
       const proposed = yield* update(current);
+      if (proposed === current) return yield* getMaterializedSettings;
       const observability = yield* Effect.try({
         try: () =>
           mapObservabilityUrls(proposed.observability, (url, key) =>
@@ -1864,6 +1896,10 @@ const make = Effect.gen(function* () {
           );
         }),
       ),
+    pruneProjectSettingsOverrides: (status) =>
+      updateAndPersistSettings({}, (current) =>
+        Effect.succeed(pruneProjectOverrides(current, status)),
+      ).pipe(Effect.asVoid),
     withSettingsSnapshot,
     get streamChanges() {
       return materializeChanges(Stream.fromPubSub(changesPubSub));

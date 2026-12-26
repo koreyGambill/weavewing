@@ -8,17 +8,20 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, type Project, ProjectId, ProviderInstanceId } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
   orchestrationCommandDuration,
   orchestrationCommandsTotal,
@@ -31,7 +34,9 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ProjectSettingsOverrideSweep from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
@@ -266,7 +271,7 @@ it.effect("resolves only the requested active project page in creation order", (
   }),
 );
 
-const layerProjectServiceDependencies = Layer.mergeAll(
+const layerProjectStores = Layer.mergeAll(
   RuntimeLayer.layerEventSink,
   ProjectStore.layer,
   ProjectionStore.layer,
@@ -277,10 +282,140 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   Layer.provideMerge(ProjectEnrichmentService.layer),
   Layer.provideMerge(layerWorkspacePaths),
   Layer.provideMerge(layerMetadata),
+);
+
+const layerProjectServiceDependencies = layerProjectStores.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-race-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.effect("recovers project defaults across settings file and SQLite write failures", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    let settingsPath: string | undefined;
+    let denySettingsRead = false;
+    let denySettingsRename = false;
+    const denied = (method: string) =>
+      PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method,
+        description: "Settings file unavailable.",
+      });
+    const settingsFileSystem = FileSystem.FileSystem.of({
+      ...fs,
+      readFileString: (path, encoding) =>
+        denySettingsRead && path === settingsPath
+          ? Effect.fail(denied("readFileString"))
+          : fs.readFileString(path, encoding),
+      rename: (from, to) =>
+        denySettingsRename && to === settingsPath
+          ? Effect.fail(denied("rename"))
+          : fs.rename(from, to),
+    });
+    const liveSettings = ServerSettings.layer.pipe(
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(ManagedPolicy.layerTest()),
+      Layer.provide(Layer.succeed(FileSystem.FileSystem, settingsFileSystem)),
+    );
+    const dependencies = layerProjectStores.pipe(
+      Layer.provideMerge(liveSettings),
+      Layer.provideMerge(SqlitePersistence.layerMemory),
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), { prefix: "project-defaults-retry-" }),
+      ),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    yield* Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      settingsPath = config.settingsPath;
+      yield* fs.writeFileString(settingsPath, '{"projectSettingsFolded":true}');
+      yield* sql`CREATE TABLE project_defaults_fault (id INTEGER PRIMARY KEY)`;
+      yield* sql`INSERT INTO project_defaults_fault VALUES (1)`;
+      let failAfterWrite = false;
+      const faultSink = EventSink.EventSinkV2.of({
+        ...sink,
+        commitProjectCommand: (input) =>
+          failAfterWrite && input.writeDefaults !== undefined
+            ? sink.commitProjectCommand({
+                ...input,
+                writeDefaults: input.writeDefaults.pipe(
+                  Effect.andThen(
+                    sql`INSERT INTO project_defaults_fault VALUES (1)`.pipe(Effect.orDie),
+                  ),
+                  Effect.asVoid,
+                ),
+              })
+            : sink.commitProjectCommand(input),
+      });
+      const projects = yield* ProjectService.make.pipe(
+        Effect.provideService(EventSink.EventSinkV2, faultSink),
+      );
+      const projectId = ProjectId.make("project:retry-defaults");
+      const create = {
+        commandId: CommandId.make("project:register"),
+        projectId,
+        title: "Acme",
+        workspaceRoot: "/work/acme",
+        defaultModelSelection: null,
+      } as const;
+      denySettingsRead = true;
+      assert.equal((yield* projects.create(create)).id, projectId);
+      denySettingsRead = false;
+
+      const model = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const update = {
+        commandId: CommandId.make("project:update-defaults"),
+        projectId,
+        defaultModelSelection: model,
+      };
+      const receipts = (id: CommandId) =>
+        sql`SELECT command_id FROM orchestration_command_receipts WHERE command_id = ${id}`;
+      denySettingsRename = true;
+      assert.equal(
+        (yield* projects.update(update).pipe(Effect.flip))._tag,
+        "ProjectOperationError",
+      );
+      denySettingsRename = false;
+      assert.deepEqual(yield* receipts(update.commandId), []);
+      assert.isNull(Option.getOrThrow(yield* projects.getById(projectId)).defaultModelSelection);
+
+      failAfterWrite = true;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(projects.update(update))));
+      failAfterWrite = false;
+      assert.deepEqual(yield* receipts(update.commandId), []);
+      assert.deepEqual(
+        (yield* settings.getSettings).projectSettingsOverrides[projectId]?.defaultModelSelection,
+        model,
+      );
+      yield* settings.updateSettings({ projectSettingsOverrides: { [projectId]: null } });
+      assert.isNull((yield* projects.update(update)).defaultModelSelection);
+      assert.lengthOf(yield* receipts(update.commandId), 1);
+      assert.include(yield* fs.readFileString(settingsPath), update.commandId);
+      yield* projects.delete({ commandId: CommandId.make("project:delete"), projectId });
+      assert.notInclude(yield* fs.readFileString(settingsPath), update.commandId);
+
+      const orphan = {
+        ...create,
+        commandId: CommandId.make("project:recover-orphan"),
+        projectId: ProjectId.make("project:orphan"),
+        defaultModelSelection: model,
+      };
+      failAfterWrite = true;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(projects.create(orphan))));
+      failAfterWrite = false;
+      assert.deepEqual(yield* receipts(orphan.commandId), []);
+      assert.include(yield* fs.readFileString(settingsPath), orphan.commandId);
+      yield* ProjectSettingsOverrideSweep.sweep;
+      assert.notInclude(yield* fs.readFileString(settingsPath), orphan.commandId);
+      assert.deepEqual((yield* projects.create(orphan)).defaultModelSelection, model);
+    }).pipe(Effect.provide(dependencies));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (

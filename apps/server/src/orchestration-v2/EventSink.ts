@@ -1159,6 +1159,7 @@ const layerBase: Layer.Layer<
             yield* projectStore.apply(event);
             const receipt = { ...reserved, resultSequence: event.sequence };
             yield* commandReceipts.upsert(receipt);
+            // Keep the reservation through the file write so a concurrent command ID collision cannot leave stray defaults.
             yield* input.writeDefaults ?? Effect.void;
             return { receipt, event };
           }),
