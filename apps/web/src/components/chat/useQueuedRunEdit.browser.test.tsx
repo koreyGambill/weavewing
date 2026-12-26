@@ -17,7 +17,11 @@ import {
 import { toastManager } from "../ui/toast";
 
 import { act, render } from "../../../test/render";
-import { useComposerDraftStore, useComposerThreadDraft } from "../../composerDraftStore";
+import {
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+  useComposerThreadDraft,
+} from "../../composerDraftStore";
 import { formatInlineContextReference } from "../../lib/composerContextReferences";
 import { INLINE_TERMINAL_CONTEXT_PLACEHOLDER } from "../../lib/terminalContext";
 import {
@@ -35,6 +39,7 @@ interface RunStatus {
   readonly id: RunId;
   readonly status: string;
   readonly activeAttemptId?: string;
+  readonly userMessageId?: MessageId;
 }
 
 const mocks = await vi.hoisted(async () => {
@@ -133,7 +138,10 @@ function Harness(props: {
     routeThreadRef: props.threadRef,
     threadDraftTarget: props.threadRef,
     activeThreadId: props.threadRef.threadId,
-    serverProjection: projection([{ id: RUN, status: props.runStatus }], props.messages),
+    serverProjection: projection(
+      [{ id: RUN, status: props.runStatus, userMessageId: MessageId.make("message-1") }],
+      props.messages,
+    ),
     promptRef: { current: "" },
     composerRef: { current: null },
   });
@@ -481,6 +489,37 @@ describe("useQueuedRunEdit", () => {
     await act(() => setRuns(THREAD_A, "running"));
 
     expect(promptOf(THREAD_A)).toBe("changed");
+  });
+
+  // Each case needs its own thread: a stored edit is looked for once per page load.
+  it.each([
+    { state: "still waits", status: "queued", editing: RUN, threadDraft: "" },
+    { state: "has started", status: "running", editing: null, threadDraft: "changed" },
+  ])("brings an unsaved edit back after a reload when its message $state", async (expected) => {
+    const { hook } = setup();
+    const ref = { environmentId: ENV, threadId: ThreadId.make(`reloaded-${expected.status}`) };
+    const messageId = MessageId.make("message-1");
+    useComposerDraftStore.getState().setPrompt(queuedRunEditDraftId(ref, RUN), "changed");
+    setRuns(ref, expected.status);
+
+    await using _screen = await render(
+      view(ref, expected.status, hook, [{ id: messageId, text: "original", attachments: [] }]),
+    );
+
+    expect(requireHook(hook).editingRunId).toBe(expected.editing);
+    expect(promptOf(ref)).toBe(expected.threadDraft);
+    if (expected.editing === null) return;
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    await act(() => requireHook(hook).saveEdit(savedContent("changed"), () => {}));
+    expect(mocks.editQueuedRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          runId: RUN,
+          text: "changed",
+          edit: expect.objectContaining({ messageId }),
+        }),
+      }),
+    );
   });
 
   it("does not copy a saved edit into the thread draft when the run starts mid-save", async () => {

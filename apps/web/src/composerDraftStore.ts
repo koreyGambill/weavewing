@@ -35,6 +35,7 @@ import {
   type ServerProvider,
   type ScopedProjectRef,
   type ScopedThreadRef,
+  RunId,
   ThreadId,
   GroupThreadSource,
   SnapShotSource,
@@ -2051,6 +2052,15 @@ export function queuedRunEditDraftId(threadRef: ScopedThreadRef, runId: string):
   return DraftId.make(
     `${QUEUED_RUN_EDIT_DRAFT_PREFIX}${scopedThreadKey(threadRef)}:${encodeURIComponent(runId)}`,
   );
+}
+
+/** The queued message whose unsaved edit this browser still stores for a thread. */
+export function storedQueuedRunEditRunId(threadRef: ScopedThreadRef): RunId | null {
+  const prefix = queuedRunEditDraftId(threadRef, "");
+  const stored = Object.entries(useComposerDraftStore.getState().draftsByThreadKey).find(
+    ([key, draft]) => key.startsWith(prefix) && composerDraftHasUserContent(draft),
+  );
+  return stored ? RunId.make(decodeURIComponent(stored[0].slice(prefix.length))) : null;
 }
 
 function queuedRunEditThreadId(draftId: string): ThreadId | null {
