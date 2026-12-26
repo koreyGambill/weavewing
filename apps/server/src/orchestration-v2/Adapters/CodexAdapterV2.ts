@@ -693,7 +693,7 @@ function codexApprovalDecision(decision: ProviderApprovalDecision) {
 
 type SessionApprovalKind = ProviderRequestKind | "computer-use";
 
-const CODEX_GRANT_LASTS = sessionGrantLasts("you change the thread's permissions,");
+const CODEX_GRANT_LASTS = sessionGrantLasts("you change the thread's permissions");
 
 /** What "Always allow this session" allows, by what sessionAllowance then stops asking about. */
 const CODEX_SESSION_GRANTS = {
