@@ -159,6 +159,29 @@ spans add to what the server already knew is when the screen was touched or the 
 fast the phone was. If you turn the setting off and soon on again, a delayed message measured before or
 in between can still be written.
 
+#### Compare versions over days
+
+The trace file rotates too soon to show that an action got slower, so the server also counts how long
+each action took, in one file per day under `action-times/`, next to the trace file. To see what got
+slower in the newest version:
+
+```bash
+node apps/server/scripts/compare-action-times.ts ~/.weave/userdata/logs/action-times
+```
+
+It compares with the version before, or with the newest earlier one whose version or commit contains a
+second argument. It says "too few" instead of guessing: a median needs about 20 times on each side, and
+a 95th percentile about 160.
+
+- A file holds the names in `apps/server/src/observability/ActionTimes.ts`, counts per length of time, the
+  app's version and commit, and the average load of the computer. It holds nothing else from a span, and
+  no export reads it.
+- The times come from spans that are recorded anyway. Only "Click to painted" includes the browser, and
+  cancelled or failed requests are left out. With `WEAVE_TRACE_MIN_LEVEL` above `Info` there is nothing to
+  count.
+- The server writes every 10 minutes and when it stops, so a crash loses at most the last 10 minutes.
+  Days are in UTC. Files older than 90 days are removed, and a day keeps the last 10 versions.
+
 ### Metrics
 
 Metrics are not written to a local file.
