@@ -202,6 +202,18 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
+    // The other side believes what this link says about threads here, so only a thread's own call
+    // names one. A thread's `origin` is written below.
+    if (scope.thread === undefined) delete args.origin;
+    const parent = args.delegatedFrom as
+      | { readonly environmentId?: unknown; readonly threadId?: unknown }
+      | undefined;
+    if (
+      scope.thread === undefined ||
+      parent?.environmentId !== scope.environmentId ||
+      parent.threadId !== scope.thread.threadId
+    )
+      delete args.delegatedFrom;
     yield* assertPostsOnlyWhereFeedsOnly(environmentId, toolName);
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.

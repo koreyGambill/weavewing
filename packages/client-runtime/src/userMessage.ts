@@ -9,6 +9,7 @@ import {
   type OrchestrationV2LinkedSender,
   type OrchestrationV2ThreadLinkMetadata,
   type OrchestrationV2UserMessageInputIntent,
+  OUTSIDE_PROGRAM_EVENT,
   type ScheduledTaskId,
   type ScopedThreadRef,
 } from "@weave/contracts";
@@ -211,7 +212,12 @@ function senderOriginLabel(
       return origin.detail ? { label: "Wake", name: origin.detail } : { label: "Wake" };
     case "system":
       return {
-        label: origin.event === "message" ? PRODUCT_NAME : `${PRODUCT_NAME} · ${origin.event}`,
+        label:
+          origin.event === "message"
+            ? PRODUCT_NAME
+            : origin.event === OUTSIDE_PROGRAM_EVENT
+              ? `Program outside ${PRODUCT_NAME}`
+              : `${PRODUCT_NAME} · ${origin.event}`,
       };
   }
 }
