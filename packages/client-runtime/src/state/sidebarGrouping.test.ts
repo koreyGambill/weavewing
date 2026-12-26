@@ -27,6 +27,14 @@ describe("sectionSidebarThreadLabels", () => {
     ]);
   });
 
+  it("counts a heading saved twice where it stands first", () => {
+    expect(sectioned(["bug", "payments", "bug"])).toEqual([
+      ["bug", "a"],
+      ["payments", "d"],
+      ["Other", "b", "c"],
+    ]);
+  });
+
   it("takes every label from A to Z while none is chosen", () => {
     expect(sectioned()).toEqual([
       ["bug", "a"],

@@ -545,6 +545,28 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
     }),
   );
 
+  it.effect("carries out a request id reused for another label", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* launch(claudeCode, "Labeled twice");
+      const change = (action: string, label: string) =>
+        call(claudeCode, "weave_thread_update", {
+          threadId,
+          action,
+          label,
+          ...(action === "add_label" ? { newLabel: true } : {}),
+          clientRequestId: "same-id",
+        });
+      const tags = Effect.map(projections.getThreadShell(threadId), (shell) => shell?.tags ?? []);
+      yield* change("add_label", "reused one");
+      yield* change("add_label", "reused two");
+      assert.deepEqual(yield* tags, ["reused one", "reused two"]);
+      yield* change("remove_label", "reused one");
+      yield* change("remove_label", "reused two");
+      assert.deepEqual(yield* tags, []);
+    }),
+  );
+
   it.effect("is not fenced when the link has full access, but still says where it came from", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

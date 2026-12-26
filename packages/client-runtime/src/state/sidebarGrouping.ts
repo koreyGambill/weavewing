@@ -131,7 +131,9 @@ export function sectionSidebarThreadLabels<T>(
   chosen: readonly string[] = [],
 ): SidebarLabelSection<T>[] {
   const headings =
-    chosen.length > 0 ? chosen : sidebarThreadLabels(items.map((item) => ({ tags: tagsOf(item) })));
+    chosen.length > 0
+      ? [...new Set(chosen)]
+      : sidebarThreadLabels(items.map((item) => ({ tags: tagsOf(item) })));
   const sections = new Map<string | null, T[]>(
     [...headings, null].map((heading) => [heading, []] as const),
   );

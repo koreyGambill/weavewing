@@ -46,6 +46,8 @@ function commandId(input: {
   readonly threadId: ThreadId;
   readonly action: ThreadMetadataMcpAction;
   readonly requestKey: string;
+  /** As the agent wrote it, so a request id reused for another label is another request. */
+  readonly label: string | undefined;
 }): CommandId {
   return CommandId.make(
     [
@@ -56,6 +58,7 @@ function commandId(input: {
       stablePart(input.threadId),
       stablePart(input.action),
       stablePart(input.requestKey),
+      ...(input.label === undefined ? [] : [stablePart(input.label)]),
     ].join(":"),
   );
 }
@@ -221,6 +224,7 @@ const make = Effect.gen(function* () {
       threadId,
       action: input.action,
       requestKey,
+      label: input.label,
     });
     const run = Effect.gen(function* () {
       // A repeated request gets its first answer, whatever became of the label since.

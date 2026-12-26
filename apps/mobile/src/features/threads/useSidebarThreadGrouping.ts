@@ -24,7 +24,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import type { HomeListFilterMenuEnvironment } from "../home/home-list-filter-menu";
-import { labelHeadingMenuItems } from "./labelHeadingMenu";
+import { labelHeadingMenu } from "./labelHeadingMenu";
 
 const NO_HEADINGS: readonly string[] = [];
 
@@ -185,15 +185,7 @@ export function useSidebarThreadGrouping(input: {
         onPress: () => update({ sidebarThreadOrder: value }),
       })),
     },
-    ...(groupBy === "label" && labels.length > 0
-      ? [
-          {
-            id: "label-headings",
-            title: "Headings",
-            items: labelHeadingMenuItems(labelHeadings, labels, setHeadings),
-          },
-        ]
-      : []),
+    ...(groupBy === "label" ? labelHeadingMenu(labelHeadings, labels, setHeadings) : []),
     ...(groupBy === "named"
       ? [
           {
