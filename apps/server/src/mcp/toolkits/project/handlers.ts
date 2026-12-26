@@ -5,7 +5,6 @@ import {
   OrchestratorMcpFailure,
   ProjectId,
 } from "@weave/contracts";
-import { OUTSIDE_PROGRAM_EVENT } from "@weave/provider-core/server/turnOriginText";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -286,7 +285,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 initialMessage: {
                   origin:
                     caller === undefined
-                      ? { kind: "system", event: OUTSIDE_PROGRAM_EVENT }
+                      ? McpInvocationContext.clientOrigin(scope.client)
                       : {
                           kind: "thread",
                           event: "message",

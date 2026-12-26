@@ -8,6 +8,7 @@ import {
   type ProviderInteractionMode,
   type OrchestrationV2GoalLook,
   type OrchestrationV2LinkedSender,
+  OUTSIDE_PROGRAM_EVENT,
   type RuntimeMode,
   type ThreadId,
 } from "@weave/contracts";
@@ -109,6 +110,18 @@ export const clientSpeaksFor = (
   client?.linked === true &&
   environmentId !== here &&
   (client.peerEnvironmentId === undefined || client.peerEnvironmentId === environmentId);
+
+/** Who a message from a caller without a thread here is from: a link's thread there, if it named one. */
+export const clientOrigin = (client: McpClientCaller | undefined) =>
+  client?.senderThread === undefined
+    ? ({ kind: "system", event: OUTSIDE_PROGRAM_EVENT } as const)
+    : ({
+        kind: "thread",
+        event: "message",
+        title: client.senderThread.title,
+        threadId: client.senderThread.threadId,
+        environmentId: client.senderThread.environmentId,
+      } as const);
 
 /**
  * `Weave-Mode-Limit: <runtimeMode>/<interactionMode>` lets an OAuth client cap

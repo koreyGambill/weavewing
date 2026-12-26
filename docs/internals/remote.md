@@ -192,7 +192,9 @@ Unlinking on the linking side only forgets the token.
   handoff is refused. A session that records no environment, from an older
   version, is believed. The recorded id is itself the linking side's declaration,
   except that a link may never declare or name the receiving environment. The
-  sending side forwards a claim only about the calling thread itself.
+  sending side forwards a claim only about the calling thread itself. A sender
+  that says it works for a thread on the receiving side is believed only while
+  that thread's own task record names it.
 - **A forwarded wait is split into calls of at most 50 s**, because the
   receiving `/mcp` sends nothing while a wait is open and proxies in front of
   it, such as Cloudflare's edge, drop idle requests after about 100 s.

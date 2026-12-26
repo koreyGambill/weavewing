@@ -4,7 +4,6 @@ import {
   MessageId,
   OrchestratorMcpFailure,
 } from "@weave/contracts";
-import { OUTSIDE_PROGRAM_EVENT } from "@weave/provider-core/server/turnOriginText";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as AssetSigner from "../../../assets/AssetSigner.ts";
@@ -132,7 +131,7 @@ export const layer = McpToolAccess.toLayer(
             const result = yield* ThreadMessageIntake.sendToThread({
               origin:
                 caller === undefined
-                  ? { kind: "system", event: OUTSIDE_PROGRAM_EVENT }
+                  ? McpInvocationContext.clientOrigin(scope.client)
                   : {
                       kind: "thread",
                       event: "message",

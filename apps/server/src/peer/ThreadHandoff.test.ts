@@ -462,6 +462,7 @@ it.effect("cleans the senders a hostile source names, whatever it sent", () =>
       { ...lead, threadId: ThreadId.make("t".repeat(513)) },
       { kind: "system", event: "review\u200b answer" },
       { kind: "scheduled-task", title: `Nightly\u202e${"x".repeat(300)}` },
+      { kind: "scheduled-task", title: "Audit", writtenBy: "agent" },
       { kind: "wake", detail: "Wake\u0007" },
     ];
     const { targetThreadId } = yield* handoff.receive(
@@ -489,6 +490,7 @@ it.effect("cleans the senders a hostile source names, whatever it sent", () =>
       unknown,
       unknown,
       { kind: "scheduled-task", title: `Nightly${"x".repeat(193)}` },
+      { kind: "scheduled-task", title: "Audit", writtenBy: "agent" },
       { kind: "wake", detail: "Wake" },
     ]);
   }).pipe(Effect.provide(layerFor())),

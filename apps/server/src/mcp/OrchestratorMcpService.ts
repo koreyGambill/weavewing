@@ -10,7 +10,6 @@ import type {
   OrchestratorMcpGoalReviewResult,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
-import { OUTSIDE_PROGRAM_EVENT } from "@weave/provider-core/server/turnOriginText";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- link ids are derived synchronously.
 import * as NodeCrypto from "node:crypto";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
@@ -195,6 +194,7 @@ import * as DevelopmentEnvironments from "../developmentEnvironments/Development
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import {
   clientModeCeiling,
+  clientOrigin,
   clientSpeaksFor,
   type McpInvocationScope,
   type McpThreadInvocationScope,
@@ -5587,6 +5587,44 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
+      /**
+       * A link may say whose helper its sender is only about threads of its own. As a helper of a
+       * thread here it counts only while that thread's own record of the task names it.
+       */
+      const checkedLinkOrigin = Effect.fn("OrchestratorMcpService.checkedLinkOrigin")(function* (
+        { parent, relationship, ...origin }: typeof ThreadTurnOrigin.Type,
+        receiver: ThreadId,
+        here: EnvironmentId,
+      ) {
+        const delegatedBy = (threadId: ThreadId) =>
+          threadManagement.getThreadRecords(threadId, ["subagents"]).pipe(
+            Effect.map(({ subagents, thread }) =>
+              subagents.some(
+                ({ remoteChild }) =>
+                  remoteChild?.environmentId === origin.environmentId &&
+                  remoteChild.threadId === origin.threadId,
+              )
+                ? thread
+                : undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          );
+        const isChild = relationship === "child" && (yield* delegatedBy(receiver)) !== undefined;
+        const parentIn = parent?.environmentId ?? origin.environmentId;
+        const lead =
+          parent !== undefined && parentIn === here
+            ? yield* delegatedBy(parent.threadId)
+            : undefined;
+        return {
+          ...origin,
+          ...(isChild ? { relationship: "child" as const } : {}),
+          ...(parent !== undefined && parentIn === origin.environmentId
+            ? { parent: { ...parent, environmentId: parentIn } }
+            : lead === undefined
+              ? {}
+              : { parent: { threadId: lead.id, environmentId: here, title: lead.title } }),
+        };
+      });
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* checkLimits(parent?.thread.id, (automation, id) =>
@@ -5595,7 +5633,7 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread);
       const claimedOrigin =
         input.origin !== undefined && clientSpeaksFor(scope, input.origin.environmentId)
-          ? input.origin
+          ? yield* checkedLinkOrigin(input.origin, input.threadId, scope.environmentId)
           : undefined;
       const replyToMessageId =
         input.replyTo === undefined && parent === undefined
@@ -5641,17 +5679,8 @@ const make = Effect.gen(function* () {
         .sendToThread({
           origin:
             parent === undefined
-              ? (claimedOrigin ??
-                (scope.client?.senderThread === undefined
-                  ? { kind: "system", event: OUTSIDE_PROGRAM_EVENT }
-                  : // A linked environment without structured origins still names its sending thread.
-                    {
-                      kind: "thread",
-                      event: "message",
-                      title: scope.client.senderThread.title,
-                      threadId: scope.client.senderThread.threadId,
-                      environmentId: scope.client.senderThread.environmentId,
-                    }))
+              ? // A linked environment without structured origins still names its sending thread.
+                (claimedOrigin ?? clientOrigin(scope.client))
               : {
                   kind: "thread",
                   event: "message",

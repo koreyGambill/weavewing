@@ -167,6 +167,9 @@ export const ThreadTurnOrigin = Schema.Struct({
   ),
 });
 
+/** The system event of a message from a program that no thread speaks for, through the agent API. */
+export const OUTSIDE_PROGRAM_EVENT = "agent API";
+
 export const TurnOrigin = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("user") }),
   ThreadTurnOrigin,
@@ -177,7 +180,12 @@ export const TurnOrigin = Schema.Union([
     threadId: ThreadId,
     environmentId: EnvironmentId,
   }),
-  Schema.Struct({ kind: Schema.Literal("scheduled-task"), title: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("scheduled-task"),
+    title: Schema.String,
+    /** Set when an agent or a program wrote the task, not the user. Older servers leave it out. */
+    writtenBy: Schema.optionalKey(Schema.Literal("agent")),
+  }),
   Schema.Struct({ kind: Schema.Literal("wake"), detail: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("system"), event: Schema.String }),
 ]);

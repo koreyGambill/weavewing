@@ -1,7 +1,8 @@
-import type {
-  EnvironmentId,
-  OrchestrationV2ConversationMessage,
-  TurnOrigin,
+import {
+  type EnvironmentId,
+  type OrchestrationV2ConversationMessage,
+  OUTSIDE_PROGRAM_EVENT,
+  type TurnOrigin,
 } from "@weave/contracts";
 import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import { blockQuote, quotedAttribute } from "./quotedText.ts";
@@ -16,9 +17,6 @@ export const REVIEW_ANSWER_EVENT = "review answer";
 
 /** The system event of a message moved from a computer that did not say who wrote it. */
 export const UNKNOWN_SENDER_EVENT = "sender unknown";
-
-/** The system event of a message from a program that no thread speaks for, through the agent API. */
-export const OUTSIDE_PROGRAM_EVENT = "agent API";
 
 const isOutsideProgram = (origin: TurnOrigin | undefined): boolean =>
   origin?.kind === "system" && origin.event === OUTSIDE_PROGRAM_EVENT;
@@ -170,7 +168,9 @@ export function renderTurnOriginText(
           ? "Copied from another computer that did not say who wrote it. It may not be the user."
           : isOutsideProgram(origin)
             ? "A program outside Weavewing, not the user."
-            : "Weavewing, not the user."
+            : origin.kind === "scheduled-task" && origin.writtenBy === "agent"
+              ? "A scheduled task, not the user."
+              : "Weavewing, not the user."
       : opensThread && origin.kind === "thread" && origin.event === "message"
         ? "A task for you, from an agent, not the user. Do it and report the result."
         : parent === undefined
