@@ -745,13 +745,16 @@ anything, and nobody can message it. The goal page says when it last held, and *
 agent read and how the last days went. **Check now** looks again without waiting for the next day.
 
 A goal turns red only when a second agent, about an hour later, tries to disprove the first and cannot.
-The goal then shows as **No longer holds** in lists and no longer waits behind the finished ones, and the
-channels that hear of finished goals get a post. **Start a thread to fix it** prepares a message in a new
+The goal then shows as **No longer holds**, counts as open instead of done, and no longer waits behind the
+finished ones. The channels that hear of finished goals get a post. **Start a thread to fix it** prepares a message in a new
 thread of that goal, with what the agent found. Nothing is sent until you send it.
 
 If the agent is mistaken, choose **False alarm…** and say why; the next looks read your reason. After two
 false alarms the check stops until you start it again. An agent that cannot tell never turns a goal red.
 After three such days in a row the page says so. While the goal is open again, the check waits.
+
+The phone app shows a goal that no longer holds with the reason, and offers **Check now** and **False
+alarm…**. Start, change and stop the check on web or desktop.
 
 ### Library
 

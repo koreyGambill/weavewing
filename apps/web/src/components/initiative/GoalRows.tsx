@@ -44,8 +44,6 @@ import {
 } from "@weave/client-runtime/goals";
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
-import { isFoundWrong } from "./arcView.logic";
-import { BrokenMark } from "./GoalKeepChecking";
 import { GoalPage } from "./GoalPage";
 import { GoalRequestSummary } from "./GoalRequestList";
 import { LiveElapsed, ThreadLink } from "./GoalAssignments";
@@ -593,17 +591,13 @@ export function GoalRow({
           )}
         >
           <span className="mt-2.25 flex shrink-0">
-            {isFoundWrong(goal) ? (
-              <BrokenMark />
-            ) : (
-              <WorkStatusMark status={workStatus} text={workStatusText} />
-            )}
+            <WorkStatusMark status={workStatus} text={workStatusText} />
           </span>
           <span className="flex min-h-8 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-2 gap-y-0.5 py-1">
             <span
               className={cn(
                 "max-w-full shrink-0 wrap-anywhere font-medium select-text",
-                closed ? "text-muted-foreground" : "text-foreground/85",
+                closed && workStatus !== "broken" ? "text-muted-foreground" : "text-foreground/85",
               )}
             >
               {goal.name}
@@ -614,7 +608,7 @@ export function GoalRow({
               {!line.expanded && (
                 <>
                   <ReviewMark environmentId={environmentId} goals={[goal]} goalId={groupId} />
-                  {isFoundWrong(goal) && (
+                  {workStatus === "broken" && (
                     <Badge size="sm" variant="error">
                       No longer holds
                     </Badge>

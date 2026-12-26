@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
-import { goalFinished } from "@weave/client-runtime/goals";
+import { goalSettled } from "@weave/client-runtime/goals";
 import type { EnvironmentId } from "@weave/contracts";
 import { WORK_STATUS } from "@weave/client-runtime/work-status";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
@@ -15,16 +15,9 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark } from "../WorkStatusMark";
 import { latestArcChanges } from "./arcChanges.logic";
 import { arcProgress } from "./arcPage.logic";
-import {
-  isFoundWrong,
-  listedGoals,
-  type ArcLine,
-  type ArcView,
-  type GoalNote,
-} from "./arcView.logic";
+import { listedGoals, type ArcLine, type ArcView, type GoalNote } from "./arcView.logic";
 import { GoalAge } from "./GoalAnswers";
 import type { InitiativeSection } from "./initiativeBrowser.logic";
-import { BrokenMark } from "./GoalKeepChecking";
 import { openReviewsOf } from "./goalReviews";
 import { ReviewMark, reviewsLabel } from "./ReviewMark";
 import { groupTimeline } from "./state";
@@ -82,8 +75,7 @@ export const ArcBranch = memo(function ArcBranch({
   const { section, lines, own, unsure } = view;
   const { key, initiative, rows, environmentLabel } = section;
   const progress = arcProgress(rows);
-  const finished = rows.filter(({ goal }) => goalFinished(goal.status)).length;
-  const folded = finished - rows.filter(({ goal }) => isFoundWrong(goal)).length;
+  const finished = rows.filter(({ goal }) => goalSettled(goal)).length;
   const listed = listedGoals(view, { matching, finishedShown, selected });
   const { needsYou: asks, blocked } = view;
   const asksText = `${unsure ? "at least " : ""}${arcNeedsText(asks)}`;
@@ -213,13 +205,13 @@ export const ArcBranch = memo(function ArcBranch({
           No goals yet
         </QuietRow>
       )}
-      {open && folded > 0 && finished < rows.length && matching === null && (
+      {open && finished > 0 && finished < rows.length && matching === null && (
         <QuietRow
           {...rowProps("finished")}
-          label={`${finishedShown ? "Hide" : "Show"} ${folded} finished`}
+          label={`${finishedShown ? "Hide" : "Show"} ${finished} finished`}
           onPress={() => onFinished(section, !finishedShown)}
         >
-          {finishedShown ? "Hide finished" : `${folded} finished`}
+          {finishedShown ? "Hide finished" : `${finished} finished`}
         </QuietRow>
       )}
     </div>
@@ -308,24 +300,17 @@ function GoalLine({
       level={depth + 2}
       label={[
         goal.name,
-        note?.kind === "broken" ? "no longer holds" : WORK_STATUS[status].word.toLowerCase(),
+        WORK_STATUS[status].word.toLowerCase(),
         ...(openReviewsOf(goal).length > 0 ? [reviewsLabel(openReviewsOf(goal).length)] : []),
       ].join(", ")}
       note={note && <NoteLine note={note} detailed={detailed} />}
     >
       <span className="flex h-5 items-center">
-        {note?.kind === "broken" ? (
-          <BrokenMark />
-        ) : (
-          <WorkStatusMark status={status} text={statusText} />
-        )}
+        <WorkStatusMark status={status} text={statusText} />
       </span>
       <Clip
         text={goal.name}
-        className={cn(
-          "line-clamp-2 min-w-0 flex-1",
-          goalFinished(goal.status) && note?.kind !== "broken" && "text-muted-foreground",
-        )}
+        className={cn("line-clamp-2 min-w-0 flex-1", goalSettled(goal) && "text-muted-foreground")}
       />
       <ReviewMark environmentId={environmentId} goals={[goal]} goalId={goal.id} />
     </Row>

@@ -36,7 +36,13 @@ function card(
     environmentId,
     hue: 0,
     members: linked ? [{ environmentId, threadId: "a" }] : [],
-    goal: { id, name: id, status: lanes.includes("done") ? "done" : "active", updatedAt: at },
+    goal: {
+      id,
+      name: id,
+      status: lanes.includes("done") ? "done" : "active",
+      updatedAt: at,
+      ...(status === "broken" ? { keepChecking: { state: "wrong" } } : {}),
+    },
     line: {
       status,
       note,
@@ -80,8 +86,9 @@ it("joins only the lanes that share a card, and puts what needs someone first", 
 it("puts a finished goal that no longer holds above the other finished ones", () => {
   const board = laneBoard([
     card("well", ["done"]),
-    card("broken", ["done"], { note: { kind: "broken" } }),
+    card("broken", ["done"], { status: "broken", note: { kind: "broken" } }),
   ]);
+  expect(countsText(board)).toBe("1 done");
   expect(keys(board.blocks.at(-1)!.columns[0]!.cards)).toEqual(["broken", "well"]);
 });
 
@@ -96,7 +103,7 @@ it("says what stops a goal, else who is on it, else what came last", () => {
   });
   expect(says({ running, last })).toEqual({ tone: "work", text: "Being reviewed" });
   expect(says({ last })).toEqual({ tone: "bad", text: "Review found problems", at });
-  expect(says({ status: "done", note: { kind: "broken" }, last })).toEqual({
+  expect(says({ status: "broken", note: { kind: "broken" }, last })).toEqual({
     tone: "bad",
     text: "No longer holds",
   });

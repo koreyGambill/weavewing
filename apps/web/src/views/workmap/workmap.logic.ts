@@ -17,7 +17,12 @@ import {
 } from "../../components/Sidebar.logic";
 import { groupRequests, type GoalRequestIndex } from "@weave/client-runtime/goal-requests";
 import { visibleThreadPullRequests } from "@weave/shared/threadPullRequests";
-import { goalFinished, initiativeGoalTree } from "@weave/client-runtime/goals";
+import {
+  goalBroken,
+  goalFinished,
+  goalSettled,
+  initiativeGoalTree,
+} from "@weave/client-runtime/goals";
 import { threadWorkStatus, type WorkStatus } from "@weave/client-runtime/work-status";
 import {
   threadNeedsUser,
@@ -353,8 +358,8 @@ export function buildWorkmap(input: {
     const workItems: WorkmapWorkItem[] = goals.map((goal) => ({
       key: `goal:${goal.id}`,
       title: goal.name,
-      done: goalFinished(goal.status),
-      status: recordedWorkStatus(goal.status),
+      done: goalSettled(goal),
+      status: goalBroken(goal) ? "broken" : recordedWorkStatus(goal.status),
     }));
     if (thread.goal) {
       workItems.push({

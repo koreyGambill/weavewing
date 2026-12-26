@@ -18,6 +18,7 @@ import {
   goalStatus,
   initiativeGoals,
   goalStatusCounts,
+  goalSettled,
   goalStripCounts,
   initiativeGoalTree,
   initiativeRequests,
@@ -958,6 +959,29 @@ describe("nested goals", () => {
     expect(subgoalSummary({ done: 0, dropped: 2 })).toBe(
       "Its parts are settled: none done, 2 dropped.",
     );
+  });
+
+  it("counts a finished goal that no longer holds as open everywhere", () => {
+    const broken = {
+      ...group(3, "goal", 2, 0, "done"),
+      keepChecking: { state: "wrong" } as NonNullable<Group["keepChecking"]>,
+    };
+    const groups = [initiative, group(2, "goal", 1, 0), broken, group(4, "goal", 2, 1, "done")];
+    const rows = initiativeGoals(projection(groups), environmentId, initiative, [], {
+      live: new Set([environmentId]),
+      questionsOn: [environmentId],
+    });
+    expect(visibleGoalRows(rows, false).map(({ row }) => row.goal.id)).toEqual([id(2), id(3)]);
+    // It is open, but nothing the agents recorded calls it so.
+    expect(goalStripCounts(rows)).toMatchObject({ open: 2, recorded: [] });
+    expect(rows[1]!.attention).toBeLessThan(rows[0]!.attention);
+    expect(subgoalProgress(rows[0]!.subgoals).label).toBe("1/2 parts");
+    expect(subgoalFinishOffer(rows[0]!, null)).toBeNull();
+    // While it is open again, the check says nothing about it.
+    expect(goalSettled({ ...broken, status: "active" })).toBe(false);
+    expect(
+      goalSettled({ ...broken, keepChecking: { ...broken.keepChecking, state: "unsure" } }),
+    ).toBe(true);
   });
 
   it("keeps open subgoals visible under dimmed finished ancestors when finished goals are hidden", () => {

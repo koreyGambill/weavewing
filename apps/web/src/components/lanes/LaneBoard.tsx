@@ -1,4 +1,5 @@
 import { useAtomMount } from "@effect/atom-react";
+import { goalSettled } from "@weave/client-runtime/goals";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
 import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
@@ -14,7 +15,6 @@ import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { BrokenMark } from "../initiative/GoalKeepChecking";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { cardSays, laneKey, laneName, LANES, type LaneBoard, type LaneCard } from "./lanes.logic";
 import { heldQuestionsAtom } from "./lanesState";
@@ -65,7 +65,7 @@ const TONE = {
 /** What a card shows whole in its narrowest lane. A card that hides nothing has no tooltip. */
 const SHORT_NAME = 40;
 const SHORT_LINE = 32;
-const MARKED: ReadonlySet<WorkStatus> = new Set(["needs you", "blocked", "paused"]);
+const MARKED: ReadonlySet<WorkStatus> = new Set(["needs you", "broken", "blocked", "paused"]);
 
 function Card({
   card,
@@ -80,8 +80,7 @@ function Card({
   const { goal, arc, parent, line, state, span, apart, environmentId } = card;
   const says = cardSays(card);
   const hue = arcHue(card.hue);
-  const broken = line.note?.kind === "broken";
-  const done = goal.status === "done" && !broken;
+  const done = goalSettled(goal);
   const running = state?.running ?? [];
   const { lastKnown } = card;
   const mark: WorkStatus | null = MARKED.has(line.status)
@@ -143,13 +142,9 @@ function Card({
         </TooltipPopup>
       </Tooltip>
       <div className={cn("flex min-w-0 items-start gap-1.5 text-xs leading-4", TONE[says.tone])}>
-        {(mark || broken) && (
+        {mark && (
           <span className="flex h-4 shrink-0 items-center">
-            {mark ? (
-              <WorkStatusMark status={mark} text={WORK_STATUS[mark].word} size="xs" decorative />
-            ) : (
-              <BrokenMark className="size-3" />
-            )}
+            <WorkStatusMark status={mark} text={WORK_STATUS[mark].word} size="xs" decorative />
           </span>
         )}
         {/* Above the card's own press. It waits for nobody, so it moves and colours nothing here. */}

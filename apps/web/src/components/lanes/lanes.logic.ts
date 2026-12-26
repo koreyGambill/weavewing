@@ -1,5 +1,5 @@
 import { goalAskDetail } from "@weave/client-runtime/goal-brief";
-import { goalFinished } from "@weave/client-runtime/goals";
+import { goalBroken, goalFinished, goalSettled } from "@weave/client-runtime/goals";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type {
@@ -125,20 +125,20 @@ export function arcCards(
   });
 }
 
-const URGENCY: Partial<Record<WorkStatus, number>> = { "needs you": 0, blocked: 1, working: 2 };
+const URGENCY: Partial<Record<WorkStatus, number>> = {
+  "needs you": 0,
+  broken: 0,
+  blocked: 1,
+  working: 2,
+};
 const finishedAt = ({ goal }: LaneCard) => goal.statusChangedAt ?? goal.updatedAt;
 
-const broken = ({ line }: LaneCard) => Number(line.note?.kind === "broken");
-
-/**
- * What needs someone first, and otherwise the order the arc keeps, so that cards hold still. Among
- * the finished ones, a goal that no longer holds comes first, so that it never folds away.
- */
+/** What needs someone first, and otherwise the order the arc keeps, so that cards hold still. */
 function sortCards(cards: readonly LaneCard[]) {
   const rank = ({ line }: LaneCard) => URGENCY[line.status] ?? 3;
   return cards.toSorted((a, b) =>
-    goalFinished(a.goal.status) && goalFinished(b.goal.status)
-      ? broken(b) - broken(a) || finishedAt(b).localeCompare(finishedAt(a))
+    goalSettled(a.goal) && goalSettled(b.goal)
+      ? finishedAt(b).localeCompare(finishedAt(a))
       : rank(a) - rank(b),
   );
 }
@@ -190,7 +190,10 @@ export function laneBoard(given: readonly LaneCard[]): LaneBoard {
     counts: LANES.map(({ id }, at) => ({
       lane: id,
       cards: cards.filter(
-        ({ span, apart }) => (span && span.from <= at && at <= span.to) || apart.includes(id),
+        ({ goal, span, apart }) =>
+          // One that no longer holds stands there, but counts as finished nowhere.
+          !(id === "done" && goalBroken(goal)) &&
+          ((span && span.from <= at && at <= span.to) || apart.includes(id)),
       ),
     })),
   };
@@ -326,7 +329,7 @@ export function openAtFirst(
 ): ReadonlySet<string> {
   return new Set(
     sections
-      .filter(({ cards }) => cards.some(({ goal }) => !goalFinished(goal.status)))
+      .filter(({ cards }) => cards.some(({ goal }) => !goalSettled(goal)))
       .slice(0, OPEN_ARCS)
       .map(({ key }) => key),
   );

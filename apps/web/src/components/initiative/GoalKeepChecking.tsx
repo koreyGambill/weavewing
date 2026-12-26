@@ -9,7 +9,7 @@ import {
   formatComposerContextReference,
   goalContextRecord,
 } from "@weave/shared/composerContextReferences";
-import { CheckIcon, CircleHelpIcon, CircleXIcon, ClockIcon, PauseIcon, XIcon } from "lucide-react";
+import { CheckIcon, CircleHelpIcon, ClockIcon, PauseIcon, XIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -66,17 +66,6 @@ function dayInMonths(months: number) {
   return [day.getFullYear(), day.getMonth() + 1, day.getDate()]
     .map((part) => String(part).padStart(2, "0"))
     .join("-");
-}
-
-/** Stands where a finished goal has its green mark, once the daily check found it broken. */
-export function BrokenMark({ className = "size-3.5" }: { className?: string }) {
-  return (
-    <CircleXIcon
-      role="img"
-      aria-label="No longer holds"
-      className={cn("shrink-0 text-error-foreground", className)}
-    />
-  );
 }
 
 type Open = "start" | "false-alarm" | "stop" | null;

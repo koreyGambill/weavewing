@@ -12,6 +12,7 @@ import {
   type GroupMembership,
 } from "@weave/contracts";
 import { expect, it } from "vite-plus/test";
+import { arcProgress } from "./arcPage.logic";
 import { arcView, createArcViews, keepArcViews, listedGoals } from "./arcView.logic";
 import { closeArcQuestion } from "./closeArc";
 import { initiativeSections } from "./initiativeBrowser.logic";
@@ -170,6 +171,7 @@ it("lists a finished goal that no longer holds, until it is open again", () => {
   const [red] = viewsOf(goals("done"));
   expect(red!.lines.map(({ note }) => note)).toEqual([null, { kind: "broken" }, null]);
   expect(listed(red!)).toEqual(["Goal 2", "Goal 3"]);
+  expect(arcProgress(red!.section.rows).text).toBe("1 of 3 goals done");
   const [open] = viewsOf(goals("active"));
   expect(open!.lines[1]!.note).toBeNull();
 });

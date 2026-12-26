@@ -1,6 +1,6 @@
 import type { Atom } from "effect/reactivity";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { sameThread, type InitiativeGoalRow } from "@weave/client-runtime/goals";
+import { goalSettled, sameThread, type InitiativeGoalRow } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { resolveThreadActivityTimestamp } from "@weave/client-runtime/state/thread-sort";
 import type {
@@ -88,7 +88,7 @@ export function initiativeThreadRows<T extends InitiativeThreadShell>(
 export function arcProgress(rows: ReadonlyArray<Pick<InitiativeGoalRow, "goal">>) {
   const counted = rows.filter(({ goal }) => goal.status !== "dropped");
   const progress = {
-    done: counted.filter(({ goal }) => goal.status === "done").length,
+    done: counted.filter(({ goal }) => goalSettled(goal)).length,
     total: counted.length,
   };
   const { done, total } = progress;
@@ -141,11 +141,11 @@ export function relatedInitiatives(
  */
 export function closeOffer(
   states: GroupTicketStates | null,
-  goals: readonly Pick<Group, "status">[],
+  goals: readonly Pick<Group, "status" | "keepChecking">[],
   dismissed: string | null,
 ): { readonly count: number; readonly signature: string } | null {
   if (!states?.length || !states.every((state) => state.done === true)) return null;
-  if (!goals.every((goal) => goal.status === "done" || goal.status === "dropped")) return null;
+  if (!goals.every(goalSettled)) return null;
   const signature = states
     .map((state) => state.linkId)
     .toSorted()

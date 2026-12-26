@@ -1,6 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { canLeadInitiative, goalFinished } from "@weave/client-runtime/goals";
+import { canLeadInitiative, goalSettled } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -503,7 +503,7 @@ function ThreadSections({
   const keyOf = ({ environmentId, id }: EnvironmentThreadShell) => laneKey(environmentId, id);
   const working = open.filter((thread) => byThread.has(keyOf(thread)));
   const isBusy = (thread: EnvironmentThreadShell) =>
-    byThread.get(keyOf(thread))!.some(({ goal }) => !goalFinished(goal.status));
+    byThread.get(keyOf(thread))!.some(({ goal }) => !goalSettled(goal));
   const busy = working.filter(isBusy);
   const finished = working.filter((thread) => !isBusy(thread));
   const finishedShown = query !== "" || context.full.has("finished threads");
@@ -511,7 +511,7 @@ function ThreadSections({
   const states = useThreadStates(rows, waitingCards);
   const shown = new Set(working.map(keyOf));
   const placed = new Set([...byThread].flatMap(([key, own]) => (shown.has(key) ? own : [])));
-  const homeless = cards.filter((card) => !goalFinished(card.goal.status) && !placed.has(card));
+  const homeless = cards.filter((card) => !goalSettled(card.goal) && !placed.has(card));
   const groups = [
     {
       name: "On another computer",
