@@ -32,6 +32,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -73,6 +74,8 @@ interface World {
   sender?: { archivedAt: string | null; deletedAt: string | null };
   readonly senderEvents?: Queue.Queue<OrchestrationV2StoredEvent>;
   readonly senderWatched?: Deferred.Deferred<void>;
+  /** The mode limit the delivery ran under. */
+  deliveryLimit?: { readonly modes: unknown };
   /** Replaces the wait for an undelivered steer. */
   awaitSteer?: Effect.Effect<void>;
 }
@@ -159,6 +162,7 @@ const threadsFor = (
             Effect.orDie,
           );
         }
+        world.deliveryLimit = { modes: yield* DispatchModeLimit };
         yield* Deferred.succeed(delivered, command as Dispatch);
         if (world.crashAfterReplyCommit) return yield* Effect.never;
         return { sequence: 1 } as never;
@@ -599,6 +603,29 @@ describe("ThreadReplies", () => {
           expect(reply.onlyIfOpen).toBe(true);
         }),
       ).pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("delivers without the asking call's mode limit", () =>
+    Effect.gen(function* () {
+      const world: World = {
+        waits: [{ ends: run("run:replies:steered", "completed") }],
+        messageRunId: RunId.make("run:replies:steered"),
+        targetDeleted: false,
+      };
+      yield* admit;
+      yield* serve(world, (replies, delivered) =>
+        Effect.gen(function* () {
+          yield* replies.followCommitted(request.messageId).pipe(
+            Effect.provideService(DispatchModeLimit, {
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+            }),
+          );
+          yield* Deferred.await(delivered);
+          expect(world.deliveryLimit).toEqual({ modes: undefined });
+        }),
+      );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 

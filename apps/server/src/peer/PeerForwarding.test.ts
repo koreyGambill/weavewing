@@ -826,18 +826,59 @@ it.effect("a linked sender gets no further with several threads than with one", 
       expect(origins).toHaveLength(2);
       expect(origins[0]).toEqual(claimed);
       expect(origins[1]).not.toMatchObject({ environmentId: "environment-elsewhere" });
-
-      // Work a link started on this laptop reaches only that link's threads here.
-      for (const alsoTo of [undefined, ["thread:laptop-plan"]]) {
-        const refused = yield* a.call("thread:laptop-from-desk", "weave_thread_send", {
-          threadId: "thread:laptop-full",
-          ...(alsoTo === undefined ? {} : { alsoTo }),
-          message: "Land it.",
-        });
-        expect(failureOf(refused)).toMatchObject({ code: "capability_denied" });
-      }
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("work a link started here reaches no other thread by way of alsoTo", () =>
+  Effect.gen(function* () {
+    const sends: Array<ThreadId> = [];
+    const desk = { sessionId: "session:desk", label: "Weavewing · Desk" };
+    const started = (threadId: ThreadId) => threadId.includes("desk");
+    const shell = (threadId: ThreadId) => ({
+      ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+      ...(started(threadId) ? { linkOrigin: desk } : {}),
+    });
+    const a = yield* makeLaptop(undefined, undefined, {
+      getThreadShell: (threadId) => Effect.succeed(shell(threadId)),
+      getThreadRecords: ((threadId: ThreadId) =>
+        Effect.succeed({
+          thread: shell(threadId),
+          runs: [
+            {
+              id: RunId.make("run:desk"),
+              ordinal: 1,
+              status: "running",
+              userMessageId: MessageId.make("message:desk"),
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              rootNodeId: "node:desk",
+            },
+          ],
+          messages: [],
+        })) as never,
+      sendToThread: (input) =>
+        Effect.sync(() => {
+          sends.push(input.threadId);
+          return {
+            run: { id: RunId.make("run:sent"), status: "running" },
+            delivery: "started",
+          } as never;
+        }),
+    });
+    const send = (alsoTo: ReadonlyArray<string>) =>
+      a.call("thread:laptop-from-desk", "weave_thread_send", {
+        threadId: "thread:desk-two",
+        alsoTo,
+        message: "Land it.",
+        reply: false,
+      });
+    expect(failureOf(yield* send(["thread:laptop-full"]))).toMatchObject({
+      code: "capability_denied",
+    });
+    expect(sends).toEqual([]);
+    expect((yield* send(["thread:desk-three"])).isError).toBe(false);
+    expect(sends).toEqual(["thread:desk-two", "thread:desk-three"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>

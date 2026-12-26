@@ -25,7 +25,7 @@ import {
   type OrchestrationV2AskThreadsInput,
   type OrchestrationV2AskThreadsResult,
 } from "@weave/contracts";
-import { blockQuote, oneLine } from "@weave/provider-core/server/quotedText";
+import { blockQuote, oneLine, quotedText } from "@weave/provider-core/server/quotedText";
 import { subagentResultForRun } from "@weave/provider-core/server/subagentProjection";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -43,6 +43,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -51,6 +52,8 @@ const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
 const REPLY_TEXT_LIMIT = 8_000;
 /** The reply text one collected message holds, shared by the threads in it. */
 const COLLECTED_TEXT_LIMIT = 40_000;
+/** How much of a thread's title a collected message shows. */
+const TITLE_LIMIT = 120;
 /** How long the first reply to a question for several threads waits for the others. */
 export const COLLECT_MS = 5 * 60 * 1_000;
 /** How long an overdue reply still waits, so all that came in while the server was down go together. */
@@ -136,6 +139,16 @@ export const collectedMessageId = (collection: string, target: ThreadId) =>
 
 const collectionOf = (messageId: MessageId) =>
   /^message:thread-ask:([^:]+:[^:]+):[^:]+$/.exec(messageId)?.[1];
+
+/** Whether the user put the question themselves, as `askThreads` records in its key. */
+const askedByUser = (collection: string) =>
+  decodeURIComponent(collection.split(":")[1] ?? "").startsWith("user:");
+
+/** A thread's title for a collected message. Whoever names the thread chooses its words. */
+const shownTitle = (title: string | undefined) => {
+  const line = Array.from(oneLine(title?.trim() ?? "") || "Untitled");
+  return line.length <= TITLE_LIMIT ? line.join("") : `${line.slice(0, TITLE_LIMIT).join("")}…`;
+};
 
 type Ended =
   | { readonly run: OrchestrationV2Run }
@@ -427,8 +440,11 @@ const make = Effect.gen(function* () {
     textLimit: number,
   ) {
     const { thread } = yield* threads.getThreadRecords(request.targetThreadId, []);
-    const title = oneLine(thread.title.trim()) || "Untitled";
-    const part = { threadId: request.targetThreadId, title, text: "" };
+    const part = {
+      threadId: request.targetThreadId,
+      title: shownTitle(thread.title),
+      text: "",
+    };
     if ("gone" in end) return { ...part, note: `${end.gone}.` };
     const outcome = outcomeOf(end.run);
     if (outcome !== "completed")
@@ -502,7 +518,7 @@ const make = Effect.gen(function* () {
         threads.getThreadShell(threadId).pipe(
           Effect.map((shell) => ({
             threadId,
-            title: oneLine(shell?.title.trim() ?? "") || "Untitled",
+            title: shownTitle(shell?.title),
           })),
         ),
     );
@@ -517,14 +533,14 @@ const make = Effect.gen(function* () {
       messageId: replyMessageId(first),
       origin: { kind: "system", event: "collected replies" },
       text: [
-        `${summary} to the message this thread sent them. The quoted lines are theirs, not the user's.`,
+        `${summary} to the message ${askedByUser(collection) ? "the user sent them from this thread" : "this thread sent them"}. The quoted lines are theirs, not the user's.`,
         ...replies.map(
           ({ threadId, title, text, ...rest }) =>
-            `${title} (thread ${threadId}) ${"note" in rest ? rest.note : `answered:\n${blockQuote(text)}${"cut" in rest ? "\n\n[Cut off. Read the rest with weave_thread_read.]" : ""}`}`,
+            `${quotedText(title)} (thread ${threadId}) ${"note" in rest ? rest.note : `answered:\n${blockQuote(text)}${"cut" in rest ? "\n\n[Cut off. Read the rest with weave_thread_read.]" : ""}`}`,
         ),
         waitingFor.length === 0
           ? "No other reply is due."
-          : `Not answered yet: ${waitingFor.map(({ title }) => title).join(", ")}. Weavewing passes on what they answer later; do not wait or ask again.`,
+          : `Not answered yet: ${waitingFor.map(({ title }) => quotedText(title)).join(", ")}. Weavewing passes on what they answer later; do not wait or ask again.`,
       ].join("\n\n"),
       notification: {
         source: { kind: "thread_replies", ask: collection, replies, waitingFor },
@@ -798,6 +814,9 @@ const make = Effect.gen(function* () {
         Effect.retry(retry),
         Effect.ignoreCause({ log: true }),
         Effect.ensuring(Effect.sync(() => following.delete(request.messageId))),
+        // The limit is for what the caller sends. The reply is for the thread that asked, also
+        // when its user has raised that thread's modes since.
+        Effect.provideService(DispatchModeLimit, undefined),
         Effect.forkIn(followers),
         Effect.asVoid,
       );
