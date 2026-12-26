@@ -18,6 +18,8 @@ export interface ThreadHistoryControls {
   readonly historyCursor: string | null;
   readonly loading: boolean;
   readonly error: string | null;
+  /** Whether the thread's environment is reachable now. */
+  readonly connected: boolean;
   /** Loads the next earlier page; the feed calls it ahead of the reader's scroll. */
   readonly onLoadEarlier: (throughEntryId?: string) => Promise<ThreadHistoryLoadOutcome>;
   readonly onCancelJump?: () => void;
@@ -57,9 +59,11 @@ export function useThreadHistoryPrefetch(input: {
   );
   const loading = controls?.loading === true;
   const failed = controls?.error != null;
+  const connected = controls?.connected === true;
   const hasMoreHistory = controls?.hasMoreHistory === true;
   const cursor = controls?.historyCursor ?? null;
 
+  const held = !ready || suspended;
   const evaluate = () => {
     const list = listRef.current?.getState();
     controller.evaluate(
@@ -69,7 +73,8 @@ export function useThreadHistoryPrefetch(input: {
         cursor,
         loading,
         failed,
-        suspended: !ready || suspended,
+        connected,
+        suspended: held,
         distanceFromStart: (list?.scroll ?? 0) + topInset,
         viewportLength: list?.scrollLength ?? 0,
         warmUp,
@@ -82,10 +87,15 @@ export function useThreadHistoryPrefetch(input: {
   useLayoutEffect(() => {
     evaluateAfterCommit();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the effect event reads these values; listing them re-asks after each change, including the controller's own state
-  }, [state, threadKey, ready, suspended, hasMoreHistory, cursor, loading, failed, warmUp]);
+  }, [state, threadKey, held, hasMoreHistory, cursor, loading, failed, connected, warmUp]);
 
   return {
-    status: threadHistoryPrefetchStatus(state, threadKey, { loading, failed, hasMoreHistory }),
+    status: threadHistoryPrefetchStatus(state, threadKey, {
+      loading,
+      failed,
+      hasMoreHistory,
+      connected,
+    }),
     // After the last page the row stays as blank space, so the rows below do not move.
     showRow: hasMoreHistory || failed || (state.threadKey === threadKey && state.loadedPage),
     evaluate,

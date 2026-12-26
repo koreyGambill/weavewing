@@ -491,6 +491,7 @@ function ThreadRouteContent(
       historyCursor: history.historyCursor,
       loading: history.loading,
       error: history.error,
+      connected: routeEnvironmentRuntime?.connectionState === "connected",
       onLoadEarlier: async (throughEntryId?: string): Promise<ThreadHistoryLoadOutcome> => {
         const result = await loadEarlierHistory({
           environmentId: selectedThread.environmentId,
