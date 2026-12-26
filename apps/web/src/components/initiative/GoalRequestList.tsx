@@ -87,6 +87,10 @@ export function useOpenGoalRequest() {
   };
 }
 
+/** What a goal's line says it needs, as a press that goes there. */
+export const GOAL_NEED_LINK =
+  "min-w-0 cursor-pointer truncate rounded-sm text-start text-xs text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
 /**
  * The short text after a goal's name: the first question tagged with it, or for a goal marked needs
  * you with nothing tagged waiting, that plain fact or why it can't be checked. Null otherwise.
@@ -101,15 +105,16 @@ export function GoalRequestSummary({
   doubts: Doubts;
 }) {
   const reasons = useGoalDoubts(doubts);
+  const open = useOpenGoalRequest();
   const [first] = requests;
   if (first)
     return (
-      <span className="min-w-0 truncate text-xs text-warning-foreground">
+      <button type="button" className={GOAL_NEED_LINK} onClick={() => open(first)}>
         {`${first.ref} ${first.title}`}
         {requests.length > 1 && (
           <span className="text-muted-foreground">{` · +${requests.length - 1} more`}</span>
         )}
-      </span>
+      </button>
     );
   if (status.kind !== "marked") return null;
   return (

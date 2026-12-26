@@ -174,6 +174,14 @@ function Now(props: {
   );
 }
 
+/** What the thread's screen opens for an ask; nothing where only its thread is known. */
+export function goalAskTarget(ask: GoalAsk): ThreadAskTarget | undefined {
+  if (ask.kind === "question") return { kind: "question", id: ask.request.questionId };
+  return ask.kind === "approval" && ask.requestId !== null
+    ? { kind: "approval", id: ask.requestId }
+    : undefined;
+}
+
 function Ask(props: { readonly ask: GoalAsk; readonly openThread: OpenGoalThread }) {
   const { ask } = props;
   const { workspace } = useThreadQuestionsWorkspace(ask.kind === "question" ? ask.thread : null);
@@ -188,16 +196,7 @@ function Ask(props: { readonly ask: GoalAsk; readonly openThread: OpenGoalThread
         accessibilityLabel={`${action}: ${text}${suggestion ? `. Suggested: ${suggestion}` : ""}`}
         accessibilityHint={ask.kind === "question" ? "Opens the question" : "Opens the thread"}
         className="min-h-11 flex-row items-start gap-3 active:bg-subtle"
-        onPress={() =>
-          props.openThread(
-            ask.thread,
-            ask.kind === "question"
-              ? { kind: "question", id: ask.request.questionId }
-              : ask.kind === "approval" && ask.requestId !== null
-                ? { kind: "approval", id: ask.requestId }
-                : undefined,
-          )
-        }
+        onPress={() => props.openThread(ask.thread, goalAskTarget(ask))}
       >
         <View className="min-w-0 flex-1">
           <Text className="font-weave-medium text-sm text-foreground">

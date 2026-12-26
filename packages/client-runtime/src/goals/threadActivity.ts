@@ -1,5 +1,6 @@
 import type { EnvironmentId, Group, GroupProjection } from "@weave/contracts";
 
+import { waitingRowKey } from "../designGroups.ts";
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { hasUnseenRunFailure } from "../state/threadSettled.ts";
@@ -197,6 +198,22 @@ function plainAsk(
   };
 }
 
+function taskAsk(
+  { environmentId, id: threadId }: EnvironmentThreadShell,
+  item: NonNullable<EnvironmentThreadShell["waiting"]>[number],
+): GoalAsk {
+  const thread = { environmentId, threadId };
+  const threadKey = scopedThreadKey(thread);
+  return {
+    kind: "task",
+    id: `${threadKey}:${item.key}`,
+    text: item.title,
+    at: item.since ?? null,
+    thread,
+    rowKey: waitingRowKey(threadKey, "tasks", item),
+  };
+}
+
 /** The open questions, tasks and answers that wait for the user in a thread. */
 function waitingAsks(
   shell: EnvironmentThreadShell,
@@ -210,7 +227,7 @@ function waitingAsks(
   const unlisted = tasks + answers - open.filter(({ kind }) => kind === "task").length;
   return [
     ...open.flatMap((item) => {
-      if (item.kind === "task") return [plainAsk(shell, item.key, item.title, item.since)];
+      if (item.kind === "task") return [taskAsk(shell, item)];
       // A tag names a group of the question's own computer.
       const about = item.targetGroupId && groupKey(shell.environmentId, item.targetGroupId);
       return about && known.has(about) ? [] : [questionAsk(goalRequest(shell, item))];

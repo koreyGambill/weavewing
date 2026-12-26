@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { contributorName } from "../initiative/goalPhases.logic";
+import { useOpenAsk } from "../initiative/GoalAnswers";
 import { ReviewMark } from "../initiative/ReviewMark";
 import { RelativeTime } from "../RelativeTime";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -78,6 +79,8 @@ function Card({
 }) {
   const { goal, arc, parent, line, state, span, apart, environmentId } = card;
   const says = cardSays(card);
+  const openAsk = useOpenAsk();
+  const ask = firstAsk(line);
   const hue = arcHue(card.hue);
   const done = goal.status === "done";
   const running = state?.running ?? [];
@@ -150,9 +153,22 @@ function Card({
         <span className="relative z-10 flex h-4 shrink-0 items-center empty:hidden">
           <ReviewMark environmentId={environmentId} goals={[goal]} goalId={goal.id} />
         </span>
-        <span className="line-clamp-2 min-w-0 wrap-anywhere">
-          <SaidText line={line} text={says.text} />
-        </span>
+        {ask ? (
+          <button
+            type="button"
+            onClick={() => openAsk(ask)}
+            className={cn(
+              "relative z-10 line-clamp-2 min-w-0 cursor-pointer rounded-sm text-start wrap-anywhere hover:underline",
+              FOCUS,
+            )}
+          >
+            <SaidText line={line} text={says.text} />
+          </button>
+        ) : (
+          <span className="line-clamp-2 min-w-0 wrap-anywhere">
+            <SaidText line={line} text={says.text} />
+          </span>
+        )}
         {says.more ? <span className="shrink-0 tabular-nums">+{says.more}</span> : null}
         {says.at !== undefined && (
           <time
@@ -241,9 +257,11 @@ function Card({
   );
 }
 
+const firstAsk = ({ note }: LaneCard["line"]) => (note?.kind === "ask" ? note.asks[0] : undefined);
+
 /** What a card says. A question comes with its first words, and its thread holds the rest. */
 function SaidText({ line, text }: { line: LaneCard["line"]; text: string }) {
-  const ask = line.note?.kind === "ask" ? line.note.asks[0] : undefined;
+  const ask = firstAsk(line);
   return ask?.kind === "question" ? <QuestionText ask={ask} /> : text;
 }
 

@@ -2805,6 +2805,12 @@ it.effect("names the approval a helper's helper waits on before the goal's quest
       await expect
         .element(arcRow("First goal"))
         .toHaveAccessibleDescription("Deployer wants your approval +1");
+      await arcRow("First goal")
+        .getByRole("button", { name: "Deployer wants your approval +1" })
+        .click();
+      await expect
+        .poll(() => document.activeElement?.id, { timeout: 5000 })
+        .toBe("pending-approval-deploy-request");
     });
   }),
 );

@@ -208,18 +208,20 @@ export function subgoalFinishOffer(
 }
 
 /**
- * The rows to show. With finished goals hidden, a finished goal still shows as context, dimmed and
- * outside the counts, when an open goal sits somewhere beneath it.
+ * The rows to show. With finished goals hidden, one with a question that still waits shows all the
+ * same, and one with such a goal or an open one beneath it shows as context, dimmed and outside the
+ * counts.
  */
-export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal">>(
+export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal" | "requests">>(
   rows: readonly R[],
   showFinished: boolean,
 ) {
   if (showFinished) return rows.map((row) => ({ row, context: false }));
+  const shows = ({ goal, requests }: R) => !goalFinished(goal.status) || requests.length > 0;
   const byId = new Map(rows.map((row) => [row.goal.id, row]));
   const ancestors = new Set<string>();
   for (const row of rows) {
-    if (goalFinished(row.goal.status)) continue;
+    if (!shows(row)) continue;
     for (
       let parent = byId.get(row.goal.parentId!);
       parent;
@@ -228,7 +230,7 @@ export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal">>(
       ancestors.add(parent.goal.id);
   }
   return rows.flatMap((row) =>
-    !goalFinished(row.goal.status)
+    shows(row)
       ? [{ row, context: false }]
       : ancestors.has(row.goal.id)
         ? [{ row, context: true }]

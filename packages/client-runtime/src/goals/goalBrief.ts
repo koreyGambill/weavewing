@@ -34,6 +34,15 @@ export type GoalAsk =
       readonly request: GoalRequest;
     }
   | {
+      readonly kind: "task";
+      readonly id: string;
+      readonly text: string;
+      readonly at: string | null;
+      readonly thread: ScopedThreadRef;
+      /** Its row among what waits in its thread. */
+      readonly rowKey: string;
+    }
+  | {
       readonly kind: "approval" | "input";
       readonly id: string;
       readonly text: string;
@@ -47,6 +56,7 @@ export type GoalAsk =
 export const GOAL_ASK_ACTION: Record<GoalAsk["kind"], string> = {
   question: "Answer",
   approval: "Review",
+  task: "Open",
   input: "Reply",
 };
 

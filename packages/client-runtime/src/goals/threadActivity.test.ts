@@ -15,6 +15,7 @@ import {
   arcAttention,
   knownGroups,
   threadActivities,
+  threadAsks,
   withThreadActivity,
 } from "./threadActivity.ts";
 
@@ -238,6 +239,16 @@ describe("what an arc asks for", () => {
     // One about the arc itself, and two that say nothing of what they are about.
     const loose = [question("q1", 1), question("q2"), question("q3")];
     expect(count(projection, [waiting("a", three), waiting("loose", loose), failed])).toBe(7);
+  });
+
+  it("names the row a waiting task opens", () => {
+    const task = shell("a", null, {
+      waiting: [{ ...question("t1"), kind: "task" }],
+      waitingCounts: { question: 0, task: 1 },
+    });
+    expect(threadAsks([task], { threads: [task], live, questionsOn: [home] })).toMatchObject([
+      { kind: "task", rowKey: `${key("a")}:tasks:t1` },
+    ]);
   });
 
   it("counts a mark without a question once, with or without a thread that says why", () => {

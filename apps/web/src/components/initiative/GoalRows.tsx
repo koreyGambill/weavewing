@@ -1,4 +1,9 @@
-import { goalBrief, goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
+import {
+  goalBrief,
+  goalStops,
+  goalWorkStatus,
+  goalWorkStatusText,
+} from "@weave/client-runtime/goal-brief";
 import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import { cn, randomUUID } from "../../lib/utils";
 import { ChevronDownIcon, CircleCheckIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
@@ -45,7 +50,8 @@ import {
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { GoalPage } from "./GoalPage";
-import { GoalRequestSummary } from "./GoalRequestList";
+import { useOpenAsk } from "./GoalAnswers";
+import { GOAL_NEED_LINK, GoalRequestSummary } from "./GoalRequestList";
 import { LiveElapsed, ThreadLink } from "./GoalAssignments";
 import { ReviewMark } from "./ReviewMark";
 import { useArchivedGoalThreads, useGoalMutation, useLiveShellEnvironments } from "./state";
@@ -570,10 +576,13 @@ export function GoalRow({
     </GoalPage>
   );
   const current = goalNow(row);
+  const openAsk = useOpenAsk();
   const workStatus = brief?.status ?? goalWorkStatus(row, { threads, live });
   const workStatusText = goalWorkStatusText(row, workStatus);
   if (line) {
     const depth = line.attribution ? 0 : row.depth;
+    const [stop] =
+      !line.expanded && current.kind === "needs you" ? goalStops(row, { threads, live }) : [];
     const hideSummary = summarized && (current.kind === "note" || current.kind === "idle");
     return (
       <li className="relative list-none text-sm" style={goalIndent(depth)}>
@@ -613,12 +622,20 @@ export function GoalRow({
                     <Tooltip>
                       <TooltipTrigger
                         render={
-                          <span
-                            className={cn(
-                              "min-w-0 truncate text-xs",
-                              NOW_TONE[current.kind] ?? "text-muted-foreground",
-                            )}
-                          />
+                          stop ? (
+                            <button
+                              type="button"
+                              className={GOAL_NEED_LINK}
+                              onClick={() => openAsk(stop)}
+                            />
+                          ) : (
+                            <span
+                              className={cn(
+                                "min-w-0 truncate text-xs",
+                                NOW_TONE[current.kind] ?? "text-muted-foreground",
+                              )}
+                            />
+                          )
                         }
                       >
                         {current.text}

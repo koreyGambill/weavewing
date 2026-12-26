@@ -256,10 +256,13 @@ describe("MobileGoalsSheet", () => {
       { id: goalId, groupId: goalId, thread, relation: "member" },
     ] as never);
     try {
-      sheet.expandGoal();
+      const approval = [thread, { kind: "approval", id: "request-2" }];
       harness.opened = [];
+      sheet.press("Review");
+      expect(harness.opened).toEqual([approval]);
+      sheet.expandGoal();
       sheet.press("Writer wants your approval");
-      expect(harness.opened).toEqual([[thread, { kind: "approval", id: "request-2" }]]);
+      expect(harness.opened).toEqual([approval, approval]);
     } finally {
       harness.threads = threads;
       sheet.unmount();

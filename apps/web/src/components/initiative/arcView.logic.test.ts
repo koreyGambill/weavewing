@@ -126,6 +126,26 @@ it("counts what waits in an arc by question, on finished goals and in a closed a
   }
 });
 
+it("leads to every question that still waits, also deep under finished goals, and to no other", () => {
+  const groups = [
+    group(1, null),
+    group(2, 1, { status: "done" }),
+    group(3, 2, { status: "done" }),
+    group(4, 3, { status: "done" }),
+    group(5, 1, { status: "done" }),
+    group(6, 1),
+  ];
+  const asking = asker("a", [4, 5, 5, 4]);
+  // Dismissed, answered and sent ones ask for nothing. A dismissed one leaves the list altogether.
+  const [first, snoozed, sent, last] = asking.waiting!;
+  const waiting = [first!, { ...snoozed!, state: "deferred" }, { ...sent!, sent: true }, last!];
+  const [view] = viewsOf(groups, [{ ...asking, waiting } as EnvironmentThreadShell]);
+  expect(listed(view!)).toEqual(["Goal 2", "Goal 3", "Goal 4", "Goal 6"]);
+  expect(view!.lines.map(({ note }) => (note?.kind === "ask" ? note.asks.length : 0))).toEqual([
+    0, 0, 2, 0, 0,
+  ]);
+});
+
 it("says the count may be short when a thread lists fewer questions than wait", () => {
   const groups = [group(1, null), group(2, 1)];
   const sure = viewsOf(groups, [asker("a", [2])], [member(2, "a")])[0]!;
