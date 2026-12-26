@@ -16,7 +16,15 @@ import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
-import { cardSays, laneKey, laneName, LANES, type LaneBoard, type LaneCard } from "./lanes.logic";
+import {
+  cardSays,
+  foldedCards,
+  laneKey,
+  laneName,
+  LANES,
+  type LaneBoard,
+  type LaneCard,
+} from "./lanes.logic";
 import { heldQuestionsAtom } from "./lanesState";
 
 /** Hues that no status uses, so an arc's colour never looks like a warning. */
@@ -279,10 +287,11 @@ function Cards({
   context: CardsContext;
 }) {
   const full = context.full.has(group);
-  const left = cards.length - limit;
+  const folded = foldedCards(cards, limit);
+  const left = cards.length - folded.length;
   return (
     <>
-      {(full ? cards : cards.slice(0, limit)).map((card) => (
+      {(full ? cards : folded).map((card) => (
         <Card key={card.key} card={card} context={context} lanes={lanes} />
       ))}
       {left > 0 && (

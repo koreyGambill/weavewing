@@ -59,18 +59,22 @@ const decodeWatched = Schema.decodeUnknownEffect(
 type Watched = Effect.Success<ReturnType<typeof decodeWatched>>[number];
 
 class GoalLookStartError extends Schema.TaggedError<GoalLookStartError>()("GoalLookStartError", {
-  reason: Schema.Literals(["project", "folder", "codex", "results"]),
+  reason: Schema.Literals(["project", "folder", "codex", "results", "failed", "completed"]),
 }) {
   override get message(): string {
     switch (this.reason) {
       case "project":
-        return "The goal's project no longer exists.";
+        return "No agent looked, because the goal's project no longer exists.";
+      case "failed":
+        return "The agent stopped before it had an answer. Check that Codex is installed and signed in.";
+      case "completed":
+        return "The agent ended without an answer.";
       case "folder":
-        return "The project has another folder than when you started this check, so no agent looked. Start the check again to look there.";
+        return "The project has another folder than when you started this check, so this look does not count. Start the check again to look there.";
       case "codex":
-        return "Looks at a goal need an enabled Codex provider.";
+        return "No agent looked, because Codex is turned off. Turn it on in Settings, then check again.";
       case "results":
-        return "The results path is missing or leads elsewhere than when the check was started, or holds the home folder or Weavewing's own data.";
+        return "No agent looked, because the results folder is missing, leads elsewhere than before, or holds the home folder or Weavewing's own data.";
     }
   }
 }
@@ -90,7 +94,7 @@ function checkingPost({ kind, goal, wasRed }: Pick<CheckingNews, "kind" | "goal"
       return {
         title: `Not sure whether ${name} still holds`,
         body: "No daily look could tell for three days.",
-        outcome: "warn" as const,
+        outcome: "none" as const,
       };
     case "reopened":
       return {
@@ -202,15 +206,38 @@ const make = Effect.gen(function* () {
     return { instanceId: codex.instanceId, model: listed?.slug ?? DEFAULT_MODEL };
   });
 
+  /** The project's folder, as long as it is the one the user meant. */
+  const projectFolder = Effect.fn("GoalLookRunner.projectFolder")(function* (
+    projectId: ProjectId,
+    { projectPath }: GoalKeepChecking,
+  ) {
+    const project = yield* projects.get(projectId);
+    if (Option.isNone(project)) return yield* new GoalLookStartError({ reason: "project" });
+    const { workspaceRoot } = project.value;
+    if (projectPath !== undefined && projectPath !== workspaceRoot)
+      return yield* new GoalLookStartError({ reason: "folder" });
+    return workspaceRoot;
+  });
+
+  /** Fails once a started look can bring no answer any more. */
+  const checkStarted = Effect.fn("GoalLookRunner.checkStarted")(function* (
+    { projectId, watch }: Watched,
+    look: GoalPendingLook,
+  ) {
+    yield* projectFolder(projectId, watch);
+    const { runs } = yield* threads.getThreadRecords(goalLookThreadId(look.id), ["runs"]);
+    // An interrupted run can go on after a restart, so only these two are the end.
+    const status = runs.at(-1)?.status;
+    if (status === "failed" || status === "completed")
+      return yield* new GoalLookStartError({ reason: status });
+  });
+
   /** Every id comes from the look, so a second start finds the first one's receipts. */
   const startLook = Effect.fn("GoalLookRunner.startLook")(function* (
     { goalId, projectId, watch }: Watched,
     look: GoalPendingLook,
   ) {
-    const project = yield* projects.get(projectId);
-    if (Option.isNone(project)) return yield* new GoalLookStartError({ reason: "project" });
-    if (watch.projectPath !== undefined && watch.projectPath !== project.value.workspaceRoot)
-      return yield* new GoalLookStartError({ reason: "folder" });
+    const projectPath = yield* projectFolder(projectId, watch);
     const modelSelection = yield* lookModel;
     const results = yield* resultsPath(watch);
     const logs = yield* logPaths;
@@ -241,7 +268,7 @@ const make = Effect.gen(function* () {
         look,
         today: look.day,
         version: packageJson.version,
-        projectPath: project.value.workspaceRoot,
+        projectPath,
         logPaths: logs,
         resultsPath: results,
       }),
@@ -270,18 +297,18 @@ const make = Effect.gen(function* () {
     }
     const look = watch.pending;
     if (look !== undefined) pending.add(look.id);
-    if (look?.startedAt === undefined || started.has(look.id)) return;
-    yield* startLook({ ...goal, watch }, look).pipe(
-      Effect.catchIf(
-        (error) => error._tag === "GoalLookStartError" && error.reason === "folder",
-        ({ message }) =>
+    if (look?.startedAt === undefined) return;
+    const step = started.has(look.id) ? checkStarted : startLook;
+    yield* step({ ...goal, watch }, look).pipe(
+      Effect.catchTags({
+        GoalLookStartError: ({ message }) =>
           groups.answerLook(goal.goalId, {
             lookId: look.id,
             verdict: "unsure",
             sentence: message,
             evidence: [],
           }),
-      ),
+      }),
     );
     started.add(look.id);
   });
@@ -291,11 +318,19 @@ const make = Effect.gen(function* () {
     readonly lookId: string;
     readonly createdAt: string;
     readonly archived: number;
+    readonly answered: number;
   }>`
     SELECT thread_id AS "threadId", json_extract(payload_json, '$.lineage.goalLook.lookId') AS "lookId",
       json_extract(payload_json, '$.createdAt') AS "createdAt",
-      json_extract(payload_json, '$.archivedAt') IS NOT NULL AS archived
-    FROM orchestration_v2_projection_threads
+      json_extract(payload_json, '$.archivedAt') IS NOT NULL AS archived,
+      EXISTS (
+        SELECT 1 FROM orchestration_group_projection AS goal,
+          json_each(goal.payload_json, '$.keepChecking.answers') AS answer
+        WHERE goal.group_id = json_extract(thread.payload_json, '$.lineage.goalLook.goalId')
+          AND json_extract(answer.value, '$.lookId')
+            = json_extract(thread.payload_json, '$.lineage.goalLook.lookId')
+      ) AS answered
+    FROM orchestration_v2_projection_threads AS thread
     WHERE deleted_at IS NULL AND thread_id >= 'goal-look:' AND thread_id < 'goal-look;'
       AND json_type(payload_json, '$.lineage.goalLook') IS NOT NULL
   `.pipe(NodeSqliteClient.readOnly);
@@ -304,7 +339,7 @@ const make = Effect.gen(function* () {
   const clearAway = Effect.fn("GoalLookRunner.clearAway")(function* (pending: ReadonlySet<string>) {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     let next: number | null = null;
-    for (const { threadId, lookId, createdAt, archived } of yield* lookThreads) {
+    for (const { threadId, lookId, createdAt, archived, answered } of yield* lookThreads) {
       if (pending.has(lookId)) {
         next = TICK_MS;
         continue;
@@ -337,7 +372,8 @@ const make = Effect.gen(function* () {
       next = TICK_MS;
       const since = overSince.get(lookId) ?? now;
       overSince.set(lookId, since);
-      if (now - since >= WRAP_UP_MS)
+      // Without an answer the check itself ended, and its agent ends with it.
+      if (answered === 0 || now - since >= WRAP_UP_MS)
         yield* threads.dispatch({
           type: "run.interrupt",
           commandId: goalLookCommandId(lookId, `interrupt:${run.id}`),

@@ -871,11 +871,13 @@ export const GroupCommand = Schema.Union([
   /**
    * From the user alone, like the three below. Starts the daily look at a finished goal. With the
    * same promise, look and results it only moves the end of a running one; otherwise it starts over.
+   * A change names the check it is for in `changes`, and is refused once that one no longer runs.
    */
   Schema.Struct({
     type: Schema.Literal("group.keep-checking"),
     ...GroupTarget,
     ...KeepCheckingFields,
+    changes: Schema.optionalKey(GoalLookId),
   }),
   Schema.Struct({ type: Schema.Literal("group.stop-checking"), ...GroupTarget }),
   /** Looks at the goal once more without waiting for the daily time. */
@@ -1177,6 +1179,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "checking-until-past",
     "checking-results-missing",
     "checking-already",
+    "checking-replaced",
     "checking-not-found",
     "checking-not-wrong",
     "checking-under-way",
@@ -1274,6 +1277,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Choose a results folder or file that exists, by its full path.";
       case "checking-already":
         return "This goal is already being checked.";
+      case "checking-replaced":
+        return "This check was stopped or started over in the meantime, so nothing was changed.";
       case "checking-not-found":
         return "This goal is not being checked.";
       case "checking-under-way":

@@ -54,6 +54,7 @@ const arcId = GroupId.make("00000000-0000-4000-8000-000000000001");
 const goalId = GroupId.make("00000000-0000-4000-8000-000000000002");
 /** No look needs an agent in these tests, but one that is not awaited must not even open it. */
 let sessionsOpened = 0;
+let codexEnabled = true;
 /** The models Codex lists for the account. */
 let catalog: { readonly slug: string; readonly isDefault?: boolean }[] = [];
 const adapter = {
@@ -84,14 +85,17 @@ const makeLayer = (root: string) => {
     Layer.mock(TicketTracker)({}),
     Layer.mock(ProviderInstanceRegistry)({
       listInstances: Effect.suspend(() => whileStarting).pipe(
-        Effect.as([
-          {
-            instanceId,
-            driverKind: ProviderDriverKind.make("codex"),
-            enabled: true,
-            snapshot: { getSnapshot: Effect.sync(() => ({ models: catalog })) },
-          },
-        ] as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>),
+        Effect.map(
+          () =>
+            [
+              {
+                instanceId,
+                driverKind: ProviderDriverKind.make("codex"),
+                enabled: codexEnabled,
+                snapshot: { getSnapshot: Effect.sync(() => ({ models: catalog })) },
+              },
+            ] as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>,
+        ),
       ),
     }),
   );
@@ -436,14 +440,14 @@ it.effect("ends the agent of a look that is over and puts its thread away", () =
       const runner = yield* GoalLookRunner.GoalLookRunner;
       yield* run(watching);
       yield* runner.sweep;
-      yield* run({ type: "group.stop-checking", groupId: goalId });
-      // It has a minute to end its turn itself.
+      // Its answer came too late, and it has a minute to end its turn itself.
+      yield* at(2, 12, 45);
       assert.equal(yield* runner.sweep, MINUTE);
       const { getThreadRecords } = yield* ThreadManagement.ThreadManagementService;
       const [look] = yield* looks;
       const running = ThreadManagement.latestActiveRun(yield* getThreadRecords(look!.id, ["runs"]));
       assert.isDefined(running);
-      yield* at(2, 12, 2);
+      yield* run({ type: "group.stop-checking", groupId: goalId });
       yield* runner.sweep;
       yield* runner.sweep;
       assert.equal((yield* looks)[0]?.archived, 1);
@@ -580,6 +584,66 @@ it.effect("opens no agent for a look that nobody waits for once its start is car
       }
       assert.equal(sessionsOpened, 0);
     }),
+  ),
+);
+
+const lastAnswer = Effect.gen(function* () {
+  const { pending, answers } = (yield* (yield* Groups.GroupService).goal(goalId))!.keepChecking!;
+  assert.isUndefined(pending);
+  return answers.at(-1)!;
+});
+
+it.effect("says why when the project moved after a look was queued", () =>
+  inServer((root) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const runner = yield* GoalLookRunner.GoalLookRunner;
+      sessionsOpened = 0;
+      yield* run(watching);
+      yield* runner.sweep;
+      yield* sql`UPDATE projection_projects SET workspace_root = ${`${root}/home/nightly`}`;
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.equal(sessionsOpened, 0);
+      yield* runner.sweep;
+      assert.deepInclude(yield* lastAnswer, { verdict: "unsure" });
+      assert.include((yield* lastAnswer).sentence, "another folder");
+    }).pipe(Effect.provide(GoalLookRunner.layer, { local: true })),
+  ),
+);
+
+it.effect("says at once that Codex is off, or that its agent stopped without an answer", () =>
+  inServer(() =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const runner = yield* GoalLookRunner.GoalLookRunner;
+      codexEnabled = false;
+      yield* run(watching);
+      yield* runner.sweep.pipe(Effect.ensuring(Effect.sync(() => (codexEnabled = true))));
+      assert.lengthOf(yield* looks, 0);
+      assert.include((yield* lastAnswer).sentence, "Codex is turned off");
+      for (const [status, reason] of [
+        ["failed", "installed and signed in"],
+        ["completed", "ended without an answer"],
+      ] as const) {
+        yield* run({ type: "group.check-now", groupId: goalId });
+        yield* runner.sweep;
+        yield* sql`UPDATE orchestration_v2_projection_runs
+          SET status = ${status}, payload_json = json_set(payload_json, '$.status', ${status})`;
+        yield* runner.sweep;
+        assert.include((yield* lastAnswer).sentence, reason);
+      }
+      // These were all one day. After three, the user hears of it without an alarm.
+      for (const day of [3, 4]) {
+        yield* at(day, 12);
+        codexEnabled = false;
+        yield* runner.sweep.pipe(Effect.ensuring(Effect.sync(() => (codexEnabled = true))));
+        yield* runner.sweep;
+      }
+      assert.deepEqual(
+        (yield* feed).map(({ title, outcome }) => [title, outcome]),
+        [["Not sure whether “Opening is fast” still holds", "none"]],
+      );
+    }).pipe(Effect.provide(GoalLookRunner.layer, { local: true })),
   ),
 );
 

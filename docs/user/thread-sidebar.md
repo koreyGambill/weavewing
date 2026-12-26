@@ -750,8 +750,12 @@ finished ones. The channels that hear of finished goals get a post. **Start a th
 thread of that goal, with what the agent found. Nothing is sent until you send it.
 
 If the agent is mistaken, choose **False alarm…** and say why; the next looks read your reason. After two
-false alarms the check stops until you start it again. An agent that cannot tell never turns a goal red.
-After three such days in a row the page says so. While the goal is open again, the check waits.
+false alarms the check stops until you start it again. While the goal is open again, the check waits.
+**Stop checking…** also ends an agent that is looking.
+
+An agent that cannot tell never turns a goal red. The page says so from the first day, with the reason,
+such as Codex being turned off or the project's folder having moved. After three such days in a row the
+channels hear of it too, without an alarm.
 
 The phone app shows a goal that no longer holds with the reason, and offers **Check now** and **False
 alarm…**. Start, change and stop the check on web or desktop.

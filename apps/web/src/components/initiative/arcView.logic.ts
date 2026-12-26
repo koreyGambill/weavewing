@@ -50,10 +50,10 @@ export interface ArcView {
   readonly unloaded: boolean;
 }
 
-/** Goals that stand out: one that asks, then one that is held up, then one that failed a check. */
+/** Goals that stand out: one that no longer holds, one that asks, one held up, one that failed a check. */
 function goalNote(row: InitiativeGoalRow, status: WorkStatus, asks: readonly GoalAsk[]) {
-  if (asks.length > 0 || status === "needs you") return { kind: "ask", asks } as const;
   if (status === "broken") return { kind: "broken" } as const;
+  if (asks.length > 0 || status === "needs you") return { kind: "ask", asks } as const;
   const halted = status === "blocked" || status === "paused" ? goalReason(row.goal) : null;
   if (halted) return { kind: "halted", text: halted.reason } as const;
   const [failed, ...more] = goalFinished(row.goal.status)

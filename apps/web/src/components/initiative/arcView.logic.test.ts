@@ -172,6 +172,10 @@ it("lists a finished goal that no longer holds, until it is open again", () => {
   expect(red!.lines.map(({ note }) => note)).toEqual([null, { kind: "broken" }, null]);
   expect(listed(red!)).toEqual(["Goal 2", "Goal 3"]);
   expect(arcProgress(red!.section.rows).text).toBe("1 of 3 goals done");
+  // A question on it is counted, but does not stand in for what is wrong.
+  const [asked] = viewsOf(goals("done"), [asker("a", [3])]);
+  expect(asked!.needsYou).toBe(1);
+  expect(asked!.lines[1]).toMatchObject({ status: "broken", note: { kind: "broken" } });
   const [open] = viewsOf(goals("active"));
   expect(open!.lines[1]!.note).toBeNull();
 });

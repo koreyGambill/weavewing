@@ -143,6 +143,10 @@ function sortCards(cards: readonly LaneCard[]) {
   );
 }
 
+/** The cards a folded lane shows: the first ones, and every goal that no longer holds. */
+export const foldedCards = (cards: readonly LaneCard[], limit: number) =>
+  cards.filter(({ goal }, at) => at < limit || goalBroken(goal));
+
 /** Lanes side by side that share a card, or a single lane. */
 interface LaneBlock {
   readonly from: number;

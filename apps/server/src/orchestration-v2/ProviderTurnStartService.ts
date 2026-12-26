@@ -549,6 +549,8 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
+    /** Asked right before the agent opens. On false, nothing opens and the caller ends the run. */
+    readonly mayOpen?: Effect.Effect<boolean>;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -1604,6 +1606,7 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
+        readonly mayOpen?: Effect.Effect<boolean>;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
@@ -1977,6 +1980,7 @@ export const layer: Layer.Layer<
         run,
         checkpointScope,
       });
+      if (input.mayOpen !== undefined && !(yield* input.mayOpen)) return;
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,

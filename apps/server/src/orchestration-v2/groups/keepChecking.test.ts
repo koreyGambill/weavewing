@@ -173,7 +173,13 @@ it("a look still running when the next is due blocks it, and counts as missed on
     day: day(1),
     verdict: "unsure",
   });
-  assert.equal(watch.say("wrong", clock(1, "06:46"), first), "late");
+  // The goal page shows this instead of the last answer from a day before.
+  assert.deepInclude(watch.state!.answers.at(-1), {
+    lookId: first,
+    verdict: "unsure",
+    sentence: "The agent gave no answer in time.",
+  });
+  assert.equal(watch.say("wrong", clock(1, "06:46"), first), "repeat");
   // Not tried again the same day.
   assert.equal(watch.tick(clock(1, "20:00")), "wait");
 });
@@ -408,6 +414,23 @@ it("starting looks at once, a new end date keeps the history and a new sentence 
   watch.send(starts({ promise: "Another sentence." }), clock(1, "08:00"));
   assert.notEqual(watch.state!.id, id);
   assert.deepEqual(watch.state!.answers, []);
+});
+
+it("a change from an old window starts no check that was stopped or started over", () => {
+  const watch = new Watch();
+  const until = "2027-06-01";
+  const change = { ...starts({ until }), changes: watch.state!.id };
+  watch.send(stops, clock(1, "08:00"));
+  assert.equal(watch.send(change, clock(1, "08:01")), "checking-replaced");
+  assert.equal(watch.state, undefined);
+  watch.send(starts(), clock(1, "08:02"));
+  const started = watch.state!;
+  assert.equal(watch.send(change, clock(1, "08:03")), "checking-replaced");
+  assert.equal(watch.state, started);
+  assert.equal(watch.send({ ...change, changes: started.id }, clock(1, "08:04")), undefined);
+  assert.equal(watch.state!.until, until);
+  watch.state = { ...watch.state!, state: "paused" };
+  assert.equal(watch.send({ ...change, changes: started.id }, clock(1)), "checking-replaced");
 });
 
 it("only the user starts, stops or corrects, and only on a finished goal", () => {

@@ -8,6 +8,7 @@ import {
   cardsByThread,
   cardSays,
   countsText,
+  foldedCards,
   laneBoard,
   laneKey,
   laneSpan,
@@ -90,6 +91,19 @@ it("puts a finished goal that no longer holds above the other finished ones", ()
   ]);
   expect(countsText(board)).toBe("1 done");
   expect(keys(board.blocks.at(-1)!.columns[0]!.cards)).toEqual(["broken", "well"]);
+});
+
+it("folds no goal that no longer holds behind a lane's limit", () => {
+  const broken = ["one", "two", "three", "four"].map((key) =>
+    card(key, ["done"], { status: "broken", note: { kind: "broken" } }),
+  );
+  expect(keys(foldedCards([...broken, card("well", ["done"])], 3))).toEqual([
+    "one",
+    "two",
+    "three",
+    "four",
+  ]);
+  expect(keys(foldedCards([card("a", ["done"]), card("b", ["done"])], 1))).toEqual(["a"]);
 });
 
 it("says what stops a goal, else who is on it, else what came last", () => {

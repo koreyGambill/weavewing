@@ -528,7 +528,7 @@ export function buildWorkmap(input: {
   };
 }
 
-export function isFinishedGoal(status: string | null) {
+function isFinishedGoal(status: string | null) {
   return status === "done" || status === "dropped";
 }
 
