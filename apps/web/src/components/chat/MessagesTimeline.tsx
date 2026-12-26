@@ -342,6 +342,8 @@ interface MessagesTimelineProps {
   isPreparingWorktree?: boolean;
   isCompacting?: boolean;
   awaitingUser?: "approval" | "input" | null;
+  /** Whether what waits for the user holds up the running turn. */
+  turnBlockedOnUser?: boolean;
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
   footer?: ReactNode;
@@ -498,6 +500,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   isPreparingWorktree = false,
   isCompacting = false,
   awaitingUser = null,
+  turnBlockedOnUser = false,
   awaitingRequestId = null,
   listRef,
   timelineEntries: ungroupedEntries,
@@ -1715,6 +1718,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isRevertingCheckpoint,
     backgroundWorktreeSetup,
     awaitingUser: awaitingUser !== null,
+    turnBlockedOnUser,
     isPreparingWorktree,
     providerStartingLabel,
     latestRunId: latestRun?.runId ?? null,

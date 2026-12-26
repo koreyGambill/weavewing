@@ -4207,9 +4207,13 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText(approvals[0]!.detail!, { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Needs permission to run the command")).toBeVisible();
-  await screen.rerender(ui({ awaitingUser: "approval" }));
+  await screen.rerender(ui({ awaitingUser: "approval", turnBlockedOnUser: true }));
   await expect.element(screen.getByText("Waiting for you", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText(/^Working for/)).not.toBeInTheDocument();
+  // A question that the agent works past still waits, but the turn does not.
+  await screen.rerender(ui({ awaitingUser: "input" }));
+  await expect
+    .element(screen.getByText("Waiting for you", { exact: true }))
+    .not.toBeInTheDocument();
   await vi.waitFor(() => {
     expect(
       getComputedStyle(screen.getByLabelText("Command", { exact: true }).element()).userSelect,

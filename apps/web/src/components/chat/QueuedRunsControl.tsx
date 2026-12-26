@@ -22,6 +22,7 @@ import {
 } from "@weave/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { ThreadOpenLink } from "../ThreadOpenLink";
+import { markAnswersUnsent } from "../questions/sentAnswers";
 import { workStatusTextClass } from "../WorkStatusMark";
 import {
   ArrowUpIcon,
@@ -141,6 +142,8 @@ export function QueuedRunsControl({
       message: entry.message,
       runId: run.id,
       messageId: run.userMessageId,
+      // A stop or a restart holds a message; others can still go out around it.
+      held: run.queueHeld === true,
       freshContext: run.freshContext === true,
       bringsBack: entry.bringsBack,
       switchesProvider: entry.switchesProvider,
@@ -162,6 +165,7 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: null,
+      held: false,
       freshContext: false,
       bringsBack: false,
       switchesProvider: false,
@@ -254,17 +258,18 @@ export function QueuedRunsControl({
 
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
-    await cancel({
+    const messageId = queued.find(({ run }) => run.id === runId)?.run.userMessageId;
+    const result = await cancel({
       environmentId: props.environmentId,
       input: { threadId: props.threadId, runId },
     });
+    if (messageId !== undefined && result?._tag === "Success")
+      markAnswersUnsent(scopeThreadRef(props.environmentId, props.threadId), messageId);
     setBusyRunId(null);
   };
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
   const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
-  // A stop or a restart holds the queue, and then nothing in it goes out by itself.
-  const paused = workflow?.isHeld === true && activeRun === null;
 
   return (
     <section
@@ -276,11 +281,6 @@ export function QueuedRunsControl({
       <span className="sr-only" aria-live="polite">
         {items.length} queued
       </span>
-      {paused ? (
-        <p className={cn("text-end text-sm", workStatusTextClass("needs you"))}>
-          Queue paused. Nothing is sent until you send it or resume.
-        </p>
-      ) : null}
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
@@ -312,6 +312,11 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
+                {item.held && !isEditing ? (
+                  <span className={cn("whitespace-nowrap px-1", workStatusTextClass("needs you"))}>
+                    Paused, not sent
+                  </span>
+                ) : null}
                 {canSendRun(item.freshContext, item.bringsBack) && !isEditing ? (
                   <>
                     <Tooltip>

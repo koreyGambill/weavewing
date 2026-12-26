@@ -271,7 +271,7 @@ separate turns. Native background continuations that collect buffered provider o
 separately. Messages sent to an idle thread still start immediately.
 
 If you stop the agent or the server restarts, queued messages keep their order and are held.
-**Queue paused** above them says that nothing is sent by itself. Press **Resume** in an empty composer to continue. For stopped runs and usage limits,
+**Paused, not sent** stands on each of them. Press **Resume** in an empty composer to continue. For stopped runs and usage limits,
 this uses the provider's native continuation without sending a new prompt. If the provider
 does not support it, send a message to continue instead. If the original request never reached
 the provider, Resume sends that request again.

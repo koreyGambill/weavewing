@@ -178,33 +178,27 @@ it.each([false, true])(
   },
 );
 
-it.each([
-  { queue: "a stop or restart paused", isHeld: true, activeRun: null, told: true },
-  {
-    queue: "goes out after the running turn",
-    isHeld: true,
-    activeRun: { id: "run:a" },
-    told: false,
-  },
-  { queue: "goes out by itself", isHeld: false, activeRun: null, told: false },
-])(
-  "says that nothing is sent for a queue that $queue: $told",
-  async ({ isHeld, activeRun, told }) => {
+it.each([null, { id: "run:wake" }])(
+  "says on each held message, and on no other, that it is paused, activeRun=%o",
+  async (activeRun) => {
     setup();
+    const queued = (id: string, text: string, queueHeld: boolean) => ({
+      run: { id: `run:${id}`, userMessageId: `message:${id}`, queueHeld },
+      text,
+      attachments: [],
+    });
     state.workflow = {
-      isHeld,
+      isHeld: true,
       activeRun,
-      queuedRuns: [
-        {
-          run: { id: "run:queued", userMessageId: "message:queued" },
-          text: "Later",
-          attachments: [],
-        },
-      ],
+      queuedRuns: [queued("held", "Held", true), queued("next", "Goes out next", false)],
     };
     await using _screen = await renderUi(<QueuedRunsControl {...baseProps} />);
-    await expect.element(page.getByText("Later", { exact: true })).toBeVisible();
-    expect(page.getByText(/^Queue paused/).elements()).toHaveLength(told ? 1 : 0);
+    const paused = (position: number) =>
+      page
+        .getByRole("listitem", { name: `Queued message ${position} of 2, not sent` })
+        .getByText("Paused, not sent");
+    await expect.element(paused(1)).toBeVisible();
+    expect(paused(2).elements()).toHaveLength(0);
   },
 );
 
