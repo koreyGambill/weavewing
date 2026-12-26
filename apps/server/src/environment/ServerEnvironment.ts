@@ -290,6 +290,7 @@ export const make = Effect.gen(function* () {
       threadSnooze: true,
       scheduledMessages: true,
       threadForceStop: true,
+      threadAskSeveral: true,
       threadToolOverrides: true,
       environmentThemes: true,
       usageLimitSources: true,

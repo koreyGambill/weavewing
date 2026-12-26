@@ -7,6 +7,7 @@ import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
+import * as ThreadReplies from "./orchestration-v2/ThreadReplies.ts";
 import * as ChatReplay from "./orchestration-v2/ChatReplay.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
@@ -83,6 +84,7 @@ import {
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  OrchestrationV2AskThreadsError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
@@ -1649,6 +1651,7 @@ export const layerWsRpc = (
       const defaultContext = yield* DefaultContext.DefaultContext;
       const agentContext = yield* AgentContext.AgentContext;
       const threadTimeline = yield* ThreadTimeline.ThreadTimeline;
+      const threadReplies = yield* ThreadReplies.ThreadReplies;
       const chatReplay = yield* ChatReplay.ChatReplay;
       const threadNotes = yield* ThreadNotes.ThreadNotes;
       const comments = yield* CommentService.CommentService;
@@ -2217,11 +2220,7 @@ export const layerWsRpc = (
                       (command.type === "prepared-run.retry"
                         ? threadLaunch.retryPreparation(command)
                         : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.withCreationProvenance(command, {
-                              createdBy: "user",
-                              creationSource:
-                                "creationSource" in command ? command.creationSource : "web",
-                            }),
+                            ThreadManagementService.asClientCommand(command),
                           )
                       ).pipe(Effect.provide(intakeContext)),
                     )
@@ -2246,6 +2245,13 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread({ ...input, byUser: true }),
+        [ORCHESTRATION_V2_WS_METHODS.askThreads]: (input) =>
+          startup.enqueueCommand(threadReplies.askThreads(input)).pipe(
+            Effect.catchTags({
+              ServerRuntimeStartupError: (cause) =>
+                Effect.fail(new OrchestrationV2AskThreadsError({ cause })),
+            }),
+          ),
         [ORCHESTRATION_V2_WS_METHODS.rewindWithSummary]: (input) =>
           threadManagement.rewindWithSummary({
             ...input,
@@ -4070,6 +4076,7 @@ export const layer = Layer.unwrap(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
+    const threadReplies = yield* ThreadReplies.ThreadReplies;
     const threadHandoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const sql = yield* SqlClient.SqlClient;
@@ -4201,6 +4208,7 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(Layer.succeed(ThreadReplies.ThreadReplies, threadReplies)),
               Layer.provide(
                 Option.match(threadHandoff, {
                   onNone: () => Layer.empty,

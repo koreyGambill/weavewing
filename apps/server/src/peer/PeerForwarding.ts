@@ -271,6 +271,13 @@ const make = Effect.gen(function* () {
         ...(parent === undefined ? {} : { parent }),
       };
     }
+    // An older environment would drop the other threads without a word.
+    if (toolName === "weave_thread_send" && args.alsoTo !== undefined)
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "alsoTo reaches only threads in this environment. Send to a linked one's threads one by one.",
+      });
     if (toolName === "weave_thread_send" && scope.thread !== undefined && args.reply !== false) {
       if (typeof args.clientRequestId !== "string") {
         args.clientRequestId = yield* scopedRequestId(

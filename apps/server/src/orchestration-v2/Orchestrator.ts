@@ -18820,6 +18820,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* skip("unsupported");
   });
 
+  const assertOpen = Effect.fn("Orchestrator.assertOpen")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  ) {
+    const { thread } = yield* loadProjectionForCommand(command, []);
+    if (thread.archivedAt === null && thread.deletedAt === null) return;
+    return yield* new OrchestratorDispatchError({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: `Thread ${command.threadId} is ${thread.deletedAt !== null ? "deleted" : "archived"}.`,
+    });
+  });
+
   const assertIdleCheckin = Effect.fn("Orchestrator.assertIdleCheckin")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
   ) {
@@ -19328,6 +19340,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "message.dispatch": {
         if (command.advisoryOnly) yield* assertAdvisory(command);
         if (command.idleCheckin) yield* assertIdleCheckin(command);
+        if (command.onlyIfOpen) yield* assertOpen(command);
         yield* refuseNativeSubagentMessage(command);
         const dispatched = yield* applyRuntimeModeToMessage(command, events, effects);
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
@@ -20076,11 +20089,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : {}),
         ...(command.type === "message.dispatch" &&
         command.replyRequested &&
-        command.senderThreadId !== undefined
+        (command.replyThreadId ?? command.senderThreadId) !== undefined
           ? {
               replyRequest: {
                 messageId: command.messageId,
-                senderThreadId: command.senderThreadId,
+                senderThreadId: (command.replyThreadId ?? command.senderThreadId)!,
                 targetThreadId: command.threadId,
               },
             }

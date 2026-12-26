@@ -957,6 +957,17 @@ To generate a fresh title from the conversation, open a thread's menu and choose
 **Regenerate title**. The action is unavailable while title generation is in progress
 or when the connected environment needs a server update.
 
+To ask several threads the same thing, open the thread that should get the replies. Select the
+others with Ctrl-click (Cmd-click on Mac) or Shift-click, right-click one, and choose **Message**.
+The dialog shows which threads will wake up, because each of those uses a turn. You can also choose
+**Message several threads** in the command palette. With nothing selected, it lists the threads
+that are working or waiting for you.
+
+The replies arrive together. After five minutes, Weavewing passes on the ones it has and names the
+threads it still waits for. A few short replies are open right away. Otherwise you see the first line
+of each, and a click on the row opens them. A message can go to up to 20
+threads on the same computer. The phone app cannot start one, but it shows the replies.
+
 To change how titles are written, add **Thread title instructions** in **Settings → Threads →
 Text generation**, such as a length limit or an identifier to put first. On web and desktop, open
 **Advanced**. On mobile, tap **Save** after editing. The instructions apply to new and regenerated
