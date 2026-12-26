@@ -425,6 +425,10 @@ On narrow screens, open **Waiting on you** in the thread list to see threads
 that need a reply, the ones that have stopped for you first. Snoozed threads stay out of the count until they wake.
 Choose **Show snoozed threads** to see them sooner.
 
+On mobile, a thread with open questions opens at the first one. When you send your answers or
+close the questions, you're back at the list. If an answer is in your message but not sent, you stay in
+the thread so you can send it. With only one thread waiting, **Waiting on you** opens its questions directly.
+
 ### Throughput
 
 **Throughput** shows whether the machine running this server is overloaded and by

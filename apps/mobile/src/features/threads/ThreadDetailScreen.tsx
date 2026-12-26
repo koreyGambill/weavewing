@@ -313,6 +313,8 @@ export interface ThreadDetailScreenProps {
   /** Opens the Questions sheet's queue at a question shown in the chat. */
   readonly onOpenQuestion?: (questionId: string) => void;
   readonly onQuestionsSheetClose?: () => void;
+  /** Closes the Questions sheet to show something in the chat behind it. */
+  readonly onQuestionsSheetShowChat?: () => void;
   readonly contentPresentation: ThreadContentPresentation;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
@@ -2189,6 +2191,7 @@ function ThreadDetailBody(
                           : { startQuestionId: props.questionsSheetStartId })}
                         onSend={sendQuestionAnswers}
                         onClose={() => props.onQuestionsSheetClose?.()}
+                        onShowChat={() => props.onQuestionsSheetShowChat?.()}
                       />
                     )}
                     {props.draftMode || !previousPrompt.listOpen ? null : (
