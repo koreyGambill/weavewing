@@ -4,6 +4,7 @@ import { EnvironmentId } from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { TestClock } from "effect/testing";
@@ -20,6 +21,39 @@ describe("IndexedDB query cache", () => {
       expect(yield* store.load(EnvironmentId.make("query-second"), "pr")).toEqual(Option.none());
       yield* (yield* Persistence.EnvironmentCacheStore).clear(first);
       expect(yield* store.load(first, "pr")).toEqual(Option.none());
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+
+  it.effect("waits for a save that has begun, and skips later ones, before it clears", () =>
+    Effect.gen(function* () {
+      const store = (yield* EnvironmentQueryStore)!;
+      const gate = yield* Persistence.EnvironmentSaveGate;
+      const environmentId = EnvironmentId.make("query-refused");
+      const begun = yield* store
+        .save(environmentId, "pr", "begun")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      yield* gate.forget(environmentId, cache.clear(environmentId));
+      yield* Fiber.join(begun);
+      yield* store.save(environmentId, "late", "late");
+      expect(yield* store.load(environmentId, "pr")).toEqual(Option.none());
+      expect(yield* store.load(environmentId, "late")).toEqual(Option.none());
+      yield* gate.allow(environmentId);
+      yield* store.save(environmentId, "pr", "again");
+      expect(yield* store.load(environmentId, "pr")).toEqual(Option.some("again"));
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+
+  it.effect("says whether anything of an environment is saved, without a thread list too", () =>
+    Effect.gen(function* () {
+      const store = (yield* EnvironmentQueryStore)!;
+      const saved = yield* Persistence.SavedEnvironmentCopy;
+      const environmentId = EnvironmentId.make("query-summary");
+      expect(yield* saved.read(environmentId)).toEqual({ threads: 0, any: false });
+      yield* store.save(environmentId, "pr", "cached");
+      expect(yield* saved.read(environmentId)).toEqual({ threads: 0, any: true });
+      yield* (yield* Persistence.EnvironmentCacheStore).clear(environmentId);
+      expect(yield* saved.read(environmentId)).toEqual({ threads: 0, any: false });
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );
 

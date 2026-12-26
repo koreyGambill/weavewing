@@ -205,6 +205,35 @@ describe("thread outbox", () => {
     },
   );
 
+  it("says which messages an environment cleanup could not delete, and keeps them queued", async () => {
+    const registry = AtomRegistry.make();
+    onTestFinished(() => registry.dispose());
+    const message = queuedMessage({
+      messageId: "message-1",
+      createdAt: "2026-06-08T10:00:01.000Z",
+    });
+    const stored = new Map<MessageId, QueuedThreadMessage>();
+    const manager = createThreadOutboxManager({
+      registry,
+      warn: () => {},
+      storage: {
+        load: async () => ({ messages: [...stored.values()], errors: [] }),
+        write: async (entry) => void stored.set(entry.messageId, entry),
+        remove: async () => {
+          throw new Error("disk error");
+        },
+      },
+    });
+    await manager.enqueue(message);
+    await expect(manager.clearEnvironment(message.environmentId)).resolves.toEqual({
+      removed: [],
+      left: [message],
+    });
+    expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toEqual({
+      "environment-1:thread-1": [message],
+    });
+  });
+
   it("preserves queued messages when environment cleanup cannot read the outbox", async () => {
     const registry = AtomRegistry.make();
     onTestFinished(() => registry.dispose());
@@ -986,7 +1015,7 @@ describe("thread outbox", () => {
     const adding = manager.enqueue(added);
     removeBarrier.resolve();
 
-    await expect(clearing).resolves.toEqual([removed]);
+    await expect(clearing).resolves.toEqual({ removed: [removed], left: [] });
     expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toEqual({
       "environment-clear:thread-1": [replacement, added],
       "environment-keep:thread-1": [kept],
@@ -1035,7 +1064,7 @@ describe("thread outbox", () => {
     removeBarrier.resolve();
 
     await expect(removal).resolves.toEqual(message);
-    await expect(clearing).resolves.toEqual([]);
+    await expect(clearing).resolves.toEqual({ removed: [], left: [] });
     expect(removeCalls).toBe(1);
     expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toEqual({});
     expect(stored.has(message.messageId)).toBe(false);
@@ -1075,7 +1104,7 @@ describe("thread outbox", () => {
     mutationBarrier.resolve();
 
     await blocker;
-    await expect(clearing).resolves.toEqual([]);
+    await expect(clearing).resolves.toEqual({ removed: [], left: [] });
     expect(removeCalls).toBe(0);
     expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toEqual({
       "environment-clear:thread-1": [added],

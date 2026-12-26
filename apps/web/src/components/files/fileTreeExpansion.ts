@@ -123,9 +123,19 @@ export function readExpandedDirectories(root: string): readonly string[] {
   return readStoredExpandedDirectories().find((entry) => entry.root === root)?.paths ?? [];
 }
 
+/** Forgets every root that starts with `prefix`. */
+export function forgetExpandedDirectories(prefix: string): void {
+  const stored = readStoredExpandedDirectories();
+  const kept = stored.filter((entry) => !entry.root.startsWith(prefix));
+  if (kept.length < stored.length) storeExpandedDirectories(kept);
+}
+
 export function writeExpandedDirectories(root: string, paths: readonly string[]): void {
   const others = readStoredExpandedDirectories().filter((entry) => entry.root !== root);
-  const next = paths.length > 0 ? [{ root, paths }, ...others] : others;
+  storeExpandedDirectories(paths.length > 0 ? [{ root, paths }, ...others] : others);
+}
+
+function storeExpandedDirectories(next: typeof StoredExpandedDirectories.Type): void {
   try {
     setLocalStorageItem(
       EXPANDED_DIRECTORIES_STORAGE_KEY,

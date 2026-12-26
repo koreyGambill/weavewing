@@ -5,6 +5,8 @@ export interface SavedBackendStatus {
   readonly tone: "muted" | "error";
   /** Only new credentials reconnect it, so the row offers pairing again. */
   readonly pairAgain?: true;
+  /** Someone took this device's access away, so the row offers to delete what it saved. */
+  readonly deleteData?: true;
 }
 
 export function savedBackendStatus(environment: {
@@ -29,7 +31,7 @@ export function savedBackendStatus(environment: {
     case "session-expired":
       return { text: "Session expired", tone: "error", pairAgain: true };
     case "access-removed":
-      return { text: "Access removed", tone: "error", pairAgain: true };
+      return { text: "Access removed", tone: "error", pairAgain: true, deleteData: true };
     case "error":
       return {
         text: connection.error ? `Connection failed: ${connection.error}` : "Connection failed",

@@ -1561,6 +1561,19 @@ export function writePullRequestDetailSnapshot(
   } catch {}
 }
 
+/** Deletes the pull requests kept from one server. */
+export function forgetPullRequestDetailSnapshots(storage: Storage, environmentId: string): void {
+  const prefix = "weave.pullRequests.detail:";
+  const isOther = (key: string) =>
+    !key.startsWith(`${prefix}${environmentId}:`) &&
+    !key.startsWith(`${prefix}[${JSON.stringify(environmentId)},`);
+  for (const key of Object.keys(storage)) if (!isOther(key)) storage.removeItem(key);
+  storage.setItem(
+    PULL_REQUEST_DETAIL_SNAPSHOT_INDEX_KEY,
+    JSON.stringify(readPullRequestDetailSnapshotIndex(storage).filter(isOther)),
+  );
+}
+
 export function resolveDisplayedPullRequestDetail(input: {
   readonly live: PullRequestDetail | null;
   readonly cached: PullRequestDetail | null;
