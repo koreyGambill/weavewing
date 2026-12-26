@@ -32,10 +32,11 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -98,8 +99,17 @@ export class ThreadReplies extends Context.Service<
     ) => Effect.Effect<OrchestrationV2AskThreadsResult, OrchestrationV2AskThreadsError>;
     /** Starts following the reply request committed with its message. */
     readonly followCommitted: (messageId: MessageId) => Effect.Effect<boolean>;
-    /** Whether the reply to this message is collected with those of other threads and still due. */
-    readonly collects: (messageId: MessageId) => Effect.Effect<boolean>;
+    /** Follows every reply the collection still expects, whoever recorded the request. */
+    readonly followCollection: (input: {
+      readonly collection: string;
+      readonly collector: ThreadId;
+    }) => Effect.Effect<void>;
+    /** Whether `target` still owes `collector` a collected reply to this message. */
+    readonly collects: (input: {
+      readonly messageId: MessageId;
+      readonly collector: ThreadId;
+      readonly target: ThreadId;
+    }) => Effect.Effect<boolean>;
     /** Whether `threadId` still owes `to` a reply; a send from it to `to` then answers, not asks. */
     readonly owes: (input: {
       readonly threadId: ThreadId;
@@ -111,16 +121,18 @@ export class ThreadReplies extends Context.Service<
 >()("weave/orchestration-v2/ThreadReplies") {}
 
 /**
- * The message that puts question `ask` to the thread at `index`. The shared start of these ids is
- * what makes them one question, whose replies are collected.
+ * One question to several threads: the thread that collects the replies, and a key it uses for no
+ * other question. Both parts are encoded, so no two questions share an id or can be misread.
  */
-export const askMessageId = (ask: string, index: number) =>
-  MessageId.make(`message:thread-ask:${ask}:${index}`);
+export const collectionId = (collector: ThreadId, key: string) =>
+  `${encodeURIComponent(collector)}:${encodeURIComponent(key)}`;
 
-const askPart = (messageId: MessageId) => {
-  const match = /^(message:thread-ask:.+):(\d+)$/s.exec(messageId);
-  return match === null ? undefined : { ask: match[1]!, index: Number(match[2]) };
-};
+/** The message that asks `target`. It carries its collection, so every stored request names it. */
+export const collectedMessageId = (collection: string, target: ThreadId) =>
+  MessageId.make(`message:thread-ask:${collection}:${encodeURIComponent(target)}`);
+
+const collectionOf = (messageId: MessageId) =>
+  /^message:thread-ask:([^:]+:[^:]+):[^:]+$/.exec(messageId)?.[1];
 
 type Ended = { readonly run: OrchestrationV2Run } | { readonly gone: string };
 
@@ -141,8 +153,10 @@ const make = Effect.gen(function* () {
   );
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
-  /** Single requests by message id, questions to several threads by their shared id. */
-  const following = new Set<string>();
+  const following = new Set<MessageId>();
+  /** How the turns ended that answer collected requests, until their replies are passed on. */
+  const ended = new Map<MessageId, Ended>();
+  const collecting = yield* Semaphore.make(1);
 
   /** The run that took the request, or why there is none to wait for. */
   const locate = Effect.fn("ThreadReplies.locate")(function* (request: ThreadReplyRequest) {
@@ -344,165 +358,183 @@ const make = Effect.gen(function* () {
     yield* deliver(request, yield* awaitEnd(request));
   });
 
+  /** Every request of the collection, in the order they were sent. */
+  const collectedRequests = (collection: string, collector: ThreadId) =>
+    sql<{
+      readonly message_id: MessageId;
+      readonly target_thread_id: ThreadId;
+      readonly delivered_at: string | null;
+    }>`
+      SELECT message_id, target_thread_id, delivered_at FROM thread_reply_requests
+      WHERE sender_thread_id = ${collector} AND remote_request IS NULL ORDER BY rowid
+    `.pipe(
+      Effect.map((rows) =>
+        rows.flatMap((row) =>
+          collectionOf(row.message_id) === collection
+            ? [
+                {
+                  messageId: row.message_id,
+                  senderThreadId: collector,
+                  targetThreadId: row.target_thread_id,
+                  delivered: row.delivered_at !== null,
+                },
+              ]
+            : [],
+        ),
+      ),
+    );
+
   /** One thread's part of a collected message. */
   const collectedReply = Effect.fn("ThreadReplies.collectedReply")(function* (
     request: ThreadReplyRequest,
-    ended: Ended,
+    end: Ended,
     textLimit: number,
   ) {
     const { thread } = yield* threads.getThreadRecords(request.targetThreadId, []);
     const title = oneLine(thread.title.trim()) || "Untitled";
-    const part = (said: string, text = "") => ({
-      threadId: request.targetThreadId,
-      title,
-      said,
-      text,
-    });
-    if ("gone" in ended) return part(`${ended.gone}.`);
-    const outcome = outcomeOf(ended.run);
+    const part = { threadId: request.targetThreadId, title, text: "" };
+    if ("gone" in end) return { ...part, note: `${end.gone}.` };
+    const outcome = outcomeOf(end.run);
     if (outcome !== "completed")
-      return part(`${outcome === "failed" ? "failed" : "was stopped"} before it answered.`);
-    const reply = yield* replyText(request.targetThreadId, ended.run);
+      return {
+        ...part,
+        note: `${outcome === "failed" ? "failed" : "was stopped"} before it answered.`,
+      };
+    const reply = yield* replyText(request.targetThreadId, end.run);
     const body = parseAssistantReactions(reply.text).body.trim();
     if (body === "")
-      return part(
-        reply.reactions.size > 0
-          ? "acknowledged the message without an answer."
-          : "finished without an answer.",
-      );
-    return part(
-      "answered:",
-      body.length <= textLimit
-        ? body
-        : `${body.slice(0, textLimit)}\n\n[Cut off. Read the rest with weave_thread_read.]`,
-    );
+      return {
+        ...part,
+        note:
+          reply.reactions.size > 0
+            ? "acknowledged the message without an answer."
+            : "finished without an answer.",
+      };
+    return body.length <= textLimit
+      ? { ...part, text: body }
+      : { ...part, text: body.slice(0, textLimit), cut: true };
   });
 
-  const deliverCollected = Effect.fn("ThreadReplies.deliverCollected")(function* (
-    ask: string,
-    batch: ReadonlyArray<{ readonly request: ThreadReplyRequest; readonly ended: Ended }>,
-    open: ReadonlyArray<ThreadReplyRequest>,
+  /**
+   * Passes on the collected replies that are in, `request`'s among them. With `whole`, only when
+   * no other is due. The stored requests say which belong together, so it makes no difference
+   * whether they were sent at once, by a later try, or before a restart.
+   */
+  const passOn = Effect.fn("ThreadReplies.passOn")(function* (
+    request: ThreadReplyRequest,
+    whole: boolean,
   ) {
-    const senderThreadId = batch[0]!.request.senderThreadId;
-    const markAll = Effect.forEach(batch, ({ request }) => markDelivered(request), {
-      discard: true,
+    const collection = collectionOf(request.messageId)!;
+    const collector = request.senderThreadId;
+    const { thread } = yield* threads.getThreadRecords(collector, []);
+    const requests = yield* collectedRequests(collection, collector);
+    // A stop between sending the replies and recording it leaves only the message.
+    const reported = new Set(
+      (yield* sql<{ readonly thread_id: string }>`
+        SELECT json_extract(reply.value, '$.threadId') AS thread_id
+        FROM orchestration_v2_projection_messages AS message,
+          json_each(message.payload_json, '$.notification.source.replies') AS reply
+        WHERE message.thread_id = ${collector}
+          AND json_extract(message.payload_json, '$.notification.source.ask') = ${collection}
+      `).map((row) => row.thread_id),
+    );
+    const due: Array<ThreadReplyRequest> = [];
+    for (const { delivered, ...stored } of requests) {
+      if (delivered) continue;
+      if (thread.deletedAt !== null || reported.has(stored.targetThreadId))
+        yield* markDelivered(stored);
+      else due.push(stored);
+    }
+    if (!due.some(({ messageId }) => messageId === request.messageId)) return "done" as const;
+    if (thread.archivedAt !== null) return "archived" as const;
+    const batch = due.flatMap((stored) => {
+      const end = ended.get(stored.messageId);
+      return end === undefined ? [] : [{ stored, end }];
     });
-    const sender = yield* threads.getThreadRecords(senderThreadId, []);
-    if (sender.thread.deletedAt !== null || sender.thread.archivedAt !== null)
-      return yield* markAll;
-    const [asked] = yield* sql<{ readonly count: number }>`
-      SELECT COUNT(*) AS count FROM thread_reply_requests
-      WHERE substr(message_id, 1, ${ask.length + 1}) = ${`${ask}:`}
-    `;
-    const total = asked?.count ?? batch.length;
-    const parts = yield* Effect.forEach(batch, ({ request, ended }) =>
+    if (whole && batch.length < due.length) return "incomplete" as const;
+
+    const replies = yield* Effect.forEach(batch, ({ stored, end }) =>
       collectedReply(
-        request,
-        ended,
+        stored,
+        end,
         Math.min(REPLY_TEXT_LIMIT, Math.floor(COLLECTED_TEXT_LIMIT / batch.length)),
       ),
     );
-    const waiting = yield* Effect.forEach(open, ({ targetThreadId }) =>
-      threads
-        .getThreadShell(targetThreadId)
-        .pipe(Effect.map((shell) => oneLine(shell?.title.trim() ?? "") || "Untitled")),
+    const waitingFor = yield* Effect.forEach(
+      due.filter(({ messageId }) => !ended.has(messageId)),
+      ({ targetThreadId: threadId }) =>
+        threads.getThreadShell(threadId).pipe(
+          Effect.map((shell) => ({
+            threadId,
+            title: oneLine(shell?.title.trim() ?? "") || "Untitled",
+          })),
+        ),
     );
-    const indexes = batch.map(({ request }) => askPart(request.messageId)!.index);
-    const summary = `Replies from ${batch.length} of ${total} threads`;
+    const summary = `Replies from ${batch.length} of ${requests.length} threads`;
+    const first = batch[0]!.stored.messageId;
     yield* threads.dispatch({
       type: "message.dispatch",
-      commandId: CommandId.make(`server:thread-reply:${ask}:${indexes.join(".")}`),
-      threadId: senderThreadId,
-      messageId: MessageId.make(`message:thread-reply:${ask}:${indexes.join(".")}`),
+      commandId: CommandId.make(`server:thread-reply:${first}`),
+      threadId: collector,
+      messageId: replyMessageId(first),
       origin: { kind: "system", event: "collected replies" },
       text: [
         `${summary} to the message this thread sent them. The quoted lines are theirs, not the user's.`,
-        ...parts.map(
-          ({ threadId, title, said, text }) =>
-            `${title} (thread ${threadId}) ${said}${text === "" ? "" : `\n${blockQuote(text)}`}`,
+        ...replies.map(
+          ({ threadId, title, text, ...rest }) =>
+            `${title} (thread ${threadId}) ${"note" in rest ? rest.note : `answered:\n${blockQuote(text)}${"cut" in rest ? "\n\n[Cut off. Read the rest with weave_thread_read.]" : ""}`}`,
         ),
-        waiting.length === 0
+        waitingFor.length === 0
           ? "No other reply is due."
-          : `Not answered yet: ${waiting.join(", ")}. Weavewing passes on what they answer later; do not wait or ask again.`,
+          : `Not answered yet: ${waitingFor.map(({ title }) => title).join(", ")}. Weavewing passes on what they answer later; do not wait or ask again.`,
       ].join("\n\n"),
       notification: {
-        source: { kind: "system" },
+        source: { kind: "thread_replies", ask: collection, replies, waitingFor },
         outcome: "updated",
         summary,
-        // The timeline shows a notification's summary; the replies open from there.
-        detail: [
-          ...parts.map(
-            ({ title, said, text }) => `${title} ${said}${text === "" ? "" : `\n${text}`}`,
-          ),
-          ...(waiting.length === 0 ? [] : [`Not answered yet: ${waiting.join(", ")}.`]),
-        ].join("\n\n"),
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
       createdBy: "agent",
       creationSource: "server",
     });
-    yield* markAll;
+    yield* Effect.forEach(batch, ({ stored }) => markDelivered(stored), { discard: true });
+    return "done" as const;
+  }, collecting.withPermits(1));
+
+  /** Returns once the thread is out of the archive, or deleted. */
+  const awaitOpened = Effect.fn("ThreadReplies.awaitOpened")(function* (threadId: ThreadId) {
+    while (true) {
+      const afterSequence = yield* threads.getThreadEventSequence(threadId);
+      const { thread } = yield* threads.getThreadRecords(threadId, []);
+      if (thread.archivedAt === null || thread.deletedAt !== null) return;
+      yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
+        Stream.filter(
+          ({ event }) => event.type === "thread.unarchived" || event.type === "thread.deleted",
+        ),
+        Stream.runHead,
+      );
+    }
   });
 
   /**
-   * Follows every thread asked the same question. Replies wait for each other for `COLLECT_MS`, so
-   * they reach the sender together and a thread that never answers holds nobody up.
+   * Follows one of several threads asked the same question. Its reply waits up to `COLLECT_MS` for
+   * the others, so they arrive together and a thread that never answers holds nobody up.
    */
-  const followAsk = Effect.fn("ThreadReplies.followAsk")(function* (ask: string) {
-    const due = yield* sql<{
-      readonly message_id: MessageId;
-      readonly sender_thread_id: ThreadId;
-      readonly target_thread_id: ThreadId;
-    }>`
-      SELECT message_id, sender_thread_id, target_thread_id FROM thread_reply_requests
-      WHERE substr(message_id, 1, ${ask.length + 1}) = ${`${ask}:`} AND delivered_at IS NULL
-    `;
-    if (due.length === 0) return;
-    // A stop between sending a collected message and recording it leaves only the message.
-    const prefix = `message:thread-reply:${ask}:`;
-    const sent = yield* sql<{ readonly message_id: string }>`
-      SELECT message_id FROM orchestration_v2_projection_messages
-      WHERE thread_id = ${due[0]!.sender_thread_id}
-        AND substr(message_id, 1, ${prefix.length}) = ${prefix}
-    `;
-    const reported = new Set(
-      sent.flatMap(({ message_id }) => message_id.slice(prefix.length).split(".").map(Number)),
-    );
-    const open = new Map<MessageId, ThreadReplyRequest>();
-    for (const row of due) {
-      const request = {
-        messageId: row.message_id,
-        senderThreadId: row.sender_thread_id,
-        targetThreadId: row.target_thread_id,
-      };
-      if (reported.has(askPart(row.message_id)!.index)) yield* markDelivered(request);
-      else open.set(row.message_id, request);
+  const collect = Effect.fn("ThreadReplies.collect")(function* (request: ThreadReplyRequest) {
+    ended.set(request.messageId, yield* awaitEnd(request));
+    let whole = true;
+    while (true) {
+      const outcome = yield* passOn(request, whole).pipe(Effect.retry(retry));
+      if (outcome === "done") break;
+      if (outcome === "archived") yield* awaitOpened(request.senderThreadId);
+      else {
+        yield* Effect.sleep(COLLECT_MS);
+        whole = false;
+      }
     }
-    const ends = yield* Queue.unbounded<{
-      readonly request: ThreadReplyRequest;
-      readonly ended: Ended;
-    }>();
-    for (const request of open.values())
-      yield* awaitEnd(request).pipe(
-        Effect.retry(retry),
-        Effect.flatMap((ended) => Queue.offer(ends, { request, ended })),
-        Effect.forkScoped,
-      );
-    while (open.size > 0) {
-      const first = yield* Queue.take(ends);
-      open.delete(first.request.messageId);
-      const batch = [first];
-      yield* Effect.gen(function* () {
-        while (open.size > 0) {
-          const next = yield* Queue.take(ends);
-          open.delete(next.request.messageId);
-          batch.push(next);
-        }
-      }).pipe(Effect.timeoutOption(COLLECT_MS));
-      yield* deliverCollected(ask, batch, [...open.values()]).pipe(Effect.retry(retry));
-    }
-  }, Effect.scoped);
+    ended.delete(request.messageId);
+  });
 
   const remoteCall = <S extends Schema.Decoder<unknown>>(
     remote: RemoteRequest,
@@ -661,13 +693,11 @@ const make = Effect.gen(function* () {
 
   const followOne = (request: ThreadReplyRequest, accepted?: OrchestratorMcpThreadSendResult) =>
     Effect.suspend(() => {
-      const ask = request.remote === undefined ? askPart(request.messageId)?.ask : undefined;
-      const key = ask ?? request.messageId;
-      if (following.has(key)) return Effect.void;
-      following.add(key);
+      if (following.has(request.messageId)) return Effect.void;
+      following.add(request.messageId);
       return Effect.gen(function* () {
-        if (ask !== undefined) yield* followAsk(ask);
-        else if (request.remote === undefined) yield* follow(request);
+        if (request.remote === undefined)
+          yield* collectionOf(request.messageId) === undefined ? follow(request) : collect(request);
         else {
           const remote = request.remote;
           yield* followRemote(request, remote, accepted).pipe(
@@ -691,7 +721,7 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.retry(retry),
         Effect.ignoreCause({ log: true }),
-        Effect.ensuring(Effect.sync(() => following.delete(key))),
+        Effect.ensuring(Effect.sync(() => following.delete(request.messageId))),
         Effect.forkIn(followers),
         Effect.asVoid,
       );
@@ -742,16 +772,32 @@ const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  const collects: ThreadReplies["Service"]["collects"] = (messageId) =>
-    askPart(messageId) === undefined
+  const collects: ThreadReplies["Service"]["collects"] = ({ messageId, collector, target }) =>
+    collectionOf(messageId) === undefined
       ? Effect.succeed(false)
       : sql`
           SELECT 1 FROM thread_reply_requests
-          WHERE message_id = ${messageId} AND delivered_at IS NULL LIMIT 1
+          WHERE message_id = ${messageId} AND sender_thread_id = ${collector}
+            AND target_thread_id = ${target} AND delivered_at IS NULL LIMIT 1
         `.pipe(
           Effect.map((rows) => rows.length > 0),
           Effect.orDie,
         );
+
+  const followCollection: ThreadReplies["Service"]["followCollection"] = ({
+    collection,
+    collector,
+  }) =>
+    collectedRequests(collection, collector).pipe(
+      Effect.orDie,
+      Effect.flatMap((requests) =>
+        Effect.forEach(
+          requests,
+          ({ delivered, ...request }) => (delivered ? Effect.void : followOne(request)),
+          { discard: true },
+        ),
+      ),
+    );
 
   const start: ThreadReplies["Service"]["start"] = () =>
     forkParked(
@@ -834,39 +880,51 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError((cause) => new OrchestrationV2AskThreadsError({ cause })));
       if (collector === null || collector.deletedAt !== null || collector.archivedAt !== null)
         return yield* new OrchestrationV2AskThreadsError({ reason: "collector_closed" });
+      const collection = collectionId(input.threadId, `user:${input.requestId}`);
+      const ask = Effect.fn("ThreadReplies.askThread")(function* (threadId: ThreadId) {
+        const shell = yield* threads.getThreadShell(threadId);
+        if (shell === null || shell.deletedAt !== null) return false;
+        const messageId = collectedMessageId(collection, threadId);
+        // A refused command keeps its receipt, so trying the thread again takes a new one.
+        let attempt = 1;
+        const commandId = () => CommandId.make(`command:${messageId}:${attempt}`);
+        while (
+          (yield* threads.hasReceipt(commandId())) &&
+          !(yield* threads.commandAccepted(commandId()))
+        )
+          attempt++;
+        yield* threads.sendToThread({
+          ...ThreadManagement.clientMessageAuthor({ kind: "user" }, "web"),
+          projectId: shell.projectId,
+          commandId: commandId(),
+          threadId,
+          messageId,
+          replyRequested: true,
+          replyThreadId: input.threadId,
+          text: input.text,
+          attachments: [],
+          // A thread that waits for the user reads it once they have answered.
+          mode: shell.pendingRuntimeRequest == null ? "auto" : "queue",
+        });
+        return true;
+      });
       const targets = [...new Set(input.threadIds)].filter((id) => id !== input.threadId);
-      const results = yield* Effect.forEach(targets, (threadId, index) =>
-        Effect.gen(function* () {
-          const shell = yield* threads.getThreadShell(threadId);
-          if (shell === null || shell.deletedAt !== null) return { threadId, sent: false } as const;
-          const messageId = askMessageId(input.requestId, index);
-          yield* threads.sendToThread({
-            origin: { kind: "user" },
-            projectId: shell.projectId,
-            commandId: CommandId.make(`command:${messageId}`),
-            threadId,
-            messageId,
-            replyRequested: true,
-            replyThreadId: input.threadId,
-            text: input.text,
-            attachments: [],
-            mode: "auto",
-            createdBy: "user",
-            creationSource: "web",
-          });
-          return { threadId, sent: true } as const;
-        }).pipe(
+      const results = yield* Effect.forEach(targets, (threadId) =>
+        ask(threadId).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not send a message to one of several threads", {
               threadId,
               cause,
-            }).pipe(Effect.as({ threadId, sent: false } as const)),
+            }).pipe(Effect.as(false)),
           ),
+          Effect.map((sent) => ({ threadId, sent })),
+          // Whole, so what is stored when the caller goes away is what gets followed.
+          Effect.uninterruptible,
         ),
+      ).pipe(
+        // After the last send, so an early reply still waits for the others.
+        Effect.ensuring(followCollection({ collection, collector: input.threadId })),
       );
-      const first = results.findIndex(({ sent }) => sent);
-      // Follows once every message is out, so an early reply still waits for the others.
-      if (first !== -1) yield* followCommitted(askMessageId(input.requestId, first));
       return {
         sentThreadIds: results.flatMap(({ threadId, sent }) => (sent ? [threadId] : [])),
         failedThreadIds: results.flatMap(({ threadId, sent }) => (sent ? [] : [threadId])),
@@ -874,7 +932,15 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return ThreadReplies.of({ sendRemote, askThreads, followCommitted, collects, owes, start });
+  return ThreadReplies.of({
+    sendRemote,
+    askThreads,
+    followCommitted,
+    followCollection,
+    collects,
+    owes,
+    start,
+  });
 });
 
 export const layer = Layer.effect(ThreadReplies, make);

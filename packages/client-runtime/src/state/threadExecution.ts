@@ -956,6 +956,7 @@ export function notificationChildThreadId(
       return source.childThreadId;
     case "thread_reply":
       return source.threadId;
+    case "thread_replies":
     case "command":
     case "monitor":
     case "background_task":

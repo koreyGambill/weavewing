@@ -83,6 +83,7 @@ import {
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  OrchestrationV2AskThreadsError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
@@ -2207,11 +2208,7 @@ export const layerWsRpc = (
                       (command.type === "prepared-run.retry"
                         ? threadLaunch.retryPreparation(command)
                         : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.withCreationProvenance(command, {
-                              createdBy: "user",
-                              creationSource:
-                                "creationSource" in command ? command.creationSource : "web",
-                            }),
+                            ThreadManagementService.asClientCommand(command),
                           )
                       ).pipe(Effect.provide(intakeContext)),
                     )
@@ -2236,7 +2233,13 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread(input),
-        [ORCHESTRATION_V2_WS_METHODS.askThreads]: (input) => threadReplies.askThreads(input),
+        [ORCHESTRATION_V2_WS_METHODS.askThreads]: (input) =>
+          startup.enqueueCommand(threadReplies.askThreads(input)).pipe(
+            Effect.catchTags({
+              ServerRuntimeStartupError: (cause) =>
+                Effect.fail(new OrchestrationV2AskThreadsError({ cause })),
+            }),
+          ),
         [ORCHESTRATION_V2_WS_METHODS.rewindWithSummary]: (input) =>
           threadManagement.rewindWithSummary({
             ...input,

@@ -18,6 +18,7 @@ import {
   turnItemDetailRevision,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
+  notificationDetail,
 } from "@weave/client-runtime/work-log/item-detail";
 import {
   commandDisplayText,
@@ -647,6 +648,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       case "system":
         return "zap";
       case "thread_reply":
+      case "thread_replies":
         return "message";
       default:
         source satisfies never;
@@ -834,7 +836,7 @@ function itemPreview(item: OrchestrationV2TurnItem): string | null {
     case "dynamic_tool":
       return null;
     case "notification":
-      return item.detail ?? null;
+      return notificationDetail(item);
     case "proposed_plan":
       return item.markdown || null;
     case "todo_list":
@@ -956,7 +958,7 @@ function toFeedActivity(
       : readPaths
         ? readPaths.join("\n") || null
         : item.type === "notification"
-          ? item.detail?.trim() || null
+          ? notificationDetail(item)
           : formatItemFullDetail(row, item),
   );
   const getCopyText = memoizeValue(() =>

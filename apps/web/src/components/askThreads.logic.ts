@@ -1,20 +1,28 @@
 import { isThreadWorking } from "@weave/client-runtime/state/thread-inbox";
-import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@weave/client-runtime/state/models";
 import { ASK_THREADS_MAX, type ScopedThreadRef } from "@weave/contracts";
 
-/** What a message does to a thread: a working one takes it along, any other starts a turn for it. */
+/**
+ * What a message does to a thread: a working one takes it along or reads it next, one that waits
+ * for the user reads it after their answer, and any other wakes up for it.
+ */
 export type AskEffect = "working" | "waiting" | "wakes";
 
 export const askEffect = (thread: EnvironmentThreadShell): AskEffect =>
-  thread.hasPendingApprovals || thread.hasPendingUserInput
+  (thread.hasPendingApprovals || thread.hasPendingUserInput) &&
+  // A question can outlive its turn; a message then starts the next turn without the answer.
+  threadRuntimeIsActive(thread.runtime)
     ? "waiting"
     : isThreadWorking(thread)
       ? "working"
       : "wakes";
 
 export const ASK_EFFECT_LABELS: Record<AskEffect, string> = {
-  working: "Working now",
-  waiting: "Waiting for you",
+  working: "Gets it during or after its turn",
+  waiting: "Gets it after you answer",
   wakes: "Will wake up",
 };
 
@@ -50,10 +58,11 @@ export function askSummary(effects: ReadonlyArray<AskEffect>): {
   const waking = effects.filter((effect) => effect === "wakes").length;
   const cost =
     waking === 0
-      ? "No thread wakes up to read this."
-      : `${threadCount(waking)} will wake up, and each one uses a turn.`;
+      ? "No thread wakes up for this."
+      : `${threadCount(waking)} will wake up and ${waking === 1 ? "use a turn" : "use a turn each"}.`;
+  const later = effects.length > waking ? " The others may need one, too." : "";
   return {
-    text: `${cost} The replies arrive here together and start one turn. Those that take over five minutes follow later.`,
+    text: `${cost}${waking === 0 ? " Reading it may still take a turn each." : later} When the replies arrive, the agent in this thread uses a turn as well. Replies that take over five minutes come later and start another.`,
     sendable: true,
   };
 }

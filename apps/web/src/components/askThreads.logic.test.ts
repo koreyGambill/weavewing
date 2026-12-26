@@ -23,7 +23,8 @@ const thread = (id: string, over: object = {}) =>
 const running = { runtime: { status: "running", activeRunId: "run" } };
 
 describe("askEffect", () => {
-  it("wakes only a thread that has nothing to do", () => {
+  it("wakes a thread whose turn is over, even with a question still open", () => {
+    expect(askEffect(thread("asked", { hasPendingUserInput: true }))).toBe("wakes");
     expect(askEffect(thread("idle"))).toBe("wakes");
     expect(askEffect(thread("busy", running))).toBe("working");
     expect(askEffect(thread("asking", { ...running, hasPendingUserInput: true }))).toBe("waiting");
@@ -46,7 +47,11 @@ describe("askCandidates", () => {
 
 describe("askSummary", () => {
   it("says how many threads wake up", () => {
-    expect(askSummary(["wakes", "working", "wakes"]).text).toMatch(/^2 threads will wake up/);
+    expect(askSummary(["wakes", "working", "wakes"]).text).toMatch(
+      /^2 threads will wake up and use a turn each\. The others may need one, too\./,
+    );
+    expect(askSummary(["wakes"]).text).toContain("the agent in this thread uses a turn as well");
+    expect(askSummary(["wakes"]).text).toMatch(/^1 thread will wake up and use a turn\./);
     expect(askSummary(["working"]).text).toMatch(/^No thread wakes up/);
   });
 

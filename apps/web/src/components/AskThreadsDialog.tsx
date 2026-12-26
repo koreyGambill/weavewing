@@ -88,13 +88,16 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
   );
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
-  // One id per dialog, so sending again after a lost answer reaches nobody twice.
+  // One id per dialog, so sending again reaches nobody twice.
   const [requestId] = useState(randomUUID);
   const askThreads = useAtomCommand(orchestrationEnvironment.askThreads, { reportFailure: false });
   const permitted = useAtomValue(
     orchestrationEnvironment.askThreads.permissionAtom(collector.environmentId),
   );
-  const recipients = reachable.filter((thread) => chosen.has(thread.id));
+  // Threads a first try reached; a second one goes only to the rest.
+  const [sent, setSent] = useState<ReadonlyArray<string>>([]);
+  const offered = reachable.filter((thread) => !sent.includes(thread.id));
+  const recipients = offered.filter((thread) => chosen.has(thread.id));
   const summary = askSummary(recipients.map(askEffect));
 
   const send = async () => {
@@ -131,17 +134,19 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
         : {
             type: "error",
             title: `Sent to ${sentThreadIds.length} of ${recipients.length} threads`,
-            description: `Not sent to ${failed.map((thread) => thread.title).join(", ")}.`,
+            description: `Not sent to ${failed.map((thread) => thread.title).join(", ")}. You can try again.`,
           },
     );
     useThreadSelectionStore
       .getState()
       .removeFromSelection(
-        recipients.map((thread) =>
-          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        sentThreadIds.map((threadId) =>
+          scopedThreadKey(scopeThreadRef(collector.environmentId, threadId)),
         ),
       );
-    close();
+    if (failed.length === 0) return close();
+    setSent((earlier) => [...earlier, ...sentThreadIds]);
+    setChosen(new Set(failedThreadIds));
   };
 
   return (
@@ -175,7 +180,7 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
                 />
               </div>
               <ul aria-label="Threads" className="flex flex-col">
-                {reachable.map((thread) => (
+                {offered.map((thread) => (
                   <AskThreadRow
                     key={thread.id}
                     thread={thread}

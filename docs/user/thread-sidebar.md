@@ -885,7 +885,8 @@ The dialog shows which threads will wake up, because each of those uses a turn. 
 that are working or waiting for you.
 
 The replies arrive together. After five minutes, Weavewing passes on the ones it has and names the
-threads that have not answered. Open the row in the chat to read them. A message can go to up to 20
+threads it still waits for. A few short replies are open right away. Otherwise you see the first line
+of each, and a click on the row opens them. A message can go to up to 20
 threads on the same computer. The phone app cannot start one, but it shows the replies.
 
 To change how titles are written, add **Thread title instructions** in **Settings → Threads →

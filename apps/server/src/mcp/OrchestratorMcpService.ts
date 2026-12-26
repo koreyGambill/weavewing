@@ -3205,7 +3205,7 @@ const make = Effect.gen(function* () {
     scope: McpInvocationScope,
     input: Omit<OrchestratorMcpThreadSendInput, "alsoTo">,
     /** The message's id when it is one of several that ask the same; the caller then follows them. */
-    askMessageId?: MessageId,
+    collectedMessageId?: MessageId,
   ) {
     const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
     yield* assertLiveCallerForOtherThread(scope, parent, target);
@@ -3221,7 +3221,12 @@ const make = Effect.gen(function* () {
     if (
       replyToMessageId !== undefined &&
       Option.isSome(replies) &&
-      (yield* replies.value.collects(replyToMessageId))
+      parent !== undefined &&
+      (yield* replies.value.collects({
+        messageId: replyToMessageId,
+        collector: input.threadId,
+        target: parent.thread.id,
+      }))
     )
       return yield* failure(
         "invalid_request",
@@ -3231,7 +3236,7 @@ const make = Effect.gen(function* () {
     const mode = input.mode ?? "auto";
     const key = yield* requestKey(input.clientRequestId);
     const messageId =
-      askMessageId ??
+      collectedMessageId ??
       stableOperationMessageId({ scope, requestKey: key, operation: "thread-send" });
     // A delegated child already reports to its parent, and a send back to a
     // thread this one owes a reply answers it rather than asking again.
@@ -3352,9 +3357,14 @@ const make = Effect.gen(function* () {
       : undefined;
     const followedReply = Option.isNone(replies)
       ? false
-      : askMessageId === undefined
+      : collectedMessageId === undefined
         ? yield* replies.value.followCommitted(messageId)
-        : yield* replies.value.collects(messageId);
+        : parent !== undefined &&
+          (yield* replies.value.collects({
+            messageId,
+            collector: parent.thread.id,
+            target: input.threadId,
+          }));
     const reply =
       followedReply ||
       (parent !== undefined &&
@@ -5778,38 +5788,44 @@ const make = Effect.gen(function* () {
           "alsoTo collects replies in the calling Weavewing thread, and this caller has none.",
         );
       const key = yield* requestKey(input.clientRequestId);
-      const ask = stableOperationMessageId({ scope, requestKey: key, operation: "thread-ask" });
-      const sendAt = (threadId: ThreadId, index: number) =>
+      const collector = scope.thread.threadId;
+      const collection = ThreadReplies.collectionId(
+        collector,
+        `agent:${scope.requestNamespace}:${key}`,
+      );
+      const sendAt = (threadId: ThreadId) =>
         sendToOne(
           scope,
-          { ...single, threadId, clientRequestId: `${key}:${index}` },
-          ThreadReplies.askMessageId(ask, index),
+          { ...single, threadId, clientRequestId: `${key}:${threadId}` },
+          ThreadReplies.collectedMessageId(collection, threadId),
+        ).pipe(
+          // Whole, so what is stored when the caller goes away is what gets followed.
+          Effect.uninterruptible,
         );
-      // Fails before anyone gets the message when its first thread cannot take it.
-      const first = yield* sendAt(input.threadId, 0);
-      const sent = yield* Effect.forEach(others, (threadId, index) =>
-        sendAt(threadId, index + 1).pipe(
-          Effect.map(({ messageId, link, delivery, reply }) => ({
-            messageId,
-            other: { threadId, ...(link === undefined ? {} : { link }), delivery, reply },
-          })),
-          Effect.catch((error) =>
-            Effect.succeed({ messageId: undefined, other: { threadId, error: error.message } }),
+      const { first, sent } = yield* Effect.gen(function* () {
+        // Fails before anyone gets the message when its first thread cannot take it.
+        const first = yield* sendAt(input.threadId);
+        const sent = yield* Effect.forEach(others, (threadId) =>
+          sendAt(threadId).pipe(
+            Effect.map(({ link, delivery, reply }) => ({
+              threadId,
+              ...(link === undefined ? {} : { link }),
+              delivery,
+              reply,
+            })),
+            Effect.catch((error) => Effect.succeed({ threadId, error: error.message })),
           ),
+        );
+        return { first, sent };
+      }).pipe(
+        // After the last send, so an early reply still waits for the others.
+        Effect.ensuring(
+          Option.isSome(replies)
+            ? replies.value.followCollection({ collection, collector })
+            : Effect.void,
         ),
       );
-      // Follows once every message is out, so an early reply still waits for the others.
-      const asked = [
-        ...(first.reply === true ? [first.messageId] : []),
-        ...sent.flatMap(({ messageId, other }) =>
-          messageId !== undefined && "reply" in other && other.reply === true ? [messageId] : [],
-        ),
-      ];
-      if (Option.isSome(replies))
-        yield* Effect.forEach(asked, (messageId) => replies.value.followCommitted(messageId), {
-          discard: true,
-        });
-      return { ...first, others: sent.map(({ other }) => other) };
+      return { ...first, others: sent };
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);

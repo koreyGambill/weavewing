@@ -1983,6 +1983,24 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       threadId: ThreadId,
       environmentId: Schema.optional(EnvironmentId),
     }),
+    /** What several threads answered to one question, in the order they were asked. */
+    Schema.Struct({
+      kind: Schema.Literal("thread_replies"),
+      /** Shared by every message that brings replies to the same question. */
+      ask: Schema.String,
+      replies: Schema.Array(
+        Schema.Struct({
+          threadId: ThreadId,
+          title: Schema.String,
+          text: Schema.String,
+          /** `text` holds only the start of the answer. */
+          cut: Schema.optional(Schema.Boolean),
+          /** Why there is no text, such as "failed before it answered." */
+          note: Schema.optional(Schema.String),
+        }),
+      ),
+      waitingFor: Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
+    }),
     SubagentNotificationSource,
     CommandNotificationSource,
     Schema.Struct({
@@ -5930,8 +5948,8 @@ export const OrchestrationV2AskThreadsInput = Schema.Struct({
     Schema.isMaxLength(ASK_THREADS_MAX),
   ),
   text: TrimmedNonEmptyString,
-  /** Made once per message, so a retry sends nothing twice. */
-  requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  /** Made once per message, so a second try reaches only the threads that did not get it. */
+  requestId: Schema.String.check(Schema.isPattern(/^[\w-]{1,64}$/)),
 });
 export type OrchestrationV2AskThreadsInput = typeof OrchestrationV2AskThreadsInput.Type;
 
