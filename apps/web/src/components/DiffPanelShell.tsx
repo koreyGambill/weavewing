@@ -1,3 +1,4 @@
+import { resolveSearchShortcut } from "@pierre/diffs/edit";
 import type { ReactNode } from "react";
 
 import { isElectron } from "~/env";
@@ -22,17 +23,27 @@ export function DiffPanelShell(props: {
   mode: DiffPanelMode;
   header: ReactNode;
   children: ReactNode;
+  /** Opens find in the diff; false when there is nothing to search. */
+  onFind: () => boolean;
 }) {
   const shouldUseDragRegion = isElectron && props.mode !== "embedded";
 
   return (
     <div
       className={cn(
-        "flex h-full min-w-0 flex-col bg-background",
+        "flex h-full min-w-0 flex-col bg-background outline-none",
         props.mode === "inline"
           ? "w-[42vw] min-w-[360px] max-w-[560px] shrink-0 border-l border-border"
           : "w-full",
       )}
+      data-file-find-scope=""
+      tabIndex={-1}
+      onKeyDownCapture={(event) => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if (resolveSearchShortcut(event.nativeEvent) !== "find" || !props.onFind()) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
     >
       {shouldUseDragRegion ? (
         <div className={getDiffPanelHeaderRowClassName(props.mode)}>{props.header}</div>
