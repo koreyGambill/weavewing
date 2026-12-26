@@ -39,6 +39,9 @@ import {
   useEnvironmentMachines,
   useEnvironments,
 } from "../state/environments";
+import { useLongSilences } from "../state/silentEnvironments";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { useUiStateStore } from "../uiStateStore";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -69,6 +72,7 @@ vi.mock(import("../state/groups"), async (original) => {
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
 vi.mock("../state/environments", { spy: true });
+vi.mock("../state/silentEnvironments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useScratchProject", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
@@ -767,6 +771,48 @@ describe("sidebar computer filter", () => {
     await expect
       .element(screen.getByRole("button", { name: /^Filter threads.*computers: WSL/ }))
       .toBeInTheDocument();
+  });
+
+  it("marks threads of a server that has not answered for days and offers to remove it", async () => {
+    using stack = new DisposableStack();
+    computerFixture(stack, { desktop: false });
+    vi.mocked(useLongSilences).mockReturnValue(new Map([[desk, "3d"]]));
+    const drafts = useComposerDraftStore.getState();
+    const deskDraft = scopeThreadRef(desk, deskThreadId);
+    drafts.setPrompt(deskDraft, "Not sent yet");
+    stack.defer(() => drafts.setPrompt(deskDraft, ""));
+    stack.defer(() => vi.mocked(useLongSilences).mockRestore());
+    await using screen = await render(
+      <>
+        {sidebar()}
+        <ConfirmDialogHost />
+      </>,
+    );
+    const row = (title: string) =>
+      screen.getByText(title).first().element().closest<HTMLElement>("[data-sidebar-row]")!;
+    expect(row("Desk thread")).toMatchTextContent(/No answer for 3d/);
+    expect(row("Laptop thread")).not.toMatchTextContent(/No answer/);
+    // The mark takes the time's place in the title's line, so it never adds a line to the row.
+    expect(screen.getByText("No answer for 3d").element().closest("div")).toMatchTextContent(
+      /Desk thread/,
+    );
+
+    await userEvent.click(row("Laptop thread"), { button: "right" });
+    await expect.element(page.getByText("Archive thread")).toBeVisible();
+    await expect.element(page.getByText(/from this device/)).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(row("Desk thread"), { button: "right" });
+    await userEvent.click(page.getByText("Remove Remote WSL from this device…"));
+    // Nothing is forgotten until the user confirms.
+    await expect.element(page.getByText("Remove Remote WSL from this device?")).toBeVisible();
+    await expect.element(page.getByText(/permanently deletes 1 unsent draft for it/)).toBeVisible();
+    await expect.element(page.getByText(/The threads on that server stay/)).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Remove and delete 1 unsent draft" }))
+      .toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
   });
 
   it("reports unknown computer locality when the browser has no desktop registration", async () => {

@@ -11,7 +11,9 @@ import {
   type Group,
   type GroupMembership,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
+import { arcProgress } from "./arcPage.logic";
 import { arcView, createArcViews, keepArcViews, listedGoals } from "./arcView.logic";
 import { closeArcQuestion } from "./closeArc";
 import { initiativeSections } from "./initiativeBrowser.logic";
@@ -134,6 +136,26 @@ it("says what a goal marked as needing you needs", () => {
   });
 });
 
+it("leads to every question that still waits, also deep under finished goals, and to no other", () => {
+  const groups = [
+    group(1, null),
+    group(2, 1, { status: "done" }),
+    group(3, 2, { status: "done" }),
+    group(4, 3, { status: "done" }),
+    group(5, 1, { status: "done" }),
+    group(6, 1),
+  ];
+  const asking = asker("a", [4, 5, 5, 4]);
+  // Dismissed, answered and sent ones ask for nothing. A dismissed one leaves the list altogether.
+  const [first, snoozed, sent, last] = asking.waiting!;
+  const waiting = [first!, { ...snoozed!, state: "deferred" }, { ...sent!, sent: true }, last!];
+  const [view] = viewsOf(groups, [{ ...asking, waiting } as EnvironmentThreadShell]);
+  expect(listed(view!)).toEqual(["Goal 2", "Goal 3", "Goal 4", "Goal 6"]);
+  expect(view!.lines.map(({ note }) => (note?.kind === "ask" ? note.asks.length : 0))).toEqual([
+    0, 0, 2, 0, 0,
+  ]);
+});
+
 it("says the count may be short when a thread lists fewer questions than wait", () => {
   const groups = [group(1, null), group(2, 1)];
   const sure = viewsOf(groups, [asker("a", [2])], [member(2, "a")])[0]!;
@@ -167,6 +189,26 @@ it("sets a goal apart by its question, then its hold-up, then its failed check",
   ]);
 });
 
+it("lists a finished goal that no longer holds, until it is open again", () => {
+  const keepChecking = { state: "wrong" } as NonNullable<Group["keepChecking"]>;
+  const goals = (status: Group["status"]) => [
+    group(1, null),
+    group(2, 1),
+    group(3, 1, { status, keepChecking }),
+    group(4, 1, { status: "done", keepChecking: { ...keepChecking, state: "unsure" } }),
+  ];
+  const [red] = viewsOf(goals("done"));
+  expect(red!.lines.map(({ note }) => note)).toEqual([null, { kind: "broken" }, null]);
+  expect(listed(red!)).toEqual(["Goal 2", "Goal 3"]);
+  expect(arcProgress(red!.section.rows).text).toBe("1 of 3 goals done");
+  // A question on it is counted, but does not stand in for what is wrong.
+  const [asked] = viewsOf(goals("done"), [asker("a", [3])]);
+  expect(asked!.needsYou).toBe(1);
+  expect(asked!.lines[1]).toMatchObject({ status: "broken", note: { kind: "broken" } });
+  const [open] = viewsOf(goals("active"));
+  expect(open!.lines[1]!.note).toBeNull();
+});
+
 it("lists what a search finds with the goals above it", () => {
   const [view] = viewsOf([group(1, null), group(2, 1), group(3, 2), group(4, 3), group(5, 1)]);
   expect(listed(view!, { matching: new Set([idOf(4)]) })).toEqual(["Goal 2", "Goal 3", "Goal 4"]);
@@ -185,6 +227,19 @@ it("keeps every arc but the one that changed", () => {
   const asked = keepArcViews(before, viewsOf(groups, [asker("a", [2])]));
   expect(asked[0]).not.toBe(before[0]);
   expect(asked[1]).toBe(before[1]);
+  // The words and the time stay, but the line must open the approval that waits now.
+  const approving = (id: string) => ({
+    ...asker("a", []),
+    hasPendingApprovals: true,
+    source: { pendingRuntimeRequest: { id, kind: "command", createdAt: DateTime.makeUnsafe(at) } },
+  });
+  const waitsOn = (id: string) =>
+    viewsOf(groups, [approving(id) as unknown as EnvironmentThreadShell], [member(2, "a")]);
+  const first = waitsOn("request-1");
+  expect(keepArcViews(first, waitsOn("request-1"))).toBe(first);
+  expect(keepArcViews(first, waitsOn("request-2"))[0]!.lines[0]!.note).toMatchObject({
+    asks: [{ requestId: "request-2" }],
+  });
 });
 
 it("reads again only the arcs a changed thread is about", () => {

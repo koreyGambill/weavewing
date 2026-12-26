@@ -21,6 +21,7 @@ import {
 import * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
+import { whileSessionLasts } from "../auth/sessionLifetime.ts";
 import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
@@ -79,7 +80,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   if (threadId.length === 0 || tabId.length === 0) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
-  return yield* Effect.scoped(
+  const connection = Effect.scoped(
     Effect.gen(function* () {
       const attached = yield* browser
         .attachViewer({
@@ -209,6 +210,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
     }),
     Effect.orElseSucceed(() => HttpServerResponse.empty()),
   );
+  return yield* whileSessionLasts(session, connection);
 });
 
 const hostSetup = (cause: unknown): PreviewStreamHostSetup | undefined =>

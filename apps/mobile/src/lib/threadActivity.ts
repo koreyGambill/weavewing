@@ -55,7 +55,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
-  OrchestrationV2ExecutionNode,
+  OrchestrationV2CompactNode,
   OrchestrationMessageContext,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RunAttempt,
@@ -86,6 +86,7 @@ import type { McpAppReference } from "@weave/shared/mcpApp";
 import {
   compactDynamicToolOutput,
   decisionIdFromToolItem,
+  filedTasksFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
@@ -522,6 +523,20 @@ export function questionIdsOfActivityGroup(entry: ThreadFeedActivityGroup): Read
   const [activity] = entry.activities;
   return entry.activities.length === 1 && activity !== undefined
     ? itemQuestionIds(activity.projectedItem.item)
+    : [];
+}
+
+function itemTaskRefs(item: OrchestrationV2TurnItem): ReadonlyArray<string> {
+  return item.type === "dynamic_tool" && item.status === "completed"
+    ? filedTasksFromToolItem(item)
+    : [];
+}
+
+/** The user tasks a lone `list_update` or `list_rewrite` call filed, whose cards take its place. */
+export function taskRefsOfActivityGroup(entry: ThreadFeedActivityGroup): ReadonlyArray<string> {
+  const [activity] = entry.activities;
+  return entry.activities.length === 1 && activity !== undefined
+    ? itemTaskRefs(activity.projectedItem.item)
     : [];
 }
 
@@ -976,6 +991,7 @@ function toFeedActivity(
       itemIsProminent(item) ||
       itemDecisionId(item) !== undefined ||
       itemQuestionIds(item).length > 0 ||
+      itemTaskRefs(item).length > 0 ||
       (item.type === "error" && item.status === "failed") ||
       workEntryOutgoingMessage(workEntry) !== null,
     status:
@@ -1521,7 +1537,9 @@ function deriveThreadFeedRunFolds(
         ? `You stopped after ${duration}`
         : "You stopped this response"
       : duration
-        ? `Worked for ${duration}`
+        ? group.entries.some(feedEntryWaitsForUser)
+          ? `Worked, ${duration} in total`
+          : `Worked for ${duration}`
         : "Worked";
     // The top row keeps the whole turn's time. Work after a steer folds under
     // its own row below that steer, keyed apart so each segment opens alone.
@@ -1542,7 +1560,12 @@ function deriveThreadFeedRunFolds(
         return {
           runId: steerFoldRunId(runId, steer.id),
           entries,
-          label: segmentMs !== null ? `Continued for ${formatDuration(segmentMs)}` : "Continued",
+          label:
+            segmentMs === null
+              ? "Continued"
+              : entries.some(feedEntryWaitsForUser)
+                ? `Continued, ${formatDuration(segmentMs)} in total`
+                : `Continued for ${formatDuration(segmentMs)}`,
         };
       }),
     ];
@@ -2644,10 +2667,20 @@ function liveToolActivitySummary(activity: ThreadFeedActivity, presentTense: boo
   return compactWorkEntryText(activity.detail ?? activity.summary);
 }
 
+/** An approval, question or secret, whose waiting time is not work. */
+function feedEntryWaitsForUser(entry: ThreadFeedEntry): boolean {
+  return (
+    entry.type === "activity-group" &&
+    entry.activities.some(({ projectedItem: { item } }) =>
+      ["approval_request", "user_input_request", "secret_request"].includes(item.type),
+    )
+  );
+}
+
 interface ThreadFeedBuild {
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
-  readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
+  readonly nodes: ReadonlyArray<OrchestrationV2CompactNode> | undefined;
   readonly checkpointSummaries: ReadonlyArray<ThreadCheckpointSummary> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
@@ -2732,7 +2765,7 @@ export function buildThreadFeed(
   options?: {
     readonly anchoredMessages?: ReadonlyArray<LocalThreadMessage>;
     readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
-    readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
+    readonly nodes?: ReadonlyArray<OrchestrationV2CompactNode>;
     readonly checkpointSummaries?: ReadonlyArray<ThreadCheckpointSummary>;
     readonly cache?: ThreadFeedCache;
   },
@@ -2744,8 +2777,8 @@ export function buildThreadFeed(
   const nodeById = new Map((options?.nodes ?? []).map((node) => [node.id, node] as const));
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
     if (item.nodeId === null || item.runId === null) return null;
-    let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
-    const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
+    let nodeId: OrchestrationV2CompactNode["id"] | null = item.nodeId;
+    const visited = new Set<OrchestrationV2CompactNode["id"]>();
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);

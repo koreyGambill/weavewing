@@ -4,10 +4,13 @@ import type {
   GoalCheckTestReport,
   Group,
   GroupHistoryPage,
+  GroupMembership,
   ScopedThreadRef,
   ThreadQuestion,
+  WaitingItemSummary,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
+import { waitingRowKey } from "../designGroups.ts";
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import type { ArchivedSnapshotEntry } from "../state/archivedThreads.ts";
@@ -21,7 +24,17 @@ import {
   type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
-import { goalFinished, goalNeed, goalReason, goalStale, type InitiativeGoalRow } from "./goals.ts";
+import {
+  goalBroken,
+  goalFinished,
+  goalNeed,
+  goalReason,
+  goalSettled,
+  goalStale,
+  goalStop,
+  type GoalStopShell,
+  type InitiativeGoalRow,
+} from "./goals.ts";
 import { WORK_STATUS, type WorkStatus } from "./workStatus.ts";
 
 export type GoalAsk =
@@ -32,6 +45,16 @@ export type GoalAsk =
       readonly at: string | null;
       readonly thread: ScopedThreadRef;
       readonly request: GoalRequest;
+    }
+  | {
+      readonly kind: "task";
+      readonly id: string;
+      readonly text: string;
+      readonly at: string | null;
+      readonly thread: ScopedThreadRef;
+      readonly taskId: string;
+      /** Its row among what waits in its thread. */
+      readonly rowKey: string;
     }
   | {
       readonly kind: "approval" | "input";
@@ -47,6 +70,7 @@ export type GoalAsk =
 export const GOAL_ASK_ACTION: Record<GoalAsk["kind"], string> = {
   question: "Answer",
   approval: "Review",
+  task: "Open",
   input: "Reply",
 };
 
@@ -72,11 +96,13 @@ export type GoalBriefThread = Pick<
 > &
   Partial<AssignmentThread> & {
     readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest"> | undefined;
+    readonly waiting?: EnvironmentThreadShell["waiting"];
+    readonly archivedAt?: EnvironmentThreadShell["archivedAt"];
   };
 
 type Assignment = Pick<InitiativeGoalRow["assignments"][number], "relation" | "state" | "at"> & {
-  readonly link: { readonly id: string; readonly thread: ScopedThreadRef };
-  readonly shell: { readonly title: string } | undefined;
+  readonly link: Pick<GroupMembership, "createdAt" | "thread"> & { readonly id: string };
+  readonly shell: (GoalStopShell & { readonly title: string }) | undefined;
   readonly live?:
     | Partial<Pick<EnvironmentThreadShell, "latestRun" | "pendingSubagentRequest">>
     | undefined;
@@ -85,7 +111,11 @@ type Assignment = Pick<InitiativeGoalRow["assignments"][number], "relation" | "s
 export type GoalBriefRow = Pick<
   InitiativeGoalRow,
   "goal" | "status" | "requests" | "subgoals" | "unavailable" | "unreadable" | "activityAt"
-> & { readonly assignments: ReadonlyArray<Assignment> };
+> & {
+  readonly assignments: ReadonlyArray<Assignment>;
+  /** Environments whose tasks can be read; tasks count from no other. */
+  readonly questionsOn?: ReadonlyArray<EnvironmentId> | undefined;
+};
 
 export interface GoalBriefContext {
   readonly now: number;
@@ -360,33 +390,80 @@ export const questionAsk = (request: GoalRequest): GoalAsk => ({
   request,
 });
 
+export function taskAsk(
+  { environmentId, id: threadId }: Pick<GoalBriefThread, "environmentId" | "id">,
+  item: Pick<WaitingItemSummary, "key" | "title" | "since">,
+): GoalAsk {
+  const thread = { environmentId, threadId };
+  const threadKey = scopedThreadKey(thread);
+  return {
+    kind: "task",
+    id: `${threadKey}:${item.key}`,
+    text: item.title,
+    at: item.since ?? null,
+    thread,
+    taskId: item.key,
+    rowKey: waitingRowKey(threadKey, "tasks", item),
+  };
+}
+
+/** The open tasks of the goal's threads and the helpers under them. A task names no goal itself. */
+function goalTasks(
+  { assignments, questionsOn = [] }: Pick<GoalBriefRow, "assignments" | "questionsOn">,
+  { threads, live }: Pick<GoalBriefContext, "threads" | "live">,
+): GoalAsk[] {
+  const index = threadIndex(threads);
+  const keys = new Set(
+    assignments
+      .filter(({ relation }) => relation === "member")
+      .flatMap(({ link }) => [...threadFamily(link.thread, index).keys()]),
+  );
+  return [...keys].flatMap((key) => {
+    const shell = index.shells.get(key);
+    if (!shell || shell.archivedAt != null) return [];
+    if (!live.has(shell.environmentId) || !questionsOn.includes(shell.environmentId)) return [];
+    return (shell.waiting ?? [])
+      .filter(({ kind, state, sent }) => kind === "task" && state === "open" && !sent)
+      .map((item) => taskAsk(shell, item));
+  });
+}
+
 /**
- * What a goal asks of the user, approvals first. A finished goal's threads no longer stop for it,
+ * What a goal asks of the user, approvals first. A finished goal's threads no longer ask for it,
  * but a question tagged with it waits until it is answered.
  */
 export function goalAsks(
-  row: Pick<GoalBriefRow, "goal" | "assignments" | "requests">,
+  row: Pick<GoalBriefRow, "goal" | "assignments" | "requests" | "questionsOn">,
   context: Pick<GoalBriefContext, "threads" | "live">,
 ): GoalAsk[] {
   // A question whose thread has stopped on it comes first, then the newest.
   const questions = [...row.requests].sort(
     (a, b) => Number(b.blocking) - Number(a.blocking) || time(b.since) - time(a.since),
   );
+  const finished = goalFinished(row.goal.status);
   return [
-    ...(goalFinished(row.goal.status) ? [] : goalStops(row, context)),
+    ...(finished ? [] : goalStops(row, context)),
     ...questions.map(questionAsk),
+    ...(finished ? [] : goalTasks(row, context)),
   ];
+}
+
+/** What a goal's one line says of its asks and what a press on it opens: the first of them. */
+export function goalLineAsk([ask, ...rest]: readonly GoalAsk[]) {
+  if (ask === undefined) return null;
+  const text = ask.kind === "question" ? `${ask.request.ref} ${ask.text}` : ask.text;
+  return { ask, text, more: rest.length };
 }
 
 /** Everything several open goals ask of the user, each once, for a count that matches their lists. */
 export function goalsAsks(
-  rows: ReadonlyArray<Pick<GoalBriefRow, "goal" | "assignments" | "requests">>,
+  rows: ReadonlyArray<Pick<GoalBriefRow, "goal" | "assignments" | "requests" | "questionsOn">>,
   context: Pick<GoalBriefContext, "threads" | "live">,
 ): readonly GoalAsk[] {
   return [
     ...new Map(
       rows
-        .filter(({ goal }) => !goalFinished(goal.status))
+        .filter(({ goal }) => !goalSettled(goal))
         .flatMap((row) => goalAsks(row, context))
         .map((ask) => [ask.id, ask]),
     ).values(),
@@ -399,16 +476,21 @@ export function goalsAsks(
  */
 export function goalsAsksLabel(asks: readonly GoalAsk[], incomplete: boolean) {
   const questions = asks.filter(({ kind }) => kind === "question").length;
-  const threads = asks.length - questions;
+  const tasks = asks.filter(({ kind }) => kind === "task").length;
+  const threads = asks.length - questions - tasks;
   const count = `${questions}${incomplete ? "+" : ""}`;
-  if (threads === 0) {
+  if (threads === 0 && tasks === 0) {
     if (questions > 0) return `${count} on you`;
     return incomplete ? "on you: can't check all" : null;
   }
-  const stopped = `${threads} ${threads === 1 ? "thread" : "threads"} waiting on you`;
-  return questions > 0 || incomplete
-    ? `${stopped} · ${count} ${questions === 1 && !incomplete ? "question" : "questions"}`
-    : stopped;
+  return [
+    threads > 0 && `${threads} ${threads === 1 ? "thread" : "threads"} waiting on you`,
+    tasks > 0 && `${tasks} ${tasks === 1 ? "task" : "tasks"} for you`,
+    (questions > 0 || incomplete) &&
+      `${count} ${questions === 1 && !incomplete ? "question" : "questions"}`,
+  ]
+    .filter((part) => part !== false)
+    .join(" · ");
 }
 
 /** Asks an opened goal lists before the rest is asked for. No approval is ever left out. */
@@ -447,20 +529,21 @@ function activeWorkers(workers: readonly GoalWorker[]) {
 }
 
 function standing(
-  { goal, status }: Pick<GoalBriefRow, "goal" | "status">,
+  { goal, status, assignments }: Pick<GoalBriefRow, "goal" | "status" | "assignments">,
   asks: readonly GoalAsk[],
   [first]: readonly GoalWorker[],
 ): WorkStatus {
+  if (goalBroken(goal)) return "broken";
   if (goal.status === "done" || goal.status === "dropped") return goal.status;
   if (asks.length > 0 || status.kind === "marked") return "needs you";
   if (goal.status === "blocked" || goal.status === "paused") return goal.status;
-  if (first === undefined) return "open";
+  if (first === undefined) return goalStop({ goal, assignments }) ? "paused" : "open";
   return WORKING_STATES.has(first.state) ? "working" : "waiting";
 }
 
 /** A goal's one status, from what it needs, its record and its threads: closed, opened or mapped. */
 export function goalWorkStatus(
-  row: Pick<GoalBriefRow, "goal" | "status" | "requests" | "assignments">,
+  row: Pick<GoalBriefRow, "goal" | "status" | "requests" | "assignments" | "questionsOn">,
   context: Pick<GoalBriefContext, "threads" | "live">,
 ): WorkStatus {
   const { workers } = goalWorkers(row, { ...context, now: 0 });
@@ -469,7 +552,7 @@ export function goalWorkStatus(
 
 /** A goal's status in words, for its mark's tooltip and name. */
 export function goalWorkStatusText(
-  row: Pick<InitiativeGoalRow, "goal" | "status" | "runtime">,
+  row: Pick<InitiativeGoalRow, "goal" | "status" | "runtime"> & Pick<GoalBriefRow, "assignments">,
   status: WorkStatus,
 ) {
   const { word } = WORK_STATUS[status];
@@ -491,7 +574,7 @@ export function goalWorkStatusText(
     }
     case "blocked":
     case "paused":
-      return halted ? `${word}: ${halted.reason}` : word;
+      return halted ? `${word}: ${halted.reason}` : (goalStop(row)?.text ?? word);
     case "open":
       return row.runtime.unknown > 0
         ? `${word}, and nobody is known to be working on it`
@@ -533,6 +616,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const notedAt = goal.notesEditedAt;
   const halted = goalReason(goal);
   const stopped = recorded === "blocked" || recorded === "paused";
+  const stop = threads.length > 0 ? null : goalStop(row);
   const later = workers.filter((worker) => {
     const at = outdatesAt(worker);
     return at !== null && (lead === "" || notedAt === null || Date.parse(at) > Date.parse(notedAt));
@@ -548,7 +632,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const haltedAfter =
     stopped && ended !== undefined && time(goal.statusChangedAt) >= time(ended.at);
   const ran =
-    closed || ended === undefined || haltedAfter
+    closed || ended === undefined || haltedAfter || stop
       ? null
       : {
           title: ended.title,
@@ -577,7 +661,9 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
           : line(unknown, null, true)
         : unknown === null && asks.some(({ kind }) => kind !== "question")
           ? line("Waiting on you")
-          : line(unknown ?? sentence(["Nothing is running", archived, empty]), null, true);
+          : stop
+            ? line(stop.text, stop.at)
+            : line(unknown ?? sentence(["Nothing is running", archived, empty]), null, true);
   const age = notedAt === null ? 0 : context.now - Date.parse(notedAt);
   const overtaken = later.length > 0 || goalStale(goal, row.activityAt, context.now);
   // Unless something runs, no note describes now, so it reads as the last one with its age.
@@ -638,7 +724,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
     failed,
     required,
     mixed: checksDiffer(checks),
-    parts: { done: parts.filter((part) => part.status === "done").length, total: parts.length },
+    parts: { done: parts.filter(goalSettled).length, total: parts.length },
     /** Nothing at all is recorded, which one line says better than three. */
     blank:
       !closed &&

@@ -200,6 +200,7 @@ function render(
         historyCursor: state.historyCursor,
         loading: state.loading,
         error: null,
+        connected: true,
         onLoadEarlier: model.onLoadEarlier,
         onLoadThrough: () => {},
       },

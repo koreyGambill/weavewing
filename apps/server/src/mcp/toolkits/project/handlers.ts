@@ -4,6 +4,7 @@ import {
   ThreadId,
   OrchestratorMcpFailure,
   ProjectId,
+  projectCreateHasDefaults,
 } from "@weave/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -11,7 +12,10 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  isOrchestratorCommandRejectedError,
+  OrchestratorRuntimeModeAboveCeilingError,
+} from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
@@ -285,7 +289,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 initialMessage: {
                   origin:
                     caller === undefined
-                      ? { kind: "system", event: "agent API" }
+                      ? McpInvocationContext.clientOrigin(scope.client)
                       : {
                           kind: "thread",
                           event: "message",
@@ -304,7 +308,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           creationSource: "mcp",
           ...(linkOrigin === undefined ? {} : { linkOrigin }),
           // Kept only alongside linkOrigin: thread.create drops it otherwise.
-          ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+          ...(input.delegatedFrom !== undefined &&
+          McpInvocationContext.clientSpeaksFor(scope, input.delegatedFrom.environmentId)
+            ? { delegatedFrom: input.delegatedFrom }
+            : {}),
         }).pipe(
           Effect.mapError((error) => {
             if (error._tag === "AttachmentClaimError") {
@@ -329,7 +336,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               });
             }
             // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-            if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
+            if (
+              error._tag === "ThreadLaunchError" &&
+              (isAboveCeilingError(error.cause) ||
+                (isOrchestratorCommandRejectedError(error.cause) &&
+                  error.cause.detail !== undefined))
+            ) {
               return new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message: error.cause.message,
@@ -378,12 +390,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
-          // Only updates record model defaults; reject defaults that creation would silently drop.
-          if (
-            input.scripts !== undefined ||
-            input.createWorkspaceRootIfMissing !== undefined ||
-            input.defaultModelSelection !== undefined
-          )
+          if (projectCreateHasDefaults(input) || input.createWorkspaceRootIfMissing !== undefined)
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
               message:
@@ -411,6 +418,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...project,
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
+        }
+        if (projectCreateHasDefaults(input)) {
+          yield* McpToolAccess.environmentWriteAccess("change project defaults");
         }
         const commandId = yield* newCommandId();
         return yield* projects

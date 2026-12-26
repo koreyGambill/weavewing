@@ -88,6 +88,7 @@ import {
   deriveEffectiveComposerModelState,
   checkoutPullRequestUrlToLink,
   clearComposerDraftsEnvironment,
+  countUnsentDrafts,
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
   finalizePromotedDraftThreadByRef,
@@ -1057,6 +1058,206 @@ describe("composerDraftStore context persistence", () => {
   });
 });
 
+describe("composerDraftStore in several windows", () => {
+  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("shared-thread"));
+  type DraftModule = typeof import("./composerDraftStore");
+
+  // Each window has its own module, over one storage.
+  async function withWindows(
+    count: number,
+    run: (windows: {
+      readonly modules: ReadonlyArray<DraftModule>;
+      readonly prompts: () => ReadonlyArray<string | undefined>;
+      /** Lets the pending save land and tells every window about it. */
+      readonly settle: () => Promise<void>;
+    }) => Promise<void>,
+  ) {
+    vi.stubGlobal("localStorage", createMemoryStorage());
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    const notify = () =>
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
+      );
+    try {
+      const modules: DraftModule[] = [];
+      for (let index = 0; index < count; index += 1) {
+        vi.resetModules();
+        modules.push(await import("./composerDraftStore"));
+      }
+      await run({
+        modules,
+        prompts: () =>
+          modules.map(
+            (module) => module.useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt,
+          ),
+        settle: async () => {
+          await vi.advanceTimersByTimeAsync(300);
+          notify();
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  }
+
+  it("follows a change unless it typed itself, and empties everywhere when one of three sends", async () => {
+    await withWindows(3, async ({ modules, prompts, settle }) => {
+      const [first, second, third] = modules as [DraftModule, DraftModule, DraftModule];
+      const cleared = [first, second].map((module) => {
+        const listener = vi.fn();
+        module.subscribeComposerDraftClearedElsewhere(listener);
+        return listener;
+      });
+      first.useComposerDraftStore.getState().setPrompt(threadRef, "ship it");
+      await settle();
+      expect(prompts()).toEqual(["ship it", "ship it", "ship it"]);
+
+      third.useComposerDraftStore.getState().setPrompt(threadRef, "ship it now");
+      await settle();
+      expect(prompts()).toEqual(["ship it", "ship it now", "ship it now"]);
+
+      // What a send does to the draft.
+      third.useComposerDraftStore.getState().clearComposerContent(threadRef);
+      await settle();
+      expect(prompts()).toEqual([undefined, undefined, undefined]);
+      for (const listener of cleared) {
+        expect(listener).toHaveBeenCalledExactlyOnceWith(scopedThreadKey(threadRef));
+      }
+
+      // The emptied windows must not save the sent text again.
+      await settle();
+      vi.resetModules();
+      const reloaded = await import("./composerDraftStore");
+      expect(reloaded.useComposerDraftStore.getState().getComposerDraft(threadRef)).toBeNull();
+    });
+  });
+
+  it("empties when the other window deletes the text", async () => {
+    await withWindows(2, async ({ modules, prompts, settle }) => {
+      const [first] = modules as [DraftModule, DraftModule];
+      first.useComposerDraftStore.getState().setPrompt(threadRef, "never mind");
+      await settle();
+      expect(prompts()[1]).toBe("never mind");
+      first.useComposerDraftStore.getState().setPrompt(threadRef, "");
+      await settle();
+      expect(prompts()[1] ?? "").toBe("");
+    });
+  });
+
+  it("keeps text changed here when the other window sends", async () => {
+    await withWindows(2, async ({ modules, prompts, settle }) => {
+      const [first, second] = modules as [DraftModule, DraftModule];
+      first.useComposerDraftStore.getState().setPrompt(threadRef, "ship it");
+      await settle();
+      first.useComposerDraftStore.getState().clearComposerContent(threadRef);
+      await vi.advanceTimersByTimeAsync(200);
+      second.useComposerDraftStore.getState().setPrompt(threadRef, "ship it, but check first");
+      await vi.advanceTimersByTimeAsync(100);
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
+      );
+      expect(prompts()[1]).toBe("ship it, but check first");
+      await settle();
+      expect(prompts()[1]).toBe("ship it, but check first");
+    });
+  });
+
+  it.each([
+    { does: "saves its older version", prompt: "an older thought", saved: "an older thought" },
+    { does: "clears its older version", prompt: "", saved: "typed here and saved" },
+  ])(
+    "keeps text typed and saved here when a window that never saw it $does",
+    async ({ prompt, saved }) => {
+      await withWindows(2, async ({ modules, prompts, settle }) => {
+        const [first, second] = modules as [DraftModule, DraftModule];
+        // An unsaved picture stops the first window from following.
+        first.useComposerDraftStore.getState().setPrompt(threadRef, "older thought");
+        first.useComposerDraftStore.getState().addImage(
+          threadRef,
+          first.hydrateImagesFromPersisted([
+            {
+              id: "unsaved",
+              name: "unsaved.png",
+              mimeType: "image/png",
+              sizeBytes: 1,
+              dataUrl: "data:image/png;base64,YQ==",
+            },
+          ])[0]!,
+        );
+        await settle();
+        second.useComposerDraftStore.getState().setPrompt(threadRef, "typed here and saved");
+        await settle();
+        expect(prompts()).toEqual(["older thought", "typed here and saved"]);
+
+        if (prompt === "") first.useComposerDraftStore.getState().clearComposerContent(threadRef);
+        else first.useComposerDraftStore.getState().setPrompt(threadRef, prompt);
+        await settle();
+        expect(prompts()[1]).toBe("typed here and saved");
+        const stored = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!);
+        expect(stored.state.draftsByThreadKey[scopedThreadKey(threadRef)].prompt).toBe(saved);
+      });
+    },
+  );
+
+  it("keeps an open edit of a queued message when the other window saves it", async () => {
+    await withWindows(2, async ({ modules, settle }) => {
+      const [first, second] = modules as [DraftModule, DraftModule];
+      const editDraft = first.queuedRunEditDraftId(threadRef, "run-queued");
+      const secondStore = second.useComposerDraftStore;
+      secondStore.getState().setPrompt(editDraft, "queued text");
+      await settle();
+      vi.resetModules();
+      const third = await import("./composerDraftStore");
+      third.useComposerDraftStore.getState().clearComposerContent(editDraft);
+      await settle();
+      expect(secondStore.getState().getComposerDraft(editDraft)?.prompt).toBe("queued text");
+    });
+  });
+
+  it("keeps a draft whose picture is not saved yet", async () => {
+    await withWindows(2, async ({ modules, prompts, settle }) => {
+      const [first, second] = modules as [DraftModule, DraftModule];
+      first.useComposerDraftStore.getState().setPrompt(threadRef, "look at this");
+      await settle();
+      const image = second.hydrateImagesFromPersisted([
+        {
+          id: "unsaved",
+          name: "unsaved.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+          dataUrl: "data:image/png;base64,YQ==",
+        },
+      ])[0]!;
+      second.useComposerDraftStore.getState().addImage(threadRef, image);
+      first.useComposerDraftStore.getState().clearComposerContent(threadRef);
+      await settle();
+      expect(prompts()[1]).toBe("look at this");
+      expect(
+        second.useComposerDraftStore.getState().getComposerDraft(threadRef)?.images,
+      ).toHaveLength(1);
+    });
+  });
+
+  it("waits for a word still in the input method, then keeps it", async () => {
+    await withWindows(2, async ({ modules, prompts, settle }) => {
+      const [first, second] = modules as [DraftModule, DraftModule];
+      first.useComposerDraftStore.getState().setPrompt(threadRef, "計画");
+      await settle();
+      window.dispatchEvent(new Event("compositionstart"));
+      first.useComposerDraftStore.getState().clearComposerContent(threadRef);
+      await settle();
+      expect(prompts()[1]).toBe("計画");
+      window.dispatchEvent(new Event("compositionend"));
+      second.useComposerDraftStore.getState().setPrompt(threadRef, "計画書");
+      await vi.advanceTimersByTimeAsync(100);
+      expect(prompts()[1]).toBe("計画書");
+    });
+  });
+});
+
 describe("composerDraftStore thread contexts", () => {
   const threadId = ThreadId.make("thread-with-context");
   const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
@@ -1285,7 +1486,13 @@ describe("composerDraftStore project draft thread mapping", () => {
         ]),
       });
 
+      // The new thread's draft and the thread's are one, and an untouched one does not count.
+      store.setPrompt(scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("untouched")), " ");
+      expect(countUnsentDrafts(TEST_ENVIRONMENT_ID)).toBe(1);
+      expect(countUnsentDrafts(OTHER_TEST_ENVIRONMENT_ID)).toBe(1);
       clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
+      expect(countUnsentDrafts(TEST_ENVIRONMENT_ID)).toBe(0);
+      expect(countUnsentDrafts(OTHER_TEST_ENVIRONMENT_ID)).toBe(1);
 
       const next = useComposerDraftStore.getState();
       expect([...next.rewindingThreadKeys]).toEqual([

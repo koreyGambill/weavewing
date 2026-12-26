@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadProjection } from "@weave/contracts";
+import type { OrchestrationV2ClientThreadProjection } from "@weave/contracts";
 import * as Option from "effect/Option";
 
 import { EMPTY_THREAD_HISTORY_META, type ThreadHistoryMeta } from "./threadHistoryMerge.ts";
@@ -6,7 +6,7 @@ import { EMPTY_THREAD_HISTORY_META, type ThreadHistoryMeta } from "./threadHisto
 export type EnvironmentThreadStatus = "empty" | "cached" | "synchronizing" | "live" | "deleted";
 
 export interface EnvironmentThreadState {
-  readonly data: Option.Option<OrchestrationV2ThreadProjection>;
+  readonly data: Option.Option<OrchestrationV2ClientThreadProjection>;
   readonly status: EnvironmentThreadStatus;
   readonly error: Option.Option<string>;
   /**
@@ -16,6 +16,8 @@ export interface EnvironmentThreadState {
   readonly history: ThreadHistoryMeta;
   /** The last server sequence `data` reflects, so readers can tell a write has landed without searching paged-out history. */
   readonly sequence: number;
+  /** Whether the server sent the latest part anew or only what was missed. Absent until it did. */
+  readonly loaded?: "snapshot" | "resumed";
 }
 
 export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {

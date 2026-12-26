@@ -11,6 +11,7 @@ export default Effect.gen(function* () {
       FROM orchestration_events AS created
       WHERE created.aggregate_kind = 'project'
         AND created.event_type = 'project.created'
+        AND json_valid(created.payload_json)
         AND json_type(created.payload_json, '$.defaultModelSelection') IS NOT NULL
         AND json_type(created.payload_json, '$.defaultModelSelection') <> 'null'
         AND NOT EXISTS (
@@ -19,7 +20,9 @@ export default Effect.gen(function* () {
           WHERE configured.aggregate_kind = 'project'
             AND configured.stream_id = created.stream_id
             AND configured.event_type = 'project.meta-updated'
-            AND json_type(configured.payload_json, '$.defaultModelSelection') IS NOT NULL
+            AND CASE WHEN json_valid(configured.payload_json)
+              THEN json_type(configured.payload_json, '$.defaultModelSelection') IS NOT NULL
+              ELSE 1 END
         )
     )
     UPDATE projection_projects
@@ -36,6 +39,7 @@ export default Effect.gen(function* () {
     )
     WHERE created.aggregate_kind = 'project'
       AND created.event_type = 'project.created'
+      AND json_valid(created.payload_json)
       AND json_type(created.payload_json, '$.defaultModelSelection') IS NOT NULL
       AND json_type(created.payload_json, '$.defaultModelSelection') <> 'null'
       AND NOT EXISTS (
@@ -44,7 +48,9 @@ export default Effect.gen(function* () {
         WHERE configured.aggregate_kind = 'project'
           AND configured.stream_id = created.stream_id
           AND configured.event_type = 'project.meta-updated'
-          AND json_type(configured.payload_json, '$.defaultModelSelection') IS NOT NULL
+        AND CASE WHEN json_valid(configured.payload_json)
+          THEN json_type(configured.payload_json, '$.defaultModelSelection') IS NOT NULL
+          ELSE 1 END
       )
   `;
 });

@@ -4,6 +4,7 @@ import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
   goalFinished,
   goalNeed,
+  goalSettled,
   goalReason,
   goalStripCounts,
   initiativeGoals,
@@ -71,11 +72,11 @@ export function initiativeSection<T extends Parameters<typeof initiativeGoals>[3
 ) {
   const rows = initiativeGoals(projection, environmentId, initiative, threads, scope);
   const counts = goalStripCounts(rows);
-  const done = rows.filter(({ goal }) => goal.status === "done").length;
+  const done = rows.filter(({ goal }) => goal.status === "done" && goalSettled(goal)).length;
   const dropped = rows.length - counts.open - done;
   const closed = goalFinished(initiative.status);
   const members = rows
-    .filter(({ goal }) => !goalFinished(goal.status))
+    .filter(({ goal }) => !goalSettled(goal))
     .flatMap(({ assignments }) => assignments.filter(({ relation }) => relation === "member"));
   const activity = closed
     ? null
@@ -90,7 +91,10 @@ export function initiativeSection<T extends Parameters<typeof initiativeGoals>[3
             ? "Queued or waiting"
             : members.length > 0
               ? "Idle"
-              : "No threads linked";
+              : // Members are those of open goals; a finished goal can still have threads.
+                rows.length > 0 && counts.open === 0
+                ? null
+                : "No threads linked";
   return {
     key: initiativeKey(environmentId, initiative),
     initiative,
@@ -150,9 +154,8 @@ export function filterInitiatives(
     const rows = section.rows.filter((row) => {
       const { goal, runtime } = row;
       if (!nameMatches && !matchesGoal(row, query)) return false;
-      if (filter === "finished") return section.closed || goalFinished(goal.status);
-      if (filter === "working")
-        return !goalFinished(goal.status) && runtime.running + runtime.starting > 0;
+      if (filter === "finished") return section.closed || goalSettled(goal);
+      if (filter === "working") return !goalSettled(goal) && runtime.running + runtime.starting > 0;
       return true;
     });
     if (rows.length === 0 && (!nameMatches || (filter === "finished" && !section.closed)))

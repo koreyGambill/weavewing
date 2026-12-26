@@ -1,4 +1,9 @@
-import { goalBrief, goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
+import {
+  goalAsks,
+  goalBrief,
+  goalWorkStatus,
+  goalWorkStatusText,
+} from "@weave/client-runtime/goal-brief";
 import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import { cn, randomUUID } from "../../lib/utils";
 import { ChevronDownIcon, CircleCheckIcon, ClockIcon, MoreHorizontalIcon } from "lucide-react";
@@ -7,6 +12,7 @@ import { GroupId, type EnvironmentId, type Group } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { goalContextRecord } from "@weave/shared/composerContextReferences";
+import { useAtomValue } from "@effect/atom-react";
 import { useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -46,10 +52,16 @@ import {
 import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { GoalPage } from "./GoalPage";
+import { useOpenAsk } from "./GoalAnswers";
 import { GoalRequestSummary } from "./GoalRequestList";
 import { LiveElapsed, ThreadLink } from "./GoalAssignments";
 import { ReviewMark } from "./ReviewMark";
-import { useArchivedGoalThreads, useGoalMutation, useLiveShellEnvironments } from "./state";
+import {
+  goalPlansOnAtom,
+  useArchivedGoalThreads,
+  useGoalMutation,
+  useLiveShellEnvironments,
+} from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
 export function GoalEditor({
@@ -285,10 +297,8 @@ export function GoalRow({
   /** A finished goal shown dimmed only because an open subgoal sits beneath it. */
   context?: boolean;
 }) {
-  const { goal, links, activityAt, status, requests, unavailable, unreadable } = row;
+  const { goal, links, activityAt, status, unavailable, unreadable } = row;
   const doubts = { environmentId, unreadable, unavailable, links };
-  // The summary after the name speaks the status itself for these, so it is not said twice.
-  const summarized = requests.length > 0 || status.kind === "marked";
   const now = minuteTickMs(useNowMinute());
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
@@ -306,6 +316,7 @@ export function GoalRow({
   });
   const citeTarget = useGoalCiteTarget(environmentId);
   const [addingSubgoal, setAddingSubgoal] = useState(false);
+  const plansOn = useAtomValue(goalPlansOnAtom(environmentId));
   const groupId = goal.id;
   const halted = goalReason(goal);
   const closed = status.kind === "done" || status.kind === "dropped";
@@ -369,6 +380,16 @@ export function GoalRow({
               <MenuItem disabled={mutation.pending} onClick={() => setEditing(true)}>
                 Edit
               </MenuItem>
+              {plansOn && (goal.plan?.phases.length ?? 0) > 0 && (
+                <MenuItem
+                  disabled={mutation.pending}
+                  onClick={() =>
+                    void mutation.change({ type: "group.set-plan", groupId, phases: [] })
+                  }
+                >
+                  Clear plan
+                </MenuItem>
+              )}
               {!closed && (
                 <MenuItem disabled={mutation.pending} onClick={() => setAddingSubgoal(true)}>
                   Add part
@@ -571,11 +592,18 @@ export function GoalRow({
     </GoalPage>
   );
   const current = goalNow(row);
+  const openAsk = useOpenAsk();
   const workStatus = brief?.status ?? goalWorkStatus(row, { threads, live });
   const workStatusText = goalWorkStatusText(row, workStatus);
   if (line) {
     const depth = line.attribution ? 0 : row.depth;
-    const hideSummary = summarized && (current.kind === "note" || current.kind === "idle");
+    const asks = line.expanded ? [] : goalAsks(row, { threads, live });
+    // The summary after the name speaks the status itself for these, so it is not said twice.
+    const hideSummary =
+      (asks.length > 0 || status.kind === "marked") &&
+      (current.kind === "note" ||
+        current.kind === "idle" ||
+        (asks.length > 0 && current.kind === "needs you"));
     return (
       <li className="relative list-none text-sm" style={goalIndent(depth)}>
         <GoalGuides depth={depth} />
@@ -598,7 +626,7 @@ export function GoalRow({
             <span
               className={cn(
                 "max-w-full shrink-0 wrap-anywhere font-medium select-text",
-                closed ? "text-muted-foreground" : "text-foreground/85",
+                closed && workStatus !== "broken" ? "text-muted-foreground" : "text-foreground/85",
               )}
             >
               {goal.name}
@@ -609,7 +637,16 @@ export function GoalRow({
               {!line.expanded && (
                 <>
                   <ReviewMark environmentId={environmentId} goals={[goal]} goalId={groupId} />
-                  <GoalRequestSummary {...{ status, requests, doubts }} need={goalNeed(goal)} />
+                  {workStatus === "broken" && (
+                    <Badge size="sm" variant="error">
+                      No longer holds
+                    </Badge>
+                  )}
+                  <GoalRequestSummary
+                    {...{ status, asks, doubts }}
+                    need={goalNeed(goal)}
+                    onOpen={openAsk}
+                  />
                   {!hideSummary && (
                     <Tooltip>
                       <TooltipTrigger

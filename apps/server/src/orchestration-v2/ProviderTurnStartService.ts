@@ -14,6 +14,12 @@ import {
 import * as NodeOS from "node:os";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
+import {
+  continuedRunId,
+  everyMessage,
+  numberedTurnOrigins,
+  turnInputMessageIds,
+} from "@weave/shared/messageReactions";
 import { settingsForThread } from "@weave/shared/serverSettings";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
@@ -105,7 +111,8 @@ import {
   conversationTurns,
   makeBriefUpkeepDeliveries,
 } from "./briefUpkeep.ts";
-import { heldResults, heldResultsContext } from "./heldResults.ts";
+import { readContinuedRuns } from "./continuedRuns.ts";
+import { heldResultKey, heldResults, heldResultsContext } from "./heldResults.ts";
 import {
   handoffSizing,
   type HandoffSizing,
@@ -549,6 +556,8 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
+    /** Asked right before the agent opens. On false, nothing opens and the caller ends the run. */
+    readonly mayOpen?: Effect.Effect<boolean>;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -625,7 +634,27 @@ export const layer: Layer.Layer<
     const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
     const upkeepDeliveries = makeBriefUpkeepDeliveries();
     /** Tasks whose held results a lead was told of. After a restart it may hear of one again. */
-    const toldHeldResults = new Set<NodeId>();
+    const toldHeldResults = new Set<string>();
+    /** Drops claimed tasks whose wake message exists: that message brings the lead their result. */
+    const withoutSentResults = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      tasks: ReturnType<typeof heldResults>,
+    ) {
+      const runIds = tasks.flatMap((task) =>
+        task.completionDelivery?.state === "claimed" && task.runId !== null ? [task.runId] : [],
+      );
+      if (runIds.length === 0) return tasks;
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], { runIds });
+      const reserved = runs.flatMap((run) => run.delegatedCompletion?.delivery ?? []);
+      const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+        messageIds: reserved.map((delivery) => delivery.messageId),
+      });
+      const sentIds = new Set(messages.map((message) => message.id));
+      const sentTasks = new Set(
+        reserved.flatMap((delivery) => (sentIds.has(delivery.messageId) ? delivery.taskIds : [])),
+      );
+      return tasks.filter((task) => !sentTasks.has(task.id));
+    });
     const documentDeliveries = new Map<
       OrchestrationV2ProviderThread["id"],
       { scope: string; receipts: readonly RetainedDelivery[]; nextOffset: number }
@@ -1604,6 +1633,7 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly willRetry?: boolean;
+        readonly mayOpen?: Effect.Effect<boolean>;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
@@ -1977,6 +2007,7 @@ export const layer: Layer.Layer<
         run,
         checkpointScope,
       });
+      if (input.mayOpen !== undefined && !(yield* input.mayOpen)) return;
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
@@ -3467,7 +3498,7 @@ export const layer: Layer.Layer<
                     ),
                   );
             const noteHeld = Effect.sync(() => {
-              for (const { id } of deliveredHeld) toldHeldResults.add(id);
+              for (const task of deliveredHeld) toldHeldResults.add(heldResultKey(task));
             });
             const onPromptRead =
               deliveredHeld.length === 0
@@ -3742,10 +3773,32 @@ export const layer: Layer.Layer<
         const text = projectComposerContextForProvider({
           text: input.text,
           records: input.context?.records ?? [],
+          attachments: input.attachments,
         });
         return available.questions ? withTrackedAnswerContext(text, input, tracked) : text;
       };
       const heading = inputHeading(inputMessages);
+      // Where a turn goes on in this run, the messages it already read keep their numbers.
+      const readIds =
+        continuedRunId(run) === undefined
+          ? []
+          : turnInputMessageIds(
+              run,
+              yield* readContinuedRuns(run, (fields, filter) =>
+                projectionStore.getThreadRecords(projection.thread.id, fields, filter),
+              ).pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause }))),
+            );
+      const earlierIds = (readIds ?? []).filter((id) => id !== run.userMessageId);
+      const earlier =
+        earlierIds.length === 0
+          ? new Map<MessageId, OrchestrationV2ConversationMessage>()
+          : yield* projectionStore
+              .getMessagesById(projection.thread.id, earlierIds)
+              .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
+      const earlierMessages =
+        readIds === undefined ? undefined : everyMessage(earlierIds, (id) => earlier.get(id));
+      const originIndex =
+        earlierMessages === undefined ? null : numberedTurnOrigins(earlierMessages).length + 1;
       const renderInput = (text: string) =>
         inputMessages.length > 1
           ? text
@@ -3753,7 +3806,7 @@ export const layer: Layer.Layer<
               providerMessage.origin ?? { kind: "user" },
               text,
               receivingEnvironmentId,
-              1,
+              originIndex,
               run.ordinal === 1,
             );
       const userText =
@@ -3862,6 +3915,7 @@ export const layer: Layer.Layer<
             .getThreadRecords(projection.thread.id, ["subagents"], { omitSettledSubagents: true })
             .pipe(
               Effect.map(({ subagents }) => heldResults(subagents, toldHeldResults)),
+              Effect.flatMap((tasks) => withoutSentResults(projection.thread.id, tasks)),
               Effect.catch((error) =>
                 Effect.logWarning("Could not read held results for the turn", error).pipe(
                   Effect.as([]),

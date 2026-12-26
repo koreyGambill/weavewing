@@ -1,4 +1,8 @@
-import { pasteTextToFocusComposer, shouldRedirectInputToComposer } from "./composerFocusRedirect";
+import {
+  pasteFilesToFocusComposer,
+  pasteTextToFocusComposer,
+  shouldRedirectInputToComposer,
+} from "./composerFocusRedirect";
 import { readPastedComposerContext } from "../composerInlineTokenPaste";
 import { isPasteAsTextShortcut } from "@weave/client-runtime/text-paste";
 import { useContext, useEffect, useRef } from "react";
@@ -34,6 +38,15 @@ export function usePasteToFocusComposer(
       if (isOutgoing() || isCommandPaletteOpen() || isInSideChatPane(event.target)) return;
       if (getTerminalFocusOwner() !== null) return;
       if (composerRef.current?.isModelPickerOpen()) return;
+      const attachments = pasteFilesToFocusComposer(event);
+      if (attachments !== null && composerRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (attachments.folders.length > 0)
+          composerRef.current.addDroppedFolders(attachments.folders);
+        if (attachments.files.length > 0) composerRef.current.addDroppedFiles(attachments.files);
+        return;
+      }
       const text = pasteTextToFocusComposer(event);
       const clipboardData = event.clipboardData;
       if (text === null || clipboardData === null) return;

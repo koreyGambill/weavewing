@@ -54,7 +54,10 @@ import {
   type TurnItemId,
 } from "@weave/contracts";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
-import { delegatedTaskProgress } from "@weave/provider-core/server/subagentProjection";
+import {
+  delegatedTaskProgress,
+  subagentReportOnItsWay,
+} from "@weave/provider-core/server/subagentProjection";
 import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@weave/shared/threadTranscript";
 import {
@@ -157,7 +160,13 @@ export function withCreationProvenance(
       return { ...command, ...provenance };
     case "queued-message.promote-to-steer":
     case "queued-run.edit":
+    case "runtime-request.respond":
       return { ...command, byUser: provenance.createdBy === "user" };
+    case "thread.stop":
+    case "run.interrupt": {
+      const { byUserAt: _byUserAt, ...rest } = command;
+      return { ...rest, byUser: provenance.createdBy === "user" };
+    }
     case "delegated_task.request": {
       const { developmentEnvironment: _developmentEnvironment, ...rest } = command;
       return { ...rest, ...provenance };
@@ -628,7 +637,7 @@ export interface ThreadManagementServiceShape {
    * its turn as interrupted. Never kills a process other working threads share.
    */
   readonly forceStopThread: (
-    input: OrchestrationV2ForceStopThreadInput,
+    input: OrchestrationV2ForceStopThreadInput & { readonly byUser?: boolean },
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
   /**
    * Replaces a Claude thread's tool overrides and reloads its session so the next turn resumes
@@ -676,6 +685,7 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
+    readonly byUserAt?: DateTime.Utc | undefined;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -726,13 +736,19 @@ export function latestRun(
   return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
 
-function latestRestartContinuation(
+/** The run in which the turn of `run` goes on after a restart or a context rewind. */
+function latestContinuation(
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: OrchestrationV2Run,
 ): OrchestrationV2Run {
   let current = run;
   for (let hops = 0; hops < runs.length; hops++) {
-    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    const next = runs.find(
+      (candidate) =>
+        candidate.restartContinuationOfRunId === current.id ||
+        // Stopping the turn that rewound ends it; its continuation waits for the user to resume.
+        (candidate.contextRewindOfRunId === current.id && current.status === "completed"),
+    );
     if (next === undefined) break;
     current = next;
   }
@@ -1189,7 +1205,8 @@ const make = Effect.gen(function* () {
     if (
       message === undefined ||
       run === undefined ||
-      (turnItem === null && run.status !== "queued")
+      // The timeline item of a notification names no message, so none is found for it.
+      (turnItem === null && run.status !== "queued" && message.notification === undefined)
     ) {
       return yield* new ThreadManagementDurableRunProjectionError({
         threadId: input.threadId,
@@ -1208,13 +1225,19 @@ const make = Effect.gen(function* () {
       );
     const delivery: ThreadManagementSendResult["delivery"] = restartedAsNextTurn
       ? "restarted"
-      : turnItem === null || turnItem.inputIntent === "queued_turn"
-        ? "queued"
-        : turnItem.inputIntent === "turn_start"
-          ? "started"
-          : mode === "restart"
-            ? "restarted"
-            : "steered";
+      : turnItem === null
+        ? run.status === "queued"
+          ? "queued"
+          : run.userMessageId === message.id
+            ? "started"
+            : "steered"
+        : turnItem.inputIntent === "queued_turn"
+          ? "queued"
+          : turnItem.inputIntent === "turn_start"
+            ? "started"
+            : mode === "restart"
+              ? "restarted"
+              : "steered";
     return { dispatch: dispatched, projection, message, run, turnItem, delivery };
   });
 
@@ -1285,12 +1308,7 @@ const make = Effect.gen(function* () {
       );
     const trackTask = (task: OrchestrationV2ThreadProjection["subagents"][number]) => {
       track(`task:${task.id}`, isOrchestrationV2WorkActive(task.status));
-      track(
-        `delivery:${task.id}`,
-        task.status !== "idle" &&
-          (task.completionDelivery?.state === "pending" ||
-            task.completionDelivery?.state === "claimed"),
-      );
+      track(`delivery:${task.id}`, task.status !== "idle" && subagentReportOnItsWay(task));
     };
     const trackBackground = (thread: OrchestrationV2ThreadProjection["providerThreads"][number]) =>
       track(
@@ -1316,10 +1334,29 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           runId: selectedRun.id,
         });
-      const run = latestRestartContinuation(records.runs, original);
-      awaitedRunId = run.id;
+      const latest = latestContinuation(records.runs, original);
+      // Stop between a context rewind and its continuation holds the continuation and records the
+      // stop on the run that rewound, so the turn ended there. Held for another reason, it waits.
+      const rewoundRunId = latest.contextRewindOfRunId;
+      const stopped =
+        latest.id !== original.id &&
+        rewoundRunId !== undefined &&
+        latest.status === "queued" &&
+        latest.queueHeld === true &&
+        (yield* orchestrator
+          .getThreadRecords(input.threadId, ["turnItems"], {
+            turnItemRunId: rewoundRunId,
+            turnItemTypes: ["run_interrupt_request"],
+          })
+          .pipe(Effect.mapError(loadError))).turnItems.some(
+          (item) => item.runId === rewoundRunId && item.type === "run_interrupt_request",
+        );
+      const run = stopped ? { ...latest, status: "interrupted" as const } : latest;
+      awaitedRunId = stopped ? original.id : run.id;
       const continuationPending =
-        isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
+        !stopped &&
+        isTerminalRunStatus(run.status) &&
+        (yield* orchestrator.restartContinuationPending(run));
       if (continuationPending) yield* watchContinuation(run);
       if (untilDelegatedWorkSettled) {
         monitorRuns.clear();
@@ -1391,6 +1428,7 @@ const make = Effect.gen(function* () {
               event.type === "thread.deleted" ||
               (event.type === "run.updated" &&
                 (event.payload.id === selectedRun.id ||
+                  event.payload.contextRewindOfRunId !== undefined ||
                   event.payload.restartContinuationOfRunId !== undefined))
             );
           const before = pending.size;
@@ -1770,6 +1808,7 @@ const make = Effect.gen(function* () {
                 threadId: input.threadId,
                 runId: run.id,
                 reason: FORCE_STOP_REASON,
+                ...(input.byUser ? { byUser: true } : {}),
               })
             : orchestrator.dispatch({
                 type: "thread.background-work.settle",
@@ -1778,6 +1817,7 @@ const make = Effect.gen(function* () {
                 providerThreadId: providerTurn.providerThreadId,
                 providerTurnId: providerTurn.id,
                 reason: FORCE_STOP_REASON,
+                ...(input.byUser ? { byUser: true } : {}),
               });
       }
       const ownProviderThreadIds = records.providerThreads.flatMap((providerThread) =>
@@ -2284,9 +2324,15 @@ const make = Effect.gen(function* () {
         threadId,
         stopDelegatedTasks: false,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.byUserAt === undefined ? {} : { byUserAt: input.byUserAt }),
       }).pipe(
         Effect.andThen(
-          stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason }),
+          stopDelegatedTasks({
+            threadId,
+            commandId: input.commandId,
+            reason: input.reason,
+            byUserAt: input.byUserAt,
+          }),
         ),
         Effect.catch((error) =>
           Effect.logWarning("Unable to stop a delegated task", {

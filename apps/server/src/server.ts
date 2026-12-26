@@ -178,6 +178,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as CodexManagedTokenBroker from "./provider/CodexManagedTokenBroker.ts";
 import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import * as CalendarService from "./calendar/CalendarService.ts";
+import * as DeletedPostPages from "./notifications/DeletedPostPages.ts";
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as WaitingItems from "./waitingItems/WaitingItems.ts";
 import * as ThreadRecordDrafts from "./threadRecord/ThreadRecordDrafts.ts";
@@ -888,6 +889,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadReplies.ThreadReplies.pipe(Effect.flatMap((replies) => replies.start())),
   ),
+  DeletedPostPages.layer.pipe(Layer.provide(layerPersistence)),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(

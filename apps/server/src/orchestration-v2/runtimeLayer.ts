@@ -7,6 +7,7 @@ import * as MonitoringRunner from "../monitoring/MonitoringRunner.ts";
 import * as MonitoringDialogue from "../monitoring/MonitoringDialogue.ts";
 import * as MonitoringDelivery from "../monitoring/MonitoringDelivery.ts";
 import * as MonitoringFollowup from "../monitoring/MonitoringFollowup.ts";
+import * as LibrarySearch from "../threadWorkspace/LibrarySearch.ts";
 import * as LinkIndex from "../threadWorkspace/LinkIndex.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
 import * as ThreadInsights from "../threadInsights/ThreadInsights.ts";
@@ -608,6 +609,7 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerOrchestratorProvided, ProjectionStore.layer)),
   ),
   LinkIndex.layerWorker.pipe(
+    Layer.provideMerge(LibrarySearch.layer),
     Layer.provideMerge(LinkIndex.layer),
     Layer.provide(layerEventInfrastructure),
   ),

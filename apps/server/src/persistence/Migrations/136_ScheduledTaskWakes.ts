@@ -8,6 +8,7 @@ export default Effect.gen(function* () {
   const agentOneOff = sql`created_by = 'agent'
     AND thread_id IS NOT NULL
     AND thread_mode = 'continue'
+    AND json_valid(schedule_json)
     AND (json_extract(schedule_json, '$.type') = 'once'
       OR json_extract(schedule_json, '$.wakeWhen') IS NOT NULL)
     AND grant_json IS NULL

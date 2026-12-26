@@ -2,6 +2,8 @@ import { threadBackgroundWorkHoldsCompletion } from "@weave/shared/orchestration
 import type { GroupMembership } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 
+import { goalBroken, goalSettled, type GoalState } from "./goalState.ts";
+
 /** The thread fields that say what a goal's assigned thread is doing now. */
 export type AssignmentThread = Pick<EnvironmentThreadShell, "runtime" | "updatedAt"> &
   Partial<
@@ -212,16 +214,13 @@ export function assignmentSections<A extends { state: AssignmentState }>(
 }
 
 /**
- * How pressing a goal is, lowest first: questions, a needs-you mark or a helper stopped on the
- * user, a helper running now,
+ * How pressing a goal is, lowest first: questions, a needs-you mark, a helper stopped on the
+ * user or a finished goal that no longer holds, a helper running now,
  * another live helper, open with nothing running, paused or blocked, then finished.
  */
-export function goalAttention(
-  goal: { status: string | null },
-  waitsOnYou: boolean,
-  runtime: GoalRuntime,
-) {
-  if (goal.status === "done" || goal.status === "dropped") return 5;
+export function goalAttention(goal: GoalState, waitsOnYou: boolean, runtime: GoalRuntime) {
+  if (goalSettled(goal)) return 5;
+  if (goalBroken(goal)) return 0;
   if (waitsOnYou || runtime["needs approval"] > 0 || runtime["needs input"] > 0) return 0;
   if (runtime.running > 0) return 1;
   if (goal.status === "paused" || goal.status === "blocked") return 4;

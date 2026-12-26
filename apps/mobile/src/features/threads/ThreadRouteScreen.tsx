@@ -61,6 +61,7 @@ import {
   useRequestedThreadAsk,
 } from "./requestedThreadAsk";
 import { beginThreadSubmission } from "../../state/thread-submission";
+import { PhoneTimings } from "../../lib/phoneTimings";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
@@ -324,6 +325,16 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     // ThreadRouteContent draws its own inspector header so it can show the sync status.
     return (
       <InspectorHeaderShownContext value={props.inspectorPresentation !== undefined}>
+        <PhoneTimings
+          environmentId={environmentId}
+          threadKey={scopedThreadKey(environmentId, selectedThread.id)}
+          connected={routeConnectionState === "connected"}
+          loaded={selectedThreadDetailState.loaded}
+          empty={Option.exists(
+            selectedThreadDetailState.data,
+            ({ visibleTurnItems }) => visibleTurnItems.length === 0,
+          )}
+        />
         <ThreadRouteContent {...props} selectedThreadDetailState={selectedThreadDetailState} />
       </InspectorHeaderShownContext>
     );
@@ -480,6 +491,7 @@ function ThreadRouteContent(
       historyCursor: history.historyCursor,
       loading: history.loading,
       error: history.error,
+      connected: routeEnvironmentRuntime?.connectionState === "connected",
       onLoadEarlier: async (throughEntryId?: string): Promise<ThreadHistoryLoadOutcome> => {
         const result = await loadEarlierHistory({
           environmentId: selectedThread.environmentId,
@@ -1212,7 +1224,11 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id),
     // A thread this client is creating has nothing older to sync.
     creationState === null
-      ? threadSyncStatusLabel(selectedThreadDetailState.status, contentPresentation.kind)
+      ? threadSyncStatusLabel(
+          selectedThreadDetailState.status,
+          contentPresentation.kind,
+          routeConnectionState,
+        )
       : null,
   );
   const { inspectorPresentation } = props;
@@ -1240,6 +1256,7 @@ function ThreadRouteContent(
     focused && requestedAsk?.kind === "question"
       ? { threadKey: waitingThreadKey, startQuestionId: requestedAsk.id }
       : questionsSheetFor;
+  const requestedTask = focused && requestedAsk?.kind === "task" ? requestedAsk.id : null;
   const chosenApproval = requestedApproval({
     approvals: requests.activePendingApprovals,
     requested: focused ? requestedAsk : null,
@@ -1336,8 +1353,12 @@ function ThreadRouteContent(
           }
           selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
           selectedThreadDetailRef={selectedThreadDetailRef}
-          waitingSheetOpen={waitingSheetFor === waitingThreadKey}
-          onWaitingSheetOpenChange={(open) => setWaitingSheetFor(open ? waitingThreadKey : null)}
+          waitingSheetOpen={waitingSheetFor === waitingThreadKey || requestedTask !== null}
+          waitingSheetTaskId={requestedTask}
+          onWaitingSheetOpenChange={(open) => {
+            if (!open && requestedTask !== null) clearRequestedThreadAsk();
+            setWaitingSheetFor(open ? waitingThreadKey : null);
+          }}
           questionsSheetOpen={questionsSheet?.threadKey === waitingThreadKey}
           questionsSheetStartId={questionsSheet?.startQuestionId ?? null}
           {...(selectedThreadDetailRef === null

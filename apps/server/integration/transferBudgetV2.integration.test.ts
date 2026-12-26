@@ -61,6 +61,7 @@ import * as ProjectEnrichmentService from "../src/project/ProjectEnrichmentServi
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ServerHttp from "../src/http.ts";
 import { subscribeOrchestrationV2Thread, subscribeOrchestrationV2Shell } from "../src/ws.ts";
+import * as ServerSettings from "../src/serverSettings.ts";
 import {
   measureHttpGet,
   openMeasuredWsClient,
@@ -102,6 +103,7 @@ const CLIENT_BOUNDED_OPT_INS = {
   compactTurnItems: "1",
   dedupeBodies: "1",
   compactIds: "1",
+  compactNodes: "1",
   deferWork: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
@@ -121,6 +123,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptDeferredWork: true,
   acceptCompactTurnItems: true,
   acceptCompactIds: true,
+  acceptCompactNodes: true,
   acceptDedupedBodies: true,
   acceptTrackedAnswers: false,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
@@ -213,6 +216,7 @@ const layerServices = layerManagement.pipe(
   Layer.provideMerge(Layer.mock(ProjectService.ProjectService)({})),
   Layer.provideMerge(layerEnrichment),
   Layer.provideMerge(layerPersistence),
+  Layer.provideMerge(ServerSettings.layerTest()),
 );
 class TransferApi extends HttpApi.make("environment").add(
   EnvironmentHttpApi.groups.orchestration,

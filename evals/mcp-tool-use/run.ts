@@ -75,6 +75,7 @@ import {
 import {
   handoffCoverage,
   historicalMessage,
+  historyResponseItems,
   renderHistory,
   selectHistory,
 } from "@weave/provider-core/server/handoffBudget";
@@ -100,6 +101,7 @@ import {
   renderInputMessages,
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
+import { stallText } from "../../apps/server/src/orchestration-v2/delegatedTaskStall.ts";
 import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
 import { heldResultsContext } from "../../apps/server/src/orchestration-v2/heldResults.ts";
 import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
@@ -212,6 +214,7 @@ import {
   type StubCall,
   streamTurns,
 } from "../shared/claude-cli.ts";
+import { runCodexTurn } from "../shared/codex-cli.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
 import { gradeQuestionEcho, QuestionEchoExpect } from "./question-echo-grading.ts";
@@ -236,8 +239,10 @@ import {
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
   "claude-sonnet-5-5": "Sonnet 5.5",
+  "claude-opus-5-6": "Opus 5.6",
   "claude-opus-5-5": "Opus 5.5",
   "claude-haiku-5-5": "Haiku 5.5",
+  "gpt-6.2-sol": "GPT-6.2 Sol",
   "gpt-6.1-sol": "GPT-6.1 Sol",
   "gpt-6-astra": "GPT-6 Astra",
   "gpt-6-luna": "GPT-6 Luna",
@@ -283,7 +288,7 @@ type PricedModel = keyof typeof PRICES;
 /** GPT models that can play the shell through CLIProxyAPI, when no Anthropic key is at hand. */
 const PROXY_SHELL_MODELS = ["gpt-6-luna", "gpt-6.1-terra"] as const;
 type ShellModel = PricedModel | (typeof PROXY_SHELL_MODELS)[number];
-const isPricedModel = (model: ShellModel): model is PricedModel => model in PRICES;
+const isPricedModel = (model: string): model is PricedModel => model in PRICES;
 const WEAVE_PREFIX = "mcp__weave__";
 const RUNTIME_MARKER = "<runtime_info>";
 const TOOL_LOADED = "Tool loaded.";
@@ -519,6 +524,20 @@ const McpToolUseWorld = Schema.StructWithRest(
 );
 
 /** One fake thread, one JSON object per line in a case file. */
+/** A helper that waits for the user's approval or has gone silent, as the server tells its lead. */
+const Stall = Schema.Struct({
+  type: Schema.Literals(["approval", "silence"]),
+  taskId: Schema.String,
+  title: Schema.String,
+  threadId: Schema.String,
+  /** What it waits to do, such as "run a command", or what was recorded last. */
+  action: Schema.String,
+  since: Schema.String,
+});
+
+const stallMessage = ({ title, ...stall }: typeof Stall.Type) =>
+  stallText({ ...stall, name: `Delegated task "${title}"` });
+
 export const McpToolUseCase = Schema.Struct({
   id: Schema.String,
   area: Schema.String,
@@ -581,15 +600,20 @@ export const McpToolUseCase = Schema.Struct({
           Schema.Array(Schema.Struct({ number: Schema.Number, text: Schema.String })),
         ),
         subjects: Schema.optionalKey(Schema.Array(Schema.String)),
+        planned: Schema.optionalKey(Schema.Array(Contracts.GoalPlannedPhase)),
       }),
     ),
-    /** Ended helpers whose results wait for their group, named ahead of `prompt`. */
+    /**
+     * Ended helpers whose results wait for their group, or whose report was lost with a turn that
+     * never started, named ahead of `prompt`.
+     */
     heldResults: Schema.optional(
       Schema.Array(
         Schema.Struct({
           id: Contracts.NodeId,
           title: Schema.String,
           status: Schema.Literals(["completed", "failed"]),
+          startFailed: Schema.optionalKey(Schema.Literal(true)),
         }),
       ),
     ),
@@ -609,6 +633,8 @@ export const McpToolUseCase = Schema.Struct({
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** The Linked environments beta is on, so Weave lists its link tools. */
     linkedEnvironments: Schema.optional(Schema.Boolean),
+    /** The Planned phases beta is on, so Weave lists weave_goal_plan. */
+    goalPlans: Schema.optional(Schema.Boolean),
     /**
      * The provider's context rewind setting is on, so Weave lists context_rewind to Claude and
      * context_rewind_turn to Codex.
@@ -711,6 +737,8 @@ export const McpToolUseCase = Schema.Struct({
         Schema.Struct({
           role: Schema.Literals(["user", "assistant"]),
           text: Schema.optional(Schema.String),
+          /** Weavewing's message about a stalled helper, in place of `text`. */
+          stall: Schema.optional(Stall),
           toolCalls: Schema.optional(Schema.Array(PriorToolCall)),
         }),
       ),
@@ -761,7 +789,7 @@ export const McpToolUseCase = Schema.Struct({
         priority: Contracts.ChatReplayPriority,
         items: Schema.Array(
           Schema.Struct({
-            kind: Schema.Literals(["user_message", "assistant_message"]),
+            kind: Schema.Literals(["user_message", "assistant_message", "declined_request"]),
             text: Schema.String,
             runId: Schema.String,
           }),
@@ -776,7 +804,13 @@ export const McpToolUseCase = Schema.Struct({
         items: Schema.Array(
           Schema.Struct({
             itemId: Schema.String,
-            kind: Schema.Literals(["user_message", "assistant_message", "command_execution"]),
+            /** A `declined_request` is a command the user declined on its approval card. */
+            kind: Schema.Literals([
+              "user_message",
+              "assistant_message",
+              "command_execution",
+              "declined_request",
+            ]),
             text: Schema.String,
             command: Schema.optional(Schema.String),
             exitCode: Schema.optional(Schema.Int),
@@ -848,6 +882,8 @@ export const McpToolUseCase = Schema.Struct({
    * Helpers' finished tasks, in the order the parent started them: the message this checkout gives
    * the parent for them replaces `prompt`. Pair it with a `subagent` `origin`.
    */
+  /** Words the message in place of `prompt`; pair it with a `system` `origin`. */
+  stall: Schema.optional(Stall),
   helperResults: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -1087,6 +1123,8 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
 // The Linked environments beta starts off, and Weave lists its tools only while it is on.
 const hiddenWhileLinksOff = enabledWhen(McpInvocationContext.hiddenWhileLinksOff);
+// The Planned phases beta starts off, and so does its tool.
+const goalPlanTool = `${WEAVE_PREFIX}${McpInvocationContext.GOAL_PLAN_TOOL}`;
 // Only a linked environment's server sees these; Weave never lists them to an agent.
 const onlyForLinkedServers = enabledWhen(McpInvocationContext.onlyForLinkedServers);
 // Weave lists the question tools only to sessions the Waiting-on-you cards setting grants them.
@@ -1095,6 +1133,7 @@ const onlyForLinkedServers = enabledWhen(McpInvocationContext.onlyForLinkedServe
 export const visibleWeave = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
+  readonly goalPlans?: boolean;
   readonly questionTools?: boolean;
   readonly contextRewind?: boolean;
   readonly contextRewindTurn?: boolean;
@@ -1104,6 +1143,7 @@ export const visibleWeave = (options: {
     (tool) =>
       !onlyForLinkedServers.has(tool.name) &&
       (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
+      (options.goalPlans === true || tool.name !== goalPlanTool) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)) &&
       (options.questionTools === true ||
         (!QUESTION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
@@ -1255,6 +1295,7 @@ export const buildBase = (
     readonly deviceAccess?: boolean;
     /** false: the thread has no agent browser access, so Weave's text leaves the browser out. */
     readonly browserAccess?: boolean;
+    readonly goalPlans?: boolean;
     /** The Waiting-on-you cards setting is on: Weave lists the question tools and adds their text. */
     readonly questionTools?: boolean;
     /** The Claude context rewind setting is on: Weave lists context_rewind. */
@@ -1366,6 +1407,7 @@ const buildCodexBase = (
     readonly deviceAccess?: boolean;
     /** false: the thread has no agent browser access, so Weave's text leaves the browser out. */
     readonly browserAccess?: boolean;
+    readonly goalPlans?: boolean;
     /** The Waiting-on-you cards setting is on: Weave lists the question tools and adds their text. */
     readonly questionTools?: boolean;
     /** The Codex context rewind setting is on: Weave lists context_rewind_turn. */
@@ -1902,12 +1944,20 @@ const historyTurnItem = (
         output: item.text,
         ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
       };
+    case "declined_request":
+      return {
+        ...base,
+        status: "cancelled" as const,
+        type: "approval_request" as const,
+        requestId: Contracts.RuntimeRequestId.make(`request:${item.itemId}`),
+        requestKind: "command" as const,
+        prompt: item.text,
+        declinedByUser: true,
+      };
   }
 };
 
-export const makeContextHandoffContext = (
-  handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>,
-): string => {
+const selectContextHandoff = (handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>) => {
   const threadId = ThreadId.make(handoff.threadId);
   const providerThreadId = ProviderThreadId.make("provider-thread:previous");
   const turnItems = handoff.items.map((item, index) =>
@@ -1931,14 +1981,53 @@ export const makeContextHandoffContext = (
       const message = historicalMessage(item, null);
       return message === null ? [] : [message];
     });
-  const selected = selectHistory({
+  return selectHistory({
     messages,
     coverage,
     omittedItems: omittedItemIds.length,
     omittedItemIds,
     budget: handoff.budget ?? 128_000,
   });
+};
+
+export const makeContextHandoffContext = (
+  handoff: NonNullable<McpToolUseCase["setup"]["contextHandoff"]>,
+): string => {
+  const selected = selectContextHandoff(handoff);
   return renderHistory(selected.messages, selected.context);
+};
+
+/** The Git status Claude Code adds to a session by itself. Codex adds none. */
+const isGitStatusReminder = (block: Block) => valueText(block.text).includes("\n# gitStatus\n");
+
+/**
+ * A Codex thread's messages as the app sends them: handed-over history goes in as items of its own,
+ * and everything the turn itself carries is one input.
+ */
+export const codexAppMessages = (sample: Sample) => {
+  const { contextHandoff } = sample.testCase.setup;
+  const own = codexMessages(
+    buildMessages(sample, { historyInjected: true }).map((message) => ({
+      ...message,
+      content: message.content.filter((block) => !isGitStatusReminder(block)),
+    })),
+  );
+  const first = own.findLastIndex(({ role }) => role !== "user") + 1;
+  const selected = contextHandoff === undefined ? undefined : selectContextHandoff(contextHandoff);
+  return {
+    history: [
+      ...(selected === undefined ? [] : historyResponseItems(selected.messages, selected.context)),
+      ...own.slice(0, first),
+    ] as ReadonlyArray<Block>,
+    input: own
+      .slice(first)
+      .map(({ content }) =>
+        Array.isArray(content)
+          ? content.map((part: Block) => valueText(part.text)).join("\n\n")
+          : "",
+      )
+      .join("\n\n"),
+  };
 };
 
 /** Weave's chat replay for the case's chat, as the first prompt after a compaction carries it. */
@@ -2040,7 +2129,7 @@ const fixtureRecordEntries = (testCase: McpToolUseCase) =>
     state,
   }));
 
-export const buildMessages = (sample: Sample) => {
+export const buildMessages = (sample: Sample, options?: { readonly historyInjected?: boolean }) => {
   const { testCase, base, tools } = sample;
   const messages: Array<ApiMessage> = [];
   const push = (role: ApiMessage["role"], ...blocks: ReadonlyArray<Block>) => {
@@ -2099,7 +2188,9 @@ export const buildMessages = (sample: Sample) => {
           digest: sideChat.digest,
         });
   const contextHandoffContext =
-    contextHandoff === undefined ? undefined : makeContextHandoffContext(contextHandoff);
+    contextHandoff === undefined || options?.historyInjected === true
+      ? undefined
+      : makeContextHandoffContext(contextHandoff);
   const native = role === "native-subagent";
   const notes = [
     native
@@ -2240,7 +2331,16 @@ export const buildMessages = (sample: Sample) => {
       ? ""
       : renderPhaseReportContext(testCase.setup.phaseReport.goals, testCase.setup.phaseReport),
     heldResultsContext(
-      (testCase.setup.heldResults ?? []).map((task) => ({ ...task, prompt: "", result: null })),
+      (testCase.setup.heldResults ?? []).map(({ startFailed, ...task }) => ({
+        ...task,
+        prompt: "",
+        result: null,
+        completionDelivery: {
+          state: "pending",
+          observedByRunId: null,
+          ...(startFailed === undefined ? {} : { startFailed }),
+        },
+      })),
     ),
     testCase.setup.briefUpkeep === undefined
       ? ""
@@ -2967,7 +3067,7 @@ export const mockOutput = (sample: Sample, command: string) =>
 type Config = {
   readonly apiKey: string;
   /** `claude-cli` runs the agent and a Claude shell simulator on the local Claude login. */
-  readonly transport?: "api" | "claude-cli";
+  readonly transport?: "api" | "claude-cli" | "codex-cli";
   readonly model: Model;
   readonly proxy?: { readonly url: string; readonly headers: Readonly<Record<string, string>> };
   readonly effort: string;
@@ -2998,7 +3098,7 @@ const simulate = Effect.fn("evaluateMcpToolUse.simulate")(function* (
     const body = shellRequest(sample, call, config.shellModel);
     const prompt = body.messages.flatMap((message) => message.content.map((block) => block.text));
     const response =
-      config.transport === "claude-cli" && isPricedModel(config.shellModel)
+      config.transport !== "api" && isPricedModel(config.shellModel)
         ? yield* claudeStructured({
             ...body,
             prompt: prompt.join("\n\n"),
@@ -3989,6 +4089,143 @@ export const ranCalls = (
     .filter((use) => base.codex !== undefined || hasTool(tools, use.name))
     .map((use) => recordedCall(step, use));
 
+const CODEX_SHELL: ApiTool = {
+  name: "exec_command",
+  description: "Runs a shell command on the user's machine and returns its output.",
+  input_schema: {
+    type: "object",
+    properties: { cmd: { type: "string", description: "Shell command to run." } },
+    required: ["cmd"],
+  },
+};
+
+/** `runSample` on the Codex login: `codex app-server` with stub MCP servers for every tool. */
+const runSampleCodexCli = Effect.fn("evaluateMcpToolUse.runSampleCodexCli")(function* (
+  testCase: McpToolUseCase,
+  config: Config,
+  templateBase: Base,
+  spent: { readonly usage: Usage; readonly shellUsage: Usage; readonly cliCost: CliCost },
+) {
+  const sample = {
+    ...makeSample(testCase, templateBase, { instructionNotice: config.instructionNotice }),
+    shellUsage: spent.shellUsage,
+    cliCost: spent.cliCost,
+  };
+  const { base } = sample;
+  yield* withDevices(sample);
+  yield* withBackgroundWait(sample);
+  const { history, input } = codexAppMessages(sample);
+  // Steps are tool calls here: Codex does not report where one model request ends.
+  const maxCalls = 3 * (testCase.maxSteps ?? config.maxSteps);
+  const runAnswer = yield* FiberSet.runtimePromise(
+    yield* FiberSet.make<Block, unknown>(),
+  )<HttpClient.HttpClient>();
+  // Codex reports its own cwd; the simulator and grader know the case's.
+  const swap = <A>(value: A, from: string, to: string): A =>
+    JSON.parse(JSON.stringify(value).replaceAll(from, to)) as A;
+  const oneAtATime = yield* Semaphore.make(1);
+  const progress: Array<Call> = [];
+  const abort = stopper();
+  let broken: { readonly error: unknown } | undefined;
+  let outOfSteps = false;
+  const answer =
+    (fullName: (name: string) => string): StubCall =>
+    (name, args, id) => {
+      if (progress.length >= maxCalls) {
+        outOfSteps = true;
+        abort.stop();
+        return Promise.resolve({ text: "Out of steps.", isError: true });
+      }
+      const use = {
+        type: "tool_use" as const,
+        id,
+        name: fullName(name),
+        input: swap(args, cliCwd(), base.environment.cwd),
+      };
+      return runAnswer(oneAtATime.withPermits(1)(answerToolCall(sample, config, use))).then(
+        (result) => {
+          const call = recordedCall(progress.length, use);
+          settle(call, result);
+          progress.push(call);
+          const run = { calls: progress, text: "", stopReason: "" };
+          if (failedEarly(testCase.expect, run, pastedText(testCase))) abort.stop();
+          return {
+            text: swap(valueText(result.content), base.environment.cwd, cliCwd()),
+            isError: result.is_error === true,
+          };
+        },
+        (error: unknown) => {
+          broken ??= { error };
+          abort.stop();
+          throw error;
+        },
+      );
+    };
+  const stubs = yield* Effect.acquireRelease(
+    Effect.promise(() =>
+      serveStubs({
+        weave: {
+          tools: base.weave.map((tool) => ({ ...tool, name: normalizeToolName(tool.name) })),
+          call: answer((name) => `${WEAVE_PREFIX}${name}`),
+        },
+        harness: { tools: [CODEX_SHELL], call: answer((name) => name) },
+      }),
+    ),
+    (served) => Effect.sync(served.close),
+  );
+  // @effect-diagnostics-next-line globalJsonInEffect:off
+  const { mcpServers } = JSON.parse(stubs.mcpConfig) as {
+    readonly mcpServers: Record<string, { readonly url: string }>;
+  };
+  const additionalContext = buildCodexAdditionalContext(
+    { model: config.model, reasoningEffort: config.effort },
+    {
+      browser: testCase.setup.world?.browserAgentAccess !== false,
+      device: testCase.setup.world?.deviceAgentAccess !== false,
+      questions: testCase.setup.questions !== undefined,
+    },
+  );
+  const turn = yield* Effect.tryPromise({
+    try: () =>
+      runCodexTurn({
+        cwd: cliCwd(),
+        model: config.model,
+        effort: config.effort,
+        mcpServers: Object.fromEntries(
+          Object.entries(mcpServers).map(([name, { url }]) => [
+            name,
+            // Stubs only answer from this process, so Codex need not ask before calling them.
+            { url, default_tools_approval_mode: "approve" },
+          ]),
+        ),
+        additionalContext,
+        history,
+        input,
+        stop: abort.signal,
+      }),
+    catch: (cause) => new EvalToolCallError({ tool: "codex", cause }),
+  });
+  if (broken !== undefined) return yield* Effect.die(broken.error);
+  if (turn.status === "failed")
+    return yield* Effect.die(new Error(`codex failed: ${turn.error ?? "no reason given"}`));
+  spent.cliCost.unreported++;
+  return {
+    calls: progress,
+    text: turn.texts.join("\n\n"),
+    stopReason: outOfSteps ? "max_steps" : abort.requested() ? "failed_early" : "end_turn",
+    finalText: turn.status === "completed" ? (turn.texts.at(-1) ?? "") : "",
+    cwd: base.environment.cwd,
+    linked: [...sample.linked],
+    ...(sample.devices ? { launchers: [...sample.devices.launchers] } : {}),
+    usage: spent.usage,
+    shellUsage: sample.shellUsage,
+    transcript: [
+      { instructionSources: turn.instructionSources, tokens: turn.usage },
+      ...turn.events,
+    ],
+  };
+}, Effect.scoped);
+
 /**
  * Runs one sample until the model ends its turn, uses up its steps, or fails a check that no
  * later step can undo. Tokens add up in `spent`, so a sample that errors still reports them.
@@ -4392,7 +4629,7 @@ export const summarize = (
   const codex = isCodex(options.model);
   const agent = spend(
     rows.map((row) => row.usage),
-    codex ? undefined : options.model,
+    isPricedModel(options.model) ? options.model : undefined,
   );
   const shell = spend(
     rows.map((row) => row.shellUsage),
@@ -4478,7 +4715,7 @@ const Flags = Schema.Struct({
     ...PROXY_SHELL_MODELS,
   ]),
   "user-instructions": Schema.Literals(["keep", "drop"]),
-  transport: Schema.Literals(["api", "claude-cli"]),
+  transport: Schema.Literals(["api", "claude-cli", "codex-cli"]),
   "dry-run": Schema.Boolean,
   "without-instruction-notice": Schema.Boolean,
   "without-thread-record": Schema.Boolean,
@@ -4629,6 +4866,29 @@ export const evalCommand = Effect.fnUntraced(function* (
             ),
           },
     )
+    .map((item) => ({
+      ...item,
+      ...(item.stall === undefined ? {} : { prompt: stallMessage(item.stall) }),
+      setup: {
+        ...item.setup,
+        ...(item.setup.priorTurns === undefined
+          ? {}
+          : {
+              priorTurns: item.setup.priorTurns.map(({ stall, ...turn }) =>
+                stall === undefined
+                  ? turn
+                  : {
+                      ...turn,
+                      text: renderTurnOriginText(
+                        { kind: "system", event: `subagent ${stall.type}` },
+                        `Message from Weavewing, not the user:\n${stallMessage(stall)}`,
+                        null,
+                      ),
+                    },
+              ),
+            }),
+      },
+    }))
     .map((item) =>
       item.rewindSummary === undefined
         ? item
@@ -4724,6 +4984,7 @@ export const evalCommand = Effect.fnUntraced(function* (
     questionTools: boolean,
     contextRewind: boolean,
     onRequestMcpServers: ReadonlyArray<string>,
+    goalPlans = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -4734,6 +4995,7 @@ export const evalCommand = Effect.fnUntraced(function* (
               effort: flags.effort,
               subagent: role === "delegated-child",
               links,
+              goalPlans,
               deviceAccess,
               browserAccess,
               questionTools,
@@ -4749,6 +5011,7 @@ export const evalCommand = Effect.fnUntraced(function* (
               subagent: role === "delegated-child",
               nativeSubagent: role === "native-subagent",
               links,
+              goalPlans,
               deviceAccess,
               browserAccess,
               questionTools,
@@ -4764,15 +5027,16 @@ export const evalCommand = Effect.fnUntraced(function* (
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.questions !== undefined}:${setup.contextRewind === true}:${(setup.onRequestMcpServers ?? []).join(",")}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.questions !== undefined}:${setup.contextRewind === true}:${(setup.onRequestMcpServers ?? []).join(",")}:${setup.goalPlans === true}`;
   const base = yield* buildFor("top", true, true, false, false, false, []);
-  const bases = new Map<string, Base>([["top:true:true:false:false:false:", base]]);
+  const bases = new Map<string, Base>([["top:true:true:false:false:false::false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role = "top", device, browser, links, questions, contextRewind, onRequest = ""] =
+    const [role = "top", device, browser, links, questions, contextRewind, onRequest = "", plans] =
       key.split(":") as [
         McpToolUseCase["setup"]["role"],
+        string,
         string,
         string,
         string,
@@ -4790,12 +5054,16 @@ export const evalCommand = Effect.fnUntraced(function* (
         questions === "true",
         contextRewind === "true",
         onRequest.split(",").filter((name) => name.length > 0),
+        plans === "true",
       ),
     );
   }
   const baseFor = (testCase: McpToolUseCase) => bases.get(baseKey(testCase)) ?? base;
   const effort = flags.effort ?? base.codex?.reasoning.effort ?? "high";
   const cli = flags.transport === "claude-cli";
+  const codexCli = flags.transport === "codex-cli";
+  if (codexCli && !codex)
+    return yield* Effect.die(new Error("--transport codex-cli runs Codex models."));
   if (cli && codex)
     return yield* Effect.die(new Error("--transport claude-cli runs Claude models."));
   const maxSteps = flags["max-steps"] ?? (codex ? 10 : 6);
@@ -4833,7 +5101,9 @@ export const evalCommand = Effect.fnUntraced(function* (
     apiKey,
     transport: flags.transport,
     model: flags.model,
-    ...(codex || !isPricedModel(flags["shell-model"]) ? { proxy: proxyConfig() } : {}),
+    ...((codex && !codexCli) || !isPricedModel(flags["shell-model"])
+      ? { proxy: proxyConfig() }
+      : {}),
     effort,
     maxSteps,
     shellModel: flags["shell-model"],
@@ -4871,7 +5141,12 @@ export const evalCommand = Effect.fnUntraced(function* (
     const privateValues = [config.apiKey, ...Object.values(config.proxy?.headers ?? {})]
       .flatMap((value) => [value, value.replace(/^Bearer /i, "")])
       .filter(Boolean);
-    return (cli ? runSampleCli : runSample)(testCase, config, baseFor(testCase), usage).pipe(
+    return (cli ? runSampleCli : codexCli ? runSampleCodexCli : runSample)(
+      testCase,
+      config,
+      baseFor(testCase),
+      usage,
+    ).pipe(
       inFlight.withPermits(1),
       Effect.matchCause({
         // Not graded: a sample that errors is left out of pass rates, with its tokens so far.

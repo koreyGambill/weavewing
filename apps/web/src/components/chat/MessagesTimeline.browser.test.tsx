@@ -2534,7 +2534,7 @@ describe("MessagesTimeline automation prompts", () => {
   it("leaves ordinary user messages as full bubbles", async () => {
     setup();
     await using screen = await renderTimeline([message(AUTOMATION_PROMPT)]);
-    expect(screen.buttons(/^Scheduled task/)).toHaveLength(0);
+    expect(screen.buttons(/^Automation/)).toHaveLength(0);
     expect(screen.text()).toContain("Label every new issue and close duplicates.");
   });
 
@@ -2547,7 +2547,7 @@ describe("MessagesTimeline automation prompts", () => {
       activeFindMatch: { entryId: "entry-message-1", runId: null, occurrence: 0 },
     });
     await expect
-      .element(screen.getByRole("button", { name: /^Scheduled task Automation:/ }))
+      .element(screen.getByRole("button", { name: /^Automation Automation:/ }))
       .toHaveAttribute("aria-expanded", "true");
     const { range } = collectThreadFindRanges(screen.container, "duplicates")[0]!;
     const details = screen.container.querySelector("[data-thread-find-text]")!;
@@ -4207,6 +4207,13 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText(approvals[0]!.detail!, { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Needs permission to run the command")).toBeVisible();
+  await screen.rerender(ui({ awaitingUser: "approval", turnBlockedOnUser: true }));
+  await expect.element(screen.getByText("Waiting for you", { exact: true })).toBeVisible();
+  // A question that the agent works past still waits, but the turn does not.
+  await screen.rerender(ui({ awaitingUser: "input" }));
+  await expect
+    .element(screen.getByText("Waiting for you", { exact: true }))
+    .not.toBeInTheDocument();
   await vi.waitFor(() => {
     expect(
       getComputedStyle(screen.getByLabelText("Command", { exact: true }).element()).userSelect,
@@ -4406,6 +4413,13 @@ describe("question cards of a turn", () => {
     });
     try {
       using scroll = vi.spyOn(list, "scrollToIndex");
+      if (history === "paged") {
+        // A card that shows elsewhere at once loads nothing.
+        const elsewhere = vi.fn();
+        revealQuestionInChat(props.routeThreadKey, question.id, elsewhere, false);
+        expect(elsewhere).toHaveBeenCalledOnce();
+        expect(onLoadEarlier).not.toHaveBeenCalled();
+      }
       revealQuestionInChat(props.routeThreadKey, question.id);
       if (history === "paged") {
         await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
@@ -4443,6 +4457,7 @@ describe("question cards of a turn", () => {
       answeredBy: "agent",
       answer: submitted("Use it for all checks"),
       settledFromMessageId: MessageId.make("agent-source"),
+      correctionSourceHasAttachments: true,
     };
     const reopened: ThreadQuestion = { ...askedQuestion, id: "Q3" };
     const resubmitted: ThreadQuestion = {
@@ -4512,8 +4527,27 @@ describe("question cards of a turn", () => {
     await screen.rerender(ui(corrected));
     await assertOriginalCard();
     await expect.element(card.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
+    const currentAnswer = card
+      .getByRole("paragraph")
+      .filter({ hasText: /^Use it for all checks$/ });
+    await expect.element(currentAnswer).toBeVisible();
+    await expect.element(card.getByText("Source includes attachments or context")).toBeVisible();
+    await card.getByRole("button", { name: "Show source message" }).click();
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("[data-reference-marked]")?.closest("[data-message-id]"),
+      ).toHaveAttribute("data-message-id", "agent-source"),
+    );
     await card.getByText("Answer history").click();
     await expect.element(card.getByText(/Original answer · Answered by you/)).toBeVisible();
+    const originalAnswer = card
+      .getByRole("listitem")
+      .filter({ hasText: /Original answer · Answered by you/ })
+      .getByText(/Only for unit tests/);
+    await expect.element(originalAnswer).toBeVisible();
+    expect(currentAnswer.element().getBoundingClientRect().top).toBeLessThan(
+      originalAnswer.element().getBoundingClientRect().top,
+    );
 
     await publish([replace(original, "Q2"), replace(recorded, "Q3"), reopened]);
     await screen.rerender(ui(open));

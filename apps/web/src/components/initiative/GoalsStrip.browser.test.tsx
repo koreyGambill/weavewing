@@ -159,6 +159,8 @@ const setup = Effect.fnUntraced(function* (
     }>;
     /** Saves this lead note on Other goal. */
     otherNotes?: string;
+    /** A plan stored on the first goal. */
+    plan?: Group["plan"];
     /** Gives the lead an open flag tagged with the initiative itself. */
     initiativeFlag?: boolean | "capped";
     /**
@@ -333,6 +335,7 @@ const setup = Effect.fnUntraced(function* (
         ...group(firstId, options.firstName ?? "First goal"),
         notes: "The first draft is ready.",
         notesEditedAt: timestamp,
+        ...(options.plan ? { plan: options.plan } : {}),
         ...(options.active || options.requests ? { status: "active" as const } : {}),
       },
       {
@@ -899,6 +902,16 @@ const setup = Effect.fnUntraced(function* (
     goalUrl: (goalId: GroupId) =>
       `/initiatives/${initiativeId}?initiativeEnvironment=${ENVIRONMENT_ID}&goal=${goalId}`,
     publish: SubscriptionRef.set(live, initial),
+    /** Switches Planned phases as its host does: the setting, and a new list that says so. */
+    switchPlans: (on: boolean) =>
+      Effect.andThen(
+        SubscriptionRef.update(live, (list) => {
+          if (list === null) return list;
+          const { goalPlans: _goalPlans, ...rest } = list;
+          return on ? { ...rest, goalPlans: true as const } : rest;
+        }),
+        Effect.sync(() => setFakeServerSettings({ goalPlansEnabled: on })),
+      ),
     [Symbol.dispose]() {
       tickets[Symbol.dispose]();
       localStorage.removeItem(`weave:initiative-close-dismissed:${ENVIRONMENT_ID}:${initiativeId}`);
@@ -1065,6 +1078,9 @@ it.effect("shares one stream and sends a goal's closure and reopening through th
         "group.set-status",
       ]);
       expect(app.appRouter.state.location.search).toMatchObject({ focusGoal: fixture.firstId });
+      await expect.element(goalsButton()).toHaveAccessibleName("Goals: 2 goals");
+      await goalAction("First goal", "Drop");
+      await expect.element(goalsButton()).toHaveAccessibleName("Goals: 1 goal");
     });
   }),
 );
@@ -1654,13 +1670,14 @@ it.effect(
         await using _app = await openApp(fixture.pageUrl);
         const arc = arcRow("Improve navigation");
         await expect.element(arc).toHaveAttribute("aria-expanded", "true");
-        // Q7 is about the arc itself, and so are the helper's question and task that name no goal.
+        // Q7 is about the arc itself, and so is the helper's question that names no goal. Its task
+        // counts for the goal it works on.
         // Other goal says it needs the user, but not for what.
         await vi.waitFor(() =>
           expect(arcLines()).toEqual([
-            "Improve navigation | 5 | Which release train? | +2",
+            "Improve navigation | 5 | Which release train? | +1",
             "1 of 4 goals done | Summary | Added: First goal",
-            "First goal | Which callback host?",
+            "First goal | Which callback host? | +1",
             "Sub B",
             "Other goal | Marked as needing you, without saying why",
             "1 finished",
@@ -1673,7 +1690,7 @@ it.effect(
 
         await arc.click();
         await expect.element(arc).toHaveAttribute("aria-expanded", "false");
-        // Every question counts, not every goal: one on First goal, three on the arc, and a mark.
+        // Every question counts, not every goal: two on First goal, two on the arc, and a mark.
         const name = "Improve navigation, 5 need you, 1 of 4 goals done";
         await expect.element(arc).toHaveAccessibleName(name);
         expect(arcLines()).toEqual(["Improve navigation | 5"]);
@@ -1693,7 +1710,7 @@ it.effect("counts a goal's other questions in the list and lists them all once i
     using fixture = yield* setup({ requests: true, crowded: true });
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.pageUrl);
-      await expect.element(arcRow("First goal")).toHaveAccessibleDescription(/\+2$/);
+      await expect.element(arcRow("First goal")).toHaveAccessibleDescription(/\+3$/);
       await arcRow("First goal").click();
       const answers = arcPage().getByRole("button", { name: /^Answer: / });
       await expect.poll(() => answers.elements().length).toBe(3);
@@ -2078,7 +2095,7 @@ it.effect(
         // Its question shows by the words the list already has.
         await expect
           .element(arcRow("First goal"))
-          .toHaveAccessibleDescription("Which callback host?");
+          .toHaveAccessibleDescription("Which callback host? +1");
         await expect.element(arcRow("Review the draft")).toBeVisible();
         await expect.element(arcRow("About Improve navigation")).not.toBeInTheDocument();
         // Whatever the search asked for has left once a later arc's history is here.
@@ -2690,6 +2707,40 @@ it.effect("says who confirmed a goal and confirms a stale one", () =>
 );
 
 it.effect(
+  "offers to close an arc without tickets once its goals are finished, and again after a reopen",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.acquireDisposable(setup());
+      yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
+      yield* Effect.promise(async () => {
+        await openArcSummary();
+        const banner = page.getByRole("status").filter({ hasText: "Close this arc?" });
+        const summary = arcPage().getByRole("button", { name: "Improve navigation", exact: true });
+        const act = async (goal: string, action: string) => {
+          await page.getByRole("button", { name: "All arcs" }).click();
+          await arcRow(goal).click();
+          await goalAction(goal, action);
+          await summary.click();
+          await expect.element(arcHeading("Improve navigation")).toBeVisible();
+        };
+        await act("First goal", "Mark done");
+        await expect.element(banner).not.toBeInTheDocument();
+        await act("Other goal", "Drop");
+        await expect
+          .element(banner.getByText("Every goal is finished. Close this arc?"))
+          .toBeVisible();
+        await banner.getByRole("button", { name: "Not yet" }).click();
+        await expect.element(banner).not.toBeInTheDocument();
+        await act("Other goal", "Reopen");
+        await expect.element(banner).not.toBeInTheDocument();
+        await act("Other goal", "Drop");
+        await expect.element(banner).toBeVisible();
+        expect(fixture.ticketStates).not.toHaveBeenCalled();
+      });
+    }),
+);
+
+it.effect(
   "offers to close once every ticket and goal is done, until Not yet, a new link or a reopen",
   () =>
     Effect.gen(function* () {
@@ -2774,7 +2825,7 @@ it.effect("keeps a tagged goal's name selectable apart from its summary on a nar
       const line = goalLine("First goal");
       await expect.element(line).toHaveAccessibleName("First goal, Needs you: 1 question");
       const row = await goalRow("First goal");
-      const summary = row.getByText("Q1 Which callback host?", { exact: true });
+      const summary = row.getByRole("button", { name: /^Q1 Which callback host\?/ });
       await expect.element(summary).toBeVisible();
       const name = [...row.element().querySelectorAll("span")].find(
         (span) => span.firstChild instanceof Text && span.firstChild.textContent === "First goal",
@@ -2804,7 +2855,28 @@ it.effect("names the approval a helper's helper waits on before the goal's quest
       await using _app = await openApp(fixture.pageUrl);
       await expect
         .element(arcRow("First goal"))
-        .toHaveAccessibleDescription("Deployer wants your approval +1");
+        .toHaveAccessibleDescription("Deployer wants your approval +2");
+      await arcRow("First goal")
+        .getByRole("button", { name: "Deployer wants your approval +2" })
+        .click();
+      await expect
+        .poll(() => document.activeElement?.id, { timeout: 5000 })
+        .toBe("pending-approval-deploy-request");
+    });
+  }),
+);
+
+it.effect("opens the approval that a closed goal's line names", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ approval: true, requests: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const row = await goalRow("First goal");
+      await row.getByRole("button", { name: "Deployer wants your approval +2" }).click();
+      await expect
+        .poll(() => document.activeElement?.id, { timeout: 5000 })
+        .toBe("pending-approval-deploy-request");
     });
   }),
 );
@@ -2817,7 +2889,9 @@ it.effect("counts, lists first and opens the exact approval a helper's helper wa
       const strip = page.getByRole("region", { name: "Arc goals" });
       await goalsButton().click();
       await expect
-        .element(strip.getByText("1 thread waiting on you · 1 question", { exact: true }))
+        .element(
+          strip.getByText("1 thread waiting on you · 1 task for you · 1 question", { exact: true }),
+        )
         .toBeVisible();
       await goalLine("Other goal").click();
       await openTab("Other goal", "Evidence", strip);
@@ -2909,14 +2983,15 @@ it.effect("names each goal's tagged questions and opens that exact Waiting row",
       await using app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       const strip = page.getByRole("region", { name: "Arc goals" });
       await goalsButton().click();
-      await expect.element(strip.getByText("1 on you", { exact: true })).toBeVisible();
+      await expect
+        .element(strip.getByText("1 task for you · 1 question", { exact: true }))
+        .toBeVisible();
       await expect.element(strip.getByText("1 marked", { exact: true })).toBeVisible();
 
       const first = await goalRow("First goal");
       await expect
-        .element(first.getByText("Q1 Which callback host?", { exact: true }))
+        .element(first.getByRole("button", { name: "Q1 Which callback host? +1" }))
         .toBeVisible();
-      expect(first.element().textContent).not.toContain("more");
       const other = await goalRow("Other goal");
       await expect
         .element(other.getByText("Marked needs you · no question tagged", { exact: true }))
@@ -3251,7 +3326,9 @@ it.effect(
         await expect
           .element(strip.getByRole("button", { name: "Answer: Which callback host?" }))
           .toBeVisible();
-        await expect.element(strip.getByText("1 on you", { exact: true })).toBeVisible();
+        await expect
+          .element(strip.getByText("1 task for you · 1 question", { exact: true }))
+          .toBeVisible();
         // The question waits on the user, so it decides the mark of a goal that is also blocked.
         const first = await goalRow("First goal");
         await expect
@@ -3770,6 +3847,56 @@ it.effect("tells checked fixes from claimed ones, and current evidence from what
       await old.getByRole("button", { name: "Ten orders" }).click();
       await expect.element(old.getByText("One came late")).toBeVisible();
       await expect.element(old.getByRole("link", { name: "Phone trial" })).toBeVisible();
+    });
+  }),
+);
+
+it.effect("stops promising phases once a goal nobody worked on is dropped", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.otherId));
+      const promise = page.getByText(/^No work yet\. Phases appear here/);
+      await expect.element(promise).toBeVisible();
+      await goalAction("Other goal", "Drop");
+      await expect
+        .element(page.getByText("No agent's work was recorded for this goal."))
+        .toBeVisible();
+      await expect.element(promise).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("follows the host's Planned phases setting while a goal and its changes are open", () =>
+  Effect.gen(function* () {
+    // Every step has its result, so the page shows no plan, and the stored one can still be cleared.
+    using fixture = yield* setup({
+      plan: { at: timestamp, phases: [{ name: "Build", kind: "implementation" }] },
+    });
+    yield* fixture.switchPlans(true);
+    const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(async () => {
+        await app[Symbol.asyncDispose]();
+        setFakeServerSettings({ goalPlansEnabled: false });
+      }),
+    );
+    const clear = page.getByRole("menuitem", { name: "Clear plan" });
+    yield* Effect.promise(async () => {
+      await page.getByRole("button", { name: "Every change" }).click();
+      await vi.waitFor(() => expect(fixture.loadHistory).toHaveBeenCalled());
+      await page.getByRole("button", { name: "Actions for First goal" }).click();
+      await expect.element(clear).toBeVisible();
+    });
+    const phases = fixture.loadPhases.mock.calls.length;
+    const changes = fixture.loadHistory.mock.calls.length;
+    yield* fixture.switchPlans(false);
+    yield* Effect.promise(async () => {
+      await expect.element(clear).not.toBeInTheDocument();
+      await vi.waitFor(() => {
+        expect(fixture.loadPhases.mock.calls.length).toBeGreaterThan(phases);
+        expect(fixture.loadHistory.mock.calls.length).toBeGreaterThan(changes);
+      });
     });
   }),
 );

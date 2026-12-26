@@ -53,10 +53,12 @@ function resolveConfirmDialogCopy(message: string): ConfirmationCopy {
 
 function DelayedConfirmButton({
   delayMs,
+  label,
   variant,
   onConfirm,
 }: {
   readonly delayMs: number;
+  readonly label: string;
   readonly variant: "default" | "destructive";
   readonly onConfirm: () => void;
 }) {
@@ -68,7 +70,7 @@ function DelayedConfirmButton({
   }, [delayMs]);
   return (
     <Button disabled={!armed} variant={variant} onClick={onConfirm}>
-      Confirm
+      {label}
     </Button>
   );
 }
@@ -82,6 +84,7 @@ export function ConfirmDialogHost() {
 
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
+  const confirmLabel = state.status === "idle" ? "Confirm" : state.confirmLabel;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
   const confirmRef = useRef<HTMLButtonElement>(null);
   const onCancel = () => respondToConfirmDialog(false);
@@ -119,14 +122,15 @@ export function ConfirmDialogHost() {
             <DelayedConfirmButton
               key={state.message}
               delayMs={state.confirmDelayMs}
+              label={confirmLabel}
               variant={confirmVariant}
               onConfirm={onConfirm}
             />
           ) : focusConfirm && confirmVariant === "default" ? (
-            <AlertDialogAction onClick={onConfirm}>Confirm</AlertDialogAction>
+            <AlertDialogAction onClick={onConfirm}>{confirmLabel}</AlertDialogAction>
           ) : (
             <Button ref={confirmRef} variant={confirmVariant} onClick={onConfirm}>
-              Confirm
+              {confirmLabel}
             </Button>
           )}
         </AlertDialogFooter>

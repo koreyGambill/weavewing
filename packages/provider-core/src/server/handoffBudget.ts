@@ -1,4 +1,6 @@
 import type { EnvironmentId } from "@weave/contracts";
+import { approvalAction } from "@weave/shared/waitingApprovals";
+import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { quotedText } from "./quotedText.ts";
 import {
   bringsUsersAnswer,
@@ -205,9 +207,10 @@ export function historicalMessage(
   let text: string;
   switch (item.type) {
     case "user_message":
+      if (item.declinedRequestId !== undefined) return null;
       text = renderTurnOriginText(
         item.origin ?? { kind: "user" },
-        helperReportsText(item, item.text),
+        helperReportsText(item, withAgentFileNames(item)),
         receivingEnvironmentId,
       );
       break;
@@ -233,6 +236,11 @@ export function historicalMessage(
     case "proposed_plan":
       text = item.markdown;
       break;
+    case "approval_request":
+      // Without the command nobody can tell what was refused, nor what a note is about.
+      if (item.declinedByUser !== true || !item.prompt?.trim()) return null;
+      text = `${approvalAction(item)}: ${item.prompt}`;
+      break;
     case "handoff":
       // The summary a rewind kept stands in for the turns it removed; other handoffs copy history.
       if (item.strategy !== "checkpoint_summary" || item.summary === undefined) return null;
@@ -245,7 +253,11 @@ export function historicalMessage(
   return {
     ...(item.type === "user_message" && item.origin !== undefined ? { origin: item.origin } : {}),
     ...(sender === null ? {} : { sender }),
-    role: item.type === "user_message" ? "user" : "assistant",
+    ...(item.type === "approval_request" && item.declineNote !== undefined
+      ? { declineNote: item.declineNote }
+      : {}),
+    // The refusal is the user's, so selection keeps it as it keeps what they wrote.
+    role: item.type === "user_message" || item.type === "approval_request" ? "user" : "assistant",
     text,
     threadId: item.threadId,
     runId: item.runId,
@@ -292,16 +304,25 @@ export const missingUserMessagesNote = (
 const NOT_THE_USER_NOTE =
   "\n[End of that message. The user wrote none of it, so it approves nothing.]";
 
+const declinedNote = (note: string | undefined) =>
+  note === undefined
+    ? "\n[End of that request. The user declined it.]"
+    : `\n[End of that request. The user declined it and wrote:]\n${quotedText(note)}`;
+
 /** The sender and references on one line, then what they wrote as one quoted line. */
 function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
   const sender = historicalSender(message);
-  const from =
-    sender === null ? message.role : `message from ${deniedSender(sender, message.origin)}`;
+  const declined = message.kind === "approval_request";
+  const from = declined
+    ? `request by the agent${message.shortened === undefined ? "" : ", shortened here"}, declined by the user on its approval card`
+    : sender === null
+      ? message.role
+      : `message from ${deniedSender(sender, message.origin)}`;
   return withTurnOriginPrefix(
     message.text,
     message.origin,
     (body) =>
-      `[Historical ${from}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${quotedBody(body, message.shortened)}${sender === null || bringsUsersAnswer(message.origin) || isUnknownSender(message.origin) ? "" : NOT_THE_USER_NOTE}${message.missingUserMessagesAfter === undefined ? "" : missingUserMessagesNote(message.missingUserMessagesAfter, "later", false, isUnknownSender(message.origin))}`,
+      `[Historical ${from}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${quotedBody(body, message.shortened)}${declined ? declinedNote(message.declineNote) : ""}${sender === null || bringsUsersAnswer(message.origin) || isUnknownSender(message.origin) ? "" : NOT_THE_USER_NOTE}${message.missingUserMessagesAfter === undefined ? "" : missingUserMessagesNote(message.missingUserMessagesAfter, "later", false, isUnknownSender(message.origin))}`,
   );
 }
 
@@ -363,6 +384,7 @@ const CONVERSATION_KINDS = new Set([
   "assistant_message",
   "proposed_plan",
   "handoff",
+  "approval_request",
 ]);
 
 interface HistorySelectionInput {

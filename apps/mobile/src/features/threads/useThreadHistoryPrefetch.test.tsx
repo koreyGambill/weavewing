@@ -75,6 +75,7 @@ function Host(props: {
   readonly suspended: boolean;
   readonly topInset: number;
   readonly warmUp: boolean;
+  readonly connected: boolean;
   readonly onPrefetch: (prefetch: ReturnType<typeof useThreadHistoryPrefetch>) => void;
 }) {
   const store = props.store;
@@ -86,6 +87,7 @@ function Host(props: {
     store && history
       ? {
           ...history,
+          connected: props.connected,
           onLoadEarlier: store.onLoadEarlier,
           onLoadThrough: () => {},
         }
@@ -114,6 +116,7 @@ function render(initial: {
   suspended?: boolean;
   topInset?: number;
   warmUp?: boolean;
+  connected?: boolean;
 }) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
@@ -126,6 +129,7 @@ function render(initial: {
     suspended: false,
     topInset: 0,
     warmUp: false,
+    connected: true,
     ...initial,
   };
   const draw = () =>
@@ -206,6 +210,37 @@ describe("useThreadHistoryPrefetch", () => {
     expect(view.status()).toBe("loading");
     expect(store.onLoadEarlier).toHaveBeenCalledTimes(2);
   });
+
+  it("waits out a lost connection, then loads the page without a press", () => {
+    const store = historyStore(HAS_MORE);
+    using view = render({ store, ready: false, connected: false });
+    view.update({ ready: true });
+    view.scrollTo(0);
+    expect(store.onLoadEarlier).not.toHaveBeenCalled();
+    expect(view.status()).toBe("offline");
+    view.update({ connected: true });
+    expect(store.onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["before", "after"] as const)(
+    "tries a page the outage cut off once more when it fails %s the reconnect",
+    async (order) => {
+      const store = historyStore(HAS_MORE);
+      using view = render({ store });
+      const fail = () => store.finish({ error: "socket closed" }, "failed");
+      view.update({ connected: false });
+      if (order === "before") await fail();
+      view.update({ connected: true });
+      if (order === "after") await fail();
+      expect(store.onLoadEarlier).toHaveBeenCalledTimes(2);
+      expect(view.status()).toBe("loading");
+      // The same page failing on a working connection waits for the reader.
+      await fail();
+      view.scrollTo(0);
+      expect(store.onLoadEarlier).toHaveBeenCalledTimes(2);
+      expect(view.status()).toBe("failed");
+    },
+  );
 
   it("loads the next page as the reader scrolls toward the top, never twice at once", async () => {
     const store = historyStore(HAS_MORE);

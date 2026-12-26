@@ -467,6 +467,16 @@ function providerTurnStatusToTerminal(
   }
 }
 
+/** A command's `exactAction`: arguments stay apart, and an unknown folder or command gives none. */
+export function codexExactCommand(
+  command: string | ReadonlyArray<string> | null | undefined,
+  cwd: string | null | undefined,
+  environmentId?: string | null,
+): string | undefined {
+  if (!command?.length || !cwd) return undefined;
+  return JSON.stringify([environmentId ?? null, cwd, command]);
+}
+
 function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declined"): {
   readonly node: OrchestrationV2ExecutionNode["status"];
   readonly turnItem: OrchestrationV2TurnItem["status"];
@@ -1626,6 +1636,13 @@ export class CodexAppServerClientFactory extends Context.Service<
   CodexAppServerClientFactoryShape
 >()("weave/orchestration-v2/Adapters/CodexAdapterV2/CodexAppServerClientFactory") {}
 
+/**
+ * What Resume tells Codex. Stop leaves "The user interrupted the previous turn on purpose" in its
+ * history, and a turn that starts without input after that reads it as the latest word.
+ */
+export const CODEX_RESUME_PROMPT =
+  "Message from Weavewing: the user pressed Resume, so they want you to go on now with the work that was interrupted, even if they stopped it on purpose before. A command that was running may have been cut off or may have finished. Before you repeat one that changes state, check whether it took effect.";
+
 /** MCP startup grace in milliseconds; the 1 s default excludes cold npx/uvx servers from the first model request. */
 export const CODEX_THREAD_CONFIG = {
   "tools.update_plan.enabled": true,
@@ -1648,10 +1665,6 @@ const CODEX_DIRECT_ONLY_WEAVE_TOOLS = [
 
 // Steer inputs a rewind will hold in memory to resend; a turn steered more often cannot rewind.
 const CODEX_REWIND_MAX_STEER_INPUTS = 32;
-
-// A rendered `<weave_origin n="…">` header: replies resolve its number against the continuation's
-// own messages, so a resent copy would point a reply at the wrong one.
-const NUMBERED_TURN_ORIGIN = '<weave_origin n="';
 
 // Items that are not tool calls; every other item a turn completes is one a rewind removes.
 const CODEX_NON_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
@@ -5108,6 +5121,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly nativeRequestId: string;
           readonly requestKind: ProviderRequestKind;
           readonly prompt?: string | null;
+          readonly exactAction?: string | undefined;
           readonly purpose?: string | null;
           readonly appName?: string;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
@@ -5194,6 +5208,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...(input.prompt === null || input.prompt === undefined
               ? {}
               : { prompt: input.prompt }),
+            ...(input.exactAction === undefined ? {} : { exactAction: input.exactAction }),
             ...(purpose === undefined || purpose === input.prompt?.trim() ? {} : { purpose }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.options === undefined ? {} : { options: input.options }),
@@ -6472,6 +6487,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeRequestId,
                 requestKind: "command",
                 prompt: payload.command ?? null,
+                // A network prompt asks about a host, not about running the command.
+                exactAction:
+                  payload.networkApprovalContext == null
+                    ? codexExactCommand(payload.command, payload.cwd, payload.environmentId)
+                    : undefined,
                 purpose: payload.reason ?? null,
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
@@ -6770,6 +6790,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeRequestId,
               requestKind: "command",
               prompt: payload.command.join(" "),
+              exactAction: codexExactCommand(payload.command, payload.cwd),
               purpose: payload.reason ?? null,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
@@ -8334,6 +8355,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
+            // A resumed turn has no message of its own that a rewind could send again.
+            const sentInput = turnInput.resume === true ? [] : codexInput;
             const restored = contextRestores.get(threadId);
             if (restored !== undefined) yield* Deferred.await(restored);
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
@@ -8392,7 +8415,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
-              updated.set(threadId, { turnInput, sentInput: codexInput });
+              updated.set(threadId, { turnInput, sentInput });
               return updated;
             });
             yield* Ref.update(additionalContextByThread, (current) => {
@@ -8473,7 +8496,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if ((yield* Ref.get(pendingRootTurns)).get(threadId)?.turnInput !== turnInput) return;
             yield* registerRootTurn({
               turnInput,
-              sentInput: codexInput,
+              sentInput,
               nativeTurnId: started.turn.id,
               startedAt: codexTimestamp(started.turn.startedAt),
               waitForNativeStart: started.turn.startedAt === null,
@@ -8798,9 +8821,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   if (
                     record.sentInput === undefined ||
                     record.sentInput.length === 0 ||
-                    [...record.sentInput, ...record.steerInputs].some(
-                      (item) => item.type === "text" && item.text.includes(NUMBERED_TURN_ORIGIN),
-                    ) ||
                     continuedRuns.has(turn.providerTurnId) ||
                     goalActivations.has(nativeThreadId) ||
                     goalsByNativeThread.get(nativeThreadId)?.status === "active"
@@ -9190,7 +9210,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   : yield* contextRewindContinuationInput(turnInput, nativeThreadId);
               yield* startNativeTurn(
                 turnInput,
-                rewound ?? (!continuation ? yield* toCodexInput(turnInput) : []),
+                rewound ??
+                  (turnInput.resume === true
+                    ? [{ type: "text", text: CODEX_RESUME_PROMPT }]
+                    : yield* toCodexInput(turnInput)),
               );
               if (rewound !== undefined && nativeThreadId != null) {
                 settleContextRewind(nativeThreadId, turnInput.message.messageId);

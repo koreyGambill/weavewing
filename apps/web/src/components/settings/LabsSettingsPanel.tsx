@@ -15,6 +15,7 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title="Beta">
         <InitiativesRow />
+        <GoalPlansRow />
         <LinkedEnvironmentsRow />
         <PromptSuggestionsRow />
         <SimlockHostsRow />
@@ -50,6 +51,27 @@ function LinkedEnvironmentsRow() {
             updateSettings({ linkedEnvironmentsEnabled: Boolean(checked) })
           }
           aria-label="Linked environments"
+        />
+      }
+    />
+  );
+}
+
+function GoalPlansRow() {
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("goal-plans")}
+      settingKeys={["goalPlansEnabled"]}
+      description="Let agents plan a goal's phases, for example because a skill asks for a skeptical review. Planned phases stay apart from what has happened, and only a recorded result takes one out of the plan."
+      control={
+        <ScopedSwitch
+          settingKeys={["goalPlansEnabled"]}
+          checked={settings.goalPlansEnabled}
+          onCheckedChange={(checked) => updateSettings({ goalPlansEnabled: Boolean(checked) })}
+          aria-label="Planned phases"
         />
       }
     />

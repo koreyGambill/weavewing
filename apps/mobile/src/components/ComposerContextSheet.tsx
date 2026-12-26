@@ -379,6 +379,17 @@ export function ComposerContextSheet(props: {
                 {record.initiative ? (
                   <ContextField label="Arc" value={record.initiative.name} />
                 ) : null}
+                {/* An agent wrote these, so they show as plain text. */}
+                {record.finding ? (
+                  <>
+                    <ContextField label="Must stay true" value={record.finding.promise} />
+                    <ContextField
+                      label="What a watching agent found"
+                      value={record.finding.sentence}
+                    />
+                    <ContextField label="Its evidence" value={record.finding.evidence.join("\n")} />
+                  </>
+                ) : null}
               </View>
             ) : null}
             {record.kind === "waiting-item" ? (

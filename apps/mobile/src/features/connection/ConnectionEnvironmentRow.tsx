@@ -1,7 +1,11 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@weave/client-runtime/connection";
+import {
+  connectionNeedsPairing,
+  hasSavedBearerRoute,
+  hostFreezeNotice,
+} from "@weave/client-runtime/connection";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -22,6 +26,7 @@ import { cn } from "../../lib/cn";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
 import { environmentPresentations } from "../../state/presentation";
+import { retryAttemptLabel } from "./connectionTone";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
@@ -68,8 +73,9 @@ export function ConnectionEnvironmentRow(props: {
     props.environment.environmentId,
     presentation,
   );
+  const retryLabel = retryAttemptLabel(connectionState);
   const enabled = props.environment.isEnabled && !unsupported;
-  const sessionExpired = enabled && props.environment.connectionState === "session-expired";
+  const needsPairing = enabled && connectionNeedsPairing(props.environment.connectionState);
   const statusLabel = connectionStatusLabel(props.environment);
   const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
   const hasConnectionFailure = enabled && props.environment.connectionError !== null;
@@ -136,11 +142,9 @@ export function ConnectionEnvironmentRow(props: {
           {diagnosis ? (
             <>
               <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
-              {connectionState.attempt > 0 ? (
-                <Text className="text-xs text-foreground-muted">
-                  {`Retrying · attempt ${connectionState.attempt}`}
-                </Text>
-              ) : null}
+              {retryLabel === null ? null : (
+                <Text className="text-xs text-foreground-muted">{retryLabel}</Text>
+              )}
             </>
           ) : statusLabel ? (
             <Text
@@ -171,9 +175,6 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
         </Pressable>
 
-        {sessionExpired ? (
-          <Button label="Pair again" tone="secondary" size="compact" onPress={pairAgain} />
-        ) : null}
         <ThemedSwitch
           accessibilityLabel={`Enable ${props.environment.environmentLabel}`}
           style={{ alignSelf: "center" }}
@@ -205,6 +206,12 @@ export function ConnectionEnvironmentRow(props: {
           />
         </Pressable>
       </View>
+
+      {needsPairing ? (
+        <View className="px-4 pb-3.5">
+          <Button label="Pair again" tone="secondary" size="compact" onPress={pairAgain} />
+        </View>
+      ) : null}
 
       {props.expanded ? (
         <Animated.View

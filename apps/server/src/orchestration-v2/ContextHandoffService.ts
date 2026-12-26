@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 
 import { handoffCoverage, historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { quotedText } from "@weave/provider-core/server/quotedText";
 import { senderLabel } from "@weave/provider-core/server/turnOriginText";
 import { createOrchestrationV2TurnItemVisibility } from "@weave/shared/orchestrationV2Timeline";
@@ -410,7 +411,16 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   const line = (label: string, text: string) => `- ${label}: ${quotedText(compactText(text))}`;
   switch (item.type) {
     case "user_message":
-      return line(senderLabel(item) ?? "User", item.text);
+      if (item.declinedRequestId !== undefined) return null;
+      return line(senderLabel(item) ?? "User", withAgentFileNames(item));
+    case "approval_request": {
+      const declined = historicalMessage(item, null);
+      if (declined === null) return null;
+      const note =
+        declined.declineNote === undefined ? "" : `, and wrote ${quotedText(declined.declineNote)}`;
+      const cut = compactText(declined.text) !== declined.text;
+      return line(`The user declined${cut ? " (shortened here)" : ""}`, declined.text) + note;
+    }
     case "assistant_message":
       return line("Assistant", item.text);
     case "command_execution":
@@ -505,7 +515,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   const sections = items.flatMap((item) => {
     switch (item.type) {
       case "user_message":
-        return [{ label: "User", body: item.text }];
+        return [{ label: "User", body: withAgentFileNames(item) }];
       case "assistant_message":
         return [{ label: "Assistant", body: item.text }];
       default:

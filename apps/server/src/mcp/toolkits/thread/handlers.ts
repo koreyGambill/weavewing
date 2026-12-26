@@ -1,11 +1,14 @@
 import * as ContextRecords from "../../../threadInsights/ContextRecords.ts";
 import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
+import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as NotificationService from "../../../notifications/NotificationService.ts";
 import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
   type ChannelError,
   ChannelList,
+  type ChannelPost,
   type ChannelPostInput,
+  type ChannelPostPage,
   ChannelPostsPage,
   type CommandId,
   type EnvironmentId,
@@ -29,6 +32,7 @@ import * as AutomationLimits from "../../../scheduledTasks/AutomationLimits.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   dispatchFailure,
+  loadCaller,
   newCommandId,
   readCaller,
   readThread,
@@ -42,6 +46,7 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
+import { htmlRenderFailure } from "../html/handlers.ts";
 import { frameChannelReports } from "./channelReportFrame.ts";
 import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
 import { callerLinkOrigin } from "../../linkOrigin.ts";
@@ -130,7 +135,8 @@ const linkedHandoffSender = Effect.fn("ThreadToolkit.linkedHandoffSender")(funct
   if (client?.linked !== true || client.senderThread === undefined || linkOrigin === undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
-      message: "Only a linked environment can send a thread handoff.",
+      message:
+        "Only a linked environment can send a thread handoff, and only as the environment it linked as. Link it again if its identity changed.",
     });
   }
   return {
@@ -204,10 +210,35 @@ const channelFailure = (error: ChannelError) =>
     message: error.message,
   });
 
-/** Posts as the caller; a Post-to-feeds client's post stays within its grant. */
-export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* (
-  post: ChannelPostInput,
+const refusedPage = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+/** Only this environment's own agents may post a page; anyone else's post stays Markdown. */
+const storePostPage = Effect.fn("ThreadHandlers.storePostPage")(function* (
+  html: string,
+  body: string | undefined,
 ) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.thread === undefined) {
+    return yield* refusedPage(
+      "Only agents in this environment can post html. Post body as Markdown.",
+    );
+  }
+  if (!body?.trim()) {
+    return yield* refusedPage("Pass body too: it is the post's text where html cannot show.");
+  }
+  const { limits } = yield* loadCaller();
+  const htmlRender = yield* HtmlRender.HtmlRender;
+  return yield* htmlRender
+    .storeForFeed({ html, localImages: limits.runtimeMode === "full-access" })
+    .pipe(Effect.mapError(htmlRenderFailure));
+});
+
+/** Posts as the caller; a Post-to-feeds client's post stays within its grant. */
+export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* ({
+  html,
+  ...post
+}: ChannelPostInput & { readonly html?: string }) {
   const notifications = yield* NotificationService.NotificationService;
   const caller = yield* McpInvocationContext.McpInvocationContext;
   const client = caller.thread === undefined ? caller.client : undefined;
@@ -223,18 +254,97 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
     caller.thread !== undefined &&
     Option.isSome(limits) &&
     !(yield* limits.value.allowsNotify(caller.thread.threadId));
-  return yield* notifications
-    .postChannel(post, author, {
-      suppressNotification,
-      ...(caller.client === undefined
-        ? {}
-        : { sourceIdentity: clientPostingIdentity(caller.client) }),
-      ...(client?.access === "post-to-feeds"
-        ? { feedGrant: { key: client.sessionId, channels: client.feedChannels ?? [] } }
-        : {}),
-    })
-    .pipe(Effect.mapError(channelFailure));
+  const send = (page?: ChannelPostPage) =>
+    notifications
+      .postChannel(post, author, {
+        suppressNotification,
+        ...(page === undefined ? {} : { page }),
+        ...(caller.client === undefined
+          ? {}
+          : { sourceIdentity: clientPostingIdentity(caller.client) }),
+        ...(client?.access === "post-to-feeds"
+          ? { feedGrant: { key: client.sessionId, channels: client.feedChannels ?? [] } }
+          : {}),
+      })
+      .pipe(Effect.mapError(channelFailure));
+  if (html === undefined) return yield* send();
+  const htmlRender = yield* HtmlRender.HtmlRender;
+  const stored = yield* Effect.uninterruptibleMask((restore) =>
+    restore(storePostPage(html, post.body)).pipe(
+      Effect.flatMap((page) =>
+        restore(send(page)).pipe(
+          // A call cancelled after its post was stored fails too, and that post keeps its page.
+          Effect.onError(() =>
+            notifications.hasPage(page.attachmentId).pipe(
+              Effect.flatMap((owned) =>
+                owned ? Effect.void : htmlRender.discard([page.attachmentId]),
+              ),
+              Effect.ignore,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  return SCRIPTED_HTML.test(html) ? { ...stored, note: SCRIPTS_LEFT_OUT } : stored;
 });
+
+const SCRIPTED_HTML = /<script\b|<[^>]*\son[a-z]+\s*=|javascript:/i;
+const SCRIPTS_LEFT_OUT =
+  "Posted, but a feed shows pages without scripts, so the script in this one does nothing there. Interactive pages belong in your thread: use html_render.";
+
+const LISTED_BODY_CHARS = 1000;
+const LISTED_ANSWERS = 3;
+const LISTED_ANSWER_CHARS = 300;
+const READ_ANSWERS_CHARS = 12_000;
+
+const cut = (text: string, limit: number) => {
+  const characters = Array.from(text);
+  return characters.length <= limit ? null : characters.slice(0, limit).join("");
+};
+
+/** A post as a list shows it: the start of a long body and of its last answers, saying what is left out. */
+const listedPost = (post: ChannelPost): ChannelPost => {
+  const body = cut(post.body, LISTED_BODY_CHARS);
+  const notes =
+    body === null ? [] : ["[Body truncated. Read this post by ID for the full report.]"];
+  if (post.replies === undefined)
+    return { ...post, body: [body ?? post.body, ...notes].join("\n") };
+  const replies = post.replies.slice(-LISTED_ANSWERS).map((reply) => {
+    const start = cut(reply.body, LISTED_ANSWER_CHARS);
+    return start === null ? reply : { ...reply, body: `${start}…` };
+  });
+  const omitted = post.replies.length - replies.length;
+  if (omitted > 0 || replies.some((reply) => !post.replies!.includes(reply))) {
+    notes.push(
+      `[${omitted > 0 ? `${omitted} earlier answers left out` : "Answers shortened"}. Read this post by ID for the answers.]`,
+    );
+  }
+  return { ...post, body: [body ?? post.body, ...notes].join("\n"), replies };
+};
+
+/** A post read by its ID: its whole body and the latest answers that fit, older ones a call away. */
+const readPost = (post: ChannelPost, answersBefore: number | undefined): ChannelPost => {
+  if (post.replies === undefined) return post;
+  const answers = post.replies.filter(
+    ({ id }) => answersBefore === undefined || id < answersBefore,
+  );
+  let characters = 0;
+  let first = answers.length;
+  while (first > 0) {
+    characters += answers[first - 1]!.body.length;
+    if (characters > READ_ANSWERS_CHARS) break;
+    first -= 1;
+  }
+  const replies = answers.slice(first);
+  return first === 0
+    ? { ...post, replies }
+    : {
+        ...post,
+        body: `${post.body}\n[${first} earlier answers left out. Read this post again with answersBefore ${replies[0]!.id}.]`,
+        replies,
+      };
+};
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   weave_context_read: McpToolAccess.reads((input) =>
@@ -292,12 +402,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(channelFailure));
     }),
   ),
-  weave_channel_read: McpToolAccess.reads(({ name, ...input }) =>
+  weave_channel_read: McpToolAccess.reads(({ name, answersBefore, ...input }) =>
     Effect.gen(function* () {
       const notifications = yield* NotificationService.NotificationService;
       const random = yield* SecureRandom.SecureRandom;
       if (name === undefined) {
-        if (Object.keys(input).length > 0) {
+        if (answersBefore !== undefined || Object.keys(input).length > 0) {
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "Give a channel name to page posts or apply filters.",
@@ -309,6 +419,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const json = yield* encodeChannelList(channels).pipe(Effect.mapError(unavailable));
         return { channels: frameChannelReports(json, yield* random.uuidV4()) };
       }
+      if (answersBefore !== undefined && input.postId === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Pass postId with answersBefore.",
+        });
+      }
       const page = yield* notifications
         .pageChannelByName(name, {
           ...input,
@@ -317,18 +433,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(channelFailure));
       const json = yield* encodeChannelPage({
         ...page,
-        posts: page.posts.map((post) => {
-          if (input.postId !== undefined || post.body.length <= 1000) return post;
-          const characters = Array.from(post.body);
-          return characters.length <= 1000
-            ? post
-            : {
-                ...post,
-                body:
-                  characters.slice(0, 1000).join("") +
-                  "\n[Body truncated. Read this post by ID for the full report.]",
-              };
-        }),
+        posts: page.posts.map((post) =>
+          input.postId === undefined ? listedPost(post) : readPost(post, answersBefore),
+        ),
       }).pipe(Effect.mapError(unavailable));
       return { reports: frameChannelReports(json, yield* random.uuidV4()) };
     }),

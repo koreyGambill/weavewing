@@ -36,6 +36,8 @@ describe("orchestrator MCP contracts", () => {
         decision: { ...decision, recordedBy: { kind: "user" } },
       }),
     ).toEqual(record);
+    const cited = { ...record, decision: { ...decision, source: { messageId: "message" } } };
+    expect(decodeThreadGroupUpdate(cited)).toEqual(cited);
     expect(() => decodeThreadGroupUpdate({ ...record, expectedVersion: undefined })).toThrow();
     const withdraw = { action: "withdraw_decision", groupId, decisionId, expectedVersion: 1 };
     expect(decodeThreadGroupUpdate(withdraw)).toEqual(withdraw);

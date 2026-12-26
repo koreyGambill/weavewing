@@ -47,6 +47,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
@@ -126,6 +127,7 @@ const layerTools = Layer.mergeAll(
     Layer.provide(Layer.merge(ThreadWorkspace.layerTest, ThreadMarks.layerTest)),
   ),
   McpHttpServer.layerThreadToolkit.pipe(
+    Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
     Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
   ),
   McpHttpServer.layerProjectRegistration,
@@ -370,6 +372,16 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(claimed))?.delegatedFrom, undefined);
+
+      // A link whose session records its environment names only parents there.
+      const pairedAs = (id: string): McpInvocationContext.McpInvocationScope => ({
+        ...laptop,
+        client: { ...laptop.client!, peerEnvironmentId: EnvironmentId.make(id) },
+      });
+      const own = yield* launch(pairedAs("environment-laptop"), "Own parent", { delegatedFrom });
+      assert.deepEqual((yield* projections.getThreadShell(own))?.delegatedFrom, delegatedFrom);
+      const third = yield* launch(pairedAs("environment-studio"), "Third", { delegatedFrom });
+      assert.equal((yield* projections.getThreadShell(third))?.delegatedFrom, undefined);
     }),
   );
 

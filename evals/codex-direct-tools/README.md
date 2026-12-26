@@ -4,6 +4,8 @@ Checks whether Codex finds the Weave tools it can only call directly. Weave give
 
 Three cases need a direct tool. Three controls must start no helper.
 
+`plan-from-a-skill` checks that Codex finds `weave_goal_plan`, which is in Code Mode, when a skill names a goal's phases. Only that case has the Planned phases beta on.
+
 `helper-first-turn` checks something else: that a helper does not answer the task that opens its thread with only a reaction such as `[react 1:ack]`. It runs at low effort, where Luna did that most.
 
 ## Run

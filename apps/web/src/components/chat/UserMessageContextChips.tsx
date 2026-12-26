@@ -5,7 +5,7 @@ import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { COMPOSER_CONTEXT_KINDS } from "@weave/contracts";
 import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
-import { use, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   type ChatFileAttachment,
   type ChatImageAttachment,
@@ -47,14 +47,14 @@ import {
   skillInstructionsOpener,
   skillPopoverDescription,
 } from "./SkillInlineText";
-import { TimelineRowCtx } from "./timelineRowContext";
+import { useMessageReferences } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;
   copyMarkdown: string;
 }) {
-  const ctx = use(TimelineRowCtx);
+  const ctx = useMessageReferences();
   return (
     <Tooltip>
       <TooltipTrigger
@@ -101,7 +101,7 @@ function UserMessageSkillChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "skill" }>;
   copyMarkdown: string;
 }) {
-  const { skills, threadRef } = use(TimelineRowCtx);
+  const { skills, threadRef } = useMessageReferences();
   const skill = skills.find((candidate) => candidate.name === props.record.name);
   return (
     <SkillChipPopover
@@ -118,7 +118,7 @@ function UserMessagePullRequestContextChip(props: {
   copyMarkdown: string;
   kind: ContextChipKind;
 }) {
-  const { activeThreadEnvironmentId, openPullRequest } = use(TimelineRowCtx);
+  const { activeThreadEnvironmentId, openPullRequest } = useMessageReferences();
   const metadata = props.record.pullRequest;
   if (metadata === undefined) return null;
   return (
@@ -138,7 +138,7 @@ function UserMessagePreviewAnnotationDetails(props: {
   record: Extract<KnownComposerContextRecord, { kind: "preview-annotation" }>;
   image: ChatImageAttachment | null;
 }) {
-  const ctx = use(TimelineRowCtx);
+  const ctx = useMessageReferences();
   const visibleElements = props.record.elements ?? [];
   return (
     <div className="max-w-full overflow-hidden rounded-lg border border-border/70 bg-background/70">
@@ -582,7 +582,7 @@ export function UserMessageContextReferenceChip(props: {
   noteImages?: ReadonlyArray<ChatImageAttachment> | undefined;
   questionDisplayRef?: string | undefined;
 }) {
-  const { resolvedTheme, activeThreadEnvironmentId, threadRef } = use(TimelineRowCtx);
+  const { resolvedTheme, activeThreadEnvironmentId, threadRef } = useMessageReferences();
   const copyMarkdown = formatComposerContextReference({
     kind: props.reference.kind,
     contextId: props.reference.contextId as ComposerContextId,

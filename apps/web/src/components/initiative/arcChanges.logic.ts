@@ -21,6 +21,9 @@ export interface ArcChange {
   readonly at: string;
 }
 
+/** An agent's one update to a goal is recorded as a note and a status, moments apart. */
+const ONE_UPDATE_MS = 10_000;
+
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 /** The one thing worth saying about a recorded change, or null when nothing is. */
@@ -79,8 +82,8 @@ function describe(
 
 /**
  * What last happened on an arc and its goals, newest first. Of several alike on one goal, such as a
- * note rewritten all day, only the latest is told. `groups` gives the names used now; a goal that
- * has left the arc is not told of.
+ * note rewritten all day, only the latest is told, and a note that came with a status is told with
+ * it. `groups` gives the names used now; a goal that has left the arc is not told of.
  */
 export function latestArcChanges(
   entries: GroupHistoryPage["entries"],
@@ -97,11 +100,30 @@ export function latestArcChanges(
       if (change.entity !== "group" || !change.after) continue;
       const group = byId.get(change.after.id);
       const news = group && describe(change.before, change.after);
-      if (!news || told.has(`${group.id}:${news.lead}`)) continue;
+      if (!news) continue;
+      const index = changes.findLastIndex((shown) => shown.group.id === group.id);
+      const next = changes[index];
+      const [status, note] = next?.kind === "note" ? [news, next] : [next, news];
+      if (
+        next !== undefined &&
+        Date.parse(next.at) - Date.parse(occurredAt) <= ONE_UPDATE_MS &&
+        note.kind === "note" &&
+        note.text !== null &&
+        status !== undefined &&
+        status.kind !== "note" &&
+        status.text === null &&
+        (status === next || !told.has(`${group.id}:${status.lead}`))
+      ) {
+        told.add(`${group.id}:${news.lead}`);
+        changes[index] = { ...next, kind: status.kind, lead: status.lead, text: note.text };
+        continue;
+      }
+      if (told.has(`${group.id}:${news.lead}`)) continue;
       told.add(`${group.id}:${news.lead}`);
       changes.push({ ...news, id: `${sequence}:${group.id}`, group, at: occurredAt });
-      if (changes.length === limit) return changes;
+      // One more than asked for, so the last one told has had its chance at a note.
+      if (changes.length > limit) return changes.slice(0, limit);
     }
   }
-  return changes;
+  return changes.slice(0, limit);
 }

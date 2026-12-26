@@ -6,6 +6,7 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   idleCompactionOf,
@@ -26,6 +27,7 @@ import {
   ThreadHandoffAcceptance,
   ThreadId,
   ThreadTransferTarget,
+  TurnItemId,
   type PeerLink,
   type Project,
   type RepositoryIdentity,
@@ -53,6 +55,7 @@ import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { legacyAttachmentMessage } from "../orchestration-v2/testkit/LegacyAttachmentMessage.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -61,6 +64,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { layerProjectCommands } from "../project/ProjectService.testHarness.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { localRepositoryIdentity } from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -181,6 +185,7 @@ const layerFor = (options?: {
   readonly projects?: Partial<
     Pick<ProjectService.ProjectService["Service"], "listPage" | "create">
   >;
+  readonly persistProjectDefaults?: true;
   readonly addProjectBaseDirectory?: string;
   readonly repositories?: Layer.Layer<SourceControlRepositoryService.SourceControlRepositoryService>;
   /** What the destination says it can do; a current server by default. */
@@ -189,8 +194,24 @@ const layerFor = (options?: {
   readonly providers?: ReadonlyArray<ServerProvider>;
   /** Uploads that reached the destination, by address, with the bytes that travelled. */
   readonly uploads?: Array<{ readonly url: string; readonly bytes: Uint8Array }>;
-}) =>
-  ThreadHandoff.layer.pipe(
+}) => {
+  const settings = options?.persistProjectDefaults
+    ? ServerSettings.layerTest({ projectSettingsFolded: true })
+    : Layer.mock(ServerSettings.ServerSettingsService)({
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          addProjectBaseDirectory: options?.addProjectBaseDirectory ?? "",
+          ...options?.settings,
+        }),
+      });
+  const projects = options?.persistProjectDefaults
+    ? layerProjectCommands.pipe(Layer.provide(settings))
+    : Layer.mock(ProjectService.ProjectService)({
+        getById: () => Effect.succeedSome(project),
+        ...options?.projects,
+      });
+  return ThreadHandoff.layer.pipe(
+    Layer.provideMerge(projects),
     Layer.provide(
       Layer.unwrap(
         Effect.gen(function* () {
@@ -214,14 +235,11 @@ const layerFor = (options?: {
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provide(NodeCryptoLayer.layer),
+    Layer.provide(settings),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ServerEnvironment.ServerEnvironment)({
           getEnvironmentId: Effect.succeed(EnvironmentId.make("desktop")),
-        }),
-        Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeedSome(project),
-          ...options?.projects,
         }),
         options?.resolver ??
           Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -299,13 +317,6 @@ const layerFor = (options?: {
           ),
         ),
         NodeServices.layer,
-        Layer.mock(ServerSettings.ServerSettingsService)({
-          getSettings: Effect.succeed({
-            ...DEFAULT_SERVER_SETTINGS,
-            addProjectBaseDirectory: options?.addProjectBaseDirectory ?? "",
-            ...options?.settings,
-          }),
-        }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(
             options?.providers ?? [
@@ -321,6 +332,7 @@ const layerFor = (options?: {
       ),
     ),
   );
+};
 
 it("counts a sibling repository landed only for its own repository and commits", () => {
   const blob = { blobId: "b", sizeBytes: 1, sha256: "s" };
@@ -376,6 +388,41 @@ it("counts a sibling repository landed only for its own repository and commits",
     ]),
   ).toEqual([]);
 });
+
+it.effect("declines an incoming handoff when its new thread ID has an attachment owner", () =>
+  Effect.gen(function* () {
+    const original = yield* Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const arrived = yield* handoff.receive(input, source, origin, "plan");
+      return yield* projections.getThread(arrived.targetThreadId);
+    }).pipe(Effect.provide(layerFor()));
+
+    yield* Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const before = yield* handoff.check(linked(input), source, origin);
+      expect(before.accepted).toBe(true);
+      const owner = ThreadId.make(original.id.toUpperCase());
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("handoff-owner-created"),
+            type: "thread.created",
+            threadId: owner,
+            occurredAt: original.createdAt,
+            payload: { ...original, id: owner },
+          },
+        ],
+      });
+      const received = yield* handoff.receive(input, source, origin, "plan").pipe(Effect.flip);
+      expect(received.message).toContain("another thread's attachment owner");
+      expect(yield* projections.getThreadShell(original.id)).toBeNull();
+      expect((yield* projections.getThread(owner)).id).toBe(owner);
+    }).pipe(Effect.provide(layerFor()));
+  }),
+);
 
 it.effect("imports portable dialogue once and fences retries to the sending link", () =>
   Effect.gen(function* () {
@@ -462,6 +509,7 @@ it.effect("cleans the senders a hostile source names, whatever it sent", () =>
       { ...lead, threadId: ThreadId.make("t".repeat(513)) },
       { kind: "system", event: "review\u200b answer" },
       { kind: "scheduled-task", title: `Nightly\u202e${"x".repeat(300)}` },
+      { kind: "scheduled-task", title: "Audit", writtenBy: "agent" },
       { kind: "wake", detail: "Wake\u0007" },
     ];
     const { targetThreadId } = yield* handoff.receive(
@@ -489,6 +537,7 @@ it.effect("cleans the senders a hostile source names, whatever it sent", () =>
       unknown,
       unknown,
       { kind: "scheduled-task", title: `Nightly${"x".repeat(193)}` },
+      { kind: "scheduled-task", title: "Audit", writtenBy: "agent" },
       { kind: "wake", detail: "Wake" },
     ]);
   }).pipe(Effect.provide(layerFor())),
@@ -560,6 +609,36 @@ const fromClaude = {
 /** Folded settings read project defaults only from overrides, which this project has none of. */
 const noProjectDefault = { projectSettingsFolded: true, defaultModelSelection: null };
 
+it.effect("uses the destination's updated project default for a new handoff", () =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectService.ProjectService;
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* projects.create({
+      commandId: CommandId.make("destination:create-project"),
+      projectId: project.id,
+      title: project.title,
+      workspaceRoot: project.workspaceRoot,
+    });
+    yield* projects.update({
+      commandId: CommandId.make("destination:set-default"),
+      projectId: project.id,
+      defaultModelSelection: fromClaude.modelSelection,
+    });
+    const { targetThreadId } = yield* handoff.receive(input, source, origin, "plan");
+    expect((yield* projections.getThreadShell(targetThreadId))?.modelSelection).toEqual(
+      fromClaude.modelSelection,
+    );
+  }).pipe(
+    Effect.provide(
+      layerFor({
+        persistProjectDefaults: true,
+        providers: [claudeHere({ status: "authenticated", type: "claude.ai" })],
+      }),
+    ),
+  ),
+);
+
 it.effect("keeps the source thread's provider and model when the project has no default", () =>
   Effect.gen(function* () {
     const handoff = yield* ThreadHandoff.ThreadHandoff;
@@ -628,9 +707,12 @@ it.effect("archives only after the linked server accepts the conversation", () =
   // delivery would differ.
   let holds: "sent" | "older" = "older";
   const remoteThread = ThreadId.make("arrived");
+  const threadId = ThreadId.make(`example-${"older-thread-".repeat(7)}source`);
+  const { attachment, context, reference } = legacyAttachmentMessage(threadId);
+  const firstMessage = { ...input.messages[0], text: `Check the ${reference}.` };
   // The thread came from a source that named no senders, and moves on saying so.
   const sentMessages = [
-    { ...input.messages[0], origin: { kind: "system", event: "sender unknown" } },
+    { ...firstMessage, origin: { kind: "system", event: "sender unknown" } },
     input.messages[1],
   ];
   const conversation = {
@@ -716,7 +798,59 @@ it.effect("archives only after the linked server accepts the conversation", () =
   return Effect.gen(function* () {
     const handoff = yield* ThreadHandoff.ThreadHandoff;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
+    const sink = yield* EventSink.EventSinkV2;
+    const imported = yield* handoff.receive(
+      { ...input, messages: [firstMessage, input.messages[1]] },
+      source,
+      origin,
+      "plan",
+    );
+    const copied = yield* projections.getThreadProjection(imported.targetThreadId);
+    const at = DateTime.makeUnsafe(now);
+    const ownMessageId = (id: MessageId) => MessageId.make(`${threadId}:${id}`);
+    const fileBinding = { attachments: [attachment], context };
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("source-with-old-attachment"),
+          type: "thread.created",
+          threadId,
+          occurredAt: at,
+          payload: {
+            ...copied.thread,
+            id: threadId,
+            lineage: { ...copied.thread.lineage, rootThreadId: threadId },
+          },
+        },
+        ...copied.messages.map((message, index) => ({
+          id: EventId.make(`source-with-old-attachment:message:${index}`),
+          type: "message.updated" as const,
+          threadId,
+          occurredAt: message.updatedAt,
+          payload: {
+            ...message,
+            id: ownMessageId(message.id),
+            threadId,
+            ...(message.role === "user" ? fileBinding : {}),
+          },
+        })),
+        ...copied.turnItems.map((item, index) => ({
+          id: EventId.make(`source-with-old-attachment:item:${index}`),
+          type: "turn-item.updated" as const,
+          threadId,
+          occurredAt: item.updatedAt,
+          payload: {
+            ...item,
+            id: TurnItemId.make(`source-with-old-attachment:item:${index}`),
+            threadId,
+            ...(item.type === "user_message" ? fileBinding : {}),
+            ...(item.type === "user_message" || item.type === "assistant_message"
+              ? { messageId: ownMessageId(item.messageId) }
+              : {}),
+          },
+        })),
+      ],
+    });
     const { snapshotSequence } = yield* projections.getThreadSnapshot(threadId);
     const request = {
       threadId,
@@ -759,6 +893,11 @@ it.effect("archives only after the linked server accepts the conversation", () =
         },
       },
     ]);
+    const { visibleTurnItems } = yield* projections.getThreadProjection(threadId);
+    expect(visibleTurnItems.find(({ item }) => item.type === "user_message")?.item).toMatchObject({
+      attachments: [attachment],
+      context,
+    });
   }).pipe(Effect.provide(layer));
 });
 

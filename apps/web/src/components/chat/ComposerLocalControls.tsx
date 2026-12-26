@@ -33,10 +33,12 @@ import { QuestionSnoozeLabel } from "../questions/QuestionSnoozeLabel";
 import { WAITING_TABS, type WaitingTab } from "../questions/waitingTool.logic";
 import { addDraftedAnswersToComposer, useQuestionsInComposer } from "../questions/questionComposer";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
+import { useSentAnswers } from "../questions/sentAnswers";
 import { ComposerMarksList, useActiveMarks } from "../reviews/FollowUps";
 import { Button } from "../ui/button";
 import { Toggle } from "../ui/toggle";
 import type { ThreadWaiting } from "../waiting/useThreadWaiting";
+import { useWaitingItemsInComposer } from "../waiting/waitingItemComposer";
 import { WaitingItemsList } from "../waiting/WaitingItemsList";
 import { WAITING_KIND_ICON, WaitingAnswerIcon } from "../waiting/waitingKindIcon";
 import {
@@ -138,7 +140,12 @@ function LocalControls({
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open quick look lives in a store the row below the composer shares, so leaving the thread closes it rather than reopening it on return, unless the user pinned it
   useEffect(() => () => dropComposerLocalArea(threadRef, { keepPinned: true }), [threadRef]);
   const waitingTabs = localControlTabs({ summary: waiting?.summary ?? null, marks: marks.length });
-  const goalCount = goals?.kind === "lead" ? goals.goals.length : goals === null ? 0 : 1;
+  const goalCount =
+    goals?.kind === "lead"
+      ? goals.goals.filter(({ status }) => status !== "dropped").length
+      : goals === null
+        ? 0
+        : 1;
   const tabs = [
     ...(stepAside ? [] : waitingTabs.filter((tab) => tab.kind === "questions")),
     ...(updates.length === 0
@@ -226,6 +233,13 @@ function LocalControls({
         <div className="@container flex min-w-0 items-center justify-between gap-1">
           {chipCount === 0 ? null : (
             <ComposerLocalControlRow>
+              {/* First, so a narrow row never cuts it off. The open quick look has its own. */}
+              {waiting === null ||
+              stepAside ||
+              shown?.kind === "questions" ||
+              shown?.kind === "collaboration" ? null : (
+                <AnswerDraftedButton waiting={waiting} byComposer />
+              )}
               {tabs.map((tab) => (
                 <Button
                   key={tab.kind}
@@ -660,16 +674,29 @@ function TasksList({ waiting }: { readonly waiting: ThreadWaiting }) {
 }
 
 /** Adds every drafted answer not yet in the composer to it. */
-function AnswerDraftedButton({ waiting }: { readonly waiting: ThreadWaiting }) {
+function AnswerDraftedButton({
+  waiting,
+  byComposer = false,
+}: {
+  readonly waiting: ThreadWaiting;
+  /** Stands right above the message box, over the chat that scrolls behind it. */
+  readonly byComposer?: boolean;
+}) {
   const { threadRef, workspace } = waiting;
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
+  const discussing = useWaitingItemsInComposer(threadRef, "question");
+  const { isOnTheWay, wasLeftOut } = useSentAnswers(threadRef);
   const [adding, setAdding] = useState(false);
-  const toAdd =
-    workspace?.questions.filter(
-      (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
-    ).length ?? 0;
-  if (toAdd === 0) return null;
+  const toAdd = (workspace?.questions ?? []).filter(
+    (question) =>
+      threadQuestionHasDraft(question) &&
+      !inComposer.has(question.id) &&
+      !discussing.has(question.id) &&
+      !isOnTheWay(question),
+  );
+  if (toAdd.length === 0) return null;
+  const leftOut = byComposer && toAdd.some(wasLeftOut);
   const addDrafted = async () => {
     setAdding(true);
     await addDraftedAnswersToComposer({
@@ -677,12 +704,21 @@ function AnswerDraftedButton({ waiting }: { readonly waiting: ThreadWaiting }) {
       workspace,
       writer: questionDraftWriter(scopedThreadKey(threadRef)),
       saveDraft,
+      only: new Set(toAdd.map(({ id }) => id)),
     });
     setAdding(false);
   };
   return (
-    <Button size="xs" variant="outline" disabled={adding} onClick={() => void addDrafted()}>
-      Answer all drafted
+    <Button
+      size="xs"
+      variant={leftOut ? "default" : byComposer ? "glass" : "outline"}
+      aria-description={
+        leftOut ? "Your last message went out without an answer you picked" : undefined
+      }
+      disabled={adding}
+      onClick={() => void addDrafted()}
+    >
+      {toAdd.length === 1 ? "Add 1 answer to message" : `Add ${toAdd.length} answers to message`}
     </Button>
   );
 }

@@ -20,27 +20,38 @@ export function QuestionCorrectionHistory({
   readonly onRevealSource: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const source = (label: string, messageId: MessageId | undefined) =>
+  const source = (
+    label: string,
+    messageId: MessageId | undefined,
+    hasAttachments: boolean | undefined,
+  ) =>
     messageId === undefined ? null : (
-      <Button
-        label={label}
-        size="compact"
-        onPress={() => {
-          onRevealSource?.();
-          requestThreadMessageJump(
-            scopedThreadKey(threadRef.environmentId, threadRef.threadId),
-            messageId,
-          );
-        }}
-      />
+      <>
+        <Button
+          label={label}
+          size="compact"
+          onPress={() => {
+            onRevealSource?.();
+            requestThreadMessageJump(
+              scopedThreadKey(threadRef.environmentId, threadRef.threadId),
+              messageId,
+            );
+          }}
+        />
+        {hasAttachments === true ? (
+          <Text className="text-xs text-foreground-muted">
+            Source includes attachments or context
+          </Text>
+        ) : null}
+      </>
     );
   const { latest, prior } = correction;
-  const latestLabel = latest.answeredBy === "user" ? "Show your answer" : "Show your correction";
+  const latestLabel = latest.answeredBy === "user" ? "Show your answer" : "Show source message";
   const latestSource = latest.settledFromMessageId ?? latest.sentInMessageId;
   return (
     <View className="items-start gap-2">
       {latest.state === "answered" && latestSource !== undefined
-        ? source(latestLabel, latestSource)
+        ? source(latestLabel, latestSource, latest.correctionSourceHasAttachments)
         : null}
       <Button
         label={expanded ? "Hide answer history" : "Show answer history"}
@@ -60,6 +71,7 @@ export function QuestionCorrectionHistory({
               {source(
                 "Show source message",
                 question.settledFromMessageId ?? question.sentInMessageId,
+                question.correctionSourceHasAttachments,
               )}
             </View>
           ))

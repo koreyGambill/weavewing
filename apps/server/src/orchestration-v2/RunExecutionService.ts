@@ -826,11 +826,15 @@ export const layer: Layer.Layer<
               })
             : [];
         const persistedStatus = input.terminal.status;
-        // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
-        const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
-          input.run;
+        // Omit what changes while the run goes on; the startup snapshot must not overwrite newer
+        // acknowledgements, successors or Stop barriers, or drop the messages that steered it.
+        const {
+          delegatedCompletion: _delegatedCompletion,
+          inputMessageIds: _inputMessageIds,
+          ...startedRun
+        } = input.run;
         const finalizedRun: OrchestrationV2Run = {
-          ...runWithoutDelegatedCompletion,
+          ...startedRun,
           status: persistedStatus,
           completedAt,
           ...(persistedStatus === "completed" ? { checkpointPending: true as const } : {}),

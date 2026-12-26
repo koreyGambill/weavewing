@@ -1,4 +1,4 @@
-import type { NodeId, OrchestrationV2Subagent } from "@weave/contracts";
+import type { OrchestrationV2Subagent } from "@weave/contracts";
 import { subagentEndedWithoutResult } from "@weave/provider-core/server/subagentProjection";
 
 import { taskLabel } from "./delegatedTaskStall.ts";
@@ -32,33 +32,63 @@ export function completionGroupHeld(
   );
 }
 
-/** Ended tasks whose results the lead has not seen because their group still works. */
+const startFailed = (task: Pick<OrchestrationV2Subagent, "completionDelivery">) =>
+  task.completionDelivery?.startFailed === true;
+
+/** A report that still gets a wake. One that lost its wake does not: the lead's next turn names it. */
+export const awaitsWake = (task: Pick<OrchestrationV2Subagent, "completionDelivery">): boolean =>
+  task.completionDelivery?.state === "pending" && !startFailed(task);
+
+/** What a lead was told of: a result can first wait for its group and later lose its wake. */
+export const heldResultKey = (
+  task: Pick<OrchestrationV2Subagent, "id" | "completionDelivery">,
+): string => `${task.id}:${startFailed(task) ? "start-failed" : "group"}`;
+
+/**
+ * Ended tasks whose results the lead has not seen because their group still works, or because the
+ * turn that was to bring them failed or was stopped before its agent did anything. One that ended before a sibling joined is `claimed`: its
+ * wake is reserved, and waits for the group unless sent.
+ */
 export const heldResults = (
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
-  told: ReadonlySet<NodeId>,
+  told: ReadonlySet<string>,
 ) =>
   tasks.filter(
     (task) =>
       task.origin === "app_owned" &&
       isTerminalDelegatedTaskStatus(task.status) &&
-      task.completionDelivery?.state === "pending" &&
-      !told.has(task.id) &&
-      completionGroupHeld(task, tasks),
+      (task.completionDelivery?.state === "pending" ||
+        task.completionDelivery?.state === "claimed") &&
+      !told.has(heldResultKey(task)) &&
+      (startFailed(task) || completionGroupHeld(task, tasks)),
   );
 
+type HeldTask = Pick<
+  OrchestrationV2Subagent,
+  "id" | "title" | "prompt" | "status" | "result" | "completionDelivery"
+>;
+
+const heldLine = (task: HeldTask) =>
+  `-${taskLabel(task)} ${subagentEndedWithoutResult(task.status, task.result) ? "ended without a result" : task.status} (taskId ${task.id})`;
+
 /** Names held results to the lead, which would otherwise call them pending. Empty for none. */
-export const heldResultsContext = (
-  held: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "id" | "title" | "prompt" | "status" | "result">
-  >,
-): string =>
-  held.length === 0
-    ? ""
-    : [
-        "These helpers have ended, but their results wait because other helpers of their group still work:",
-        ...held.map(
-          (task) =>
-            `-${taskLabel(task)} ${subagentEndedWithoutResult(task.status, task.result) ? "ended without a result" : task.status} (taskId ${task.id})`,
-        ),
-        "Read each with task_status before you say what is done, pending or passed: a completed review can still ask for changes. The group's report leaves out what you have read. Let the helpers that still work go on.",
-      ].join("\n");
+export const heldResultsContext = (held: ReadonlyArray<HeldTask>): string => {
+  const undelivered = held.filter(startFailed);
+  const grouped = held.filter((task) => !startFailed(task));
+  return [
+    ...(undelivered.length === 0
+      ? []
+      : [
+          "These helpers have ended, but their reports may not have reached you, because the turn that was to bring them failed or was stopped. Do not wait for them:",
+          ...undelivered.map(heldLine),
+          "Read each with task_status before you say what is done, pending or passed.",
+        ]),
+    ...(grouped.length === 0
+      ? []
+      : [
+          "These helpers have ended, but their results wait because other helpers of their group still work:",
+          ...grouped.map(heldLine),
+          "Read each with task_status before you say what is done, pending or passed: a completed review can still ask for changes. The group's report leaves out what you have read. Let the helpers that still work go on.",
+        ]),
+  ].join("\n");
+};

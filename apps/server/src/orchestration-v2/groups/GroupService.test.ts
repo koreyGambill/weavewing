@@ -26,13 +26,16 @@ import {
   type GoalEvidenceReport,
   type GroupCommand,
   type GroupMembershipActor,
+  GroupProjection as GroupProjectionSchema,
   type GroupProjection,
+  type GroupStreamItem,
   type GroupThreadSource,
   GoalReviewId,
   Group,
   type GoalReviewAnswer,
   type GoalResultFile,
 } from "@weave/contracts";
+import { applyGroupItem } from "@weave/shared/groupChanges";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -41,9 +44,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import { TestClock } from "effect/testing";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -58,6 +63,8 @@ import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Notifications from "../../notifications/NotificationService.ts";
 import { eligibleGroups } from "../../threadWorkspace/documentSelection.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
+import { storeUserMessage } from "../currentUserMessage.testkit.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as GoalPhases from "./GoalPhases.ts";
 import {
   chooseUpdates,
@@ -66,7 +73,7 @@ import {
   renderGoalUpdates,
 } from "./GoalUpdates.ts";
 import * as Groups from "./GroupService.ts";
-import { groupsAsUser } from "./GroupService.testkit.ts";
+import { groupsAsUser, type TestGroupCommand } from "./GroupService.testkit.ts";
 import * as QuestionTargets from "./QuestionTargets.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 
@@ -109,11 +116,28 @@ const orchestration = ProviderReplayHarness.layerWithRegistry(
   ProviderAdapterRegistry.layerFromAdapters([adapter]),
   { databaseLayer: database, runEffectWorker: false },
 );
+/** Test settings that also tell their subscribers of a change, as the real ones do. */
+const settingsThatTell = Layer.effect(
+  ServerSettings.ServerSettingsService,
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const changes = yield* PubSub.unbounded<Effect.Success<typeof settings.getSettings>>();
+    return ServerSettings.ServerSettingsService.of({
+      ...settings,
+      updateSettings: (patch, authorize) =>
+        settings
+          .updateSettings(patch, authorize)
+          .pipe(Effect.tap((next) => PubSub.publish(changes, next))),
+      subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
+    });
+  }),
+).pipe(Layer.provide(ServerSettings.layerTest()));
 const layer = Groups.layer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       orchestration,
       database,
+      settingsThatTell,
       NodeServices.layer,
       Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
@@ -1104,7 +1128,7 @@ it.effect(
       const reported = (yield* groups.list()).groups;
       assert.notEqual(reported.find(({ id }) => id === goalId)?.reportedSequence, undefined);
       assert.deepEqual(
-        reported.map(({ reportedSequence: _reported, ...group }) => group),
+        reported.map(({ reportedSequence: _reported, reportedAt: _at, ...group }) => group),
         [...projection.groups],
       );
       const latest = yield* groups.history({ initiativeId: first, evidenceFor, limit: 1 });
@@ -1859,12 +1883,12 @@ it.effect("names an outside program and never lets it act as the user", () =>
     const groups = yield* seedCurationGoals();
     const program = { kind: "system", program: "Release bot" } as const;
     let count = 0;
-    const run = (command: GroupCommand, actor: GroupMembershipActor = program) =>
+    const run = (command: TestGroupCommand, actor: GroupMembershipActor = program) =>
       groups.dispatch(
         { commandId: CommandId.make(`program-${++count}`), commands: [command] },
         actor,
       );
-    const refused = (command: GroupCommand) =>
+    const refused = (command: TestGroupCommand) =>
       Effect.map(Effect.flip(run(command)), ({ reason }) => reason);
     yield* run({ type: "membership.add", groupId: third, threadId: thirdThread });
     const saved = yield* groups.list();
@@ -1921,7 +1945,7 @@ it.effect("names an outside program and never lets it act as the user", () =>
       { type: "group.keep-checking", groupId: second, ...checking },
       { type: "group.stop-checking", groupId: second },
       { type: "group.false-alarm", groupId: second, reason: "It is fine." },
-    ] satisfies GroupCommand[])
+    ] satisfies TestGroupCommand[])
       assert.equal(yield* refused(command), "program-not-allowed", command.type);
     assert.equal(
       yield* refused({
@@ -3190,6 +3214,7 @@ it.effect("moves a goal and its subgoals to another initiative with everything t
       const {
         updatedAt: _updatedAt,
         reportedSequence: _reported,
+        reportedAt: _at,
         ...group
       } = projection.groups.find((g) => g.id === id)!;
       return group;
@@ -3634,6 +3659,200 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("plans phases only while that is on, and lets only results take one out", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    for (const thread of [parentThread, memberThread]) yield* createThread(thread);
+    const groups = yield* groupsAsUser;
+    const goalPhases = yield* GoalPhases.GoalPhases;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const member = { kind: "thread", threadId: memberThread, environmentId } as const;
+    let requests = 0;
+    const dispatch = (command: GroupCommand, actor?: GroupMembershipActor) =>
+      TestClock.adjust("1 minute").pipe(
+        Effect.andThen(
+          groups.dispatch(
+            { commandId: CommandId.make(`plan-${++requests}`), commands: [command] },
+            actor,
+          ),
+        ),
+      );
+    const turnPlans = (goalPlansEnabled: boolean) => settings.updateSettings({ goalPlansEnabled });
+    const planAs = (by: { actor?: GroupMembershipActor; decidedBy?: "user" }, ...names: string[]) =>
+      dispatch(
+        {
+          type: "group.set-plan",
+          groupId: goalId,
+          phases: names.map((name) => ({
+            name,
+            kind: name === "Build" ? "implementation" : "review",
+          })),
+          ...(by.decidedBy === undefined ? {} : { decidedBy: by.decidedBy }),
+        },
+        by.actor,
+      );
+    const plan = (...names: string[]) => planAs({ actor: member }, ...names);
+    /** The newest changes of the goal's plan, as "Every change" and an agent are given them. */
+    const planChanges = groups
+      .history({ initiativeId: second, limit: 3 })
+      .pipe(
+        Effect.map(({ entries }) =>
+          entries.flatMap(({ actor, changes }) =>
+            changes.flatMap((change) =>
+              change.entity === "group"
+                ? [[actor.kind, change.before?.plan, change.after?.plan]]
+                : [],
+            ),
+          ),
+        ),
+      );
+    const report = (report: GoalEvidenceReport) =>
+      dispatch({ type: "group.add-evidence", groupId: goalId, report }, member);
+    const ahead = goalPhases
+      .read({ goalId })
+      .pipe(Effect.map(({ planned }) => planned?.map(({ name }) => name)));
+    /** All that a page, an agent's turn and an agent's read of the goal are given. */
+    const everything = Effect.gen(function* () {
+      const goal = (yield* groups.goal(goalId))!;
+      return {
+        page: yield* goalPhases.read({ goalId }),
+        turn: yield* groups.phaseReportContext(memberThread),
+        planned: yield* groups.plannedPhases(goal),
+        standing: yield* groups.goalStanding(goal),
+      };
+    });
+    for (const [id, name] of [
+      [first, "Arc"],
+      [second, "Next arc"],
+    ] as const)
+      yield* dispatch({
+        type: "group.create",
+        groupId: id,
+        kind: "initiative",
+        homeProjectId: projectId,
+        name,
+      });
+    yield* dispatch({
+      type: "group.create",
+      groupId: goalId,
+      parentId: first,
+      kind: "goal",
+      name: "Goal",
+    });
+    yield* dispatch({ type: "membership.add", groupId: goalId, threadId: memberThread });
+    assert.equal((yield* Effect.flip(plan("Build"))).reason, "plans-off");
+
+    yield* turnPlans(true);
+    assert.equal((yield* Effect.flip(plan("Build", "build"))).reason, "plan-names");
+    yield* plan("Build", "Skeptical review");
+    assert.deepEqual(yield* ahead, ["Build", "Skeptical review"]);
+    assert.include(
+      yield* groups.phaseReportContext(memberThread),
+      'Planned, no result yet: "Build" (implementation), "Skeptical review" (review)',
+    );
+    yield* report({ kind: "implementation", summary: "Built it" });
+    assert.deepEqual(yield* ahead, ["Skeptical review"]);
+    // An agent that sends its whole list again must not put finished work ahead of the goal.
+    assert.equal((yield* Effect.flip(plan("Build", "Second review"))).reason, "plan-recorded");
+    // The arc it leaves keeps its history, and the work is no less done.
+    yield* dispatch({ type: "group.move", groupId: goalId, parentId: second });
+    assert.deepEqual(yield* ahead, ["Skeptical review"]);
+
+    // The user's clearing holds against every agent until the user asks for a plan again, also
+    // when an agent emptied the plan just before.
+    yield* plan();
+    yield* planAs({});
+    assert.deepEqual(yield* ahead, undefined);
+    assert.equal((yield* Effect.flip(plan("Skeptical review"))).reason, "plan-cleared");
+    yield* plan();
+    assert.equal((yield* Effect.flip(plan("Skeptical review"))).reason, "plan-cleared");
+    const asked = yield* planAs({ actor: member, decidedBy: "user" }, "Second review");
+    assert.isUndefined(asked.replacedPlan);
+    const latest = yield* planAs({ actor: member }, "Skeptical review");
+    assert.deepEqual(latest.replacedPlan, ["Second review"]);
+    const [replaced, planned, cleared] = yield* planChanges;
+    assert.deepInclude(planned?.[2], { decidedBy: "user" });
+    assert.notProperty(replaced?.[2], "decidedBy");
+    assert.deepInclude(cleared?.[2], { phases: [], cleared: true });
+    assert.equal(cleared?.[0], "user");
+
+    // Apps hold the list, so it comes again without plans once they are off, and again with them.
+    const lists = yield* Queue.unbounded<GroupProjection>();
+    yield* groups.subscribe().pipe(
+      Stream.runForEach((item) => Queue.offer(lists, item)),
+      Effect.forkScoped,
+    );
+    const heldPlan = Queue.take(lists).pipe(
+      Effect.map((list) => list.groups.find(({ id }) => id === goalId)?.plan?.phases.length),
+    );
+    assert.equal(yield* heldPlan, 1);
+    // An app that applies changes to its list ends up with the same one.
+    const items = yield* Queue.unbounded<GroupStreamItem>();
+    yield* groups.subscribeChanges(undefined).pipe(
+      Stream.runForEach((item) => Queue.offer(items, item)),
+      Effect.forkScoped,
+    );
+    let applied: GroupProjection | null = null;
+    const follow = (kind: GroupStreamItem["kind"]) =>
+      Effect.gen(function* () {
+        const item = yield* Queue.take(items);
+        assert.equal(item.kind, kind);
+        applied = applyGroupItem(applied, item);
+        assert.deepEqual(applied, yield* groups.list());
+        return applied!;
+      });
+    const withPlans = yield* follow(undefined);
+    yield* turnPlans(false);
+    assert.isUndefined(yield* heldPlan);
+    const withoutPlans = yield* follow(undefined);
+    yield* turnPlans(true);
+    assert.equal(yield* heldPlan, 1);
+    yield* follow(undefined);
+    yield* turnPlans(false);
+    assert.isUndefined(yield* heldPlan);
+    yield* follow(undefined);
+    // One that was away while they were switched must not go on from what it holds.
+    const back = (list: GroupProjection) =>
+      groups.subscribeChanges(list.sequence, list.goalPlans).pipe(
+        Stream.runHead,
+        Effect.map((item) => applyGroupItem(list, Option.getOrThrow(item))),
+      );
+    assert.deepEqual(yield* back(withPlans), yield* groups.list());
+    assert.deepEqual(yield* back(withoutPlans), yield* groups.list());
+    assert.notProperty(yield* groups.goal(goalId), "plan");
+    assert.notInclude(JSON.stringify(yield* groups.list()), "Skeptical review");
+    assert.deepEqual(
+      (yield* planChanges).map(([actor, ...plans]) => [actor, ...plans]),
+      [
+        ["thread", undefined, undefined],
+        ["thread", undefined, undefined],
+        ["user", undefined, undefined],
+      ],
+    );
+    yield* dispatch({ type: "group.rename", groupId: goalId, name: "Renamed goal" });
+    yield* follow("changes");
+    const stored = yield* everything;
+    yield* turnPlans(true);
+    assert.deepEqual(yield* ahead, ["Skeptical review"]);
+    yield* plan();
+    yield* turnPlans(false);
+    assert.deepEqual(yield* everything, stored);
+    assert.notProperty(stored.page, "planned");
+    assert.notInclude(stored.turn, "lanned");
+  }).pipe(
+    Effect.provide(
+      GoalPhases.layer.pipe(
+        Layer.provide(
+          Layer.mock(ThreadWorkspace)({
+            readSaved: () => Effect.succeed({ brief: null, more: 0, questions: [] }),
+          }),
+        ),
+        Layer.provideMerge(layer),
+      ),
+    ),
+  ),
+);
+
 it.effect("reads a goal's phases from the turns that were for it", () =>
   Effect.gen(function* () {
     yield* createProject(projectId);
@@ -3776,6 +3995,7 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
     ]);
     const goal = (yield* groups.goal(goalId))!;
     assert.equal(goal.purpose, "Exports should open in Excel.");
+    assert.isString(goal.reportedAt);
     assert.equal(
       yield* groups.goalStanding(goal),
       [
@@ -4011,6 +4231,53 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
         ),
       );
     yield* dispatch("goal-open", [{ type: "group.set-status", groupId: goalId, status: "active" }]);
+    const saidMessage = MessageId.make("said-in-chat");
+    yield* storeUserMessage(parentThread, saidMessage, "Yes");
+    yield* dispatch(
+      "cited-decision",
+      [
+        {
+          type: "group.record-decision",
+          groupId: goalId,
+          decisionId: GoalDecisionId.make("00000000-0000-4000-8000-000000000019"),
+          expectedVersion: 0,
+          decision: {
+            kind: "product",
+            choice: "Ship it",
+            rationale: "The user chose it",
+            decidedBy: "user",
+            source: { environmentId, threadId: parentThread, messageId: saidMessage },
+          },
+        },
+      ],
+      as(thirdThread),
+    );
+    const cited = phases
+      .decisionSources({ goalId })
+      .pipe(
+        Effect.map(({ decisions }) =>
+          decisions.map(({ state, message }) => [state, message?.text]),
+        ),
+      );
+    assert.deepEqual(yield* cited, [["yours", "Yes"]]);
+    const all = (yield* phases.read({ goalId })).phases;
+    const place = all.findIndex(({ answer }) => answer?.decision !== undefined);
+    assert.equal(all[place]?.answer?.decision?.source, "yours");
+    // A decision past the page is not looked up, so its unreadable turn fails only its own page.
+    assert.isAbove(place, 0);
+    const turnOf = sql`run_id IN
+      (SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ${saidMessage})`;
+    const [original] = yield* sql<{ json: string }>`
+      SELECT payload_json AS json FROM orchestration_v2_projection_runs WHERE ${turnOf}`;
+    const storeTurn = (json: string) =>
+      sql`UPDATE orchestration_v2_projection_runs SET payload_json = ${json} WHERE ${turnOf}`;
+    yield* storeTurn("unreadable");
+    assert.equal((yield* phases.read({ goalId, limit: place })).phases.length, place);
+    yield* Effect.flip(phases.read({ goalId, limit: place + 1 }));
+    yield* storeTurn(original!.json);
+    yield* deletion(parentThread, yield* at(0));
+    assert.deepEqual(yield* cited, [["unavailable", undefined]]);
+    yield* deletion(parentThread, null);
     yield* settle("late-fix");
     assert.equal(yield* stateOf, "not_fixed");
     const again = yield* dispatch("goal-done-again", [
@@ -4525,7 +4792,7 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand, actor?: GroupMembershipActor) =>
+    const run = (command: TestGroupCommand, actor?: GroupMembershipActor) =>
       groups.dispatch(
         { commandId: CommandId.make(`checking-${++count}`), commands: [command] },
         actor,
@@ -4590,7 +4857,7 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
       // Without its arc, the goal becomes a plain folder.
       [5, second, { type: "group.delete", groupId: fourth }],
       [6, third, { type: "group.delete", groupId: third }],
-    ] satisfies [number, GroupId, GroupCommand][]) {
+    ] satisfies [number, GroupId, TestGroupCommand][]) {
       yield* at(day, 12);
       yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
       yield* run({ ...start, groupId: goalId });
@@ -4619,7 +4886,7 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand, actor?: GroupMembershipActor) =>
+    const run = (command: TestGroupCommand, actor?: GroupMembershipActor) =>
       groups.dispatch(
         { commandId: CommandId.make(`reopening-${++count}`), commands: [command] },
         actor,
@@ -4706,7 +4973,7 @@ it.effect("leaves one post when an agent reopens a goal with an open doubt", () 
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand, actor?: GroupMembershipActor) =>
+    const run = (command: TestGroupCommand, actor?: GroupMembershipActor) =>
       groups.dispatch(
         { commandId: CommandId.make(`doubt-${++count}`), commands: [command] },
         actor,
@@ -4762,7 +5029,7 @@ it.effect("runs no look for a goal whose home is another server", () =>
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand) =>
+    const run = (command: TestGroupCommand) =>
       groups.dispatch({
         commandId: CommandId.make(`elsewhere-${++count}`),
         commands: [command],
@@ -4785,7 +5052,7 @@ it.effect("stores and sends of a look only what it changed", () =>
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand) =>
+    const run = (command: TestGroupCommand) =>
       groups.dispatch({ commandId: CommandId.make(`small-${++count}`), commands: [command] });
     yield* at(2, 12);
     yield* run({ type: "group.set-status", groupId: second, status: "done" });
@@ -4816,5 +5083,381 @@ it.effect("stores and sends of a look only what it changed", () =>
       WHERE event_type = 'goal.checking'
     `;
     assert.equal(listed.length, 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+/** Says for every field how a change of it reaches a client that holds the list. */
+const arrives = {
+  /** In the row, and every event that changes the row names it. */
+  group: {
+    id: "row",
+    name: "row",
+    parentId: "row",
+    homeProject: "row",
+    kind: "row",
+    order: "row",
+    purpose: "row",
+    notes: "row",
+    notesEditedAt: "row",
+    status: "row",
+    statusChangedAt: "row",
+    userResumedAt: "row",
+    statusReason: "row",
+    waitsForGoalId: "row",
+    waitId: "row",
+    leadThread: "row",
+    briefRef: "row",
+    decisions: "row",
+    checks: "row",
+    sourceCheckSnapshots: "row",
+    documentLinks: "row",
+    documentLinkRevision: "row",
+    trackerLinks: "row",
+    reportedSequence: "row, with the goal under evidence",
+    reportedAt: "row, with the goal under evidence",
+    openReviews: "row, with the goal under review",
+    keepChecking: "row, with the goal under checking",
+    plan: "row, and the full list again when plans are switched on or off",
+    confirmed: "row",
+    createdAt: "row",
+    updatedAt: "row",
+  } satisfies Record<keyof Group, string>,
+  membership: {
+    id: "row",
+    groupId: "row",
+    thread: "row, only its id: its title and status come with the thread list",
+    relation: "row",
+    watch: "row",
+    order: "row",
+    addedBy: "row",
+    createdAt: "row",
+    updatedAt: "row",
+  } satisfies Record<keyof GroupMembership, string>,
+  list: {
+    sequence: "every message",
+    groups: "changed and removed rows",
+    memberships: "changed and removed rows",
+    goalPlans: "the full list again",
+  } satisfies Record<keyof GroupProjection, string>,
+};
+
+it("decides for every field of the arcs and goals how its change arrives", () => {
+  const names = (fields: object) => Object.keys(fields).toSorted();
+  assert.deepEqual(names(arrives.group), names(Group.fields));
+  assert.deepEqual(names(arrives.membership), names(GroupMembership.fields));
+  assert.deepEqual(names(arrives.list), names(GroupProjectionSchema.fields));
+});
+
+/** The same numbers on every run. */
+const numbers = (seed: number) => {
+  let state = seed;
+  return (below: number) => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return Math.floor((state / 2 ** 32) * below);
+  };
+};
+
+it.effect("a client that applies changes holds the full list after any series of them", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const threads = [parentThread, memberThread, thirdThread];
+    for (const thread of threads) yield* createThread(thread);
+    const worker = yield* OrchestrationEffectWorkerV2;
+    yield* worker.drain();
+    yield* (yield* ServerSettings.ServerSettingsService).updateSettings({ goalPlansEnabled: true });
+    const service = yield* groupsAsUser;
+    const next = numbers(7);
+    const pick = <A>(from: ReadonlyArray<A>) => from[next(from.length)]!;
+    let serial = 0;
+    const id = () => `00000000-0000-4000-9000-${String(++serial).padStart(12, "0")}`;
+
+    const live = yield* Queue.unbounded<GroupStreamItem>();
+    yield* service.subscribeChanges(undefined).pipe(
+      Stream.runForEach((item) => Queue.offer(live, item)),
+      Effect.forkScoped,
+    );
+    let held = applyGroupItem(null, yield* Queue.take(live))!;
+    let kinds = 0;
+    // Ones that came back after some time away, each from another point.
+    const away: Array<GroupProjection> = [held];
+
+    const step = Effect.fn("groupTest.randomStep")(function* () {
+      const list = yield* service.list();
+      const arcs = list.groups.filter(({ kind }) => kind === "initiative");
+      const goals = list.groups.filter(({ kind }) => kind === "goal");
+      const command = (commands: ReadonlyArray<TestGroupCommand>, actor?: GroupMembershipActor) =>
+        service.dispatch({ commandId: CommandId.make(id()), commands }, actor);
+      const newArc = (): GroupCommand => ({
+        type: "group.create",
+        groupId: GroupId.make(id()),
+        homeProjectId: projectId,
+        kind: "initiative",
+        name: `Arc ${serial}`,
+      });
+      if (arcs.length < 2) return yield* command([newArc(), newArc()]);
+      const newGoal = (): GroupCommand => ({
+        type: "group.create",
+        groupId: GroupId.make(id()),
+        kind: "goal",
+        name: `Goal ${serial}`,
+        parentId: pick(arcs).id,
+      });
+      if (goals.length < 3) return yield* command([newGoal(), newGoal()]);
+      const goal = pick(goals);
+      const target = { groupId: goal.id };
+      const member = pick(list.memberships.length === 0 ? [undefined] : list.memberships);
+      const other = pick(goals);
+      switch (next(17)) {
+        case 0:
+          return yield* command([newGoal()]);
+        case 1:
+          return yield* command([{ type: "group.rename", ...target, name: `Renamed ${serial}` }]);
+        case 2:
+          return yield* command([{ type: "group.move", ...target, parentId: pick(arcs).id }]);
+        case 3:
+          return yield* command([{ type: "group.delete", groupId: pick([goal, pick(arcs)]).id }]);
+        case 4:
+          return yield* command([
+            { type: "group.add-evidence", ...target, report: { kind: "other", summary: "Done" } },
+          ]);
+        case 5:
+          yield* command([{ type: "membership.add", ...target, threadId: parentThread }]);
+          return yield* command(
+            [
+              {
+                type: "group.offer-review",
+                ...target,
+                reviewId: GoalReviewId.make(id()),
+                offer: { question: "Is it clear?" },
+              },
+            ],
+            { kind: "thread", environmentId, threadId: parentThread },
+          );
+        case 6:
+          return yield* command([
+            { type: "group.set-status", ...target, status: pick(["done", "active"] as const) },
+          ]);
+        case 7:
+          yield* command([{ type: "group.set-status", ...target, status: "done" }]);
+          return yield* command([
+            { type: "group.keep-checking", ...target, ...checking, until: "1970-01-08" },
+          ]);
+        case 8:
+          return yield* command([{ type: "group.stop-checking", ...target }]);
+        case 9:
+          return yield* command([{ type: "group.confirm", ...target }]);
+        case 10:
+          return yield* command([
+            { type: "membership.add", ...target, threadId: pick(threads) },
+            { type: "group.set-notes", groupId: other.id, notes: `Notes ${serial}` },
+          ]);
+        case 11: {
+          const thread = ThreadId.make(`group-random-${id()}`);
+          threads.push(thread);
+          return yield* createThread(thread, projectId, {
+            groupId: goal.id,
+          });
+        }
+        case 12:
+          if (member === undefined) return;
+          return yield* command([
+            {
+              type: "membership.remove",
+              groupId: member.groupId,
+              threadId: member.thread.threadId,
+            },
+          ]);
+        case 13:
+          if (member === undefined) return;
+          return yield* command([
+            {
+              type: "membership.move",
+              groupId: member.groupId,
+              threadId: member.thread.threadId,
+              toGroupId: goal.id,
+            },
+          ]);
+        case 14: {
+          const lead = { groupId: pick(arcs).id, threadId: pick(threads) };
+          return yield* command([
+            { type: "membership.add", ...lead },
+            { type: "group.set-lead", ...lead },
+          ]);
+        }
+        case 15:
+          return yield* command([
+            {
+              type: "group.set-plan",
+              ...target,
+              phases: next(4) === 0 ? [] : [{ name: `Phase ${serial}`, kind: "implementation" }],
+            },
+          ]);
+        // One transaction creates a goal, fills it and deletes another one.
+        default: {
+          const created = newGoal();
+          return yield* command([
+            created,
+            { type: "membership.add", groupId: created.groupId, threadId: pick(threads) },
+            { type: "group.move", ...target, parentId: pick(arcs).id },
+            { type: "group.delete", groupId: other.id },
+          ]);
+        }
+      }
+    });
+
+    const committed = { steps: 0, refused: 0 };
+    for (let turn = 0; turn < 300; turn++) {
+      const exit = yield* Effect.exit(step());
+      if (Exit.isSuccess(exit)) committed.steps++;
+      else committed.refused++;
+      const full = yield* service.list();
+      while (held.sequence < full.sequence) {
+        const item = yield* Queue.take(live);
+        if (item.kind === "changes") kinds++;
+        held = applyGroupItem(held, item)!;
+      }
+      assert.deepEqual(held, full, `after step ${turn}`);
+      if (turn % 20 === 0) away.push(held);
+    }
+    const full = yield* service.list();
+    for (const before of away) {
+      const [item] = yield* service
+        .subscribeChanges(before.sequence, before.goalPlans)
+        .pipe(Stream.take(1), Stream.runCollect);
+      assert.equal(item!.kind, "changes");
+      assert.deepEqual(applyGroupItem(before, item!), full, `away since ${before.sequence}`);
+    }
+    // The series is worth something only if most of it was accepted and arrived as changes.
+    assert.isAbove(committed.steps, 200);
+    assert.equal(kinds > 200, true);
+    const sql = yield* SqlClient.SqlClient;
+    const events = yield* sql<{ type: string }>`
+      SELECT DISTINCT event_type AS type FROM orchestration_group_events ORDER BY 1`;
+    assert.includeMembers(
+      events.map(({ type }) => type),
+      ["goal.checking", "goal.review", "groups.dispatched", "memberships.inherited"],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sends the full list when the changes cannot continue what the client holds", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const service = yield* groupsAsUser;
+    const sql = yield* SqlClient.SqlClient;
+    const rename = (n: number) =>
+      service.dispatch({
+        commandId: CommandId.make(`rename-${n}`),
+        commands: [{ type: "group.rename", groupId: first, name: `Name ${n}` }],
+      });
+    yield* service.dispatch({
+      commandId: CommandId.make("create"),
+      commands: [createGroup(first)],
+    });
+    yield* rename(1);
+    yield* rename(2);
+    const full = yield* service.list();
+    const answer = (after: number | undefined) =>
+      service.subscribeChanges(after).pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.map(([item]) => item),
+      );
+    const nothing = { groups: [], memberships: [], removedGroupIds: [], removedMembershipIds: [] };
+    assert.deepEqual(yield* answer(full.sequence), {
+      kind: "changes",
+      afterSequence: full.sequence,
+      sequence: full.sequence,
+      ...nothing,
+    });
+    assert.equal((yield* answer(1))!.kind, "changes");
+    assert.deepEqual(yield* answer(undefined), full);
+    // Ahead of the server, as after its database was restored.
+    assert.deepEqual(yield* answer(full.sequence + 1), full);
+    // An event between them is gone.
+    yield* sql`DELETE FROM orchestration_group_events WHERE sequence = 2`;
+    assert.deepEqual(yield* answer(1), full);
+    assert.isNull(
+      applyGroupItem(
+        { ...full, sequence: 1 },
+        { kind: "changes", afterSequence: 2, sequence: 3, ...nothing },
+      ),
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sends the full list when a deleted id exists again, since it stands elsewhere now", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const service = yield* groupsAsUser;
+    const run = (name: string, ...commands: Array<GroupCommand>) =>
+      service.dispatch({ commandId: CommandId.make(name), commands });
+    yield* run("create", createGroup(first), createGroup(second));
+    const before = yield* service.list();
+    yield* run("delete", { type: "group.delete", groupId: first });
+    yield* run("again", createGroup(first));
+    const full = yield* service.list();
+    assert.deepEqual(
+      full.groups.map(({ id }) => id),
+      [second, first],
+    );
+    const [item] = yield* service
+      .subscribeChanges(before.sequence)
+      .pipe(Stream.take(1), Stream.runCollect);
+    assert.deepEqual(applyGroupItem(before, item!), full);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("decides before it reads, and reads once for all who need the same", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const service = yield* groupsAsUser;
+    const sql = yield* SqlClient.SqlClient;
+    const rename = (n: number) =>
+      service.dispatch({
+        commandId: CommandId.make(`rename-${n}`),
+        commands: [{ type: "group.rename", groupId: first, name: `Name ${n}` }],
+      });
+    yield* service.dispatch({
+      commandId: CommandId.make("create"),
+      commands: [createGroup(first)],
+    });
+    yield* rename(1);
+    const reads: Array<string> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const name = options.name.replace("GroupStore.read", "");
+        if (name === "Changes" || name === "Projection") reads.push(name);
+        return new Tracer.NativeSpan(options);
+      },
+    });
+    const answers = (after: number | undefined, clients: number) =>
+      Effect.forEach(
+        Array.from({ length: clients }),
+        () => service.subscribeChanges(after).pipe(Stream.take(1), Stream.runCollect),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.withTracer(tracer),
+        Effect.map((all) => ({ items: all.map(([item]) => item!), reads: reads.splice(0) })),
+      );
+
+    const same = yield* answers(1, 5);
+    assert.deepEqual(same.reads, ["Changes"]);
+    assert.equal(new Set(same.items.map((item) => JSON.stringify(item))).size, 1);
+    assert.deepEqual((yield* answers(undefined, 5)).reads, ["Projection"]);
+    // Up to date: there is nothing to read.
+    assert.deepEqual((yield* answers(2, 5)).reads, []);
+    // Nothing is kept: whoever comes later reads anew.
+    assert.deepEqual((yield* answers(1, 1)).reads, ["Changes"]);
+
+    yield* sql`
+      WITH RECURSIVE more(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM more WHERE n < 1001)
+      INSERT INTO orchestration_group_events
+        (event_id, event_type, occurred_at, actor_json, payload_json)
+      SELECT 'filler-' || n, 'groups.dispatched', '2026-01-01T00:00:00.000Z', '{"kind":"system"}', '{}'
+      FROM more`;
+    const farBehind = yield* answers(1, 3);
+    assert.deepEqual(farBehind.reads, ["Projection"]);
+    assert.isTrue(farBehind.items.every(({ kind }) => kind === undefined));
   }).pipe(Effect.provide(layer)),
 );

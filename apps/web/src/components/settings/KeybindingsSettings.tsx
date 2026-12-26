@@ -71,6 +71,7 @@ import {
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
   groupKeybindingRows,
+  keybindingRowsForThisComputer,
   type KeybindingCommandOption,
   type KeybindingGroup,
   type KeybindingRow,
@@ -1616,7 +1617,10 @@ export function KeybindingsSettingsPanel() {
     setHandledSearchTargetId(searchTargetId);
     if (searchTargetId.startsWith("keybinding-")) setQuery("");
   }
-  const rows = filterKeybindingRows(allRows, query);
+  // A search still finds the entries for other computers.
+  const rows = query.trim()
+    ? filterKeybindingRows(allRows, query)
+    : keybindingRowsForThisComputer(allRows);
   const groups = groupKeybindingRows(rows.filter((row) => row.command !== "keybindings.leader"));
   const anchorIds = keybindingAnchorIds(rows);
 

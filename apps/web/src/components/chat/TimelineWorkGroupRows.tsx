@@ -25,6 +25,7 @@ import { Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
+  awaitingApprovalLabel,
   liveWorkEntryLabel,
   resolveWorkGroupScrollIndex,
   shouldFollowWorkGroupAppend,
@@ -350,7 +351,7 @@ function ExpandedWorkGroupEntries({
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
-  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
+  const { turnBlockedOnUser, isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
@@ -358,10 +359,18 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     "Setting up worktree…"
   ) : compacting ? (
     <CompactingLabel createdAt={row.createdAt} />
+  ) : turnBlockedOnUser ? (
+    "Waiting for you"
   ) : row.createdAt ? (
-    <>
-      Working for <WorkingTimer createdAt={row.createdAt} />
-    </>
+    row.waitedForUser ? (
+      <>
+        Working, <WorkingTimer createdAt={row.createdAt} /> in total
+      </>
+    ) : (
+      <>
+        Working for <WorkingTimer createdAt={row.createdAt} />
+      </>
+    )
   ) : (
     "Working..."
   );
@@ -573,7 +582,9 @@ export function LiveWorkEntryTimelineRow({
 }) {
   const ctx = use(TimelineRowCtx);
   const threadTarget = useThreadReadTarget(row.entry, ctx.activeThreadEnvironmentId);
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active);
+  const label = row.awaitingApproval
+    ? awaitingApprovalLabel(row.entry)
+    : liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active);
   const threadLabel = threadReadLabel(label, threadTarget);
 
   const item = row.entry.projectedItem?.item;
@@ -668,7 +679,7 @@ export function LiveWorkEntryTimelineRow({
         icon={workEntryIconPresentation(row.entry)}
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon}
         failed={failed}
-        active={row.active}
+        active={row.active && !row.awaitingApproval}
       />
     </button>
   );

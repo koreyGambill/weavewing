@@ -271,8 +271,9 @@ separate turns. Native background continuations that collect buffered provider o
 separately. Messages sent to an idle thread still start immediately.
 
 If you stop the agent or the server restarts, queued messages keep their order and are held.
-Press **Resume** in an empty composer to continue. For stopped runs and usage limits,
-this uses the provider's native continuation without sending a new prompt. If the provider
+Each one is marked **Paused, not sent**. Press **Resume** in an empty composer to continue. For
+stopped runs and usage limits, this uses the provider's native continuation without sending a new
+prompt. If the provider
 does not support it, send a message to continue instead. If the original request never reached
 the provider, Resume sends that request again.
 
@@ -283,7 +284,8 @@ The pencil on a queued message opens it in the composer for editing. The origina
 stays in the queue until you save, and it is highlighted while you edit. The message's
 attachments appear above the text with a remove control, and new images can be added the usual way.
 The checkmark saves the queued message in place; **Cancel** next to it leaves it unchanged. Whatever
-you had typed in the composer before starting the edit is restored afterwards. If the queued
+you had typed in the composer before starting the edit is restored afterwards. Reloading the page
+keeps the edit open; attachments you removed come back until you save. If the queued
 message starts or is removed while you are editing, the edit ends: changed content moves into the
 composer when it is empty, and is discarded otherwise.
 

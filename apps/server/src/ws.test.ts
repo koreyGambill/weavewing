@@ -7,6 +7,7 @@ import * as NotificationService from "./notifications/NotificationService.ts";
 import * as MessageFollowUpService from "./followUps/MessageFollowUpService.ts";
 import * as MonitoringDialogue from "./monitoring/MonitoringDialogue.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
+import * as LibrarySearch from "./threadWorkspace/LibrarySearch.ts";
 import * as LinkIndex from "./threadWorkspace/LinkIndex.ts";
 import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
@@ -140,6 +141,7 @@ import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as ThreadMcpServers from "./orchestration-v2/ThreadMcpServers.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
@@ -362,6 +364,7 @@ it.effect("runs editor, remote open target and direct endpoint discovery side by
 
 const ReplayTestLayer = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(ServerSettings.layerTest()),
 );
 
 const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
@@ -969,6 +972,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
+  Layer.mock(BrowserTraceCollector.BrowserTraceCollector)({}),
   Layer.mock(ThreadRecord.ThreadRecord)({}),
   Layer.mock(Decisions.Decisions)({}),
   Layer.mock(NotificationService.NotificationService)({}),
@@ -996,6 +1000,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ThreadWorkspace.ThreadWorkspace)({}),
   Layer.mock(ThreadMarks.ThreadMarks)({}),
   Layer.mock(LinkIndex.LinkIndex)({}),
+  Layer.mock(LibrarySearch.LibrarySearch)({}),
   Layer.mock(ThreadInsights.ThreadInsights)({}),
   Layer.mock(DefaultContext.DefaultContext)({}),
   Layer.mock(AgentContext.AgentContext)({}),

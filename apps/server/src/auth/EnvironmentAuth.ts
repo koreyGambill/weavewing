@@ -26,6 +26,7 @@ import {
   mcpClientScopes,
   MCP_FEED_GRANT_LINK_SUBJECT_PREFIX,
   MCP_PEER_LINK_SUBJECT_PREFIX,
+  type EnvironmentAuthInvalidReason,
   EnvironmentId,
   peerLinkSubject,
   peerLinkSubjectEnvironmentId,
@@ -335,6 +336,8 @@ export class ServerAuthInvalidCredentialError extends Schema.TaggedError<ServerA
     dpopFailureReason: Schema.optionalKey(DpopFailureReason),
     /** Set only when an authentic credential's unrevoked session has expired. */
     credentialExpired: Schema.optionalKey(Schema.Literal(true)),
+    /** Set only when someone removed an authentic credential's working session. It still counts as a failure. */
+    credentialRevoked: Schema.optionalKey(Schema.Literal(true)),
     /** The session the credential named, once it verified, so a later refusal can be traced to it. */
     sessionId: Schema.optionalKey(AuthSessionId),
     cause: Schema.optional(Schema.Defect()),
@@ -354,12 +357,14 @@ export const isServerAuthCredentialError = Schema.is(ServerAuthCredentialError);
 const isServerAuthInvalidCredentialError = Schema.is(ServerAuthInvalidCredentialError);
 export const serverAuthCredentialReason = (
   error: ServerAuthCredentialError,
-): "missing_credential" | "invalid_credential" | "expired_credential" =>
+): EnvironmentAuthInvalidReason =>
   error._tag === "ServerAuthMissingCredentialError"
     ? "missing_credential"
     : error.credentialExpired === true
       ? "expired_credential"
-      : "invalid_credential";
+      : error.credentialRevoked === true
+        ? "revoked_credential"
+        : "invalid_credential";
 
 export const serverAuthDpopFailureReason = (
   error: ServerAuthCredentialError,
@@ -492,6 +497,13 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeSession: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
+    /**
+     * Completes when the session is revoked or expires. Also when that cannot be read, so that a
+     * connection waiting for it ends rather than outlives its session.
+     */
+    readonly awaitSessionEnd: (
+      session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
+    ) => Effect.Effect<void>;
     readonly listClientSessions: (
       currentSessionId: AuthSessionId,
     ) => Effect.Effect<ReadonlyArray<AuthClientSession>, ServerAuthInternalError>;
@@ -645,6 +657,9 @@ const attributeToSession =
             ...(error.credentialExpired === undefined
               ? {}
               : { credentialExpired: error.credentialExpired }),
+            ...(error.credentialRevoked === undefined
+              ? {}
+              : { credentialRevoked: error.credentialRevoked }),
             ...(error.cause === undefined ? {} : { cause: error.cause }),
             sessionId,
           })
@@ -660,11 +675,16 @@ const mapSessionVerificationErrors = <A, R>(
         ? new ServerAuthInvalidCredentialError({
             cause,
             // The store raises these only for an authentic credential (valid signature, or the
-            // reusable dev secret) whose session exists unrevoked. An expired WebSocket ticket is
+            // reusable dev secret) whose session exists, and expiry only when unrevoked. An expired WebSocket ticket is
             // not an expired session, so it stays invalid.
             ...(cause._tag === "SessionTokenExpiredError" ||
             cause._tag === "WebSocketSessionExpiredError"
               ? { credentialExpired: true as const }
+              : {}),
+            ...((cause._tag === "SessionTokenRevokedError" ||
+              cause._tag === "WebSocketSessionRevokedError") &&
+            cause.accessRemoved === true
+              ? { credentialRevoked: true as const }
               : {}),
           })
         : new ServerAuthSessionCredentialValidationError({ cause }),
@@ -1235,6 +1255,15 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.revokeSession"),
     );
 
+  const awaitSessionEnd: EnvironmentAuth["Service"]["awaitSessionEnd"] = (session) =>
+    sessions
+      .awaitInvalidation(session.sessionId, session.proofKeyThumbprint)
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not follow a session, so its connection ends.", { cause }),
+        ),
+      );
+
   const revokeOtherSessionsExcept = (sessionId: AuthSessionId) =>
     sessions.revokeAllExcept(sessionId).pipe(
       Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })),
@@ -1590,6 +1619,7 @@ export const make = Effect.gen(function* () {
     issueSession,
     listSessions,
     revokeSession,
+    awaitSessionEnd,
     listClientSessions,
     revokeClientSession,
     revokeOtherClientSessions,

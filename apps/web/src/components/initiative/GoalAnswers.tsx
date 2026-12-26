@@ -21,6 +21,7 @@ import { cn } from "../../lib/utils";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { makeRoomBesideSideArea } from "../../toolSidebarStore";
 import { RelativeTime } from "../RelativeTime";
+import { openThreadQuestions } from "../questions/openThreadQuestions";
 import { revealApprovalInChat } from "../questions/questionReveal";
 import { ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
 import { ThreadSymbol } from "../ThreadTitle";
@@ -106,7 +107,7 @@ export function CheckEvidenceLink({ check }: { check: GoalCheck }) {
   );
 }
 
-/** Opens what an ask waits on: its question, its exact approval, or its thread. */
+/** Opens what an ask waits on: its question, its task, its exact approval, or its thread. */
 export function useOpenAsk() {
   const openRequest = useOpenGoalRequest();
   const openThread = useOpenThread();
@@ -119,6 +120,8 @@ export function useOpenAsk() {
     noteArcPlace(router);
     makeRoomBesideSideArea();
     openThread(ask.thread);
+    if (ask.kind === "task")
+      openThreadQuestions(ask.thread, true, { tab: "tasks", key: ask.rowKey });
     if (ask.kind === "approval" && ask.requestId !== null)
       revealApprovalInChat(scopedThreadKey(ask.thread), ask.requestId);
   };

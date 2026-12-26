@@ -1,6 +1,8 @@
 import {
+  ForwardCompatibleNullable,
   GoalCheck,
   GoalEvidenceReport,
+  GoalPlan,
   GoalStatus,
   GroupError,
   GroupId,
@@ -11,6 +13,7 @@ import {
   type GoalLanes as GoalLanesPage,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import { goalStoppedAt } from "@weave/shared/goalStop";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,8 +21,10 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import { userStopTime } from "../userStopTime.ts";
 import { goalLane, type LaneRun } from "./goalLane.ts";
-import type { PhaseResult } from "./phaseTimeline.ts";
+import { makePlansOn } from "./goalPlans.ts";
+import { stillPlanned, type PhaseResult } from "./phaseTimeline.ts";
 
 /** Says how far every goal is, in one read of them all. `GoalPhases` reads one goal in full. */
 export class GoalLanes extends Context.Service<
@@ -34,7 +39,9 @@ const decodeGoals = Schema.decodeUnknownEffect(
       kind: Schema.String,
       parentId: Schema.NullOr(GroupId),
       status: GoalStatus,
+      reportedAt: Schema.NullOr(IsoDateTime),
       checks: Schema.NullOr(Schema.fromJsonString(Schema.Array(GoalCheck))),
+      plan: ForwardCompatibleNullable(Schema.fromJsonString(GoalPlan)),
     }),
   ),
 );
@@ -46,6 +53,20 @@ const decodeLinks = Schema.decodeUnknownEffect(
       role: Schema.NullOr(OrchestrationV2DelegateRole),
       runId: Schema.NullOr(RunId),
       endedAt: Schema.NullOr(IsoDateTime),
+    }),
+  ),
+);
+const decodeMembers = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      goalId: GroupId,
+      joinedAt: IsoDateTime,
+      elsewhere: Schema.Number,
+      helper: Schema.NullOr(Schema.Number),
+      live: Schema.Number,
+      endedAt: Schema.NullOr(IsoDateTime),
+      status: Schema.NullOr(Schema.String),
+      stoppedAt: Schema.NullOr(Schema.String),
     }),
   ),
 );
@@ -72,11 +93,14 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
+    const plansOn = yield* makePlansOn;
 
     const readGroups = sql`
       SELECT group_id AS id, kind, parent_id AS "parentId",
         json_extract(payload_json, '$.status') AS status,
-        json_extract(payload_json, '$.checks') AS checks
+        json_extract(payload_json, '$.reportedAt') AS "reportedAt",
+        json_extract(payload_json, '$.checks') AS checks,
+        json_extract(payload_json, '$.plan') AS plan
       FROM orchestration_group_projection
     `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeGoals));
 
@@ -104,6 +128,31 @@ export const layer = Layer.effect(
         AND json_extract(link.payload_json, '$.relation') = 'member'
         AND json_extract(goal.payload_json, '$.status') IS NOT 'dropped'
     `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeLinks));
+
+    /** Every member with its newest turn, for whether the user stopped the goal. */
+    const readMembers = sql`
+      SELECT link.group_id AS "goalId", json_extract(link.payload_json, '$.createdAt') AS "joinedAt",
+        link.thread_environment_id <> ${environmentId} AS elsewhere,
+        json_extract(thread.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+          OR json_extract(thread.payload_json, '$.delegatedFrom') IS NOT NULL AS helper,
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs AS waiting
+          WHERE waiting.thread_id = thread.thread_id
+            AND waiting.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            AND json_extract(waiting.payload_json, '$.queueHeld') IS NOT 1
+        ) AS live, run.completed_at AS "endedAt", run.status,
+        ${userStopTime(sql, "run")} AS "stoppedAt"
+      FROM orchestration_group_membership_projection AS link
+      LEFT JOIN orchestration_v2_projection_threads AS thread
+        ON thread.thread_id = link.thread_id AND link.thread_environment_id = ${environmentId}
+      LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = (
+        SELECT newest.run_id FROM orchestration_v2_projection_runs AS newest
+        WHERE newest.thread_id = thread.thread_id AND newest.status NOT IN ('queued', 'rolled_back')
+        ORDER BY newest.ordinal DESC LIMIT 1
+      )
+      WHERE json_extract(link.payload_json, '$.relation') = 'member'
+        AND thread.deleted_at IS NULL AND thread.archived_at IS NULL
+    `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeMembers));
 
     /** What agents reported on goals that are still open, oldest first. */
     const readResults = sql`
@@ -155,7 +204,14 @@ export const layer = Layer.effect(
 
     return GoalLanes.of({
       read: Effect.gen(function* () {
-        const [groups, links, results] = yield* Effect.all([readGroups, readLinks, readResults]);
+        const [groups, links, members, results] = yield* Effect.all([
+          readGroups,
+          readLinks,
+          readMembers,
+          readResults,
+        ]);
+        const membersOf = Map.groupBy(members, ({ goalId }) => goalId);
+        const showPlans = yield* plansOn;
         const byId = new Map(groups.map((group) => [group.id, group]));
         const arcOf = (goal: (typeof groups)[number]) => {
           let at: (typeof groups)[number] | undefined = goal;
@@ -182,10 +238,48 @@ export const layer = Layer.effect(
             .map((goal) => {
               const arc = arcOf(goal);
               // A goal's page tells only what its present arc knows, and the two must agree.
-              const told = (resultsOf.get(goal.id) ?? []).filter(({ arcId }) => arcId === arc);
+              const everywhere = resultsOf.get(goal.id) ?? [];
+              const told = everywhere.filter(({ arcId }) => arcId === arc);
               const linked = linksOf.get(goal.id) ?? [];
+              const stoppedAt = goalStoppedAt(
+                { status: goal.status, ...(goal.reportedAt && { reportedAt: goal.reportedAt }) },
+                (membersOf.get(goal.id) ?? []).map((member) => ({
+                  ...member,
+                  helper: member.helper === 1,
+                  elsewhere: member.elsewhere === 1,
+                  live: member.live === 1,
+                  status: member.status ?? undefined,
+                  stoppedAt: member.stoppedAt || null,
+                })),
+              );
+              const phaseResult = ({
+                completionOf,
+                sequence,
+                at,
+                runId,
+                startedAt,
+                report,
+              }: (typeof results)[number]): PhaseResult => ({
+                sequence,
+                at,
+                runId,
+                startedAt,
+                report,
+                thread: null,
+                completion: completionOf !== null,
+                outdated:
+                  completionOf !== null &&
+                  (reopened.get(goal.id) ?? []).some(
+                    (again) => again.sequence > completionOf && again.sequence < sequence,
+                  ),
+              });
+              const planned =
+                showPlans && goal.plan !== null && goal.status !== "done"
+                  ? stillPlanned(goal.plan, everywhere.map(phaseResult))
+                  : [];
               return {
                 goalId: goal.id,
+                ...(planned.length === 0 ? {} : { planned }),
                 ...goalLane({
                   status: goal.status,
                   checks: goal.checks ?? [],
@@ -202,22 +296,7 @@ export const layer = Layer.effect(
                           },
                         ],
                   ),
-                  results: told.map(
-                    ({ completionOf, sequence, at, runId, startedAt, report }): PhaseResult => ({
-                      sequence,
-                      at,
-                      runId,
-                      startedAt,
-                      report,
-                      thread: null,
-                      completion: completionOf !== null,
-                      outdated:
-                        completionOf !== null &&
-                        (reopened.get(goal.id) ?? []).some(
-                          (again) => again.sequence > completionOf && again.sequence < sequence,
-                        ),
-                    }),
-                  ),
+                  results: told.map(phaseResult),
                 }),
                 roots: [
                   ...new Set(
@@ -226,6 +305,7 @@ export const layer = Layer.effect(
                     ),
                   ),
                 ],
+                ...(stoppedAt === null ? {} : { stoppedAt }),
               };
             }),
         };

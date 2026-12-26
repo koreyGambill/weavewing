@@ -9,6 +9,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2ConversationMessage,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -39,6 +40,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { legacyAttachmentMessage } from "./testkit/LegacyAttachmentMessage.ts";
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 const forkCases = (
@@ -702,6 +704,7 @@ const writeParentRun = (input: {
     | "failed"
     | "interrupted";
   readonly text: string;
+  readonly userMessage?: Pick<OrchestrationV2ConversationMessage, "attachments" | "context">;
   readonly transcript?: { readonly streaming?: boolean };
   /** A checkpointed run on a native provider thread, which `latest_stable` forks start from. */
   readonly stable?: boolean;
@@ -862,7 +865,10 @@ const writeParentRun = (input: {
             inputIntent: "turn_start",
             messageId,
             text: input.text,
-            attachments: [],
+            attachments: input.userMessage?.attachments ?? [],
+            ...(input.userMessage?.context === undefined
+              ? {}
+              : { context: input.userMessage.context }),
           },
         },
       ],
@@ -936,6 +942,60 @@ const createParent = (threadId: ThreadId) =>
       creationSource: "web",
     });
   });
+
+it.effect(
+  "refuses a lookalike fork ID and keeps the source's legacy attachment in a valid fork",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sourceThreadId = ThreadId.make(`example-${"older-thread-".repeat(7)}source`);
+      const runId = RunId.make("attachment-fork-source-run");
+      const { attachment, context, reference } = legacyAttachmentMessage(sourceThreadId);
+      yield* createParent(sourceThreadId);
+      yield* writeParentRun({
+        threadId: sourceThreadId,
+        runId,
+        ordinal: 1,
+        status: "completed",
+        stable: true,
+        text: reference,
+        userMessage: { attachments: [attachment], context },
+      });
+      const request = {
+        type: "thread.fork" as const,
+        sourceThreadId,
+        sourcePoint: { type: "run" as const, runId },
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+      };
+      const lookalike = ThreadId.make(sourceThreadId.toUpperCase());
+      const rejected = yield* orchestrator
+        .dispatch({
+          ...request,
+          commandId: CommandId.make("attachment-fork-lookalike"),
+          targetThreadId: lookalike,
+        })
+        .pipe(Effect.flip);
+      assert.equal(rejected._tag, "OrchestratorCommandRejectedError");
+      assert.include(rejected.message, "another thread's attachment owner");
+      assert.isNull(yield* orchestrator.getThreadShell(lookalike));
+
+      const targetThreadId = ThreadId.make("attachment-fork");
+      yield* orchestrator.dispatch({
+        ...request,
+        commandId: CommandId.make("attachment-fork-valid"),
+        targetThreadId,
+      });
+      const { visibleTurnItems } = yield* orchestrator.getThreadProjection(targetThreadId);
+      const inherited = visibleTurnItems.find(({ item }) => item.type === "user_message");
+      assert.deepInclude(inherited?.item, {
+        threadId: sourceThreadId,
+        attachments: [attachment],
+        context,
+        text: reference,
+      });
+    }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
 
 const forkSideChat = (commandId: string, sourceThreadId: ThreadId, targetThreadId: ThreadId) =>
   Effect.gen(function* () {

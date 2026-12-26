@@ -369,6 +369,13 @@ list: expand it under **Settings → Environments**. On a headless host, use
 `weavewing auth session list` and `weavewing auth session revoke <id>`. A desktop that can
 still sign in over SSH pairs again on its next connect.
 
+Revoking a session also closes its open connections, live pictures and speech included. If the
+running server doesn't answer or is older, the command says that a connection may still be open and
+fails. Some things last a little longer: a link to a file that the device already holds works for up
+to an hour, a link to upload one for up to ten minutes, and a transfer that has started finishes. A
+phone's picture on another computer can stay until that computer is connected again; if it isn't
+within ten minutes, the server gives up and notes it in its log.
+
 Antigravity's Google sign-in finishes with a pasted code, so it works from any device; see
 [Antigravity sign-in](./providers-antigravity.md#sign-in).
 
@@ -460,7 +467,7 @@ threads on an environment through its MCP server. See
 
 Link two machines, such as your laptop and a VPS, and agents on one can work on
 the other: launch, message, wait on and stop its threads, answer their
-questions, and manage its queues, projects and scheduled tasks.
+questions, and manage its queues, projects and automations.
 
 Linked environments is a beta. Turn it on for both machines in **Settings →
 Labs**; on mobile, **Settings → Labs** lists each connected machine. While it is
@@ -522,6 +529,8 @@ an address you trust: the code is sent there.
   answers.
   When a server on this computer gives up its own access to another machine, the
   app asks first, because getting it back needs approval on that machine, or SSH.
+- If a linked machine was set up anew and so counts as a new one, link it again. Until then its
+  agents' messages arrive without a sender, and threads cannot move over the link.
 - Once the other machine refuses the link, after a removal, its square shows it
   as refused, even though that machine still answers.
 - A link stays signed in while its agents use it, and expires after 30 days

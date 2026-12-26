@@ -4,7 +4,7 @@ import { useState } from "react";
 import {
   EnvironmentId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2ThreadShell,
   type ScopedProjectRef,
   type ScopedThreadRef,
@@ -42,7 +42,7 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 }
 
 function latestUserMessageAt(
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
 ): OrchestrationV2ThreadShell["latestUserMessageAt"] {
   for (let index = projection.messages.length - 1; index >= 0; index -= 1) {
     const message = projection.messages[index];
@@ -56,7 +56,7 @@ function latestUserMessageAt(
 
 function threadDetailToShell(
   environmentId: EnvironmentId,
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
 ): EnvironmentThreadShell {
   const thread = projection.thread;
   const latestRun = deriveLatestThreadRun(projection);

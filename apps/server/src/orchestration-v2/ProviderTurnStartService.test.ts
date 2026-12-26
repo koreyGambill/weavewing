@@ -5652,6 +5652,64 @@ effectIt.effect("names results that a working group holds back, each once", () =
     expect(third).not.toContain("task:review");
     // With nothing running, the group's own report is on its way.
     expect(yield* prompts([review])).toEqual(["What's done?"]);
+    // Unless the turn that carried it failed or was stopped: then nothing else brings it, so it is named
+    // once more, though the lead heard of it while its group worked.
+    const lost = task("review", "completed", {
+      completionDelivery: { state: "pending", observedByRunId: null, startFailed: true },
+    });
+    const [named, after] = yield* prompts([lost], [lost]);
+    expect(named).toContain('- "review" completed (taskId task:review)');
+    expect(named).toContain("failed or was stopped");
+    expect(named).not.toContain("their group");
+    expect(after).toBe("What's done?");
+  }),
+);
+
+effectIt.effect.each([
+  { wake: "reserved", named: true },
+  { wake: "sent", named: false },
+])("names a result whose wake was reserved before a sibling joined: $wake", ({ wake, named }) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "What's done?",
+      goalContext: { checkpoint: "", changes: "" },
+    });
+    const projection = harness.projection();
+    const task = heldTask(projection);
+    const review = task("review", "completed", {
+      completionDelivery: { state: "claimed", observedByRunId: null },
+    });
+    const messageId = MessageId.make("message:wake");
+    harness.setProjection({
+      ...projection,
+      runs: [
+        {
+          ...projection.runs[0]!,
+          id: review.runId!,
+          ordinal: 0,
+          status: "completed",
+          delegatedCompletion: {
+            disposition: "open",
+            nextGeneration: 2,
+            delivery: { generation: 1, messageId, taskIds: [review.id] },
+          },
+        },
+        ...projection.runs,
+      ],
+      messages:
+        wake === "sent"
+          ? [{ ...projection.messages[0]!, id: messageId, runId: null }, ...projection.messages]
+          : projection.messages,
+      subagents: [task("load", "running"), review],
+    });
+    yield* Effect.gen(function* () {
+      yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({
+        threadId: projection.thread.id,
+        runId: projection.runs[0]!.id,
+      });
+    }).pipe(Effect.provide(harness.layer));
+    const { text } = harness.startTurn.mock.lastCall![0].message;
+    expect(text.includes("(taskId task:review)")).toBe(named);
   }),
 );
 

@@ -28,7 +28,7 @@ describe("revealTaskInChat", () => {
     const unsubscribe = subscribeQuestionReveal("env-1:open", listener);
     revealTaskInChat("env-1:open", "T2", openChecklist);
     unsubscribe();
-    expect(listener).toHaveBeenCalledWith("task:T2", expect.any(Function));
+    expect(listener).toHaveBeenCalledWith("task:T2", expect.any(Function), true);
     expect(openChecklist).not.toHaveBeenCalled();
   });
 

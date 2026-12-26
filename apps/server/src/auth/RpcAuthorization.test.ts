@@ -65,6 +65,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.groupsOpenGoals,
       WS_METHODS.groupsTicketStates,
       WS_METHODS.groupsGoalPhases,
+      WS_METHODS.groupsGoalDecisionSources,
       WS_METHODS.groupsGoalLanes,
       WS_METHODS.groupsGoalReviews,
       WS_METHODS.threadArtifactRead,
@@ -73,6 +74,7 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.messageFollowUpsList,
       WS_METHODS.linksSearch,
       WS_METHODS.linksOccurrences,
+      WS_METHODS.librarySearch,
     ])
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     expect(requiredScopeForRpcMethod(WS_METHODS.threadDefaultContextItem)).toBe(
@@ -645,6 +647,51 @@ it.effect("requires provider management to preview thread override replacement",
     expect(handled).toBe(0);
     expect(yield* granted[method](input)).toEqual({ count: 2, fingerprint: "preview" });
     expect(handled).toBe(1);
+  }),
+);
+
+it.effect("lets an orchestration grant register a project with no model override", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.projectsMutate;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const input = {
+      type: "project.create",
+      commandId: CommandId.make("register:project"),
+      projectId: ProjectId.make("project:register"),
+      title: "Acme",
+      workspaceRoot: "/projects/acme",
+      defaultModelSelection: null,
+    } as const;
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          group.toLayerHandler(method, () =>
+            Effect.succeed({
+              id: input.projectId,
+              title: input.title,
+              workspaceRoot: input.workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              deletedAt: null,
+            }),
+          ),
+          RpcAuthorization.layer([AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    expect(yield* client[method](input)).toMatchObject({ id: input.projectId });
+    expect(
+      yield* client[method]({
+        ...input,
+        defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
   }),
 );
 

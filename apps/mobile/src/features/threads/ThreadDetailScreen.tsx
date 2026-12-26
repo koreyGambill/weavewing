@@ -264,6 +264,7 @@ import { CollaborationShortcuts } from "./waiting/CollaborationShortcuts";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
 import { ThreadOverrideReceipts } from "./instructions/OverrideReceipts";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
+import { usePairAgain } from "../connection/usePairAgain";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { canCompactThreadContext, compactThreadContext } from "./manual-compaction";
@@ -301,6 +302,7 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
   /** The thread's Collaboration sheet, opened from below the composer or the header. */
   readonly waitingSheetOpen?: boolean;
+  readonly waitingSheetTaskId?: string | null;
   readonly onWaitingSheetOpenChange?: (open: boolean) => void;
   /** The thread's "Questions" sheet, opened from the header. */
   readonly questionsSheetOpen?: boolean;
@@ -868,12 +870,14 @@ function ThreadDetailBody(
           Dialog.alert("Pi", props.extensionStatuses?.map((status) => status.text).join("\n\n")),
       }
     : null;
+  const pairAgain = usePairAgain(props.environmentId);
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus({
       connectionError: connectionRetrying ? retryConnectionError : props.connectionError,
       connectionState: props.connectionStateLabel,
       environmentLabel: props.environmentLabel,
       onReconnect: props.onReconnectEnvironment,
+      onPairAgain: pairAgain,
     });
     if (connectionStatus !== null && !props.draftMode) {
       return connectionStatus;
@@ -2106,6 +2110,7 @@ function ThreadDetailBody(
                       <ThreadWaitingStrip
                         threadRef={props.selectedThreadDetailRef}
                         open={props.waitingSheetOpen === true}
+                        openTaskId={props.waitingSheetTaskId ?? null}
                         onOpenChange={(open) => props.onWaitingSheetOpenChange?.(open)}
                         questionRows={questionRows}
                         workspaceRoot={props.threadCwd}

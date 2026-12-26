@@ -1,7 +1,9 @@
 import {
+  everyMessage,
   isReactionOnlyAssistantText,
   numberedTurnOrigins,
   parseAssistantReactions,
+  turnInputMessageIds,
 } from "@weave/shared/messageReactions";
 import { senderParent } from "./senderParent.ts";
 import {
@@ -36,6 +38,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
+import { readContinuedRuns } from "./continuedRuns.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -154,12 +157,14 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** Whether the thread already sent the asker a message that names this one in `replyTo`. */
-  const answered = (senderThreadId: ThreadId, messageId: MessageId) =>
+  /** Whether the asked thread itself already sent the asker a message that names this one in `replyTo`. */
+  const answered = (request: ThreadReplyRequest, messageId: MessageId, answeredIn: EnvironmentId) =>
     sql`
       SELECT 1 FROM orchestration_v2_projection_messages
-      WHERE thread_id = ${senderThreadId} AND role = 'user'
+      WHERE thread_id = ${request.senderThreadId} AND role = 'user'
         AND json_extract(payload_json, '$.origin.replyToMessageId') = ${messageId}
+        AND json_extract(payload_json, '$.origin.threadId') = ${request.targetThreadId}
+        AND json_extract(payload_json, '$.origin.environmentId') = ${answeredIn}
       LIMIT 1
     `.pipe(Effect.map((rows) => rows.length > 0));
 
@@ -168,13 +173,18 @@ const make = Effect.gen(function* () {
     request: ThreadReplyRequest,
     run: OrchestrationV2Run,
   ) {
-    const ids = run.inputMessageIds ?? [run.userMessageId];
-    const { messages } = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
+    const earlier = yield* readContinuedRuns(run, (fields, filter) =>
+      threads.getThreadRecords(request.targetThreadId, fields, filter),
+    );
+    const ids = turnInputMessageIds(run, earlier);
+    if (ids === undefined) return undefined;
+    const records = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
       messageIds: ids,
     });
-    return numberedTurnOrigins(
-      ids.flatMap((id) => messages.find((message) => message.id === id) ?? []),
-    ).find(({ message }) => message.id === request.messageId)?.index;
+    const messages = everyMessage(ids, (id) => records.messages.find((row) => row.id === id));
+    if (messages === undefined) return undefined;
+    return numberedTurnOrigins(messages).find(({ message }) => message.id === request.messageId)
+      ?.index;
   });
 
   const markDelivered = (request: ThreadReplyRequest) =>
@@ -196,7 +206,7 @@ const make = Effect.gen(function* () {
     if (sender.thread.deletedAt !== null || sender.thread.archivedAt !== null) {
       return yield* markDelivered(request);
     }
-    if (yield* answered(request.senderThreadId, request.messageId))
+    if (yield* answered(request, request.messageId, environmentId))
       return yield* markDelivered(request);
     const target = yield* threads.getThreadRecords(request.targetThreadId, []);
     const outcome = "run" in ended ? outcomeOf(ended.run) : "failed";
@@ -395,7 +405,7 @@ const make = Effect.gen(function* () {
         OrchestratorMcpThreadWaitResult,
       );
     } while (ended.timedOut);
-    if (yield* answered(request.senderThreadId, messageId)) {
+    if (yield* answered(request, messageId, remote.environmentId)) {
       yield* markDelivered(request);
       return undefined;
     }

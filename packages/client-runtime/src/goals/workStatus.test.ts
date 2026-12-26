@@ -18,10 +18,10 @@ describe("the look of a status", () => {
     expect(new Set(looks.map(([, { word }]) => word)).size).toBe(looks.length);
   });
 
-  it("keeps amber for what needs the user, and red for blocked", () => {
+  it("keeps amber for what needs the user, and red for what is blocked or no longer holds", () => {
     const toned = (tone: string) => looks.filter(([, look]) => look.tone === tone);
     expect(toned("warning").map(([status]) => status)).toEqual(["needs you"]);
-    expect(toned("error").map(([status]) => status)).toEqual(["blocked"]);
+    expect(toned("error").map(([status]) => status)).toEqual(["blocked", "broken"]);
   });
 });
 
@@ -40,7 +40,7 @@ describe("a goal's status", () => {
       live: {},
     }));
     const row = {
-      goal: { status, statusReason },
+      goal: { status, statusReason, homeProject: { environmentId } },
       status: { kind: status === "needs_you" ? "marked" : "open", count: 0 },
       requests: [],
       assignments,

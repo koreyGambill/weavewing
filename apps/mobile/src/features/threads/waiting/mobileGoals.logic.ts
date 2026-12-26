@@ -2,10 +2,11 @@ import { prioritizeGoalRows } from "@weave/client-runtime/goal-runtime";
 import { goalsAsks, goalsAsksLabel } from "@weave/client-runtime/goal-brief";
 import type { GoalFlag } from "@weave/client-runtime/state/thread-flags";
 import {
-  goalFinished,
+  goalBroken,
   goalNow,
   goalNeed,
   goalReason,
+  goalSettled,
   goalStripCounts,
   visibleGoalRows,
   type InitiativeGoalRow,
@@ -29,6 +30,15 @@ export function goalLineDetail(row: Parameters<typeof goalNow>[0]) {
           ? "Paused"
           : "Blocked"
       : null;
+  if (goalBroken(row.goal))
+    return {
+      kind: null,
+      text: "No longer holds",
+      tone: "danger" as const,
+      at: null,
+      live: false,
+      halt: null,
+    };
   if (row.status.kind === "on you" || row.status.kind === "marked")
     return {
       kind: null,
@@ -79,12 +89,11 @@ export function goalSummaryParts(
 /**
  * An initiative's rows as the sheet lists them: open goals with the most pressing first and each
  * subgoal under its parent; finished goals only when shown, or dimmed as context above an open
- * subgoal. `finished` counts every finished goal for the toggle.
+ * subgoal. `finished` counts every finished goal for the toggle, so not one that no longer holds.
  */
-export function goalSheetRows<R extends Pick<InitiativeGoalRow, "goal" | "attention" | "latest">>(
-  rows: readonly R[],
-  showFinished: boolean,
-) {
+export function goalSheetRows<
+  R extends Pick<InitiativeGoalRow, "goal" | "requests" | "attention" | "latest">,
+>(rows: readonly R[], showFinished: boolean) {
   const visible = visibleGoalRows(rows, showFinished);
   const context = new Set(visible.filter((entry) => entry.context).map((entry) => entry.row));
   return {
@@ -92,7 +101,7 @@ export function goalSheetRows<R extends Pick<InitiativeGoalRow, "goal" | "attent
       row,
       context: context.has(row),
     })),
-    finished: rows.filter((row) => goalFinished(row.goal.status)).length,
+    finished: rows.filter((row) => goalSettled(row.goal)).length,
   };
 }
 

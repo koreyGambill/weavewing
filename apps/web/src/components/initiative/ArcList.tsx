@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
-import { goalFinished } from "@weave/client-runtime/goals";
+import { goalSettled } from "@weave/client-runtime/goals";
 import type { EnvironmentId } from "@weave/contracts";
 import { WORK_STATUS } from "@weave/client-runtime/work-status";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
@@ -16,7 +16,7 @@ import { WorkStatusMark } from "../WorkStatusMark";
 import { latestArcChanges } from "./arcChanges.logic";
 import { arcProgress } from "./arcPage.logic";
 import { listedGoals, type ArcLine, type ArcView, type GoalNote } from "./arcView.logic";
-import { GoalAge } from "./GoalAnswers";
+import { GoalAge, useOpenAsk } from "./GoalAnswers";
 import type { InitiativeSection } from "./initiativeBrowser.logic";
 import { openReviewsOf } from "./goalReviews";
 import { ReviewMark, reviewsLabel } from "./ReviewMark";
@@ -75,7 +75,7 @@ export const ArcBranch = memo(function ArcBranch({
   const { section, lines, own, unsure } = view;
   const { key, initiative, rows, environmentLabel } = section;
   const progress = arcProgress(rows);
-  const finished = rows.filter(({ goal }) => goalFinished(goal.status)).length;
+  const finished = rows.filter(({ goal }) => goalSettled(goal)).length;
   const listed = listedGoals(view, { matching, finishedShown, selected });
   const { needsYou: asks, blocked } = view;
   const asksText = `${unsure ? "at least " : ""}${arcNeedsText(asks)}`;
@@ -312,10 +312,7 @@ function GoalLine({
       </span>
       <Clip
         text={goal.name}
-        className={cn(
-          "line-clamp-2 min-w-0 flex-1",
-          goalFinished(goal.status) && "text-muted-foreground",
-        )}
+        className={cn("line-clamp-2 min-w-0 flex-1", goalSettled(goal) && "text-muted-foreground")}
       />
       <ReviewMark environmentId={environmentId} goals={[goal]} goalId={goal.id} />
     </Row>
@@ -333,6 +330,8 @@ function NoteLine({ note, detailed }: { note: GoalNote; detailed: boolean }) {
         />
       </ToldLine>
     );
+  if (note.kind === "broken")
+    return <SidebarNeedLine need={{ tone: "fail", text: "No longer holds", more: 0 }} />;
   return (
     <Clip text={note.text} className="block truncate text-xs leading-4 text-muted-foreground" />
   );
@@ -347,6 +346,7 @@ function AskNote({
   need: string | null;
   detailed: boolean;
 }) {
+  const open = useOpenAsk();
   const question = detailed && ask?.kind === "question";
   // The list holds a question's first words; its thread holds the rest.
   const { workspace } = useThreadQuestionsWorkspace(question ? ask.thread : null, question);
@@ -355,7 +355,10 @@ function AskNote({
     : (need ?? "Marked as needing you, without saying why");
   return (
     <ToldLine text={text}>
-      <SidebarNeedLine need={{ tone: "ask", text, more: rest.length }} />
+      <SidebarNeedLine
+        need={{ tone: "ask", text, more: rest.length }}
+        onOpen={ask && (() => open(ask))}
+      />
     </ToldLine>
   );
 }

@@ -18,6 +18,7 @@ function snapshot(
     cursor: "c0",
     loading: false,
     failed: false,
+    connected: true,
     suspended: false,
     distanceFromStart: 0,
     viewportLength: VIEWPORT,
@@ -48,6 +49,7 @@ function statusOf(
 ) {
   return threadHistoryPrefetchStatus(controller.getState(), threadKey, {
     hasMoreHistory: true,
+    connected: true,
     ...history,
   });
 }

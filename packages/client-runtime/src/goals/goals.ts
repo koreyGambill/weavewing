@@ -1,11 +1,13 @@
 import {
   goalStatusNeedsReason,
   type EnvironmentId,
+  type GoalDecisionSourceState,
   type Group,
   type GroupMembership,
   type GroupProjection,
   type ScopedThreadRef,
 } from "@weave/contracts";
+import { goalStoppedAt } from "@weave/shared/goalStop";
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import {
@@ -24,8 +26,13 @@ import {
   goalAttention,
   assignmentStateLabel,
   goalRuntime,
+  type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
+import { goalBroken, goalFinished, goalSettled, type GoalState } from "./goalState.ts";
+
+export { goalBroken, goalFinished, goalSettled };
+export { repeatableCommandIds } from "./goalState.ts";
 
 export type GoalThread = AssignmentThread;
 
@@ -84,10 +91,6 @@ export function goalStatusLabel(status: string | null) {
 }
 
 /** Goals counted by recorded status, most pressing first; goals without one count as open. */
-export function goalFinished(status: string | null) {
-  return status === "done" || status === "dropped";
-}
-
 export function goalStatusCounts(goals: ReadonlyArray<{ readonly status: string | null }>) {
   const counts = new Map<string | null, number>();
   for (const { status } of goals) counts.set(status, (counts.get(status) ?? 0) + 1);
@@ -171,8 +174,8 @@ export function initiativeGoalTree(groups: readonly Group[], initiative: Group) 
 }
 
 /** How a goal's subgoals at every depth stand. Dropped ones are counted apart, never as done. */
-export function subgoalProgress(subgoals: readonly Pick<Group, "status">[]) {
-  const done = subgoals.filter((goal) => goal.status === "done").length;
+export function subgoalProgress(subgoals: readonly GoalState[]) {
+  const done = subgoals.filter((goal) => goal.status === "done" && !goalBroken(goal)).length;
   const dropped = subgoals.filter((goal) => goal.status === "dropped").length;
   const total = subgoals.length;
   const open = total - done - dropped;
@@ -202,7 +205,7 @@ export function subgoalFinishOffer(
   dismissed: string | null,
 ) {
   if (goalFinished(row.goal.status) || row.subgoals.length === 0) return null;
-  if (!row.subgoals.every((goal) => goalFinished(goal.status))) return null;
+  if (!row.subgoals.every(goalSettled)) return null;
   const signature = row.subgoals
     .map((goal) => `${goal.id}:${goal.status}:${goal.statusChangedAt}`)
     .sort()
@@ -213,18 +216,20 @@ export function subgoalFinishOffer(
 }
 
 /**
- * The rows to show. With finished goals hidden, a finished goal still shows as context, dimmed and
- * outside the counts, when an open goal sits somewhere beneath it.
+ * The rows to show. With finished goals hidden, one with a question that still waits shows all the
+ * same, and one with such a goal or an open one beneath it shows as context, dimmed and outside the
+ * counts.
  */
-export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal">>(
+export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal" | "requests">>(
   rows: readonly R[],
   showFinished: boolean,
 ) {
   if (showFinished) return rows.map((row) => ({ row, context: false }));
+  const shows = ({ goal, requests }: R) => !goalSettled(goal) || requests.length > 0;
   const byId = new Map(rows.map((row) => [row.goal.id, row]));
   const ancestors = new Set<string>();
   for (const row of rows) {
-    if (goalFinished(row.goal.status)) continue;
+    if (!shows(row)) continue;
     for (
       let parent = byId.get(row.goal.parentId!);
       parent;
@@ -233,7 +238,7 @@ export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal">>(
       ancestors.add(parent.goal.id);
   }
   return rows.flatMap((row) =>
-    !goalFinished(row.goal.status)
+    shows(row)
       ? [{ row, context: false }]
       : ancestors.has(row.goal.id)
         ? [{ row, context: true }]
@@ -338,6 +343,7 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
       requests,
       unavailable,
       unreadable,
+      questionsOn: scope.questionsOn,
     };
   });
 }
@@ -362,8 +368,45 @@ export type ThreadGoalsView =
       readonly lead: ScopedThreadRef;
     };
 
-function isGoalHelper(thread: ThreadGoalsShell) {
-  return thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+function isGoalHelper(thread: Partial<ThreadGoalsShell>) {
+  return thread.lineage?.relationshipToParent === "subagent" || thread.delegatedFrom != null;
+}
+
+export const STOPPED_BY_YOU = "Stopped by you";
+
+export type GoalStopShell = Partial<
+  Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom" | "latestRunStoppedByUserAt">
+>;
+
+/** The user's stop that a goal's helpers still stand at, and how it reads; null without one. */
+export function goalStop({
+  goal,
+  assignments,
+}: {
+  readonly goal: Pick<Group, "status" | "reportedAt" | "homeProject">;
+  readonly assignments: ReadonlyArray<{
+    readonly relation: GroupMembership["relation"];
+    readonly state: AssignmentState;
+    readonly at: string | null;
+    readonly link: Pick<GroupMembership, "thread" | "createdAt">;
+    readonly shell: GoalStopShell | undefined;
+  }>;
+}) {
+  const at = goalStoppedAt(
+    goal,
+    assignments
+      .filter(({ relation }) => relation === "member")
+      .map(({ state, at: endedAt, link, shell }) => ({
+        helper: shell !== undefined && isGoalHelper(shell),
+        elsewhere: link.thread.environmentId !== goal.homeProject.environmentId,
+        joinedAt: link.createdAt,
+        live: assignmentIsLive(state) || state === "unknown",
+        endedAt,
+        status: state,
+        stoppedAt: shell?.latestRunStoppedByUserAt ?? null,
+      })),
+  );
+  return at === null ? null : { text: STOPPED_BY_YOU, at };
 }
 
 export function canLeadInitiative(thread: ThreadGoalsShell) {
@@ -483,8 +526,8 @@ export function goalNow({
 }: Pick<InitiativeGoalRow, "goal" | "status"> & {
   assignments: ReadonlyArray<
     Pick<InitiativeGoalRow["assignments"][number], "relation" | "state" | "at"> & {
-      link: { thread: ScopedThreadRef };
-      shell: { readonly title: string } | undefined;
+      link: Pick<GroupMembership, "thread" | "createdAt">;
+      shell: (GoalStopShell & { readonly title: string }) | undefined;
     }
   >;
 }): {
@@ -521,6 +564,8 @@ export function goalNow({
       at: shown.at,
       live: true,
     };
+  const stop = goalStop({ goal, assignments });
+  if (stop) return { kind: "paused", ...stop, live: false };
   const halted = goalReason(goal);
   if (goal.status === "paused" || goal.status === "blocked")
     return {
@@ -576,7 +621,7 @@ export function goalStripCounts(
     }
   >,
 ) {
-  const open = rows.filter((row) => !goalFinished(row.goal.status));
+  const open = rows.filter((row) => !goalSettled(row.goal));
   return {
     incomplete: open.some((row) => row.unavailable.length > 0 || row.unreadable !== null),
     marked: open.filter((row) => row.status.kind === "marked").length,
@@ -589,7 +634,9 @@ export function goalStripCounts(
     ).size,
     open: open.length,
     recorded: goalStatusCounts(
-      open.filter((row) => !UNNAMED_OPEN_STATUSES.has(row.goal.status)).map((row) => row.goal),
+      open
+        .filter(({ goal }) => !goalFinished(goal.status) && !UNNAMED_OPEN_STATUSES.has(goal.status))
+        .map(({ goal }) => goal),
     ),
   };
 }
@@ -703,4 +750,27 @@ export function openGoalsByThread(
   }
   openGoalsByThreadCache.set(projection, result);
   return result;
+}
+
+/** Said where an agent recorded a decision as the user's and no words of theirs back it. */
+export const DECISION_WITHOUT_WORDS: Record<Exclude<GoalDecisionSourceState, "yours">, string> = {
+  unnamed: "No message from you is named for this decision.",
+  not_yours: "The source named for this decision isn't from you.",
+  unavailable: "The source named for this decision can't be checked.",
+};
+
+/** Changes when a goal's decisions do, or a thread they name is changed, rewound or deleted. */
+export function decisionSourcesVersion(
+  { decisions = [] }: Pick<Group, "decisions">,
+  shellOf: (thread: ScopedThreadRef) => Pick<GoalThread, "latestRun" | "updatedAt"> | null,
+) {
+  return JSON.stringify(
+    decisions.map(({ id, version, source }) => {
+      const shell = source ? shellOf(source) : null;
+      const run = shell?.latestRun;
+      // A working thread changes all the time, and its messages not at all.
+      const at = run && run.completedAt === null ? null : shell?.updatedAt;
+      return [id, version, shell !== null, run?.runId, run?.status, at];
+    }),
+  );
 }

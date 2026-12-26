@@ -1,7 +1,10 @@
 import { parseAssistantReactions } from "@weave/shared/messageReactions";
 import type { ChatAttachment } from "@weave/contracts";
 import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
-import { isAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  withAgentFileNames,
+} from "@weave/shared/composerContextReferences";
 import { quotedFileName } from "./quotedText.ts";
 
 export type ThreadTitleMessage = {
@@ -47,8 +50,10 @@ export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMess
   const contentsFor = (section: (typeof sections)[number]) => {
     const cached = formatted.get(section.index);
     if (cached !== undefined) return cached;
-    const text = assistantCitationsToPlainText(section.message.text).trim();
-    const names = section.message.attachments?.map(({ name }) => quotedFileName(name)).join(", ");
+    const text = assistantCitationsToPlainText(withAgentFileNames(section.message)).trim();
+    const names = section.message.attachments
+      ?.map(({ name }, index) => quotedFileName(name, index))
+      .join(", ");
     const contents = [text, ...(names ? [`[Attachments: ${names}]`] : [])]
       .filter(Boolean)
       .join("\n");

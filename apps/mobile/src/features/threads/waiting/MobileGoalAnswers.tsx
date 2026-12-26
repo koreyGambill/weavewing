@@ -32,6 +32,7 @@ import { useGroupHistory, useLiveShellEnvironments } from "../../../state/groups
 import { useThreadQuestionsWorkspace } from "../../../state/thread-questions";
 import { useArchivedThreadSnapshots } from "../../archive/useArchivedThreadSnapshots";
 import type { ThreadAskTarget } from "../requestedThreadAsk";
+import { MobileBrokenGoal } from "./MobileBrokenGoal";
 
 /** Opens a thread, on one of its questions or approvals when given. */
 export type OpenGoalThread = (thread: ScopedThreadRef, ask?: ThreadAskTarget) => void;
@@ -51,6 +52,7 @@ const STEP_LIMIT = 6;
 /** An opened goal in three answers: what is happening, what it needs from you, what proves it. */
 export function MobileGoalAnswers(props: {
   readonly row: InitiativeGoalRow;
+  readonly environmentId: EnvironmentId;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly openFlags: number;
   readonly openThread: OpenGoalThread;
@@ -66,6 +68,9 @@ export function MobileGoalAnswers(props: {
     return <Text className="text-sm text-foreground-muted">No note, checks or questions yet</Text>;
   return (
     <View className="gap-2">
+      {brief.status === "broken" ? (
+        <MobileBrokenGoal goal={props.row.goal} environmentId={props.environmentId} />
+      ) : null}
       <Now brief={brief} openThread={props.openThread} onOpenMore={props.onOpenMore} />
       {brief.closed ? null : (
         <You brief={brief} openFlags={props.openFlags} openThread={props.openThread} />
@@ -174,6 +179,15 @@ function Now(props: {
   );
 }
 
+/** What the thread's screen opens for an ask; nothing where only its thread is known. */
+export function goalAskTarget(ask: GoalAsk): ThreadAskTarget | undefined {
+  if (ask.kind === "question") return { kind: "question", id: ask.request.questionId };
+  if (ask.kind === "task") return { kind: "task", id: ask.taskId };
+  return ask.kind === "approval" && ask.requestId !== null
+    ? { kind: "approval", id: ask.requestId }
+    : undefined;
+}
+
 function Ask(props: { readonly ask: GoalAsk; readonly openThread: OpenGoalThread }) {
   const { ask } = props;
   const { workspace } = useThreadQuestionsWorkspace(ask.kind === "question" ? ask.thread : null);
@@ -188,16 +202,7 @@ function Ask(props: { readonly ask: GoalAsk; readonly openThread: OpenGoalThread
         accessibilityLabel={`${action}: ${text}${suggestion ? `. Suggested: ${suggestion}` : ""}`}
         accessibilityHint={ask.kind === "question" ? "Opens the question" : "Opens the thread"}
         className="min-h-11 flex-row items-start gap-3 active:bg-subtle"
-        onPress={() =>
-          props.openThread(
-            ask.thread,
-            ask.kind === "question"
-              ? { kind: "question", id: ask.request.questionId }
-              : ask.kind === "approval" && ask.requestId !== null
-                ? { kind: "approval", id: ask.requestId }
-                : undefined,
-          )
-        }
+        onPress={() => props.openThread(ask.thread, goalAskTarget(ask))}
       >
         <View className="min-w-0 flex-1">
           <Text className="font-weave-medium text-sm text-foreground">

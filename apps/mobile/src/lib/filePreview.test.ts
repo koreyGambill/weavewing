@@ -78,6 +78,7 @@ vi.mock("expo-audio", () => ({
   setIsAudioActiveAsync: audio.setActive,
 }));
 vi.mock("@react-navigation/native", () => ({
+  createNavigationContainerRef: () => ({ addListener: () => () => {} }),
   useIsFocused: () => true,
   useNavigation: () => ({ navigate: audio.navigate }),
   useRoute: () => ({ name: "Thread", params: {} }),
@@ -122,6 +123,7 @@ vi.mock("../state/tracked-answers", () => ({ useTrackedAnswers: () => ({ data: n
 vi.mock("../features/threads/waiting/TrackedAnswerReplyDetails", () => ({
   TrackedAnswerReplyDetails: () => null,
 }));
+vi.mock("../features/threads/tasks/ThreadTaskChatRows", () => ({ ThreadTaskChatRows: () => null }));
 vi.mock("../features/threads/questions/ThreadQuestionChatRows", () => ({
   ThreadQuestionChatRows: () => null,
 }));

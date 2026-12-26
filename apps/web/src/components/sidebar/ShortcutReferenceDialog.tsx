@@ -8,7 +8,7 @@ import {
   NewKeybindingSettingsRow,
   useKeybindingEditing,
 } from "../settings/KeybindingsSettings";
-import { commandLabel } from "../settings/KeybindingsSettings.logic";
+import { commandLabel, keybindingRowsForThisComputer } from "../settings/KeybindingsSettings.logic";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { SettingsScopeProvider } from "../settings/SettingsScopeContext";
 import { SettingsSection } from "../settings/settingsLayout";
@@ -89,7 +89,9 @@ function ShortcutReferenceContent({ compact = false }: { compact?: boolean }) {
   } = useKeybindingEditing();
   const [query, setQuery] = useState("");
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const matching = allRows.filter((row) =>
+  // A search still finds the entries for other computers.
+  const listed = words.length > 0 ? allRows : keybindingRowsForThisComputer(allRows);
+  const matching = listed.filter((row) =>
     words.every((word) =>
       `${commandLabel(row.command)} ${row.command} ${row.key}`.toLowerCase().includes(word),
     ),

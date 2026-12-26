@@ -24,7 +24,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { NATIVE_SESSION_DRIVERS } from "../peer/NativeSessionTransfer.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveTerminalShellFamily } from "../terminal/Manager.ts";
-import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
+import { resolveServerEnvironmentLabel, TEST_COPY_MARKER } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 import { PROVIDER_SWITCH_CONSENT_AVAILABLE } from "../orchestration-v2/ProviderSwitchAvailability.ts";
 
@@ -187,6 +187,7 @@ const makeIdentity = Effect.gen(function* () {
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const identity = yield* ServerEnvironmentIdentity;
   const hostPlatform = yield* HostProcess.Platform;
@@ -194,7 +195,12 @@ export const make = Effect.gen(function* () {
   const hostLibc = hostPlatform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const environmentId = yield* identity.getEnvironmentId;
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
-  const label = yield* resolveServerEnvironmentLabel({ cwdBaseName });
+  const computerLabel = yield* resolveServerEnvironmentLabel({ cwdBaseName });
+  // It shows the real server's threads, so it must not carry the real server's name.
+  const isTestCopy = yield* fileSystem
+    .exists(path.join(serverConfig.stateDir, TEST_COPY_MARKER))
+    .pipe(Effect.orElseSucceed(() => false));
+  const label = isTestCopy ? `${computerLabel} (test copy)` : computerLabel;
   const machine = yield* detectServerEnvironmentMachineKind();
   const terminalShell = yield* resolveTerminalShellFamily(
     hostPlatform,
@@ -249,6 +255,7 @@ export const make = Effect.gen(function* () {
       messageBookmarkNotes: true,
       messageBookmarkReminders: true,
       linkedThreadRefreshes: true,
+      goalKeepChecking: true,
       sideChats: true,
       sideChatContextRefresh: true,
       runtimeModeApply: true,
@@ -261,10 +268,12 @@ export const make = Effect.gen(function* () {
       requiredWorktreeBootstrap: true,
       threadSettlement: true,
       threadAutoSettlement: true,
+      phoneTimings: true,
       storageCleanup: true,
       storageCleanupRun: true,
       databaseStorage: true,
       linksIndex: true,
+      librarySearch: true,
       wingTools: true,
       wingToolInstall: true,
       otlpEndpointCheck: true,

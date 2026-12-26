@@ -5,7 +5,7 @@
 export type ThreadHistoryLoadOutcome = "loaded" | "failed" | "busy" | "skipped";
 
 /** What the feed shows above its oldest loaded row. */
-export type ThreadHistoryPrefetchStatus = "idle" | "loading" | "failed" | "paused";
+export type ThreadHistoryPrefetchStatus = "idle" | "loading" | "failed" | "paused" | "offline";
 
 export interface ThreadHistoryPrefetchSnapshot {
   readonly hasMoreHistory: boolean;
@@ -14,6 +14,8 @@ export interface ThreadHistoryPrefetchSnapshot {
   /** The shared history state's own loading flag, which a jump's load also sets. */
   readonly loading: boolean;
   readonly failed: boolean;
+  /** False while the environment is unreachable, when a page could only fail. */
+  readonly connected: boolean;
   /** True until the list has placed its rows, or while a jump owns history loading. */
   readonly suspended: boolean;
   /** Scroll distance from the top of the content, header and top inset included. */
@@ -48,10 +50,14 @@ const INITIAL_STATE: ThreadHistoryPrefetchState = {
 export function threadHistoryPrefetchStatus(
   state: ThreadHistoryPrefetchState,
   threadKey: string,
-  history: Pick<ThreadHistoryPrefetchSnapshot, "hasMoreHistory" | "loading" | "failed">,
+  history: Pick<
+    ThreadHistoryPrefetchSnapshot,
+    "hasMoreHistory" | "loading" | "failed" | "connected"
+  >,
 ): ThreadHistoryPrefetchStatus {
   const current = state.threadKey === threadKey;
   if (history.loading || (current && state.inFlight)) return "loading";
+  if (history.hasMoreHistory && !history.connected) return "offline";
   if (history.failed) return "failed";
   if (!history.hasMoreHistory) return "idle";
   if (current && state.pause === "failed") return "failed";
@@ -72,6 +78,8 @@ export class ThreadHistoryPrefetchController {
   private loadsWithoutScroll = 0;
   private cursorAtLastLoad: string | null = null;
   private warmed = false;
+  /** The connection dropped since the last page settled, so a failed one is worth one more try. */
+  private outage = false;
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -89,6 +97,15 @@ export class ThreadHistoryPrefetchController {
     load: () => Promise<ThreadHistoryLoadOutcome>,
   ): boolean {
     this.selectThread(threadKey);
+    if (!snapshot.connected) {
+      this.outage = true;
+      return false;
+    }
+    if (this.outage && !this.state.inFlight && !snapshot.loading && !snapshot.suspended) {
+      this.outage = false;
+      if (snapshot.failed || this.state.pause === "failed")
+        return this.loadNow(threadKey, snapshot, load);
+    }
     // A jump or a reconnect can finish history or move past the page that failed.
     const movedPastPage =
       (this.state.pause === "stalled" || this.state.pause === "failed") &&
@@ -159,6 +176,7 @@ export class ThreadHistoryPrefetchController {
     this.loadsWithoutScroll = 0;
     this.cursorAtLastLoad = null;
     this.warmed = false;
+    this.outage = false;
     this.state = { ...INITIAL_STATE, threadKey };
     this.notify();
   }

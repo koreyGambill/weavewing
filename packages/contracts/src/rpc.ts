@@ -25,8 +25,10 @@ import {
   GroupId,
   GroupOpenGoals,
   GroupImportInput,
-  GroupProjection,
+  GroupStreamItem,
+  GroupSubscribeInput,
 } from "./groups.ts";
+import { GoalDecisionSources, GoalDecisionSourcesInput } from "./goalDecisionSources.ts";
 import { GoalLanes } from "./goalLanes.ts";
 import { XwingRestoreResult } from "./xwingOperations.ts";
 import {
@@ -56,6 +58,7 @@ import {
   LinksSearchInput,
   LinksSearchResult,
 } from "./links.ts";
+import { LibraryError, LibrarySearchInput, LibrarySearchResult } from "./library.ts";
 import {
   ThreadInsights,
   ThreadInsightsGetInput,
@@ -516,6 +519,7 @@ import {
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
+import { PhoneTiming } from "./phoneTimings.ts";
 import {
   HostResourcesSnapshot,
   ResourceTelemetryHistory,
@@ -690,6 +694,7 @@ export const WS_METHODS = {
   threadMarksGet: "threadMarks.get",
   linksSearch: "links.search",
   linksOccurrences: "links.occurrences",
+  librarySearch: "library.search",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -751,6 +756,7 @@ export const WS_METHODS = {
   groupsTicketStates: "groups.ticketStates",
   groupsMissingDocuments: "groups.missingDocuments",
   groupsGoalPhases: "groups.goalPhases",
+  groupsGoalDecisionSources: "groups.goalDecisionSources",
   groupsGoalLanes: "groups.goalLanes",
   groupsGoalReviews: "groups.goalReviews",
   threadArtifactWrite: "threadWorkspace.artifactWrite",
@@ -906,6 +912,7 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  serverRecordPhoneTiming: "server.recordPhoneTiming",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetThreadCost: "server.getThreadCost",
@@ -1487,6 +1494,11 @@ const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsServerRecordPhoneTimingRpc = Rpc.make(WS_METHODS.serverRecordPhoneTiming, {
+  payload: PhoneTiming,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
   payload: ClientActivityReportInput,
   error: EnvironmentAuthorizationError,
@@ -1919,6 +1931,12 @@ const WsLinksOccurrencesRpc = Rpc.make(WS_METHODS.linksOccurrences, {
   error: Schema.Union([LinksError, EnvironmentAuthorizationError]),
 });
 
+const WsLibrarySearchRpc = Rpc.make(WS_METHODS.librarySearch, {
+  payload: LibrarySearchInput,
+  success: LibrarySearchResult,
+  error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadContextGetRpc = Rpc.make(WS_METHODS.threadContextGet, {
   payload: ThreadContextGetInput,
   success: ThreadContextResult,
@@ -2199,14 +2217,19 @@ const WsGroupsGoalPhasesRpc = Rpc.make(WS_METHODS.groupsGoalPhases, {
   success: GoalPhases,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
+const WsGroupsGoalDecisionSourcesRpc = Rpc.make(WS_METHODS.groupsGoalDecisionSources, {
+  payload: GoalDecisionSourcesInput,
+  success: GoalDecisionSources,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
 const WsGroupsGoalLanesRpc = Rpc.make(WS_METHODS.groupsGoalLanes, {
   payload: Schema.Struct({}),
   success: GoalLanes,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
 const WsGroupsSubscribeRpc = Rpc.make(WS_METHODS.groupsSubscribe, {
-  payload: Schema.Struct({}),
-  success: GroupProjection,
+  payload: GroupSubscribeInput,
+  success: GroupStreamItem,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
   stream: true,
 });
@@ -3336,6 +3359,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListRunsRpc,
   WsScheduledTasksSetThreadEnabledRpc,
   WsServerReportClientActivityRpc,
+  WsServerRecordPhoneTimingRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,
@@ -3403,6 +3427,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadMarksGetRpc,
   WsLinksSearchRpc,
   WsLinksOccurrencesRpc,
+  WsLibrarySearchRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,
@@ -3458,6 +3483,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGroupsTicketStatesRpc,
   WsGroupsMissingDocumentsRpc,
   WsGroupsGoalPhasesRpc,
+  WsGroupsGoalDecisionSourcesRpc,
   WsGroupsGoalLanesRpc,
   WsGroupsGoalReviewsRpc,
   WsThreadListReadRpc,

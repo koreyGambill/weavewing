@@ -11,7 +11,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
-import { GroupId } from "./groups.ts";
+import { GoalLookFinding, GroupId } from "./groups.ts";
 import { TrackedAskContext, TrackedAskId } from "./trackedAnswers.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
@@ -313,6 +313,11 @@ export const GoalContextRecord = Schema.Struct({
   groupId: GroupId,
   title: ShortString,
   initiative: Schema.optional(Schema.Struct({ groupId: GroupId, name: ShortString })),
+  /**
+   * What a watching agent found wrong. A server keeps it only while it is the finding it stores for
+   * this goal, so nothing else can speak in that agent's name.
+   */
+  finding: Schema.optional(GoalLookFinding),
 });
 export type GoalContextRecord = typeof GoalContextRecord.Type;
 

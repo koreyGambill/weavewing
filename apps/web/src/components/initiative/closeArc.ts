@@ -1,4 +1,4 @@
-import { goalFinished } from "@weave/client-runtime/goals";
+import { goalSettled } from "@weave/client-runtime/goals";
 import type { EnvironmentId } from "@weave/contracts";
 import { ensureLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -51,7 +51,7 @@ export async function confirmCloseArc(environmentId: EnvironmentId, groupId: str
   if (!section) return true;
   const view = arcView(section, threads, scope, appAtomRegistry.get(knownGroupsAtom));
   const question = closeArcQuestion(initiative.name, {
-    goals: section.rows.filter(({ goal }) => !goalFinished(goal.status)).length,
+    goals: section.rows.filter(({ goal }) => !goalSettled(goal)).length,
     asks: view.needsYou,
     unsure: view.unsure,
   });

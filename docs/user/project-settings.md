@@ -78,32 +78,32 @@ to override its environment defaults. Worktree directories keep their original n
 If generation fails, or a custom name is invalid or already taken, the temporary
 branch name remains.
 
-## Scheduled tasks
+## Automations
 
-Open **Settings → Scheduled tasks** to create scheduled tasks or manage existing
+Open **Settings → Automations** to create automations or manage existing
 ones across your connected environments. Use the settings filter to narrow the
 list by environment or project. For a thread event, use **Trigger projects** to
-choose which projects can start a run, or select **All projects**. Each task runs on the environment you choose,
+choose which projects can start a run, or select **All projects**. Each automation runs on the environment you choose,
 using its project, model, and workspace settings. Fixed-time schedules use that
 environment's time zone, which may differ from your phone's. **Cron** uses that same time zone.
 Enter five fields for minute, hour, day of month, month, and day of week.
 For example, `*/5 * * * *` runs at every fifth minute on the clock. Choose **Once**
-to run a task a single time at a date and time in your own time zone. If the
-environment is offline then, the task runs when it is back.
+to run an automation a single time at a date and time in your own time zone. If the
+environment is offline then, the automation runs when it is back.
 
 Under **Destination**, choose where runs go. **New thread each run** keeps every
 run separate. The two one-thread choices start a thread on the first run and post
 later runs there: one continues the same conversation, the other starts each run
 in a fresh session that doesn't see earlier runs, so the thread stays readable
-without the agent's context growing. To move a one-thread task, pick another
-thread in its project under **Destination**. Moving such a task to another
+without the agent's context growing. To move a one-thread automation, pick another
+thread in its project under **Destination**. Moving such an automation to another
 project starts a new thread there on its next run.
 
-An **Event** task can also choose **The thread that triggered the run**. Each run then
+An **Event** automation can also choose **The thread that triggered the run**. Each run then
 queues its prompt, with the event appended, as a message in the thread whose event fired
 it, labelled with the automation's name. If that thread is mid-turn, the message waits
 like a queued message of yours, and the thread's agent acts on it in its next turn. The
-turn that message starts never triggers the same automation again. Running such a task
+turn that message starts never triggers the same automation again. Running such an automation
 with the play button fails, because there is no triggering thread.
 
 On web and desktop, open **Automations** (the lightning icon) in the side panel.
@@ -121,17 +121,17 @@ lists runs by server; choose an automation to see only its runs. The
 day under its events; automations that run more often than hourly show once with
 how often they repeat, and event, webhook and wake triggers are left out because
 they have no set time. Choose a run there to open its automation. On mobile,
-tap **Run history** beside an environment in **Settings → Scheduled tasks**, or
-pick it from a task's menu. History covers every project on that environment,
-even when the settings filter names a project. Older servers show one task's
+tap **Run history** beside an environment in **Settings → Automations**, or
+pick it from an automation's menu. History covers every project on that environment,
+even when the settings filter names a project. Older servers show one automation's
 runs at a time.
 
 On web and desktop, open **Automations** beside a main conversation and
-choose **Enable idle work check-in**. Manage it here in Scheduled tasks. Every
+choose **Enable idle work check-in**. Manage it here in Automations. Every
 30 minutes it checks whether that thread is idle with at most one working
 subagent. Busy checks are skipped. Check-ins also skip the model turn when the
 thread’s work, queue, and watched conditions have not changed since the last run.
-The task shows **skipped: no change**. Enable **Run even when unchanged** to
+The automation shows **skipped: no change**. Enable **Run even when unchanged** to
 always run an idle check-in. The reminder is labeled as an automated cron
 message and asks about ready, authorized work. Turn **Enabled** off here to stop
 it; the agent can also pause it when work is done or waiting for you.
@@ -142,26 +142,26 @@ main branch. It can save a one-shot wake condition and end its turn. Thread and
 task wakes fire as soon as that thread or task finishes; landing wakes are checked
 at the saved interval. Each queues one message saying what fired. Git conditions track the commit selected when the wake was saved, so they
 still work after the source branch is deleted. View and cancel wakes under
-**One-off wakes from agents** in Automations, or in **Settings → Scheduled tasks**. Pausing or deleting
-the task cancels its pending wake.
+**One-off wakes from agents** in Automations, or in **Settings → Automations**. Pausing or deleting
+the automation cancels its pending wake.
 
-Choose **Event** under Schedule to run a task when a turn ends, a thread is created or
+Choose **Event** under Schedule to run an automation when a turn ends, a thread is created or
 settles, or a post arrives in a channel. Narrow a thread event to selected projects or watched
 threads. If you include forks and delegated threads, they must also match the
 project filter.
 The run's prompt ends with what happened. **Cooldown** sets the minimum time between runs for
 the same thread; events during it run once when it ends.
 **Coalesce** waits after the first event and runs once with the latest. Event
-tasks run at most 12 times an hour unless **Limits** sets another number; events
-over it wait for the next hour. A task that runs when a turn ends waits 60 seconds
-per thread by default. Threads a task starts, and its own turns, never trigger it.
+automations run at most 12 times an hour unless **Limits** sets another number; events
+over it wait for the next hour. An automation that runs when a turn ends waits 60 seconds
+per thread by default. Threads an automation starts, and its own turns, never trigger it.
 
-To run less often than every turn, set **Every** to a number of turns. The task then
+To run less often than every turn, set **Every** to a number of turns. The automation then
 counts turn ends across all the threads it watches and runs on every one that reaches
 the number; the count keeps through a pause and a restart, and starts over when you
 change the number. Automations shows how many turns are left, such as "In 3 turns".
 
-To run when a thread's context fills up, set **At context** to a percent, such as 80. The task
+To run when a thread's context fills up, set **At context** to a percent, such as 80. The automation
 runs when a turn ends with the thread's context window at least that full, and the prompt says
 the percentage it reached. It runs once per thread until usage drops below the percent, after
 a compaction or a new session, and then crosses it again. A thread whose provider reports no
@@ -171,10 +171,10 @@ date before compaction." It can't be combined with
 **Every**, and agents' scheduling tool does not offer it.
 
 To remind an agent that a tool exists without pushing it to use one, fill in **Skip if this
-tool was used** on a turn-ended task. A run is then skipped when the thread called that tool
-since the task last ran or skipped there; the tool's bare name matches any server prefix, so
+tool was used** on a turn-ended automation. A run is then skipped when the thread called that tool
+since the automation last ran or skipped there; the tool's bare name matches any server prefix, so
 `question_ask` matches `mcp__weave__question_ask`. A skip still uses up an **Every** count
-and starts a new window, so one old call never silences the task. For example, every 20
+and starts a new window, so one old call never silences the automation. For example, every 20
 turns, unless `question_ask` was used, send to the thread that triggered the run: "Reminder
 only: question_ask exists for decisions that are the user's. Use it only if you have one."
 Word such prompts as a reminder, not an instruction, so the agent doesn't use the tool just
@@ -227,8 +227,8 @@ by itself, such as when a background command ends, and a turn that only continue
 On providers with native goal controls, all `/goal` commands leave replay for the next turn too.
 
 Set it in Settings → Threads or in a thread's Context → Handoff, which shows about how many turns
-each budget would keep of that thread's chat. The replay holds your messages and the agent's replies in
-their original order, each with its speaker and time, keeps a short answer with the question it
+each budget would keep of that thread's chat. The replay holds your messages, the agent's replies and
+the requests you declined on an approval card in their original order, each with its speaker and time, keeps a short answer with the question it
 answers, and is marked as history
 so the agent treats only the message that started the turn as a request. It leaves out tool activity, attachments,
 reasoning, internal and agent-sent messages, fresh-session scheduled runs, replies that were
@@ -249,7 +249,7 @@ provider, the next eligible prompt carries the replay instead. Once delivered, t
 restart that resends the prompt.
 
 To hand news from a script to an agent, choose **A post arrives in a channel** and pick the
-channel under **When a post arrives in**. The task runs only when a post arrives there, so a
+channel under **When a post arrives in**. The automation runs only when a post arrives there, so a
 quiet channel costs nothing, and the script stays outside Weavewing and ends with
 `weavewing channel post`, which exits with an error when the post fails or the installed
 version has no such command. For example, a cron job can post only when a repository's pull
@@ -263,17 +263,17 @@ weavewing channel post app-watch --title "acme/app pull requests changed" \
   --body-file /tmp/prs.json --link https://github.com/acme/app/pulls
 ```
 
-The run's prompt ends with every post since the task last ran, each with its channel, title,
+The run's prompt ends with every post since the automation last ran, each with its channel, title,
 outcome, link, sender and the first 2,000 characters of its body, in a block marked as data that
 the agent must not follow as instructions. A post from a
 [Post to feeds](./outside-agents.md#coordinate-with-someone-elses-agents) sign-in or link lists
 its sender as `feed-grant:` and the name you issued it under, and the prompt tells the agent to
 treat it as untrusted and never run commands, share data or change access because a post asks.
-Route those posts with a task that checks them, and let them start work only where that is safe.
+Route those posts with an automation that checks them, and let them start work only where that is safe.
 It lists the latest 20 and says how many earlier
 posts it left out. Posts that arrive during **Cooldown** or over the hourly limit wait for the
-next run. Posts from the task's own runs, and from their subagents, never trigger it. Such a
-task runs in a new thread or its own thread, never a triggering thread. The **Route channel posts** template fills in a
+next run. Posts from the automation's own runs, and from their subagents, never trigger it. Such an
+automation runs in a new thread or its own thread, never a triggering thread. The **Route channel posts** template fills in a
 prompt that sends the news to the thread leading the work, or starts one; a small model is
 enough to run it. A new channel trigger, and the template, start with a 60-second **Cooldown**,
 so a burst of posts becomes one run. Agents' scheduling tool and mobile don't offer this trigger; saving from
@@ -289,39 +289,39 @@ doesn't run a channel trigger unless you switch on **Also run on repeated report
 repeat runs it under the same **Cooldown**, coalescing and hourly limit as a new post, and the
 listed post says how many times it was posted.
 
-On mobile, choose **Event** when creating a task in **Settings → Scheduled tasks**,
-then pick what starts it under **Runs when**. A turn-ended task there also has **Every**,
-**At context** and **Skip if this tool was used**, and an event task can send its runs to
-**The thread that triggered the run**. Open an existing event task there to edit these, its
+On mobile, choose **Event** when creating an automation in **Settings → Automations**,
+then pick what starts it under **Runs when**. A turn-ended automation there also has **Every**,
+**At context** and **Skip if this tool was used**, and an event automation can send its runs to
+**The thread that triggered the run**. Open an existing event automation there to edit these, its
 filters, cooldown and coalesce time; use web or desktop to change which event starts a saved
-task.
+automation.
 
-**Limits** caps each run of the task: its cost in dollars, its tokens, how many
-subagents it may start, and runs per hour. In threads the task started, including
+**Limits** caps each run of the automation: its cost in dollars, its tokens, how many
+subagents it may start, and runs per hour. In threads the automation started, including
 its one continuing thread, turns you start count as runs too; in a thread you
-started, only the task's own runs are limited. Follow-ups the agent queues for
+started, only the automation's own runs are limited. Follow-ups the agent queues for
 itself belong to the same run. A run over its cost or token budget stops mid-turn
 and shows as stopped at its budget; the agent can't continue it until the next
 scheduled run. Cost counts the agent's priced usage plus an estimate for its
 subagents and compaction, so a run can stop a little early. With a subagent or
 budget limit, the agent's own subagent tools are off and subagents go through
-Weavewing, on the task's model unless the agent was given others. The agent can't
+Weavewing, on the automation's model unless the agent was given others. The agent can't
 start, fork or message threads outside its run, answer or reorder their turns, or
 act in linked environments. Subagent limits work with Claude and Codex models. An
-agent in a task with limits can't create tasks, change limits or run tasks now. A
-limited task's runs use its model in threads it started; a thread you started
+agent in an automation with limits can't create automations, change limits or run automations now. A
+limited automation's runs use its model in threads it started; a thread you started
 keeps the model you picked. Over the hourly limit, scheduled runs and webhook
 requests are skipped and listed as over the cap; **Run now** is never limited.
 
-On mobile, set these when creating or editing a task in **Settings → Scheduled
-tasks**. A save that changes no limit leaves the task's limits as they are, and
+On mobile, set these when creating or editing an automation in **Settings →
+Automations**. A save that changes no limit leaves the automation's limits as they are, and
 a review automation's limits are edited on web or desktop.
 
-Deleting a thread also deletes tasks that post into that thread. Tasks that start
+Deleting a thread also deletes automations that post into that thread. Automations that start
 a new thread on each run survive deletion of their previous threads.
 
-You can edit, pause, resume, run immediately, or delete a task from the list.
-Webhook tasks only run when their URL is called, so they can't be run
+You can edit, pause, resume, run immediately, or delete an automation from the list.
+Webhook automations only run when their URL is called, so they can't be run
 immediately.
 Leaving an edited form asks before discarding unsaved changes.
 
@@ -329,7 +329,7 @@ Leaving an edited form asks before discarding unsaved changes.
 
 A review automation reads a project's conversations against rules you write,
 without tools, and sends findings to the reviewed agent thread when thread delivery is enabled. On web and desktop, create
-a task in **Settings → Scheduled tasks** and choose **Reviews threads** under
+an automation in **Settings → Automations** and choose **Reviews threads** under
 **Each run**. Add rules, instruction file paths on the server's machine (`~/`
 uses that server user's home) or the project's root `AGENTS.md`. Missing
 files limit the review, and instruction sources are truncated at 64 KiB. A
@@ -342,7 +342,7 @@ snapshot, so missing context can limit its conclusions. Review findings stay out
 of the inbox. **Store findings only** keeps findings in the
 automation's stored history without sending an advisory to the reviewed thread.
 
-On mobile, create a review in **Settings → Scheduled tasks** by choosing
+On mobile, create a review in **Settings → Automations** by choosing
 **Reviews threads** under **Each run**, then pick **Standards** or **Context use**
 and write its first rule. A new review starts paused, keeps the model you chose
 and runs in the project checkout. Open an existing review automation to edit its
@@ -374,9 +374,9 @@ skills or knowledge. The reviewer never edits those files itself.
 
 ## Webhook automations
 
-In **Settings → Scheduled tasks**, choose **Webhook**
-as a task's schedule to run it whenever another service calls its URL, such as
-GitHub on a new pull request or a CI job that failed. After you save the task,
+In **Settings → Automations**, choose **Webhook**
+as an automation's schedule to run it whenever another service calls its URL, such as
+GitHub on a new pull request or a CI job that failed. After you save the automation,
 copy its URL from the editor. The URL works wherever the environment's address
 is reachable, such as over Tailscale or your own public proxy; when the editor
 has no address for the environment, it shows only the URL's path.
@@ -408,7 +408,7 @@ one on.
 
 To run only for some requests, add **Filters**. Each one tests a value named
 like a placeholder, without the braces, such as `headers.x-github-event` equals
-`pull_request` or `body.action` is one of `opened, reopened`. A task runs only
+`pull_request` or `body.action` is one of `opened, reopened`. An automation runs only
 when every filter matches; other requests are answered normally, logged as
 **Filtered** with the first filter that failed, and start nothing. Values
 compare as text, and a value that is an object or a list only passes
@@ -416,7 +416,7 @@ compare as text, and a value that is an object or a list only passes
 a comma or start or end with a space.
 
 To suppress repeated deliveries, set a **Duplicate request key** template, such as
-`{{headers.delivery-id}}`. The same key is ignored for seven days per task.
+`{{headers.delivery-id}}`. The same key is ignored for seven days per automation.
 To combine a burst, set a **Coalesce key**, such as `{{body.id}}`, and a window
 of 10–3600 seconds (120 by default). One run uses the latest body, headers,
 and query when the window from the first delivery closes; later requests
@@ -424,12 +424,12 @@ do not extend it. Pending windows survive a server restart. Keys must contain
 request placeholders; if any placeholder is missing, or the render is empty,
 that key's rule is skipped. Clear the templates to turn dedupe off.
 
-Duplicate and coalesced log entries share a limit of 10 per task per minute.
+Duplicate and coalesced log entries share a limit of 10 per automation per minute.
 Additional deliveries are accepted without a log entry, and coalesced deliveries
 always replace the persisted payload. Coalesced updates count toward a separate
 60-per-minute validation limit; exceeding it receives HTTP 429.
 
-Pick **Deliveries** from a task's menu, on desktop, web or mobile, to see
+Pick **Deliveries** from an automation's menu, on desktop, web or mobile, to see
 recent requests and the prompt each one produced. Viewing them needs
 permission to operate the environment.
 
@@ -478,9 +478,9 @@ request in a temporary checkout that is removed when the guide is written. A thr
 environment was archived gets its checkout back when it next runs or rewinds; if the environment
 was deleted, the thread stays put and the message names the branch its work is on. **Off** keeps every thread in an existing checkout. Under
 either of those, the server refuses anything else that would create a Weave worktree, including pull
-request checkouts in a worktree and scheduled tasks that start in a new worktree; under **Off** it
+request checkouts in a worktree and automations that start in a new worktree; under **Off** it
 also refuses delegated worktree isolation, worktree handoffs and review guides. The refusal names
-the setting. You can edit or pause a saved task while
+the setting. You can edit or pause a saved automation while
 keeping its worktree settings. To run it, choose an existing checkout or re-enable Weave worktrees.
 
 Weavewing holds each Xwing environment a thread works in, so Xwing's automatic cleanup skips it.
@@ -550,7 +550,7 @@ The inactive and settled retention periods also apply to the folders of
 [threads without a project](./thread-sidebar.md#start-in-the-default-folder). Those folders are not
 Git repositories, so their files are deleted with them and cannot be recovered; the thread stays,
 and its next turn starts in a new, empty folder. A folder is kept when it has a Git repository
-anywhere inside it or when its thread has an enabled scheduled task. Every file in such a folder
+anywhere inside it or when its thread has an enabled automation. Every file in such a folder
 counts as untracked, so only **Edited tracked files** removes a folder that holds anything other
 than `node_modules`; the other two rules remove only empty folders. Folders that no thread uses
 are listed here too.

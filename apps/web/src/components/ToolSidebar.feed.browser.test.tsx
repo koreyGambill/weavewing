@@ -177,9 +177,9 @@ it("marks the opened feed read while its alert still needs acknowledgment", asyn
   await action("Mark unread");
   await expect.element(screen.getByText("Needs acknowledgment")).toBeVisible();
   await action("Flag");
-  await expect.element(screen.getByText("Flagged · Needs acknowledgment")).toBeVisible();
+  await expect.element(screen.getByText("Flagged", { exact: true })).toBeVisible();
   await action("Unflag");
-  await expect.element(screen.getByText("Flagged · Needs acknowledgment")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Flagged", { exact: true })).not.toBeInTheDocument();
 });
 
 it("copies a Feed report and opens its link and source thread", async () => {
@@ -738,8 +738,8 @@ it("formats Feed date dividers like post times across a UTC midnight", async () 
   }
   const posts = screen.getByRole("region", { name: "Feed" }).element();
   expect([...posts.querySelectorAll("article time")].map((time) => time.textContent)).toEqual([
-    "8 Dec 23:59",
-    "9 Dec 00:01",
+    "23:59",
+    "00:01",
   ]);
 });
 

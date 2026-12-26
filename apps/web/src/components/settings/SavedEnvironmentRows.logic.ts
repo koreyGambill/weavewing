@@ -28,6 +28,8 @@ export function savedBackendStatus(environment: {
       return { text: "Client not supported", tone: "muted" };
     case "session-expired":
       return { text: "Session expired", tone: "error", pairAgain: true };
+    case "access-removed":
+      return { text: "Access removed", tone: "error", pairAgain: true };
     case "error":
       return {
         text: connection.error ? `Connection failed: ${connection.error}` : "Connection failed",

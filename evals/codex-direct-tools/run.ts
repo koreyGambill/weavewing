@@ -42,13 +42,14 @@ const selected = values.case ? cases.filter((entry) => values.case!.includes(ent
 
 const TIMEOUT_MS = 5 * 60_000;
 const PREFIX = "mcp__weave__";
-const tools = visibleWeave({ contextRewindTurn: true }).map((tool) => ({
-  name: tool.name.slice(PREFIX.length),
-  description: tool.description,
-  input_schema: tool.input_schema,
-  // `codex exec` cannot ask, so a tool that might need approval would be refused.
-  annotations: { destructiveHint: false, openWorldHint: false, idempotentHint: true },
-}));
+const toolsFor = ({ goalPlans = false }: Case) =>
+  visibleWeave({ contextRewindTurn: true, goalPlans }).map((tool) => ({
+    name: tool.name.slice(PREFIX.length),
+    description: tool.description,
+    input_schema: tool.input_schema,
+    // `codex exec` cannot ask, so a tool that might need approval would be refused.
+    annotations: { destructiveHint: false, openWorldHint: false, idempotentHint: true },
+  }));
 
 /** Hides the user's own AGENTS.md, which no Codex flag leaves out. The login stays in place. */
 const withoutUserRules = () => {
@@ -113,7 +114,7 @@ const sample = async (entry: Case, index: number): Promise<Row> => {
   let stop = () => {};
   const stubs = await serveStubs({
     mcp: {
-      tools,
+      tools: toolsFor(entry),
       call: async (name) => {
         calls.push(name);
         // The case is decided, so the rest of the turn would only cost tokens.

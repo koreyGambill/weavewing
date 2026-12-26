@@ -1957,6 +1957,15 @@ describe("orchestrator MCP toolkit", () => {
           // Nothing is copied for a report that is refused.
           expect(keptFiles).toEqual([[expect.any(String), "missing.png"]]);
 
+          // The beta is off here, so a call that knows the tool's name changes nothing.
+          const planned = yield* invoke("weave_goal_plan", {
+            goalId,
+            phases: [{ name: "Build", kind: "implementation" }],
+          });
+          expect(planned.isError).toBe(true);
+          expect(JSON.stringify(planned.content)).toContain("Planned phases is off");
+          expect((yield* groups.goal(goalId))?.plan).toBeUndefined();
+
           // An agent can offer and withdraw a review, and no tool of any kind can answer one.
           const review = (args: Record<string, unknown>, scope = invocation) =>
             invoke("weave_goal_review", { goalId, ...args }, scope);

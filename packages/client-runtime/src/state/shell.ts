@@ -32,6 +32,7 @@ import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import { subscribeDynamicWithSession, subscriptionRetryDelay } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { canResumeOnBuild, serverBuild } from "./resumeOrigin.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
@@ -88,12 +89,6 @@ function withoutDeferredPullRequests(value: DeferredShellSnapshot): Orchestratio
 
 const SHELL_SYNCHRONIZATION_ERROR_MESSAGE = "Could not synchronize environment data.";
 
-/**
- * Replay does not refresh the older-settled cut, rows that left the newest window, or
- * projections the server rebuilt, so drift grows with the age of the last server snapshot.
- */
-const CACHE_RESUME_MAX_AGE_MILLIS = 12 * 60 * 60 * 1000;
-
 // How long a ready socket waits for the early HTTP answer before it resumes held rows itself.
 // The supervisor's quick probe allows a live host the same time. A proxy that drops `/api`
 // without an answer would otherwise hold each connect for the full HTTP timeout.
@@ -113,9 +108,7 @@ function shellIdentity(
 ): ShellOriginIdentity {
   const omitIdleSubagents = flags.shellThreadFamilies === true;
   return {
-    serverVersion: environment.serverVersion,
-    // Migrations rewrite projections without events, so a migrated server reloads.
-    databaseMigration: environment.databaseMigration ?? null,
+    ...serverBuild(environment),
     omitIdleSubagents,
     omitOlderSettled: flags.shellOlderSettled === true && omitIdleSubagents,
   };
@@ -149,8 +142,7 @@ function canResumeFrom(
   now: number,
 ): boolean {
   if (origin === undefined || identity === null) return false;
-  const age = now - origin.snapshotAt;
-  return sameShellIdentity(origin, identity) && age >= 0 && age < CACHE_RESUME_MAX_AGE_MILLIS;
+  return sameShellIdentity(origin, identity) && canResumeOnBuild(origin, identity, now);
 }
 
 type HttpShellOutcome =

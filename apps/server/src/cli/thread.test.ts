@@ -34,6 +34,7 @@ import {
 import {
   readLatestMessages,
   resolveProject,
+  runResultText,
   threadCommand,
   type ThreadTools,
   titleFromMessage,
@@ -232,7 +233,7 @@ const laterRunReads = (
       { runId: laterRun, ordinal: 2 },
     ],
   },
-  { thread: {}, items, nextPosition: null, hasMore: false },
+  { thread: {}, items, nextPosition: null, hasMore: false, earlierPosition: null },
 ];
 
 it.effect("--wait lasts until background work the agent waits on wakes it and that run ends", () =>
@@ -346,6 +347,84 @@ it.effect(
         status: "completed",
       });
     }),
+);
+
+/** A thread of `turns` turns, read the way the server pages back; a turn in `silent` has no reply. */
+const turnTools = (turns: number, silent: ReadonlySet<number> = new Set()) => {
+  const runs = Array.from({ length: turns }, (_, index) => ({
+    runId: RunId.make(`run-${index + 1}`),
+    ordinal: index + 1,
+  }));
+  const items = runs
+    .flatMap(({ runId, ordinal }) => [
+      { runId, type: "user_message", text: `question ${ordinal}` },
+      ...(silent.has(ordinal)
+        ? []
+        : [{ runId, type: "assistant_message", text: `reply ${ordinal}` }]),
+    ])
+    .map((item, position) => ({ ...item, position }));
+  const reads: Array<unknown> = [];
+  const call = ((_tool: string, input: unknown) => {
+    const args = input as {
+      readonly afterPosition?: number;
+      readonly beforePosition?: number;
+      readonly limit: number;
+      readonly runLimit: number;
+    };
+    reads.push(args);
+    const matching = items.filter(
+      ({ position }) =>
+        position > (args.afterPosition ?? -1) &&
+        position < (args.beforePosition ?? Number.POSITIVE_INFINITY),
+    );
+    const page =
+      args.beforePosition === undefined
+        ? matching.slice(0, args.limit)
+        : matching.slice(-args.limit);
+    const first = page[0]?.position ?? 0;
+    return Effect.succeed({
+      thread: { itemCount: items.length },
+      recentRuns: runs.slice(-args.runLimit).toReversed(),
+      items: page,
+      nextPosition: page.at(-1)?.position ?? null,
+      hasMore: (page.at(-1)?.position ?? items.length) < items.length - 1,
+      earlierPosition: first > 0 ? first : null,
+    });
+  }) as ThreadTools["call"];
+  return { tools: { call } satisfies ThreadTools, reads };
+};
+
+it.effect("--wait finds its reply from the end of a long thread", () =>
+  Effect.gen(function* () {
+    const { tools, reads } = turnTools(4_506);
+    // Another client's turn ran after this one.
+    const text = yield* runResultText(tools, threadId, RunId.make("run-4505"), "assistant_message");
+
+    assert.strictEqual(text, "reply 4505");
+    assert.isAtMost(reads.length, 2);
+  }),
+);
+
+it.effect("--wait stops looking at the turn before its own when that run left no reply", () =>
+  Effect.gen(function* () {
+    const { tools, reads } = turnTools(4_506, new Set([4_506]));
+
+    const text = yield* runResultText(tools, threadId, RunId.make("run-4506"), "assistant_message");
+
+    assert.strictEqual(text, null);
+    assert.isAtMost(reads.length, 2);
+  }),
+);
+
+it.effect("--wait still finds a reply older than the runs one read lists", () =>
+  Effect.gen(function* () {
+    const { tools } = turnTools(300);
+
+    assert.strictEqual(
+      yield* runResultText(tools, threadId, RunId.make("run-10"), "assistant_message"),
+      "reply 10",
+    );
+  }),
 );
 
 it.effect("--wait stops when the thread waits for an answer instead of polling forever", () =>

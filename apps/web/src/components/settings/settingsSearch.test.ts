@@ -64,6 +64,24 @@ it("finds the Vim starting folder in General Settings", () => {
   });
 });
 
+it.each([
+  ["night mode", "color-scheme"],
+  ["bigger text", "interface-font"],
+  ["reduce motion", "panel-animations"],
+  ["mute", "thread-notifications"],
+  ["enter to send", "send-shortcut"],
+  ["newline", "send-shortcut"],
+  ["rename project", "project-overview"],
+  ["cron", "scheduled-tasks"],
+  ["reminder", "scheduled-tasks"],
+  ["disk space", "storage-artifacts"],
+  ["sandbox", "default-permissions"],
+  ["second computer", "connect"],
+  ["log out", "privacy"],
+])("finds the setting someone means by %j", (query, id) => {
+  expect(searchSettings(query)[0]?.id).toBe(id);
+});
+
 describe("searchSettings", () => {
   it("matches titles, sections, and remembered setting details", () => {
     expect(searchSettings("word", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
@@ -87,9 +105,9 @@ describe("searchSettings", () => {
     expect(searchSettings("1password").map((item) => item.to)).not.toContain("/settings/secrets");
   });
 
-  it("finds the Scheduled tasks page", () => {
-    expect(searchSettings("scheduled tasks")[0]).toMatchObject({
-      id: "scheduled-tasks",
+  it.each(["automations", "scheduled tasks"])("finds the Automations page by %j", (query) => {
+    expect(searchSettings(query)[0]).toMatchObject({
+      title: "Automations",
       to: "/settings/scheduled-tasks",
     });
   });

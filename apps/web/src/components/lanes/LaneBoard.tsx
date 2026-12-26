@@ -1,4 +1,5 @@
 import { useAtomMount } from "@effect/atom-react";
+import { goalSettled } from "@weave/client-runtime/goals";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
 import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
@@ -8,6 +9,7 @@ import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { contributorName } from "../initiative/goalPhases.logic";
+import { useOpenAsk } from "../initiative/GoalAnswers";
 import { ReviewMark } from "../initiative/ReviewMark";
 import { RelativeTime } from "../RelativeTime";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -15,7 +17,15 @@ import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
-import { cardSays, laneKey, laneName, LANES, type LaneBoard, type LaneCard } from "./lanes.logic";
+import {
+  cardSays,
+  foldedCards,
+  laneKey,
+  laneName,
+  LANES,
+  type LaneBoard,
+  type LaneCard,
+} from "./lanes.logic";
 import { heldQuestionsAtom } from "./lanesState";
 
 /** Hues that no status uses, so an arc's colour never looks like a warning. */
@@ -64,7 +74,7 @@ const TONE = {
 /** What a card shows whole in its narrowest lane. A card that hides nothing has no tooltip. */
 const SHORT_NAME = 40;
 const SHORT_LINE = 32;
-const MARKED: ReadonlySet<WorkStatus> = new Set(["needs you", "blocked", "paused"]);
+const MARKED: ReadonlySet<WorkStatus> = new Set(["needs you", "broken", "blocked", "paused"]);
 
 function Card({
   card,
@@ -78,15 +88,18 @@ function Card({
 }) {
   const { goal, arc, parent, line, state, span, apart, environmentId } = card;
   const says = cardSays(card);
+  const openAsk = useOpenAsk();
+  const ask = firstAsk(line);
   const hue = arcHue(card.hue);
-  const done = goal.status === "done";
+  const done = goalSettled(goal);
   const running = state?.running ?? [];
+  const planned = done ? [] : (state?.planned ?? []);
   const { lastKnown } = card;
   const mark: WorkStatus | null = MARKED.has(line.status)
     ? line.status
     : says.tone === "work"
       ? "working"
-      : null;
+      : (says.mark ?? null);
   const above = context.arcs ? arc.name : parent?.name;
   const covered =
     lanes && span !== null && span.from !== span.to
@@ -150,9 +163,22 @@ function Card({
         <span className="relative z-10 flex h-4 shrink-0 items-center empty:hidden">
           <ReviewMark environmentId={environmentId} goals={[goal]} goalId={goal.id} />
         </span>
-        <span className="line-clamp-2 min-w-0 wrap-anywhere">
-          <SaidText line={line} text={says.text} />
-        </span>
+        {ask ? (
+          <button
+            type="button"
+            onClick={() => openAsk(ask)}
+            className={cn(
+              "relative z-10 line-clamp-2 min-w-0 cursor-pointer rounded-sm text-start wrap-anywhere hover:underline",
+              FOCUS,
+            )}
+          >
+            <SaidText line={line} text={says.text} />
+          </button>
+        ) : (
+          <span className="line-clamp-2 min-w-0 wrap-anywhere">
+            <SaidText line={line} text={says.text} />
+          </span>
+        )}
         {says.more ? <span className="shrink-0 tabular-nums">+{says.more}</span> : null}
         {says.at !== undefined && (
           <time
@@ -171,6 +197,7 @@ function Card({
       {(running.length > 0 ||
         (state?.unfixed ?? 0) > 0 ||
         goal.trackerLinks.length > 0 ||
+        planned.length > 0 ||
         covered.length > 0) && (
         <div className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5">
           {running.map(({ threadId }) => {
@@ -210,6 +237,21 @@ function Card({
           })}
           {covered.length > 0 && <Chip>{covered.join(" + ")}</Chip>}
           {state !== undefined && state.unfixed > 0 && <Chip>{state.unfixed} to fix</Chip>}
+          {planned[0] && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="relative z-10 min-w-0 truncate rounded-sm border border-dashed border-input px-1.5 text-2xs leading-4 text-muted-foreground" />
+                }
+              >
+                Planned: {planned[0].name}
+                {planned.length > 1 && ` +${planned.length - 1}`}
+              </TooltipTrigger>
+              <TooltipPopup className="max-w-80 break-words">
+                Planned: {planned.map(({ name }) => name).join(", then ")}
+              </TooltipPopup>
+            </Tooltip>
+          )}
           {goal.trackerLinks.slice(0, 3).map(({ id, key, title, url }) =>
             url && /^https?:\/\//i.test(url) ? (
               <Tooltip key={id}>
@@ -241,9 +283,11 @@ function Card({
   );
 }
 
+const firstAsk = ({ note }: LaneCard["line"]) => (note?.kind === "ask" ? note.asks[0] : undefined);
+
 /** What a card says. A question comes with its first words, and its thread holds the rest. */
 function SaidText({ line, text }: { line: LaneCard["line"]; text: string }) {
-  const ask = line.note?.kind === "ask" ? line.note.asks[0] : undefined;
+  const ask = firstAsk(line);
   return ask?.kind === "question" ? <QuestionText ask={ask} /> : text;
 }
 
@@ -278,10 +322,11 @@ function Cards({
   context: CardsContext;
 }) {
   const full = context.full.has(group);
-  const left = cards.length - limit;
+  const folded = foldedCards(cards, limit);
+  const left = cards.length - folded.length;
   return (
     <>
-      {(full ? cards : cards.slice(0, limit)).map((card) => (
+      {(full ? cards : folded).map((card) => (
         <Card key={card.key} card={card} context={context} lanes={lanes} />
       ))}
       {left > 0 && (

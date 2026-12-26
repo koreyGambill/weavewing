@@ -2,8 +2,8 @@ import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
-  type OrchestrationV2ThreadDetailSnapshot,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ClientThreadDetailSnapshot,
+  type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
   type ScopedThreadRef,
@@ -62,7 +62,7 @@ import {
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
 
 function statusWithoutLiveData(
-  data: Option.Option<OrchestrationV2ThreadProjection>,
+  data: Option.Option<OrchestrationV2ClientThreadProjection>,
 ): EnvironmentThreadStatus {
   return Option.isSome(data) ? "cached" : "empty";
 }
@@ -93,7 +93,7 @@ function startsTurn(item: OrchestrationV2TurnItem): boolean {
 }
 
 function historyMetaFromCachedSnapshot(
-  snapshot: OrchestrationV2ThreadDetailSnapshot,
+  snapshot: OrchestrationV2ClientThreadDetailSnapshot,
 ): ThreadHistoryMeta {
   const historyCursor = snapshot.historyCursor ?? null;
   const hasMoreHistory = snapshot.hasMoreHistory ?? false;
@@ -109,10 +109,10 @@ function historyMetaFromCachedSnapshot(
 
 function snapshotToPersist(
   snapshotSequence: number,
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
   history: ThreadHistoryMeta,
   acceptsBoundedSnapshots: boolean,
-): OrchestrationV2ThreadDetailSnapshot {
+): OrchestrationV2ClientThreadDetailSnapshot {
   // A complete bounded snapshot still proves paging support. Retain that evidence
   // so a thread that grows while closed can resume with a bounded fallback.
   if (acceptsBoundedSnapshots || history.hasMoreHistory || history.historyCursor !== null) {
@@ -128,7 +128,7 @@ function snapshotToPersist(
 }
 
 function shouldPersistThread(
-  thread: OrchestrationV2ThreadProjection,
+  thread: OrchestrationV2ClientThreadProjection,
   history: ThreadHistoryMeta,
 ): boolean {
   // After the user loads older pages the in-memory timeline can grow large.
@@ -145,9 +145,9 @@ function shouldPersistThread(
 // and inherited rows belong to another thread.
 function settleTurnItems(
   threadId: ThreadIdType,
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
   settled: ReadonlyMap<string, OrchestrationV2TurnItem>,
-): OrchestrationV2ThreadProjection {
+): OrchestrationV2ClientThreadProjection {
   let changed = false;
   const settle = (item: OrchestrationV2TurnItem, id: string) => {
     const server = settled.get(id);
@@ -178,7 +178,7 @@ interface ThreadResumeCache {
 
 function matchesThreadSnapshot(
   current: ThreadResumeSnapshot,
-  projection: OrchestrationV2ThreadProjection | null,
+  projection: OrchestrationV2ClientThreadProjection | null,
   sequence: number,
   history: Pick<ThreadHistoryMeta, "historyCursor" | "hasMoreHistory" | "latestLocalTurnOrdinal">,
 ): boolean {
@@ -193,7 +193,10 @@ function matchesThreadSnapshot(
   );
 }
 
-function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
+function cachedThreadState({
+  loaded: _loaded,
+  ...value
+}: EnvironmentThreadState): EnvironmentThreadState {
   return {
     ...value,
     status:
@@ -205,7 +208,7 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
   };
 }
 
-function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjection): boolean {
+function hasMissingPendingQuestionCard(projection: OrchestrationV2ClientThreadProjection): boolean {
   const pending = new Set(
     projection.runtimeRequests
       .filter((request) => request.kind === "user_input" && request.status === "pending")
@@ -252,11 +255,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 threadId,
                 error: error.message,
               }),
-              Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
+              Effect.as(Option.none<OrchestrationV2ClientThreadDetailSnapshot>()),
             ),
           ),
         )
-      : Option.none<OrchestrationV2ThreadDetailSnapshot>();
+      : Option.none<OrchestrationV2ClientThreadDetailSnapshot>();
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
   const cached = Option.filter(
     loaded,
@@ -316,17 +319,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     };
     if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   });
-  const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
+  const persistence = yield* Queue.sliding<OrchestrationV2ClientThreadDetailSnapshot>(1);
   let queuedSnapshot = Option.getOrUndefined(cached);
   let savedSnapshot = queuedSnapshot;
-  const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
+  const queuePersist = (snapshot: OrchestrationV2ClientThreadDetailSnapshot) =>
     Effect.suspend(() => {
       queuedSnapshot = snapshot;
       return Queue.offer(persistence, snapshot);
     });
 
   const persist = Effect.fn("EnvironmentThreadState.persist")(function* (
-    snapshot: OrchestrationV2ThreadDetailSnapshot,
+    snapshot: OrchestrationV2ClientThreadDetailSnapshot,
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
     if (committed.state.status === "deleted") return;
@@ -433,7 +436,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
 
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
-    thread: OrchestrationV2ThreadProjection,
+    thread: OrchestrationV2ClientThreadProjection,
     options?: {
       readonly resetHistory?: boolean;
       readonly history?: ThreadHistoryMeta;
@@ -462,6 +465,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         error: previous.error,
         history,
         sequence,
+        // Only a snapshot brings its history along.
+        ...(options === undefined ? {} : { loaded: "snapshot" as const }),
       };
     });
     // Active projections can update many times per second and retain large tool
@@ -549,7 +554,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       | { readonly _tag: "delete" }
       | {
           readonly _tag: "applied";
-          readonly projection: OrchestrationV2ThreadProjection;
+          readonly projection: OrchestrationV2ClientThreadProjection;
           readonly history: ThreadHistoryMeta;
         };
 
@@ -645,6 +650,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ? {
               ...current,
               status: "live" as const,
+              loaded: current.loaded ?? ("resumed" as const),
               error: Option.none(),
               data:
                 item.trackedAsks === undefined
@@ -1134,6 +1140,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 acceptDeferredWork: true as const,
                 acceptCompactTurnItems: true as const,
                 acceptCompactIds: true as const,
+                acceptCompactNodes: true as const,
               }
             : {}),
           acceptDedupedBodies: true as const,

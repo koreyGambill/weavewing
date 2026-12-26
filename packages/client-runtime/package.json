@@ -259,6 +259,10 @@
       "types": "./src/weaveToolSummary.ts",
       "default": "./src/weaveToolSummary.ts"
     },
+    "./state/library": {
+      "types": "./src/state/library.ts",
+      "default": "./src/state/library.ts"
+    },
     "./state/links": {
       "types": "./src/state/links.ts",
       "default": "./src/state/links.ts"
@@ -523,6 +527,10 @@
       "types": "./src/state/threadQuestionCard.ts",
       "default": "./src/state/threadQuestionCard.ts"
     },
+    "./state/thread-task-card": {
+      "types": "./src/state/threadTaskCard.ts",
+      "default": "./src/state/threadTaskCard.ts"
+    },
     "./state/thread-question-composer": {
       "types": "./src/state/threadQuestionComposer.ts",
       "default": "./src/state/threadQuestionComposer.ts"
@@ -658,6 +666,10 @@
     "./mcp-apps": {
       "types": "./src/mcpApps/host.ts",
       "default": "./src/mcpApps/host.ts"
+    },
+    "./state/arc-history": {
+      "types": "./src/state/arcHistory.ts",
+      "default": "./src/state/arcHistory.ts"
     },
     "./state/groups": {
       "types": "./src/state/groups.ts",

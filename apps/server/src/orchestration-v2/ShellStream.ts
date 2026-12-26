@@ -43,6 +43,7 @@ import {
 } from "../persistence/recentChanges.ts";
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
+import { isCursorKnown, isGapComplete } from "./resumeCursor.ts";
 
 type ShellDelta = Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>;
 
@@ -79,8 +80,22 @@ export const planShellResume = Effect.fnUntraced(function* (
   const replay: ShellResumePlan = { kind: "replay", through };
   // A cursor at the head missed nothing, even where pruning has passed the head.
   if (afterSequence === through) return replay;
-  if (afterSequence > through) return null;
-  if (yield* canReplayShell(events, afterSequence, through)) return replay;
+  if (!isCursorKnown(afterSequence, through)) return null;
+  const replayGap = through - afterSequence;
+  if (replayGap <= SHELL_RESUME_MAX_GAP && afterSequence >= (yield* events.prunedThroughSequence)) {
+    const stats = yield* events.getReplayStats({ afterSequence, throughSequence: through });
+    // The in-memory change list can still contain a row that went missing on disk.
+    if (!isGapComplete(afterSequence, through, stats.retainedSequenceCount)) return null;
+    if (stats.rawPayloadBytes <= SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) return replay;
+    yield* Effect.logDebug("orchestration replay exceeded the payload budget", {
+      afterSequence,
+      headSequence: through,
+      replayGap,
+      eventCount: stats.eventCount,
+      payloadBytes: stats.rawPayloadBytes,
+      payloadBudgetBytes: SHELL_REPLAY_PAYLOAD_BUDGET_BYTES,
+    });
+  }
   // What commits after this is replayed from there by the live stream.
   const recent = yield* events.recentChangesSince(afterSequence).pipe(
     // The whole list does not read the log, so it still works when a row there cannot be read.
@@ -91,29 +106,6 @@ export const planShellResume = Effect.fnUntraced(function* (
     ),
   );
   return recent && { kind: "changes", through: recent.through, changes: recent.changes };
-});
-
-const canReplayShell = Effect.fnUntraced(function* (
-  events: Pick<ShellResumeEvents, "prunedThroughSequence" | "getReplayStats">,
-  afterSequence: number,
-  headSequence: number,
-) {
-  const replayGap = headSequence - afterSequence;
-  if (replayGap > SHELL_RESUME_MAX_GAP) return false;
-  if (afterSequence < (yield* events.prunedThroughSequence)) return false;
-  const stats = yield* events.getReplayStats({ afterSequence, throughSequence: headSequence });
-  if (stats.rawPayloadBytes > SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) {
-    yield* Effect.logDebug("orchestration replay replaced by snapshot", {
-      afterSequence,
-      headSequence,
-      replayGap,
-      eventCount: stats.eventCount,
-      payloadBytes: stats.rawPayloadBytes,
-      payloadBudgetBytes: SHELL_REPLAY_PAYLOAD_BUDGET_BYTES,
-    });
-    return false;
-  }
-  return true;
 });
 
 /**

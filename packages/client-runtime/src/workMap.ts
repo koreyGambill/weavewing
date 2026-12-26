@@ -831,7 +831,7 @@ function headline(
         `${resource.label} is unreachable${
           resource.lastSeenAt == null
             ? ""
-            : `, last seen ${formatWorkMapDuration(input.now - (parse(resource.lastSeenAt) ?? input.now))} ago`
+            : `, last activity ${formatWorkMapDuration(input.now - (parse(resource.lastSeenAt) ?? input.now))} ago`
         }`,
     )
     .join("; ");
@@ -1171,7 +1171,7 @@ export function mergeWorkMapSnapshots(input: {
         `${env.label} is unreachable${
           env.lastSeenAt == null
             ? ""
-            : `, last seen ${formatWorkMapDuration(input.now - (parse(env.lastSeenAt) ?? input.now))} ago`
+            : `, last activity ${formatWorkMapDuration(input.now - (parse(env.lastSeenAt) ?? input.now))} ago`
         }`,
     )
     .join("; ");

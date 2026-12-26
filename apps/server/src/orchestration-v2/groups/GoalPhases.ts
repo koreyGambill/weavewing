@@ -7,6 +7,9 @@ import {
   RunId,
   ThreadId,
   type EnvironmentId,
+  type GoalDecision,
+  type GoalDecisionSources,
+  type GoalDecisionSourcesInput,
   type GoalPhases as GoalPhasesPage,
   type GoalPhasesInput,
   type Group,
@@ -20,14 +23,24 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
-import { goalPhases, type PhaseResult, type PhaseRun } from "./phaseTimeline.ts";
+import { readDecisionSources } from "./decisionSources.ts";
+import { makePlansOn, readPlanned } from "./goalPlans.ts";
+import { decisionPhaseId, goalPhases, type PhaseResult, type PhaseRun } from "./phaseTimeline.ts";
 import { readGoal, readGoalArc, readPhaseResults } from "./GroupStore.ts";
 
 /** Reads a goal's phases. Apart from `GroupService` because answers live in thread workspaces. */
 export class GoalPhases extends Context.Service<
   GoalPhases,
-  { readonly read: (input: GoalPhasesInput) => Effect.Effect<GoalPhasesPage, GroupError> }
+  {
+    readonly read: (input: GoalPhasesInput) => Effect.Effect<GoalPhasesPage, GroupError>;
+    /** What stands behind each decision that an agent recorded as the user's. */
+    readonly decisionSources: (
+      input: GoalDecisionSourcesInput,
+    ) => Effect.Effect<GoalDecisionSources, GroupError>;
+  }
 >()("weave/orchestration-v2/groups/GoalPhases") {}
+
+const isGroupError = Schema.is(GroupError);
 
 /** More turns than any goal has had; past it the oldest are left out and the page says so. */
 const RUN_LIMIT = 400;
@@ -232,67 +245,106 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const workspaces = yield* ThreadWorkspace;
+    const plansOn = yield* makePlansOn;
     const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
 
-    const readAnswers = Effect.fn("GoalPhases.readAnswers")(function* (
-      goal: Group,
-      threadIds: ReadonlySet<ThreadId>,
+    /** The saved questions of each thread that still exists. */
+    const readQuestions = Effect.fn("GoalPhases.readQuestions")(function* (
+      asking: ReadonlySet<ThreadId>,
     ) {
-      const answers = yield* Effect.forEach(
+      const threadIds = new Set(asking);
+      // A deleted thread's workspace can outlive it, and nothing of it may show.
+      const deleted = yield* sql<{ readonly thread_id: ThreadId }>`
+        SELECT thread_id FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NOT NULL
+          AND thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds([...asking])}))
+      `.pipe(NodeSqliteClient.readOnly);
+      for (const { thread_id } of deleted) threadIds.delete(thread_id);
+      const read = yield* Effect.forEach(
         threadIds,
         (threadId) =>
           workspaces.readSaved(threadId).pipe(
-            Effect.map(({ questions }) =>
-              questions
-                .filter(({ targetGroupId }) => targetGroupId === goal.id)
-                .map((question) => ({ thread: { environmentId, threadId }, question })),
-            ),
+            Effect.map(({ questions }) => questions),
             // One thread's unreadable questions must not hide the goal's other work.
             Effect.catch((cause) =>
               Effect.logWarning("Could not read a thread's answers for a goal", { cause }).pipe(
                 Effect.as([]),
               ),
             ),
+            Effect.map((questions) => [threadId, questions] as const),
           ),
         { concurrency: 8 },
       );
-      return answers.flat();
+      return new Map(read);
     });
 
+    const sourceThreads = (goal: Group) =>
+      (goal.decisions ?? []).flatMap(({ source }) =>
+        source?.environmentId === environmentId ? [source.threadId] : [],
+      );
+    const basesOf = (
+      decisions: readonly GoalDecision[],
+      questions: Effect.Success<ReturnType<typeof readQuestions>>,
+    ) =>
+      readDecisionSources({
+        decisions,
+        readable: (source) =>
+          source.environmentId === environmentId && questions.has(source.threadId)
+            ? source.threadId
+            : null,
+        questions: (threadId) => questions.get(threadId) ?? [],
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    const toGroupError = (cause: unknown) =>
+      isGroupError(cause) ? cause : new GroupError({ reason: "storage", cause });
+
     return GoalPhases.of({
-      read: Effect.fn("GoalPhases.read")(
-        function* ({ goalId, limit = GOAL_PHASE_PAGE }) {
-          const goal = yield* readGoal(sql, goalId);
-          const arc = goal && (yield* readGoalArc(sql, goalId));
-          if (!goal || !arc) return yield* new GroupError({ reason: "group-not-found" });
-          const results = yield* readPhaseResults(sql, arc.id, goalId);
-          const { runs, more } = yield* readRuns(sql, arc.id, goal, environmentId, results);
-          const asking = new Set([
-            ...runs.map(({ thread }) => thread.threadId),
-            ...(arc.lead?.environmentId === environmentId ? [arc.lead.threadId] : []),
-            ...(goal.decisions ?? []).flatMap(({ source }) =>
-              source?.environmentId === environmentId ? [source.threadId] : [],
-            ),
-          ]);
-          // A deleted thread's workspace can outlive it, and nothing of it may show.
-          const deleted = yield* sql<{ readonly thread_id: ThreadId }>`
-            SELECT thread_id FROM orchestration_v2_projection_threads
-            WHERE deleted_at IS NOT NULL
-              AND thread_id IN (SELECT value FROM json_each(${yield* encodeThreadIds([...asking])}))
-          `.pipe(NodeSqliteClient.readOnly);
-          for (const { thread_id } of deleted) asking.delete(thread_id);
-          const answers = yield* readAnswers(goal, asking);
-          const phases = goalPhases({ goal, runs, results, answers });
-          return {
-            phases: phases.slice(0, limit),
-            earlier: Math.max(0, phases.length - limit),
-            more,
-          };
-        },
-        Effect.mapError((cause) =>
-          cause._tag === "GroupError" ? cause : new GroupError({ reason: "storage", cause }),
-        ),
-      ),
+      read: Effect.fn("GoalPhases.read")(function* ({ goalId, limit = GOAL_PHASE_PAGE }) {
+        const goal = yield* readGoal(sql, goalId);
+        const arc = goal && (yield* readGoalArc(sql, goalId));
+        if (!goal || !arc) return yield* new GroupError({ reason: "group-not-found" });
+        const results = yield* readPhaseResults(sql, arc.id, goalId);
+        const { runs, more } = yield* readRuns(sql, arc.id, goal, environmentId, results);
+        const asking = new Set([
+          ...runs.map(({ thread }) => thread.threadId),
+          ...(arc.lead?.environmentId === environmentId ? [arc.lead.threadId] : []),
+          ...sourceThreads(goal),
+        ]);
+        const questions = yield* readQuestions(asking);
+        const answers = [...questions].flatMap(([threadId, asked]) =>
+          asked
+            .filter(({ targetGroupId }) => targetGroupId === goal.id)
+            .map((question) => ({ thread: { environmentId, threadId }, question })),
+        );
+        const phases = goalPhases({ goal, runs, results, answers });
+        const page = phases.slice(0, limit);
+        const shown = new Set(page.map(({ id }) => id));
+        const decisions = (goal.decisions ?? []).filter(({ id }) => shown.has(decisionPhaseId(id)));
+        const sources = new Map(
+          (yield* basesOf(decisions, questions)).map(({ decisionId, version, state }) => [
+            decisionPhaseId(decisionId),
+            { id: decisionId, version, source: state },
+          ]),
+        );
+        const planned =
+          goal.status !== "dropped" && (yield* plansOn) ? yield* readPlanned(sql, goal) : [];
+        return {
+          phases: page.map((phase) => {
+            const decision = sources.get(phase.id);
+            return phase.answer && decision
+              ? { ...phase, answer: { ...phase.answer, decision } }
+              : phase;
+          }),
+          ...(planned.length === 0 ? {} : { planned }),
+          earlier: Math.max(0, phases.length - limit),
+          more,
+        };
+      }, Effect.mapError(toGroupError)),
+      decisionSources: Effect.fn("GoalPhases.decisionSources")(function* ({ goalId }) {
+        const goal = yield* readGoal(sql, goalId);
+        if (!goal) return yield* new GroupError({ reason: "group-not-found" });
+        const questions = yield* readQuestions(new Set(sourceThreads(goal)));
+        return { decisions: yield* basesOf(goal.decisions ?? [], questions) };
+      }, Effect.mapError(toGroupError)),
     });
   }),
 );

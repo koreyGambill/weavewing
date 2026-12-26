@@ -27,6 +27,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Stream from "effect/Stream";
 import * as Fiber from "effect/Fiber";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -69,7 +70,7 @@ const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
 
 const database = SqlitePersistence.layerMemory;
 const services = Layer.mergeAll(
-  Groups.layer,
+  Groups.layer.pipe(Layer.provide(ServerSettings.layerTest())),
   ThreadManagementService.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(CommandReceiptStore.layer),
@@ -244,6 +245,34 @@ it.effect("a finished goal unblocks the goal that waits for it and starts its th
     assert.deepEqual(yield* messages(lead), []);
     const engine = yield* OrchestratorV2;
     assert.lengthOf((yield* engine.getThreadProjection(worker)).runs, 1);
+    yield* endTurns(worker);
+    yield* deliver;
+    assert.lengthOf(yield* messages(worker), 1);
+  }).pipe(Effect.provide(layer)),
+);
+
+/** The messages the server logs during `run`, without their details. */
+const logged = Effect.fnUntraced(function* <A, E, R>(run: Effect.Effect<A, E, R>) {
+  const lines: Array<unknown> = [];
+  const logger = Logger.make<unknown, void>(({ message }) => {
+    lines.push(Array.isArray(message) ? message[0] : message);
+  });
+  const value = yield* run.pipe(
+    Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+  );
+  return { value, lines };
+});
+
+it.effect("an update that starts a thread's turn is not logged as failed, nor sent again", () =>
+  Effect.gen(function* () {
+    yield* setup;
+    yield* change([block(exporter, schema)]);
+    yield* change([setStatus(schema, "done")]);
+
+    const { lines } = yield* logged(deliver);
+    assert.lengthOf(yield* messages(worker), 1);
+    assert.notInclude(lines, "Could not send a goal update");
+
     yield* endTurns(worker);
     yield* deliver;
     assert.lengthOf(yield* messages(worker), 1);
@@ -1132,8 +1161,9 @@ it.effect("a failed send keeps a once watch, and is retried until it is accepted
     yield* Effect.gen(function* () {
       const delivery = yield* GoalUpdateDelivery.GoalUpdateDelivery;
       yield* TestClock.adjust(HOUR);
-      const retryIn = yield* delivery.sweep;
+      const { value: retryIn, lines } = yield* logged(delivery.sweep);
       assert.equal(retryIn, 60_000);
+      assert.include(lines, "Could not send a goal update");
       assert.deepEqual(yield* watching(other), [[schema, "watches"]]);
       yield* delivery.sweep;
       assert.equal(attempts, 1);

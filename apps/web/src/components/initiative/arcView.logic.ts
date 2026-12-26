@@ -9,7 +9,9 @@ import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
   goalFinished,
   goalNeed,
+  goalSettled,
   goalReason,
+  goalStop,
   initiativeRequests,
   visibleGoalRows,
   type InitiativeGoalRow,
@@ -24,7 +26,9 @@ import { initiativeSection, type InitiativeSection } from "./initiativeBrowser.l
 export type GoalNote =
   | { readonly kind: "ask"; readonly asks: readonly GoalAsk[]; readonly need: string | null }
   | { readonly kind: "halted"; readonly text: string }
-  | { readonly kind: "failed"; readonly text: string; readonly more: number };
+  | { readonly kind: "failed"; readonly text: string; readonly more: number }
+  /** A finished goal whose daily check found that it no longer holds. */
+  | { readonly kind: "broken" };
 
 export interface ArcLine {
   readonly row: InitiativeGoalRow;
@@ -48,12 +52,16 @@ export interface ArcView {
   readonly unloaded: boolean;
 }
 
-/** Goals that stand out: one that asks, then one that is held up, then one that failed a check. */
+/** Goals that stand out: one that no longer holds, one that asks, one held up, one that failed a check. */
 function goalNote(row: InitiativeGoalRow, status: WorkStatus, asks: readonly GoalAsk[]) {
+  if (status === "broken") return { kind: "broken" } as const;
   if (asks.length > 0 || status === "needs you")
     return { kind: "ask", asks, need: goalNeed(row.goal) } as const;
-  const halted = status === "blocked" || status === "paused" ? goalReason(row.goal) : null;
-  if (halted) return { kind: "halted", text: halted.reason } as const;
+  const halted =
+    status === "blocked" || status === "paused"
+      ? (goalReason(row.goal)?.reason ?? goalStop(row)?.text)
+      : undefined;
+  if (halted) return { kind: "halted", text: halted } as const;
   const [failed, ...more] = goalFinished(row.goal.status)
     ? []
     : (row.goal.checks ?? []).filter((check) => !check.withdrawn && check.status === "failed");
@@ -131,7 +139,7 @@ export function listedGoals(
   },
 ): ReadonlySet<string> {
   const { rows } = section;
-  const every = finishedShown || rows.every(({ goal }) => goalFinished(goal.status));
+  const every = finishedShown || rows.every(({ goal }) => goalSettled(goal));
   const listed = new Set<string>(
     matching ?? visibleGoalRows(rows, every).map(({ row }) => row.goal.id),
   );
@@ -149,7 +157,8 @@ export function listedGoals(
 const same = <T>(a: readonly T[], b: readonly T[], equal: (a: T, b: T) => boolean) =>
   a.length === b.length && a.every((item, index) => equal(item, b[index]!));
 
-const sameAsk = (a: GoalAsk, b: GoalAsk) => a.id === b.id && a.text === b.text && a.at === b.at;
+/** Also by what it opens: an approval can follow another under the same words. */
+const sameAsk = (a: GoalAsk, b: GoalAsk) => Equal.equals(a, b);
 
 function sameNote(a: GoalNote | null, b: GoalNote | null) {
   if (a?.kind === "ask" && b?.kind === "ask")

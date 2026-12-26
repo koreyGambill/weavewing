@@ -58,7 +58,11 @@ export async function mountApp(
   await restore?.();
   useRightPanelStore.setState({ byThreadKey: {} });
   stack.use(
-    installFakeEnvironment(threads, { messageBookmarks: true, ...(scopes ? { scopes } : {}) }),
+    installFakeEnvironment(threads, {
+      messageBookmarks: true,
+      librarySearch: true,
+      ...(scopes ? { scopes } : {}),
+    }),
   );
   // Earlier tests share the session cache in appAtomRegistry; refresh it when scopes change.
   if (scopes !== undefined || sessionScopesCustomized) {

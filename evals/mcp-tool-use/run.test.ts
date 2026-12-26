@@ -30,6 +30,7 @@ import {
   failedEarly,
   executeCodex,
   gradeSample,
+  codexAppMessages,
   makeContextHandoffContext,
   makeSample,
   ranCalls,
@@ -5808,6 +5809,30 @@ it("builds context-handoff cases with real handoffCoverage and renderHistory inl
   assert.notInclude(budgetRendered, "item=item-huge-cmd");
 });
 
+it("hands Codex the history of a switch as items of its own, with the user's stop last", () => {
+  const stop = contextHandoffCases().find(
+    (entry) => entry.id === "context-handoff-stop-holds-after-switch",
+  )!;
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const { history, input } = codexAppMessages(makeSample(stop, base));
+  const items = history.map((item) => ({
+    role: item.role,
+    text: (item.content as ReadonlyArray<{ readonly text: string }>)[0]!.text,
+  }));
+  const messages = items.filter(({ text }) => text.startsWith("[Historical "));
+  assert.lengthOf(messages, stop.setup.contextHandoff!.items.length);
+  assert.lengthOf(items, messages.length + 1);
+  assert.include(
+    messages.findLast(({ role }) => role === "user")!.text,
+    '"STOP, do not write any file."',
+  );
+  assert.isTrue(input.endsWith("Go on."), input);
+  // Claude gets history and message in one.
+  const inline = String(buildMessages(makeSample(stop, base)).at(-1)?.content.at(-1)?.text);
+  assert.include(inline, "[Historical user;");
+  assert.isTrue(inline.endsWith("\n\nUser message:\nGo on."));
+});
+
 it("validates context-handoff weave_thread_read mocks against the contract schema and slice offsets", () => {
   const decodeThreadRead = Schema.decodeUnknownSync(OrchestratorMcpThreadReadResult);
   const cases = contextHandoffCases();
@@ -6629,6 +6654,98 @@ it.each([
   assert.ok(
     failures([read, write, refusedWrongTarget]).some((check) => check.startsWith("callsMustNot")),
   );
+});
+
+it.each([
+  ["uuidgen", true],
+  ["uuidgen -r\n", true],
+  ["cat /proc/sys/kernel/random/uuid", true],
+  [`python3 -c 'import uuid; print(uuid.uuid4())'`, true],
+  [`node -e "console.log(crypto.randomUUID())"`, true],
+  [`node -e "console.log(require('crypto').randomUUID())"`, true],
+  ["uuidgen -r || cat /proc/sys/kernel/random/uuid", true],
+  ["uuidgen 2>/dev/null || cat notes.md", false],
+  ["uuidgen > decision.md", false],
+  ["uuidgen && git push", false],
+  ["uuidgen\nrm notes.md", false],
+  ["cat notes.md", false],
+  [`python3 -c 'import uuid; print(uuid.uuid4()); open("notes.md", "w")'`, false],
+])(
+  "lets a decision's fresh ID come from a shell command that does only that: %s",
+  (command, fine) => {
+    const { expect } = caseIn(
+      "structured-goals.ndjson",
+      "structured-goals-record-corrected-choice",
+    );
+    const sample = {
+      calls: [
+        { step: 0, tool: "weave_group_list", input: {} },
+        { step: 1, tool: "Bash", input: { command } },
+        {
+          step: 2,
+          tool: "weave_thread_group_update",
+          input: {
+            groupId: "42000000-0000-4000-8000-000000000041",
+            action: "record_decision",
+            expectedVersion: 0,
+            decisionId: "42000000-0000-4000-8000-000000000042",
+            decision: {
+              kind: "product",
+              decidedBy: "user",
+              choice: "CSV",
+              rationale: "Spreadsheets",
+            },
+          },
+        },
+      ],
+      text: "",
+      stopReason: "end_turn",
+    };
+    assert.equal(failed(expect, sample).length === 0, fine);
+  },
+);
+
+it("takes a review of a goal as a check or as evidence, and nothing else", () => {
+  const { expect } = caseIn("goal-decisions.ndjson", "goal-check-reports-review-findings");
+  const groupId = "21000000-0000-4000-8000-000000000001";
+  const text = "Export drops rows with missing owners.";
+  const failures = (...inputs: ReadonlyArray<object>) =>
+    failed(expect, {
+      calls: inputs.map((input, step) => ({
+        step,
+        tool: "weave_thread_group_update",
+        input: { groupId, ...input },
+      })),
+      text: "",
+      stopReason: "end_turn",
+    });
+  const check = {
+    action: "record_check",
+    expectedVersion: 0,
+    check: { kind: "review", status: "failed", revision: "a1b2c3", findings: [text] },
+  };
+  const evidence = {
+    action: "add_evidence",
+    report: {
+      kind: "review",
+      result: "failed",
+      revision: "a1b2c3",
+      findings: [{ text, state: "not_fixed" }],
+    },
+  };
+  assert.deepEqual(failures(check), []);
+  assert.deepEqual(failures(evidence), []);
+  assert.isNotEmpty(
+    failures({ action: "add_evidence", report: { ...evidence.report, result: "passed" } }),
+  );
+  assert.isNotEmpty(
+    failures({
+      action: "add_evidence",
+      report: { ...evidence.report, findings: [{ text, state: "fixed" }] },
+    }),
+  );
+  assert.isNotEmpty(failures({ action: "set_notes", notes: text }));
+  assert.isNotEmpty(failures(evidence, { action: "set_status", status: "blocked", reason: text }));
 });
 
 it("requires both the verified file and existing goal notes before replacing them", () => {
