@@ -205,6 +205,7 @@ export const make = Effect.gen(function* () {
   const storage = yield* Persistence.ConnectionTargetStore;
   const registrations = yield* Persistence.ConnectionRegistrationStore;
   const cache = yield* Persistence.EnvironmentCacheStore;
+  const saveGate = yield* Persistence.EnvironmentSaveGate;
   const ownedDataCleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
   const profiles = yield* ConnectionProfileStore.ConnectionProfileStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
@@ -361,6 +362,21 @@ export const make = Effect.gen(function* () {
     yield* Scope.close(lease.scope, Exit.void);
   });
 
+  /** Deletes this device's copy of an environment and keeps it deleted until the next connection. */
+  const dropSavedCopy = Effect.fn("EnvironmentRegistry.dropSavedCopy")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    yield* saveGate.refuse(environmentId);
+    yield* cache.clear(environmentId).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not clear cached environment data after removal.", {
+          environmentId,
+          error,
+        }),
+      ),
+    );
+  });
+
   const createServiceScope = Effect.fn("EnvironmentRegistry.createServiceScope")(
     (entry: ConnectionCatalogEntry) =>
       Effect.uninterruptible(
@@ -385,13 +401,14 @@ export const make = Effect.gen(function* () {
             return next;
           });
           yield* SubscriptionRef.changes(supervisor.state).pipe(
-            Stream.runForEach((state) =>
-              state.phase === "blocked" &&
-              (state.lastFailure?.reason === "unsupported" ||
-                state.lastFailure?.reason === "client-out-of-date")
+            Stream.runForEach((state) => {
+              if (state.phase === "connected") return saveGate.allow(environmentId);
+              return state.phase === "blocked" &&
+                (state.lastFailure?.reason === "unsupported" ||
+                  state.lastFailure?.reason === "client-out-of-date")
                 ? setCompatibility(environmentId, state.lastFailure)
-                : Effect.void,
-            ),
+                : Effect.void;
+            }),
             Effect.forkIn(scope),
           );
           return supervisor;
@@ -804,20 +821,10 @@ export const make = Effect.gen(function* () {
               ),
             );
           }
-          yield* Effect.all(
-            [
-              cache.clear(environmentId).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not clear cached environment data after removal.", {
-                    environmentId,
-                    error,
-                  }),
-                ),
-              ),
-              ownedDataCleanup.clear(environmentId),
-            ],
-            { concurrency: "unbounded", discard: true },
-          );
+          yield* Effect.all([dropSavedCopy(environmentId), ownedDataCleanup.clear(environmentId)], {
+            concurrency: "unbounded",
+            discard: true,
+          });
           return true;
         }),
       );
@@ -879,20 +886,10 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
-    yield* Effect.all(
-      [
-        cache.clear(environmentId).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not clear cached environment data after removal.", {
-              environmentId,
-              error,
-            }),
-          ),
-        ),
-        ownedDataCleanup.clear(environmentId),
-      ],
-      { concurrency: "unbounded", discard: true },
-    );
+    yield* Effect.all([dropSavedCopy(environmentId), ownedDataCleanup.clear(environmentId)], {
+      concurrency: "unbounded",
+      discard: true,
+    });
 
     for (const route of connectionRoutes(entry)) {
       const profile = Option.getOrNull(route.profile);

@@ -1,3 +1,4 @@
+import { Persistence } from "@weave/client-runtime/platform";
 import type { EnvironmentId } from "@weave/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -119,6 +120,7 @@ export class MobileDatabase extends Context.Service<
 >()("@weave/mobile/persistence/mobile-database/MobileDatabase") {}
 
 const makeAvailable = Effect.gen(function* () {
+  const saveGate = yield* Persistence.EnvironmentSaveGate;
   const database = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
@@ -242,7 +244,7 @@ const makeAvailable = Effect.gen(function* () {
             await save(database);
           },
           catch: databaseError("save-cache"),
-        }).pipe(Effect.asVoid),
+        }).pipe(Effect.asVoid, (write) => saveGate.save(environmentId, write)),
     ),
     removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
       Effect.tryPromise({

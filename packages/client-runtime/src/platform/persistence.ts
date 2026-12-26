@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { DeferredShellSnapshot } from "../state/shellPullRequests.ts";
@@ -147,6 +148,53 @@ export class EnvironmentCacheStore extends Context.Service<
     ) => Effect.Effect<void, ConnectionPersistenceError>;
   }
 >()("@weave/client-runtime/platform/persistence/EnvironmentCacheStore") {}
+
+export interface SaveGate {
+  /** Runs a save of an environment's data, or skips it while that environment is refused. */
+  readonly save: <E, R>(
+    environmentId: EnvironmentId,
+    write: Effect.Effect<void, E, R>,
+  ) => Effect.Effect<void, E, R>;
+  /** Refuses saves from now on, and waits for one that has begun. */
+  readonly refuse: (environmentId: EnvironmentId) => Effect.Effect<void>;
+  readonly allow: (environmentId: EnvironmentId) => Effect.Effect<void>;
+}
+
+export function makeSaveGate(): SaveGate {
+  const refused = new Set<EnvironmentId>();
+  const locks = new Map<EnvironmentId, Semaphore.Semaphore>();
+  const lockFor = (environmentId: EnvironmentId) => {
+    const existing = locks.get(environmentId);
+    if (existing !== undefined) return existing;
+    const lock = Semaphore.makeUnsafe(1);
+    locks.set(environmentId, lock);
+    return lock;
+  };
+  return {
+    save: (environmentId, write) =>
+      Effect.suspend(() =>
+        lockFor(environmentId).withPermit(
+          Effect.suspend(() => (refused.has(environmentId) ? Effect.void : write)),
+        ),
+      ),
+    refuse: (environmentId) =>
+      Effect.suspend(() => {
+        refused.add(environmentId);
+        return lockFor(environmentId).withPermit(Effect.void);
+      }),
+    allow: (environmentId) => Effect.sync(() => void refused.delete(environmentId)),
+  };
+}
+
+/**
+ * Every save of an environment's threads, lists and settings on this device passes through it.
+ * Open threads and the thread list save themselves as they close, so a copy that was only deleted
+ * would come back.
+ */
+export class EnvironmentSaveGate extends Context.Reference<SaveGate>(
+  "@weave/client-runtime/platform/persistence/EnvironmentSaveGate",
+  { defaultValue: makeSaveGate },
+) {}
 
 export class EnvironmentOwnedDataCleanup extends Context.Reference<{
   readonly clear: (environmentId: EnvironmentId) => Effect.Effect<void>;
