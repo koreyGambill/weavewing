@@ -10,7 +10,20 @@ const harness = vi.hoisted(() => ({ canAct: true, update: vi.fn(async () => unde
 vi.mock("react-native", () => ({
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.canAct }));
+vi.mock("@effect/atom-react", () => ({
+  useAtomValue: (atom: unknown) => (atom === "permission" ? harness.canAct : atom),
+}));
+// The list's summary of a thread keeps only items that still wait; the loaded thread keeps all.
+vi.mock("../../../state/threads", () => ({
+  environmentThreadShells: {
+    threadShellAtom: () => ({ waiting: [] }),
+    environmentThreadIndexAtom: () => new Map(),
+    quietThreadShellsAtom: [],
+  },
+  environmentThreadDetails: {
+    quietThreadAtom: () => ({ projection: { thread: { waiting } } }),
+  },
+}));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
@@ -22,11 +35,12 @@ vi.mock("../../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../../state/thread-questions", () => ({
-  threadQuestionUpdate: { permissionAtom: () => null },
+  threadQuestionUpdate: { permissionAtom: () => "permission" },
 }));
 vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => harness.update }));
 
 import { QuestionDismissedRow } from "./QuestionDismissedRow";
+import { useQuestionDismissalRows } from "./useQuestionDismissalRows";
 import { placeQuestionDismissals, questionDismissalRows } from "./questionDismissedRows";
 
 const waiting: ReadonlyArray<WaitingItemSummary> = [
@@ -84,4 +98,15 @@ it("keeps the live row last, though it is dated from the start of the turn", () 
   };
   const ids = placeQuestionDismissals([sent, thinking], [dismissal!], true).map((row) => row.id);
   expect(ids).toEqual(["earlier", "question-dismissed:question-2", "thinking"]);
+});
+
+it("finds a dismissed question in the loaded thread, which the list's summary leaves out", async () => {
+  function Probe() {
+    return useQuestionDismissalRows(threadRef).map((row) => row.questionRef);
+  }
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () => root.render(<Probe />));
+  expect(container.textContent).toBe("Q2");
+  await act(async () => root.unmount());
 });

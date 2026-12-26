@@ -76,7 +76,6 @@ import {
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
-  type WaitingItemSummary,
 } from "@weave/contracts";
 import type { ToolCallVisibility } from "@weave/contracts/settings";
 import { renderAssistantCitationsAsText } from "@weave/shared/assistantCitations";
@@ -247,7 +246,8 @@ import {
 } from "../../lib/threadActivity";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { QuestionDismissedRow } from "./questions/QuestionDismissedRow";
-import { placeQuestionDismissals, questionDismissalRows } from "./questions/questionDismissedRows";
+import { placeQuestionDismissals } from "./questions/questionDismissedRows";
+import { useQuestionDismissalRows } from "./questions/useQuestionDismissalRows";
 import { type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
 import {
   collapsedWorkLogHeight,
@@ -360,8 +360,6 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
-  /** The thread's waiting items, whose dismissed questions show where the user dismissed them. */
-  readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly inlineSideChats?: ReadonlyMap<MessageId, ReadonlyArray<EnvironmentThreadShell>>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   readonly contentPresentation: ThreadContentPresentation;
@@ -3219,10 +3217,7 @@ function useThreadFeedPresentation(
           },
     [answersThreadId, answers],
   );
-  const dismissals = useMemo(
-    () => questionDismissalRows(cardsOn ? props.waiting : undefined),
-    [cardsOn, props.waiting],
-  );
+  const dismissals = useQuestionDismissalRows(cardsOn ? props.detailRef : null);
   const presented = placeQuestionDismissals(
     deriveThreadFeedPresentation(
       props.feed,
