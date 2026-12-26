@@ -116,6 +116,7 @@ vi.mock(import("../settings/ScheduledTasksSettings"), () => ({
 import { render } from "../../../test/render";
 import { usePanelThreadScopes } from "../../panelThreadScope";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { AutomationsTool } from "./AutomationsTool";
 
 const NOW = Date.parse("2026-12-09T12:00:00.000Z");
@@ -212,7 +213,12 @@ it("lists rules soonest first and leaves agents' wakes out", async () => {
 
 it("pauses, runs, edits and deletes a rule from its row", async () => {
   using _now = setup();
-  await using screen = await render(<Host />);
+  await using screen = await render(
+    <>
+      <Host />
+      <ConfirmDialogHost />
+    </>,
+  );
   await click(screen.getByRole("switch", { name: "Pause Nightly gate" }));
   expect(state.toggle).toHaveBeenCalledWith({
     environmentId: "local",
@@ -227,9 +233,18 @@ it("pauses, runs, edits and deletes a rule from its row", async () => {
     .element(page.getByRole("dialog", { name: "Automation editor" }))
     .toHaveTextContent("Editing Nightly gate");
 
-  await click(screen.getByRole("button", { name: "Actions for Name new threads" }));
-  await click(page.getByRole("menuitem", { name: "Delete" }));
-  expect(state.remove).toHaveBeenCalledWith({
+  const askToDelete = async (answer: string) => {
+    await click(screen.getByRole("button", { name: "Actions for Name new threads" }));
+    await click(page.getByRole("menuitem", { name: "Delete" }));
+    const question = page.getByText('Delete "Name new threads"?');
+    await expect.element(question).toBeVisible();
+    await click(page.getByRole("button", { name: answer }));
+    await expect.element(question).not.toBeInTheDocument();
+  };
+  await askToDelete("Cancel");
+  expect(state.remove).not.toHaveBeenCalled();
+  await askToDelete("Confirm");
+  expect(state.remove).toHaveBeenCalledExactlyOnceWith({
     environmentId: "local",
     input: { id: "Name new threads" },
   });
