@@ -6,7 +6,11 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 
 import { mapRemoteEnvironmentError } from "./errors.ts";
-import { presentConnectionState, connectionStatusText } from "./presentation.ts";
+import {
+  connectionNeedsPairing,
+  connectionStatusText,
+  presentConnectionState,
+} from "./presentation.ts";
 import { RemoteEnvironmentAuthFetchError, RemoteEnvironmentAuthTimeoutError } from "../rpc/http.ts";
 
 describe("mapRemoteEnvironmentError", () => {
@@ -29,6 +33,7 @@ describe("mapRemoteEnvironmentError", () => {
 
   it.each([
     ["expired_credential", "session-expired"],
+    ["revoked_credential", "access-removed"],
     ["invalid_credential", "authentication"],
     ["missing_credential", "authentication"],
   ] as const)("blocks a %s rejection as %s", (reason, blocked) => {
@@ -69,7 +74,10 @@ describe("mapRemoteEnvironmentError", () => {
     });
   });
 
-  it("shows an expired session as its own state, apart from failed and unsupported", () => {
+  it.each([
+    ["expired_credential", "session-expired", "Session expired"],
+    ["revoked_credential", "access-removed", "Access removed"],
+  ] as const)("shows a %s refusal as its own state that needs pairing", (reason, phase, text) => {
     const connection = presentConnectionState({
       desired: true,
       network: "online",
@@ -81,13 +89,14 @@ describe("mapRemoteEnvironmentError", () => {
       lastFailure: mapRemoteEnvironmentError(
         new EnvironmentAuthInvalidError({
           code: "auth_invalid",
-          reason: "expired_credential",
+          reason,
           traceId: "trace-1",
         }),
       ),
     });
-    expect(connection.phase).toBe("session-expired");
-    expect(connectionStatusText(connection)).toBe("Session expired");
+    expect(connection.phase).toBe(phase);
+    expect(connectionStatusText(connection)).toBe(text);
+    expect(connectionNeedsPairing(connection.phase)).toBe(true);
   });
 
   it("blocks a client the host refuses as out of date and shows it as unsupported", () => {

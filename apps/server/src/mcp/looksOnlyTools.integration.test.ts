@@ -114,6 +114,7 @@ const makeLayer = (root: string, ticketLookups: Array<string>) => {
       Layer.provide(
         Layer.mergeAll(
           base,
+          settings,
           notifications,
           threads,
           Layer.succeed(ServerEnvironmentIdentity, {

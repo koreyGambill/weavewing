@@ -10,6 +10,7 @@ import { SelectableMarkdownText } from "../../../native/SelectableMarkdownText";
 import { enrichedContextLinkCustomization } from "../../../native/useEnrichedLinkVariants";
 import { useLiveThreadLinkLabels } from "../../../state/entities";
 import { useMarkdownPreviewStyles } from "../../files/FileMarkdownPreview";
+import { loadPendingRemoteMedia, useRemoteMediaImageSource } from "../remoteMediaConsent";
 
 /** About five lines; a message folds once it is well past that. */
 const FOLDED_HEIGHT = 110;
@@ -22,6 +23,7 @@ function MessageText(props: {
 }) {
   const { records = [] } = props;
   const styles = useMarkdownPreviewStyles();
+  const resolveImageSource = useRemoteMediaImageSource(props.message.thread.environmentId);
   const text = useLiveThreadLinkLabels(
     replaceComposerContextReferences(
       renderAssistantCitationsAsText(props.text),
@@ -34,6 +36,8 @@ function MessageText(props: {
       markdown={text}
       textStyle={styles.nativeTextStyle}
       preserveSoftBreaks
+      resolveImageSource={resolveImageSource}
+      onImagePress={loadPendingRemoteMedia}
       linkCustomization={(href) => enrichedContextLinkCustomization(href, records)}
       onLinkPress={(href) => {
         if (/^https?:/i.test(href)) void tryOpenExternalUrl(href, "markdown-link");

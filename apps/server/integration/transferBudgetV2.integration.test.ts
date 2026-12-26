@@ -103,6 +103,7 @@ const CLIENT_BOUNDED_OPT_INS = {
   compactTurnItems: "1",
   dedupeBodies: "1",
   compactIds: "1",
+  compactNodes: "1",
   deferWork: "1",
 } satisfies Required<typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type>;
 const CLIENT_HISTORY_OPT_INS = {
@@ -122,6 +123,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptDeferredWork: true,
   acceptCompactTurnItems: true,
   acceptCompactIds: true,
+  acceptCompactNodes: true,
   acceptDedupedBodies: true,
   acceptTrackedAnswers: false,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;

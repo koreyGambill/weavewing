@@ -18,7 +18,7 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2ThreadShell,
 } from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -321,7 +321,7 @@ describe("initial user input drafts", () => {
     );
   });
 });
-const projection: OrchestrationV2ThreadProjection = {
+const projection: OrchestrationV2ClientThreadProjection = {
   ...v2Projection,
   runtimeRequests: [
     {
@@ -416,8 +416,8 @@ describe("approval cards", () => {
   const turnId = ProviderTurnId.make("approval-turn");
   const approvalRequest = (
     id: string,
-    fields: Partial<OrchestrationV2ThreadProjection["runtimeRequests"][number]> = {},
-  ): OrchestrationV2ThreadProjection["runtimeRequests"][number] => ({
+    fields: Partial<OrchestrationV2ClientThreadProjection["runtimeRequests"][number]> = {},
+  ): OrchestrationV2ClientThreadProjection["runtimeRequests"][number] => ({
     id: RuntimeRequestId.make(id),
     nodeId: NodeId.make(`${id}-node`),
     providerTurnId: turnId,
@@ -434,12 +434,12 @@ describe("approval cards", () => {
     ...fields,
   });
   const withTurn = (
-    status: OrchestrationV2ThreadProjection["providerTurns"][number]["status"],
-    runtimeRequests: OrchestrationV2ThreadProjection["runtimeRequests"],
+    status: OrchestrationV2ClientThreadProjection["providerTurns"][number]["status"],
+    runtimeRequests: OrchestrationV2ClientThreadProjection["runtimeRequests"],
   ) => ({
     runtimeRequests,
-    runs: [] as OrchestrationV2ThreadProjection["runs"],
-    attempts: [] as OrchestrationV2ThreadProjection["attempts"],
+    runs: [] as OrchestrationV2ClientThreadProjection["runs"],
+    attempts: [] as OrchestrationV2ClientThreadProjection["attempts"],
     providerTurns: [
       {
         id: turnId,
@@ -551,7 +551,7 @@ describe("approval cards", () => {
     });
     const statusOfA = (
       status: Parameters<typeof withTurn>[0],
-      others: OrchestrationV2ThreadProjection["runtimeRequests"],
+      others: OrchestrationV2ClientThreadProjection["runtimeRequests"],
     ) =>
       createApprovalCardsProjector()({
         ...withTurn(status, [discussedA, ...others]),
@@ -599,7 +599,7 @@ describe("approval cards", () => {
       completedAt: null,
       checkpointId: null,
       contextHandoffId: null,
-    } satisfies OrchestrationV2ThreadProjection["runs"][number];
+    } satisfies OrchestrationV2ClientThreadProjection["runs"][number];
     const discussionTurn = {
       id: ProviderTurnId.make("discussion-turn"),
       providerThreadId: ProviderThreadId.make("provider-thread"),
@@ -610,7 +610,7 @@ describe("approval cards", () => {
       status: "running",
       startedAt: at(3),
       completedAt: null,
-    } satisfies OrchestrationV2ThreadProjection["providerTurns"][number];
+    } satisfies OrchestrationV2ClientThreadProjection["providerTurns"][number];
     const discussionAttempt = {
       id: RunAttemptId.make("discussion-attempt"),
       runId: discussion.id,
@@ -623,10 +623,10 @@ describe("approval cards", () => {
       status: "running",
       startedAt: at(3),
       completedAt: null,
-    } satisfies OrchestrationV2ThreadProjection["attempts"][number];
+    } satisfies OrchestrationV2ClientThreadProjection["attempts"][number];
     const statusOf = (
-      runs: OrchestrationV2ThreadProjection["runs"],
-      others: OrchestrationV2ThreadProjection["runtimeRequests"] = [],
+      runs: OrchestrationV2ClientThreadProjection["runs"],
+      others: OrchestrationV2ClientThreadProjection["runtimeRequests"] = [],
     ) => {
       const projection = withTurn("completed", [discussed, ...others]);
       return createApprovalCardsProjector()({
@@ -717,7 +717,7 @@ it("restores old text answers without mutating history or replacing unchanged ro
 });
 
 type QuestionItem = Extract<
-  OrchestrationV2ThreadProjection["turnItems"][number],
+  OrchestrationV2ClientThreadProjection["turnItems"][number],
   { readonly type: "user_input_request" }
 >;
 
@@ -746,7 +746,7 @@ describe("question history through exact row replacements", () => {
     streaming: true,
   });
   const localRow = (
-    item: OrchestrationV2ThreadProjection["turnItems"][number],
+    item: OrchestrationV2ClientThreadProjection["turnItems"][number],
     position: number,
   ) => ({
     item,
@@ -756,8 +756,8 @@ describe("question history through exact row replacements", () => {
     visibility: "local" as const,
   });
   const updated = (
-    current: OrchestrationV2ThreadProjection,
-    item: OrchestrationV2ThreadProjection["turnItems"][number],
+    current: OrchestrationV2ClientThreadProjection,
+    item: OrchestrationV2ClientThreadProjection["turnItems"][number],
   ) =>
     applyOrchestrationV2ProjectionEvent(current, {
       id: EventId.make(`event-${item.id}`),
@@ -794,14 +794,14 @@ describe("question history through exact row replacements", () => {
         },
       });
     });
-    const initial: OrchestrationV2ThreadProjection = {
+    const initial: OrchestrationV2ClientThreadProjection = {
       ...v2Projection,
       turnItems: items,
       visibleTurnItems: countedRows,
       runtimeRequests: countedRequests,
     };
     const project = createQuestionHistoryProjector();
-    const scan = (current: OrchestrationV2ThreadProjection) => {
+    const scan = (current: OrchestrationV2ClientThreadProjection) => {
       counts.items = 0;
       counts.requestIds = 0;
       const result = project(current);
@@ -856,14 +856,14 @@ describe("question history through exact row replacements", () => {
       sourceThreadId: ThreadId.make("parent-thread"),
     };
     const turnItems = [question, explicit, stream];
-    let current: OrchestrationV2ThreadProjection = {
+    let current: OrchestrationV2ClientThreadProjection = {
       ...v2Projection,
       turnItems,
       visibleTurnItems: [...turnItems.map(localRow), inherited],
       runtimeRequests: [projection.runtimeRequests[0]!, explicitRequest],
     };
     const project = createQuestionHistoryProjector();
-    const step = (next: OrchestrationV2ThreadProjection) => {
+    const step = (next: OrchestrationV2ClientThreadProjection) => {
       current = next;
       const result = project(next);
       expect(result).toEqual(createQuestionHistoryProjector()(next));

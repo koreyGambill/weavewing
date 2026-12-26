@@ -369,7 +369,16 @@ Choose **Create channel** to add a channel where you have permission. Channels
 with the same name on different machines stay separate. **Filter posts** narrows
 the current channel. Choose **Display** and then **Show UTC** to compare timestamps.
 
-Scheduled tasks alert after two consecutive failed runs. Each failure episode
+Select a post's sender to open the thread that posted it. **Answer** writes under a post, and the
+post then says how many answers it has and who wrote last. Answers stay in the feed: no agent is
+woken by one. A post can hold up to 100, and alerts take none.
+
+Your own agents can post a [page](./html-renders.md) instead of text, such as a chart or a table.
+**Show all** opens a tall one. The post keeps a text version, which search, notifications and mobile
+show. A page in a post runs no script and loads nothing from the internet. Its links ask before
+they open, and parts that unfold still do. An interactive page belongs in a thread.
+
+Automations alert after two consecutive failed runs. Each failure episode
 raises one alert. While an urgent alert awaits acknowledgment, **Open Feed** in
 the headline takes you to the alert. Dismissing the headline leaves the alert
 unacknowledged. The headline returns if the number awaiting acknowledgment rises.
@@ -554,6 +563,21 @@ message you wrote or the question you answered, the goal shows your message or a
 chat shows it, with a link to it. Compare the two to spot a wrong record. Otherwise the decision says that no
 message is named, or that the source isn't from you or can't be checked. The page starts
 with the 20 newest phases, and a button under them reads earlier ones.
+
+Agents can plan a goal's phases once you turn on **Settings → Labs → Planned phases**. It is off by
+default and set for each computer. Ask for a plan, or have a skill's text ask for one, such as "Plan these
+phases on the goal: research, prototype, build, skeptical review". The plan stands in one dashed row above
+the phases, as **Planned: Research, then Prototype**, and as a dashed label on the goal's card in the lanes.
+It has no symbols or times, because nothing in it has happened, and it never moves the goal to another lane.
+A phase leaves the plan only when a result with its kind and name is recorded after the plan was made. A review that finds
+problems counts, because it took place. A build or landing that failed or is partly done stays planned. A
+phase an agent skips shows among the phases with the reason. If a goal is done and part of its plan has no
+result, its page says **Planned, but no result was recorded**. The goal keeps its own copy of the plan, so
+changing or removing the skill changes nothing on it. Turning the setting off hides plans and keeps them.
+A plan has at most eight phases. **Clear plan** in the goal's menu removes it. Agents then cannot plan the
+goal again unless you ask for it, which they report themselves. **Every change** shows who set or cleared a
+plan, what it was before, and when an agent says that you asked for it. A plan stays behind when its goal is handed off to another
+computer, but that you cleared one goes along, and a server from before plans existed drops one when it changes the goal.
 
 A review or a test lists its findings. A finding is **Not fixed yet**, **Fixed** or **Left out on
 purpose**. You don't mark them yourself. The agent that fixes a finding names it in its own result, and
@@ -744,6 +768,36 @@ zoom in. Activity covers child threads in the same environment.
 
 The **Pull requests** tab lists open pull requests across your projects with their checks
 and reviews.
+
+### Keep checking a finished goal
+
+Weavewing can check that a finished goal still holds. Open the goal, choose **Keep checking…** and say
+in one sentence what must stay true. An agent then looks at once, and after that once a day until the
+end date, three months by default. **More options** sets that date, where the agent looks and one extra
+folder it may read, such as nightly test results. Only you can start, change or stop this, and it needs
+the Codex provider. Each look uses your Codex allowance.
+
+The agent can read the project, its Git history, Weavewing's own log and that folder. It cannot change
+anything, and nobody can message it. The goal page says when it last held, and **Details** shows what the
+agent read and how the last days went. **Check now** looks again without waiting for the next day.
+
+A goal turns red only when a second agent, about an hour later, tries to disprove the first and cannot.
+The goal then shows as **No longer holds**, counts as open instead of done, and no longer waits behind the
+finished ones. The channels that hear of finished goals get a post. **Start a thread to fix it** prepares a message in a new
+thread of that goal. What the agent found goes along on the goal's chip, marked as that agent's words and not
+yours. If you continue that thread on another computer, the finding stays behind with the goal. Nothing
+is sent until you send it.
+
+If the agent is mistaken, choose **False alarm…** and say why; the next looks read your reason. After two
+false alarms the check stops until you start it again. While the goal is open again, the check waits.
+**Stop checking…** also ends an agent that is looking.
+
+An agent that cannot tell never turns a goal red. The page says so from the first day, with the reason,
+such as Codex being turned off or the project's folder having moved. After three such days in a row the
+channels hear of it too, without an alarm.
+
+The phone app shows a goal that no longer holds with the reason, and offers **Check now** and **False
+alarm…**. Start, change and stop the check on web or desktop.
 
 ### Library
 
@@ -951,6 +1005,8 @@ section is off. Each device keeps its own choice.
 Choose **Settle thread** from its menu to move finished work out of the active list
 without deleting the conversation. **Un-settle thread** restores it to active work
 and prevents automatic settlement until new activity resumes the usual rules.
+On web and desktop, settling or snoozing the open thread opens the one below it in the list, or else
+the one above. With no other thread to go to, it stays open.
 Manually settling an idle thread dismisses unanswered async questions without
 sending an answer or restarting the agent. Settling also closes the thread's
 terminals that wait at an idle prompt, and keeps their output. A terminal that
@@ -1018,6 +1074,8 @@ you last picked for a query ranks higher when you type that query again.
 Threads whose messages contain all your words appear below, under **In
 messages**, and open at the matching message. Message search needs at least
 one word of three or more letters, or two for Chinese, Japanese, and Korean.
+When a computer's messages can't be searched, the results say so and offer
+**Retry**.
 On mobile, the thread list search also lists message matches and opens them at
 the matching message; on an iPad with a keyboard, `Cmd+K` opens the same
 palette.

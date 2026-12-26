@@ -1,4 +1,4 @@
-import type { ThreadId } from "@weave/contracts";
+import { artifactHtmlDocument, ThreadId } from "@weave/contracts";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { isNetworkPath } from "@weave/shared/path";
@@ -9,6 +9,8 @@ import {
   HTML_RENDER_MEASURE_FONTS,
   HTML_RENDER_MEASURE_WIDTHS,
   htmlRenderTheme,
+  FEED_PAGE_BODY_CSS,
+  htmlRenderStylesheet,
   htmlRenderThemeFragment,
   injectHtmlRenderBootstrap,
   type HtmlRenderReference,
@@ -18,6 +20,7 @@ import {
   WEAVE_LIGHT_THEME_COLORS,
   type ThemeAppearance,
 } from "@weave/shared/themePalettes";
+import { FEED_PAGE_OWNER } from "@weave/shared/weavewingOutbound";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -186,6 +189,17 @@ export class HtmlRender extends Context.Service<
       readonly html: string;
       readonly localImages: boolean;
     }) => Effect.Effect<string, HtmlRenderPrepareError | HtmlRenderStoreError>;
+    /**
+     * Saves a feed post's page under the feeds, so it outlives the thread that posted it. It is
+     * stored as written, because a feed shows it without running its scripts.
+     */
+    readonly storeForFeed: (input: {
+      readonly html: string;
+      readonly localImages: boolean;
+    }) => Effect.Effect<
+      Omit<HtmlRenderReference, "title">,
+      HtmlRenderPrepareError | HtmlRenderStoreError
+    >;
     /** Removes pages `store` saved, as when what would show them was never written. */
     readonly discard: (attachmentIds: ReadonlyArray<string>) => Effect.Effect<void>;
     readonly preview: (
@@ -338,6 +352,8 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
   };
 });
 
+const FEED_PAGE_UNMEASURED_HEIGHT = 320;
+
 const MIN_PREVIEW_WIDTH = 240;
 const MAX_PREVIEW_WIDTH = 1_600;
 const MAX_CONCURRENT_BROWSERS = 2;
@@ -346,6 +362,10 @@ const MEASURE_TIMEOUT = "6 seconds";
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
   htmlRenderTheme(WEAVE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
 );
+
+const FEED_MEASURE_STYLESHEET = `${htmlRenderStylesheet(
+  htmlRenderTheme(WEAVE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
+)}${FEED_PAGE_BODY_CSS}`;
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -497,19 +517,45 @@ const make = Effect.gen(function* () {
       : Effect.succeed({ attachmentId, filePath });
   };
 
-  const store = Effect.fn("HtmlRender.store")(function* (input: {
-    readonly threadId: ThreadId;
-    readonly html: string;
-    readonly localImages: boolean;
-  }) {
-    const html = yield* prepare(input.html, input.localImages);
-    const { attachmentId, filePath } = yield* newPage(input.threadId);
+  const save = Effect.fn("HtmlRender.save")(function* (threadId: ThreadId, html: string) {
+    const { attachmentId, filePath } = yield* newPage(threadId);
     yield* fileSystem.writeFileString(filePath, html).pipe(
       Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
       Effect.onError(() => fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore)),
       Effect.uninterruptible,
     );
     return attachmentId;
+  });
+
+  const store = Effect.fn("HtmlRender.store")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly html: string;
+    readonly localImages: boolean;
+  }) {
+    return yield* save(input.threadId, yield* prepare(input.html, input.localImages));
+  });
+
+  const storeForFeed = Effect.fn("HtmlRender.storeForFeed")(function* (input: {
+    readonly html: string;
+    readonly localImages: boolean;
+  }) {
+    yield* rejectViewportHeight(input.html);
+    const { html, missing } = yield* inlineLocalImages(input.html, input.localImages).pipe(
+      Effect.provideContext(services),
+    );
+    if (missing.length > 0) return yield* new HtmlRenderImagesNotFoundError({ paths: missing });
+    // Measured under the policy the feed shows it with, and without the tags that act on their own.
+    const heights = yield* measure(
+      artifactHtmlDocument(html.replace(/<(?=(?:meta|link|base|iframe)\b)/gi, "&lt;"), "dark", {
+        stylesheet: FEED_MEASURE_STYLESHEET,
+      }),
+    );
+    const attachmentId = yield* save(ThreadId.make(FEED_PAGE_OWNER), html);
+    return {
+      attachmentId,
+      height: FEED_PAGE_UNMEASURED_HEIGHT,
+      ...(heights === undefined ? {} : { heights }),
+    };
   });
 
   const discard = Effect.fn("HtmlRender.discard")(function* (attachmentIds: ReadonlyArray<string>) {
@@ -616,7 +662,7 @@ const make = Effect.gen(function* () {
     } satisfies HtmlPreview;
   });
 
-  return HtmlRender.of({ prepare, publish, store, discard, preview });
+  return HtmlRender.of({ prepare, publish, store, storeForFeed, discard, preview });
 });
 
 export const layer = Layer.effect(HtmlRender, make);

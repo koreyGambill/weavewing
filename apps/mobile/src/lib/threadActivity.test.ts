@@ -1399,6 +1399,27 @@ describe("buildThreadFeed", () => {
       label: "Worked for 2s",
     });
 
+    // Time spent waiting for an answer is not work, so the total says what it is.
+    const approval = {
+      ...command("2026-06-20T00:00:02.800Z"),
+      id: TurnItemId.make("item-approval"),
+      type: "approval_request" as const,
+      requestId: RuntimeRequestId.make("request-1"),
+      requestKind: "command" as const,
+    };
+    const waited = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(opening, 1),
+      projected(command(), 2),
+      projected(approval, 3),
+      projected(assistantMessage(), 4),
+    ]);
+    expect(
+      deriveThreadFeedPresentation(waited, latestRun, new Set()).find(
+        (entry) => entry.type === "run-fold",
+      ),
+    ).toMatchObject({ label: "Worked, 2s in total" });
+
     const expanded = deriveThreadFeedPresentation(feed, latestRun, new Set([runId]));
     expect(expanded.map((entry) => entry.type)).toEqual([
       "message",

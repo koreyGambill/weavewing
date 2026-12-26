@@ -5,7 +5,7 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@weave/client-runtime/state/provider-instance-display";
-import { summarizeSubagentStatuses } from "@weave/client-runtime/state/subagent-display";
+import { summarizeSubagents } from "@weave/client-runtime/state/subagent-display";
 import { isActiveSubagentStatus } from "@weave/client-runtime/state/subagentRuntime";
 import type {
   EnvironmentId,
@@ -24,7 +24,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
 import { useEnvironments } from "../../state/environments";
-import { useServerConfigs } from "../../state/entities";
+import { useChildThreadInputs, useServerConfigs } from "../../state/entities";
 import { SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { subagentThreadTarget } from "./threadAgentsPresentation";
@@ -112,8 +112,10 @@ export function ThreadSubagentGroup(props: {
   const members = props.activities.flatMap(({ projectedItem }) =>
     projectedItem.item.type === "subagent" ? [projectedItem.item] : [],
   );
+  const parentRef = scopeThreadRef(props.environmentId, members[0]!.threadId);
+  const asking = useChildThreadInputs(parentRef);
   const liveAgents = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, members[0]!.threadId)),
+    environmentThreadDetails.threadAtom(parentRef),
     (thread) => thread?.projection.subagents,
   );
   const { presentationById } = useEnvironments();
@@ -133,7 +135,7 @@ export function ThreadSubagentGroup(props: {
   });
   const grouped = agents.length > 1;
   const label = `${agents.length} subagents`;
-  const summary = summarizeSubagentStatuses(agents.map((agent) => agent.status));
+  const summary = summarizeSubagents(agents, new Set(asking.map(({ id }) => id)));
   const expanded = props.expandedRows[props.anchorKey] ?? false;
   const serverConfigs = useServerConfigs();
   // A task in a linked environment runs a provider instance of that environment.

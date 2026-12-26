@@ -91,6 +91,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   ...WORKSPACE_TILE_KEYBINDING_COMMANDS,
   "sidebar.toggle",
   "waiting.show",
+  "waiting.next",
   "question.answer",
   "toolSidebar.toggle",
   "navigation.back",

@@ -1,10 +1,11 @@
 import { WorkLogBlock } from "./WorkLog";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
+import { useChildThreadInputs } from "../../state/entities";
 import { environmentThreadDetails } from "../../state/threads";
 import {
   subagentGroupSummary,
-  summarizeSubagentStatuses,
+  summarizeSubagents,
 } from "@weave/client-runtime/state/subagent-display";
 import { memo, use, useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
@@ -68,12 +69,12 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
   const members = (row.subagents ?? [row.projectedItem]).flatMap(({ item }) =>
     item.type === "subagent" ? [item] : [],
   );
+  const parentRef = scopeThreadRef(ctx.activeThreadEnvironmentId, row.projectedItem.item.threadId);
   const liveAgents = useAtomValue(
-    environmentThreadDetails.threadAtom(
-      scopeThreadRef(ctx.activeThreadEnvironmentId, row.projectedItem.item.threadId),
-    ),
+    environmentThreadDetails.threadAtom(parentRef),
     (thread) => thread?.projection.subagents,
   );
+  const asking = useChildThreadInputs(parentRef);
   const agents = members.map((item) => {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
     return {
@@ -85,7 +86,7 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
   });
   const summary = subagentGroupSummary(agents);
   const label = `${members.length} ${members.length === 1 ? "subagent" : "subagents"}`;
-  const statusSummary = summarizeSubagentStatuses(agents.map(({ status }) => status));
+  const statusSummary = summarizeSubagents(agents, new Set(asking.map(({ id }) => id)));
   const toggleExpanded = (open: boolean) => {
     ctx.onToggleWorkEntry(row.id, expanded);
     if (open) ctx.workGroupViewState.expandedEntries.add(groupId);

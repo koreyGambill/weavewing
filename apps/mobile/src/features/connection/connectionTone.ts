@@ -34,6 +34,12 @@ export function connectionTone(state: RemoteClientConnectionState): StatusTone {
         pillClassName: "bg-danger",
         textClassName: "text-danger-foreground",
       };
+    case "access-removed":
+      return {
+        label: "Access removed",
+        pillClassName: "bg-danger",
+        textClassName: "text-danger-foreground",
+      };
     case "error":
       return {
         label: "Connection failed",

@@ -1,6 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { RuntimeRequestId } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -16,6 +18,7 @@ import {
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 
@@ -41,8 +44,71 @@ vi.mock(import("~/state/server"), async (original) => {
   const keybindings = compileResolvedKeybindingsConfig([
     { key: "mod+shift+]", command: "thread.next", when: "!previewFocus && !previewOpen" },
     { key: "mod+1", command: "thread.jump.1", when: "!previewFocus" },
+    { key: "f8", command: "waiting.next", when: "!terminalFocus" },
   ]);
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
+});
+
+it("steps through the threads that need the user in list order, and says when none does", async () => {
+  const asking = (name: string, kind: "command" | "user_input", action: string): FakeThread => ({
+    ...threadWithHistory(name, 1),
+    shell: {
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make(`${name}-request`),
+        kind,
+        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+        action,
+      },
+    },
+  });
+  const threads = [
+    threadWithHistory("quiet", 1),
+    asking("approves", "command", "Check the links"),
+    threadWithHistory("calm", 1),
+    asking("asks", "user_input", "Which color fits?"),
+  ];
+  using _environment = installFakeEnvironment(threads);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/quiet`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("Approve: Check the links").first()).toBeVisible();
+  await expect.element(page.getByText("Which color fits?").first()).toBeVisible();
+
+  const listed = [...document.querySelectorAll<HTMLElement>("[data-thread-item]")].map((row) =>
+    row.dataset.threadItem!.split(":").at(-1)!,
+  );
+  const start = listed.indexOf("quiet");
+  const expected = [...listed.slice(start), ...listed.slice(0, start)].filter(
+    (id) => id === "approves" || id === "asks",
+  );
+  expect(expected).toHaveLength(2);
+  for (const id of [...expected, expected[0]!]) {
+    await userEvent.keyboard("{F8}");
+    await vi.waitFor(() =>
+      expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${id}`),
+    );
+  }
+});
+
+it("stays put and says so when no thread needs the user", async () => {
+  using _environment = installFakeEnvironment([threadWithHistory("quiet", 1)]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/quiet`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("Thread quiet").first()).toBeVisible();
+  await userEvent.keyboard("{F8}");
+  await expect.element(page.getByText("Nothing needs you right now")).toBeVisible();
+  expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/quiet`);
 });
 
 it("leaves thread shortcuts and their hints to the preview when their rules exclude it", async () => {

@@ -60,6 +60,21 @@ export function approvalAction(approval: {
   }
 }
 
+const REQUEST_LINE_MAX_LENGTH = 120;
+
+/** The first of `texts` that says something, as one short line. */
+export function requestLine(...texts: ReadonlyArray<string | undefined>): string | undefined {
+  for (const text of texts) {
+    const line = text?.replace(/\s+/g, " ").trim();
+    if (!line) continue;
+    const characters = Array.from(line);
+    return characters.length > REQUEST_LINE_MAX_LENGTH
+      ? `${characters.slice(0, REQUEST_LINE_MAX_LENGTH - 1).join("")}…`
+      : line;
+  }
+  return undefined;
+}
+
 /** One line naming a waiting approval to an agent, such as "run a command: npm test". */
 export function approvalSummary(
   approval:

@@ -2791,7 +2791,7 @@ describe("storage cleanup reports and local file policies", () => {
       name: "a scheduled task",
       policy: "tracked-changes",
       scheduled: true,
-      reason: "Thread has a scheduled task",
+      reason: "Thread has an automation",
     },
   ] as const)(
     "keeps an idle No project thread's scratch folder with $name",

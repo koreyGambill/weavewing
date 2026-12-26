@@ -119,13 +119,19 @@ verifies, or it is the reusable dev credential), its session row exists, the
 session is not revoked, and the session's expiry has passed;
 [SessionStore](../../apps/server/src/auth/SessionStore.ts) checks expiry after
 the unknown and revoked checks, so a revoked session never reads as expired.
-Everything else, including a malformed, forged or wrongly signed token, an
-unknown or revoked session, and an expired WebSocket ticket, reads
+Its reason is `revoked_credential` only when an authentic credential's session was
+revoked while it still worked, and not because a new sign-in replaced it. Signing
+in again revokes the old session and ends its expiry at the same moment, and
+signing out other clients also stamps sessions that had already expired; neither
+means someone removed the device. A revoked session still counts toward the
+sign-in backoff. Everything else, including a malformed, forged or wrongly signed
+token, an unknown or replaced session, and an expired WebSocket ticket, reads
 `invalid_credential`, so a caller without a genuine token learns nothing new.
 On the WebSocket upgrade the same rule applies to a bearer or cookie credential
 and to a ticket whose session has expired; the ticket's own short expiry stays
-`invalid_credential`. Older clients cannot decode the new reason, so the server
-sends it only to clients that declare `expiredCredentialReason` (see
+`invalid_credential`. Older clients cannot decode the newer reasons, so the server
+sends each only to clients that declare `expiredCredentialReason` or
+`revokedCredentialReason` (see
 [connection runtime](connection-runtime.md#older-clients-decode-strictly)).
 
 ### Reusable dev credential

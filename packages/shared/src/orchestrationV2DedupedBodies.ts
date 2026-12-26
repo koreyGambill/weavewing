@@ -119,8 +119,11 @@ export function restoreTurnItemBodies(
   }
 }
 
+/** What the compaction of bodies needs of a thread, full or as clients hold it. */
+type SnapshotWithBodies = Omit<OrchestrationV2ThreadProjection, "nodes">;
+
 /** Builds each index on first lookup, so a snapshot without marked items builds none. */
-function snapshotBodySource(projection: OrchestrationV2ThreadProjection): DedupedBodySource {
+function snapshotBodySource(projection: SnapshotWithBodies): DedupedBodySource {
   let messages: Map<MessageId, string> | undefined;
   let checkpoints: Map<CheckpointId, OrchestrationV2Checkpoint["files"]> | undefined;
   let subagents: Map<NodeId, OrchestrationV2Subagent> | undefined;
@@ -144,10 +147,10 @@ function snapshotBodySource(projection: OrchestrationV2ThreadProjection): Dedupe
  * Inherited rows belong to another thread, whose records this projection lacks. Maps each item
  * once, so an item shared by `visibleTurnItems` and `turnItems` stays one object.
  */
-function mapLocalTurnItems(
-  projection: OrchestrationV2ThreadProjection,
+function mapLocalTurnItems<P extends SnapshotWithBodies>(
+  projection: P,
   map: (item: OrchestrationV2TurnItem) => OrchestrationV2TurnItem,
-): OrchestrationV2ThreadProjection {
+): P {
   const mapped = new Map<OrchestrationV2TurnItem, OrchestrationV2TurnItem>();
   let changed = false;
   const once = (item: OrchestrationV2TurnItem) => {
@@ -176,9 +179,7 @@ export function dedupeSnapshotBodies(
 }
 
 /** Call on every decoded snapshot before reducers or caches see it. */
-export function restoreSnapshotBodies(
-  projection: OrchestrationV2ThreadProjection,
-): OrchestrationV2ThreadProjection {
+export function restoreSnapshotBodies<P extends SnapshotWithBodies>(projection: P): P {
   const source = snapshotBodySource(projection);
   return mapLocalTurnItems(projection, (item) => restoreTurnItemBodies(item, source));
 }

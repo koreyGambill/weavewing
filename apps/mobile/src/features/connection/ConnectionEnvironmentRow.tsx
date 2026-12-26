@@ -1,7 +1,11 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@weave/client-runtime/connection";
+import {
+  connectionNeedsPairing,
+  hasSavedBearerRoute,
+  hostFreezeNotice,
+} from "@weave/client-runtime/connection";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -71,7 +75,7 @@ export function ConnectionEnvironmentRow(props: {
   );
   const retryLabel = retryAttemptLabel(connectionState);
   const enabled = props.environment.isEnabled && !unsupported;
-  const sessionExpired = enabled && props.environment.connectionState === "session-expired";
+  const needsPairing = enabled && connectionNeedsPairing(props.environment.connectionState);
   const statusLabel = connectionStatusLabel(props.environment);
   const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
   const hasConnectionFailure = enabled && props.environment.connectionError !== null;
@@ -203,7 +207,7 @@ export function ConnectionEnvironmentRow(props: {
         </Pressable>
       </View>
 
-      {sessionExpired ? (
+      {needsPairing ? (
         <View className="px-4 pb-3.5">
           <Button label="Pair again" tone="secondary" size="compact" onPress={pairAgain} />
         </View>

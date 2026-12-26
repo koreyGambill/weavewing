@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@weave/contracts";
+import type { OrchestrationV2ClientThreadProjection, ScopedThreadRef } from "@weave/contracts";
 import { resolveWorkspaceFilePath } from "@weave/shared/path";
 import { Atom } from "effect/reactivity";
 import { createContext, useEffect, useRef, type ReactNode } from "react";
@@ -14,7 +14,7 @@ const EMPTY_RETENTION = Atom.make(undefined);
 export function FileMetadataThreadProvider(props: {
   threadRef: ScopedThreadRef | null;
   cwd: string | undefined;
-  checkpoints: OrchestrationV2ThreadProjection["checkpoints"] | undefined;
+  checkpoints: OrchestrationV2ClientThreadProjection["checkpoints"] | undefined;
   children?: ReactNode;
 }) {
   const { threadRef, cwd, checkpoints, children } = props;
@@ -26,7 +26,7 @@ export function FileMetadataThreadProvider(props: {
     environmentId: ScopedThreadRef["environmentId"];
     threadId: ScopedThreadRef["threadId"];
     cwd: string;
-    checkpoints: OrchestrationV2ThreadProjection["checkpoints"];
+    checkpoints: OrchestrationV2ClientThreadProjection["checkpoints"];
   } | null>(null);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- invalidates the server file metadata cache for files whose checkpoints changed

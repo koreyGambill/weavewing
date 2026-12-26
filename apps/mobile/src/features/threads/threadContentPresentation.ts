@@ -47,11 +47,13 @@ export function projectThreadContentPresentation(input: {
   };
 }
 
+/** What the thread is still fetching; nothing while its environment is unreachable. */
 export function threadSyncStatusLabel(
   status: EnvironmentThreadStatus,
   presentation: ThreadContentPresentation["kind"],
+  connectionState: EnvironmentConnectionPhase,
 ): string | null {
   if (status !== "empty" && status !== "cached" && status !== "synchronizing") return null;
-  if (presentation === "ready") return "Syncing messages…";
+  if (presentation === "ready") return connectionState === "connected" ? "Syncing messages…" : null;
   return presentation === "loading" ? "Loading messages…" : null;
 }

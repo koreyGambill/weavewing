@@ -180,16 +180,13 @@ describe("questionDeliveries", () => {
     expect(reach([question("Q1")], [m2], [placeholder, run("r1", "m1", "queued")])).toEqual({
       Q1: "m2:sent",
     });
-    expect(
-      reach(
-        [question("Q1")],
-        [m2],
-        [
-          placeholder,
-          run("r1", "m1", "running", { inputMessageIds: [MessageId.make("m2")], accepted: true }),
-        ],
-      ),
-    ).toEqual({ Q1: "m2:received" });
+    for (const status of ["running", "completed"] as const) {
+      const joined = run("r1", "m1", status, {
+        inputMessageIds: [MessageId.make("m1"), MessageId.make("m2")],
+        accepted: true,
+      });
+      expect(reach([question("Q1")], [m2], [placeholder, joined])).toEqual({ Q1: "m2:received" });
+    }
   });
 
   it("matches only the current draft of a waiting question from the user", () => {

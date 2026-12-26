@@ -14,6 +14,7 @@ import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
+import { FetchHttpClient } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 
@@ -31,10 +32,14 @@ import {
   DurationFromString,
   resolveCliAuthConfig,
 } from "./config.ts";
+import { revokeSession } from "./revokeSession.ts";
 
-const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function* <A, E>(
+const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function* <A, E, R = never>(
   flags: CliAuthLocationFlags,
-  run: (environmentAuth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E>,
+  run: (
+    environmentAuth: EnvironmentAuth.EnvironmentAuth["Service"],
+    config: ServerConfig.ServerConfig["Service"],
+  ) => Effect.Effect<A, E, R>,
   options?: {
     readonly quietLogs?: boolean;
   },
@@ -44,7 +49,7 @@ const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function
   const minimumLogLevel = options?.quietLogs ? "Error" : config.logLevel;
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    return yield* run(environmentAuth);
+    return yield* run(environmentAuth, config);
   }).pipe(
     Effect.provide(
       Layer.mergeAll(EnvironmentAuth.layerRuntime).pipe(
@@ -295,6 +300,27 @@ const sessionListCommand = Command.make("list", {
   ),
 );
 
+/** An expected outcome that the person must act on: no stack trace, but a failing exit. */
+class ConnectionsMayBeOpenError extends Schema.TaggedError<ConnectionsMayBeOpenError>()(
+  "ConnectionsMayBeOpenError",
+  {
+    sessionId: AuthSessionId,
+    revoked: Schema.Boolean,
+    connections: Schema.Literals(["unanswered", "older-server"]),
+  },
+) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    const done = this.revoked
+      ? `Revoked session ${this.sessionId}: it cannot connect again.`
+      : `No active session found for ${this.sessionId}.`;
+    return this.connections === "older-server"
+      ? `${done} But the running server is older than this command, so a connection it already has may stay open. Restart the server to end it.`
+      : `${done} But the running server did not answer, so a connection it already has may stay open. Run this command again, or restart the server to end it.`;
+  }
+}
+const isConnectionsMayBeOpenError = Schema.is(ConnectionsMayBeOpenError);
+
 const sessionRevokeCommand = Command.make("revoke", {
   ...authLocationFlags,
   sessionId: Argument.String("session-id").pipe(
@@ -302,17 +328,33 @@ const sessionRevokeCommand = Command.make("revoke", {
     Argument.withSchema(AuthSessionId),
   ),
 }).pipe(
-  Command.withDescription("Revoke an active session."),
+  Command.withDescription("Revoke an active session and end its open connections."),
   Command.withHandler((flags) =>
-    runWithEnvironmentAuth(flags, (environmentAuth) =>
+    runWithEnvironmentAuth(flags, (_environmentAuth, config) =>
       Effect.gen(function* () {
-        const revoked = yield* environmentAuth.revokeSession(flags.sessionId);
-        yield* Console.log(
-          revoked
-            ? `Revoked session ${flags.sessionId}.\n`
-            : `No active session found for ${flags.sessionId}.\n`,
+        const { revoked, connections } = yield* revokeSession(
+          config.serverRuntimeStatePath,
+          flags.sessionId,
         );
-      }),
+        if (connections === "unanswered" || connections === "older-server") {
+          return yield* new ConnectionsMayBeOpenError({
+            sessionId: flags.sessionId,
+            revoked,
+            connections,
+          });
+        }
+        yield* Console.log(
+          !revoked
+            ? `No active session found for ${flags.sessionId}.${connections === "ended" ? " Any connection it still had open is closed now." : ""}\n`
+            : connections === "ended"
+              ? `Revoked session ${flags.sessionId} and disconnected it.\n`
+              : `Revoked session ${flags.sessionId}. No server is running, so it had no open connection.\n`,
+        );
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+    ).pipe(
+      Effect.tapError((error) =>
+        isConnectionsMayBeOpenError(error) ? Console.error(error.message) : Effect.void,
+      ),
     ),
   ),
 );

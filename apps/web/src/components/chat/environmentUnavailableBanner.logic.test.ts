@@ -14,6 +14,15 @@ describe("environmentUnavailableBanner", () => {
       },
     ],
     [
+      "access-removed",
+      {
+        variant: "error",
+        title: "This device's access to Laptop was removed",
+        description: "Pair it again with a new code to reconnect.",
+        action: "pair-again",
+      },
+    ],
+    [
       "error",
       { variant: "error", title: "Laptop is offline", description: null, action: "reconnect" },
     ],

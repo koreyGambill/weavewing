@@ -87,6 +87,13 @@ export const RevokeAuthSessionInput = Schema.Struct({
 });
 export type RevokeAuthSessionInput = typeof RevokeAuthSessionInput.Type;
 
+export const AuthSessionReplacedInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  method: ServerAuthSessionMethod,
+  revokedAt: Schema.DateTimeUtcFromString,
+});
+export type AuthSessionReplacedInput = typeof AuthSessionReplacedInput.Type;
+
 export const RevokeOtherAuthSessionsInput = Schema.Struct({
   currentSessionId: AuthSessionId,
   revokedAt: Schema.DateTimeUtcFromString,
@@ -142,6 +149,15 @@ export class AuthSessionRepository extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<AuthSessionRecord>, AuthSessionRepositoryError>;
     readonly revoke: (
       input: RevokeAuthSessionInput,
+    ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
+    /**
+     * Whether a new sign-in revoked this session to take its place: the two then share one
+     * timestamp and method, since `createReplacingActive` writes both rows together. Only rows
+     * replaced before it also ended their expiry need this. Nothing deletes session rows today; a
+     * cleanup must delete such a row no later than its replacement, or it would read as removed.
+     */
+    readonly wasReplaced: (
+      input: AuthSessionReplacedInput,
     ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
     readonly revokeAllExcept: (
       input: RevokeOtherAuthSessionsInput,
@@ -332,9 +348,11 @@ export const make = Effect.gen(function* () {
     Request: CreateReplacingActiveAuthSessionInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
     execute: ({ session, revokedAt, replaceSessionId }) =>
+      // Ending the expiry too records on the row itself that nobody removed this device, so
+      // deleting the session that replaced it can never turn "replaced" into "removed".
       sql`
         UPDATE auth_sessions
-        SET revoked_at = ${revokedAt}
+        SET revoked_at = ${revokedAt}, expires_at = ${revokedAt}
         WHERE ${
           replaceSessionId === undefined
             ? sql`subject = ${session.subject}`
@@ -429,6 +447,20 @@ export const make = Effect.gen(function* () {
         WHERE session_id = ${sessionId}
           AND revoked_at IS NULL
         RETURNING session_id AS "sessionId"
+      `,
+  });
+
+  const replacementRows = SqlSchema.findAll({
+    Request: AuthSessionReplacedInput,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ sessionId, method, revokedAt }) =>
+      sql`
+        SELECT session_id AS "sessionId"
+        FROM auth_sessions
+        WHERE issued_at = ${revokedAt}
+          AND method = ${method}
+          AND session_id <> ${sessionId}
+        LIMIT 1
       `,
   });
 
@@ -642,6 +674,19 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => Option.fromNullishOr(rows[0]?.proofKeyThumbprint)),
     );
 
+  const wasReplaced: AuthSessionRepository["Service"]["wasReplaced"] = (input) =>
+    replacementRows(input).pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.wasReplaced:query",
+          "AuthSessionRepository.wasReplaced:decodeRows",
+          { sessionId: input.sessionId },
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   const revokeByProofKey: AuthSessionRepository["Service"]["revokeByProofKey"] = (input) =>
     revokeByProofKeyRows(input).pipe(
       Effect.mapError(
@@ -660,6 +705,7 @@ export const make = Effect.gen(function* () {
     getById,
     listActive,
     revoke,
+    wasReplaced,
     revokeAllExcept,
     setFeedChannels,
     setLastConnectedAt,

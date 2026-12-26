@@ -8,6 +8,7 @@ import {
   cardsByThread,
   cardSays,
   countsText,
+  foldedCards,
   laneBoard,
   laneKey,
   laneSpan,
@@ -36,7 +37,13 @@ function card(
     environmentId,
     hue: 0,
     members: linked ? [{ environmentId, threadId: "a" }] : [],
-    goal: { id, name: id, status: lanes.includes("done") ? "done" : "active", updatedAt: at },
+    goal: {
+      id,
+      name: id,
+      status: lanes.includes("done") ? "done" : "active",
+      updatedAt: at,
+      ...(status === "broken" ? { keepChecking: { state: "wrong" } } : {}),
+    },
     line: {
       status,
       note,
@@ -77,6 +84,28 @@ it("joins only the lanes that share a card, and puts what needs someone first", 
   expect(countsText(board)).toBe("1 design, 3 build, 1 review, 1 landed, 1 without a stage");
 });
 
+it("puts a finished goal that no longer holds above the other finished ones", () => {
+  const board = laneBoard([
+    card("well", ["done"]),
+    card("broken", ["done"], { status: "broken", note: { kind: "broken" } }),
+  ]);
+  expect(countsText(board)).toBe("1 done");
+  expect(keys(board.blocks.at(-1)!.columns[0]!.cards)).toEqual(["broken", "well"]);
+});
+
+it("folds no goal that no longer holds behind a lane's limit", () => {
+  const broken = ["one", "two", "three", "four"].map((key) =>
+    card(key, ["done"], { status: "broken", note: { kind: "broken" } }),
+  );
+  expect(keys(foldedCards([...broken, card("well", ["done"])], 3))).toEqual([
+    "one",
+    "two",
+    "three",
+    "four",
+  ]);
+  expect(keys(foldedCards([card("a", ["done"]), card("b", ["done"])], 1))).toEqual(["a"]);
+});
+
 it("says what stops a goal, else who is on it, else what came last", () => {
   const running = [{ threadId: "a", kind: "review" }] as unknown as GoalLaneState["running"];
   const last = { kind: "review", result: "failed", at, reported: true } as const;
@@ -88,6 +117,10 @@ it("says what stops a goal, else who is on it, else what came last", () => {
   });
   expect(says({ running, last })).toEqual({ tone: "work", text: "Being reviewed" });
   expect(says({ last })).toEqual({ tone: "bad", text: "Review found problems", at });
+  expect(says({ status: "broken", note: { kind: "broken" }, last })).toEqual({
+    tone: "bad",
+    text: "No longer holds",
+  });
   const stopped = { tone: "quiet", text: "Stopped by you", at, mark: "paused" };
   expect(says({ stoppedAt: at, last })).toEqual(stopped);
   expect(says({ stoppedAt: at, status: "blocked", note: blocked }).text).toBe("Waits for the shop");

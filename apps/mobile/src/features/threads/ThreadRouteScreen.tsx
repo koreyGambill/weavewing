@@ -491,6 +491,7 @@ function ThreadRouteContent(
       historyCursor: history.historyCursor,
       loading: history.loading,
       error: history.error,
+      connected: routeEnvironmentRuntime?.connectionState === "connected",
       onLoadEarlier: async (throughEntryId?: string): Promise<ThreadHistoryLoadOutcome> => {
         const result = await loadEarlierHistory({
           environmentId: selectedThread.environmentId,
@@ -1223,7 +1224,11 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id),
     // A thread this client is creating has nothing older to sync.
     creationState === null
-      ? threadSyncStatusLabel(selectedThreadDetailState.status, contentPresentation.kind)
+      ? threadSyncStatusLabel(
+          selectedThreadDetailState.status,
+          contentPresentation.kind,
+          routeConnectionState,
+        )
       : null,
   );
   const { inspectorPresentation } = props;

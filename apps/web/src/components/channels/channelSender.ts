@@ -4,7 +4,7 @@ import { ThreadId, type ChannelPost, type EnvironmentId } from "@weave/contracts
 type Author = ChannelPost["author"];
 type ChannelSender = {
   /** Outside: someone off this machine posting through a Post to feeds grant. */
-  kind: "Agent" | "Scheduled task" | "User" | "System" | "Outside";
+  kind: "Agent" | "Automation" | "User" | "System" | "Outside";
   name: string;
   id: string | null;
 };
@@ -36,10 +36,9 @@ export function channelSender(
   }
   if (author.kind === "system" && author.id.startsWith("task:scheduled-task:")) {
     return {
-      kind: "Scheduled task",
+      kind: "Automation",
       name:
-        taskTitles.get(environmentId)?.get(author.id.slice("task:".length)) ??
-        "Unknown scheduled task",
+        taskTitles.get(environmentId)?.get(author.id.slice("task:".length)) ?? "Unknown automation",
       id: author.id,
     };
   }

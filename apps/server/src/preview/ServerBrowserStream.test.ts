@@ -46,6 +46,7 @@ const makeAuth = (
               scopes,
             });
       },
+      awaitSessionEnd: () => Effect.never,
     }),
     Layer.mock(ConnectionAttemptLog.ConnectionAttemptLog, { record: () => Effect.void }),
   );

@@ -105,9 +105,9 @@ describe("searchSettings", () => {
     expect(searchSettings("1password").map((item) => item.to)).not.toContain("/settings/secrets");
   });
 
-  it("finds the Scheduled tasks page", () => {
-    expect(searchSettings("scheduled tasks")[0]).toMatchObject({
-      id: "scheduled-tasks",
+  it.each(["automations", "scheduled tasks"])("finds the Automations page by %j", (query) => {
+    expect(searchSettings(query)[0]).toMatchObject({
+      title: "Automations",
       to: "/settings/scheduled-tasks",
     });
   });

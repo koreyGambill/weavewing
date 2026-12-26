@@ -1,10 +1,12 @@
 import { parseAssistantReactions } from "@weave/shared/messageReactions";
 import type {
   ModelSelection,
+  OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2ThreadShell,
   OrchestrationProjectShell,
   ServerProvider,
+  ThreadId,
 } from "@weave/contracts";
 import { formatModelSlugName, resolveSelectableModel } from "@weave/shared/model";
 import { fileBasename } from "@weave/shared/path";
@@ -24,12 +26,22 @@ export function subagentGroupSummary(
   };
 }
 
-export function summarizeSubagentStatuses(
-  statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
+/** `askingThreadIds` are the threads whose approval or question is open; they wait, not work. */
+export function summarizeSubagents(
+  members: ReadonlyArray<{
+    readonly status: OrchestrationV2TurnItemStatus;
+    readonly item: Pick<
+      Extract<OrchestrationV2TurnItem, { type: "subagent" }>,
+      "childThreadId" | "remoteChild"
+    >;
+  }>,
+  askingThreadIds: ReadonlySet<ThreadId>,
 ): string {
-  const counts = { working: 0, done: 0, failed: 0, stopped: 0, idle: 0 };
-  for (const status of statuses) {
-    if (status === "pending" || status === "running" || status === "waiting") counts.working += 1;
+  const counts = { waiting: 0, working: 0, done: 0, failed: 0, stopped: 0, idle: 0 };
+  for (const { status, item } of members) {
+    const threadId = item.childThreadId ?? item.remoteChild?.threadId;
+    if (status === "pending" || status === "running" || status === "waiting")
+      counts[threadId && askingThreadIds.has(threadId) ? "waiting" : "working"] += 1;
     else if (status === "completed") counts.done += 1;
     else if (status === "failed") counts.failed += 1;
     else if (status === "idle") counts.idle += 1;

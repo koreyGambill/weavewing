@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   delegatedTaskProgress,
+  subagentHoldsCompletion,
   subagentThreadTitle,
   deliveredResultText,
   withExecutedModelNote,
@@ -69,6 +70,24 @@ it("holds a completed delegated turn until its checkpoint settles", () => {
     resultRun: run,
   });
 });
+
+it.each([
+  { delivery: { state: "pending" }, holds: true },
+  { delivery: { state: "claimed" }, holds: true },
+  { delivery: { state: "delivered" }, holds: false },
+  // No wake will bring it, so a lead that is itself a helper would otherwise never finish.
+  { delivery: { state: "pending", startFailed: true }, holds: false },
+] as const)(
+  "a helper's own report $delivery holds its turn open: $holds",
+  ({ delivery, holds }) => {
+    expect(
+      subagentHoldsCompletion({
+        status: "completed",
+        completionDelivery: { ...delivery, observedByRunId: null },
+      }),
+    ).toBe(holds);
+  },
+);
 
 it("names what a helper delivered through its tools, and how to open it", () => {
   const threadId = ThreadId.make("thread:helper");

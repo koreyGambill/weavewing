@@ -18,6 +18,7 @@ import {
   goalPhases,
   recordedStages,
   openFindings,
+  stillPlanned,
   withFindingNumbers,
   withRechecks,
   type PhaseResult,
@@ -85,6 +86,113 @@ const shape = (input: Partial<Parameters<typeof goalPhases>[0]>) =>
     kind,
     ...contributors.map(({ thread, turns }) => `${thread.threadId} ${turns}`),
   ]);
+
+describe("stillPlanned", () => {
+  const worker = run("a", "implementation", 1, 30);
+  const other = run("b", "review", 12, 30);
+  const plan = {
+    at: at(10),
+    phases: [
+      { name: "Build", kind: "implementation" },
+      { name: "Skeptical review", kind: "review", by: "other_model" },
+      { name: "Land", kind: "landing" },
+    ],
+  } as const;
+  const ahead = (...results: PhaseResult[]) => stillPlanned(plan, results).map(({ name }) => name);
+  const all = ["Build", "Skeptical review", "Land"];
+  const skeptical = { kind: "review", name: "Skeptical review" } as const;
+
+  it.each<[string, () => PhaseResult[], string[]]>([
+    ["nothing was recorded", () => [], all],
+    [
+      "an unnamed result has the usual name of its kind",
+      () => [result(worker, 11, {})],
+      all.slice(1),
+    ],
+    [
+      "a name matches however it is written",
+      () => [result(other, 13, { ...skeptical, name: "skeptical  Review", result: "passed" })],
+      ["Build", "Land"],
+    ],
+    [
+      "another review is not the planned one",
+      () => [result(other, 13, { kind: "review", result: "passed" })],
+      all,
+    ],
+    [
+      "work under the review's name is no review",
+      () => [result(worker, 11, { name: "Skeptical review" })],
+      all,
+    ],
+    [
+      "a review that found problems took place",
+      () => [result(other, 13, { ...skeptical, result: "failed" })],
+      ["Build", "Land"],
+    ],
+    ["a build that failed is still ahead", () => [result(worker, 11, { result: "failed" })], all],
+    [
+      "a build that is partly done is still ahead",
+      () => [result(worker, 11, { result: "partial" })],
+      all,
+    ],
+    [
+      "a landing that does not say it worked is still ahead",
+      () => [result(worker, 11, { kind: "landing" })],
+      all,
+    ],
+    [
+      "a skipped phase is in the timeline instead",
+      () => [result(other, 13, { ...skeptical, result: "skipped" })],
+      ["Build", "Land"],
+    ],
+    ["a result from before the plan settles nothing", () => [result(worker, 9, {})], all],
+    [
+      "a late word on a finished version settles nothing",
+      () => [{ ...result(worker, 11, {}), outdated: true }],
+      all,
+    ],
+  ])("%s", (_, results, expected) => {
+    assert.deepEqual(ahead(...results()), expected);
+  });
+
+  it("keeps both of two reviews that one turn reports without a subject", () => {
+    const calm = result(other, 14, { kind: "review", name: "Calm review", result: "passed" });
+    const wanted = {
+      at: at(10),
+      phases: [
+        { name: "Skeptical review", kind: "review" },
+        { name: "Calm review", kind: "review" },
+      ],
+    } as const;
+    const first = result(other, 13, { ...skeptical, result: "failed" });
+    assert.deepEqual(stillPlanned(wanted, [first, calm]), []);
+    // A subject in the words of the other review's name is about something else.
+    const aside = { kind: "review", subject: "Skeptical review", result: "passed" } as const;
+    assert.deepEqual(
+      stillPlanned(wanted, [first, calm, result(other, 14, { ...aside, name: "Aside" })]),
+      [],
+    );
+    // The same review again replaces what the turn said before, and the usual name is no name.
+    const again = result(other, 15, { ...skeptical, name: "skeptical review", result: "partial" });
+    assert.deepEqual(stillPlanned(wanted, [first, calm, again]), [wanted.phases[0]]);
+    const plain = result(other, 16, { kind: "review", summary: "First" });
+    const usual = result(other, 17, { kind: "review", name: "Review", summary: "Second" });
+    const [phase] = phases({ runs: [other], results: [plain, usual] });
+    assert.deepEqual(
+      phase?.results.map(({ report }) => report.summary),
+      ["Second"],
+    );
+  });
+
+  it("follows corrections, and takes one of earlier work for no new work", () => {
+    const built = result(worker, 11, {});
+    const failed = result(other, 13, { result: "failed", correctsSequence: built.sequence });
+    assert.deepEqual(ahead(built), ["Skeptical review", "Land"]);
+    assert.deepEqual(ahead(built, failed), all);
+    const early = result(worker, 9, {});
+    assert.deepEqual(ahead(early, result(other, 13, { correctsSequence: early.sequence })), all);
+  });
+});
 
 const unfixedFindings = (results: PhaseResult[]) => openFindings(results).unfixed;
 

@@ -176,9 +176,27 @@ function workflowFixture() {
     parentId: initiatives[0]!.id,
     status: "done",
   });
+  const broken = group(21, {
+    kind: "goal",
+    name: "Keep the build small",
+    parentId: initiatives[0]!.id,
+    status: "done",
+    keepChecking: {
+      id: "watch",
+      revision: 0,
+      promise: "The build stays small.",
+      look: "The project",
+      until: "2099-01-01",
+      state: "wrong",
+      since: "2026-03-17",
+      answers: [],
+      days: [],
+      falseAlarms: [],
+    },
+  });
   const snapshot = {
     sequence: 1,
-    groups: [...initiatives, ...goals, done],
+    groups: [...initiatives, ...goals, done, broken],
     memberships: [
       ...[reviewer, unknown].map((member, index) => ({
         id: GroupMembershipId.make(`00000000-0000-4000-8000-00000000010${index + 2}`),
@@ -375,7 +393,8 @@ it("maps goal members and their latest runs, and filters initiatives by project"
   ).toEqual(initiatives.map(({ name }) => name));
   expect(
     [...canvas.element().querySelectorAll("[data-goal-title]")].map((node) => node.textContent),
-  ).toEqual(names);
+    // The one that no longer holds is not folded away with the finished one.
+  ).toEqual(names.toSpliced(3, 0, "Keep the build small"));
   const release = canvas.getByRole("region", { name: "Release workflow" });
   const goal = (name: string) => release.getByRole("region", { name });
   const override = goal("Build artifacts");

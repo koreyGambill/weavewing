@@ -1,6 +1,6 @@
-import type { OrchestrationV2ThreadProjection, TurnItemId } from "@weave/contracts";
+import type { OrchestrationV2ClientThreadProjection, TurnItemId } from "@weave/contracts";
 
-type Projection = OrchestrationV2ThreadProjection;
+type Projection = OrchestrationV2ClientThreadProjection;
 
 export interface V2ItemSupport {
   readonly item: Projection["turnItems"][number] | null;

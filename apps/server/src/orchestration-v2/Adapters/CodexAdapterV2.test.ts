@@ -3152,8 +3152,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect.each(["native", "ordinary"] as const)(
-    "resumes Codex without a prompt only for an existing conversation (%s)",
+  // regression: BW-4716 Stop and an orderly shutdown leave Codex's "The user interrupted the previous
+  // turn on purpose" in the history; with no text after it, the agent did not go on.
+  it.effect.each(["native", "ordinary", "restart"] as const)(
+    "tells Codex to go on when the user resumes a turn, and sends any other prompt as it is (%s)",
     (mode) =>
       Effect.gen(function* () {
         const nativeThreadId = `resume-${mode}`;
@@ -3179,7 +3181,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                         ...entry.frame,
                         params: {
                           ...entry.frame.params,
-                          input: [],
+                          input: [{ type: "text", text: CodexAdapterV2.CODEX_RESUME_PROMPT }],
                         },
                       },
                     }
@@ -3211,9 +3213,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const { message, ...resumeInput } = input;
         if (mode === "native")
           yield* harness.runtime.resumeTurn!({ ...resumeInput, messageId: message.messageId });
-        else yield* harness.runtime.startTurn(input);
+        else
+          yield* harness.runtime.startTurn(
+            mode === "restart"
+              ? { ...input, restartContinuationOfRunId: RunId.make("run:cut-by-restart") }
+              : input,
+          );
         yield* harness.firstTerminal;
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
+        assert.include(CodexAdapterV2.CODEX_RESUME_PROMPT, "the user pressed Resume");
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -14395,22 +14403,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const { rewind, delivered, awaitItem } = yield* runRewind({
           scenario: "codex-context-rewind-resume",
           resume: true,
-          entries: [...preamble([]), lookup(70_000)],
-        });
-        yield* awaitItem("lookup");
-        assert.equal(refusalOf(yield* rewind()), "message_not_rebuildable");
-        assert.isEmpty(delivered);
-      }).pipe(Effect.scoped, Effect.provide(layer)),
-    );
-
-    it.effect("refuses to rewind a turn whose message carries a numbered origin", () =>
-      Effect.gen(function* () {
-        // Replies resolve n="1" against the continuation's own messages, not this resent one.
-        const prompt = `<weave_origin n="1" from="thread" title="Parent">An agent, not the user.</weave_origin>\n\n${rewindPrompt}`;
-        const { rewind, delivered, awaitItem } = yield* runRewind({
-          scenario: "codex-context-rewind-numbered-origin",
-          prompt,
-          entries: [...preamble([{ type: "text", text: prompt }]), lookup(70_000)],
+          entries: [
+            ...preamble([{ type: "text", text: CodexAdapterV2.CODEX_RESUME_PROMPT }]),
+            lookup(70_000),
+          ],
         });
         yield* awaitItem("lookup");
         assert.equal(refusalOf(yield* rewind()), "message_not_rebuildable");

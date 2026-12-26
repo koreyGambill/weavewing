@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   CommandId,
@@ -369,10 +370,16 @@ export const GoalPendingLook = Schema.Struct({
   dueAt: IsoDateTime,
   /** Absent while it waits. */
   startedAt: Schema.optionalKey(IsoDateTime),
+  /** The user asked for this look, so the goal page says that it is under way. */
+  asked: Schema.optionalKey(Schema.Literal(true)),
   /** An agent reopened the goal while this doubt was open, and the user was told. */
   reopened: Schema.optionalKey(Schema.Boolean),
 });
 export type GoalPendingLook = typeof GoalPendingLook.Type;
+
+/** The check that the user was looking at when they decided. The server refuses it for any other. */
+const GoalCheckSeen = Schema.Struct({ id: GoalLookId, revision: NonNegativeInt });
+export type GoalCheckSeen = typeof GoalCheckSeen.Type;
 
 const KeepCheckingFields = {
   /** The one sentence that must stay true. */
@@ -396,6 +403,8 @@ export const MAX_GOAL_LOOK_DAYS = 14;
 export const GoalKeepChecking = Schema.Struct({
   /** New whenever the user starts it over, so nothing from before counts. */
   id: GoalLookId,
+  /** Counts the changes of its settings, and its pause. Nothing else makes a user's edit stale. */
+  revision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
   ...KeepCheckingFields,
   /** The goal's name when the user started this, so that a later rename changes no post about it. */
   goalName: Schema.optionalKey(Schema.String),
@@ -420,6 +429,77 @@ export const GoalKeepChecking = Schema.Struct({
   resumed: Schema.optionalKey(CalendarDate),
 });
 export type GoalKeepChecking = typeof GoalKeepChecking.Type;
+/** Names the check a decision is about, so that the server refuses it for a later one. */
+export const seenCheck = ({ id, revision }: GoalKeepChecking) => ({ id, revision });
+
+/** The answer that shows why a goal is red. */
+export const brokenFinding = ({ answers }: GoalKeepChecking) =>
+  answers.findLast(({ verdict }) => verdict === "wrong");
+
+/** What a watching agent found on a goal that no longer holds, as a message about it carries it. */
+export const GoalLookFinding = Schema.Struct({
+  sentence: GoalLookAnswer.fields.sentence,
+  evidence: GoalLookAnswer.fields.evidence,
+  /** What the user said must stay true. */
+  promise: KeepCheckingFields.promise,
+});
+export type GoalLookFinding = typeof GoalLookFinding.Type;
+
+/** The finding a goal shows now, or undefined while it holds. */
+export function goalLookFinding({
+  status,
+  keepChecking,
+}: {
+  readonly status: string | null;
+  readonly keepChecking?: GoalKeepChecking | undefined;
+}): GoalLookFinding | undefined {
+  if (status !== "done" || keepChecking?.state !== "wrong") return undefined;
+  const found = brokenFinding(keepChecking);
+  return (
+    found && {
+      sentence: found.sentence,
+      evidence: found.evidence,
+      promise: keepChecking.promise,
+    }
+  );
+}
+
+const COMPLETION_REPORT_KINDS = [
+  "implementation",
+  "review",
+  "test",
+  "landing",
+  "release",
+  "install",
+  "other",
+] as const;
+
+export const GoalPhaseName = TrimmedNonEmptyString.check(Schema.isMaxLength(40));
+const GoalReportKind = Schema.Literals([...COMPLETION_REPORT_KINDS, "design", "research"]);
+
+/** A phase an agent intends. It holds no state: only a recorded result takes it out of the plan. */
+export const GoalPlannedPhase = Schema.Struct({
+  name: GoalPhaseName,
+  kind: GoalReportKind,
+  /** Who is meant to do it, when that is not the agent at work. */
+  by: Schema.optionalKey(Schema.Literals(["fresh_agent", "other_model"])),
+});
+export type GoalPlannedPhase = typeof GoalPlannedPhase.Type;
+
+export const MAX_GOAL_PLANNED_PHASES = 8;
+const GoalPlannedPhases = Schema.Array(GoalPlannedPhase).check(
+  Schema.isMaxLength(MAX_GOAL_PLANNED_PHASES),
+);
+/** What an agent last said is ahead, and when. What has a result since is still in it. */
+export const GoalPlan = Schema.Struct({
+  at: IsoDateTime,
+  phases: GoalPlannedPhases,
+  /** Absent when an agent planned on its own. An agent's word for the user's wish is only a report. */
+  decidedBy: Schema.optionalKey(Schema.Literal("user")),
+  /** The user wants no plan here, so an agent may set one only when the user asks for it. */
+  cleared: Schema.optionalKey(Schema.Literal(true)),
+});
+export type GoalPlan = typeof GoalPlan.Type;
 
 export const Group = Schema.Struct({
   id: GroupId,
@@ -467,6 +547,8 @@ export const Group = Schema.Struct({
    * found stays. A client that cannot read it shows none.
    */
   keepChecking: ForwardCompatibleOptional(GoalKeepChecking),
+  /** Kept while Planned phases is off, when nothing shows it. */
+  plan: ForwardCompatibleOptional(GoalPlan),
   /** When and by whom a goal was last confirmed or updated. Absent until the first one. */
   confirmed: Schema.optionalKey(GroupConfirmation),
   createdAt: IsoDateTime,
@@ -497,8 +579,44 @@ export const GroupProjection = Schema.Struct({
   sequence: NonNegativeInt,
   groups: Schema.Array(Group),
   memberships: Schema.Array(GroupMembership),
+  /** The goals came with their plans, because Planned phases was on when the server sent them. */
+  goalPlans: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GroupProjection = typeof GroupProjection.Type;
+
+/** An older server ignores both fields, and an older app sends neither; either way the list is full. */
+export const GroupSubscribeInput = Schema.Struct({
+  /** The client can apply changes to the list it holds. */
+  changes: Schema.optionalKey(Schema.Literal(true)),
+  /** The sequence of the list it holds from before. Only with `changes`. */
+  afterSequence: Schema.optionalKey(NonNegativeInt),
+  /** That list has `goalPlans`. The server sends a full one when it no longer fits. */
+  goalPlans: Schema.optionalKey(Schema.Literal(true)),
+});
+export type GroupSubscribeInput = typeof GroupSubscribeInput.Type;
+
+/** What changed since `afterSequence`: new and changed rows as they are now, and the ids of gone ones. */
+export const GroupChanges = Schema.Struct({
+  kind: Schema.Literal("changes"),
+  afterSequence: NonNegativeInt,
+  sequence: NonNegativeInt,
+  groups: Schema.Array(Group),
+  memberships: Schema.Array(GroupMembership),
+  removedGroupIds: Schema.Array(GroupId),
+  removedMembershipIds: Schema.Array(GroupMembershipId),
+});
+export type GroupChanges = typeof GroupChanges.Type;
+
+/**
+ * Whatever has a `kind` is no full list. Changes that miss a field would otherwise pass for one, and
+ * the client would replace its list with the few rows in them.
+ */
+const FullGroupList = Schema.Struct({
+  ...GroupProjection.fields,
+  kind: Schema.optionalKey(Schema.Never),
+});
+export const GroupStreamItem = Schema.Union([GroupChanges, FullGroupList]);
+export type GroupStreamItem = typeof GroupStreamItem.Type;
 
 /**
  * Start a new thread in the group. With `parentThreadId` it also joins that thread's plain groups
@@ -548,22 +666,11 @@ export const GoalResultFile = Schema.Struct({
 export type GoalResultFile = typeof GoalResultFile.Type;
 export const MAX_GOAL_RESULT_FILES = 12;
 
-const COMPLETION_REPORT_KINDS = [
-  "implementation",
-  "review",
-  "test",
-  "landing",
-  "release",
-  "install",
-  "other",
-] as const;
-
-export const GoalPhaseName = TrimmedNonEmptyString.check(Schema.isMaxLength(40));
 const GoalEvidenceSubject = TrimmedNonEmptyString.check(Schema.isMaxLength(60));
 
 /** A report is an assertion by the event actor. A link or a successful result does not verify it. */
 export const GoalEvidenceReport = Schema.Struct({
-  kind: Schema.Literals([...COMPLETION_REPORT_KINDS, "design", "research"]),
+  kind: GoalReportKind,
   /** What the phase is called, shown instead of its kind, such as "Skeptical review". */
   name: Schema.optionalKey(GoalPhaseName),
   /** What it shows, such as "Phone screens". A newer report on the same subject replaces it. */
@@ -817,12 +924,28 @@ export const GoalPhase = Schema.Struct({
 });
 export type GoalPhase = typeof GoalPhase.Type;
 
+/** What a phase is called when its agent gave it no name. */
+export const GOAL_PHASE_LABEL: Record<GoalPhaseKind, string> = {
+  implementation: "Build",
+  review: "Review",
+  test: "Test",
+  design: "Design",
+  research: "Research",
+  landing: "Land",
+  release: "Release",
+  install: "Install",
+  other: "Work",
+  you: "You",
+};
+
 /**
  * The newest phases, newest first. `earlier` counts the ones a larger limit would add, and `more`
  * says that turns older still were left out of all of them.
  */
 export const GoalPhases = Schema.Struct({
   phases: Schema.Array(GoalPhase),
+  /** What is planned and has no result yet, in order. Absent without a plan or with plans off. */
+  planned: Schema.optionalKey(Schema.Array(GoalPlannedPhase)),
   earlier: NonNegativeInt,
   more: Schema.Boolean,
 });
@@ -879,6 +1002,14 @@ export const GroupCommand = Schema.Union([
     ...GroupTarget,
     purpose: GoalPurpose,
   }),
+  /** Replaces the goal's plan with what is ahead now. An empty list clears it. */
+  Schema.Struct({
+    type: Schema.Literal("group.set-plan"),
+    ...GroupTarget,
+    phases: GoalPlannedPhases,
+    /** An agent says that the user asked for this. */
+    decidedBy: Schema.optionalKey(Schema.Literal("user")),
+  }),
   GoalReviewOfferCommand,
   GoalReviewWithdrawCommand,
   /** From the user alone. */
@@ -889,19 +1020,34 @@ export const GroupCommand = Schema.Union([
     answer: GoalReviewAnswer,
   }),
   /**
-   * From the user alone, like the two below. Starts the daily look at a finished goal. With the
+   * From the user alone, like the three below. Starts the daily look at a finished goal. With the
    * same promise, look and results it only moves the end of a running one; otherwise it starts over.
+   * `seen` is null when the user saw no check.
    */
   Schema.Struct({
     type: Schema.Literal("group.keep-checking"),
     ...GroupTarget,
     ...KeepCheckingFields,
+    seen: Schema.NullOr(GoalCheckSeen),
   }),
-  Schema.Struct({ type: Schema.Literal("group.stop-checking"), ...GroupTarget }),
+  Schema.Struct({
+    type: Schema.Literal("group.stop-checking"),
+    ...GroupTarget,
+    seen: GoalCheckSeen,
+  }),
+  /** Looks at the goal once more without waiting for the daily time. */
+  Schema.Struct({
+    type: Schema.Literal("group.check-now"),
+    ...GroupTarget,
+    seen: GoalCheckSeen,
+  }),
   /** Says that a goal found wrong is well, and why. */
   Schema.Struct({
     type: Schema.Literal("group.false-alarm"),
     ...GroupTarget,
+    seen: GoalCheckSeen,
+    /** The look whose answer the user calls false. */
+    finding: GoalLookId,
     reason: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
   }),
   Schema.Struct({
@@ -1076,6 +1222,8 @@ export const GroupCommandResult = Schema.Struct({
   ticketReminder: Schema.optionalKey(Schema.String),
   /** After link_ticket, when the goal does not hold the link that was sent. */
   ticketLink: Schema.optionalKey(Schema.String),
+  /** After set-plan: the names of the plan this one took the place of. */
+  replacedPlan: Schema.optionalKey(Schema.Array(GoalPhaseName)),
   /** After a goal was reopened: the goals still blocked on it, to bring up to date. */
   waitingGoals: Schema.optionalKey(Schema.String),
 });
@@ -1144,6 +1292,8 @@ export const GroupHistoryPage = Schema.Struct({
   evidenceFor: Schema.optionalKey(GoalCompletionRef),
   entries: Schema.Array(GroupHistoryEntry),
   nextBeforeSequence: Schema.NullOr(NonNegativeInt),
+  /** As in `GroupProjection`. */
+  goalPlans: Schema.optionalKey(Schema.Literal(true)),
 });
 export type GroupHistoryPage = typeof GroupHistoryPage.Type;
 
@@ -1195,8 +1345,14 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "checking-until-past",
     "checking-results-missing",
     "checking-already",
+    "checking-started",
+    "checking-stopped",
+    "checking-restarted",
+    "checking-changed",
+    "checking-new-finding",
     "checking-not-found",
     "checking-not-wrong",
+    "checking-under-way",
     "document-link-conflict",
     "document-link-already-attached",
     "document-link-limit",
@@ -1216,6 +1372,10 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "lead-must-be-top-level",
     "goal-uses-initiative-lead",
     "goal-not-open",
+    "plans-off",
+    "plan-names",
+    "plan-recorded",
+    "plan-cleared",
     "goal-required",
     "cycle",
     "invalid-status",
@@ -1291,8 +1451,20 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Choose a results folder or file that exists, by its full path.";
       case "checking-already":
         return "This goal is already being checked.";
+      case "checking-started":
+        return "A check of this goal was started in the meantime, so nothing was changed.";
+      case "checking-stopped":
+        return "This check was stopped in the meantime, so nothing was changed.";
+      case "checking-restarted":
+        return "This check was started over in the meantime, so nothing was changed.";
+      case "checking-changed":
+        return "This check was changed in the meantime, so nothing was changed now.";
+      case "checking-new-finding":
+        return "A newer look has answered in the meantime, so nothing was changed. Read what it found first.";
       case "checking-not-found":
         return "This goal is not being checked.";
+      case "checking-under-way":
+        return "A look at this goal is already under way or waiting.";
       case "checking-not-wrong":
         return "Nothing is reported wrong on this goal now.";
       case "evidence-attachment":
@@ -1333,6 +1505,14 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "The thread is no longer in this arc, goal or folder.";
       case "goal-required":
         return "This action requires a goal.";
+      case "plans-off":
+        return "Planned phases is off on this machine. Turn it on in its Settings → Labs.";
+      case "plan-names":
+        return "Give each planned phase a name of its own.";
+      case "plan-recorded":
+        return 'A phase in this list already has its result. Leave it out, or give a repeat a new name, such as "Second review".';
+      case "plan-cleared":
+        return "The user cleared this goal's plan. Plan it again only if the user asked for that, and then pass decidedBy 'user'.";
       case "goal-not-open":
         return "The goal must be open in this environment.";
       case "goal-uses-initiative-lead":

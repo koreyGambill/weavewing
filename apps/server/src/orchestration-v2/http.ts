@@ -260,6 +260,7 @@ export const layer = HttpApiBuilder.group(
               compactTurnItems: args.query.compactTurnItems === "1",
               dedupeBodies: args.query.dedupeBodies === "1",
               compactIds: args.query.compactIds === "1",
+              compactNodes: args.query.compactNodes === "1",
             }),
           };
         }),
