@@ -1846,7 +1846,7 @@ export const layer = Layer.effect(
               ? {
                   kind: "wake" as const,
                   detail: reason?.text ?? active.title,
-                  ...(reason?.threadId === undefined ? {} : { threadId: reason.threadId }),
+                  ...(reason?.threadId === undefined ? {} : { awaitedThreadId: reason.threadId }),
                 }
               : {
                   kind: "scheduled-task" as const,

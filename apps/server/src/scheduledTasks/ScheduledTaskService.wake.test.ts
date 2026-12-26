@@ -717,7 +717,7 @@ it.effect.each([
       expect((yield* Ref.get(f.sends))[0]?.origin).toEqual({
         kind: "wake",
         detail,
-        threadId: "thread:child",
+        awaitedThreadId: "thread:child",
       });
     }).pipe(Effect.provide(f.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

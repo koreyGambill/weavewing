@@ -147,7 +147,7 @@ export function renderTurnOriginText(
     from: origin.kind,
     event,
     title,
-    thread: origin.kind === "wake" ? origin.threadId : sender?.threadId,
+    thread: origin.kind === "wake" ? origin.awaitedThreadId : sender?.threadId,
     environment:
       sender?.environmentId === receivingEnvironmentId ? undefined : sender?.environmentId,
     reply: origin.kind === "thread" ? origin.reply : undefined,

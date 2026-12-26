@@ -191,9 +191,9 @@ export const TurnOrigin = Schema.Union([
     detail: Schema.String,
     /**
      * The thread whose end the wake waited for, which `detail` names only by its title. Absent for
-     * other wakes and from older servers.
+     * other wakes and from older servers. Not `threadId`, by which clients know a sender.
      */
-    threadId: Schema.optionalKey(ThreadId),
+    awaitedThreadId: Schema.optionalKey(ThreadId),
   }),
   Schema.Struct({ kind: Schema.Literal("system"), event: Schema.String }),
 ]);

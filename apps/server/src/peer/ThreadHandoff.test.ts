@@ -510,7 +510,7 @@ it.effect("cleans the senders a hostile source names, whatever it sent", () =>
       { kind: "system", event: "review\u200b answer" },
       { kind: "scheduled-task", title: `Nightly\u202e${"x".repeat(300)}` },
       { kind: "scheduled-task", title: "Audit", writtenBy: "agent" },
-      { kind: "wake", detail: "Wake\u0007", threadId: ThreadId.make("thread:awaited") },
+      { kind: "wake", detail: "Wake\u0007", awaitedThreadId: ThreadId.make("thread:awaited") },
     ];
     const { targetThreadId } = yield* handoff.receive(
       { ...input, messages: sent.map((origin) => ({ ...input.messages[0], origin })) },

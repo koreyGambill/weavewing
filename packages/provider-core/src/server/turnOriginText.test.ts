@@ -43,7 +43,7 @@ describe("renderTurnOriginText", () => {
       '<weave_origin n="1" from="wake" event="fired" title="checks passed">Weavewing, not the user.</weave_origin>\n\nbody',
     ],
     [
-      { kind: "wake", detail: "thread “Price list” finished", threadId: thread.threadId },
+      { kind: "wake", detail: "thread “Price list” finished", awaitedThreadId: thread.threadId },
       '<weave_origin n="1" from="wake" event="fired" title="thread “Price list” finished" thread="thread:source">Weavewing, not the user.</weave_origin>\n\nbody',
     ],
     [
@@ -115,7 +115,7 @@ describe("renderTurnOriginText", () => {
       {
         kind: "wake",
         detail: `thread “${boundedTitle(title)}” finished`,
-        threadId: thread.threadId,
+        awaitedThreadId: thread.threadId,
       },
       "body",
       receiver,
