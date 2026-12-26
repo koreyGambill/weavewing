@@ -8332,6 +8332,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               },
             });
           }
+          if (
+            context.tokenUsage === undefined &&
+            context.contextUsageReported &&
+            context.contextUsage !== null
+          ) {
+            const { usedTokens, maxTokens } = context.contextUsage;
+            context.tokenUsage = {
+              usedTokens,
+              ...(maxTokens === undefined ? {} : { maxTokens }),
+              updatedAt: DateTime.formatIso(now),
+            };
+          }
           const turn = providerTurnPayload(context, settledStatus, now);
           yield* Ref.update(providerTurns, (current) => {
             const updated = new Map(current);
