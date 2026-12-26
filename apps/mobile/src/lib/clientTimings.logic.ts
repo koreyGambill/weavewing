@@ -6,21 +6,23 @@ const RECENT_TAP_MS = 2_000;
 const IMPLAUSIBLE_MS = 60_000;
 
 /** All that is recorded. `start` is a `performance.now()` time, `duration` is in milliseconds. */
-interface Timing {
+export interface Timing {
   readonly name: "mobile.input.slow" | "mobile.frame.long" | "mobile.thread.open";
   readonly start: number;
   readonly duration: number;
   readonly loaded?: "full" | "resumed";
 }
-type Opening = Pick<Timing, "start" | "loaded"> & { readonly key: string; readonly shown?: number };
+type Opening = Pick<Timing, "start" | "loaded"> & { readonly shown?: number };
 type Entry = Pick<PerformanceEntry, "entryType" | "name" | "startTime" | "duration">;
 
-export function clientTimings() {
-  let timings: Array<Timing> = [];
+/** Collects timings while a thread is open on a server that records them, each for that server. */
+export function clientTimings<Server extends string>() {
+  let timings: Array<Timing & { readonly server: Server }> = [];
   let lastTap = -Infinity;
+  let open: { readonly server: Server; readonly key: string } | null = null;
   let opening: Opening | null = null;
   const add = (timing: Timing) => {
-    if (timing.duration < IMPLAUSIBLE_MS) timings.push(timing);
+    if (open && timing.duration < IMPLAUSIBLE_MS) timings.push({ ...timing, server: open.server });
   };
   return {
     addEntry({ entryType, name, startTime: start, duration }: Entry) {
@@ -34,30 +36,45 @@ export function clientTimings() {
     noteTap(time: number) {
       lastTap = time;
     },
-    openThread(key: string, time: number) {
-      opening = { key, start: time - lastTap <= RECENT_TAP_MS ? lastTap : time };
+    /** `server` is null when the thread's server does not record. */
+    openThread(server: Server | null, key: string, time: number) {
+      open = server === null ? null : { server, key };
+      opening = open && { start: time - lastTap <= RECENT_TAP_MS ? lastTap : time };
     },
     /** Ends once its messages are laid out and the server has answered, in either order. */
     updateThread(key: string, update: Pick<Opening, "shown" | "loaded">) {
-      if (opening?.key !== key) return;
+      if (open?.key !== key || opening === null) return;
       opening = { ...update, ...opening };
       const { start, shown, loaded } = opening;
       if (shown === undefined || loaded === undefined) return;
       opening = null;
       add({ name: "mobile.thread.open", start, duration: shown - start, loaded });
     },
-    dropThread() {
+    /** Another thread can already be open when this one is left. */
+    closeThread(key: string) {
+      if (open?.key === key) open = opening = null;
+    },
+    /** The app went to the background, which would count as a wait. */
+    interrupt() {
       opening = null;
     },
-    /** Every opened thread, and the longest of the rest. */
+    /** By server: every opened thread, and the longest of the rest. */
     take() {
       const taken = timings.sort((left, right) => right.duration - left.duration);
       timings = [];
-      return taken.filter(
-        ({ name }, index) =>
-          name === "mobile.thread.open" ||
-          taken.slice(0, index).filter((longer) => longer.name === name).length < KEPT_PER_KIND,
-      );
+      return [...new Set(taken.map(({ server }) => server))].map((server) => {
+        const own = taken.filter((timing) => timing.server === server);
+        const longest = (name: Timing["name"]) =>
+          own.filter((timing) => timing.name === name).slice(0, KEPT_PER_KIND);
+        return {
+          server,
+          timings: [
+            ...own.filter(({ name }) => name === "mobile.thread.open"),
+            ...longest("mobile.input.slow"),
+            ...longest("mobile.frame.long"),
+          ],
+        };
+      });
     },
   };
 }

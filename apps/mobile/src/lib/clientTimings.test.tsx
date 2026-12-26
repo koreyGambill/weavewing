@@ -9,7 +9,7 @@ import { installClientTimings, useThreadOpenTiming, useThreadShownTiming } from 
 
 const mocks = vi.hoisted(() => ({
   appState: undefined as ((state: string) => void) | undefined,
-  paired: [] as Array<string>,
+  recording: new Set<string>(),
   connected: new Set<string>(),
 }));
 vi.mock("react-native", () => ({
@@ -22,11 +22,11 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("./uuid", () => ({ randomHex: (bytes: number) => "ab".repeat(bytes) }));
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: AtomRegistry.make() }));
-vi.mock("../connection/catalog", () => ({
-  environmentCatalog: {
-    get catalogValueAtom() {
-      return Atom.make({ entries: new Map(mocks.paired.map((id) => [id, {}])) });
-    },
+vi.mock("../state/server", () => ({
+  serverEnvironment: {
+    // An older server's settings do not have it.
+    settingsValueAtom: (id: string) =>
+      Atom.make(mocks.recording.has(id) ? { recordPhoneTimings: true } : {}),
   },
 }));
 vi.mock("../state/session", () => ({
@@ -46,7 +46,11 @@ vi.mock("../state/session", () => ({
 afterEach(() => vi.unstubAllGlobals());
 
 const observe = vi.fn();
+let report: ((list: { readonly getEntries: () => ReadonlyArray<object> }) => void) | undefined;
 class Observer {
+  constructor(callback: typeof report) {
+    report = callback;
+  }
   observe = observe;
   disconnect() {}
 }
@@ -57,18 +61,22 @@ function Thread({ environmentId, id }: { readonly environmentId: string; readonl
   return null;
 }
 
-/** Opens a thread, puts the app in the background and returns where its time was sent. */
-function sentTo(environmentId: string, id: string) {
-  const request = vi.fn(() => Promise.resolve(new Response()));
+const wait = { entryType: "event", name: "touchend", startTime: 1, duration: 500 };
+
+/** Opens a thread, taps slowly, puts the app in the background and returns where times were sent. */
+function sentTo(environmentId: string, id: string, meanwhile = () => {}) {
+  const request = vi.fn((_url: string) => Promise.resolve(new Response()));
   vi.stubGlobal("PerformanceObserver", Observer);
   vi.stubGlobal("fetch", request);
   const stop = installClientTimings();
   const root = createRoot(document.createElement("div"));
   act(() => root.render(<Thread environmentId={environmentId} id={id} />));
+  report?.({ getEntries: () => [wait] });
+  meanwhile();
   mocks.appState?.("background");
   act(() => root.unmount());
   stop();
-  return request.mock.calls.map(([url]: ReadonlyArray<unknown>) => url);
+  return request.mock.calls.map(([url]) => url);
 }
 
 it("only leaves the timings out when the phone cannot measure", () => {
@@ -79,18 +87,24 @@ it("only leaves the timings out when the phone cannot measure", () => {
   });
   vi.stubGlobal("PerformanceObserver", Observer);
   expect(() => installClientTimings()()).not.toThrow();
+  mocks.recording = mocks.connected = new Set(["one"]);
+  const broken = () => vi.stubGlobal("fetch", undefined);
+  expect(() => sentTo("one", "a", broken)).not.toThrow();
 });
 
-it("sends times to the first paired server only, and never those of another one's threads", () => {
-  mocks.paired = ["first", "second"];
-  mocks.connected = new Set(["first", "second"]);
-  expect(sentTo("first", "a")).toEqual([
-    "https://first.example.test/api/observability/v1/local-traces",
-  ]);
-  expect(sentTo("second", "b")).toEqual([]);
-  mocks.connected = new Set(["second"]);
-  expect(sentTo("first", "c")).toEqual([]);
-  // Not later either, once the server is back.
-  mocks.connected = new Set(["first"]);
-  expect(sentTo("second", "d")).toEqual([]);
+it("sends a thread's times to its own server, and only while that server records them", () => {
+  const one = "https://one.example.test/api/observability/v1/local-traces";
+  const two = "https://two.example.test/api/observability/v1/local-traces";
+  mocks.connected = new Set(["one", "two"]);
+  mocks.recording = new Set(["one"]);
+  expect(sentTo("one", "a")).toEqual([one]);
+  expect(sentTo("two", "b")).toEqual([]);
+  mocks.recording = new Set(["one", "two"]);
+  expect(sentTo("two", "c")).toEqual([two]);
+  // Turned off, or disconnected, before anything was sent: nothing goes out, not later either.
+  expect(sentTo("one", "d", () => mocks.recording.delete("one"))).toEqual([]);
+  mocks.recording.add("one");
+  expect(sentTo("one", "e", () => mocks.connected.delete("one"))).toEqual([]);
+  mocks.connected.add("one");
+  expect(sentTo("two", "f")).toEqual([two]);
 });

@@ -3,51 +3,60 @@ import * as Option from "effect/Option";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 
-import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../state/atom-registry";
+import { serverEnvironment } from "../state/server";
 import { environmentSession } from "../state/session";
 import { clientTimings, timingsBody } from "./clientTimings.logic";
 import { randomHex } from "./uuid";
 
-const timings = clientTimings();
+const timings = clientTimings<EnvironmentId>();
 
-/**
- * The one server that may hold the timings: the first the user paired. Threads on any other are not
- * recorded, and while it is not connected the timings are dropped.
- */
-const timingsEnvironment = () =>
-  appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys().next().value ?? null;
+/** Measuring must never get in the app's way, so an error only leaves something out. */
+function attempt<A>(run: () => A): A | undefined {
+  try {
+    return run();
+  } catch {
+    return undefined;
+  }
+}
 
+/** Off unless the user turned it on for that server; an older server does not have the setting. */
+const records = (environmentId: EnvironmentId) =>
+  appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.recordPhoneTimings ===
+  true;
+
+/** Sends each server its own timings. They are dropped when it is not connected or stopped recording. */
 function write() {
-  const taken = timings.take();
-  const environmentId = timingsEnvironment();
-  if (environmentId === null || taken.length === 0) return;
-  const connection = Option.getOrNull(
-    appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(environmentId)),
-  );
-  if (!connection?.httpAuthorization) return;
-  // This address keeps them on that server; one that does not know it refuses them.
-  void fetch(new URL("/api/observability/v1/local-traces", connection.httpBaseUrl).href, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${connection.httpAuthorization.token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(timingsBody(taken, Date.now() - performance.now(), randomHex)),
-  }).catch(() => undefined);
+  for (const { server, timings: taken } of timings.take()) {
+    const connection = Option.getOrNull(
+      appAtomRegistry.get(environmentSession.preparedConnectionValueAtom(server)),
+    );
+    if (!connection?.httpAuthorization || !records(server)) continue;
+    // This address only writes to that server's trace file; it never forwards.
+    void fetch(new URL("/api/observability/v1/local-traces", connection.httpBaseUrl).href, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${connection.httpAuthorization.token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(timingsBody(taken, Date.now() - performance.now(), randomHex)),
+    }).catch(() => undefined);
+  }
 }
 
 export const noteTap = () => timings.noteTap(performance.now());
 
 function start() {
-  const observer = new PerformanceObserver((list) => list.getEntries().forEach(timings.addEntry));
+  const observer = new PerformanceObserver((list) =>
+    attempt(() => list.getEntries().forEach(timings.addEntry)),
+  );
   observer.observe({ type: "event", durationThreshold: 100 } as PerformanceObserverInit);
   observer.observe({ type: "longtask" });
-  const timer = setInterval(write, 60_000);
+  const timer = setInterval(() => attempt(write), 60_000);
   const subscription = AppState.addEventListener("change", (state) => {
     if (state !== "background") return;
-    timings.dropThread();
-    write();
+    timings.interrupt();
+    attempt(write);
   });
   return () => {
     observer.disconnect();
@@ -56,14 +65,7 @@ function start() {
   };
 }
 
-/** Runs while the app starts, so an error here only leaves the timings out. */
-export function installClientTimings(): () => void {
-  try {
-    return start();
-  } catch {
-    return () => undefined;
-  }
-}
+export const installClientTimings = (): (() => void) => attempt(start) ?? (() => undefined);
 
 /** Times a thread from the tap that opened it until its messages are laid out. */
 export function useThreadOpenTiming(
@@ -73,9 +75,10 @@ export function useThreadOpenTiming(
 ) {
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- starts a measurement outside React when another thread is opened
   useEffect(() => {
-    if (key === null || environmentId !== timingsEnvironment()) return;
-    timings.openThread(key, performance.now());
-    return timings.dropThread;
+    if (environmentId === null || key === null) return;
+    const server = attempt(() => records(environmentId)) ? environmentId : null;
+    timings.openThread(server, key, performance.now());
+    return () => timings.closeThread(key);
   }, [environmentId, key]);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- hands the server's answer to the measurement
   useEffect(() => {

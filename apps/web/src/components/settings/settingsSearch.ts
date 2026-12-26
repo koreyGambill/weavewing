@@ -1034,6 +1034,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["telemetry analytics usage data tracking legal opt out"],
   },
   {
+    id: "phone-timings",
+    title: "Record how fast the phone responds",
+    to: "/settings/diagnostics",
+    targetId: "phone-timings",
+    scope: "environment",
+    searchTerms: ["phone app mobile performance speed waits slow taps timings"],
+  },
+  {
     id: "telemetry-export",
     title: "OpenTelemetry export",
     to: "/settings/diagnostics",

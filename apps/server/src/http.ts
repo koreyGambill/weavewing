@@ -52,6 +52,7 @@ import {
   withAuthenticatedBodyLimit,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as ServerSettings from "./serverSettings.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "./scheduledTasks/ScheduledTaskService.ts";
 import {
   browserApiCorsAllowedHeaders,
@@ -366,7 +367,6 @@ class DecodeOtlpTraceRecordsError extends Schema.TaggedError<DecodeOtlpTraceReco
 ) {}
 
 const recordClientTraces = Effect.gen(function* () {
-  yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
   const request = yield* HttpServerRequest.HttpServerRequest;
   const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
   const bodyJson = cast<unknown, OtlpTracer.TraceData>(
@@ -387,6 +387,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
   "POST",
   OTLP_TRACES_PROXY_PATH,
   Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
     const bodyJson = yield* recordClientTraces;
     const config = yield* ServerConfig.ServerConfig;
     const otlpTracesUrl = config.otlpTracesUrl;
@@ -428,12 +429,21 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
   ),
 );
 
-/** Writes to this server's trace file and never forwards. A server without it answers 404. */
+/** Writes to this server's trace file, never forwards, and takes nothing while the setting is off. */
 export const layerLocalTracesRoute = HttpRouter.add(
   "POST",
   LOCAL_TRACES_PATH,
-  recordClientTraces.pipe(
-    Effect.as(HttpServerResponse.empty({ status: 204 })),
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const { getSettings } = yield* ServerSettings.ServerSettingsService;
+    const records = yield* getSettings.pipe(
+      Effect.map((settings) => settings.recordPhoneTimings),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!records) return HttpServerResponse.empty({ status: 404 });
+    yield* recordClientTraces;
+    return HttpServerResponse.empty({ status: 204 });
+  }).pipe(
     Effect.catchTags({
       EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
       EnvironmentInternalError: HttpServerRespondable.toResponse,

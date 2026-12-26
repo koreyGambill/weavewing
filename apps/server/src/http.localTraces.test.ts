@@ -20,6 +20,7 @@ import * as ServerHttp from "./http.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import * as ServerSettings from "./serverSettings.ts";
 
 const recorded: Array<string> = [];
 const forwarded: Array<string> = [];
@@ -48,6 +49,7 @@ const layerServices = Layer.mergeAll(
   layerAuth,
   layerConfig.pipe(Layer.provide(layerNode)),
   OtlpSerialization.layerJson,
+  ServerSettings.layerTest(),
   Layer.succeed(BrowserTraceCollector.BrowserTraceCollector, {
     record: (records) => Effect.sync(() => void recorded.push(...records.map((r) => r.name))),
   }),
@@ -87,7 +89,7 @@ const body = (name: string) => ({
   ],
 });
 
-it.live("writes local traces to this server only, even when other traces are exported", () =>
+it.live("writes local traces to this server only, and only while the user allows it", () =>
   Effect.gen(function* () {
     const context = yield* Layer.build(
       HttpRouter.serve(layerRoutes, { disableLogger: true, disableListenLog: true }).pipe(
@@ -105,6 +107,12 @@ it.live("writes local traces to this server only, even when other traces are exp
     const { token } = yield* auth.issueSession({});
     const reader = yield* auth.issueSession({ scopes: [AuthOrchestrationReadScope] });
 
+    // Off by default.
+    expect(yield* post("local-traces", token)).toBe(404);
+    expect(recorded).toEqual([]);
+    yield* Context.get(context, ServerSettings.ServerSettingsService).updateSettings({
+      recordPhoneTimings: true,
+    });
     expect(yield* post("local-traces", token)).toBe(204);
     expect(yield* post("local-traces", null)).toBe(401);
     expect(yield* post("local-traces", reader.token)).toBe(403);

@@ -120,7 +120,9 @@ the Windows home, not the one in WSL.
 
 #### Waits in the phone app
 
-The phone app records three kinds of span:
+Off by default. Turn it on for one environment under Settings > Diagnostics, with "Record how fast the
+phone responds" (`recordPhoneTimings`). The phone app then records three kinds of span while a thread of
+that environment is open:
 
 - `mobile.thread.open`: from the tap that opened a thread until its messages are laid out. Without a
   tap in the last 2 seconds, as from a notification, it starts when the thread opens. `weave.loaded`
@@ -134,11 +136,11 @@ The phone app records three kinds of span:
 Every opened thread is kept, and the ten longest of the other two per minute. An opening that the
 user leaves, or that the app's background interrupts, isn't recorded.
 
-The app sends them every minute, and when it goes to the background, to one server only: the first the
-phone was paired with. They are in that server's trace file, with `service.name` set to
-`weave-mobile`. A desktop app with an extra WSL backend counts as two servers. Threads on any other
-server aren't timed. The timings are dropped when that server isn't connected or doesn't know their
-address yet.
+The app sends them every minute, and when it goes to the background, to the environment whose thread
+was open. They are in that environment's trace file, with `service.name` set to `weave-mobile`. While
+no thread is open, or one from an environment that doesn't record, nothing is recorded. The timings are
+dropped when the environment isn't connected. Turning the setting off takes effect at once: the server
+refuses what still arrives.
 
 The spans hold a kind, a time, a length and how the thread was loaded, and nothing else: no text,
 title, thread id, path or version of the app. Unlike the other spans, they arrive at an address that
