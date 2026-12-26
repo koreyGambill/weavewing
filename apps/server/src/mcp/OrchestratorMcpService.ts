@@ -118,10 +118,11 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
   isChildThread,
+  isProviderNativeSubagentThread,
 } from "@weave/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@weave/shared/model";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
+import { latestExecutedRun, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@weave/shared/threadPullRequests";
@@ -230,6 +231,7 @@ import {
 } from "../checkpointing/CheckpointDrift.ts";
 import {
   OrchestratorApprovalWaitingError,
+  STOPPED_TO_SEND_REASON,
   runForSourcePoint,
 } from "../orchestration-v2/Orchestrator.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
@@ -1826,12 +1828,64 @@ const make = Effect.gen(function* () {
       source = yield* loadSource;
     }
     const run = runForSourcePoint(source, point);
-    if (run === null || !isForkableSourceRunStatus(run.status)) {
+    if (run === null) {
+      const lastRun = latestExecutedRun(source.runs);
+      let continueHint = "";
+      if (
+        selector.threadId !== undefined &&
+        point.type === "latest_stable" &&
+        lastRun !== null &&
+        (lastRun.status === "interrupted" ||
+          lastRun.status === "cancelled" ||
+          lastRun.status === "failed") &&
+        isChildThread(
+          { environmentId: scope.environmentId, threadId: scope.thread.threadId },
+          undefined,
+          source.thread,
+        ) &&
+        !isProviderNativeSubagentThread(source.thread)
+      ) {
+        const items = yield* threadManagement
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunId: lastRun.id,
+            turnItemTypes: ["run_interrupt_request", "system_notice"],
+          })
+          .pipe(
+            Effect.map(({ turnItems }) => turnItems),
+            Effect.orElseSucceed((): ReadonlyArray<OrchestrationV2TurnItem> => []),
+          );
+        const request = items.find(
+          (
+            item,
+          ): item is Extract<OrchestrationV2TurnItem, { readonly type: "run_interrupt_request" }> =>
+            item.type === "run_interrupt_request",
+        );
+        const recoveryId = IdAllocator.derive.runSignalTurnItem({
+          runId: lastRun.id,
+          signal: "server-recovery",
+        });
+        const knownNonUserStop =
+          request === undefined
+            ? lastRun.status === "failed" || items.some((item) => item.id === recoveryId)
+            : request.message === STOPPED_TO_SEND_REASON ||
+              request.message === agentStopReason(undefined) ||
+              request.message.startsWith(agentStopReason(""));
+        continueHint =
+          request?.byUserAt !== undefined
+            ? " The user asked to stop this helper. Ask the user before you continue it."
+            : knownNonUserStop
+              ? " Its last turn was stopped. To continue it with its context, send it a message with `weave_thread_send`."
+              : " The stop's source is unknown. Ask the user before you continue it.";
+      }
       return yield* failure(
         "run_not_found",
-        run === null
-          ? `Thread ${threadId} has no finished turn at that context point.`
-          : `Run ${run.id} is ${run.status}; context can only start from a finished turn.`,
+        `Thread ${threadId} has no finished turn at that context point.${continueHint}`,
+      );
+    }
+    if (!isForkableSourceRunStatus(run.status)) {
+      return yield* failure(
+        "run_not_found",
+        `Run ${run.id} is ${run.status}; context can only start from a finished turn.`,
       );
     }
     const checkpoint = source.checkpoints.find((candidate) => candidate.id === run.checkpointId);
