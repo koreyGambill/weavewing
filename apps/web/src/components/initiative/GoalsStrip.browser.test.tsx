@@ -2694,6 +2694,40 @@ it.effect("says who confirmed a goal and confirms a stale one", () =>
 );
 
 it.effect(
+  "offers to close an arc without tickets once its goals are finished, and again after a reopen",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.acquireDisposable(setup());
+      yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
+      yield* Effect.promise(async () => {
+        await openArcSummary();
+        const banner = page.getByRole("status").filter({ hasText: "Close this arc?" });
+        const summary = arcPage().getByRole("button", { name: "Improve navigation", exact: true });
+        const act = async (goal: string, action: string) => {
+          await page.getByRole("button", { name: "All arcs" }).click();
+          await arcRow(goal).click();
+          await goalAction(goal, action);
+          await summary.click();
+          await expect.element(arcHeading("Improve navigation")).toBeVisible();
+        };
+        await act("First goal", "Mark done");
+        await expect.element(banner).not.toBeInTheDocument();
+        await act("Other goal", "Drop");
+        await expect
+          .element(banner.getByText("Every goal is finished. Close this arc?"))
+          .toBeVisible();
+        await banner.getByRole("button", { name: "Not yet" }).click();
+        await expect.element(banner).not.toBeInTheDocument();
+        await act("Other goal", "Reopen");
+        await expect.element(banner).not.toBeInTheDocument();
+        await act("Other goal", "Drop");
+        await expect.element(banner).toBeVisible();
+        expect(fixture.ticketStates).not.toHaveBeenCalled();
+      });
+    }),
+);
+
+it.effect(
   "offers to close once every ticket and goal is done, until Not yet, a new link or a reopen",
   () =>
     Effect.gen(function* () {

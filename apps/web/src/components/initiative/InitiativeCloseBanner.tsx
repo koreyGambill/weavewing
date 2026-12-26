@@ -15,8 +15,8 @@ import { groupTicketStates, useGoalMutation } from "./state";
 const DismissedSignature = Schema.NullOr(Schema.String);
 
 /**
- * Offers to close an open initiative once every ticket linked to it or its goals is done and every
- * goal is done or dropped.
+ * Offers to close an open initiative once every goal is done or dropped and every ticket linked to
+ * it or its goals, if there are any, is done.
  */
 export function InitiativeCloseBanner({
   environmentId,
@@ -30,13 +30,13 @@ export function InitiativeCloseBanner({
   const mutation = useGoalMutation(environmentId);
   const canRead = useAtomValue(groupTicketStates.permissionAtom(environmentId));
   const open = initiative.status !== "done";
+  const goalsFinished = goals.every(({ status }) => goalFinished(status));
+  const hasTickets = [initiative, ...goals].some(({ trackerLinks }) =>
+    trackerLinks.some(({ target }) => target === "ticket"),
+  );
   // Asking the tracker takes a while, so it waits until the answer could bring the offer up.
-  const offerable =
-    open &&
-    goals.every(({ status }) => goalFinished(status)) &&
-    [initiative, ...goals].some(({ trackerLinks }) => trackerLinks.length > 0);
   const query = useEnvironmentQuery(
-    canRead && offerable && mutation.allowed
+    canRead && open && goalsFinished && hasTickets && mutation.allowed
       ? groupTicketStates({ environmentId, input: { initiativeId: initiative.id } })
       : null,
   );
@@ -45,20 +45,25 @@ export function InitiativeCloseBanner({
     null,
     DismissedSignature,
   );
-  const reopened = query.data?.some((state) => state.done === false) ?? false;
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the stored "Not yet" once the tracker reports a reopened ticket, so the offer returns when it is done again
+  const reopened = hasTickets
+    ? (query.data?.some((state) => state.done === false) ?? false)
+    : !goalsFinished;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- clears the stored "Not yet" once a ticket, or without tickets a goal, is open again, so the offer returns when it is done
   useEffect(() => {
     if (reopened && dismissed !== null) setDismissed(null);
   }, [reopened, dismissed, setDismissed]);
-  const offer = open ? closeOffer(query.data, goals, dismissed) : null;
+  const offer =
+    open && mutation.allowed ? closeOffer(hasTickets ? query.data : [], goals, dismissed) : null;
   if (!offer) return null;
   return (
     <Alert variant="success" role="status">
       <CircleCheckIcon />
       <AlertTitle>
-        {offer.count === 1
-          ? "The linked ticket is done. Close this arc?"
-          : `All ${offer.count} linked tickets are done. Close this arc?`}
+        {offer.count === 0
+          ? "Every goal is finished. Close this arc?"
+          : offer.count === 1
+            ? "The linked ticket is done. Close this arc?"
+            : `All ${offer.count} linked tickets are done. Close this arc?`}
       </AlertTitle>
       <AlertDescription>
         Closing removes it from the sidebar and the list of open arcs.
