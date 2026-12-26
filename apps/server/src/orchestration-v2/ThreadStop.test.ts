@@ -41,6 +41,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { OrchestrationEffectRequestV2 } from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -2184,6 +2185,20 @@ it.effect(
         };
       });
 
+      // The row settles in the background once the child's work has stopped.
+      const sink = yield* EventSink.EventSinkV2;
+      const settled = yield* sink
+        .stream({ afterSequence: yield* sink.latestSequence(), eventType: "subagent.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "subagent.updated" &&
+              event.payload.id === task.id &&
+              event.payload.status === "completed",
+          ),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
       // The row's Stop: the parent's task, then the child thread.
       yield* orchestrator.dispatch({
         type: "subagent.stop",
@@ -2199,6 +2214,7 @@ it.effect(
       });
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       yield* worker.drain();
+      yield* Fiber.join(settled);
       assert.deepEqual(yield* statuses, {
         row: "completed",
         native: "interrupted",
