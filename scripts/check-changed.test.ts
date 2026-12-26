@@ -229,7 +229,9 @@ describe("check:changed", () => {
         "apps/mobile/src/dependency-graph.test.ts",
         "apps/mobile/src/features/threads/remoteMediaWiring.test.ts",
       ],
-      "apps/mobile/package.json": [],
+      "apps/mobile/package.json": ["scripts/vite-test-config.test.ts"],
+      "packages/example/vite.config.ts": ["scripts/vite-test-config.test.ts"],
+      "pnpm-workspace.yaml": ["scripts/vite-test-config.test.ts"],
     };
     for (const [file, guards] of Object.entries(cases)) {
       assert.deepStrictEqual(unscannedTests([file], []), guards, file);
