@@ -84,15 +84,15 @@ it("keeps matches when an environment fails, says so, and asks only that one aga
       },
     ],
   };
-  const reads = { [envA]: 0, [envB]: 0 };
+  const asked: EnvironmentId[] = [];
   const searches = {
     [envA]: Atom.make(() => {
-      reads[envA] += 1;
+      asked.push(envA);
       return AsyncResult.success(result);
     }),
     [envB]: Atom.make((): AsyncResult.AsyncResult<OrchestrationSearchThreadsResult, Error> => {
-      reads[envB] += 1;
-      return reads[envB] === 1
+      asked.push(envB);
+      return asked.length === 2
         ? AsyncResult.failure(Cause.fail(new Error("connection lost")))
         : AsyncResult.success({ matches: [] });
     }),
@@ -116,7 +116,7 @@ it("keeps matches when an environment fails, says so, and asks only that one aga
 
   registry.refresh(results);
   expect(registry.get(results)).toEqual({ ...state, failed: false });
-  expect(reads).toEqual({ [envA]: 1, [envB]: 2 });
+  expect(asked).toEqual([envA, envB, envB]);
   unmount();
 
   registry.dispose();
