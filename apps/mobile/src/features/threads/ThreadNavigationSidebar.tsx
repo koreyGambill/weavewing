@@ -511,6 +511,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             count={item.count}
             expanded={item.expanded}
             holdsSelectedThread={item.holdsSelectedThread}
+            needsUserCount={item.needsUserCount}
             pane="sidebar"
             onToggle={() => grouping.toggleSection(item.groupKey)}
             actions={grouping.groupActions(item.groupKey, displayedGroupKeys)}

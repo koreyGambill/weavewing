@@ -181,6 +181,8 @@ function ThreadListV2Section(props: {
   readonly tone?: "default" | "snoozed";
   /** Carries the selected thread's highlight for a closed group that hides it. */
   readonly selected?: boolean;
+  /** How many of the threads it hides wait on the user. */
+  readonly needsUserCount?: number;
   readonly disclosure?: {
     readonly expanded: boolean;
     readonly disabled?: boolean;
@@ -237,6 +239,19 @@ function ThreadListV2Section(props: {
           snoozed ? "bg-primary/20" : sidebarPane ? "bg-drawer-border" : "bg-border",
         )}
       />
+      {props.needsUserCount ? (
+        <View className="flex-row items-center gap-1">
+          <HeldUpMark status="needs you" selected={selected} />
+          <Text
+            className={cn(
+              "text-xs font-weave-bold tabular-nums",
+              selected ? selectedThreadRowColors.foregroundClassName : "text-warning-foreground",
+            )}
+          >
+            {props.needsUserCount}
+          </Text>
+        </View>
+      ) : null}
     </>
   );
 
@@ -313,6 +328,7 @@ export function ThreadListV2GroupHeader(props: {
   readonly count: number;
   readonly expanded: boolean;
   readonly holdsSelectedThread?: boolean;
+  readonly needsUserCount?: number;
   readonly pane?: "screen" | "sidebar";
   readonly onToggle: () => void;
   readonly actions: readonly AppBarMenuItem[];
@@ -323,11 +339,12 @@ export function ThreadListV2GroupHeader(props: {
       label={props.expanded ? props.label : `${props.label} (${props.count})`}
       pane={props.pane}
       selected={props.holdsSelectedThread}
+      needsUserCount={props.needsUserCount}
       labelColor={props.labelAccent ? threadLabelAccent(props.label)[themeAppearance] : undefined}
       disclosure={{
         expanded: props.expanded,
         onToggle: props.onToggle,
-        accessibilityLabel: `${props.label}, ${props.count} ${props.count === 1 ? "thread" : "threads"}${props.holdsSelectedThread ? ", holds the open thread" : ""}`,
+        accessibilityLabel: `${props.label}, ${props.count} ${props.count === 1 ? "thread" : "threads"}${props.needsUserCount ? `, ${props.needsUserCount} ${props.needsUserCount === 1 ? "needs" : "need"} you` : ""}${props.holdsSelectedThread ? ", holds the open thread" : ""}`,
         accessibilityHint: props.expanded ? "Collapses the group." : "Expands the group.",
       }}
     />

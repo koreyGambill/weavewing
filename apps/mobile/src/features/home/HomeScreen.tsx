@@ -521,6 +521,7 @@ export function HomeScreen(props: HomeScreenProps) {
           count={item.count}
           expanded={item.expanded}
           holdsSelectedThread={item.holdsSelectedThread}
+          needsUserCount={item.needsUserCount}
           onToggle={() => grouping.toggleSection(item.groupKey)}
           actions={grouping.groupActions(item.groupKey, displayedGroupKeys)}
         />
