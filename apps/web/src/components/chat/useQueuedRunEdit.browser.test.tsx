@@ -502,8 +502,15 @@ describe("useQueuedRunEdit", () => {
     useComposerDraftStore.getState().setPrompt(queuedRunEditDraftId(ref, RUN), "changed");
     setRuns(ref, expected.status);
 
-    await using _screen = await render(
-      view(ref, expected.status, hook, [{ id: messageId, text: "original", attachments: [] }]),
+    const attachments = [
+      { type: "image", id: ChatAttachmentId.make("kept"), name: "kept.png", mimeType: "image/png" },
+    ];
+
+    // The thread lists its queued message before it has loaded the message itself.
+    await using screen = await render(view(ref, expected.status, hook));
+    expect(requireHook(hook).isEditing).toBe(false);
+    await screen.rerender(
+      view(ref, expected.status, hook, [{ id: messageId, text: "original", attachments }]),
     );
 
     expect(requireHook(hook).editingRunId).toBe(expected.editing);
@@ -516,7 +523,7 @@ describe("useQueuedRunEdit", () => {
         input: expect.objectContaining({
           runId: RUN,
           text: "changed",
-          edit: expect.objectContaining({ messageId }),
+          edit: expect.objectContaining({ messageId, attachments }),
         }),
       }),
     );

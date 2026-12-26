@@ -362,32 +362,30 @@ export function useQueuedRunEdit(input: {
     focusComposerSoon();
   });
   // Open edits live in memory and their drafts in storage, so a reload leaves only the draft.
-  const resumeStoredEdit = useStableCallback((runs: ThreadStructure["runs"]) => {
+  const resumeStoredEdit = useStableCallback((structure: ThreadStructure) => {
     if (resumedThreadKeys.has(editKey)) return;
     const runId = editing === null ? storedQueuedRunEditRunId(routeThreadRef) : null;
-    const run = runs.find((candidate) => candidate.id === runId);
-    // The first copy of a thread can be older than its queued message; later runs look again.
-    if (runId !== null && run === undefined) return;
+    if (runId === null) {
+      resumedThreadKeys.add(editKey);
+      return;
+    }
+    // A thread loads in steps. Without its message, a saved edit would drop the attachments.
+    const run = structure.runs.find((candidate) => candidate.id === runId);
+    const message = structure.messages.find((candidate) => candidate.id === run?.userMessageId);
+    if (run === undefined || message === undefined) return;
     resumedThreadKeys.add(editKey);
-    if (run === undefined) return;
-    const message = serverProjection?.messages.find(
-      (candidate) => candidate.id === run.userMessageId,
-    );
     openEdit(
-      {
-        runId: run.id,
-        messageId: run.userMessageId,
-        text: message?.text ?? "",
-        attachments: message?.attachments ?? [],
-      },
+      { runId, messageId: message.id, text: message.text, attachments: message.attachments },
       "stored",
     );
+    // The composer took focus while it was still empty, which leaves the caret before the text.
+    if (document.activeElement?.closest('[data-workspace-area="composer"]')) focusComposerSoon();
   });
-  const loadedRuns = activeThreadId === null ? null : (serverProjection?.runs ?? null);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reopens an edit left in browser storage by a reload, once the thread has loaded
+  const loadedStructure = activeThreadId === null ? null : serverProjection;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reopens an edit left in browser storage by a reload, once the thread has loaded its message
   useEffect(() => {
-    if (loadedRuns !== null) resumeStoredEdit(loadedRuns);
-  }, [loadedRuns, resumeStoredEdit]);
+    if (loadedStructure !== null) resumeStoredEdit(loadedStructure);
+  }, [loadedStructure, resumeStoredEdit]);
   const cancelEdit = useStableCallback(() => {
     if (editing === null) return;
     clearEditDraft(editing.runId);
