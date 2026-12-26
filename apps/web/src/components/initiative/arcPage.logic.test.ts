@@ -318,6 +318,16 @@ describe("close offer", () => {
     expect(closeOffer(done, [{ status: "done" }, { status: "dropped" }], null)?.count).toBe(1);
   });
 
+  it("lets the goals decide for an arc without tickets", () => {
+    const goals = [{ status: "done" }, { status: "dropped" }] as const;
+    expect(closeOffer(null, goals, null)).toBeNull();
+    expect(closeOffer([], [...goals, { status: null }], null)).toBeNull();
+    const offer = closeOffer([], goals, null)!;
+    expect(offer.count).toBe(0);
+    expect(closeOffer([], goals, offer.signature)).toBeNull();
+    expect(closeOffer([], [...goals, { status: "done" }], offer.signature)).not.toBeNull();
+  });
+
   it("stays dismissed until the linked tickets change", () => {
     const done = [{ linkId: first, done: true }];
     const offer = closeOffer(done, [], null)!;
