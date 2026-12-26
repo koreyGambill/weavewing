@@ -45,6 +45,9 @@ const MAX_WAIT_TIMEOUT_MS = 45_000;
 
 type Scope = McpInvocationContext.McpInvocationScope;
 const decodeThreadSend = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendInput);
+const agentThreadWaitResult = OrchestratorMcpThreadWaitResult.mapFields(
+  Struct.omit(["acknowledgedReplyMessageIds"]),
+);
 const agentThreadReadResult = OrchestratorMcpThreadReadResult.mapFields((fields) => ({
   ...fields,
   recentRuns: Schema.Array(
@@ -341,7 +344,7 @@ const make = Effect.gen(function* () {
       scope,
       "weave_thread_wait",
       OrchestratorMcpThreadWaitInput,
-      OrchestratorMcpThreadWaitResult,
+      agentThreadWaitResult,
       environmentId,
       {
         ...input,

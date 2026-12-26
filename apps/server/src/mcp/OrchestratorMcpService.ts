@@ -6044,15 +6044,17 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
+      const timeoutMs = Math.min(
+        MAX_WAIT_TIMEOUT_MS,
+        Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+      );
+      const deadline = (yield* Clock.currentTimeMillis) + timeoutMs;
       const result = yield* threadManagement
         .waitForThread({
           projectId: target.thread.projectId,
           threadId: input.threadId,
           ...(input.runId === undefined ? {} : { runId: input.runId }),
-          timeoutMs: Math.min(
-            MAX_WAIT_TIMEOUT_MS,
-            Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
-          ),
+          timeoutMs,
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
@@ -6062,6 +6064,20 @@ const make = Effect.gen(function* () {
           : result.run.checkpointPending === true
             ? "waiting"
             : runOutcome(result.run);
+      const peer = scope.client?.linked === true ? scope.client.peerEnvironmentId : undefined;
+      const acknowledged =
+        peer !== undefined &&
+        Option.isSome(replies) &&
+        !result.timedOut &&
+        result.run !== null &&
+        (status === "completed" ||
+          status === "failed" ||
+          status === "interrupted" ||
+          status === "cancelled")
+          ? yield* replies.value
+              .linkedReplyAcknowledgements(input.threadId, result.run, peer)
+              .pipe(Effect.timeoutOption(Math.max(1, deadline - (yield* Clock.currentTimeMillis))))
+          : Option.some(undefined);
       const taskId = result.run?.delegatedTaskId;
       const ownedTask =
         result.timedOut &&
@@ -6080,7 +6096,10 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
         status,
-        timedOut: result.timedOut,
+        timedOut: result.timedOut || Option.isNone(acknowledged),
+        ...(Option.isSome(acknowledged) && acknowledged.value !== undefined
+          ? { acknowledgedReplyMessageIds: acknowledged.value }
+          : {}),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}
