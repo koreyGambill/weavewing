@@ -111,8 +111,9 @@ export function removeQuestionRecordsFromComposer(threadRef: QuestionThreadRef) 
 export function addQuestionResponseToComposer(
   threadRef: QuestionThreadRef,
   question: ThreadQuestion,
+  displayRef = question.id,
 ): boolean {
-  const record = threadQuestionAnswerRecord(threadRef.threadId, question);
+  const record = threadQuestionAnswerRecord(threadRef.threadId, question, displayRef);
   if (record === null) return false;
   addQuestionRecordToComposer(threadRef, record);
   removeWaitingItemDiscuss(draftKeyOf(threadRef), "question", question.id);

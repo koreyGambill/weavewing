@@ -12,6 +12,7 @@ import {
   withoutThreadQuestionImageMarkers,
   type ComposerQuestionAnswer,
 } from "@weave/client-runtime/state/thread-questions";
+import { questionRecordDisplayRef } from "@weave/shared/composerContextReferences";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
@@ -106,7 +107,7 @@ function StagedQuestionChip(props: {
       trailing={label.note ? <NotebookTextIcon aria-hidden="true" /> : undefined}
       aria-label={`${label.text}${label.note ? ", with a note" : ""}`}
       tooltip={[
-        `${record.questionId}: ${record.question}`,
+        `${questionRecordDisplayRef(record)}: ${record.question}`,
         record.choice,
         threadQuestionNoteWithoutImageMarkers(record.questionId, record.note),
         CARD_ID_HELP.question.answering,
@@ -169,7 +170,7 @@ function SentQuestionAnswerChip(props: {
   readonly sent: SentChip;
 }) {
   const { record, sent } = props;
-  const displayRef = sent.displayRef ?? record.questionId;
+  const displayRef = sent.displayRef ?? questionRecordDisplayRef(record);
   const goTo = useQuestionGoTo(useMessageReferences().threadRef, record.questionId, displayRef);
   const label = threadQuestionChipLabel(record, null, displayRef);
   if (label === null || !isThreadQuestionRecord(record))
