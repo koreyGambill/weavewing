@@ -19,6 +19,7 @@ const harness = vi.hoisted(() => ({
   inComposer: new Set<string>(),
   added: [] as WaitingItemContextRecord[],
   removed: [] as string[],
+  formField: { onFocus: vi.fn(), onBlur: vi.fn() },
 }));
 
 vi.mock("@effect/atom-react", () => ({
@@ -27,6 +28,9 @@ vi.mock("@effect/atom-react", () => ({
 vi.mock("@weave/client-runtime/state/runtime", () => ({
   isAtomCommandInterrupted: () => false,
   squashAtomCommandFailure: (result: { error: unknown }) => result.error,
+}));
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: harness.formField, actions: {} }),
 }));
 vi.mock("react-native", () => ({
   Pressable: (props: {
@@ -47,9 +51,12 @@ vi.mock("../../../components/ui/AppText", () => ({
     accessibilityLabel: string;
     value: string;
     onChangeText: (text: string) => void;
+    onFocus?: () => void;
   }) => (
     <>
-      <output aria-label={props.accessibilityLabel}>{props.value}</output>
+      <output aria-label={props.accessibilityLabel} tabIndex={0} onFocus={props.onFocus}>
+        {props.value}
+      </output>
       <button type="button" onClick={() => props.onChangeText("No longer needed")}>
         Type reason
       </button>
@@ -161,6 +168,7 @@ const written = (change: object) => ({
 });
 
 beforeEach(() => {
+  harness.formField.onFocus.mockClear();
   harness.cardsOn = true;
   harness.canAct = true;
   harness.loaded = true;
@@ -231,6 +239,27 @@ it("saves a dismissal and its reason together, and closes nothing before that", 
   expect(harness.update).toHaveBeenCalledExactlyOnceWith(
     written({ state: "dropped", note: "No longer needed" }),
   );
+});
+
+it("tells the chat when a reason takes the keyboard, to dismiss a task or after it closed", async () => {
+  const focusReason = (view: { container: HTMLElement }) =>
+    act(async () =>
+      view.container
+        .querySelector<HTMLElement>("output")
+        ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })),
+    );
+  {
+    await using view = await render(card());
+    await view.press("Dismiss T1");
+    await focusReason(view);
+    expect(harness.formField.onFocus).toHaveBeenCalledOnce();
+  }
+  harness.items = [task("T1", { state: "dropped", settledBy: "user" })];
+  await using view = await render(card());
+  await view.press("T1: Rotate key T1. Dismissed");
+  await view.press("Add why T1 was dismissed");
+  await focusReason(view);
+  expect(harness.formField.onFocus).toHaveBeenCalledTimes(2);
 });
 
 it("puts a reference in the message and leaves the sheet, and takes it out again", async () => {

@@ -213,6 +213,18 @@ it("names a managed Codex policy that refuses the thread's access mode", () => {
   assert.match(message, /requirements|policy/iu);
 });
 
+it("says that a provider takes no pictures instead of advising a retry", () => {
+  const cause = new ProviderAdapter.ProviderAdapterProtocolError({
+    driver: ProviderDriverKind.make("acpRegistry"),
+    detail: "ACP driver did not negotiate image prompt support",
+    reason: "images_unsupported",
+  });
+  assert.equal(
+    makeProviderFailure({ cause: { _tag: "ProviderAdapterTurnStartError", cause } }).message,
+    "This provider does not accept pictures. Send the message without them, or switch to another provider.",
+  );
+});
+
 it("uses the innermost category without carrying an outer reason into it", () => {
   assert.equal(
     makeProviderFailure({

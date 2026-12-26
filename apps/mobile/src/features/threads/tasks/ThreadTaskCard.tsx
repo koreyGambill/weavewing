@@ -25,6 +25,7 @@ import { useThreadQuestionsWorkspace } from "../../../state/thread-questions";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
 import { classifyChecklistError, isClosedChecklistItem } from "../checklist/checklist.logic";
+import { useChatFormField, type ChatFormField } from "../chatFormField";
 import { QuestionText } from "../PendingUserInputCard";
 import { claimTaskWrite, useTaskWriting } from "./taskWrites";
 import {
@@ -76,9 +77,11 @@ function ReasonInput(props: {
   readonly value: string;
   readonly editable: boolean;
   readonly onChange: (value: string) => void;
+  readonly field: ChatFormField["field"];
 }) {
   return (
     <TextInput
+      {...props.field}
       accessibilityLabel={props.label}
       placeholder={props.placeholder}
       value={props.value}
@@ -175,6 +178,7 @@ export function ThreadTaskCard(
   // Asked for before the write, since a dismissed task leaves the list it was opened from.
   const [dismissing, setDismissing] = useState<string | null>(null);
   const waiting = !isClosedChecklistItem(task);
+  const form = useChatFormField(waiting ? dismissing !== null : expanded && reason !== null);
   const usable = canAct && !busy;
   const status = taskCardStatus(task, inComposer);
   const outcome = taskCardOutcome(task);
@@ -347,8 +351,9 @@ export function ThreadTaskCard(
               value={reason}
               editable={!busy}
               onChange={setReason}
+              field={form.field}
             />
-            <View className="flex-row flex-wrap justify-end gap-2">
+            <View className="flex-row flex-wrap justify-end gap-2" {...form.actions}>
               <Button
                 label="Cancel"
                 size="compact"
@@ -400,8 +405,9 @@ export function ThreadTaskCard(
             value={dismissing}
             editable={!busy}
             onChange={setDismissing}
+            field={form.field}
           />
-          <View className="flex-row flex-wrap justify-end gap-2">
+          <View className="flex-row flex-wrap justify-end gap-2" {...form.actions}>
             <Button
               label="Back"
               size="compact"

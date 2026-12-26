@@ -21,6 +21,9 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../components/ui/Menu", () => ({ Menu: () => null }));
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: {}, actions: {} }),
+}));
 vi.mock("react-native", () => ({
   Pressable: (props: {
     children: ReactNode;
