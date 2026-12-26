@@ -975,7 +975,7 @@ function InlinePendingUserInputCard(props: {
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-3.5">
       <View className="flex-row items-center justify-between gap-2">
         <Text className="font-weave-bold text-2xs uppercase tracking-[1px] text-foreground-secondary">
-          User input needed
+          Waiting for your answer
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
           {questionCount} question{questionCount === 1 ? "" : "s"}

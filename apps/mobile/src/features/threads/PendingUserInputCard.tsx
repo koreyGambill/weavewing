@@ -227,7 +227,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
         className="min-h-10 flex-1 flex-row items-center gap-2 active:opacity-70"
       >
         <Text className="font-weave-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-          User input needed
+          Waiting for your answer
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
           {questionCount} question{questionCount === 1 ? "" : "s"}
@@ -259,14 +259,9 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
           onPress={props.onToggleCollapsed}
           className="flex-1 flex-row items-start gap-2"
         >
-          <View className="flex-1 gap-2.5">
-            <Text className="font-weave-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-              User input needed
-            </Text>
-            <Text className="font-weave-bold text-lg text-foreground">
-              Fill in the pending answers
-            </Text>
-          </View>
+          <Text className="min-w-0 flex-1 font-weave-bold text-lg text-foreground">
+            Waiting for your answer
+          </Text>
           <View className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong">
             <SymbolView
               name="chevron.down"
