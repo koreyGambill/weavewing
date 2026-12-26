@@ -236,13 +236,15 @@ it("pauses, runs, edits and deletes a rule from its row", async () => {
   const askToDelete = async (answer: string) => {
     await click(screen.getByRole("button", { name: "Actions for Name new threads" }));
     await click(page.getByRole("menuitem", { name: "Delete" }));
-    await expect.element(page.getByText('Delete "Name new threads"?')).toBeVisible();
+    const question = page.getByText('Delete "Name new threads"?');
+    await expect.element(question).toBeVisible();
     await click(page.getByRole("button", { name: answer }));
+    await expect.element(question).not.toBeInTheDocument();
   };
   await askToDelete("Cancel");
   expect(state.remove).not.toHaveBeenCalled();
   await askToDelete("Confirm");
-  expect(state.remove).toHaveBeenCalledWith({
+  expect(state.remove).toHaveBeenCalledExactlyOnceWith({
     environmentId: "local",
     input: { id: "Name new threads" },
   });
