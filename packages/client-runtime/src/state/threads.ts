@@ -466,7 +466,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         history,
         sequence,
         // Only a snapshot brings its history along.
-        ...(options === undefined ? {} : { loaded: "full" as const }),
+        ...(options === undefined ? {} : { loaded: "snapshot" as const }),
       };
     });
     // Active projections can update many times per second and retain large tool

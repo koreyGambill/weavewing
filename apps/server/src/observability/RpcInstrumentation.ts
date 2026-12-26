@@ -114,6 +114,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetAppSpend]: "server",
   [WS_METHODS.serverSignalProcess]: "server",
   [WS_METHODS.serverReportClientActivity]: "server",
+  [WS_METHODS.serverRecordPhoneTiming]: "server",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSubscribeSummaries]: "scheduledTasks",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
@@ -369,6 +370,8 @@ const RPC_METHODS_WITH_TRACING_DISABLED: ReadonlySet<string> = new Set([
   WS_METHODS.serverGetProcessDiagnostics,
   WS_METHODS.serverGetProcessResourceHistory,
   WS_METHODS.serverSignalProcess,
+  // An exported span would tell when somebody used the phone.
+  WS_METHODS.serverRecordPhoneTiming,
 ]);
 
 /** Add after RpcScopeAuthorization to wrap authorization and record rejected calls. */

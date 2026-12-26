@@ -2717,7 +2717,7 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("says whether the server sent the whole thread or only what was missed", () =>
+  it.effect("says whether the server sent the thread anew or only what was missed", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
       const loaded = Effect.map(SubscriptionRef.get(harness.threadState), (state) => state.loaded);
@@ -2732,7 +2732,7 @@ describe("EnvironmentThreads", () => {
       const other = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
       yield* Queue.offerAll(other.inputs, [snapshot(BASE_PROJECTION), synchronized()]);
       const live = yield* awaitThreadState(other.observed, (state) => state.status === "live");
-      expect(live.loaded).toBe("full");
+      expect(live.loaded).toBe("snapshot");
     }),
   );
 

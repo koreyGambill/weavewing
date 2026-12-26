@@ -124,28 +124,24 @@ Off by default. Turn it on for one environment under Settings > Diagnostics, wit
 phone responds" (`recordPhoneTimings`). The phone app then records three kinds of span while a thread of
 that environment is open:
 
-- `mobile.thread.open`: from the tap that opened a thread until its messages are laid out. Without a
-  tap in the last 2 seconds, as from a notification, it starts when the thread opens. `weave.loaded`
-  is `full` when the server sent the whole thread and `resumed` when it sent only what was missed.
-  The messages can come from the phone's saved copy, so the span can end before the server answers.
+- `mobile.thread.open`: from the navigation that opened a thread until its messages are laid out, or
+  until the server answered for a thread without messages. `weave.loaded` is `snapshot` when the server
+  sent the latest part of the thread anew and `resumed` when it sent only what was missed. The messages
+  can come from the phone's saved copy, so the span can end before the server answers.
 - `mobile.input.slow`: at least 100 ms from the end of a touch to the next drawing, as React Native
   reports it. The end of a scroll counts as a touch too. Work that a gesture handler starts outside
   React Native's touch events isn't included.
 - `mobile.frame.long`: at least 200 ms in which the app's JavaScript was busy without a break.
 
-Every opened thread is kept, and the ten longest of the other two per minute. An opening that the
-user leaves, or that the app's background interrupts, isn't recorded.
+They are measured only while the app is in front, the thread is on screen and its environment is
+connected. The app sends each one at once, over that connection and only to that environment, at most
+ten of a kind per minute. It keeps none, so what can't be sent is lost.
 
-The app sends them every minute, and when it goes to the background, to the environment whose thread
-was open. They are in that environment's trace file, with `service.name` set to `weave-mobile`. While
-no thread is open, or one from an environment that doesn't record, nothing is recorded. The timings are
-dropped when the environment isn't connected. Turning the setting off takes effect at once: the server
-refuses what still arrives.
-
-The spans hold a kind, a time, a length and how the thread was loaded, and nothing else: no text,
-title, thread id, path or version of the app. Unlike the other spans, they arrive at an address that
-only writes to the trace file, `/api/observability/v1/local-traces`, so a trace export doesn't
-forward them.
+The spans are in the environment's trace file, with `service.name` set to `weave-mobile`. They hold a
+kind, a time, a length and how the thread was loaded, and nothing else: no text, title, thread id, path
+or version of the app. The server refuses a message with any other field, dates it with its own clock,
+and reads the setting again right before it writes. Unlike other spans, these and the request that
+brought them are never part of a trace export.
 
 ### Metrics
 

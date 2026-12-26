@@ -52,7 +52,6 @@ import {
   withAuthenticatedBodyLimit,
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
-import * as ServerSettings from "./serverSettings.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "./scheduledTasks/ScheduledTaskService.ts";
 import {
   browserApiCorsAllowedHeaders,
@@ -64,7 +63,6 @@ import { requestUrl } from "./requestUrl.ts";
 import { isTailnetPagePath } from "./tailnet/TailnetConnect.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
-const LOCAL_TRACES_PATH = "/api/observability/v1/local-traces";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
@@ -366,34 +364,30 @@ class DecodeOtlpTraceRecordsError extends Schema.TaggedError<DecodeOtlpTraceReco
   { cause: Schema.Defect() },
 ) {}
 
-const recordClientTraces = Effect.gen(function* () {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
-  const bodyJson = cast<unknown, OtlpTracer.TraceData>(
-    yield* withAuthenticatedBodyLimit(request.json),
-  );
-  yield* Effect.try({
-    try: () => decodeOtlpTraceRecords(bodyJson),
-    catch: (cause) => new DecodeOtlpTraceRecordsError({ cause }),
-  }).pipe(
-    Effect.flatMap((records) => browserTraceCollector.record(records)),
-    Effect.catch((cause) => Effect.logWarning("Failed to decode browser OTLP traces", { cause })),
-  );
-  return bodyJson;
-});
-
 // Tracing once-per-second renderer exports would create more spans than it forwards.
 export const layerOtlpTracesProxyRoute = HttpRouter.add(
   "POST",
   OTLP_TRACES_PROXY_PATH,
   Effect.gen(function* () {
     yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
-    const bodyJson = yield* recordClientTraces;
+    const request = yield* HttpServerRequest.HttpServerRequest;
     const config = yield* ServerConfig.ServerConfig;
     const otlpTracesUrl = config.otlpTracesUrl;
     const otlpHeaders = config.otlpTracesExport.headers;
+    const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
     const httpClient = yield* HttpClient.HttpClient;
     const serialization = yield* OtlpSerialization.OtlpSerialization;
+    const bodyJson = cast<unknown, OtlpTracer.TraceData>(
+      yield* withAuthenticatedBodyLimit(request.json),
+    );
+
+    yield* Effect.try({
+      try: () => decodeOtlpTraceRecords(bodyJson),
+      catch: (cause) => new DecodeOtlpTraceRecordsError({ cause }),
+    }).pipe(
+      Effect.flatMap((records) => browserTraceCollector.record(records)),
+      Effect.catch((cause) => Effect.logWarning("Failed to decode browser OTLP traces", { cause })),
+    );
 
     if (otlpTracesUrl === undefined) {
       return HttpServerResponse.empty({ status: 204 });
@@ -429,34 +423,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
   ),
 );
 
-/** Writes to this server's trace file, never forwards, and takes nothing while the setting is off. */
-export const layerLocalTracesRoute = HttpRouter.add(
-  "POST",
-  LOCAL_TRACES_PATH,
-  Effect.gen(function* () {
-    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
-    const { getSettings } = yield* ServerSettings.ServerSettingsService;
-    const records = yield* getSettings.pipe(
-      Effect.map((settings) => settings.recordPhoneTimings),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!records) return HttpServerResponse.empty({ status: 404 });
-    yield* recordClientTraces;
-    return HttpServerResponse.empty({ status: 204 });
-  }).pipe(
-    Effect.catchTags({
-      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
-      EnvironmentInternalError: HttpServerRespondable.toResponse,
-      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
-    }),
-    Effect.withTracerEnabled(false),
-  ),
-);
-
-const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([
-  OTLP_TRACES_PROXY_PATH,
-  LOCAL_TRACES_PATH,
-]);
+const UNTRACED_REQUEST_PATHS: ReadonlySet<string> = new Set([OTLP_TRACES_PROXY_PATH]);
 
 // HttpRouter.serve builds routes privately; provide the server-wide TracerDisabledWhen to the served layer.
 const layerUntracedRequests = Layer.succeed(HttpMiddleware.TracerDisabledWhen)((request) => {

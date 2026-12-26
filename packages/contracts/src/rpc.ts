@@ -516,6 +516,7 @@ import {
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
+import { PhoneTiming } from "./phoneTimings.ts";
 import {
   HostResourcesSnapshot,
   ResourceTelemetryHistory,
@@ -906,6 +907,7 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  serverRecordPhoneTiming: "server.recordPhoneTiming",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetThreadCost: "server.getThreadCost",
@@ -1484,6 +1486,11 @@ const WsServerGetAppSpendRpc = Rpc.make(WS_METHODS.serverGetAppSpend, {
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
   payload: ServerSignalProcessInput,
   success: ServerSignalProcessResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerRecordPhoneTimingRpc = Rpc.make(WS_METHODS.serverRecordPhoneTiming, {
+  payload: PhoneTiming,
   error: EnvironmentAuthorizationError,
 });
 
@@ -3336,6 +3343,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListRunsRpc,
   WsScheduledTasksSetThreadEnabledRpc,
   WsServerReportClientActivityRpc,
+  WsServerRecordPhoneTimingRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,

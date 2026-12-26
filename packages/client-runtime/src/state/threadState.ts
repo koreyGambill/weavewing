@@ -16,8 +16,8 @@ export interface EnvironmentThreadState {
   readonly history: ThreadHistoryMeta;
   /** The last server sequence `data` reflects, so readers can tell a write has landed without searching paged-out history. */
   readonly sequence: number;
-  /** Whether the server sent the whole thread or only what was missed. Absent until it answered. */
-  readonly loaded?: "full" | "resumed";
+  /** Whether the server sent the latest part anew or only what was missed. Absent until it did. */
+  readonly loaded?: "snapshot" | "resumed";
 }
 
 export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {

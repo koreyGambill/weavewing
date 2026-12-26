@@ -61,7 +61,7 @@ import {
   useRequestedThreadAsk,
 } from "./requestedThreadAsk";
 import { beginThreadSubmission } from "../../state/thread-submission";
-import { useThreadOpenTiming } from "../../lib/clientTimings";
+import { PhoneTimings } from "../../lib/phoneTimings";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
@@ -297,7 +297,6 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
       : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const selectedThreadDetailState = useSelectedThreadDetailState();
   const detailError = selectedThreadDetailState.error;
-  useThreadOpenTiming(environmentId, routeThreadKey, selectedThreadDetailState.loaded);
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
     routeConnectionState === "connected" ? Option.none<string>() : detailError,
   );
@@ -326,6 +325,16 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
     // ThreadRouteContent draws its own inspector header so it can show the sync status.
     return (
       <InspectorHeaderShownContext value={props.inspectorPresentation !== undefined}>
+        <PhoneTimings
+          environmentId={environmentId}
+          threadKey={scopedThreadKey(environmentId, selectedThread.id)}
+          connected={routeConnectionState === "connected"}
+          loaded={selectedThreadDetailState.loaded}
+          empty={Option.exists(
+            selectedThreadDetailState.data,
+            ({ visibleTurnItems }) => visibleTurnItems.length === 0,
+          )}
+        />
         <ThreadRouteContent {...props} selectedThreadDetailState={selectedThreadDetailState} />
       </InspectorHeaderShownContext>
     );

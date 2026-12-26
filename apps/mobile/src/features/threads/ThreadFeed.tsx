@@ -88,7 +88,7 @@ import {
   formatComposerContextReference,
 } from "@weave/shared/composerContextReferences";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
-import { useThreadShownTiming } from "../../lib/clientTimings";
+import { useThreadShownTiming } from "../../lib/phoneTimings";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import { sentContextOverview } from "../../lib/sentContextOverview";
 import {
