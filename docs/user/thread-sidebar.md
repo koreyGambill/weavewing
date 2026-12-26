@@ -98,6 +98,11 @@ While its computer is offline, the app cannot say, and the thread's mark reads *
 thread stays marked as blocked while it runs, unless it also
 has a goal it can get on with.
 
+Once a saved server has not answered this device for six hours, its threads fade and say how long,
+such as **No answer for 3d**. If you no longer use that server, right-click one of its threads and
+choose **Remove … from this device…**, or use **Remove…** in **Settings → Environments**. Weavewing
+never removes one by itself.
+
 A thread that needs you says what it needs under its title, and one whose goal is blocked or paused
 says why. A closed folder shows the threads in it as symbols, each with its mark, and says how many
 things in it need you. Turn on **A folder's question** under Fields to read the question there too, and
