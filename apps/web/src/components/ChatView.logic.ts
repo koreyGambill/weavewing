@@ -1439,10 +1439,6 @@ export function sendTitleFallbackLabels(snapshot: ComposerSendSnapshot) {
 }
 
 /**
- * A thread shell built from its loaded detail, for direct links that hydrate the detail first.
- * `updatedAt` and `lastVisitedAt` are passed live: the thread structure leaves them out.
- */
-/**
  * Whether the run cannot go on until the user answers. A question the agent works past is answered
  * by a message, and a request can outlive the turn that made it.
  */
@@ -1470,6 +1466,10 @@ export function turnBlockedOnUser(
   );
 }
 
+/**
+ * A thread shell built from its loaded detail, for direct links that hydrate the detail first.
+ * `updatedAt` and `lastVisitedAt` are passed live: the thread structure leaves them out.
+ */
 export function presentThreadShellFromProjection(
   environmentId: EnvironmentId,
   threadId: ThreadId,
