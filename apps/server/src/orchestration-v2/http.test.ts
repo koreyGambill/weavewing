@@ -174,6 +174,7 @@ const serveOrchestrationHttp = (allowed: () => boolean) =>
       ),
       Layer.provide(Layer.succeedContext(services)),
       Layer.provide(Layer.mock(ProjectEnrichmentService)({})),
+      Layer.provide(ServerSettings.layerTest()),
       Layer.provide(HttpPlatform.layer),
       Layer.provide(Etag.layerWeak),
       Layer.provide(NodeServices.layer),

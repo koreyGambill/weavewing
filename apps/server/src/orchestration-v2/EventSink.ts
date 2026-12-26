@@ -14,6 +14,7 @@ import {
   RunAttemptId,
   RunId,
   type RuntimeMode,
+  type ServerSettingsError,
   RuntimeRequestId,
   NodeId,
   type ProjectId,
@@ -309,6 +310,7 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly acceptedAt: DateTime.Utc;
     readonly event: UnsequencedProjectEvent;
+    readonly writeDefaults?: Effect.Effect<void, ServerSettingsError>;
   }) => Effect.Effect<
     { readonly receipt: CommandReceiptStore.ProjectCommandReceiptV2; readonly committed: boolean },
     EventSinkV2Error
@@ -1157,6 +1159,8 @@ const layerBase: Layer.Layer<
             yield* projectStore.apply(event);
             const receipt = { ...reserved, resultSequence: event.sequence };
             yield* commandReceipts.upsert(receipt);
+            // Keep the reservation through the file write so a concurrent command ID collision cannot leave stray defaults.
+            yield* input.writeDefaults ?? Effect.void;
             return { receipt, event };
           }),
           (result) =>

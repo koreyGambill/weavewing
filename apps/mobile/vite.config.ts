@@ -46,6 +46,7 @@ const reactTests = [
   "src/features/threads/ComposerContextMeter.test.tsx",
   "src/features/threads/ComposerLocationControl.test.tsx",
   "src/features/threads/ThreadFollowUps.test.tsx",
+  "src/features/threads/tasks/ThreadTaskCard.test.tsx",
   "src/features/threads/useThreadHistoryPrefetch.test.tsx",
   "src/features/threads/usePreviousPromptNavigation.test.tsx",
   "src/features/threads/previous-prompt-control.test.tsx",

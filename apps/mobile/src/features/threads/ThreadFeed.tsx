@@ -32,6 +32,7 @@ import { collectUnrenderedPlacedSideChats, hasVisibleMessageContent } from "./in
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { DecisionCard } from "./decisions/DecisionCard";
 import { ThreadQuestionChatRows } from "./questions/ThreadQuestionChatRows";
+import { ThreadTaskChatRows } from "./tasks/ThreadTaskChatRows";
 import { useThreadQuestionsWorkspace, useWaitingCardsEnabled } from "../../state/thread-questions";
 import { useTrackedAnswers } from "../../state/tracked-answers";
 import { TrackedAnswerReplyDetails } from "./waiting/TrackedAnswerReplyDetails";
@@ -235,6 +236,7 @@ import {
   isContextHandoffActivityGroup,
   decisionIdOfActivityGroup,
   questionIdsOfActivityGroup,
+  taskRefsOfActivityGroup,
   isLinkRequestActivityGroup,
   isSecretRequestActivityGroup,
   type ThreadFeedEntry,
@@ -2159,6 +2161,18 @@ function renderFeedEntry(
         questionIds={questionIds}
         workspaceRoot={props.workspaceRoot ?? null}
         onOpenQuestion={props.onOpenQuestion}
+        renderToolRow={() => renderFeedEntry(info, { ...props, decisionToolRow: true })}
+      />
+    );
+  }
+
+  const taskRefs = entry.type === "activity-group" ? taskRefsOfActivityGroup(entry) : [];
+  if (taskRefs.length > 0 && props.decisionToolRow !== true) {
+    return (
+      <ThreadTaskChatRows
+        threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+        taskRefs={taskRefs}
+        workspaceRoot={props.workspaceRoot ?? null}
         renderToolRow={() => renderFeedEntry(info, { ...props, decisionToolRow: true })}
       />
     );

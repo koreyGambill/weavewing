@@ -42,6 +42,7 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import * as ServerSettings from "./serverSettings.ts";
 import { subscribeOrchestrationV2Shell } from "./ws.ts";
 
 const layerTest = Layer.merge(
@@ -55,6 +56,7 @@ const layerTest = Layer.merge(
   Layer.provideMerge(Layer.mergeAll(EventStore.layer, ProjectionStore.layer, ProjectStore.layer)),
   Layer.provideMerge(OrchestrationEventStore.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(ServerSettings.layerTest()),
 );
 const providerInstanceId = ProviderInstanceId.make("codex");
 const start = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");

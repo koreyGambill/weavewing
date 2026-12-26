@@ -6,6 +6,7 @@ import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   idleCompactionOf,
@@ -61,6 +62,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { layerProjectCommands } from "../project/ProjectService.testHarness.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { localRepositoryIdentity } from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -181,6 +183,7 @@ const layerFor = (options?: {
   readonly projects?: Partial<
     Pick<ProjectService.ProjectService["Service"], "listPage" | "create">
   >;
+  readonly persistProjectDefaults?: true;
   readonly addProjectBaseDirectory?: string;
   readonly repositories?: Layer.Layer<SourceControlRepositoryService.SourceControlRepositoryService>;
   /** What the destination says it can do; a current server by default. */
@@ -189,8 +192,24 @@ const layerFor = (options?: {
   readonly providers?: ReadonlyArray<ServerProvider>;
   /** Uploads that reached the destination, by address, with the bytes that travelled. */
   readonly uploads?: Array<{ readonly url: string; readonly bytes: Uint8Array }>;
-}) =>
-  ThreadHandoff.layer.pipe(
+}) => {
+  const settings = options?.persistProjectDefaults
+    ? ServerSettings.layerTest({ projectSettingsFolded: true })
+    : Layer.mock(ServerSettings.ServerSettingsService)({
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          addProjectBaseDirectory: options?.addProjectBaseDirectory ?? "",
+          ...options?.settings,
+        }),
+      });
+  const projects = options?.persistProjectDefaults
+    ? layerProjectCommands.pipe(Layer.provide(settings))
+    : Layer.mock(ProjectService.ProjectService)({
+        getById: () => Effect.succeedSome(project),
+        ...options?.projects,
+      });
+  return ThreadHandoff.layer.pipe(
+    Layer.provideMerge(projects),
     Layer.provide(
       Layer.unwrap(
         Effect.gen(function* () {
@@ -214,14 +233,11 @@ const layerFor = (options?: {
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provide(NodeCryptoLayer.layer),
+    Layer.provide(settings),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ServerEnvironment.ServerEnvironment)({
           getEnvironmentId: Effect.succeed(EnvironmentId.make("desktop")),
-        }),
-        Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeedSome(project),
-          ...options?.projects,
         }),
         options?.resolver ??
           Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
@@ -299,13 +315,6 @@ const layerFor = (options?: {
           ),
         ),
         NodeServices.layer,
-        Layer.mock(ServerSettings.ServerSettingsService)({
-          getSettings: Effect.succeed({
-            ...DEFAULT_SERVER_SETTINGS,
-            addProjectBaseDirectory: options?.addProjectBaseDirectory ?? "",
-            ...options?.settings,
-          }),
-        }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(
             options?.providers ?? [
@@ -321,6 +330,7 @@ const layerFor = (options?: {
       ),
     ),
   );
+};
 
 it("counts a sibling repository landed only for its own repository and commits", () => {
   const blob = { blobId: "b", sizeBytes: 1, sha256: "s" };
@@ -559,6 +569,36 @@ const fromClaude = {
 };
 /** Folded settings read project defaults only from overrides, which this project has none of. */
 const noProjectDefault = { projectSettingsFolded: true, defaultModelSelection: null };
+
+it.effect("uses the destination's updated project default for a new handoff", () =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectService.ProjectService;
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* projects.create({
+      commandId: CommandId.make("destination:create-project"),
+      projectId: project.id,
+      title: project.title,
+      workspaceRoot: project.workspaceRoot,
+    });
+    yield* projects.update({
+      commandId: CommandId.make("destination:set-default"),
+      projectId: project.id,
+      defaultModelSelection: fromClaude.modelSelection,
+    });
+    const { targetThreadId } = yield* handoff.receive(input, source, origin, "plan");
+    expect((yield* projections.getThreadShell(targetThreadId))?.modelSelection).toEqual(
+      fromClaude.modelSelection,
+    );
+  }).pipe(
+    Effect.provide(
+      layerFor({
+        persistProjectDefaults: true,
+        providers: [claudeHere({ status: "authenticated", type: "claude.ai" })],
+      }),
+    ),
+  ),
+);
 
 it.effect("keeps the source thread's provider and model when the project has no default", () =>
   Effect.gen(function* () {
