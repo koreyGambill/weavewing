@@ -1,4 +1,5 @@
 import {
+  NodeId,
   ContextHandoffId,
   ContextTransferId,
   EventId,
@@ -196,6 +197,7 @@ describe("decideThreadResume", () => {
       compactTurnItems: false,
       dedupeBodies: false,
       compactIds: false,
+      compactNodes: false,
     });
     expect(fields.projection.runs).toEqual([approvedSwitchRun]);
   });
@@ -354,5 +356,85 @@ describe("compact bounded snapshots", () => {
       throw new Error("Expected snapshots");
     }
     expect(boundedSnapshotProjection(decodedCompact)).toEqual(decodedFull.projection);
+  });
+
+  it("sends the fields clients read of each node, and full nodes to whoever does not ask", () => {
+    const node = (id: string, kind: "root_turn" | "tool_call", request: string | null) => ({
+      id: NodeId.make(id),
+      threadId: "thread",
+      runId: "run",
+      parentNodeId: kind === "root_turn" ? null : "root",
+      rootNodeId: "root",
+      kind,
+      status: "completed",
+      countsForRun: true,
+      providerThreadId: "provider-thread",
+      providerTurnId: "provider-turn",
+      nativeItemRef: { driver: "codex", nativeId: `native-${id}`, strength: "strong" },
+      runtimeRequestId: request,
+      checkpointScopeId: "scope",
+      startedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      completedAt: DateTime.makeUnsafe("2026-01-01T00:01:00.000Z"),
+    });
+    const nodes = [
+      node("root", "root_turn", null),
+      node("asked", "tool_call", "request"),
+      node("plain", "tool_call", null),
+    ];
+    const base = timelineProjection(3);
+    const projection = {
+      ...base,
+      thread: { ...base.thread, modelSelection: { instanceId: "codex", model: "gpt-5" } },
+      nodes,
+    } as unknown as OrchestrationV2ThreadProjection;
+    const send = (compactNodes: boolean) => {
+      const item = decodeStreamItem(
+        JSON.parse(
+          JSON.stringify(
+            encodeStreamItem(
+              buildBoundedThreadStreamSnapshot({
+                snapshotSequence: 44,
+                projection,
+                compactIds: true,
+                compactNodes,
+              }),
+            ),
+          ),
+        ),
+      );
+      if (item.kind !== "snapshot") throw new Error("Expected a snapshot");
+      return item;
+    };
+    const full = send(false);
+    expect("compactNodes" in full.projection).toBe(false);
+    expect(full.projection.nodes).toEqual(nodes);
+
+    const short = send(true);
+    expect(short.projection.nodes).toEqual([]);
+    const { nodes: held, ...rest } = boundedSnapshotProjection(short);
+    const [root, asked] = nodes;
+    const read = { runId: "run", rootNodeId: "root", status: "completed" };
+    expect(held).toEqual([
+      {
+        ...read,
+        id: "root",
+        parentNodeId: null,
+        kind: "root_turn",
+        startedAt: root!.startedAt,
+        completedAt: root!.completedAt,
+      },
+      {
+        ...read,
+        id: "asked",
+        parentNodeId: "root",
+        kind: "tool_call",
+        runtimeRequestId: asked!.runtimeRequestId,
+      },
+      { ...read, id: "plain", parentNodeId: "root", kind: "tool_call" },
+    ]);
+    const { nodes: _nodes, ...others } = full.projection;
+    expect(rest).toEqual(others);
+    // An older server sends full nodes, whatever was asked for.
+    expect(boundedSnapshotProjection(full).nodes).toEqual(nodes);
   });
 });

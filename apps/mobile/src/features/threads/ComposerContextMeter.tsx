@@ -22,7 +22,7 @@ import {
 import {
   AuthOrchestrationReadScope,
   type ModelSelection,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ClientThreadProjection,
   type ProviderInstanceId,
   type ProviderThreadId,
   type ProviderTurnContextBreakdown,
@@ -432,7 +432,7 @@ function ThreadApiCostSection({
   readonly threadRef: ScopedThreadRef;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providers: ReadonlyArray<ServerProvider>;
-  readonly providerTurns: OrchestrationV2ThreadProjection["providerTurns"] | undefined;
+  readonly providerTurns: OrchestrationV2ClientThreadProjection["providerTurns"] | undefined;
   readonly working: boolean;
 }) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);

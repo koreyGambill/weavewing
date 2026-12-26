@@ -4,6 +4,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   MessageId,
@@ -459,7 +460,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         runItem("item-steer-user", steerRunId, 3_000_001),
         runItem("item-steer-reply", steerRunId, 3_000_002),
       ];
-      let projection: OrchestrationV2ThreadProjection | null = windowOf(
+      let projection: OrchestrationV2ClientThreadProjection | null = windowOf(
         [run, queuedRun, steerRun],
         steerItems,
       );
@@ -576,7 +577,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         payload,
       }) as OrchestrationV2DomainEvent;
     const apply = (
-      projection: OrchestrationV2ThreadProjection | null,
+      projection: OrchestrationV2ClientThreadProjection | null,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       options?: Parameters<typeof applyOrchestrationV2ProjectionEvent>[2],
     ) =>
@@ -584,7 +585,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         (next, item) => applyOrchestrationV2ProjectionEvent(next, item, options),
         projection,
       );
-    const visibleIds = (projection: OrchestrationV2ThreadProjection | null) =>
+    const visibleIds = (projection: OrchestrationV2ClientThreadProjection | null) =>
       projection?.visibleTurnItems.map((row) => row.item.id);
 
     const accepted = apply(emptyProjection, [

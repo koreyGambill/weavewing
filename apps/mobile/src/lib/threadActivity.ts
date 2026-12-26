@@ -55,7 +55,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
-  OrchestrationV2ExecutionNode,
+  OrchestrationV2CompactNode,
   OrchestrationMessageContext,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RunAttempt,
@@ -2680,7 +2680,7 @@ function feedEntryWaitsForUser(entry: ThreadFeedEntry): boolean {
 interface ThreadFeedBuild {
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
-  readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
+  readonly nodes: ReadonlyArray<OrchestrationV2CompactNode> | undefined;
   readonly checkpointSummaries: ReadonlyArray<ThreadCheckpointSummary> | undefined;
   readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
@@ -2765,7 +2765,7 @@ export function buildThreadFeed(
   options?: {
     readonly anchoredMessages?: ReadonlyArray<LocalThreadMessage>;
     readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
-    readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
+    readonly nodes?: ReadonlyArray<OrchestrationV2CompactNode>;
     readonly checkpointSummaries?: ReadonlyArray<ThreadCheckpointSummary>;
     readonly cache?: ThreadFeedCache;
   },
@@ -2777,8 +2777,8 @@ export function buildThreadFeed(
   const nodeById = new Map((options?.nodes ?? []).map((node) => [node.id, node] as const));
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
     if (item.nodeId === null || item.runId === null) return null;
-    let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
-    const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
+    let nodeId: OrchestrationV2CompactNode["id"] | null = item.nodeId;
+    const visited = new Set<OrchestrationV2CompactNode["id"]>();
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);

@@ -8,7 +8,7 @@ import type {
   OrchestrationV2ProviderGoal,
   OrchestrationV2RunStatus,
   OrchestrationV2ProviderFailureClass,
-  OrchestrationV2ThreadProjection,
+  OrchestrationV2ClientThreadProjection,
   OrchestrationV2ThreadShell,
   PlanId,
   ProjectId,
@@ -31,10 +31,10 @@ export interface EnvironmentProject extends OrchestrationProjectShell {
  */
 export interface EnvironmentThread {
   readonly environmentId: EnvironmentId;
-  readonly projection: OrchestrationV2ThreadProjection;
+  readonly projection: OrchestrationV2ClientThreadProjection;
 }
 
-type ProjectionTurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
+type ProjectionTurnItem = OrchestrationV2ClientThreadProjection["turnItems"][number];
 type StreamedProjectionTurnItem = Extract<
   ProjectionTurnItem,
   { readonly type: "assistant_message" | "reasoning" }
@@ -47,7 +47,7 @@ export type ThreadStructureTurnItem =
   | Omit<Extract<ProjectionTurnItem, { readonly type: "reasoning" }>, "text" | "updatedAt">;
 
 export type ThreadStructureVisibleTurnItem = Omit<
-  OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+  OrchestrationV2ClientThreadProjection["visibleTurnItems"][number],
   "item"
 > & {
   readonly item: ThreadStructureTurnItem;
@@ -59,12 +59,12 @@ export type ThreadStructureVisibleTurnItem = Omit<
  * projection is assignable to it.
  */
 export type ThreadStructureThread = Omit<
-  OrchestrationV2ThreadProjection["thread"],
+  OrchestrationV2ClientThreadProjection["thread"],
   "updatedAt" | "lastVisitedAt"
 >;
 
 export type ThreadStructure = Omit<
-  OrchestrationV2ThreadProjection,
+  OrchestrationV2ClientThreadProjection,
   "thread" | "turnItems" | "visibleTurnItems" | "updatedAt"
 > & {
   readonly thread: ThreadStructureThread;
