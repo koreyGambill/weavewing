@@ -219,6 +219,7 @@ describe("newTaskDestination", () => {
     readonly projects: ReadonlyArray<EnvironmentProject>;
     readonly current?: EnvironmentProject;
     readonly filtered?: EnvironmentProject;
+    readonly filteredEnvironment?: string;
     readonly last?: { readonly environmentId: string; readonly projectId: string };
   }) {
     return newTaskDestination({
@@ -233,6 +234,10 @@ describe("newTaskDestination", () => {
         environmentId: options.filtered.environmentId,
         projectId: options.filtered.id,
       },
+      filteredEnvironmentId:
+        options.filteredEnvironment === undefined
+          ? null
+          : EnvironmentId.make(options.filteredEnvironment),
       lastProject: options.last,
     });
   }
@@ -264,6 +269,24 @@ describe("newTaskDestination", () => {
     ).toEqual({
       draft: { requestId: "request", environmentId: "environment", projectId: "alpha" },
     });
+  });
+
+  it("stays on the one environment the thread list shows", () => {
+    const remembered = makeProject("remembered");
+    const other = makeProject("other", "other-environment");
+    const last = { environmentId: "environment", projectId: "remembered" };
+    const on = (filteredEnvironment: string, projects: ReadonlyArray<EnvironmentProject>) =>
+      destination({ useLastProject: true, projects, filteredEnvironment, last });
+    expect(on("environment", [remembered, other])).toMatchObject({
+      draft: { projectId: "remembered" },
+    });
+    expect(on("other-environment", [remembered, other])).toMatchObject({
+      draft: { environmentId: "other-environment", projectId: "other" },
+    });
+    // With several projects there, the user picks one.
+    expect(
+      on("other-environment", [remembered, other, makeProject("third", "other-environment")]),
+    ).toEqual(picker);
   });
 
   it("opens the picker for an archived last project, but keeps an archived current one", () => {

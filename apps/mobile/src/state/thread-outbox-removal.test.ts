@@ -177,6 +177,26 @@ describe("thread outbox removal", () => {
     expect(remaining.map((message) => message.messageId)).toEqual([kept.messageId]);
   });
 
+  it("does not ask a cleared environment to drop its queued messages' uploads", async () => {
+    const message = queuedMessage({
+      environmentId: "environment-1",
+      messageId: "message-uploaded",
+      fileUri: "file:///documents/weave-composer-attachments/uploaded.pdf",
+    });
+    await harness.manager.enqueue({
+      ...message,
+      attachments: message.attachments.map((attachment) => ({
+        ...attachment,
+        uploadedAttachmentId: "pending-1",
+        uploadEnvironmentId: message.environmentId,
+      })),
+    });
+
+    await clearThreadOutboxEnvironment(message.environmentId);
+
+    expect(harness.release).toHaveBeenCalledExactlyOnceWith(message.attachments);
+  });
+
   it("clears only removed pending drafts and keeps drafts for live messages", async () => {
     const cleared = queuedMessage({
       environmentId: "environment-1",

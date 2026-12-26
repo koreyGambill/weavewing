@@ -2820,6 +2820,36 @@ describe("mobile composer drafts", () => {
     kept.finish();
   });
 
+  it("removes a server's drafts without asking that server to drop their uploads", async () => {
+    const environmentId = EnvironmentId.make("environment-removed");
+    composerAttachmentCleanupMocks.releaseUploads.mockClear();
+    composerAttachmentCleanupMocks.releaseUploads.mockReturnValueOnce(new Promise(() => {}));
+    appAtomRegistry.set(composerDraftsAtom, {
+      [`${environmentId}:thread-1`]: {
+        text: "Look at this",
+        attachments: [
+          {
+            id: "image-1",
+            type: "image",
+            name: "photo.png",
+            mimeType: "image/png",
+            sizeBytes: 3,
+            dataUrl: "data:image/png;base64,YWJj",
+            previewUri: "data:image/png;base64,YWJj",
+            uploadedAttachmentId: "pending-1",
+            uploadEnvironmentId: environmentId,
+          },
+        ],
+      },
+    });
+    onTestFinished(() => void composerAttachmentCleanupMocks.releaseUploads.mockReset());
+
+    await clearComposerDraftsEnvironment(environmentId);
+
+    expect(appAtomRegistry.get(composerDraftsAtom)).toEqual({});
+    expect(composerAttachmentCleanupMocks.releaseUploads).not.toHaveBeenCalled();
+  });
+
   it("lands a still-debounced draft write when flushed", async () => {
     const draftKey = "environment-1:thread-1";
     setComposerDraftText(draftKey, "typed right before the restart");

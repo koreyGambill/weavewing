@@ -1834,7 +1834,7 @@ export function restoreComposerDraftSnapshotState(
   return next;
 }
 
-function stripAttachmentUploadReference(
+export function stripAttachmentUploadReference(
   attachment: DraftComposerAttachment,
 ): DraftComposerAttachment {
   const { uploadedAttachmentId: _id, uploadEnvironmentId: _environmentId, ...rest } = attachment;
@@ -2228,7 +2228,11 @@ export async function clearComposerDraftsEnvironment(
   await persistenceQueue.run(() =>
     writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
   );
-  return releaseUnusedComposerAttachmentFiles(removedAttachments);
+  // Removing a server waits for this, and a request to that server would wait for its removal.
+  // The server expires the uploads itself.
+  return releaseUnusedComposerAttachmentFiles(
+    removedAttachments.map(stripAttachmentUploadReference),
+  );
 }
 
 const composerDraftAtom = Atom.family((draftKey: string) =>
