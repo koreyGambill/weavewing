@@ -1,4 +1,4 @@
-import { ChannelPost, ChannelReply } from "@weave/contracts";
+import { ChannelPost, ChannelReply, FeedMessageOrigin } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -12,8 +12,8 @@ const ChannelWake = Schema.Struct({
   answer: Schema.optionalKey(ChannelReply),
   /** The post is an earlier one that a sender's identical linked report was folded into. */
   repeat: Schema.optionalKey(Schema.Literal(true)),
-  /** The message came through an outside sign-in or from another machine. */
-  outside: Schema.optionalKey(Schema.Literal(true)),
+  /** Where the message was written; unknown counts as outside. */
+  origin: Schema.optionalKey(FeedMessageOrigin),
   /** The post that `answer` is under came from outside. */
   postOutside: Schema.optionalKey(Schema.Literal(true)),
 });

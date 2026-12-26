@@ -24,6 +24,7 @@ import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  MAX_LISTENER_MESSAGES,
   ThreadId,
   type ChannelDispatchInput,
   type ChannelPost,
@@ -643,7 +644,11 @@ function ChannelFeed({
           >
             <span className="min-w-40 flex-1">
               The listening thread paused after {soleEntry.channel.listenerPausedAfter} messages
-              without you. New ones wait for it.
+              without you
+              {soleEntry.channel.listenerPausedAfter > MAX_LISTENER_MESSAGES
+                ? " in all its feeds"
+                : ""}
+              . New ones wait for it.
             </span>
             {access.get(soleEntry.environmentId)?.write ? (
               <Button
@@ -1464,6 +1469,7 @@ const PostMessage = memo(function PostMessage({
           postedAt={post.createdAt}
           replies={post.replies ?? NO_REPLIES}
           taken={post.taken}
+          refusedBy={post.refusedBy}
           open={answering}
           setOpen={setAnswering}
           canWrite={canWrite}

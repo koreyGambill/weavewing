@@ -198,6 +198,8 @@ export type ChannelPostTaken = typeof ChannelPostTaken.Type;
 
 /** Messages in a row that reach a feed's listening thread without a person, before it pauses. */
 export const MAX_LISTENER_MESSAGES = 10;
+/** The same across all feeds one thread listens to, so feeds cannot keep each other going. */
+export const MAX_LISTENER_THREAD_MESSAGES = 20;
 
 const PostedThrough = Schema.Struct({
   kind: Schema.Literal("feed-grant"),
@@ -214,6 +216,7 @@ export const ChannelReply = Schema.Struct({
   body: ChannelReplyBody,
   createdAt: Timestamp,
   postedThrough: Schema.optionalKey(PostedThrough),
+  refusedBy: Schema.optionalKey(ChannelThreadId),
 });
 export type ChannelReply = typeof ChannelReply.Type;
 
@@ -259,6 +262,8 @@ export const ChannelPost = Schema.Struct({
   postedThrough: Schema.optionalKey(PostedThrough),
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
   taken: Schema.optionalKey(ChannelPostTaken),
+  /** The listening thread it did not wake, because that thread may do more than its author. */
+  refusedBy: Schema.optionalKey(ChannelThreadId),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 

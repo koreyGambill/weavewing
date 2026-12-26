@@ -10,6 +10,7 @@ import {
 } from "./baseSchemas.ts";
 import { MonitoringFindingId } from "./monitoring.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
 export const NotificationId = TrimmedNonEmptyString.pipe(Schema.brand("NotificationId"));
 export type NotificationId = typeof NotificationId.Type;
@@ -30,6 +31,22 @@ export type NotificationSeverity = typeof NotificationSeverity.Type;
 export const NotificationTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(120));
 export const NotificationBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4000));
 
+/**
+ * Where a feed message was written, which decides whether it may wake the feed's listening thread:
+ * on this machine by a person, the server or its command line; outside it, through a sign-in or by
+ * work a linked machine started; or by an agent here, with what that agent was allowed to do.
+ */
+export const FeedMessageOrigin = Schema.Union([
+  Schema.Literals(["here", "outside"]),
+  Schema.Struct({
+    runtimeMode: RuntimeMode,
+    interactionMode: ProviderInteractionMode,
+    /** It ran under an automation's limits, which keep its work in its own threads. */
+    limited: Schema.optionalKey(Schema.Literal(true)),
+  }),
+]);
+export type FeedMessageOrigin = typeof FeedMessageOrigin.Type;
+
 export const NotificationSource = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("report"),
@@ -37,8 +54,7 @@ export const NotificationSource = Schema.Union([
     authorId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
     /** A Post-to-feeds grant posted it; `authorId` is the name the grant was issued under. */
     postedThrough: Schema.optionalKey(Schema.Literal("feed-grant")),
-    /** An outside sign-in or work from another machine wrote it. */
-    outside: Schema.optionalKey(Schema.Literal(true)),
+    origin: Schema.optionalKey(FeedMessageOrigin),
   }),
   Schema.Struct({
     kind: Schema.Literal("automation"),

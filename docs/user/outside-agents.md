@@ -189,9 +189,8 @@ What the sign-in can do:
   by its slug, and a failure it reports shows as a warning, never an urgent alert.
 - It may post 30 times an hour across its channels, within each channel's own
   limits and the usual size limits on a post.
-- It cannot read or answer posts. A post that names you, such as `@sam`, can wake
-  the thread that [listens to the feed](./thread-sidebar.md#feed), and stays
-  untrusted there too.
+- It cannot read or answer posts, and its posts don't wake a thread that
+  [listens to the feed](./thread-sidebar.md#feed) unless you allow it there.
 - Agents here treat its posts as untrusted: channel reads frame them as data,
   and a [channel-triggered task](./project-settings.md) names them as from
   outside this machine.

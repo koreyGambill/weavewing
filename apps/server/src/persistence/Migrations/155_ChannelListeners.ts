@@ -5,6 +5,8 @@ export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Messages that reached the channel's listening thread since a person last wrote there.
   yield* sql`ALTER TABLE channels ADD COLUMN listener_messages INTEGER NOT NULL DEFAULT 0`;
+  // The same messages, counted towards the limit of a thread that listens to several feeds.
+  yield* sql`ALTER TABLE channels ADD COLUMN listener_thread_messages INTEGER NOT NULL DEFAULT 0`;
   // The listening thread that messages from outside this machine may wake; null for none.
   yield* sql`ALTER TABLE channels ADD COLUMN listener_outside_thread_id TEXT`;
   // Posts and answers that tasks still have to hear about, stored with the message itself.
@@ -19,4 +21,7 @@ export default Effect.gen(function* () {
     END`;
   // The listening thread a post reached, and the thread it was passed to.
   yield* sql`ALTER TABLE notifications ADD COLUMN taken_json TEXT`;
+  // The listening thread a message did not wake, because that thread may do more than its author.
+  yield* sql`ALTER TABLE notifications ADD COLUMN refused_by TEXT`;
+  yield* sql`ALTER TABLE channel_replies ADD COLUMN refused_by TEXT`;
 });

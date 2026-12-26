@@ -273,14 +273,13 @@ function channelPostsEventText(event: NonNullable<McpToolUseCase["channelPosts"]
           : { postedThrough: { kind: "feed-grant" as const, name: post.postedThrough } }),
       },
       channelName: event.channel,
-      ...(outside ? { outside: true as const } : {}),
+      origin: outside ? "outside" : "here",
     });
     return event.listener === true
       ? {
           ...fact.post!,
           channelId,
           postId: index + 1,
-          ...(outside ? { outside: true as const } : {}),
         }
       : fact.post!;
   });

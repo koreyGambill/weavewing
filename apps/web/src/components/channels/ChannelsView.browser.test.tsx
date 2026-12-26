@@ -2,14 +2,19 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   GroupId,
+  ProjectId,
+  ProviderInstanceId,
+  ScheduledTaskId,
   ThreadId,
   WS_METHODS,
   type Channel,
   type ChannelDispatchInput,
   type ChannelPost,
   type ChannelPostsInput,
+  type ScheduledTask,
+  type ScheduledTaskUpsertInput,
 } from "@weave/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@weave/contracts/settings";
 import { feedLinkPrompt, parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -113,6 +118,7 @@ async function mountFeed(
   posts: readonly ChannelPost[],
   thread = threadWithHistory("feed-host", 1),
   others: ReadonlyArray<ReturnType<typeof threadWithHistory>> = [],
+  environment?: Parameters<typeof installFakeEnvironment>[1],
 ) {
   const stack = new AsyncDisposableStack();
   try {
@@ -174,7 +180,7 @@ async function mountFeed(
     await page.viewport(1280, 800);
     useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
     useChannelSelection.setState(useChannelSelection.getInitialState());
-    stack.use(installFakeEnvironment([thread, ...others]));
+    stack.use(installFakeEnvironment([thread, ...others], environment));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -348,6 +354,7 @@ it("says who took a post, and lets a paused listener go on", async () => {
         title: "Which columns does it have?",
         taken: { threadId: "feed-host", passedTo: "export-lead" },
       }),
+      post(2, { title: "@sam from a careful agent", refusedBy: "feed-host" }),
     ],
     { ...threadWithHistory("feed-host", 1), title: "Front desk" },
     [{ ...threadWithHistory("export-lead", 1), title: "Invoice export" }],
@@ -355,6 +362,13 @@ it("says who took a post, and lets a paused listener go on", async () => {
   await using _app = mounted.stack;
   await expect
     .element(mounted.feed.getByText("Front desk took this and passed it to Invoice export."))
+    .toBeVisible();
+  await expect
+    .element(
+      mounted.feed.getByText(
+        "Didn’t wake Front desk: its permissions are wider than this agent’s.",
+      ),
+    )
     .toBeVisible();
   await expect.element(mounted.feed.getByText(/paused after 10 messages/)).toBeVisible();
   await mounted.feed.getByRole("button", { name: "Let it go on" }).click();
@@ -364,6 +378,80 @@ it("says who took a post, and lets a paused listener go on", async () => {
       channelId: feed.id,
     }),
   );
+});
+
+it("keeps outside messages from waking a listener until the owner allows it", async () => {
+  const saved: ScheduledTaskUpsertInput[] = [];
+  const listener: ScheduledTask = {
+    id: ScheduledTaskId.make(`feed-listener:${feed.id}`),
+    title: `Listens to ${feed.name}`,
+    prompt: "Answer or pass it on.",
+    enabled: true,
+    schedule: { type: "event", event: "channel_post", channelId: feed.id, listen: "addressed" },
+    projectId: ProjectId.make("project-feeds"),
+    threadId: ThreadId.make("feed-host"),
+    threadMode: "continue",
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    nextRunAt: null,
+    lastRunAt: null,
+    lastRunStatus: "never",
+    lastRunError: null,
+    runCount: 0,
+  };
+  using _tasks = answerRpc(WS_METHODS.scheduledTasksUpsert, (input: ScheduledTaskUpsertInput) =>
+    Effect.sync(() => {
+      saved.push(input);
+      return { task: listener };
+    }),
+  );
+  using _settings = answerRpc(WS_METHODS.serverUpdateSettings, () =>
+    Effect.succeed(DEFAULT_SERVER_SETTINGS),
+  );
+  using tasks = answerStream(WS_METHODS.scheduledTasksSubscribe);
+  await tasks.emit({ tasks: [listener] });
+  const mounted = await mountFeed(
+    [feed],
+    [],
+    { ...threadWithHistory("feed-host", 1), title: "Front desk" },
+    [],
+    { feedListeners: true },
+  );
+  await using _app = mounted.stack;
+  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Channel settings" });
+  await expect
+    .element(dialog.getByText("Without your name this thread hears nothing."))
+    .toBeVisible();
+  const outside = dialog.getByRole("checkbox", { name: "Let messages from outside wake it" });
+  await expect.element(outside).not.toBeChecked();
+  // A listener without a name does not keep the feed's other settings from saving.
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(mounted.dispatched.map(({ type }) => type)).toContain("channel.set-settings");
+  expect(saved).toEqual([]);
+  await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await expect.element(dialog.getByText(/They could then start work in this thread/)).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Your name in feeds" }).fill("@Sam");
+  await outside.click();
+  await dialog.getByRole("button", { name: "Save settings" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.set-listener-outside",
+      channelId: feed.id,
+      threadId: "feed-host",
+    }),
+  );
+  expect(saved).toMatchObject([{ id: listener.id, threadId: "feed-host" }]);
+  await tasks.emit({ tasks: [] });
 });
 
 it("marks a muted channel in the channel list", async () => {

@@ -453,15 +453,18 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     yield* postAs("Thread here", scope(true));
     yield* postAs("Linked machine's thread", scope(true, ThreadId.make("linked-full")));
     expect(
-      yield* sql`SELECT title, json_extract(source_json, '$.outside') AS outside
+      yield* sql`SELECT title, json_extract(source_json, '$.origin') AS origin
         FROM notifications WHERE channel_id = (SELECT id FROM channels WHERE slug = 'origins')
         ORDER BY channel_sequence`,
     ).toEqual([
-      { title: "Outside sign-in", outside: 1 },
-      { title: "OAuth sign-in", outside: 1 },
-      { title: "This machine's command line", outside: null },
-      { title: "Thread here", outside: null },
-      { title: "Linked machine's thread", outside: 1 },
+      { title: "Outside sign-in", origin: "outside" },
+      { title: "OAuth sign-in", origin: "outside" },
+      { title: "This machine's command line", origin: "here" },
+      {
+        title: "Thread here",
+        origin: JSON.stringify({ runtimeMode: "full-access", interactionMode: "default" }),
+      },
+      { title: "Linked machine's thread", origin: "outside" },
     ]);
 
     const answersIn = (result: { readonly structuredContent?: unknown }) => {
@@ -579,6 +582,7 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         Layer.provideMerge(layerNotifications),
         Layer.provide(
           Layer.mock(AutomationLimits.AutomationLimits)({
+            forThread: () => Effect.succeed(null),
             allowsNotify: (threadId) => Effect.succeed(threadId !== "notify-muted"),
             refuseScheduling: (threadId) =>
               threadId === "notify-muted"

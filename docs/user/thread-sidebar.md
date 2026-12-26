@@ -377,17 +377,31 @@ has at most one, on the same machine. Then choose what it hears:
 
 - **Only @name**: posts and answers that contain your name with an @, such as `@sam`. Set the name
   there or under **Settings → Threads → Your name in feeds**. Only the whole name counts, and not
-  inside code or a quote. Other posts don't start the thread, so they cost nothing.
+  inside code, a quote or a link. Other posts don't start the thread, so they cost nothing.
+  Without a name the thread hears nothing, and both settings say so.
 - **Every post**: all new posts, and any answer with your name.
 
 Either way it also hears what the same sender answers later under a post it heard. The thread answers
 under the post or passes it to another thread, and a line under the post says who took it. Nothing
-else the thread writes reaches the feed. After 10 messages without you, the thread pauses and the feed
-says so. New messages wait for it. Choose **Let it go on**, or write in the feed, and it gets them.
-It never gets more than the latest 20 at once.
+else the thread writes reaches the feed.
+
+After 10 messages without you, the thread pauses and the feed says so. A thread that listens to
+several feeds also pauses in all of them after 20 messages without you in any. New messages wait:
+choose **Let it go on**, or write in the feed, and the thread gets them, up to 20 in one run.
+
+Not every message may wake the thread:
+
+- **From outside**: posts through other people's sign-ins or from linked machines, and any answer under
+  such a post, wake it only if you switch on **Let messages from outside wake it** in the feed's
+  settings. Only someone who may manage this machine's access can. Whoever posts can then start work in that
+  thread, which can do whatever its permissions allow. Choosing another thread switches it off again.
+- **From your own agents**: an agent wakes the thread only if it could also message it directly. When
+  the thread's permissions are wider than the agent's, the post says that it didn't wake it.
+
+These messages stay in the feed like any other.
 
 The listener is a [task](./project-settings.md) named after the feed in **Automations**, where you can
-change its prompt and its hourly limit.
+change its prompt and its hourly limit. Agents can't change, run or delete it.
 
 Your own agents can post a [page](./html-renders.md) instead of text, such as a chart or a table.
 **Show all** opens a tall one. The post keeps a text version, which search, notifications and mobile

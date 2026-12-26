@@ -133,6 +133,12 @@ const REACTOR_RETRY = Schedule.exponential("1 second").pipe(
   ),
 );
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
+
+const isFeedListener = (task: Pick<ScheduledTask, "schedule"> | null) =>
+  task?.schedule.type === "event" && task.schedule.listen !== undefined;
+/** An agent that could change its own listener could lift its pause or widen who wakes it. */
+const LISTENERS_ARE_THE_OWNERS =
+  "Only the owner changes which thread listens to a feed, in that feed's settings.";
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const ENDED_RUN_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
@@ -379,6 +385,7 @@ export class ScheduledTaskService extends Context.Service<
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
     readonly delete: (
       input: ScheduledTaskDeleteInput,
+      options?: { readonly byAgent?: boolean },
     ) => Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError>;
     /** Deletes only tasks that still target this thread, including their webhook deliveries. */
     readonly deleteForThread: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>;
@@ -837,7 +844,6 @@ export const layer = Layer.effect(
             id: decoded.success.id,
             schedule: decoded.success.schedule,
             disabledThreadIds: decoded.success.disabledThreadIds ?? [],
-            threadId: decoded.success.threadId,
             reviewsThreads: decoded.success.agent?.type === "review",
           });
         }
@@ -921,7 +927,7 @@ export const layer = Layer.effect(
           });
         }
         const { feedName } = yield* serverSettings.getSettings;
-        const { moved, paused } = yield* EventTriggers.recordChannelWake(
+        const { moved, feedChanged } = yield* EventTriggers.recordChannelWake(
           next,
           yield* eventCandidates("channel_post"),
           feedName,
@@ -935,12 +941,12 @@ export const layer = Layer.effect(
               defect,
             }).pipe(
               Effect.andThen(dropChannelWake(next.id).pipe(withSql)),
-              Effect.as({ moved: false, paused: false }),
+              Effect.as({ moved: false, feedChanged: false }),
             ),
           ),
         );
         if (moved) yield* notifyChanged;
-        if (paused) yield* notifications.publishChannels();
+        if (feedChanged) yield* notifications.publishChannels();
       }
     });
     // Subscribed now, so a message stored before the fork starts is still heard. The first pass
@@ -1546,9 +1552,7 @@ export const layer = Layer.effect(
                 scheduledTaskMaxRunsPerHour(active) ?? DEFAULT_EVENT_MAX_RUNS_PER_HOUR,
                 startedAtIso,
                 active.disabledThreadIds ?? [],
-                eventSchedule.listen === undefined || eventSchedule.channelId === undefined
-                  ? undefined
-                  : { channelId: eventSchedule.channelId, threadId: active.threadId },
+                eventSchedule.listen === undefined ? undefined : eventSchedule.channelId,
               ).pipe(
                 withSql,
                 Effect.mapError((cause) =>
@@ -2687,6 +2691,10 @@ export const layer = Layer.effect(
       // keep their run history, and so real load failures propagate instead
       // of silently resetting an existing row.
       const existingTask = yield* findTask(id);
+      const listens = input.schedule.type === "event" && input.schedule.listen !== undefined;
+      if (input.createdBy === "agent" && (listens || isFeedListener(existingTask))) {
+        return yield* taskError(LISTENERS_ARE_THE_OWNERS, { taskId: id });
+      }
       const message = input.message;
       // A scheduled message is a wake the user set: it sends once, in its thread.
       const asWake = options?.wake === true || message !== undefined;
@@ -3309,8 +3317,11 @@ export const layer = Layer.effect(
 
     const deleteTask: ScheduledTaskService["Service"]["delete"] = Effect.fn(
       "ScheduledTaskService.delete",
-    )(function* (input) {
+    )(function* (input, options) {
       const removed = yield* findTask(input.id);
+      if (options?.byAgent === true && isFeedListener(removed)) {
+        return yield* taskError(LISTENERS_ARE_THE_OWNERS, { taskId: input.id });
+      }
       // Read and delete together, so a message that starts sending is not also handed back.
       const deleted = yield* sql
         .withTransaction(
@@ -3405,6 +3416,8 @@ export const layer = Layer.effect(
       // scheduled message can be sent now.
       if (task.wake === true && (task.message === undefined || options?.byAgent === true))
         return yield* taskError(wakeIsNotATask(task.id), { taskId: input.id });
+      if (options?.byAgent === true && isFeedListener(task))
+        return yield* taskError(LISTENERS_ARE_THE_OWNERS, { taskId: input.id });
       if (task.schedule.type === "webhook") {
         return yield* taskError("Webhook tasks run when their URL receives a request.", {
           taskId: input.id,

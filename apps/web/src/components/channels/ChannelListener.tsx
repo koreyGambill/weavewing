@@ -120,7 +120,6 @@ export function ChannelListener({
           <label htmlFor={nameId}>Your name in feeds</label>
           <Input
             id={nameId}
-            required
             aria-invalid={nameInvalid}
             autoCapitalize="none"
             spellCheck={false}

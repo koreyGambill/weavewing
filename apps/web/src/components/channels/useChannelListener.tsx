@@ -52,25 +52,27 @@ export function useChannelListener(environmentId: EnvironmentId, channel: Channe
 
   /** Whether the draft can be saved, marking the name when it cannot. */
   const ready = () => {
-    const valid = !needsName || Boolean(feedNameFromText(nameDraft));
+    // An untouched listener without a name hears nothing, but never keeps other settings from saving.
+    const untouched = draft === undefined && nameDraft.trim() === "";
+    const valid = !needsName || untouched || Boolean(feedNameFromText(nameDraft));
     setNameInvalid(!valid);
     return valid;
   };
   const save = async (): Promise<boolean> => {
-    if (draft === undefined) return true;
-    if (draft === null) {
-      if (stored === null) return true;
-      const removed = await remove({ environmentId, input: { id: stored.task.id } });
-      reportGroupMutation(removed, "Could not stop the thread from listening");
-      return removed._tag === "Success";
-    }
-    if (needsName) {
+    if (needsName && nameDraft.trim() !== "") {
       const named = await updateSettings({
         environmentId,
         input: { patch: { feedName: feedNameFromText(nameDraft) ?? "" } },
       });
       reportGroupMutation(named, "Could not save your name in feeds");
       if (named._tag !== "Success") return false;
+    }
+    if (draft === undefined) return true;
+    if (draft === null) {
+      if (stored === null) return true;
+      const removed = await remove({ environmentId, input: { id: stored.task.id } });
+      reportGroupMutation(removed, "Could not stop the thread from listening");
+      return removed._tag === "Success";
     }
     if (shell === null) {
       toastManager.add(

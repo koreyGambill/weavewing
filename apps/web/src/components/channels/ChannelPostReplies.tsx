@@ -28,6 +28,7 @@ export function ChannelPostReplies({
   postedAt,
   replies,
   taken,
+  refusedBy,
   open,
   setOpen,
   canWrite,
@@ -39,6 +40,8 @@ export function ChannelPostReplies({
   postedAt: string;
   replies: readonly ChannelReply[];
   taken: ChannelPostTaken | undefined;
+  /** The listening thread the post did not wake, because that thread may do more than its author. */
+  refusedBy: string | undefined;
   open: boolean;
   setOpen: (open: boolean) => void;
   canWrite: boolean;
@@ -54,7 +57,15 @@ export function ChannelPostReplies({
   const titles = useThreadTitles([
     ...replies.flatMap(({ author }) => channelSenderThread(author, environmentId) ?? []),
     ...takers,
+    ...[refusedBy, ...replies.map((reply) => reply.refusedBy)].flatMap((id) =>
+      id === undefined ? [] : [{ environmentId, threadId: ThreadId.make(id) }],
+    ),
   ]);
+  const refusal = (threadId: string) => {
+    const thread = { environmentId, threadId: ThreadId.make(threadId) };
+    const name = titles.get(scopedThreadKey(thread)) ?? "a deleted thread";
+    return `Didn’t wake ${name}: its permissions are wider than this agent’s.`;
+  };
   const [taker, receiver] = takers.map(
     (thread) => titles.get(scopedThreadKey(thread)) ?? "A deleted thread",
   );
@@ -71,7 +82,7 @@ export function ChannelPostReplies({
     };
   });
   const last = rows.at(-1);
-  if (!last && !open && taker === undefined) return null;
+  if (!last && !open && taker === undefined && refusedBy === undefined) return null;
   const submit = async () => {
     const body = draft.trim();
     if (!body || sending) return;
@@ -88,6 +99,9 @@ export function ChannelPostReplies({
         <p className="mb-1 text-xs text-muted-foreground">
           {taker} took this{receiver === undefined ? "" : ` and passed it to ${receiver}`}.
         </p>
+      )}
+      {refusedBy === undefined ? null : (
+        <p className="mb-1 text-xs text-muted-foreground">{refusal(refusedBy)}</p>
       )}
       {last ? (
         <button
@@ -137,6 +151,9 @@ export function ChannelPostReplies({
                   onOpenUntrustedLink={onOpenLink}
                 />
               </div>
+              {reply.refusedBy === undefined ? null : (
+                <p className="mt-0.5 text-xs text-muted-foreground">{refusal(reply.refusedBy)}</p>
+              )}
             </div>
           ))}
           {canWrite ? (

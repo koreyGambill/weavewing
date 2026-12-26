@@ -18,6 +18,7 @@ import {
   type ChannelPostsPage,
   MAX_CHANNEL_REPLIES,
   MAX_LISTENER_MESSAGES,
+  MAX_LISTENER_THREAD_MESSAGES,
   Notification,
   OVERRIDE_NOTIFICATION_PREFIX,
   NotificationError,
@@ -29,6 +30,7 @@ import {
   type NotificationStreamEvent,
   type NotificationUpdateInput,
   type NotificationUpdateResult,
+  type FeedMessageOrigin,
   type GroupId,
   ProjectId,
   ScheduledTaskId,
@@ -54,7 +56,12 @@ import * as Stream from "effect/Stream";
 import { feedListenerTitle } from "@weave/shared/feedListenerPrompt";
 
 import { reviewNotificationDedupeKey } from "../monitoring/reviewNotification.ts";
-import { releaseKeptMessages } from "../scheduledTasks/EventTriggers.ts";
+import { dropRefusedMessages, releaseKeptMessages } from "../scheduledTasks/EventTriggers.ts";
+import {
+  feedListeners,
+  restartListenerCount,
+  threadMessages,
+} from "../scheduledTasks/FeedListeners.ts";
 import { storeChannelWake } from "./ChannelWakes.ts";
 
 export const ALERTS_POSTS_PER_HOUR = 20;
@@ -153,8 +160,8 @@ export class NotificationService extends Context.Service<
         readonly feedGrant?: FeedGrant;
         /** A stored HTML page the post shows in place of its body, which must still say it in text. */
         readonly page?: ChannelPostPage;
-        /** An outside sign-in or work from another machine posts it. */
-        readonly outside?: boolean;
+        /** Where it was written. Without one, anything but a person's post counts as outside. */
+        readonly origin?: FeedMessageOrigin;
       },
     ) => Effect.Effect<ChannelPost, ChannelError>;
     /** An agent's answer under a post, or where the listening thread passed the post to. */
@@ -164,8 +171,7 @@ export class NotificationService extends Context.Service<
         readonly postId: number;
         readonly body?: string | undefined;
         readonly passedTo?: ThreadId | undefined;
-        /** Work from another machine writes it. */
-        readonly outside?: boolean;
+        readonly origin: FeedMessageOrigin;
       },
       threadId: ThreadId,
     ) => Effect.Effect<ChannelPost, ChannelError>;
@@ -224,6 +230,7 @@ export class NotificationService extends Context.Service<
 >()("weave/notifications/NotificationService") {}
 
 interface ReplyRow {
+  readonly refused_by: string | null;
   readonly id: number;
   readonly notification_id: string;
   readonly source_json: string;
@@ -257,6 +264,7 @@ interface Row {
   readonly event_json: string | null;
   readonly page_json: string | null;
   readonly taken_json: string | null;
+  readonly refused_by: string | null;
 }
 
 const decodeChannel = Schema.decodeUnknownEffect(Channel);
@@ -905,6 +913,7 @@ const make = Effect.gen(function* () {
           : { event }),
       ...(Option.isNone(page) ? {} : { page: page.value }),
       ...(Option.isNone(taken) ? {} : { taken: taken.value }),
+      ...(row.refused_by === null ? {} : { refusedBy: row.refused_by }),
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -965,10 +974,12 @@ const make = Effect.gen(function* () {
   const listChannels = Effect.fn("NotificationService.listChannels")(
     function* (includeOverrideAlerts = true) {
       const now = DateTime.formatIso(yield* DateTime.now);
-      const rows = yield* sql`SELECT c.id, c.slug, c.name,
+      const rows = yield* sql`WITH listeners AS MATERIALIZED (${feedListeners(sql)})
+      SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
       c.subscriptions_json, c.listener_messages, c.listener_outside_thread_id,
+      ${threadMessages(sql, sql`c.id`)} AS thread_messages,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE WHEN n.read_at IS NULL AND ${isOverrideAlert(sql`n.id`)} THEN n.id END) AS pendingOverrideCount,
@@ -1012,7 +1023,9 @@ const make = Effect.gen(function* () {
             unreadHasIssues: Number(row.unreadIssues) > 0,
             ...(Number(row.listener_messages) >= MAX_LISTENER_MESSAGES
               ? { listenerPausedAfter: MAX_LISTENER_MESSAGES }
-              : {}),
+              : Number(row.thread_messages) >= MAX_LISTENER_THREAD_MESSAGES
+                ? { listenerPausedAfter: MAX_LISTENER_THREAD_MESSAGES }
+                : {}),
             ...(row.listener_outside_thread_id === null
               ? {}
               : { listenerOutsideThreadId: row.listener_outside_thread_id }),
@@ -1038,6 +1051,7 @@ const make = Effect.gen(function* () {
       author: { kind: source.authorKind, id: source.authorId },
       body: row.body,
       createdAt: row.created_at,
+      ...(row.refused_by === null ? {} : { refusedBy: row.refused_by }),
       ...(source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -1154,7 +1168,7 @@ const make = Effect.gen(function* () {
         readonly sourceIdentity?: string;
         readonly feedGrant?: FeedGrant;
         readonly page?: ChannelPostPage;
-        readonly outside?: boolean;
+        readonly origin?: FeedMessageOrigin;
       },
     ) {
       const page = options?.page;
@@ -1190,9 +1204,13 @@ const make = Effect.gen(function* () {
         authorKind: author.kind,
         authorId: author.id,
         ...(feedGrant === undefined ? {} : { postedThrough: "feed-grant" as const }),
-        ...(options?.outside === true && feedGrant === undefined ? { outside: true as const } : {}),
       };
       const authorJson = yield* encodeSource(source);
+      const origin: FeedMessageOrigin =
+        feedGrant !== undefined
+          ? "outside"
+          : (options?.origin ?? (author.kind === "user" ? "here" : "outside"));
+      const sourceJson = yield* encodeSource({ ...source, origin });
       const identity = options?.sourceIdentity ?? sourceKey(source);
       const posted = yield* sql.withTransaction(
         Effect.gen(function* () {
@@ -1302,7 +1320,7 @@ const make = Effect.gen(function* () {
               page_json
             ) VALUES (
               ${id}, ${now}, ${now}, ${severity}, ${input.title}, ${input.body ?? null},
-              ${authorJson}, ${dedupeKey}, ${existing?.id ?? channelId},
+              ${sourceJson}, ${dedupeKey}, ${existing?.id ?? channelId},
               ${input.link ?? null}, ${input.linkLabel ?? null}, ${outcome}, ${options?.suppressNotification ?? false},
               ${pageColumn}
             )`;
@@ -1327,7 +1345,7 @@ const make = Effect.gen(function* () {
               post,
               channelName: existing?.name ?? newChannelName,
               ...(fold === undefined ? {} : { repeat: true as const }),
-              ...((yield* cameFromOutside(authorJson)) ? { outside: true as const } : {}),
+              origin,
             }).pipe(withSql);
           }
           return { post, displaced, tasksChanged };
@@ -1361,18 +1379,23 @@ const make = Effect.gen(function* () {
 
   /** Starts the listening thread's count over and makes what a paused one kept due, both or neither. */
   const resumeListener = Effect.fnUntraced(function* (channelId: string) {
-    yield* sql`UPDATE channels SET listener_messages = 0 WHERE id = ${channelId}`;
-    return yield* releaseKeptMessages(channelId, yield* DateTime.now).pipe(withSql);
+    let released = false;
+    for (const id of yield* restartListenerCount(channelId).pipe(withSql)) {
+      if (yield* releaseKeptMessages(id, yield* DateTime.now).pipe(withSql)) released = true;
+    }
+    return released;
   });
 
-  const cameFromOutside = (sourceJson: string) =>
-    decodeSource(sourceJson).pipe(
-      Effect.map(
-        (source) =>
-          source.kind === "report" &&
-          (source.outside === true || source.postedThrough !== undefined),
-      ),
+  /** Whether a stored post came from outside. Posts from before origins were kept name no origin. */
+  const postCameFromOutside = Effect.fnUntraced(function* (row: Row) {
+    const source = yield* decodeSource(row.source_json);
+    if (source.kind !== "report") return false;
+    if (source.origin !== undefined) return source.origin === "outside";
+    return (
+      source.postedThrough !== undefined ||
+      (source.authorKind === "system" && row.event_json === null)
     );
+  });
 
   const addReply = Effect.fnUntraced(function* (
     channelId: string,
@@ -1380,7 +1403,7 @@ const make = Effect.gen(function* () {
     author: ChannelPost["author"],
     body: string,
     now: string,
-    outside = false,
+    origin: FeedMessageOrigin,
   ) {
     if (channelId === ALERTS_ID) return yield* new ChannelError({ reason: "invalid-input" });
     // An expired post stays stored until the next post prunes it, but nobody can read it.
@@ -1398,7 +1421,7 @@ const make = Effect.gen(function* () {
       kind: "report",
       authorKind: author.kind,
       authorId: author.id,
-      ...(outside ? { outside: true as const } : {}),
+      origin,
     });
     const [added] = yield* sql<ReplyRow>`
       INSERT INTO channel_replies (notification_id, source_json, body, created_at)
@@ -1410,8 +1433,8 @@ const make = Effect.gen(function* () {
       post: yield* toPost(row),
       channelName: row.channel_name,
       answer,
-      ...(outside ? { outside: true as const } : {}),
-      ...((yield* cameFromOutside(row.source_json)) ? { postOutside: true as const } : {}),
+      origin,
+      ...((yield* postCameFromOutside(row)) ? { postOutside: true as const } : {}),
     }).pipe(withSql);
     return { tasksChanged };
   }, sql.withTransaction);
@@ -1423,7 +1446,7 @@ const make = Effect.gen(function* () {
         readonly postId: number;
         readonly body?: string | undefined;
         readonly passedTo?: ThreadId | undefined;
-        readonly outside?: boolean;
+        readonly origin: FeedMessageOrigin;
       },
       threadId: ThreadId,
     ) {
@@ -1461,7 +1484,7 @@ const make = Effect.gen(function* () {
           { kind: "agent", id: threadId },
           input.body,
           now,
-          input.outside,
+          input.origin,
         );
         yield* PubSub.publish(taskNews, news);
       }
@@ -1483,6 +1506,7 @@ const make = Effect.gen(function* () {
     function* (channelId: string, threadId: ThreadId | null) {
       yield* sql`UPDATE channels SET listener_outside_thread_id = NULL
         WHERE id = ${channelId} AND listener_outside_thread_id IS NOT ${threadId}`;
+      yield* dropRefusedMessages(channelId).pipe(withSql);
       yield* PubSub.publish(taskNews, {
         tasksChanged: yield* sql.withTransaction(resumeListener(channelId)),
       });
@@ -1558,8 +1582,13 @@ const make = Effect.gen(function* () {
           });
           break;
         case "channel.set-listener-outside":
-          yield* sql`UPDATE channels SET listener_outside_thread_id = ${input.threadId}
-            WHERE id = ${input.channelId}`;
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* sql`UPDATE channels SET listener_outside_thread_id = ${input.threadId}
+                WHERE id = ${input.channelId}`;
+              yield* dropRefusedMessages(input.channelId).pipe(withSql);
+            }),
+          );
           break;
         case "channel.rename": {
           if (alerts || slugForChannelName(input.name) === "alerts") {
@@ -1637,7 +1666,14 @@ const make = Effect.gen(function* () {
             case "reply":
               yield* PubSub.publish(
                 taskNews,
-                yield* addReply(input.channelId, row.id, author, action.body, now),
+                yield* addReply(
+                  input.channelId,
+                  row.id,
+                  author,
+                  action.body,
+                  now,
+                  author.kind === "user" ? "here" : "outside",
+                ),
               );
               break;
             case "unacknowledge":
@@ -1768,6 +1804,7 @@ const make = Effect.gen(function* () {
             kind: "report",
             authorKind: "system",
             authorId: EVENT_AUTHOR_ID,
+            origin: "here",
           });
           const about = {
             subject: event.subject.trim().slice(0, 512) || event.title,

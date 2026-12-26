@@ -236,15 +236,25 @@ const storePostPage = Effect.fn("ThreadHandlers.storePostPage")(function* (
 
 /** Posts as the caller; a Post-to-feeds client's post stays within its grant. */
 /**
- * Whether a post comes from outside this machine: through any sign-in but the machine's own
- * command line, or from a thread that a linked machine started.
+ * Where the caller writes a feed message from. Any sign-in but the machine's own command line is
+ * outside, as is a thread that a linked machine started, whatever access either has. An agent here
+ * carries what it may do, because it may wake only a thread it could message directly.
  */
-const postsFromOutside = Effect.fnUntraced(function* (
-  scope: McpInvocationContext.McpInvocationScope,
-) {
-  if (scope.thread === undefined)
-    return scope.client?.postingIdentity !== McpInvocationContext.LOCAL_CLI_IDENTITY;
-  return callerLinkOrigin(yield* readCaller()) !== undefined;
+const feedMessageOrigin = Effect.fn("ThreadHandlers.feedMessageOrigin")(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.thread === undefined) {
+    return scope.client?.postingIdentity === McpInvocationContext.LOCAL_CLI_IDENTITY
+      ? ("here" as const)
+      : ("outside" as const);
+  }
+  const context = yield* readCaller();
+  if (callerLinkOrigin(context) !== undefined) return "outside" as const;
+  const automations = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
+  const limited =
+    Option.isSome(automations) &&
+    (yield* automations.value.forThread(scope.thread.threadId)) !== null;
+  const { runtimeMode, interactionMode } = context.limits;
+  return { runtimeMode, interactionMode, ...(limited ? { limited: true as const } : {}) };
 });
 
 export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* ({
@@ -261,7 +271,7 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
           id: caller.client?.label.trim().slice(0, 256) || "MCP client",
         }
       : { kind: "agent" as const, id: caller.thread.threadId };
-  const outside = yield* postsFromOutside(caller);
+  const origin = yield* feedMessageOrigin();
   const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
   const suppressNotification =
     caller.thread !== undefined &&
@@ -271,7 +281,7 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
     notifications
       .postChannel(post, author, {
         suppressNotification,
-        outside,
+        origin,
         ...(page === undefined ? {} : { page }),
         ...(caller.client === undefined
           ? {}
@@ -418,7 +428,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             postId,
             body,
             passedTo,
-            outside: callerLinkOrigin(context) !== undefined,
+            origin: yield* feedMessageOrigin(),
           },
           thread.threadId,
         )
@@ -439,7 +449,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .postChannel(
           { ...post, name: "alerts" },
           { kind: "system", id: caller.client.label.trim().slice(0, 256) || "MCP client" },
-          { sourceIdentity: clientPostingIdentity(caller.client) },
+          {
+            sourceIdentity: clientPostingIdentity(caller.client),
+            origin: yield* feedMessageOrigin(),
+          },
         )
         .pipe(Effect.mapError(channelFailure));
     }),
