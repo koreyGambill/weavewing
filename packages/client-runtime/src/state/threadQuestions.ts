@@ -11,6 +11,7 @@ import {
   type ThreadQuestion,
 } from "@weave/contracts";
 import {
+  questionRecordDisplayRef,
   sanitizeComposerContextLabel,
   toComposerContextId,
 } from "@weave/shared/composerContextReferences";
@@ -409,10 +410,6 @@ export function questionComposerDisplayRef(
   fallback = questionId,
 ): string {
   return questionCorrectionChains(questions).get(questionId)?.prior[0]?.id ?? fallback;
-}
-
-export function questionRecordDisplayRef(record: ArtifactAnswerContextRecord): string {
-  return /^Q\d+(?=:| · discuss:)/u.exec(record.label)?.[0] ?? record.questionId;
 }
 
 export function submittedCorrectionRef(

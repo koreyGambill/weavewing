@@ -4,7 +4,6 @@ import {
   composerQuestionAnswer,
   isThreadQuestionRecord,
   questionComposerDisplayRef,
-  questionRecordDisplayRef,
   sentAnswerChosenOptionIds,
   threadQuestionChipLabel,
   threadQuestionImageMarkerNumbers,
@@ -13,6 +12,7 @@ import {
   withoutThreadQuestionImageMarkers,
   type ComposerQuestionAnswer,
 } from "@weave/client-runtime/state/thread-questions";
+import { questionRecordDisplayRef } from "@weave/shared/composerContextReferences";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
 import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,

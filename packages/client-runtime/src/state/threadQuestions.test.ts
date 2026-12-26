@@ -536,7 +536,9 @@ describe("thread questions", () => {
       records: sent.records,
     });
     expect(provider).toContain("Q1: Prompt Q1");
-    expect(provider).toContain("question Q3: Prompt Q1");
+    expect(provider).toContain(
+      "question Q3 (shown to the user as Q1, question_update id=Q3): Prompt Q1",
+    );
   });
 
   it("labels an answer chip with its question's live picks by their text and a note glyph", () => {
