@@ -178,6 +178,36 @@ it.each([false, true])(
   },
 );
 
+it.each([
+  { queue: "a stop or restart paused", isHeld: true, activeRun: null, told: true },
+  {
+    queue: "goes out after the running turn",
+    isHeld: true,
+    activeRun: { id: "run:a" },
+    told: false,
+  },
+  { queue: "goes out by itself", isHeld: false, activeRun: null, told: false },
+])(
+  "says that nothing is sent for a queue that $queue: $told",
+  async ({ isHeld, activeRun, told }) => {
+    setup();
+    state.workflow = {
+      isHeld,
+      activeRun,
+      queuedRuns: [
+        {
+          run: { id: "run:queued", userMessageId: "message:queued" },
+          text: "Later",
+          attachments: [],
+        },
+      ],
+    };
+    await using _screen = await renderUi(<QueuedRunsControl {...baseProps} />);
+    await expect.element(page.getByText("Later", { exact: true })).toBeVisible();
+    expect(page.getByText(/^Queue paused/).elements()).toHaveLength(told ? 1 : 0);
+  },
+);
+
 it("keeps a queued message for another provider out of the running turn", async () => {
   setup();
   state.workflow = {

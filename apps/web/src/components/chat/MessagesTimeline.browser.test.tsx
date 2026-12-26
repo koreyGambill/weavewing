@@ -4207,6 +4207,9 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText(approvals[0]!.detail!, { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Needs permission to run the command")).toBeVisible();
+  await screen.rerender(ui({ awaitingUser: "approval" }));
+  await expect.element(screen.getByText("Waiting for you", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText(/^Working for/)).not.toBeInTheDocument();
   await vi.waitFor(() => {
     expect(
       getComputedStyle(screen.getByLabelText("Command", { exact: true }).element()).userSelect,

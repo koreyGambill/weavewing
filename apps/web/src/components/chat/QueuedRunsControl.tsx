@@ -262,6 +262,8 @@ export function QueuedRunsControl({
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
   const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
+  // A stop or a restart holds the queue, and then nothing in it goes out by itself.
+  const paused = workflow?.isHeld === true && activeRun === null;
 
   return (
     <section
@@ -273,6 +275,11 @@ export function QueuedRunsControl({
       <span className="sr-only" aria-live="polite">
         {items.length} queued
       </span>
+      {paused ? (
+        <p className="text-end text-sm text-warning">
+          Queue paused. Nothing is sent until you send it or resume.
+        </p>
+      ) : null}
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
