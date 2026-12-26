@@ -31,6 +31,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { signalProcessGroup } from "@weave/provider-core/server/processGroup";
+import { shownFileName } from "@weave/provider-core/server/quotedText";
 import { isWindowsCommandNotFound } from "@weave/provider-core/server/snapshotProbe";
 import * as OpenCodeServerLedger from "./OpenCodeServerLedger.ts";
 import { collectStreamAsString } from "@weave/provider-core/server/snapshotProbe";
@@ -432,7 +433,7 @@ export function toOpenCodeFileParts(input: {
 }): Array<FilePartInput> {
   const parts: Array<FilePartInput> = [];
 
-  for (const attachment of input.attachments ?? []) {
+  for (const [index, attachment] of (input.attachments ?? []).entries()) {
     if (
       attachment.type === "file" &&
       "source" in attachment &&
@@ -451,7 +452,7 @@ export function toOpenCodeFileParts(input: {
     parts.push({
       type: "file",
       mime: attachment.mimeType,
-      filename: attachment.name,
+      filename: shownFileName(attachment.name, index),
       url: NodeURL.pathToFileURL(attachmentPath).href,
     });
   }

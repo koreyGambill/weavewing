@@ -324,8 +324,8 @@ interface PromptFromMessageInput {
 
 function buildPromptFromMessage(input: PromptFromMessageInput): string {
   const attachmentLines = (input.attachments ?? []).map(
-    (attachment) =>
-      `- ${quotedFileName(attachment.name)} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
+    (attachment, index) =>
+      `- ${quotedFileName(attachment.name, index)} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
   );
 
   const promptSections = [
@@ -518,8 +518,8 @@ function threadTitlePromptSuffix(input: ThreadTitlePromptInput): string {
     "Title instructions from the user:",
   );
   const attachmentLines = (input.attachments ?? []).map(
-    (attachment) =>
-      `- ${quotedFileName(attachment.name)} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
+    (attachment, index) =>
+      `- ${quotedFileName(attachment.name, index)} (${attachment.mimeType}, ${attachment.sizeBytes} bytes)`,
   );
 
   let suffix = input.linkedContext

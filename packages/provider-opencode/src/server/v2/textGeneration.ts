@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 
 import { isProviderNativeImageAttachment } from "@weave/provider-core/server/attachmentPrompt";
 import * as ProviderHost from "@weave/provider-core/server/ProviderHost";
+import { shownFileName } from "@weave/provider-core/server/quotedText";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import * as TextGenerationOperations from "@weave/provider-core/server/textGenerationOperations";
@@ -138,12 +139,19 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     const images: Array<{ uri: string; name: string }> = [];
     // As in the adapter: an external server may not share Weave's attachment directory, and
     // OpenCode rejects the whole prompt if an attached file is missing.
-    for (const attachment of connection.external ? [] : (input.attachments ?? [])) {
+    for (const [index, attachment] of (connection.external
+      ? []
+      : (input.attachments ?? [])
+    ).entries()) {
       if (!isProviderNativeImageAttachment(attachment)) continue;
       const path = resolveAttachmentPath(attachment);
       if (path === null) continue;
       const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
-      if (exists) images.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
+      if (exists)
+        images.push({
+          uri: NodeURL.pathToFileURL(path).href,
+          name: shownFileName(attachment.name, index),
+        });
     }
     yield* client.session.prompt({
       sessionID: session.id,

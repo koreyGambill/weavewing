@@ -8,6 +8,7 @@ import {
 } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { shownFileName } from "@weave/provider-core/server/quotedText";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -432,7 +433,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
   if (text) blocks.push({ type: "text", text });
   let totalBytes = 0;
 
-  for (const attachment of input.attachments ?? []) {
+  for (const [index, attachment] of (input.attachments ?? []).entries()) {
     const isPastedText =
       attachment.type === "file" &&
       "source" in attachment &&
@@ -514,7 +515,8 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       ),
     );
     if (pdf || video) {
-      blocks.push({ type: "resource_link", uri, name: attachment.name, mimeType, size });
+      const name = shownFileName(attachment.name, index);
+      blocks.push({ type: "resource_link", uri, name, mimeType, size });
       continue;
     }
     const bytes = yield* fileSystem.stream(attachmentPath, { bytesToRead: limit + 1 }).pipe(

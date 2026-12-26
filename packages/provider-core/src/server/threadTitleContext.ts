@@ -48,7 +48,9 @@ export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMess
     const cached = formatted.get(section.index);
     if (cached !== undefined) return cached;
     const text = assistantCitationsToPlainText(section.message.text).trim();
-    const names = section.message.attachments?.map(({ name }) => quotedFileName(name)).join(", ");
+    const names = section.message.attachments
+      ?.map(({ name }, index) => quotedFileName(name, index))
+      .join(", ");
     const contents = [text, ...(names ? [`[Attachments: ${names}]`] : [])]
       .filter(Boolean)
       .join("\n");

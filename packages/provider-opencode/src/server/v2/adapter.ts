@@ -85,6 +85,7 @@ import {
   providerMessageTextWithAttachmentPaths,
 } from "@weave/provider-core/server/attachmentPrompt";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { shownFileName } from "@weave/provider-core/server/quotedText";
 import {
   backgroundWorkNotification,
   type BackgroundWorkReport,
@@ -4274,13 +4275,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const files: Array<{ uri: string; name: string }> = [];
       // An external server may not share Weave's attachment directory.
       if (connection.external) return files;
-      for (const attachment of attachments) {
+      for (const [index, attachment] of attachments.entries()) {
         if (!isProviderNativeImageAttachment(attachment)) continue;
         const path = host.resolveAttachmentPath(attachment);
         if (path === null) continue;
         // OpenCode rejects the whole prompt if an attached file is missing.
         const exists = yield* fileSystem.exists(path).pipe(Effect.orElseSucceed(() => false));
-        if (exists) files.push({ uri: NodeURL.pathToFileURL(path).href, name: attachment.name });
+        if (exists)
+          files.push({
+            uri: NodeURL.pathToFileURL(path).href,
+            name: shownFileName(attachment.name, index),
+          });
       }
       return files;
     });
