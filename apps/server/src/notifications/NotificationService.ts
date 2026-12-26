@@ -64,6 +64,7 @@ import {
 } from "../scheduledTasks/EventTriggers.ts";
 import {
   feedListeners,
+  feedsWithoutFolder,
   restartListenerCount,
   threadMessages,
 } from "../scheduledTasks/FeedListeners.ts";
@@ -1015,6 +1016,7 @@ const make = Effect.gen(function* () {
         AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))) n
         ON n.channel_id = c.id
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
+      const withoutFolder = yield* feedsWithoutFolder().pipe(withSql);
       return yield* Effect.forEach(rows, (row) =>
         Effect.gen(function* () {
           const subscriptions =
@@ -1040,6 +1042,9 @@ const make = Effect.gen(function* () {
               : Number(row.thread_messages) >= MAX_LISTENER_THREAD_MESSAGES
                 ? { listenerPausedAfter: MAX_LISTENER_THREAD_MESSAGES }
                 : {}),
+            ...(withoutFolder.has(String(row.id))
+              ? { listenerWithoutFolder: withoutFolder.get(String(row.id)) }
+              : {}),
             ...(row.listener_outside_thread_id === null
               ? {}
               : { listenerOutsideThreadId: row.listener_outside_thread_id }),

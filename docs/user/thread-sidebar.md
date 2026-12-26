@@ -401,8 +401,9 @@ Not every message may wake the thread:
 
 These messages stay in the feed like any other.
 
-While the thread is working, messages wait in the feed and reach it when its turn ends. Switching
-messages from outside off, or deleting the feed, also drops the ones that wait.
+While the thread is working, messages wait in the feed and reach it when its turn ends. When its
+folder could not be set up, they wait until it has one, and the feed says so with a link to the
+thread. Switching messages from outside off, or deleting the feed, also drops the ones that wait.
 
 A post or answer shows **Outside** when it came through a sign-in or from work that a sign-in or a
 linked machine started, whatever name it goes by. Posts from before Weavewing kept this show no mark.

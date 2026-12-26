@@ -135,6 +135,8 @@ export const Channel = Schema.Struct({
   unacknowledgedAttentionCount: Schema.optionalKey(NonNegativeInt),
   /** The listening thread waits for a person: this many messages reached it without one. */
   listenerPausedAfter: Schema.optionalKey(NonNegativeInt),
+  /** The listening thread, while messages wait because its folder could not be set up. */
+  listenerWithoutFolder: Schema.optionalKey(ChannelThreadId),
   /** The thread that messages from outside this machine may wake here, if the owner allows it. */
   listenerOutsideThreadId: Schema.optionalKey(ChannelThreadId),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),

@@ -396,6 +396,31 @@ it("says who took a post, and lets a paused listener go on", async () => {
   );
 });
 
+it("says why messages wait for a thread without a folder and opens it", async () => {
+  const desk = { ...threadWithHistory("front-desk", 1), title: "Front desk" };
+  const mounted = await mountFeed(
+    [{ ...feed, listenerWithoutFolder: "front-desk" }],
+    [],
+    threadWithHistory("feed-host", 1),
+    [desk],
+  );
+  await using _app = mounted.stack;
+  await expect
+    .element(mounted.feed.getByText(/Front desk can’t start, because its folder could not be/))
+    .toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Open thread" }).click();
+  const host = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("feed-host"));
+  await vi.waitFor(() =>
+    expect(
+      JSON.stringify(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, host),
+      ),
+    ).toContain("front-desk"),
+  );
+  await mounted.emitChannels([feed]);
+  await expect.element(page.getByText(/Messages wait\./)).not.toBeInTheDocument();
+});
+
 it("keeps outside messages from waking a listener until the owner allows it", async () => {
   const saved: ScheduledTaskUpsertInput[] = [];
   const listener: ScheduledTask = {

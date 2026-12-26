@@ -1,11 +1,14 @@
 import {
   type FeedMessageOrigin,
+  type OrchestrationV2Run,
   MAX_LISTENER_MESSAGES,
   MAX_LISTENER_THREAD_MESSAGES,
   type ProviderInteractionMode,
   type RuntimeMode,
   type ScheduledTaskId,
 } from "@weave/contracts";
+import { latestExecutedRun } from "@weave/shared/orchestrationV2ThreadError";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { Statement } from "effect/sql/Statement";
@@ -67,6 +70,50 @@ export const threadMessages = (sql: SqlClient.SqlClient, channelId: Statement<un
     FROM listeners mine JOIN listeners every ON every.thread_id = mine.thread_id
     JOIN channels heard ON heard.id = every.channel_id
     WHERE mine.channel_id = ${channelId})`;
+
+/**
+ * Feeds whose messages wait because their listening thread's folder could not be set up, with that
+ * thread. The orchestrator starts no turn there until it has one, while a thread that merely works
+ * takes them when its turn ends. Reads runs only for threads that messages wait for.
+ */
+export const feedsWithoutFolder = Effect.fn("FeedListeners.withoutFolder")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const waiting = yield* sql<{ channel_id: string; thread_id: string }>`
+    WITH listeners AS MATERIALIZED (${feedListeners(sql)})
+    SELECT l.channel_id, l.thread_id FROM listeners l
+    JOIN scheduled_task_event_subjects s ON s.task_id = l.task_id
+      AND s.subject = 'channel:' || l.channel_id AND s.event_json IS NOT NULL
+    JOIN orchestration_v2_projection_threads t ON t.thread_id = l.thread_id
+    WHERE json_extract(t.payload_json, '$.worktreePath') IS NULL`;
+  const feeds = new Map<string, string>();
+  for (const { channel_id, thread_id } of waiting) {
+    const runs = yield* sql<{
+      status: OrchestrationV2Run["status"];
+      ordinal: number;
+      started_at: string | null;
+      completed_at: string | null;
+      preparation: string | null;
+    }>`SELECT status, ordinal, json_extract(payload_json, '$.startedAt') AS started_at,
+        json_extract(payload_json, '$.completedAt') AS completed_at,
+        json_extract(payload_json, '$.workspacePreparation.type') AS preparation
+      FROM orchestration_v2_projection_runs WHERE thread_id = ${thread_id}`;
+    const time = (at: string | null) => (at === null ? null : DateTime.makeUnsafe(at));
+    const latest = latestExecutedRun(
+      runs.map((run) => ({
+        ...run,
+        startedAt: time(run.started_at),
+        completedAt: time(run.completed_at),
+      })),
+    );
+    if (
+      (latest?.status === "failed" || latest?.status === "interrupted") &&
+      latest.preparation === "worktree"
+    ) {
+      feeds.set(channel_id, thread_id);
+    }
+  }
+  return feeds as ReadonlyMap<string, string>;
+});
 
 export const readFeedListener = Effect.fn("FeedListeners.read")(function* (channelId: string) {
   const sql = yield* SqlClient.SqlClient;
