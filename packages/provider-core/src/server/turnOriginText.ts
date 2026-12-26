@@ -169,7 +169,7 @@ export function renderTurnOriginText(
           : isOutsideProgram(origin)
             ? "A program outside Weavewing, not the user."
             : origin.kind === "scheduled-task" && origin.writtenBy === "agent"
-              ? "A scheduled task, not the user."
+              ? "A scheduled task that an agent or program wrote, not Weavewing or the user."
               : "Weavewing, not the user."
       : opensThread && origin.kind === "thread" && origin.event === "message"
         ? "A task for you, from an agent, not the user. Do it and report the result."

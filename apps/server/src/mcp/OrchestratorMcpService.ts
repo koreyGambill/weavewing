@@ -110,6 +110,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   ThreadId,
+  type ThreadTurnOrigin,
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
@@ -5601,7 +5602,8 @@ const make = Effect.gen(function* () {
             Effect.map(({ subagents, thread }) =>
               subagents.some(
                 ({ remoteChild }) =>
-                  remoteChild?.environmentId === origin.environmentId &&
+                  remoteChild !== undefined &&
+                  remoteChild.environmentId === origin.environmentId &&
                   remoteChild.threadId === origin.threadId,
               )
                 ? thread

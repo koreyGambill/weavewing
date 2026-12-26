@@ -43,7 +43,7 @@ describe("renderTurnOriginText", () => {
     ],
     [
       { kind: "scheduled-task", title: "Weavewing backup", writtenBy: "agent" },
-      '<weave_origin n="1" from="scheduled-task" event="fired" title="Weavewing backup">A scheduled task, not the user.</weave_origin>\n\nbody',
+      '<weave_origin n="1" from="scheduled-task" event="fired" title="Weavewing backup">A scheduled task that an agent or program wrote, not Weavewing or the user.</weave_origin>\n\nbody',
     ],
     [
       // It must not borrow Weavewing's word.
