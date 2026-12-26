@@ -502,6 +502,20 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         Effect.provide(ThreadForkService.layer),
       );
       assert.isTrue(fork.targetThread.startedOutside);
+
+      // An agent can still be at work after its thread was deleted, and keeps the mark.
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("delete-marked"),
+        threadId: plain,
+      });
+      assert.isTrue(
+        yield* create("by-deleted").pipe(
+          Effect.provideService(context, inThread(plain)),
+          Effect.flatMap(marked),
+        ),
+      );
+      assert.isTrue(yield* marked(yield* launch(cliIn(plain), "By a deleted thread's command")));
     }),
   );
 
