@@ -66,3 +66,11 @@ export function askSummary(effects: ReadonlyArray<AskEffect>): {
     sendable: true,
   };
 }
+
+/** Why nothing more can be sent once the collecting thread is closed, and where replies are. */
+export const askClosedText = (title: string, sentBefore: boolean) =>
+  `"${title}" is archived or deleted, so it cannot collect replies. If it is archived, unarchive it to ${
+    sentBefore
+      ? "send the rest. Replies to what you already sent arrive there, too."
+      : "send this message."
+  }`;

@@ -14,7 +14,13 @@ import { useThreadShell, useThreadShells } from "../state/entities";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useThreadSelectionStore } from "../threadSelectionStore";
-import { ASK_EFFECT_LABELS, askCandidates, askEffect, askSummary } from "./askThreads.logic";
+import {
+  ASK_EFFECT_LABELS,
+  askCandidates,
+  askClosedText,
+  askEffect,
+  askSummary,
+} from "./askThreads.logic";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
 import {
@@ -71,7 +77,11 @@ function AskThreadRow(props: {
 function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
   const { collector } = request;
   const id = useId();
-  const collectorTitle = useThreadShell(collector)?.title ?? "this thread";
+  const collectorShell = useThreadShell(collector);
+  // An archived thread leaves the list, so its title is kept from when the dialog opened.
+  const [openedTitle] = useState(collectorShell?.title);
+  const collectorTitle = collectorShell?.title ?? openedTitle ?? "This thread";
+  const collectorClosed = collectorShell === null || collectorShell.archivedAt !== null;
   const shells = useThreadShells();
   // What a thread is doing can change while the dialog is open.
   const { reachable, elsewhere } = askCandidates(
@@ -167,7 +177,11 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
         >
           <DialogHeader>
             <DialogTitle>Message several threads</DialogTitle>
-            <DialogDescription>Replies are collected in "{collectorTitle}".</DialogDescription>
+            <DialogDescription>
+              {collectorClosed
+                ? askClosedText(collectorTitle, sent.length > 0)
+                : `Replies are collected in "${collectorTitle}".`}
+            </DialogDescription>
           </DialogHeader>
           <DialogPanel>
             <div className="flex flex-col gap-4">
@@ -180,7 +194,11 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
                   onChange={(event) => setText(event.target.value)}
                 />
               </div>
-              <ul aria-label="Threads" className="flex flex-col">
+              {/* Scrolls by itself, so the cost and the limit below stay in view. */}
+              <ul
+                aria-label="Threads"
+                className="-mx-1 flex max-h-64 flex-col overflow-y-auto px-1"
+              >
                 {offered.map((thread) => (
                   <AskThreadRow
                     key={thread.id}
@@ -205,11 +223,13 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
                 </p>
               ) : null}
               <p aria-live="polite" className="text-sm text-muted-foreground">
-                {reachable.length > 0
-                  ? summary.text
-                  : request.picked
-                    ? "None of the selected threads can get this message."
-                    : "No other thread is working. Select threads in the sidebar first."}
+                {collectorClosed
+                  ? null
+                  : reachable.length > 0
+                    ? summary.text
+                    : request.picked
+                      ? "None of the selected threads can get this message."
+                      : "No other thread is working. Select threads in the sidebar first."}
               </p>
             </div>
           </DialogPanel>
@@ -219,7 +239,9 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
             </Button>
             <Button
               type="submit"
-              disabled={!summary.sendable || text.trim() === "" || sending || !permitted}
+              disabled={
+                collectorClosed || !summary.sendable || text.trim() === "" || sending || !permitted
+              }
             >
               {recipients.length === 0
                 ? "Send"
