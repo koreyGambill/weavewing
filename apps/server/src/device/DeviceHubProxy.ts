@@ -2,12 +2,17 @@ import { requestUrl } from "../requestUrl.ts";
 // Loopback-only hubs expose shell execution or unauthenticated actions.
 // Proxy with environment read scope for streams and operate scope for input and tuning.
 import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@weave/contracts";
+import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import {
   HttpClient,
   HttpClientRequest,
+  HttpClientResponse,
   HttpMethod,
   HttpRouter,
   HttpServerRequest,
@@ -16,7 +21,9 @@ import {
 import * as Socket from "effect/socket/Socket";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { authenticateMediaRequest } from "../auth/http.ts";
+import { streamWhileSessionLasts, whileSessionLasts } from "../auth/sessionLifetime.ts";
 import * as DeviceService from "./DeviceService.ts";
 import { repeatStillFrame } from "./mjpegStillFrame.ts";
 
@@ -129,10 +136,66 @@ const pumpFrames =
     }
   });
 
+const WebRtcSignal = Schema.fromJsonString(
+  Schema.Struct({ sessionId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)) }),
+);
+const decodeWebRtcSignal = Schema.decodeUnknownOption(WebRtcSignal);
+const encodeWebRtcSignal = Schema.encodeSync(WebRtcSignal);
+const WEBRTC_SIGNAL_MAX_BYTES = 256 * 1024;
+
+/**
+ * The open WebRTC views, by the address that closes them and the viewer's id. Their pictures go
+ * straight from the helper to the viewer, so ending our own connection does not stop them.
+ */
+const makeWebRtcViews = Effect.gen(function* () {
+  const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const httpClient = yield* HttpClient.HttpClient;
+  const views = yield* FiberMap.make<string>();
+  const key = (closeUrl: string, viewer: string) => `${closeUrl} ${viewer}`;
+  return {
+    opened: (
+      session: EnvironmentAuth.AuthenticatedSession,
+      closeUrl: string,
+      viewer: string,
+      headers: Readonly<Record<string, string>>,
+    ) =>
+      FiberMap.run(
+        views,
+        key(closeUrl, viewer),
+        auth.awaitSessionEnd(session).pipe(
+          Effect.andThen(
+            httpClient
+              .execute(
+                HttpClientRequest.post(closeUrl).pipe(
+                  HttpClientRequest.setHeaders({ ...headers }),
+                  HttpClientRequest.bodyText(
+                    encodeWebRtcSignal({ sessionId: viewer }),
+                    "application/json",
+                  ),
+                ),
+              )
+              .pipe(
+                Effect.flatMap(HttpClientResponse.filterStatusOk),
+                Effect.retry({ schedule: Schedule.spaced("1 second"), times: 5 }),
+              ),
+          ),
+          Effect.catch((cause) =>
+            Effect.logError("Could not close a device view of an ended session.", { cause }),
+          ),
+          Effect.scoped,
+        ),
+      ),
+    closed: (closeUrl: string, viewer: string) => FiberMap.remove(views, key(closeUrl, viewer)),
+  };
+});
+
 const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
   request: HttpServerRequest.HttpServerRequest,
+  session: EnvironmentAuth.AuthenticatedSession,
   upstreamUrl: string,
   extraHeaders: Readonly<Record<string, string>> = {},
+  /** The body when it has been read here already. */
+  text?: string,
 ) {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const method = request.method;
@@ -146,11 +209,13 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
     }),
     method === "GET" || method === "HEAD"
       ? (self) => self
-      : // A bare stream body is sent as octet-stream; serve-sim refuses WebRTC
-        // offers that are not application/json.
-        HttpClientRequest.bodyStream(request.stream, {
-          contentType: request.headers["content-type"],
-        }),
+      : text !== undefined
+        ? HttpClientRequest.bodyText(text, request.headers["content-type"])
+        : // A bare stream body is sent as octet-stream; serve-sim refuses WebRTC
+          // offers that are not application/json.
+          HttpClientRequest.bodyStream(request.stream, {
+            contentType: request.headers["content-type"],
+          }),
   );
   const response = yield* httpClient.execute(upstreamRequest);
   const headers: Record<string, string> = {};
@@ -171,14 +236,17 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
   const body = headers["content-type"]?.startsWith("multipart/x-mixed-replace")
     ? repeatStillFrame(response.stream)
     : response.stream;
-  return HttpServerResponse.stream(body, {
+  return HttpServerResponse.stream(yield* streamWhileSessionLasts(session, body), {
     status: response.status,
     headers,
     ...(headers["content-type"] ? { contentType: headers["content-type"] } : {}),
   });
 });
 
-const handler = Effect.gen(function* () {
+type WebRtcViews = Effect.Success<typeof makeWebRtcViews>;
+
+// The request span already covers this handler.
+const makeHandler = Effect.fnUntraced(function* (views: WebRtcViews) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
   if (Option.isNone(url)) {
@@ -200,7 +268,7 @@ const handler = Effect.gen(function* () {
   const controlsDevice =
     (upgrade && hubPath !== "/api/devices/ws") ||
     (!readOnly && /\/api\/(stream-(mode|settings)|fold)$/.test(hubPath));
-  yield* authenticateMediaRequest(
+  const session = yield* authenticateMediaRequest(
     controlsDevice ? AuthOrchestrationOperateScope : AuthOrchestrationReadScope,
   );
   const devices = yield* DeviceService.DeviceService;
@@ -231,14 +299,49 @@ const handler = Effect.gen(function* () {
   }
   const upstreamUrl = routed?.url ?? `${ready.hub.origin}${hubPath}${search}`;
   if (upgrade) {
-    return yield* proxyWebSocket(
-      request,
-      upstreamUrl.replace(/^http/, "ws"),
-      routed?.protocols,
-      routed?.headers,
+    return yield* whileSessionLasts(
+      session,
+      proxyWebSocket(
+        request,
+        upstreamUrl.replace(/^http/, "ws"),
+        routed?.protocols,
+        routed?.headers,
+      ),
     );
   }
-  return yield* proxyHttp(request, upstreamUrl, routed?.headers);
+  const signal = /\/webrtc\/(offer|close)$/.exec(hubPath)?.[1];
+  if (signal === undefined || request.method !== "POST") {
+    return yield* proxyHttp(request, session, upstreamUrl, routed?.headers);
+  }
+  const text = yield* request.text.pipe(
+    Effect.provideService(HttpServerRequest.MaxBodySize, ByteSize.bytes(WEBRTC_SIGNAL_MAX_BYTES)),
+    Effect.option,
+  );
+  const viewer = Option.flatMap(text, decodeWebRtcSignal);
+  // A view without an id could not be closed again when its session ends.
+  if (Option.isNone(text) || Option.isNone(viewer)) {
+    return HttpServerResponse.text("Bad Request", { status: 400 });
+  }
+  const closePath = hubPath.replace(/offer$/, "close");
+  const closing = ready.upstream ? yield* ready.upstream(closePath, upstreamSearch) : undefined;
+  if (closing === null) return HttpServerResponse.text("Not Found", { status: 404 });
+  const closeUrl = closing?.url ?? `${ready.hub.origin}${closePath}${search}`;
+  const { sessionId } = viewer.value;
+  const answer = proxyHttp(request, session, upstreamUrl, routed?.headers, text.value);
+  if (signal === "offer") {
+    // However the offer ended, the helper may have opened the view. Only afterwards, because a
+    // close that overtakes the offer closes nothing.
+    return yield* Effect.uninterruptible(answer).pipe(
+      Effect.ensuring(views.opened(session, closeUrl, sessionId, closing?.headers ?? {})),
+    );
+  }
+  const response = yield* answer;
+  if (response.status < 300) yield* views.closed(closeUrl, sessionId);
+  return response;
 });
 
-export const layer = HttpRouter.add("*", `${DeviceService.DEVICE_HUB_ROUTE_PREFIX}/*`, handler);
+export const layer = Layer.unwrap(
+  Effect.map(makeWebRtcViews, (views) =>
+    HttpRouter.add("*", `${DeviceService.DEVICE_HUB_ROUTE_PREFIX}/*`, makeHandler(views)),
+  ),
+);

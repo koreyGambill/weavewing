@@ -303,14 +303,20 @@ const sessionListCommand = Command.make("list", {
 /** An expected outcome that the person must act on: no stack trace, but a failing exit. */
 class ConnectionsMayBeOpenError extends Schema.TaggedError<ConnectionsMayBeOpenError>()(
   "ConnectionsMayBeOpenError",
-  { sessionId: AuthSessionId, revoked: Schema.Boolean },
+  {
+    sessionId: AuthSessionId,
+    revoked: Schema.Boolean,
+    connections: Schema.Literals(["unanswered", "older-server"]),
+  },
 ) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
     const done = this.revoked
       ? `Revoked session ${this.sessionId}: it cannot connect again.`
       : `No active session found for ${this.sessionId}.`;
-    return `${done} But the running server did not answer, so a connection it already has may stay open. Run this command again, or restart the server to end it.`;
+    return this.connections === "older-server"
+      ? `${done} But the running server is older than this command, so a connection it already has may stay open. Restart the server to end it.`
+      : `${done} But the running server did not answer, so a connection it already has may stay open. Run this command again, or restart the server to end it.`;
   }
 }
 const isConnectionsMayBeOpenError = Schema.is(ConnectionsMayBeOpenError);
@@ -330,8 +336,12 @@ const sessionRevokeCommand = Command.make("revoke", {
           config.serverRuntimeStatePath,
           flags.sessionId,
         );
-        if (connections === "unknown") {
-          return yield* new ConnectionsMayBeOpenError({ sessionId: flags.sessionId, revoked });
+        if (connections === "unanswered" || connections === "older-server") {
+          return yield* new ConnectionsMayBeOpenError({
+            sessionId: flags.sessionId,
+            revoked,
+            connections,
+          });
         }
         yield* Console.log(
           !revoked
