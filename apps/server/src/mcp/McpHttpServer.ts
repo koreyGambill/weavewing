@@ -32,6 +32,7 @@ import type { AuthAttemptBackoffError } from "../auth/AuthAttemptBackoff.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import { withAuthenticatedBodyLimit } from "../auth/http.ts";
 import * as ServerConfig from "../config.ts";
+import { makePlansOn } from "../orchestration-v2/groups/goalPlans.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
@@ -287,6 +288,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
   );
+  const plansOn = yield* makePlansOn;
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -334,7 +336,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const linkedEnvironments = limited.thread?.looksOnly !== true && (yield* linksEnabled);
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
-    return { ...limited, linkedEnvironments, origin };
+    return { ...limited, linkedEnvironments, goalPlans: yield* plansOn, origin };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
   return Effect.fnUntraced(function* (httpEffect) {
@@ -1363,6 +1365,20 @@ const looksOnlyThreadsNeverWrite = McpServer.middleware(
   { global: true },
 );
 
+/** While the Planned phases beta is off, its tool is neither listed nor found when called. */
+const goalPlansOnly = McpServer.visibility(
+  // Untraced: it runs once per registration on every list request.
+  Effect.fnUntraced(function* ({ target }: McpServer.MiddlewareOptions) {
+    const name = isLegacyToolAlias(target)
+      ? `${CURRENT_TOOL_PREFIX}${target.slice(LEGACY_TOOL_PREFIX.length)}`
+      : target;
+    if (name !== McpInvocationContext.GOAL_PLAN_TOOL) return true;
+    const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+    return Option.isSome(scope) && scope.value.goalPlans === true;
+  }),
+  { global: true },
+);
+
 /** Pre-rename aliases answer calls but are never listed, so they add nothing to the context. */
 const legacyToolAliasesUnlisted = McpServer.visibility(
   ({ method, target }) => Effect.succeed(!(method === "tools/list" && isLegacyToolAlias(target))),
@@ -1687,6 +1703,7 @@ export const layerTools = Layer.mergeAll(
   feedPostersOnlyPost,
   looksOnlyThreadsOnlyRead,
   looksOnlyThreadsNeverWrite,
+  goalPlansOnly,
 );
 
 const layerToolExposure = Layer.effect(

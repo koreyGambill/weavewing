@@ -5,6 +5,7 @@ import {
   GoalDecisionInput,
   GoalEvidenceReport,
   GoalFindingState,
+  GoalPlannedPhase,
   GoalReviewId,
   GoalStatus,
   GoalStatusReason,
@@ -742,6 +743,8 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
   decisions: Group.fields.decisions,
   checks: Group.fields.checks,
   sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
+  /** One goal's planned phases without a result. */
+  planned: Schema.optionalKey(Schema.Array(GoalPlannedPhase)),
   /** Only for a blocked goal. */
   whenWaitIsOver: Schema.optionalKey(Schema.String),
 });
@@ -822,6 +825,17 @@ export const OrchestratorMcpGoalReviewInput = Schema.Struct({
   reviewId: Schema.optionalKey(Schema.String),
 });
 export type OrchestratorMcpGoalReviewInput = typeof OrchestratorMcpGoalReviewInput.Type;
+/** The server checks lengths; plain strings keep the advertised schema small. */
+export const OrchestratorMcpGoalPlanInput = Schema.Struct({
+  goalId: GroupId,
+  phases: Schema.Array(Schema.Struct({ ...GoalPlannedPhase.fields, name: Schema.String })),
+});
+export type OrchestratorMcpGoalPlanInput = typeof OrchestratorMcpGoalPlanInput.Type;
+export const OrchestratorMcpGoalPlanResult = Schema.Struct({
+  planned: Schema.Array(GoalPlannedPhase),
+});
+export type OrchestratorMcpGoalPlanResult = typeof OrchestratorMcpGoalPlanResult.Type;
+
 export const OrchestratorMcpGoalReviewResult = Schema.Struct({ reviewId: GoalReviewId });
 export type OrchestratorMcpGoalReviewResult = typeof OrchestratorMcpGoalReviewResult.Type;
 

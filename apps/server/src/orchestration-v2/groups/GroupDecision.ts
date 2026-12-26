@@ -556,6 +556,15 @@ export class GroupDecision {
         this.put(purpose === "" ? goal : current, purpose === "" ? {} : { purpose });
         break;
       }
+      case "group.set-plan": {
+        if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
+        const { phases } = command;
+        if (new Set(phases.map(({ name }) => name.toLowerCase())).size < phases.length)
+          return new GroupError({ reason: "plan-names" });
+        const { plan: _previous, ...goal } = current;
+        this.put(goal, phases.length === 0 ? {} : { plan: { at: this.now, phases } });
+        break;
+      }
       case "group.attach-document":
       case "group.set-document-loading":
       case "group.detach-document": {

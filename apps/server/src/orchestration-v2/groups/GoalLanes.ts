@@ -1,6 +1,8 @@
 import {
+  ForwardCompatibleNullable,
   GoalCheck,
   GoalEvidenceReport,
+  GoalPlan,
   GoalStatus,
   GroupError,
   GroupId,
@@ -19,7 +21,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { goalLane, type LaneRun } from "./goalLane.ts";
-import type { PhaseResult } from "./phaseTimeline.ts";
+import { makePlansOn } from "./goalPlans.ts";
+import { stillPlanned, type PhaseResult } from "./phaseTimeline.ts";
 
 /** Says how far every goal is, in one read of them all. `GoalPhases` reads one goal in full. */
 export class GoalLanes extends Context.Service<
@@ -35,6 +38,7 @@ const decodeGoals = Schema.decodeUnknownEffect(
       parentId: Schema.NullOr(GroupId),
       status: GoalStatus,
       checks: Schema.NullOr(Schema.fromJsonString(Schema.Array(GoalCheck))),
+      plan: ForwardCompatibleNullable(Schema.fromJsonString(GoalPlan)),
     }),
   ),
 );
@@ -72,11 +76,13 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
+    const plansOn = yield* makePlansOn;
 
     const readGroups = sql`
       SELECT group_id AS id, kind, parent_id AS "parentId",
         json_extract(payload_json, '$.status') AS status,
-        json_extract(payload_json, '$.checks') AS checks
+        json_extract(payload_json, '$.checks') AS checks,
+        json_extract(payload_json, '$.plan') AS plan
       FROM orchestration_group_projection
     `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeGoals));
 
@@ -156,6 +162,7 @@ export const layer = Layer.effect(
     return GoalLanes.of({
       read: Effect.gen(function* () {
         const [groups, links, results] = yield* Effect.all([readGroups, readLinks, readResults]);
+        const showPlans = yield* plansOn;
         const byId = new Map(groups.map((group) => [group.id, group]));
         const arcOf = (goal: (typeof groups)[number]) => {
           let at: (typeof groups)[number] | undefined = goal;
@@ -182,10 +189,37 @@ export const layer = Layer.effect(
             .map((goal) => {
               const arc = arcOf(goal);
               // A goal's page tells only what its present arc knows, and the two must agree.
-              const told = (resultsOf.get(goal.id) ?? []).filter(({ arcId }) => arcId === arc);
+              const everywhere = resultsOf.get(goal.id) ?? [];
+              const told = everywhere.filter(({ arcId }) => arcId === arc);
               const linked = linksOf.get(goal.id) ?? [];
+              const phaseResult = ({
+                completionOf,
+                sequence,
+                at,
+                runId,
+                startedAt,
+                report,
+              }: (typeof results)[number]): PhaseResult => ({
+                sequence,
+                at,
+                runId,
+                startedAt,
+                report,
+                thread: null,
+                completion: completionOf !== null,
+                outdated:
+                  completionOf !== null &&
+                  (reopened.get(goal.id) ?? []).some(
+                    (again) => again.sequence > completionOf && again.sequence < sequence,
+                  ),
+              });
+              const planned =
+                showPlans && goal.plan !== null && goal.status !== "done"
+                  ? stillPlanned(goal.plan, everywhere.map(phaseResult))
+                  : [];
               return {
                 goalId: goal.id,
+                ...(planned.length === 0 ? {} : { planned }),
                 ...goalLane({
                   status: goal.status,
                   checks: goal.checks ?? [],
@@ -202,22 +236,7 @@ export const layer = Layer.effect(
                           },
                         ],
                   ),
-                  results: told.map(
-                    ({ completionOf, sequence, at, runId, startedAt, report }): PhaseResult => ({
-                      sequence,
-                      at,
-                      runId,
-                      startedAt,
-                      report,
-                      thread: null,
-                      completion: completionOf !== null,
-                      outdated:
-                        completionOf !== null &&
-                        (reopened.get(goal.id) ?? []).some(
-                          (again) => again.sequence > completionOf && again.sequence < sequence,
-                        ),
-                    }),
-                  ),
+                  results: told.map(phaseResult),
                 }),
                 roots: [
                   ...new Set(

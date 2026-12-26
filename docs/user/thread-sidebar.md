@@ -542,6 +542,20 @@ with several goals counts only by the turns that recorded something on this one.
 answers and decisions. What an agent wrote down about you says **Reported by an agent**. The page starts
 with the 20 newest phases, and a button under them reads earlier ones.
 
+Agents can plan a goal's phases once you turn on **Settings → Labs → Planned phases**. It is off by
+default and set for each computer. Ask for a plan, or have a skill's text ask for one, such as "Plan these
+phases on the goal: research, prototype, build, skeptical review". The plan stands in one dashed row above
+the phases, as **Planned: Research, then Prototype**, and as a dashed label on the goal's card in the lanes.
+It has no symbols or times, because nothing in it has happened, and it never moves the goal to another lane.
+A phase leaves the plan only when a result with its kind and name is recorded after the plan was made. A review that finds
+problems counts, because it took place. A build or landing that failed or is partly done stays planned. A
+phase an agent skips shows among the phases with the reason. If a goal is done and part of its plan has no
+result, its page says **Planned, but no result was recorded**. The goal keeps its own copy of the plan, so
+changing or removing the skill changes nothing on it. Turning the setting off hides plans and keeps them.
+A plan has at most eight phases. **Clear plan** in its row removes it, and **Every change** shows who set or
+cleared one, with the plan before and after. A plan stays behind when its goal is handed off to another
+computer, and a server from before plans existed drops one when it changes the goal.
+
 A review or a test lists its findings. A finding is **Not fixed yet**, **Fixed** or **Left out on
 purpose**. You don't mark them yourself. The agent that fixes a finding names it in its own result, and
 the finding then links to the phase that fixed it. A later review can say that it is not fixed after

@@ -43,6 +43,20 @@ const lines = (before: Group, after: Group) =>
   describeGoalActivity({ entity: "group", before, after }, new Map()).summaries;
 
 describe("activity summaries", () => {
+  it("shows a plan that was set, replaced or cleared, with what it replaced", () => {
+    const planned = (...names: string[]) => ({
+      ...goal,
+      plan: { at, phases: names.map((name) => ({ name, kind: "review" as const })) },
+    });
+    const changed = (before: Group, after: Group) =>
+      describeGoalActivity({ entity: "group", before, after }, new Map());
+    expect(changed(planned("Review"), planned("Review", "Second look"))).toEqual({
+      summaries: ["Migrate data · Phases planned"],
+      details: [{ label: "Planned phases", before: "Review", after: "Review, then Second look" }],
+    });
+    expect(lines(planned("Review"), goal)).toEqual(["Migrate data · Plan cleared"]);
+  });
+
   it("describes a check waiver with its prior status and reason", () => {
     const check: GoalCheck = {
       id: GoalCheckId.make("00000000-0000-4000-8000-000000000003"),

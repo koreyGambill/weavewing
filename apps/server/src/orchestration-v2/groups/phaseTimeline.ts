@@ -6,6 +6,7 @@ import type {
   GoalPhaseContributor,
   GoalPhaseKind,
   GoalPhaseResult,
+  GoalPlan,
   GoalPlannedPhase,
   GoalResultFile,
   Group,
@@ -105,17 +106,16 @@ export function standingResults(results: readonly PhaseResult[]) {
   };
 }
 
-const planKey = (kind: string, name: string) => `${kind}:${sameWords(name)}`;
+/** What makes a planned phase and a result the same. */
+export const planKey = ({ kind, name }: Pick<GoalPlannedPhase, "kind" | "name">) =>
+  `${kind}:${sameWords(name)}`;
 
 /**
  * What of a plan has no result yet. A phase leaves it only by a standing result of its kind and name
  * that was first reported after the plan was made. A check that failed did take place, but any other
  * work that failed or is partly done is still ahead. A skipped phase shows as skipped in the timeline.
  */
-export function stillPlanned(
-  plan: { readonly at: string; readonly phases: readonly GoalPlannedPhase[] },
-  results: readonly PhaseResult[],
-) {
+export function stillPlanned(plan: GoalPlan, results: readonly PhaseResult[]) {
   const { results: standing, replacedBy } = standingResults(results);
   const before = new Set<number>();
   for (const { sequence, at } of results) {
@@ -132,11 +132,11 @@ export function stillPlanned(
         (outcome === "failed" && isChecking(kind)) ||
         (outcome !== "partial" && succeeded(result));
       return settles && !result.outdated && !before.has(result.sequence)
-        ? [planKey(kind, name ?? GOAL_PHASE_LABEL[kind])]
+        ? [planKey({ kind, name: name ?? GOAL_PHASE_LABEL[kind] })]
         : [];
     }),
   );
-  return plan.phases.filter(({ kind, name }) => !settled.has(planKey(kind, name)));
+  return plan.phases.filter((phase) => !settled.has(planKey(phase)));
 }
 
 interface NumberedFinding {

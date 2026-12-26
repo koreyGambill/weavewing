@@ -21,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import { goalPhases, type PhaseResult, type PhaseRun } from "./phaseTimeline.ts";
+import { makePlansOn, readPlanned } from "./goalPlans.ts";
 import { readGoal, readGoalArc, readPhaseResults } from "./GroupStore.ts";
 
 /** Reads a goal's phases. Apart from `GroupService` because answers live in thread workspaces. */
@@ -232,6 +233,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const workspaces = yield* ThreadWorkspace;
+    const plansOn = yield* makePlansOn;
     const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
 
     const readAnswers = Effect.fn("GoalPhases.readAnswers")(function* (
@@ -283,8 +285,11 @@ export const layer = Layer.effect(
           for (const { thread_id } of deleted) asking.delete(thread_id);
           const answers = yield* readAnswers(goal, asking);
           const phases = goalPhases({ goal, runs, results, answers });
+          const planned =
+            goal.status !== "dropped" && (yield* plansOn) ? yield* readPlanned(sql, goal) : [];
           return {
             phases: phases.slice(0, limit),
+            ...(planned.length === 0 ? {} : { planned }),
             earlier: Math.max(0, phases.length - limit),
             more,
           };

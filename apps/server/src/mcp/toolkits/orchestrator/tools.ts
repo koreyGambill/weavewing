@@ -2,6 +2,8 @@ import {
   GroupCommandResult,
   OrchestratorMcpGroupListResult,
   OrchestratorMcpGroupListInput,
+  OrchestratorMcpGoalPlanInput,
+  OrchestratorMcpGoalPlanResult,
   OrchestratorMcpGoalReviewInput,
   OrchestratorMcpGoalReviewResult,
   OrchestratorMcpThreadGroupUpdateInput,
@@ -333,6 +335,19 @@ const ThreadGroupUpdateTool = Tool.make("weave_thread_group_update", {
     refuseOtherActionsArguments(OrchestratorMcpThreadGroupUpdateInput.members),
   );
 
+const GoalPlanTool = Tool.make(McpInvocationContext.GOAL_PLAN_TOOL, {
+  description:
+    "Plan the phases of a goal's work when a skill or the user asks for it. phases is all that is still ahead, in order, and replaces the plan before; an empty list clears it. name is what the user reads, such as 'Skeptical review'. by says who should do it, if not you. You cannot mark a phase done: it leaves the plan when add_evidence records a result with its kind and name.",
+  parameters: OrchestratorMcpGoalPlanInput,
+  success: OrchestratorMcpGoalPlanResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Plan a goal's phases")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const GoalReviewTool = Tool.make("weave_goal_review", {
   description:
     "Offer the user a review on a goal you work on, for what only their eye can judge, such as how a page reads or looks. It is an offer: the goal never waits for it, so go on working. question is the one question you need answered, ending with a question mark. why says why it needs them. files are absolute paths of pictures or documents, or ids of your artifacts; results are sequences that add_evidence returned. proven and unproven are short facts. The answer comes later as a message in the user's own words. You are not told of a dismissal, and the same review is refused until there is new evidence. withdraw takes back an open offer by its reviewId. Only the user can answer.",
@@ -477,6 +492,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ThreadListTool,
   GroupListTool,
   ThreadGroupUpdateTool,
+  GoalPlanTool,
   GoalReviewTool,
   ThreadReadTool,
   ThreadUpdateTool,

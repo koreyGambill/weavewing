@@ -58,6 +58,7 @@ import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Notifications from "../../notifications/NotificationService.ts";
 import { eligibleGroups } from "../../threadWorkspace/documentSelection.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as GoalPhases from "./GoalPhases.ts";
 import {
   chooseUpdates,
@@ -114,6 +115,7 @@ const layer = Groups.layer.pipe(
     Layer.mergeAll(
       orchestration,
       database,
+      ServerSettings.layerTest(),
       NodeServices.layer,
       Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
@@ -3611,6 +3613,112 @@ it.effect(
       assert.isUndefined(latest.entries[0]?.check?.attemptReason);
       assert.deepEqual((yield* groups.history({ initiativeId: third, checkFor })).entries, []);
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("plans phases only while that is on, and lets only results take one out", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    for (const thread of [parentThread, memberThread]) yield* createThread(thread);
+    const groups = yield* groupsAsUser;
+    const goalPhases = yield* GoalPhases.GoalPhases;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const member = { kind: "thread", threadId: memberThread, environmentId } as const;
+    let requests = 0;
+    const dispatch = (command: GroupCommand, actor?: GroupMembershipActor) =>
+      TestClock.adjust("1 minute").pipe(
+        Effect.andThen(
+          groups.dispatch(
+            { commandId: CommandId.make(`plan-${++requests}`), commands: [command] },
+            actor,
+          ),
+        ),
+      );
+    const turnPlans = (goalPlansEnabled: boolean) => settings.updateSettings({ goalPlansEnabled });
+    const plan = (...names: string[]) =>
+      dispatch(
+        {
+          type: "group.set-plan",
+          groupId: goalId,
+          phases: names.map((name) => ({
+            name,
+            kind: name === "Build" ? "implementation" : "review",
+          })),
+        },
+        member,
+      );
+    const report = (report: GoalEvidenceReport) =>
+      dispatch({ type: "group.add-evidence", groupId: goalId, report }, member);
+    const ahead = goalPhases
+      .read({ goalId })
+      .pipe(Effect.map(({ planned }) => planned?.map(({ name }) => name)));
+    /** All that a page, an agent's turn and an agent's read of the goal are given. */
+    const everything = Effect.gen(function* () {
+      const goal = (yield* groups.goal(goalId))!;
+      return {
+        page: yield* goalPhases.read({ goalId }),
+        turn: yield* groups.phaseReportContext(memberThread),
+        planned: yield* groups.plannedPhases(goal),
+        standing: yield* groups.goalStanding(goal),
+      };
+    });
+    for (const [id, name] of [
+      [first, "Arc"],
+      [second, "Next arc"],
+    ] as const)
+      yield* dispatch({
+        type: "group.create",
+        groupId: id,
+        kind: "initiative",
+        homeProjectId: projectId,
+        name,
+      });
+    yield* dispatch({
+      type: "group.create",
+      groupId: goalId,
+      parentId: first,
+      kind: "goal",
+      name: "Goal",
+    });
+    yield* dispatch({ type: "membership.add", groupId: goalId, threadId: memberThread });
+    assert.equal((yield* Effect.flip(plan("Build"))).reason, "plans-off");
+
+    yield* turnPlans(true);
+    assert.equal((yield* Effect.flip(plan("Build", "build"))).reason, "plan-names");
+    yield* plan("Build", "Skeptical review");
+    assert.deepEqual(yield* ahead, ["Build", "Skeptical review"]);
+    assert.include(
+      yield* groups.phaseReportContext(memberThread),
+      'Planned, no result yet: "Build" (implementation), "Skeptical review" (review)',
+    );
+    yield* report({ kind: "implementation", summary: "Built it" });
+    assert.deepEqual(yield* ahead, ["Skeptical review"]);
+    // An agent that sends its whole list again must not put finished work ahead of the goal.
+    assert.equal((yield* Effect.flip(plan("Build", "Second review"))).reason, "plan-recorded");
+    // The arc it leaves keeps its history, and the work is no less done.
+    yield* dispatch({ type: "group.move", groupId: goalId, parentId: second });
+    assert.deepEqual(yield* ahead, ["Skeptical review"]);
+
+    yield* turnPlans(false);
+    const stored = yield* everything;
+    yield* turnPlans(true);
+    assert.deepEqual(yield* ahead, ["Skeptical review"]);
+    yield* plan();
+    yield* turnPlans(false);
+    assert.deepEqual(yield* everything, stored);
+    assert.notProperty(stored.page, "planned");
+    assert.notInclude(stored.turn, "lanned");
+  }).pipe(
+    Effect.provide(
+      GoalPhases.layer.pipe(
+        Layer.provide(
+          Layer.mock(ThreadWorkspace)({
+            readSaved: () => Effect.succeed({ brief: null, more: 0, questions: [] }),
+          }),
+        ),
+        Layer.provideMerge(layer),
+      ),
+    ),
+  ),
 );
 
 it.effect("reads a goal's phases from the turns that were for it", () =>

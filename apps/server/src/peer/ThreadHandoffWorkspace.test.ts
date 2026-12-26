@@ -5114,6 +5114,7 @@ it.layer(
                 ),
                 Layer.provide(Layer.mock(NotificationService.NotificationService)({})),
                 Layer.provide(Layer.mock(TicketTracker.TicketTracker)({})),
+                Layer.provide(ServerSettings.layerTest()),
               ),
             ),
             Layer.provide(Layer.succeedContext(reopened)),

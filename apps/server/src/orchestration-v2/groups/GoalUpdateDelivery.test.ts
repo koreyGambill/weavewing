@@ -69,7 +69,7 @@ const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
 
 const database = SqlitePersistence.layerMemory;
 const services = Layer.mergeAll(
-  Groups.layer,
+  Groups.layer.pipe(Layer.provide(ServerSettings.layerTest())),
   ThreadManagementService.layer.pipe(
     Layer.provide(ServerSettings.layerTest()),
     Layer.provide(CommandReceiptStore.layer),

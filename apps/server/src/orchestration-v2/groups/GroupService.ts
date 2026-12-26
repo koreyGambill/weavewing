@@ -8,6 +8,7 @@ import {
   type GoalReviews,
   type GoalLookAnswer,
   type GoalPendingLook,
+  type GoalPlannedPhase,
   type GroupCommand,
   type GroupCommandResult,
   type Group,
@@ -88,9 +89,11 @@ import {
   validateGoalEvidence,
 } from "./GroupStore.ts";
 import { goalLookThreadId } from "./goalLookThread.ts";
+import { makePlansOn, readPlanned } from "./goalPlans.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
 import {
   openFindings,
+  planKey,
   recordedStages,
   withFindingNumbers,
   withRechecks,
@@ -198,6 +201,10 @@ export class GroupService extends Context.Service<
       leadThreadId: ThreadId,
       turn: { readonly userTurn: boolean },
     ) => Effect.Effect<GoalCurationContext, GroupError>;
+    /** A goal's planned phases without a result; none while Planned phases is off. */
+    readonly plannedPhases: (
+      goal: Pick<Group, "id" | "plan">,
+    ) => Effect.Effect<ReadonlyArray<GoalPlannedPhase>, GroupError>;
     /** What asks a thread for this turn's result on the open goals it helps with. */
     readonly phaseReportContext: (threadId: ThreadId) => Effect.Effect<string, GroupError>;
     /** A goal's wanted text, status and recorded stages in words that keep the three apart. */
@@ -343,6 +350,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const externalDocuments = yield* Effect.serviceOption(ExternalDocumentRegistry);
+  const plansOn = yield* makePlansOn;
   const environmentId = yield* identity.getEnvironmentId;
   const scope = yield* Effect.scope;
 
@@ -361,6 +369,29 @@ const make = Effect.gen(function* () {
     const arc = yield* readGoalArc(sql, goalId);
     return arc === undefined ? [] : yield* readPhaseResults(sql, arc.id, goalId);
   }, Effect.mapError(storageError));
+
+  const plannedPhases = Effect.fn("GroupService.plannedPhases")(function* (
+    goal: Pick<Group, "id" | "plan">,
+  ) {
+    return (yield* plansOn) ? yield* readPlanned(sql, goal) : [];
+  }, Effect.mapError(storageError));
+
+  /**
+   * Refuses to plan again what the present plan already has a result for. A list that repeats it by
+   * mistake would show finished work as ahead.
+   */
+  const checkPlan = Effect.fn("GroupService.checkPlan")(function* (
+    { groups }: GroupProjection,
+    { groupId, phases }: Extract<GroupCommand, { type: "group.set-plan" }>,
+  ) {
+    if (!(yield* plansOn)) return yield* new GroupError({ reason: "plans-off" });
+    const goal = groups.find(({ id }) => id === groupId);
+    if (goal?.plan === undefined) return;
+    const ahead = new Set((yield* plannedPhases(goal)).map(planKey));
+    const recorded = new Set(goal.plan.phases.map(planKey).filter((key) => !ahead.has(key)));
+    if (phases.some((phase) => recorded.has(planKey(phase))))
+      return yield* new GroupError({ reason: "plan-recorded" });
+  });
 
   /** Refuses a report that its writer may not make or that does not fit the goal. */
   const checkEvidence = Effect.fn("GroupService.checkEvidence")(function* (
@@ -837,6 +868,7 @@ const make = Effect.gen(function* () {
                 ])
               : new Map();
           for (const command of commands) {
+            if (command.type === "group.set-plan") yield* checkPlan(before, command);
             const failure = decision.apply(command, {
               environmentId,
               actor: input.type === "dispatch" ? input.actor : userActor,
@@ -1095,12 +1127,19 @@ const make = Effect.gen(function* () {
           : [];
       const { unchecked, ...known } = openFindings(results);
       const checks = unchecked.length > 0 && (yield* mayCheck(sql, threadId));
+      const goal =
+        only !== undefined && goals.length === 1 && (yield* plansOn)
+          ? yield* readGoal(sql, only.id)
+          : undefined;
+      const planned = goal === undefined ? [] : yield* plannedPhases(goal);
       return renderPhaseReportContext(goals, {
         leads: goals.some(({ leads }) => leads),
         ...known,
         ...(checks ? { unchecked } : {}),
+        planned,
       });
     }, Effect.mapError(storageError)),
+    plannedPhases,
     reviews: Effect.fn("GroupService.reviews")((goalId: GroupId) =>
       readGoalReviews(sql, goalId).pipe(
         Effect.map((reviews) => ({ reviews })),

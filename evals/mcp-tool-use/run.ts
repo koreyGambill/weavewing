@@ -610,6 +610,8 @@ export const McpToolUseCase = Schema.Struct({
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** The Linked environments beta is on, so Weave lists its link tools. */
     linkedEnvironments: Schema.optional(Schema.Boolean),
+    /** The Planned phases beta is on, so Weave lists weave_goal_plan. */
+    goalPlans: Schema.optional(Schema.Boolean),
     /**
      * The provider's context rewind setting is on, so Weave lists context_rewind to Claude and
      * context_rewind_turn to Codex.
@@ -1088,6 +1090,8 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
 // The Linked environments beta starts off, and Weave lists its tools only while it is on.
 const hiddenWhileLinksOff = enabledWhen(McpInvocationContext.hiddenWhileLinksOff);
+// The Planned phases beta starts off, and so does its tool.
+const goalPlanTool = `${WEAVE_PREFIX}${McpInvocationContext.GOAL_PLAN_TOOL}`;
 // Only a linked environment's server sees these; Weave never lists them to an agent.
 const onlyForLinkedServers = enabledWhen(McpInvocationContext.onlyForLinkedServers);
 // Weave lists the question tools only to sessions the Waiting-on-you cards setting grants them.
@@ -1096,6 +1100,7 @@ const onlyForLinkedServers = enabledWhen(McpInvocationContext.onlyForLinkedServe
 export const visibleWeave = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
+  readonly goalPlans?: boolean;
   readonly questionTools?: boolean;
   readonly contextRewind?: boolean;
   readonly contextRewindTurn?: boolean;
@@ -1105,6 +1110,7 @@ export const visibleWeave = (options: {
     (tool) =>
       !onlyForLinkedServers.has(tool.name) &&
       (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
+      (options.goalPlans === true || tool.name !== goalPlanTool) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)) &&
       (options.questionTools === true ||
         (!QUESTION_TOOL_NAMES.has(tool.name.slice(WEAVE_PREFIX.length)) &&
@@ -1256,6 +1262,7 @@ export const buildBase = (
     readonly deviceAccess?: boolean;
     /** false: the thread has no agent browser access, so Weave's text leaves the browser out. */
     readonly browserAccess?: boolean;
+    readonly goalPlans?: boolean;
     /** The Waiting-on-you cards setting is on: Weave lists the question tools and adds their text. */
     readonly questionTools?: boolean;
     /** The Claude context rewind setting is on: Weave lists context_rewind. */
@@ -1367,6 +1374,7 @@ const buildCodexBase = (
     readonly deviceAccess?: boolean;
     /** false: the thread has no agent browser access, so Weave's text leaves the browser out. */
     readonly browserAccess?: boolean;
+    readonly goalPlans?: boolean;
     /** The Waiting-on-you cards setting is on: Weave lists the question tools and adds their text. */
     readonly questionTools?: boolean;
     /** The Codex context rewind setting is on: Weave lists context_rewind_turn. */
@@ -4721,6 +4729,7 @@ export const evalCommand = Effect.fnUntraced(function* (
     questionTools: boolean,
     contextRewind: boolean,
     onRequestMcpServers: ReadonlyArray<string>,
+    goalPlans = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -4731,6 +4740,7 @@ export const evalCommand = Effect.fnUntraced(function* (
               effort: flags.effort,
               subagent: role === "delegated-child",
               links,
+              goalPlans,
               deviceAccess,
               browserAccess,
               questionTools,
@@ -4746,6 +4756,7 @@ export const evalCommand = Effect.fnUntraced(function* (
               subagent: role === "delegated-child",
               nativeSubagent: role === "native-subagent",
               links,
+              goalPlans,
               deviceAccess,
               browserAccess,
               questionTools,
@@ -4761,15 +4772,16 @@ export const evalCommand = Effect.fnUntraced(function* (
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.questions !== undefined}:${setup.contextRewind === true}:${(setup.onRequestMcpServers ?? []).join(",")}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.questions !== undefined}:${setup.contextRewind === true}:${(setup.onRequestMcpServers ?? []).join(",")}:${setup.goalPlans === true}`;
   const base = yield* buildFor("top", true, true, false, false, false, []);
-  const bases = new Map<string, Base>([["top:true:true:false:false:false:", base]]);
+  const bases = new Map<string, Base>([["top:true:true:false:false:false::false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role = "top", device, browser, links, questions, contextRewind, onRequest = ""] =
+    const [role = "top", device, browser, links, questions, contextRewind, onRequest = "", plans] =
       key.split(":") as [
         McpToolUseCase["setup"]["role"],
+        string,
         string,
         string,
         string,
@@ -4787,6 +4799,7 @@ export const evalCommand = Effect.fnUntraced(function* (
         questions === "true",
         contextRewind === "true",
         onRequest.split(",").filter((name) => name.length > 0),
+        plans === "true",
       ),
     );
   }

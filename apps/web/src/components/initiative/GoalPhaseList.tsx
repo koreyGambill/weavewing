@@ -822,21 +822,30 @@ const PLANNED_BY = { fresh_agent: "by a fresh agent", other_model: "by another m
 function PlannedPhases({
   planned,
   goalDone,
+  onClearPlan,
 }: {
   planned: readonly GoalPlannedPhase[];
   goalDone: boolean;
+  onClearPlan: (() => void) | undefined;
 }) {
   return (
-    <p className="text-muted-foreground wrap-anywhere">
-      {goalDone ? "Planned, but no result was recorded: " : "Planned: "}
-      {planned.map(({ name, kind, by }, index) => (
-        <span key={`${kind}:${name}`}>
-          {index > 0 && ", then "}
-          {name}
-          {by && <span className="text-xs"> ({PLANNED_BY[by]})</span>}
-        </span>
-      ))}
-    </p>
+    <div className="flex items-start gap-2 text-muted-foreground">
+      <p className="min-w-0 flex-1 wrap-anywhere">
+        {goalDone ? "Planned, but no result was recorded: " : "Planned: "}
+        {planned.map(({ name, kind, by }, index) => (
+          <span key={`${kind}:${name}`}>
+            {index > 0 && ", then "}
+            {name}
+            {by && <span className="text-xs"> ({PLANNED_BY[by]})</span>}
+          </span>
+        ))}
+      </p>
+      {onClearPlan && (
+        <Button size="xs" variant="ghost-muted" onClick={onClearPlan}>
+          Clear plan
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -844,12 +853,15 @@ function PlannedPhases({
 export function GoalPhaseList({
   phases,
   planned,
+  onClearPlan,
   next,
   goalDone,
   environmentId,
 }: {
   phases: readonly GoalPhase[];
   planned: readonly GoalPlannedPhase[];
+  /** Absent while this user cannot change the goal. */
+  onClearPlan: (() => void) | undefined;
   next: string | null;
   goalDone: boolean;
   environmentId: EnvironmentId;
@@ -875,7 +887,7 @@ export function GoalPhaseList({
           />
           <div className="space-y-1 px-2 pt-1.25 pb-2">
             {next && <p className="text-muted-foreground wrap-anywhere">Next: {next}</p>}
-            {planned.length > 0 && <PlannedPhases {...{ planned, goalDone }} />}
+            {planned.length > 0 && <PlannedPhases {...{ planned, goalDone, onClearPlan }} />}
           </div>
         </li>
       )}
