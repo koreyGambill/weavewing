@@ -6,6 +6,7 @@ import {
   findAppBarMenuItem,
   menuActionsFromAppBarItems,
 } from "../../components/ui/menuActionItems";
+import { useThreadLabelColors } from "../../state/thread-label-colors";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import type { EnvironmentId } from "@weave/contracts";
 import {
@@ -40,6 +41,7 @@ export function ThreadListFilters(props: {
     props.selectedLabel,
     props.onLabelChange,
     themeAppearance,
+    useThreadLabelColors(),
   );
   return (
     <ScrollView

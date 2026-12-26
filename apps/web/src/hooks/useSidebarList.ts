@@ -21,7 +21,8 @@ type SidebarSettingKey =
   | "sidebarThreadOrder"
   | "sidebarArcOrder"
   | "sidebarClosedArcs"
-  | "sidebarArcHomes";
+  | "sidebarArcHomes"
+  | "threadLabelColors";
 
 /** Saves what `change` makes of the stored value, once it is loaded, so a default never replaces it. */
 export function updateSidebarSetting<Key extends SidebarSettingKey>(

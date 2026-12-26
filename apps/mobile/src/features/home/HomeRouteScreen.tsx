@@ -46,6 +46,7 @@ import { useForwardChat } from "../layout/workspace/RecentChatsSheet";
 import { buildHomeListFilterMenuItems, homeListFilterEnvironments } from "./home-list-filter-menu";
 import { APP_BASE_NAME } from "../../lib/mobileBranding";
 import { useEnvironmentAccents } from "../../state/environment-accents";
+import { useThreadLabelColors } from "../../state/thread-label-colors";
 
 export function HomeRouteScreen() {
   const nativePrimaryColumn = use(NativePrimaryColumnContext);
@@ -133,6 +134,7 @@ export function HomeRouteScreen() {
   } = useHomeListOptions(availableEnvironmentIds);
   const { themeAppearance } = useAppearancePreferences();
   const environmentAccents = useEnvironmentAccents();
+  const labelColors = useThreadLabelColors();
   const selectedEnvironmentId = listOptions.selectedEnvironmentId;
   const projectScopes = useMemo(
     () =>
@@ -193,6 +195,7 @@ export function HomeRouteScreen() {
               environments,
               projects: projectFilterOptions,
               labels: sidebarThreadLabels(threads),
+              labelColors,
               selectedLabel: listOptions.selectedLabel,
               onLabelChange: setSelectedLabel,
               appearance: themeAppearance,

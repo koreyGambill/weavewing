@@ -1,4 +1,5 @@
-import { threadLabelAccent } from "@weave/client-runtime/state/sidebar-grouping";
+import { threadLabelAccent } from "@weave/client-runtime/thread-label-colors";
+import { useThreadLabelColors } from "../../state/thread-label-colors";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadTag } from "@weave/contracts";
 import * as Schema from "effect/Schema";
@@ -318,12 +319,15 @@ export function ThreadListV2GroupHeader(props: {
   readonly actions: readonly AppBarMenuItem[];
 }) {
   const { themeAppearance } = useAppearancePreferences();
+  const labelColors = useThreadLabelColors();
   const header = (
     <ThreadListV2Section
       label={props.expanded ? props.label : `${props.label} (${props.count})`}
       pane={props.pane}
       selected={props.holdsSelectedThread}
-      labelColor={props.labelAccent ? threadLabelAccent(props.label)[themeAppearance] : undefined}
+      labelColor={
+        props.labelAccent ? threadLabelAccent(props.label, labelColors)[themeAppearance] : undefined
+      }
       disclosure={{
         expanded: props.expanded,
         onToggle: props.onToggle,
@@ -1403,6 +1407,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     <ThreadRowMetadata {...metadataProps} items={rowLayout.title} line="title" />
   );
 
+  const labelColors = useThreadLabelColors();
   const labelsLine = thread.tags?.length ? (
     <View className="mt-1 flex-row flex-wrap gap-1">
       {thread.tags.map((label) => (
@@ -1410,7 +1415,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           key={label}
           className="max-w-full flex-row items-center gap-1.5 rounded-sm bg-secondary px-1.5 py-0.5"
         >
-          <ThreadLabelDot color={threadLabelAccent(label)[themeAppearance]} />
+          <ThreadLabelDot color={threadLabelAccent(label, labelColors)[themeAppearance]} />
           <Text className="shrink text-xs text-secondary-foreground">{label}</Text>
         </View>
       ))}

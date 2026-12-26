@@ -1919,7 +1919,7 @@ describe("Active threads", () => {
       items: layout.items,
       pendingTasks: [],
       grouping: {
-        byLabel: true,
+        labelHeadings: [],
         collapsed: [],
         sectionOf: () => ({ key: "none", label: null }),
       },

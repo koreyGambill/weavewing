@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema";
-import { ACCENT_COLORS, hashAccentKey } from "../accentColors.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
 /** How the sidebar sections its active threads. Pinned, Snoozed and Settled never change. */
@@ -106,11 +105,6 @@ export function groupSidebarThreadFamilies<
     append(root, 0);
   }
   return rows;
-}
-
-/** Stable light and dark accents for an exact label name across clients and environments. */
-export function threadLabelAccent(label: string) {
-  return ACCENT_COLORS[hashAccentKey(`thread-label:${label}`) % ACCENT_COLORS.length]!;
 }
 
 /** Lists the distinct labels in the thread catalog for a filter picker. */

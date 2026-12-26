@@ -21,7 +21,7 @@ import {
   sectionSidebarThreadLabels,
   sidebarThreadLabels,
 } from "@weave/client-runtime/state/sidebar-grouping";
-import { ThreadLabelDot } from "./sidebar/threadLabelAccent";
+import { ThreadLabelDot, useKeepThreadLabelColors } from "./sidebar/threadLabelAccent";
 import { ThreadLabelsDialog } from "./sidebar/ThreadLabelsDialog";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -1713,6 +1713,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
   const threads = useQuietThreadShells();
   const labels = sidebarThreadLabels(threads);
+  useKeepThreadLabelColors(labels);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -5463,7 +5464,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     )}
                   >
                     {(() => {
-                      const renderedThreads = new Set<string>();
                       const renderThreadRow = (
                         thread: EnvironmentThreadShell,
                         section: SidebarSection,
@@ -5480,9 +5480,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           scopeThreadRef(thread.environmentId, thread.id),
                         );
                         const inLabelSection = groupBy === "label" && groupRow !== undefined;
-                        const firstCopy = !renderedThreads.has(threadKey);
-                        renderedThreads.add(threadKey);
-                        const rowId = firstCopy ? threadKey : JSON.stringify([groupRow, threadKey]);
                         const familyDepth = inLabelSection
                           ? 0
                           : (familyDepthByKey.get(threadKey) ?? 0);
@@ -5494,11 +5491,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             : undefined;
                         return (
                           <SortableThreadRow
-                            key={rowId}
-                            navigationRowId={rowId}
+                            key={threadKey}
                             membershipGroupId={membershipGroupId}
                             shelfDropStore={groupDropStore}
-                            sortableId={rowId}
+                            sortableId={threadKey}
                             sortableDisabled={
                               renamingThreadKey === threadKey ||
                               !draggableThreadKeys.has(threadKey) ||
@@ -5556,9 +5552,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 : undefined
                             }
                             revealRef={
-                              routeRowThreadKey === threadKey && firstCopy
-                                ? revealActiveRow
-                                : undefined
+                              routeRowThreadKey === threadKey ? revealActiveRow : undefined
                             }
                             isRouteThread={routeThreadKey === threadKey}
                             readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
@@ -5606,7 +5600,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onRenameTitleChange={setRenamingTitle}
                             onCommitRename={commitThreadRename}
                             onCancelRename={cancelThreadRename}
-                            isRenaming={renamingThreadKey === threadKey && firstCopy}
+                            isRenaming={renamingThreadKey === threadKey}
                             renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
                             onContextMenu={handleThreadContextMenu}
                             onSettle={attemptSettleStable}

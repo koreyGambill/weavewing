@@ -1,14 +1,37 @@
-import { threadLabelAccent } from "@weave/client-runtime/state/sidebar-grouping";
+import {
+  giveThreadLabelColors,
+  threadLabelAccent,
+} from "@weave/client-runtime/thread-label-colors";
 import { TagIcon } from "lucide-react";
-import type { CSSProperties } from "react";
+import { type CSSProperties, useEffect } from "react";
 
-function threadLabelCssColor(label: string) {
-  const { light, dark } = threadLabelAccent(label);
+import { useClientSettings } from "../../hooks/useSettings";
+import { updateSidebarSetting } from "../../hooks/useSidebarList";
+
+/** Gives labels seen for the first time a color of their own, and saves it on this device. */
+export function useKeepThreadLabelColors(labels: readonly string[]) {
+  const missing = useClientSettings(
+    ({ threadLabelColors }) => giveThreadLabelColors(labels, threadLabelColors) !== null,
+  );
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- saves to the device's settings what threads from the server bring in
+  useEffect(() => {
+    if (!missing) return;
+    updateSidebarSetting(
+      "threadLabelColors",
+      (current) => giveThreadLabelColors(labels, current) ?? current,
+    );
+  }, [missing, labels]);
+}
+
+function useThreadLabelCssColor(label: string) {
+  const { light, dark } = useClientSettings(({ threadLabelColors }) =>
+    threadLabelAccent(label, threadLabelColors),
+  );
   return `light-dark(${light}, ${dark})`;
 }
 
-export function threadLabelStyle(label: string) {
-  return { "--label": threadLabelCssColor(label) } as CSSProperties;
+export function useThreadLabelStyle(label: string) {
+  return { "--label": useThreadLabelCssColor(label) } as CSSProperties;
 }
 
 export function ThreadLabelDot({ label }: { readonly label: string }) {
@@ -16,7 +39,7 @@ export function ThreadLabelDot({ label }: { readonly label: string }) {
     <span
       aria-hidden
       className="size-2 shrink-0 rounded-full"
-      style={{ backgroundColor: threadLabelCssColor(label) }}
+      style={{ backgroundColor: useThreadLabelCssColor(label) }}
     />
   );
 }
@@ -27,7 +50,7 @@ export function ThreadLabelMark({ label }: { readonly label: string }) {
     <TagIcon
       aria-hidden
       className="size-3 shrink-0 fill-current/25"
-      style={{ color: threadLabelCssColor(label) }}
+      style={{ color: useThreadLabelCssColor(label) }}
     />
   );
 }

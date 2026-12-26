@@ -790,6 +790,10 @@ export const ClientSettingsSchema = Schema.Struct({
   environmentAccents: Schema.Record(Schema.String, Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  /** Color names by thread label, given once on this device. */
+  threadLabelColors: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
   ),
@@ -2864,6 +2868,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   environmentAccents: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  threadLabelColors: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   glassOpacity: Schema.optionalKey(GlassOpacity),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   preferredEnvironmentId: Schema.optionalKey(Schema.NullOr(EnvironmentId)),

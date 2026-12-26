@@ -1,5 +1,5 @@
 import { EnvironmentAccentEdge } from "../EnvironmentAccent";
-import { ThreadLabelDot, ThreadLabelMark, threadLabelStyle } from "./threadLabelAccent";
+import { ThreadLabelDot, ThreadLabelMark, useThreadLabelStyle } from "./threadLabelAccent";
 import { Badge } from "../ui/badge";
 import { scratchThreadFolder } from "@weave/client-runtime/state/projects";
 import { fileBasename } from "@weave/shared/path";
@@ -252,6 +252,17 @@ function SidebarProviderStack(props: {
   );
 }
 
+function ThreadLabelChip({ label }: { readonly label: string }) {
+  return (
+    <span className="min-w-0 max-w-full">
+      <Badge size="sm" variant="label" style={useThreadLabelStyle(label)}>
+        <ThreadLabelDot label={label} />
+        <span className="max-w-40 truncate">{label}</span>
+      </Badge>
+    </span>
+  );
+}
+
 function ThreadLabelChips({
   labels,
   children,
@@ -263,12 +274,7 @@ function ThreadLabelChips({
     <span className="mt-1 flex min-w-0 flex-wrap gap-1">
       {children}
       {labels.map((label) => (
-        <span key={label} className="min-w-0 max-w-full">
-          <Badge size="sm" variant="label" style={threadLabelStyle(label)}>
-            <ThreadLabelDot label={label} />
-            <span className="max-w-40 truncate">{label}</span>
-          </Badge>
-        </span>
+        <ThreadLabelChip key={label} label={label} />
       ))}
     </span>
   );
@@ -288,12 +294,12 @@ function OtherLabelMarks({ labels }: { readonly labels: readonly string[] }) {
           />
         }
       >
-        {labels.slice(0, 3).map((label) => (
+        {labels.slice(0, 2).map((label) => (
           <ThreadLabelMark key={label} label={label} />
         ))}
-        {labels.length > 3 ? (
+        {labels.length > 2 ? (
           <span className="text-2xs text-sidebar-muted-foreground tabular-nums">
-            +{labels.length - 3}
+            +{labels.length - 2}
           </span>
         ) : null}
       </TooltipTrigger>
@@ -630,7 +636,6 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 };
 
 type SidebarThreadRowProps = {
-  navigationRowId?: string;
   thread: SidebarThreadSummary;
   /** How many open folders it is in. */
   folderDepth: SidebarFolderDepth;
@@ -1181,6 +1186,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
     localityLabel,
+    labels: thread.tags,
   });
 
   const prBadgeShape = supportsMultiplePullRequests
@@ -1521,7 +1527,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ref={rowRef}
               role="button"
               tabIndex={0}
-              data-sidebar-row={props.navigationRowId ?? threadKey}
+              data-sidebar-row={threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
               aria-description={need?.text ?? scratchFolder ?? undefined}
@@ -1754,6 +1760,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
     localityLabel,
+    labels: thread.tags,
   });
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   // Results only drag out as chat context; the row keeps its own listbox attributes.

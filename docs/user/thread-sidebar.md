@@ -27,12 +27,17 @@ same ones that web and desktop show, which [arrange the list](#arrange-the-threa
 differently.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
-or **Labels** on mobile. The labels appear at the bottom of its row, each with
-a color based on its name. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
+or **Labels** on mobile. On mobile the labels appear at the bottom of its row. On web and desktop, turn
+on **Labels** under Fields to see them there. A new label gets a color that your
+other labels do not have, as long as there are enough colors, and keeps it on this device. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you
 have given that environment a [color](./appearance.md#environment-colors). Open the thread filter
 and choose a label to see threads with that label. Under
-**Group → More → Label** (**Group by → Label** on mobile), an active thread appears under every
-label it has.
+**Group → More → Label** (**Group by → Label** on mobile), an active thread appears once, under the
+first heading that is one of its labels. Its other labels stay on the row as small colored tags; point
+at them to read them. Every label is a heading, from A to Z, until you choose some under **Headings**.
+Drag the chosen ones, or use their arrows, to set the order. Threads with none of them are under
+**Other**. On mobile, choose them in **Headings** in the same menu as **Group by**, and touch and hold a
+heading to move or remove it. A saved view remembers its headings.
 
 ## Arrange the thread list
 

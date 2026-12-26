@@ -12,7 +12,7 @@ import { DEFAULT_CLIENT_SETTINGS, type SidebarList } from "@weave/contracts/sett
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
@@ -332,29 +332,65 @@ it("leaves Ungrouped in send order when dragged under Recency", async () => {
   expect(threadCommands()).toEqual([]);
 });
 
-it("reorders a label's second copy of a thread inside that label under Fixed order", async () => {
+it("lists each thread once under the headings the user chooses and orders", async () => {
   await using stack = new AsyncDisposableStack();
   const { threads } = await setup(stack, {
     group: "label",
     order: "fixed",
-    tags: [["api", "web"], ["web"], ["web"]],
+    tags: [["api", "web", "slow"], ["web"], ["old"]],
   });
   await using _sidebar = await mountSidebar(stack, threads);
-  const web = "label:web";
-  const before = sectionOrder(threads, web);
-  expect(before).toHaveLength(3);
-  const [first, second, third] = before.map((title) =>
-    threads.find((thread) => thread.title === title)!,
-  ) as [FakeThread, FakeThread, FakeThread];
-  // The first thread also shows under api, so its row here is the second copy.
-  expect(rowIn(first, "label:api")).not.toBeNull();
-  await dragRowAbove(
-    () => rowIn(first, web)!,
-    () => rowIn(third, web)!,
-  );
+  const [both, web, old] = threads as [FakeThread, FakeThread, FakeThread];
+  const sections = () =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        "[data-sidebar-group-header^='label:'], [data-sidebar-group-header='unlabeled']",
+      ),
+    ].map((heading) => {
+      const id = heading.dataset.sidebarGroupHeader!;
+      return [id, ...sectionOrder(threads, id)];
+    });
+  expect(sections()).toEqual([
+    ["label:api", both.title],
+    ["label:old", old.title],
+    ["label:web", web.title],
+  ]);
+  // The heading says one label; the row keeps the others, and its name says them all.
+  const row = page.getByRole("button", { name: /Labels: api, web, slow$/ });
+  await expect.element(row).toBeVisible();
+  expect(row.element().querySelector("[aria-label='Also labeled web, slow']")).not.toBeNull();
+  const colors = getClientSettings().threadLabelColors;
+  expect(new Set(["api", "old", "slow", "web"].map((label) => colors[label])).size).toBe(4);
+
+  await choose("Thread list options");
+  await choose("All labels");
+  await page.getByRole("menuitemcheckbox", { name: "api" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "web" }).click();
+  await userEvent.keyboard("{Escape}");
   await vi.waitFor(() =>
-    expect(sectionOrder(threads, web)).toEqual([second.title, first.title, third.title]),
+    expect(sections()).toEqual([
+      ["label:api", both.title],
+      ["label:web", web.title],
+      ["unlabeled", old.title],
+    ]),
   );
+  await choose("Move web up");
+  await vi.waitFor(() =>
+    expect(sections()).toEqual([
+      ["label:web", ...sectionOrder(threads, "label:web")],
+      ["unlabeled", old.title],
+    ]),
+  );
+  expect(sectionOrder(threads, "label:web").toSorted()).toEqual([both.title, web.title].toSorted());
+  // A saved view brings its headings back.
+  await choose("Save view");
+  await page.getByRole("textbox", { name: "Name of the view" }).fill("Web first");
+  await choose("Save");
+  await choose("Remove web from the headings");
+  await vi.waitFor(() => expect(sections()[0]).toEqual(["label:api", both.title]));
+  await choose("Web first, changed");
+  await vi.waitFor(() => expect(sections()[0]![0]).toBe("label:web"));
+  expect(getClientSettings().threadLabelColors).toEqual(colors);
   expect(threadCommands()).toEqual([]);
 });
 

@@ -2,7 +2,10 @@ import {
   type EnvironmentAccents,
   resolveEnvironmentAccent,
 } from "@weave/client-runtime/environment-accents";
-import { threadLabelAccent } from "@weave/client-runtime/state/sidebar-grouping";
+import {
+  threadLabelAccent,
+  type ThreadLabelColors,
+} from "@weave/client-runtime/thread-label-colors";
 import type { EnvironmentId } from "@weave/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -39,6 +42,7 @@ export function buildHomeListFilterMenuItems(props: {
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly labels?: readonly string[];
+  readonly labelColors?: ThreadLabelColors;
   readonly selectedLabel?: string | null;
   readonly appearance?: "light" | "dark";
   readonly environmentAccents?: EnvironmentAccents;
@@ -104,6 +108,7 @@ export function buildHomeListFilterMenuItems(props: {
     props.selectedLabel ?? null,
     props.onLabelChange,
     props.appearance,
+    props.labelColors,
   );
   if (labels.length > 0) items.push({ id: "label", title: "Labels", items: labels });
 
@@ -115,6 +120,7 @@ export function buildThreadLabelFilterMenuItems(
   selectedLabel: string | null,
   onChange: ((label: string | null) => void) | undefined,
   appearance: "light" | "dark" = "light",
+  colors?: ThreadLabelColors,
 ): AppBarMenuItem[] {
   if (onChange === undefined || (labels.length === 0 && selectedLabel === null)) return [];
   return [
@@ -128,7 +134,7 @@ export function buildThreadLabelFilterMenuItems(
       id: `label:name:${label}`,
       title: label,
       icon: "circle.fill",
-      iconColor: threadLabelAccent(label)[appearance],
+      iconColor: threadLabelAccent(label, colors)[appearance],
       selected: selectedLabel === label,
       onPress: () => onChange(label),
     })),

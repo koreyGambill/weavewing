@@ -19,6 +19,10 @@
       "types": "./src/environmentAccents.ts",
       "default": "./src/environmentAccents.ts"
     },
+    "./thread-label-colors": {
+      "types": "./src/threadLabelColors.ts",
+      "default": "./src/threadLabelColors.ts"
+    },
     "./thread-glyphs": {
       "types": "./src/threadGlyphs.ts",
       "default": "./src/threadGlyphs.ts"

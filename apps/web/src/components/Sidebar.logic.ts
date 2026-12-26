@@ -102,9 +102,16 @@ export function resolveSidebarRowAccessibility(input: {
   readonly projectDisplayName: string | null;
   readonly isActive: boolean;
   readonly localityLabel?: string | null;
+  readonly labels?: readonly string[] | undefined;
 }): { readonly label: string; readonly current: "page" | undefined } {
   return {
-    label: [input.title, input.statusLabel, input.projectDisplayName, input.localityLabel]
+    label: [
+      input.title,
+      input.statusLabel,
+      input.projectDisplayName,
+      input.localityLabel,
+      input.labels?.length ? `Labels: ${input.labels.join(", ")}` : null,
+    ]
       .filter(Boolean)
       .join(", "),
     current: input.isActive ? "page" : undefined,
