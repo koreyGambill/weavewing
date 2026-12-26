@@ -817,6 +817,7 @@ export const layer = Layer.effectContext(
           ),
         })),
     });
+    const saveGate = yield* Persistence.EnvironmentSaveGate;
     const cacheStore = Persistence.EnvironmentCacheStore.of({
       loadShell: Effect.fn("Persistence.EnvironmentCacheStore.loadShell")(function (environmentId) {
         return readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
@@ -852,7 +853,10 @@ export const layer = Layer.effectContext(
             snapshot,
             ...(origin === undefined ? {} : { origin }),
           }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
-          yield* writeDatabaseValue(database, SHELL_STORE_NAME, environmentId, encoded);
+          yield* saveGate.save(
+            environmentId,
+            writeDatabaseValue(database, SHELL_STORE_NAME, environmentId, encoded),
+          );
         },
         Effect.mapError((cause) =>
           cause._tag === "ConnectionPersistenceError"
@@ -891,7 +895,10 @@ export const layer = Layer.effectContext(
             environmentId,
             config,
           }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
-          yield* writeDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId, encoded);
+          yield* saveGate.save(
+            environmentId,
+            writeDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId, encoded),
+          );
         },
         Effect.mapError((cause) =>
           cause._tag === "ConnectionPersistenceError"
@@ -943,7 +950,11 @@ export const layer = Layer.effectContext(
           // An older copy of a thread now too large to keep would paint stale on reopen.
           yield* Option.match(encoded, {
             onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-            onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+            onSome: (payload) =>
+              saveGate.save(
+                environmentId,
+                writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+              ),
           });
         },
         Effect.mapError((cause) =>
@@ -988,11 +999,14 @@ export const layer = Layer.effectContext(
             cwd,
             refs,
           }).pipe(Effect.mapError((cause) => persistenceError("save-vcs-refs", cause)));
-          yield* writeDatabaseValue(
-            database,
-            VCS_REFS_STORE_NAME,
-            vcsRefsCacheKey(environmentId, cwd),
-            encoded,
+          yield* saveGate.save(
+            environmentId,
+            writeDatabaseValue(
+              database,
+              VCS_REFS_STORE_NAME,
+              vcsRefsCacheKey(environmentId, cwd),
+              encoded,
+            ),
           );
         },
         Effect.mapError((cause) =>
@@ -1077,8 +1091,11 @@ export const layer = Layer.effectContext(
       save: (environmentId, key, payload) =>
         Clock.currentTimeMillis.pipe(
           Effect.flatMap((now) =>
-            withDatabase(database, (opened) =>
-              saveQueryOnConnection(opened, environmentId, key, payload, now),
+            saveGate.save(
+              environmentId,
+              withDatabase(database, (opened) =>
+                saveQueryOnConnection(opened, environmentId, key, payload, now),
+              ),
             ),
           ),
           Effect.catch(() => Effect.logWarning("Offline query database save failed")),

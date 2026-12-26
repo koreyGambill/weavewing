@@ -154,7 +154,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   initialProfiles: ReadonlyArray<ConnectionProfile> = [],
   initialCredentials: ReadonlyArray<readonly [string, ConnectionCredential]> = [],
   options?: {
-    readonly prepareError?: ConnectionBlockedError;
+    readonly prepareError?: ConnectionBlockedError | ConnectionTransientError;
     readonly beforeSessionConnect?: (environmentId: EnvironmentId) => Effect.Effect<void>;
     readonly beforeRegistrationRegister?: (
       registration: ConnectionRegistration,
@@ -177,6 +177,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
   const shellCache = yield* Ref.make(new Map([[TARGET.environmentId, CACHED_SNAPSHOT]]));
+  const saveGate = Persistence.makeSaveGate();
   const cacheClears = yield* Ref.make<ReadonlyArray<EnvironmentId>>([]);
   const ownedDataClears = yield* Ref.make<ReadonlyArray<EnvironmentId>>([]);
   const sessions = yield* Ref.make<ReadonlyArray<SessionControl>>([]);
@@ -265,11 +266,14 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         Effect.map((cache) => Option.fromUndefinedOr(cache.get(environmentId))),
       ),
     saveShell: (environmentId, snapshot) =>
-      Ref.update(shellCache, (current) => {
-        const next = new Map(current);
-        next.set(environmentId, snapshot);
-        return next;
-      }),
+      saveGate.save(
+        environmentId,
+        Ref.update(shellCache, (current) => {
+          const next = new Map(current);
+          next.set(environmentId, snapshot);
+          return next;
+        }),
+      ),
     loadThread: (_environmentId, _threadId) => Effect.succeedNone,
     saveThread: (_environmentId, _thread) => Effect.void,
     removeThread: (_environmentId, _threadId) => Effect.void,
@@ -442,6 +446,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         ),
         Layer.succeed(ConnectionDriver.ConnectionDriver, driver),
         layerCache,
+        Layer.succeed(Persistence.EnvironmentSaveGate, saveGate),
         Layer.succeed(Persistence.EnvironmentOwnedDataCleanup, ownedDataCleanup),
       ),
     ),
@@ -450,6 +455,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   return {
     layer,
     storedTargets,
+    cacheStore,
     shellCache,
     cacheClears,
     ownedDataClears,
@@ -661,6 +667,60 @@ describe("EnvironmentRegistry", () => {
         expect((yield* SubscriptionRef.get(registry.entries)).has(TARGET.environmentId)).toBe(
           false,
         );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("a removed environment's late save stays out until it connects again", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([REMOTE_TARGET], [remoteProfile(REMOTE_TARGET)]);
+      const environmentId = REMOTE_TARGET.environmentId;
+      const connected = (registry: EnvironmentRegistry.EnvironmentRegistry["Service"]) =>
+        awaitConnectionState(registry, environmentId, (state) => state.phase === "connected");
+      // As the thread list does when it closes.
+      const save = harness.cacheStore.saveShell(environmentId, CACHED_SNAPSHOT);
+      const saved = Ref.get(harness.shellCache).pipe(
+        Effect.map((cache) => cache.has(environmentId)),
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        yield* connected(registry);
+        yield* save;
+        expect(yield* saved).toBe(true);
+
+        yield* registry.remove(environmentId);
+        yield* save;
+        expect(yield* saved).toBe(false);
+
+        yield* registry.register(remoteRegistration(REMOTE_TARGET));
+        yield* connected(registry);
+        yield* save;
+        expect(yield* saved).toBe(true);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  // An older server answers a removed device with "authentication".
+  it.effect.each([
+    new ConnectionBlockedError({ reason: "session-expired", detail: "Expired." }),
+    new ConnectionBlockedError({ reason: "authentication", detail: "Not accepted." }),
+    new ConnectionBlockedError({ reason: "configuration", detail: "Another computer answered." }),
+    new ConnectionTransientError({ reason: "transport", detail: "Unreachable." }),
+  ])("keeps the saved copy when a connection fails with $reason", (failure) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([TARGET], [], [], { prepareError: failure });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        yield* awaitConnectionState(
+          registry,
+          TARGET.environmentId,
+          (state) => state.lastFailure?.reason === failure.reason,
+        );
+        yield* harness.cacheStore.saveShell(TARGET.environmentId, CACHED_SNAPSHOT);
+        expect((yield* Ref.get(harness.shellCache)).has(TARGET.environmentId)).toBe(true);
+        expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

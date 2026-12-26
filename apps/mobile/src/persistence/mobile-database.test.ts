@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { Persistence } from "@weave/client-runtime/platform";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
@@ -54,6 +55,9 @@ describe("offline pull request cache", () => {
       expect((yield* database.loadCache(otherEnvironment, "pull-request", "v1:list"))._tag).toBe(
         "Some",
       );
-    }),
+      yield* (yield* Persistence.EnvironmentSaveGate).forget(environmentId, Effect.void);
+      yield* database.saveCache(environmentId, "thread", "late", 1, "late");
+      expect((yield* database.loadCache(environmentId, "thread", "late"))._tag).toBe("None");
+    }).pipe(Effect.provideService(Persistence.EnvironmentSaveGate, Persistence.makeSaveGate())),
   );
 });

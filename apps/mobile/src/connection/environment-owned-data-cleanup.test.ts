@@ -6,10 +6,17 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import { vi } from "vite-plus/test";
 
+import type { Preferences } from "../persistence/mobile-preferences";
+
+type PreferencesUpdate = {
+  readonly transform: (preferences: Preferences) => Partial<Preferences>;
+};
+
 const harness = vi.hoisted(() => ({
   clearOutbox: vi.fn<(environmentId: string) => Promise<void>>(),
   clearDrafts: vi.fn<(environmentId: string) => Promise<void>>(),
   clearComposerErrors: vi.fn(),
+  updatePreferences: vi.fn<(update: PreferencesUpdate) => void>(),
 }));
 
 vi.mock("../state/thread-outbox-removal", () => ({
@@ -18,6 +25,15 @@ vi.mock("../state/thread-outbox-removal", () => ({
 vi.mock("../state/use-composer-drafts", () => ({
   clearComposerDraftsEnvironment: harness.clearDrafts,
 }));
+vi.mock("../state/preferences", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    updateMobilePreferencesAtom: Atom.writable(
+      () => null,
+      (_, update: PreferencesUpdate) => harness.updatePreferences(update),
+    ),
+  };
+});
 vi.mock("../state/thread-composer-error", () => ({
   clearThreadComposerErrorsForEnvironment: harness.clearComposerErrors,
 }));
@@ -50,6 +66,10 @@ describe("EnvironmentOwnedDataCleanup", () => {
       yield* cleanup.clear(ENVIRONMENT_ID);
 
       expect(draftsCleared).toBe(true);
+      const { transform } = harness.updatePreferences.mock.calls[0]![0];
+      expect(transform({ environmentAccents: { [ENVIRONMENT_ID]: "blue" } })).toEqual({
+        environmentAccents: {},
+      });
       expect(warnings).toEqual([
         [
           "Could not clear mobile environment-owned data.",
