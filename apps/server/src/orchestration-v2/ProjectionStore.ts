@@ -1116,10 +1116,12 @@ function upsertProviderTurn(
   const { tokenUsage: _reported, ...rest } = next;
   const current = turns.find((turn) => turn.id === next.id);
   const tokenUsage = mergeProviderTurnTokenUsage(current?.tokenUsage, next.tokenUsage);
+  const contextUsageAtEnd = next.contextUsageAtEnd ?? current?.contextUsageAtEnd;
   const contextBreakdown = next.contextBreakdown ?? current?.contextBreakdown;
   return upsertById(turns, {
     ...rest,
     ...(tokenUsage === undefined ? {} : { tokenUsage }),
+    ...(contextUsageAtEnd === undefined ? {} : { contextUsageAtEnd }),
     ...(contextBreakdown === undefined ? {} : { contextBreakdown }),
   });
 }

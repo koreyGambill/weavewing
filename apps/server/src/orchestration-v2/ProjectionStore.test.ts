@@ -4657,8 +4657,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             },
           ],
         };
+        const contextUsageAtEnd = {
+          usedTokens: 18_000,
+          maxTokens: 20_000,
+          updatedAt: "2026-08-29T12:00:01.500Z",
+        };
         for (const [index, payload] of [
-          { ...providerTurn, status: "completed" as const, completedAt: now, contextBreakdown },
+          {
+            ...providerTurn,
+            status: "completed" as const,
+            completedAt: now,
+            contextBreakdown,
+            contextUsageAtEnd,
+          },
           { ...providerTurn, status: "completed" as const, completedAt: now },
         ].entries()) {
           yield* projectionStore.apply({
@@ -4673,6 +4684,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
         const measured = yield* projectionStore.getThreadProjection(threadId);
         assert.deepEqual(measured.providerTurns[0]?.contextBreakdown, contextBreakdown);
+        assert.deepEqual(measured.providerTurns[0]?.contextUsageAtEnd, contextUsageAtEnd);
+        assert.deepEqual(
+          measured.providerTurns[0]?.tokenUsage,
+          replaced.providerTurns[0]?.tokenUsage,
+        );
 
         // A turn whose first report carried no input count never takes a later report's.
         const unmeasuredTurn = {

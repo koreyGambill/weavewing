@@ -1646,7 +1646,8 @@ describe("AcpRegistryAdapterV2", () => {
             event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
         );
         if (completed?.type !== "provider_turn.updated") throw new Error("Missing completed turn");
-        const usage = completed.providerTurn.tokenUsage;
+        const usage = completed.providerTurn.contextUsageAtEnd;
+        assert.isUndefined(completed.providerTurn.tokenUsage);
         if (used === undefined) {
           assert.isUndefined(usage);
         } else {
@@ -1656,12 +1657,7 @@ describe("AcpRegistryAdapterV2", () => {
             usedTokens: used,
             maxTokens: 100,
           });
-          assert.deepInclude(usage, {
-            usedTokens: meter.providerThread.contextUsage?.usedTokens,
-            maxTokens: meter.providerThread.contextUsage?.maxTokens,
-          });
-          assert.isUndefined(usage?.inputTokens);
-          assert.isUndefined(usage?.cachedInputTokens);
+          assert.deepInclude(usage, { usedTokens: used, maxTokens: 100 });
         }
       }
     }).pipe(Effect.provide(layerTest), Effect.scoped),

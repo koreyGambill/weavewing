@@ -8332,19 +8332,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               },
             });
           }
-          if (
-            context.tokenUsage === undefined &&
-            context.contextUsageReported &&
-            context.contextUsage !== null
-          ) {
-            const { usedTokens, maxTokens } = context.contextUsage;
-            context.tokenUsage = {
-              usedTokens,
-              ...(maxTokens === undefined ? {} : { maxTokens }),
-              updatedAt: DateTime.formatIso(now),
-            };
-          }
-          const turn = providerTurnPayload(context, settledStatus, now);
+          const contextUsage = context.contextUsageReported ? context.contextUsage : null;
+          const turn = {
+            ...providerTurnPayload(context, settledStatus, now),
+            ...(context.tokenUsage === undefined && contextUsage !== null
+              ? {
+                  contextUsageAtEnd: {
+                    usedTokens: contextUsage.usedTokens,
+                    ...(contextUsage.maxTokens === undefined
+                      ? {}
+                      : { maxTokens: contextUsage.maxTokens }),
+                    updatedAt: DateTime.formatIso(now),
+                  },
+                }
+              : {}),
+          };
           yield* Ref.update(providerTurns, (current) => {
             const updated = new Map(current);
             updated.set(String(turn.id), turn);

@@ -1838,6 +1838,13 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
+  contextUsageAtEnd: Schema.optional(
+    Schema.Struct({
+      usedTokens: NonNegativeInt,
+      maxTokens: Schema.optional(PositiveInt),
+      updatedAt: Schema.String,
+    }),
+  ),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
   /** Kept when a later update of the turn omits it, like `tokenUsage`. */
   contextBreakdown: Schema.optional(ProviderTurnContextBreakdown),
