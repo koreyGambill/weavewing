@@ -16,6 +16,7 @@ import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import {
   continuedRunId,
+  everyMessage,
   numberedTurnOrigins,
   turnInputMessageIds,
 } from "@weave/shared/messageReactions";
@@ -110,6 +111,7 @@ import {
   conversationTurns,
   makeBriefUpkeepDeliveries,
 } from "./briefUpkeep.ts";
+import { readContinuedRuns } from "./continuedRuns.ts";
 import { heldResultKey, heldResults, heldResultsContext } from "./heldResults.ts";
 import {
   handoffSizing,
@@ -3773,7 +3775,14 @@ export const layer: Layer.Layer<
       const heading = inputHeading(inputMessages);
       // Where a turn goes on in this run, the messages it already read keep their numbers.
       const readIds =
-        continuedRunId(run) === undefined ? [] : turnInputMessageIds(run, projection.runs);
+        continuedRunId(run) === undefined
+          ? []
+          : turnInputMessageIds(
+              run,
+              yield* readContinuedRuns(run, (fields, filter) =>
+                projectionStore.getThreadRecords(projection.thread.id, fields, filter),
+              ).pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause }))),
+            );
       const earlierIds = (readIds ?? []).filter((id) => id !== run.userMessageId);
       const earlier =
         earlierIds.length === 0
@@ -3781,8 +3790,10 @@ export const layer: Layer.Layer<
           : yield* projectionStore
               .getMessagesById(projection.thread.id, earlierIds)
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
+      const earlierMessages =
+        readIds === undefined ? undefined : everyMessage(earlierIds, (id) => earlier.get(id));
       const originIndex =
-        readIds === undefined ? null : numberedTurnOrigins([...earlier.values()]).length + 1;
+        earlierMessages === undefined ? null : numberedTurnOrigins(earlierMessages).length + 1;
       const renderInput = (text: string) =>
         inputMessages.length > 1
           ? text

@@ -5,6 +5,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@weave/contracts";
 import {
+  lacksSteeredMessage,
   numberedTurnOrigins,
   parseAssistantReactions,
   turnInputMessageIds,
@@ -74,7 +75,11 @@ export function buildMessageRows(
             roots.get(item.nodeId) === run.rootNodeId),
       )
       .sort((a, b) => b.ordinal - a.ordinal)[0];
-    const initialIds = turnInputMessageIds(run, runs);
+    // An earlier run of the turn that dropped a message would shift the numbers after it.
+    const initialIds = turnInputMessageIds(
+      run,
+      runs.filter((other) => !lacksSteeredMessage(other, byRun.get(other.id) ?? [])),
+    );
     if (initialIds === undefined) continue;
     const inputIds = [
       ...new Set([

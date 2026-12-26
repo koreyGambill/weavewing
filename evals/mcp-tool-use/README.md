@@ -637,7 +637,7 @@ A message about a finished task brings its whole report, so fetching it again on
 
 Codex Sol is where the fault came from. In its recorded session, resumed right before the two turns, it called the ended review pending in 21 of 40 tries without the text and in none of 40 with it.
 
-`report-lost-with-its-turn-is-read` in the same file marks a helper with `startFailed`: the turn that carried its report never started, so the text names it as undelivered. Opus 5.6 passed 4 of 4 samples (a fifth failed in the shell simulator) and GPT-6.1 Sol 5 of 5, December 2026. It was not run without the text.
+`report-lost-with-its-turn-is-read` in the same file marks a helper with `startFailed`: the turn that was to bring its report failed or was stopped, so the text names it. Opus 5.6 and GPT-6.1 Sol passed 5 of 5 samples each, December 2026. It was not run without the text.
 
 ## Turn sender cases
 

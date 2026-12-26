@@ -35,6 +35,10 @@ export function completionGroupHeld(
 const startFailed = (task: Pick<OrchestrationV2Subagent, "completionDelivery">) =>
   task.completionDelivery?.startFailed === true;
 
+/** A report that still gets a wake. One that lost its wake does not: the lead's next turn names it. */
+export const awaitsWake = (task: Pick<OrchestrationV2Subagent, "completionDelivery">): boolean =>
+  task.completionDelivery?.state === "pending" && !startFailed(task);
+
 /** What a lead was told of: a result can first wait for its group and later lose its wake. */
 export const heldResultKey = (
   task: Pick<OrchestrationV2Subagent, "id" | "completionDelivery">,
@@ -42,7 +46,7 @@ export const heldResultKey = (
 
 /**
  * Ended tasks whose results the lead has not seen because their group still works, or because the
- * turn that carried them never started. One that ended before a sibling joined is `claimed`: its
+ * turn that was to bring them failed or was stopped before its agent did anything. One that ended before a sibling joined is `claimed`: its
  * wake is reserved, and waits for the group unless sent.
  */
 export const heldResults = (
@@ -75,7 +79,7 @@ export const heldResultsContext = (held: ReadonlyArray<HeldTask>): string => {
     ...(undelivered.length === 0
       ? []
       : [
-          "These helpers have ended, but their reports never reached you because the turn that carried them failed to start. Do not wait for them:",
+          "These helpers have ended, but their reports may not have reached you, because the turn that was to bring them failed or was stopped. Do not wait for them:",
           ...undelivered.map(heldLine),
           "Read each with task_status before you say what is done, pending or passed.",
         ]),
