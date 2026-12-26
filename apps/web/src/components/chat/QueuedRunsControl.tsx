@@ -22,6 +22,7 @@ import {
 } from "@weave/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { ThreadOpenLink } from "../ThreadOpenLink";
+import { workStatusTextClass } from "../WorkStatusMark";
 import {
   ArrowUpIcon,
   CalendarClockIcon,
@@ -276,7 +277,7 @@ export function QueuedRunsControl({
         {items.length} queued
       </span>
       {paused ? (
-        <p className="text-end text-sm text-warning">
+        <p className={cn("text-end text-sm", workStatusTextClass("needs you"))}>
           Queue paused. Nothing is sent until you send it or resume.
         </p>
       ) : null}
