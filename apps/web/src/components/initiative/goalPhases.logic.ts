@@ -71,9 +71,13 @@ function speakingResult(phase: GoalPhase, kind: GoalPhaseKind) {
 const leadingResult = (phase: GoalPhase) =>
   speakingResult(phase, phase.kind) ?? phase.results.at(-1);
 
+/** Whether only an agent says that the user decided or answered this. */
+const agentsWord = (answer: GoalPhase["answer"]) =>
+  answer?.reportedByAgent === true && answer.decision?.source !== "yours";
+
 /** What a phase is called: the name its agent gave it, or its kind of work. */
 export const phaseLabel = (phase: GoalPhase) =>
-  (phase.answer?.reportedByAgent ? "Agent" : undefined) ??
+  (agentsWord(phase.answer) ? "Agent" : undefined) ??
   leadingResult(phase)?.report.name ??
   phase.results.findLast(({ report }) => report.name)?.report.name ??
   PHASE_LABEL[phase.kind];
@@ -105,7 +109,7 @@ const phaseWaits = ({ contributors }: GoalPhase) =>
 /** Colour says how a phase ended only as far as that is known: a check without a verdict stays grey. */
 export function phaseTone(phase: GoalPhase): PhaseTone {
   const { kind, endedAt, contributors, findings, answer } = phase;
-  if (kind === "you") return answer?.reportedByAgent ? "quiet" : "you";
+  if (kind === "you") return agentsWord(answer) ? "quiet" : "you";
   if (endedAt === null) return phaseWaits(phase) ? "waiting" : "running";
   if (isChecking(kind)) {
     if (findings.some(({ state }) => state === "not_fixed")) return "bad";
@@ -136,6 +140,9 @@ export function reportParts(summary: string) {
 /** What a phase achieved in one line. `claimed` marks an agent's own words. */
 export function phaseHeadline(phase: GoalPhase) {
   const { contributors, answer } = phase;
+  // The message itself can quote someone, so only its reader decides what of it the user says.
+  if (answer?.decision?.source === "yours")
+    return { text: `Your message, recorded as: ${answer.text.split("\n")[0]}`, claimed: false };
   if (answer)
     return answer.reportedByAgent
       ? { text: `Reported by an agent: ${answer.text.split("\n")[0]}`, claimed: false }

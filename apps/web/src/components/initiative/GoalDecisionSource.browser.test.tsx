@@ -1,9 +1,12 @@
 import {
   EnvironmentId,
   GoalDecisionId,
+  GroupId,
   MessageId,
   ThreadId,
   type GoalDecision,
+  type GoalDecisionBasis,
+  type GoalDecisionMessage,
 } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -13,6 +16,11 @@ import { render } from "../../../test/render";
 import { GoalDecisionRecord } from "./GoalDecisions";
 
 const reveal = vi.hoisted(() => ({ question: vi.fn() }));
+const sources = vi.hoisted(() => ({ basis: vi.fn() }));
+vi.mock(import("./state"), async (original) => ({
+  ...(await original()),
+  useDecisionBasis: sources.basis,
+}));
 vi.mock(import("../questions/openThreadQuestions"), async (original) => ({
   ...(await original()),
   openQuestionCard: reveal.question,
@@ -122,4 +130,59 @@ it("names a cited source in a thread the reader cannot open without linking it",
   const row = screen.getByText(/Decision source/).element().parentElement!;
   expect(row.textContent).toBe("Decision source · Q3 · Source message · Thread unavailable");
   expect(row.querySelector("a")).toBeNull();
+});
+
+it("draws the user's message beside an agent's record, or says that none backs it", async () => {
+  const goal = { environmentId, goalId: GroupId.make("00000000-0000-4000-8000-000000000003") };
+  const messageId = MessageId.make("source-user-0");
+  const record = decision({ messageId });
+  const basis = { decisionId: record.id, version: record.version };
+  const thread = { environmentId, threadId: sourceThread };
+  const message = { thread, messageId, attachments: [], answers: [] };
+  const show = (shown: Partial<GoalDecisionMessage>) => {
+    const answer: GoalDecisionBasis = {
+      ...basis,
+      state: "yours",
+      message: { ...message, text: "", ...shown },
+    };
+    sources.basis.mockReturnValue(answer);
+    return <GoalDecisionRecord record={record} threads={threads} goal={goal} />;
+  };
+  await using screen = await render(
+    show({ text: "> Ship on Friday\n\nDo not ship\n\n<blockquote>Now</blockquote>" }),
+  );
+  // A quote looks like one, and nothing of the message is missing.
+  await expect.element(screen.getByRole("blockquote")).toHaveTextContent("Ship on Friday");
+  expect(screen.getByRole("blockquote").element().textContent).not.toContain("Do not ship");
+  await expect.element(screen.getByText("Do not ship")).toBeVisible();
+  await expect
+    .element(screen.getByRole("figure"))
+    .toHaveTextContent(
+      "Your message · Go to the message Ship on Friday Do not ship <blockquote>Now</blockquote>",
+    );
+  await expect.element(screen.getByText(record.choice)).toBeVisible();
+  const { hash } = messageRevealNavigation(environmentId, sourceThread, messageId);
+  await expect
+    .element(screen.getByRole("link", { name: "Go to the message" }))
+    .toHaveAttribute("href", `/${environmentId}/${sourceThread}#${hash}`);
+  expect(screen.getByText(/Decision source/).query()).toBeNull();
+
+  const answers = [{ question: "When do we ship?", choice: "Monday", note: "> Ship on Friday" }];
+  await screen.rerender(show({ answers }));
+  await expect.element(screen.getByText(/^Your answer/)).toBeVisible();
+  await expect.element(screen.getByText("Monday")).toBeVisible();
+  await expect.element(screen.getByRole("blockquote")).toHaveTextContent("Ship on Friday");
+
+  await screen.rerender(show({ text: "A line of the message\n\n".repeat(30) }));
+  const unfold = screen.getByRole("button", { name: "Show full message" });
+  await unfold.click();
+  await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
+
+  sources.basis.mockReturnValue({ ...basis, state: "not_yours", message: null });
+  await screen.rerender(<GoalDecisionRecord record={record} threads={threads} goal={goal} />);
+  await expect
+    .element(screen.getByText(/^The source named for this decision isn't from you\./))
+    .toBeVisible();
+  expect(screen.getByRole("blockquote").query()).toBeNull();
+  sources.basis.mockReset();
 });

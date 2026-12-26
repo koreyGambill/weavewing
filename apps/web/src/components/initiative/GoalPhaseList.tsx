@@ -4,7 +4,9 @@ import type {
   GoalPhase,
   GoalPhaseKind,
   ScopedThreadRef,
+  GroupId,
 } from "@weave/contracts";
+import { DECISION_WITHOUT_WORDS } from "@weave/client-runtime/goals";
 import { formatModelSlugName } from "@weave/shared/model";
 import {
   CheckIcon,
@@ -55,7 +57,10 @@ import {
   type PhaseFile,
   type PhaseTone,
 } from "./goalPhases.logic";
+import { DecisionBasis } from "./GoalDecisions";
+import { goalLinkClass } from "./goalLink";
 import { MessageRevealLink } from "./RecordingTurnLink";
+import { useDecisionBasis } from "./state";
 
 const ICON: Record<GoalPhaseKind, LucideIcon> = {
   implementation: PencilIcon,
@@ -78,9 +83,6 @@ const TONE: Record<PhaseTone, { node: string; text: string }> = {
   bad: { node: "bg-destructive/15 text-destructive", text: "text-destructive" },
   quiet: { node: "bg-muted text-muted-foreground", text: "text-muted-foreground" },
 };
-
-const goalLinkClass =
-  "cursor-pointer rounded-sm text-foreground underline decoration-border underline-offset-3 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 type Contributor = GoalPhase["contributors"][number];
 
@@ -373,7 +375,12 @@ function FindingRows<T extends Finding>({
  * What a review or test found, and how it met what earlier ones had. The lists are the record of
  * their moment; the marks are of today.
  */
-function Findings({ phase, phases, goalDone, onPhase }: PhaseContext & { phase: GoalPhase }) {
+function Findings({
+  phase,
+  phases,
+  goalDone,
+  onPhase,
+}: Pick<PhaseContext, "phases" | "goalDone" | "onPhase"> & { phase: GoalPhase }) {
   const { findings, fromEarlier } = phase;
   const link = (id: string) => <PhaseLink {...{ id, phases, onPhase }} />;
   const met = fromEarlier?.findings ?? [];
@@ -584,11 +591,34 @@ export function PhaseDocument({ file }: { file: PhaseFile }) {
 
 const isAtWork = (state: Contributor["state"]) => state === "running" || state === "waiting";
 
+/** The user's message behind a decision that an agent recorded, beside that record. */
+function DecisionPhase({
+  goal,
+  answer,
+  decision,
+}: {
+  goal: { environmentId: EnvironmentId; goalId: GroupId };
+  answer: NonNullable<GoalPhase["answer"]>;
+  decision: NonNullable<NonNullable<GoalPhase["answer"]>["decision"]>;
+}) {
+  const basis = useDecisionBasis(goal, decision);
+  return (
+    <div className="max-w-[62ch] space-y-2 wrap-anywhere">
+      {basis ? <DecisionBasis basis={basis} /> : <p role="status">Loading your message…</p>}
+      <div>
+        <p className="text-xs text-muted-foreground">An agent recorded this as</p>
+        <p className="whitespace-pre-line">{answer.text}</p>
+      </div>
+    </div>
+  );
+}
+
 interface PhaseContext {
   /** Every phase, for the ones a finding names. */
   phases: readonly GoalPhase[];
   goalDone: boolean;
   environmentId: EnvironmentId;
+  goalId: GroupId;
   onPhase: (id: string) => void;
 }
 
@@ -597,10 +627,15 @@ function PhaseBody({
   phases,
   goalDone,
   environmentId,
+  goalId,
   onPhase,
 }: PhaseContext & { phase: GoalPhase }) {
   const modelName = useModelName(environmentId);
   const { answer, contributors, results } = phase;
+  if (answer?.decision?.source === "yours")
+    return (
+      <DecisionPhase goal={{ environmentId, goalId }} answer={answer} decision={answer.decision} />
+    );
   if (answer)
     return (
       <div className="space-y-2">
@@ -611,6 +646,7 @@ function PhaseBody({
           <div className="max-w-[62ch] wrap-anywhere">
             <p className="text-xs text-muted-foreground">Reported by an agent</p>
             <p className="whitespace-pre-line">{answer.text}</p>
+            {answer.decision && <p>{DECISION_WITHOUT_WORDS[answer.decision.source]}</p>}
           </div>
         ) : (
           <blockquote className="max-w-[62ch] border-s-3 border-warning ps-3 whitespace-pre-line wrap-anywhere">
@@ -685,7 +721,7 @@ function PhaseBody({
           )}
         </ul>
       )}
-      <Findings {...{ phase, phases, goalDone, environmentId, onPhase }} />
+      <Findings {...{ phase, phases, goalDone, onPhase }} />
       <GoalPictureGallery files={files.filter(isPicture)} environmentId={environmentId} />
       {(changes.length > 0 || documents.length > 0) && (
         <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-xs">
@@ -821,11 +857,13 @@ export function GoalPhaseList({
   next,
   goalDone,
   environmentId,
+  goalId,
 }: {
   phases: readonly GoalPhase[];
   next: string | null;
   goalDone: boolean;
   environmentId: EnvironmentId;
+  goalId: GroupId;
 }) {
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(new Map());
   const list = useRef<HTMLOListElement>(null);
@@ -856,7 +894,7 @@ export function GoalPhaseList({
             key={phase.id}
             phase={phase}
             last={index === phases.length - 1}
-            {...{ phases, goalDone, environmentId }}
+            {...{ phases, goalDone, environmentId, goalId }}
             onPhase={showPhase}
             open={open}
             onToggle={() => setToggled(new Map(toggled).set(phase.id, !open))}

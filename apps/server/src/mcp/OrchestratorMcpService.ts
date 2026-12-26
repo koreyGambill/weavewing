@@ -5018,8 +5018,13 @@ const make = Effect.gen(function* () {
               break;
             }
             case "record_decision": {
-              const { decision, decisionId, expectedVersion } = input;
-              const source = decision.source;
+              const { decisionId, expectedVersion } = input;
+              const { source: named, ...content } = input.decision;
+              const source = named && {
+                ...named,
+                environmentId: named.environmentId ?? scope.environmentId,
+                threadId: named.threadId ?? parent.thread.id,
+              };
               if (source !== undefined) {
                 if (source.environmentId !== scope.environmentId)
                   return yield* failure(
@@ -5036,7 +5041,7 @@ const make = Effect.gen(function* () {
                 groupId,
                 decisionId,
                 expectedVersion,
-                decision,
+                decision: { ...content, ...(source === undefined ? {} : { source }) },
               });
               break;
             }
