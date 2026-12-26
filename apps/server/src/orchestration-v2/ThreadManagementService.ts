@@ -1706,22 +1706,10 @@ const make = Effect.gen(function* () {
       const projectId = scope === "project" ? thread.projectId : undefined;
       const candidates = yield* delegateSettlementTargets(threadId, scope, projectId);
       if (selection === undefined) {
-        const open = yield* Effect.filter(candidates, (childId) =>
-          orchestrator
-            .getThreadShell(childId)
-            .pipe(
-              Effect.map(
-                (child) =>
-                  child !== null &&
-                  child.deletedAt === null &&
-                  child.archivedAt === null &&
-                  child.settledOverride === null &&
-                  child.pinnedAt == null &&
-                  child.autoSettleDisabledAt == null,
-              ),
-            ),
+        const eligible = yield* Effect.filter(candidates, (childId) =>
+          orchestrator.canSettleDelegate(childId, projectId),
         );
-        return { candidates: open, settled: [], failedCount: 0 };
+        return { candidates: eligible, settled: [], failedCount: 0 };
       }
 
       const confirmed = new Set(selection.threadIds);

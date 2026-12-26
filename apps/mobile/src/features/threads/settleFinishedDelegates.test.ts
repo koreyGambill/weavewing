@@ -5,25 +5,52 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   permitted: true,
+  confirmedSettlement: true,
   permissionRequests: [] as unknown[],
   result: null as unknown,
   dispatched: [] as unknown[],
-  pending: Promise.resolve() as Promise<unknown>,
-  confirms: [] as { title: string; message: string; onConfirm: () => void }[],
+  confirms: [] as {
+    title: string;
+    message: string;
+    confirmText: string;
+    onConfirm: () => void | Promise<void>;
+  }[],
   alerts: [] as { title: string; message: string }[],
 }));
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => state.permitted,
+  useAtomValue: (atom: string) =>
+    atom === "configs"
+      ? new Map([
+          [
+            "env",
+            {
+              environment: {
+                capabilities: state.confirmedSettlement
+                  ? { confirmedDelegateSettlement: true }
+                  : {},
+              },
+            },
+          ],
+        ])
+      : state.permitted,
 }));
+vi.mock("../../state/server", () => ({ environmentServerConfigsAtom: "configs" }));
 vi.mock("../../components/ui/Dialog", () => ({
-  confirm: (dialog: { title: string; message: string; onConfirm: () => void }) =>
-    state.confirms.push(dialog),
+  confirm: (dialog: (typeof state.confirms)[number]) => state.confirms.push(dialog),
   alert: (title: string, message: string) => state.alerts.push({ title, message }),
 }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "command-1" }));
 vi.mock("../../state/orchestration", () => ({
   orchestrationEnvironment: {
+    v2: {
+      dispatchCommand: {
+        permissionAtom: (environmentId: unknown, input: unknown) => {
+          state.permissionRequests.push([environmentId, input]);
+          return "permission";
+        },
+      },
+    },
     settleFinishedDelegates: {
       permissionAtom: (environmentId: unknown) => {
         state.permissionRequests.push(environmentId);
@@ -35,8 +62,7 @@ vi.mock("../../state/orchestration", () => ({
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => (value: unknown) => {
     state.dispatched.push(value);
-    state.pending = Promise.resolve(state.result);
-    return state.pending;
+    return Promise.resolve(state.result);
   },
 }));
 
@@ -64,6 +90,7 @@ const subagent = {
 
 beforeEach(() => {
   state.permitted = true;
+  state.confirmedSettlement = true;
   state.permissionRequests = [];
   state.result = AsyncResult.success({ candidates: [subagent.id], settled: [], failedCount: 0 });
   state.dispatched = [];
@@ -83,21 +110,22 @@ describe("useCanSettleDelegates", () => {
 
 describe("useSettleFinishedDelegates", () => {
   it("settles the thread's finished delegates only after the user confirms", async () => {
-    useSettleFinishedDelegates()(lead);
-    await state.pending;
+    await useSettleFinishedDelegates()(lead);
     expect(state.dispatched).toEqual([
       { environmentId, input: { threadId: lead.id, scope: "thread" } },
     ]);
-    expect(state.confirms.map((dialog) => dialog.title)).toEqual(["Settle finished delegates?"]);
-    expect(state.confirms[0]!.message).toContain("1 delegate hidden from the thread list");
+    expect(state.confirms[0]).toMatchObject({
+      title: "Settle 1 finished delegate?",
+      message: "It isn't shown in the thread list. Pinned, reopened and unfinished ones stay open.",
+      confirmText: "Settle 1",
+    });
 
     state.result = AsyncResult.success({
       candidates: [],
       settled: [{ threadId: subagent.id }],
       failedCount: 0,
     });
-    state.confirms[0]!.onConfirm();
-    await state.pending;
+    await state.confirms[0]!.onConfirm();
 
     expect(state.dispatched).toEqual([
       { environmentId, input: { threadId: lead.id, scope: "thread" } },
@@ -113,10 +141,38 @@ describe("useSettleFinishedDelegates", () => {
     expect(state.alerts).toEqual([{ title: "Settled 1 thread", message: "" }]);
   });
 
+  it("keeps the existing action and wording on an older server", async () => {
+    state.confirmedSettlement = false;
+    expect(useCanSettleDelegates(lead)).toBe(true);
+    expect(state.permissionRequests).toEqual([
+      [environmentId, { type: "thread.settle-delegates" }],
+    ]);
+    useSettleFinishedDelegates()(lead);
+    expect(state.dispatched).toEqual([]);
+    expect(state.confirms[0]).toMatchObject({
+      title: "Settle finished delegates?",
+      message: "Pinned, reopened and unfinished delegates stay open.",
+      confirmText: "Settle",
+    });
+
+    await state.confirms[0]!.onConfirm();
+    expect(state.dispatched).toEqual([
+      {
+        environmentId,
+        input: {
+          type: "thread.settle-delegates",
+          commandId: "command-1",
+          threadId: lead.id,
+          scope: "thread",
+        },
+      },
+    ]);
+    expect(state.alerts).toEqual([]);
+  });
+
   it("names the server's error when settling fails", async () => {
     state.result = AsyncResult.failure(Cause.fail(new Error("Not allowed here")));
-    useSettleFinishedDelegates()(lead);
-    await state.pending;
+    await useSettleFinishedDelegates()(lead);
 
     expect(state.alerts).toEqual([
       { title: "Could not settle finished delegates", message: "Not allowed here" },

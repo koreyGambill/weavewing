@@ -2200,7 +2200,10 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const parent = yield* seedParent("confirmed-delegate-settlement");
-      const finished = Effect.fn("test.finishedDelegate")(function* (name: string) {
+      const finished = Effect.fn("test.finishedDelegate")(function* (
+        name: string,
+        delivery: "delivered" | "pending" = "delivered",
+      ) {
         const child = yield* seedRestartCancelledChild({
           ...parent,
           name,
@@ -2209,11 +2212,12 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
           runStatus: "completed",
         });
         yield* orchestrator.recoverDelegatedTask(child.childThreadId);
-        yield* seedResultDelivery(parent.parentThreadId, child.taskId, "delivered");
+        yield* seedResultDelivery(parent.parentThreadId, child.taskId, delivery);
         return child.childThreadId;
       });
 
       const first = yield* finished("confirmed");
+      const awaitingDelivery = yield* finished("awaiting-delivery", "pending");
       const input = { threadId: parent.parentThreadId, scope: "thread" } as const;
       const preview = yield* threads.reviewDelegateSettlement(input);
       assert.deepEqual(preview.candidates, [first]);
@@ -2234,6 +2238,7 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
       assert.equal(result.failedCount, 0);
       assert.equal((yield* orchestrator.getThreadShell(first))?.settledOverride, "settled");
       assert.isNull((yield* orchestrator.getThreadShell(later))?.settledAt);
+      assert.isNull((yield* orchestrator.getThreadShell(awaitingDelivery))?.settledAt);
       assert.deepEqual((yield* threads.reviewDelegateSettlement(input)).candidates, [later]);
     }),
   );

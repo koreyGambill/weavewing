@@ -4,6 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import { CommandId, type EnvironmentId, type ThreadId } from "@weave/contracts";
+import { delegateSettlementConfirmation } from "@weave/client-runtime/state/thread-settled";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
@@ -12,11 +13,23 @@ import { randomUUID } from "../lib/utils";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { orchestrationEnvironment } from "./orchestration";
+import { environmentServerConfigsAtom } from "./server";
 import { useAtomCommand } from "./use-atom-command";
 
 export function readCanSettleDelegates(environmentId: EnvironmentId): boolean {
   return appAtomRegistry.get(
-    orchestrationEnvironment.settleFinishedDelegates.permissionAtom(environmentId),
+    supportsConfirmedSettlement(environmentId)
+      ? orchestrationEnvironment.settleFinishedDelegates.permissionAtom(environmentId)
+      : orchestrationEnvironment.v2.dispatchCommand.permissionAtom(environmentId, {
+          type: "thread.settle-delegates",
+        }),
+  );
+}
+
+function supportsConfirmedSettlement(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .confirmedDelegateSettlement === true
   );
 }
 
@@ -38,20 +51,76 @@ function reportSettlementFailure(result: AtomCommandResult<unknown, unknown>) {
   );
 }
 
+function withSettlementProgress<A>(title: string, work: () => Promise<A>): Promise<A> {
+  let toastId: ReturnType<typeof toastManager.add> | undefined;
+  const timer = setTimeout(() => {
+    toastId = toastManager.add(stackedThreadToast({ type: "loading", title, timeout: 0 }));
+  }, 400);
+  return work().finally(() => {
+    clearTimeout(timer);
+    if (toastId !== undefined) toastManager.close(toastId);
+  });
+}
+
 export function useSettleFinishedDelegates() {
   const review = useAtomCommand(orchestrationEnvironment.settleFinishedDelegates, {
     reportFailure: false,
   });
+  const dispatch = useAtomCommand(orchestrationEnvironment.v2.dispatchCommand, {
+    reportFailure: false,
+  });
   const { acknowledgeDelegateSettlement } = useThreadActions();
   return async (targets: ReadonlyArray<SettleDelegatesTarget>, scope: "thread" | "project") => {
-    const previews = await Promise.all(
-      targets.map(async (target) => ({
-        target,
-        result: await review({
-          environmentId: target.environmentId,
-          input: { threadId: target.threadId, scope },
-        }),
-      })),
+    const reviewable: SettleDelegatesTarget[] = [];
+    const legacy: SettleDelegatesTarget[] = [];
+    for (const target of targets) {
+      (supportsConfirmedSettlement(target.environmentId) ? reviewable : legacy).push(target);
+    }
+    if (legacy.length > 0) {
+      const confirmed = await readLocalApi()?.dialogs.confirm(
+        "Settle finished delegates?\n\nThey aren't shown in the thread list. Pinned, reopened and unfinished delegates stay open.",
+        { confirmLabel: "Settle" },
+      );
+      if (confirmed) {
+        const results = await Promise.all(
+          legacy.map((target) =>
+            dispatch({
+              environmentId: target.environmentId,
+              input: {
+                type: "thread.settle-delegates",
+                commandId: CommandId.make(randomUUID()),
+                threadId: target.threadId,
+                scope,
+              },
+            }),
+          ),
+        );
+        const failure = results.find(
+          (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
+        );
+        if (failure !== undefined) reportSettlementFailure(failure);
+        if (results.some((result) => result._tag === "Success")) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "success",
+              title: "Settling finished delegates",
+              description: "Pinned, reopened and unfinished delegates stay open.",
+            }),
+          );
+        }
+      }
+    }
+    if (reviewable.length === 0) return;
+    const previews = await withSettlementProgress("Finding finished delegates…", () =>
+      Promise.all(
+        reviewable.map(async (target) => ({
+          target,
+          result: await review({
+            environmentId: target.environmentId,
+            input: { threadId: target.threadId, scope },
+          }),
+        })),
+      ),
     );
     const failure = previews.find(({ result }) => result._tag !== "Success");
     if (failure !== undefined) return reportSettlementFailure(failure.result);
@@ -72,33 +141,42 @@ export function useSettleFinishedDelegates() {
       noChange();
       return;
     }
-    const confirmed = await readLocalApi()?.dialogs.confirm(
-      `Check ${count} ${count === 1 ? "delegate" : "delegates"} hidden from the thread list?\n\nOnly eligible finished delegates will settle. Pinned, reopened and unfinished delegates stay open.`,
-      { confirmLabel: "Settle finished delegates" },
-    );
+    const { title, description, confirmLabel } = delegateSettlementConfirmation(count);
+    const confirmed = await readLocalApi()?.dialogs.confirm(`${title}\n\n${description}`, {
+      confirmLabel,
+    });
     if (!confirmed) return;
-    let settled = 0;
-    let failed = 0;
-    for (const { target, threadIds } of plans) {
-      const result = await review({
-        environmentId: target.environmentId,
-        input: {
-          threadId: target.threadId,
-          scope,
-          selection: { commandId: CommandId.make(randomUUID()), threadIds },
-        },
-      });
-      if (result._tag !== "Success") {
-        reportSettlementFailure(result);
-        failed++;
-        continue;
-      }
-      failed += result.value.failedCount;
-      for (const item of result.value.settled) {
-        acknowledgeDelegateSettlement(scopeThreadRef(target.environmentId, item.threadId), item);
-        settled++;
-      }
-    }
+    const { settled, failed } = await withSettlementProgress(
+      `Settling ${count} finished ${count === 1 ? "delegate" : "delegates"}…`,
+      async () => {
+        let settled = 0;
+        let failed = 0;
+        for (const { target, threadIds } of plans) {
+          const result = await review({
+            environmentId: target.environmentId,
+            input: {
+              threadId: target.threadId,
+              scope,
+              selection: { commandId: CommandId.make(randomUUID()), threadIds },
+            },
+          });
+          if (result._tag !== "Success") {
+            reportSettlementFailure(result);
+            failed++;
+            continue;
+          }
+          failed += result.value.failedCount;
+          for (const item of result.value.settled) {
+            acknowledgeDelegateSettlement(
+              scopeThreadRef(target.environmentId, item.threadId),
+              item,
+            );
+            settled++;
+          }
+        }
+        return { settled, failed };
+      },
+    );
     if (failed > 0) {
       toastManager.add(
         stackedThreadToast({
