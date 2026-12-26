@@ -5033,6 +5033,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           yield* harness.until(() => requests().length === count);
           const request = requests()[count - 1]!;
           assert.equal(request.kind, kind);
+          const item = harness.events
+            .flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []))
+            .findLast(
+              (entry) => entry.type === "approval_request" && entry.requestId === request.id,
+            );
+          // Weavewing answers every later request of this kind, so the card must not promise less.
+          assert.equal(
+            item?.type === "approval_request" &&
+              item.options?.find((option) => option.decision === "acceptForSession")?.allows,
+            kind === "command"
+              ? "Allows every command and network request Codex asks about in this thread."
+              : "Allows every file change Codex asks about in this thread.",
+          );
           yield* harness.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
         });
 

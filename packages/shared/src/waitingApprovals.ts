@@ -1,8 +1,27 @@
 import type {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2TurnCapabilities,
+  ProviderApprovalOption,
   ProviderRequestKind,
 } from "@weave/contracts";
+
+/** The answers a card offers when its provider names none. */
+export const STANDARD_APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
+  { decision: "accept", label: "Approve" },
+  { decision: "decline", label: "Decline" },
+  { decision: "acceptForSession", label: "Always allow this session" },
+  { decision: "cancel", label: "Cancel" },
+];
+
+/** The same answers, with what the session-wide one allows and when that ends. */
+export function withSessionGrant(
+  grant: Pick<ProviderApprovalOption, "allows" | "lasts">,
+  options = STANDARD_APPROVAL_OPTIONS,
+): ReadonlyArray<ProviderApprovalOption> {
+  return options.map((option) =>
+    option.decision === "acceptForSession" ? { ...option, ...grant } : option,
+  );
+}
 
 /** Approvals a person can still answer. Questions and sign-ins are not approvals. */
 export function waitingApprovals<Request extends OrchestrationV2RuntimeRequest>(

@@ -1598,6 +1598,7 @@ describe("ClaudeAdapterV2 approval presentation", () => {
         decisionReason: "\u001b[33mDangerous rm on a path built from a variable\u001b[39m",
         suppressAlwaysAllowRule: true,
       },
+      sessionUpdates: [],
     });
     assert.deepEqual(presentation, {
       reason: "Dangerous rm on a path built from a variable",
@@ -1616,17 +1617,55 @@ describe("ClaudeAdapterV2 approval presentation", () => {
       callbackOptions: {
         matchedAskRule: { source: "userSettings", toolName: "Bash", ruleContent: "git push:*" },
       },
+      sessionUpdates: ClaudeAdapterV2.claudeSessionUpdates({ toolName: "Bash" }),
     });
-    assert.deepEqual(presentation, { fullAccessOverride: "ask_rule" });
+    assert.equal(presentation.fullAccessOverride, "ask_rule");
   });
 
-  it("adds nothing to ordinary approvals outside full access", () => {
+  it("says on the card exactly what the session-wide answer then sends back", () => {
+    const grant = {
+      toolName: "Bash",
+      managedCeiling: true,
+      suggestions: [
+        {
+          type: "addRules" as const,
+          rules: [{ toolName: "Bash", ruleContent: "make:*" }],
+          behavior: "allow" as const,
+          destination: "localSettings" as const,
+        },
+        // The ceiling drops this one, so the card must not mention it.
+        { type: "setMode" as const, mode: "acceptEdits" as const, destination: "session" as const },
+      ],
+    };
+    const sessionUpdates = ClaudeAdapterV2.claudeSessionUpdates(grant);
     const presentation = ClaudeAdapterV2.claudeApprovalPresentation({
       permissionMode: "default",
       prompt: "Run make?",
       callbackOptions: { decisionReason: "Run make?" },
+      sessionUpdates,
     });
-    assert.deepEqual(presentation, {});
+    assert.deepEqual(presentation, {
+      options: [
+        { decision: "accept", label: "Approve" },
+        { decision: "decline", label: "Decline" },
+        {
+          decision: "acceptForSession",
+          label: "Always allow this session",
+          allows: "Allows commands that start with “make”.",
+          lasts:
+            "Lasts until the agent's process ends, for example after a restart or about 30 minutes without activity.",
+        },
+        { decision: "cancel", label: "Cancel" },
+      ],
+    });
+    const result = ClaudeAdapterV2.permissionResultFromDecision({
+      ...grant,
+      decision: "acceptForSession",
+      toolInput: { command: "make" },
+      toolUseID: "tool-make",
+    });
+    assert.deepEqual(result.behavior === "allow" && result.updatedPermissions, sessionUpdates);
+    assert.lengthOf(sessionUpdates, 1);
   });
 });
 

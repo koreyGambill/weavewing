@@ -94,6 +94,7 @@ import {
   workEntryViewedImagePath,
 } from "@weave/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@weave/client-runtime/state/thread-execution";
+import type { ProviderApprovalOption } from "@weave/contracts";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -829,6 +830,23 @@ function CommandCodeText({
   return <HighlightedCodeText code={code} lines={lines} />;
 }
 
+/** The tokens in order with where each starts in the text; a null token is a line break. */
+function withOffsets(lines: HighlightedLines) {
+  const placed: Array<{ start: number; token: HighlightedLines[number][number] | null }> = [];
+  let offset = 0;
+  for (const [index, line] of lines.entries()) {
+    if (index > 0) {
+      placed.push({ start: offset, token: null });
+      offset += 1;
+    }
+    for (const token of line) {
+      placed.push({ start: offset, token });
+      offset += token.content.length;
+    }
+  }
+  return placed;
+}
+
 function HighlightedCodeText({
   code,
   lines,
@@ -836,24 +854,19 @@ function HighlightedCodeText({
   readonly code: string;
   readonly lines: HighlightedLines | null;
 }) {
-  let offset = 0;
-  const highlighted = lines?.flatMap((line, lineIndex) => {
-    const separator = lineIndex > 0 ? "\n" : "";
-    offset += separator.length;
-    return [
-      separator,
-      ...line.map((token) => {
-        const start = offset;
-        offset += token.content.length;
-        // Plain RN Text inherits the mono font; AppText would reset it to sans.
-        return (
-          <RNText key={start} style={token.color ? { color: token.color } : undefined}>
-            {token.content}
-          </RNText>
+  const highlighted =
+    lines === null
+      ? null
+      : withOffsets(lines).map(({ start, token }) =>
+          token === null ? (
+            "\n"
+          ) : (
+            // Plain RN Text inherits the mono font; AppText would reset it to sans.
+            <RNText key={start} style={token.color ? { color: token.color } : undefined}>
+              {token.content}
+            </RNText>
+          ),
         );
-      }),
-    ];
-  });
   return (
     <Text selectable className="font-mono text-2xs leading-normal text-foreground">
       {highlighted ?? code}
@@ -865,11 +878,12 @@ function ApprovalRowStatus(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly requestId: RuntimeRequestId;
+  readonly options: ReadonlyArray<ProviderApprovalOption> | undefined;
 }) {
   const status = useAtomValue(
     environmentThreadDetails.approvalCardsAtom(scopeThreadRef(props.environmentId, props.threadId)),
   ).statuses.get(props.requestId);
-  return status ? <ApprovalStatusChip status={status} /> : null;
+  return status ? <ApprovalStatusChip status={status} options={props.options} /> : null;
 }
 
 const ThreadWorkLogRow = function ThreadWorkLogRow(
@@ -1152,6 +1166,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               environmentId={props.environmentId}
               threadId={failureItem.threadId}
               requestId={failureItem.requestId}
+              options={failureItem.options}
             />
           ) : null}
           {props.copied ? (

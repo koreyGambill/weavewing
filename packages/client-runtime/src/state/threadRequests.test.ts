@@ -39,7 +39,10 @@ import {
   createQuestionHistoryProjector,
   createChildThreadApprovalsAtom,
   type PendingThreadRequests,
+  approvalAnswerHelp,
   approvalAnswers,
+  approvalGrantNotes,
+  approvalStatusHelp,
   createApprovalCardsProjector,
   derivePendingThreadRequests,
   declinePendingApprovals,
@@ -511,7 +514,7 @@ describe("approval cards", () => {
       Object.fromEntries(createApprovalCardsProjector()({ ...projection, turnItems: [] }).statuses);
     expect(statuses(withTurn("running", [...requests, discussed]))).toEqual({
       waiting: "waiting",
-      approved: "approved",
+      approved: "always-allowed",
       declined: "declined",
       cancelled: "cancelled",
       expired: "cancelled",
@@ -1073,4 +1076,31 @@ it("loads only child approvals and retains their destination across environments
   expect(readDetails).not.toHaveBeenCalled();
   unmount();
   registry.dispose();
+});
+
+describe("what a standing answer allows", () => {
+  const options = [
+    { decision: "accept" as const, label: "Approve" },
+    {
+      decision: "acceptForSession" as const,
+      label: "Always allow this session",
+      allows: "Allows every file edit.",
+      lasts: "Lasts until the agent's process ends.",
+    },
+  ];
+  const text = "Allows every file edit. Lasts until the agent's process ends.";
+
+  it("is on the card before the answer and in the record after it", () => {
+    expect(approvalGrantNotes({ options })).toEqual([{ label: "Always allow this session", text }]);
+    expect(approvalAnswerHelp(options[1]!)).toBe(text);
+    expect(approvalStatusHelp("always-allowed", options)).toBe(text);
+    expect(approvalStatusHelp("approved", options)).toBe("You approved this.");
+  });
+
+  it("claims nothing where the provider does not say", () => {
+    expect(approvalGrantNotes({})).toEqual([]);
+    expect(approvalStatusHelp("always-allowed", undefined)).toBe(
+      "You approved this and more like it.",
+    );
+  });
 });

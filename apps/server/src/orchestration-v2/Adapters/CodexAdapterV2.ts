@@ -1,3 +1,5 @@
+import { sessionGrantLasts } from "@weave/provider-core/server/sessionGrant";
+import { withSessionGrant } from "@weave/shared/waitingApprovals";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@weave/provider-core/server/handoffBudget";
@@ -690,6 +692,22 @@ function codexApprovalDecision(decision: ProviderApprovalDecision) {
 }
 
 type SessionApprovalKind = ProviderRequestKind | "computer-use";
+
+const CODEX_GRANT_LASTS = sessionGrantLasts("you change the thread's permissions,");
+
+/** What "Always allow this session" allows, by what sessionAllowance then stops asking about. */
+const CODEX_SESSION_GRANTS = {
+  command: withSessionGrant({
+    allows: "Allows every command and network request Codex asks about in this thread.",
+    lasts: CODEX_GRANT_LASTS,
+  }),
+  "file-change": withSessionGrant({
+    allows: "Allows every file change Codex asks about in this thread.",
+    lasts: CODEX_GRANT_LASTS,
+  }),
+  // Codex keeps this one itself, and does not say when it ends.
+  permissions: withSessionGrant({ allows: "Allows the access asked for here in this thread." }),
+};
 
 function providerRequestKindFromPermissions(
   permissions: CodexSchema.PermissionsRequestApprovalParams["permissions"],
@@ -2620,7 +2638,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         );
         /** Completed by thread/closed after this connection unsubscribes from the native thread. */
         const threadClosings = new Map<string, Deferred.Deferred<void>>();
-        /** Codex acceptForSession covers only the exact command or patch, not future commands. */
+        /**
+         * Codex acceptForSession covers only the exact command or patch, so Weavewing answers later
+         * requests of an allowed kind itself. CODEX_SESSION_GRANTS tells the user so.
+         */
         const sessionApprovals = new Map<
           string,
           { readonly runtimeMode: RuntimeMode; readonly kinds: Set<SessionApprovalKind> }
@@ -6490,6 +6511,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ? codexExactCommand(payload.command, payload.cwd, payload.environmentId)
                     : undefined,
                 purpose: payload.reason ?? null,
+                options: CODEX_SESSION_GRANTS.command,
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
               yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6557,6 +6579,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ...payload,
                     fileChanges: context.fileChangeKindsByItem.get(payload.itemId) ?? {},
                   }) ?? null,
+                options: CODEX_SESSION_GRANTS["file-change"],
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
               yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6615,6 +6638,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeRequestId: payload.itemId,
                 requestKind,
                 ...(payload.reason === undefined ? {} : { prompt: payload.reason }),
+                options: CODEX_SESSION_GRANTS.permissions,
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
               yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6716,7 +6740,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 requestKind: "mcp-elicitation",
                 prompt: payload.message,
                 appName: described.appName,
-                options: described.options,
+                options: computerUse
+                  ? withSessionGrant(
+                      {
+                        allows: "Allows Codex to control any app it permits in this thread.",
+                        lasts: CODEX_GRANT_LASTS,
+                      },
+                      described.options,
+                    )
+                  : described.options,
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
               yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6789,6 +6821,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               prompt: payload.command.join(" "),
               exactAction: codexExactCommand(payload.command, payload.cwd),
               purpose: payload.reason ?? null,
+              options: CODEX_SESSION_GRANTS.command,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6850,6 +6883,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeRequestId: payload.callId,
               requestKind: "file-change",
               prompt: codexFileChangeApprovalPrompt(payload) ?? null,
+              options: CODEX_SESSION_GRANTS["file-change"],
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {

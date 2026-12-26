@@ -1,3 +1,5 @@
+import { sessionGrantLasts } from "@weave/provider-core/server/sessionGrant";
+import { withSessionGrant } from "@weave/shared/waitingApprovals";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@weave/shared/AgentScope";
@@ -1867,6 +1869,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 requestId,
                 requestKind: piApprovalRequestKind(title),
                 prompt: recordString(event, "message") ?? title,
+                options: withSessionGrant({
+                  allows: "Allows exactly this request again without asking.",
+                  lasts: sessionGrantLasts(),
+                }),
               }
             : {
                 ...itemBase,

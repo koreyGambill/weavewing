@@ -581,7 +581,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       trailing={
         <>
-          {approvalStatus ? <ApprovalStatusBadge status={approvalStatus} /> : null}
+          {approvalStatus && failureItem?.type === "approval_request" ? (
+            <ApprovalStatusBadge status={approvalStatus} options={failureItem.options} />
+          ) : null}
           {createdThread ? (
             <button
               type="button"
