@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
-import { fullGroupLists } from "@weave/client-runtime/state/groups";
-import {
-  createEnvironmentGuardedRpcQueryAtomFamily,
-  createEnvironmentRpcSubscriptionAtomFamily,
-} from "@weave/client-runtime/state/runtime";
+import { createGroupListAtoms } from "@weave/client-runtime/state/groups";
+import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import {
   AuthOrchestrationReadScope,
   WS_METHODS,
@@ -23,18 +20,12 @@ import { environmentSession, sessionHasScope, useEnvironmentScope } from "./sess
 import { environmentShell } from "./shell";
 
 // One subscription per environment, shared by every thread screen that reads it.
-const groupProjectionLive = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
-  label: "mobile:groups:projection",
-  tag: WS_METHODS.groupsSubscribe,
-  transform: fullGroupLists,
-  idleTtlMs: 0,
-});
+const groupProjectionLive = createGroupListAtoms(connectionAtomRuntime);
 
 /** An environment's initiatives, goals and memberships, or null until it is readable. */
 export function useGroupProjection(environmentId: EnvironmentId) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  return useEnvironmentQuery(canRead ? groupProjectionLive({ environmentId, input: {} }) : null)
-    .data;
+  return useEnvironmentQuery(canRead ? groupProjectionLive(environmentId) : null).data;
 }
 
 /** Every readable environment's groups, for what a list says about its threads. */
@@ -43,9 +34,7 @@ export const groupProjectionsAtom = Atom.make((get) => {
   for (const environmentId of get(connectedEnvironmentIdsAtom)) {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (!sessionHasScope(session, AuthOrchestrationReadScope)) continue;
-    const projection = Option.getOrNull(
-      AsyncResult.value(get(groupProjectionLive({ environmentId, input: {} }))),
-    );
+    const projection = Option.getOrNull(AsyncResult.value(get(groupProjectionLive(environmentId))));
     if (projection !== null) projections.set(environmentId, projection);
   }
   return projections;
@@ -57,7 +46,7 @@ const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRu
   staleTimeMs: 0,
   idleTtlMs: 0,
   // An open timeline reads again when an arc or goal changes.
-  refreshTrigger: ({ environmentId }) => groupProjectionLive({ environmentId, input: {} }),
+  refreshTrigger: ({ environmentId }) => groupProjectionLive(environmentId),
 });
 
 /** The newest page of an arc's recorded changes, or null until it is readable. */

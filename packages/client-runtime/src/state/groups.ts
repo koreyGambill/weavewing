@@ -1,12 +1,18 @@
-import { type GroupProjection, type GroupStreamItem, WS_METHODS } from "@weave/contracts";
-import * as Stream from "effect/Stream";
+import { type EnvironmentId, WS_METHODS } from "@weave/contracts";
 import type { Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createEnvironmentRpcCommand } from "./runtime.ts";
+import { groupList } from "./groupList.ts";
+import { createEnvironmentRpcCommand, createEnvironmentSubscriptionAtomFamily } from "./runtime.ts";
 
-/** Every answer is a full list as long as the app does not ask for changes. */
-export const fullGroupLists = <E, R>(items: Stream.Stream<GroupStreamItem, E, R>) =>
-  Stream.filter(items, (item): item is GroupProjection => !("kind" in item));
+/** Each environment's arcs and goals, live. */
+export function createGroupListAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>) {
+  const live = createEnvironmentSubscriptionAtomFamily(runtime, {
+    label: "environment-groups",
+    idleTtlMs: 0,
+    subscribe: (_input: Record<string, never>) => groupList,
+  });
+  return (environmentId: EnvironmentId) => live({ environmentId, input: {} });
+}
 
 /** Bind group mutations to a destination environment. */
 export function createGroupEnvironmentAtoms<R, E>(

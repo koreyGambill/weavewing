@@ -1,6 +1,5 @@
 import {
   AuthOrchestrationReadScope,
-  WS_METHODS,
   type EnvironmentId,
   type GroupProjection,
 } from "@weave/contracts";
@@ -8,8 +7,10 @@ import { keepLastKnownGroups } from "@weave/client-runtime/goals";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
 import { sessionDeniesScope } from "@weave/client-runtime/state/session";
 import { knownGroups } from "@weave/client-runtime/thread-activity";
-import { createGroupEnvironmentAtoms, fullGroupLists } from "@weave/client-runtime/state/groups";
-import { createEnvironmentRpcSubscriptionAtomFamily } from "@weave/client-runtime/state/runtime";
+import {
+  createGroupEnvironmentAtoms,
+  createGroupListAtoms,
+} from "@weave/client-runtime/state/groups";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentCatalog } from "../connection/catalog";
@@ -19,12 +20,7 @@ import { environmentSession, sessionHasScope } from "./session";
 
 export const groupEnvironment = createGroupEnvironmentAtoms(connectionAtomRuntime);
 
-const groupsLive = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
-  label: "environment-groups",
-  tag: WS_METHODS.groupsSubscribe,
-  transform: fullGroupLists,
-  idleTtlMs: 0,
-});
+const groupsLive = createGroupListAtoms(connectionAtomRuntime);
 
 export const groupReadStateAtom = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make((get) => {
@@ -32,7 +28,7 @@ export const groupReadStateAtom = Atom.family((environmentId: EnvironmentId | nu
     const session = get(environmentSession.sessionStateAtom(environmentId));
     if (session._tag === "Initial") return { kind: "loading" as const };
     if (!sessionHasScope(session, AuthOrchestrationReadScope)) return { kind: "denied" as const };
-    return { kind: "readable" as const, result: get(groupsLive({ environmentId, input: {} })) };
+    return { kind: "readable" as const, result: get(groupsLive(environmentId)) };
   }),
 );
 
