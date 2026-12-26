@@ -1343,7 +1343,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : null,
     viewport: timelineViewportElement,
     inFlow,
-    onManualNavigation: navigateTimeline,
+    onManualNavigation: () => {
+      navigateTimeline();
+      // Scroll reports are ignored during a jump, and none may follow once it has landed.
+      if (resolveTimelineIsAtEnd(listRef.current?.getState()) === false) onIsAtEndChange(false);
+    },
   });
   const [findListReady, setFindListReady] = useState(false);
   const handleListLoad = () => {
