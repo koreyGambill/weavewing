@@ -35,6 +35,7 @@ import {
   keepIdleConnections,
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
+import { acceptSharedCookies } from "./requestHeaderLimit.ts";
 import { resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
 import { fixPath } from "./os-jank.ts";
 import { recordStartupTiming } from "./startupTiming.ts";
@@ -360,7 +361,9 @@ const layerHttpServer = Layer.unwrap(
     return NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
-          keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+          acceptSharedCookies(
+            keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+          ),
         );
         tailcatListener.attach(server);
         if (config.privateNetworkOnly) {
