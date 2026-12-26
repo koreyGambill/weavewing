@@ -2037,7 +2037,7 @@ describe("AcpAdapterV2", () => {
         action: "accept",
         content: {
           question_1: "other",
-          question_1_other: `Plain text\n\nAttached image "shot.png": ${JSON.stringify(NodePath.join(directory, "droid-shot.png"))}\nAttached file "spec.txt": ${JSON.stringify(NodePath.join(directory, "droid-spec.txt"))}`,
+          question_1_other: `Plain text\n\nAttached image "shot.png": ${JSON.stringify(NodePath.join(directory, "droid-shot.png"))}\nAttached file "attachment-2.txt": ${JSON.stringify(NodePath.join(directory, "droid-spec.txt"))} (Weavewing's name for it: its own has unusual signs)`,
           question_2: "other",
           question_2_other: "option_1\n\nAttached notes: keep this custom text",
         },
@@ -2104,7 +2104,7 @@ describe("AcpAdapterV2", () => {
               {
                 type: "file",
                 id: "droid-spec",
-                name: "spec.txt",
+                name: "spec [final].txt",
                 mimeType: "text/plain",
                 sizeBytes: 4,
               },

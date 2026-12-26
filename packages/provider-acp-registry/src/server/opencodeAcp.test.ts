@@ -115,6 +115,11 @@ describe("OpenCode ACP question form", () => {
       action: "accept",
       content: { q0: "blue", q0_custom: `Blue${attachment}` },
     });
+    const renamed = `\n\nAttached file "attachment-1.txt": "/tmp/spec.txt" (Weavewing's name for it: its own has unusual signs)`;
+    expect(form?.respond({ q0: `blue${renamed}` })).toEqual({
+      action: "accept",
+      content: { q0: "blue", q0_custom: `Blue${renamed}` },
+    });
   });
 
   it("cancels empty or multi-value answers to a single-select question", () => {

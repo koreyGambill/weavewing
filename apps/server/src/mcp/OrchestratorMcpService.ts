@@ -121,6 +121,7 @@ import {
   isProviderNativeSubagentThread,
 } from "@weave/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@weave/shared/model";
+import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { latestExecutedRun, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
@@ -1359,6 +1360,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");
     case "user_message":
+      return withAgentFileNames(item);
     case "assistant_message":
     case "reasoning":
       return item.text;

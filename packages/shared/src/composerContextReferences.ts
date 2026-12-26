@@ -1,3 +1,4 @@
+import { agentFileName, fileNameImitatesMessage, neutralFileName } from "./agentFileName.ts";
 import { escapeXmlAttribute } from "./xml.ts";
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
@@ -702,6 +703,62 @@ function waitingItemAboutText(record: WaitingItemContextRecord): string {
   return `${waitingItemAboutLine(record)}\nNote:\n${indent(escapeComposerContextPayloadText(note))}`;
 }
 
+type FileAttachments = ReadonlyArray<{ readonly id: string }>;
+
+interface AgentFileReference {
+  /** Replaces the reference's label when the file's name imitates a message. */
+  readonly label?: string;
+  readonly name?: string;
+}
+
+/** How an agent sees the files a text references, numbered like the lines that list them. */
+function agentFileReferences(
+  occurrences: ReadonlyArray<ComposerContextReferenceOccurrence>,
+  recordsById: ReadonlyMap<ComposerContextId, ComposerContextRecord | undefined>,
+  attachments: FileAttachments,
+): ReadonlyMap<ComposerContextId, AgentFileReference> {
+  const files = new Map<ComposerContextId, AgentFileReference>();
+  for (const { kind, contextId, label } of occurrences) {
+    if ((kind !== "image" && kind !== "file") || files.has(contextId)) continue;
+    const record = recordsById.get(contextId);
+    const file = record && "attachmentId" in record && "name" in record ? record : undefined;
+    const listed = attachments.findIndex(({ id }) => id === file?.attachmentId);
+    const index = listed === -1 ? files.size : listed;
+    // The label lost some of the name's signs, and a message without records has only the label.
+    const imitates =
+      fileNameImitatesMessage(label) || (file !== undefined && fileNameImitatesMessage(file.name));
+    const neutral = neutralFileName(file?.name ?? label, index);
+    files.set(contextId, {
+      ...(imitates ? { label: neutral } : {}),
+      ...(file === undefined ? {} : { name: imitates ? neutral : agentFileName(file.name, index) }),
+    });
+  }
+  return files;
+}
+
+/**
+ * A user message's text for an agent that reads it later, as history or through a tool: a
+ * referenced file whose name imitates a message appears under a neutral name.
+ */
+export function withAgentFileNames(message: {
+  readonly text: string;
+  readonly context?: { readonly records: ReadonlyArray<ComposerContextRecord> } | undefined;
+  readonly attachments?: FileAttachments | undefined;
+}): string {
+  const files = agentFileReferences(
+    collectComposerContextReferences(message.text),
+    composerContextRecordsById(message.context?.records ?? []),
+    message.attachments ?? [],
+  );
+  if (files.size === 0) return message.text;
+  return replaceComposerContextReferences(message.text, (occurrence) => {
+    const label = files.get(occurrence.contextId)?.label;
+    return label === undefined
+      ? occurrence.source
+      : formatComposerContextReference({ ...occurrence, label });
+  });
+}
+
 function formatEnvelopeEntry(
   kind: ComposerContextKind,
   contextId: ComposerContextId,
@@ -762,10 +819,13 @@ export function hasUnattachedComposerFileReference(input: {
 export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
+  /** The message's files in order, so a renamed one has the number its own line has. */
+  attachments?: FileAttachments;
 }): string {
   const occurrences = collectComposerContextReferences(input.text);
   if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
   const recordsById = composerContextRecordsById(input.records);
+  const files = agentFileReferences(occurrences, recordsById, input.attachments ?? []);
   // A Discuss reference becomes a short line ahead of the message instead of an inline marker.
   const about: string[] = [];
   const replaced = replaceComposerContextReferences(input.text, (occurrence) => {
@@ -778,7 +838,9 @@ export function projectComposerContextForProvider(input: {
     const kind = record?.kind ?? occurrence.kind;
     return formatComposerContextProviderMarker(
       kind,
-      kind === "goal" ? goalMarkerLabel(record) : occurrence.label,
+      kind === "goal"
+        ? goalMarkerLabel(record)
+        : (files.get(occurrence.contextId)?.label ?? occurrence.label),
       occurrence.contextId,
     );
   });
@@ -793,10 +855,11 @@ export function projectComposerContextForProvider(input: {
     seen.add(occurrence.contextId);
     const record = recordsById.get(occurrence.contextId);
     if (record?.kind === "waiting-item" && !("payload" in record)) continue;
+    const name = files.get(occurrence.contextId)?.name;
     const entry = formatEnvelopeEntry(
       record?.kind ?? occurrence.kind,
       occurrence.contextId,
-      record,
+      record !== undefined && name !== undefined && "name" in record ? { ...record, name } : record,
     );
     entries.push(entry);
   }
