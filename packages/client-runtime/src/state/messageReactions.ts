@@ -27,6 +27,7 @@ type MessageRun = Pick<
   | "status"
   | "mergedIntoRunId"
   | "contextRewindOfRunId"
+  | "restartContinuationOfRunId"
 >;
 
 export interface MessageRow {
@@ -122,7 +123,7 @@ export function buildMessageRows(
             : hasBody
               ? "Told you"
               : null;
-      if (label && reactions.get(message.messageId)?.kind !== "replied")
+      if (label && !reactions.has(message.messageId))
         reactions.set(message.messageId, {
           kind: label === "Replied" ? "replied" : label === "Handled" ? "ack" : "info",
           label,

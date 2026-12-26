@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import { readContinuedRuns } from "./continuedRuns.ts";
 import { steeredMessageText } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -458,11 +459,12 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
-          const runs =
-            run.contextRewindOfRunId === undefined
-              ? []
-              : (yield* projections.getThreadRecords(input.threadId, ["runs"])).runs;
-          const inputMessageIds = turnInputMessageIds(run, runs);
+          const earlier = yield* readContinuedRuns(run, (runIds) =>
+            projections
+              .getThreadRecords(input.threadId, ["runs"], { runIds })
+              .pipe(Effect.map(({ runs }) => runs)),
+          );
+          const inputMessageIds = turnInputMessageIds(run, earlier);
           const inputMessages = yield* projections.getMessagesById(input.threadId, inputMessageIds);
           const originIndex = numberedTurnOrigins(
             inputMessageIds.flatMap((id) => {

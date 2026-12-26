@@ -37,6 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
+import { readContinuedRuns } from "./continuedRuns.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -169,8 +170,12 @@ const make = Effect.gen(function* () {
     request: ThreadReplyRequest,
     run: OrchestrationV2Run,
   ) {
-    const { runs } = yield* threads.getThreadRecords(request.targetThreadId, ["runs"]);
-    const ids = turnInputMessageIds(run, runs);
+    const earlier = yield* readContinuedRuns(run, (runIds) =>
+      threads
+        .getThreadRecords(request.targetThreadId, ["runs"], { runIds })
+        .pipe(Effect.map(({ runs }) => runs)),
+    );
+    const ids = turnInputMessageIds(run, earlier);
     const { messages } = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
       messageIds: ids,
     });

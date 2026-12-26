@@ -14,7 +14,11 @@ import {
 import * as NodeOS from "node:os";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
-import { numberedTurnOrigins, turnInputMessageIds } from "@weave/shared/messageReactions";
+import {
+  continuedRunId,
+  numberedTurnOrigins,
+  turnInputMessageIds,
+} from "@weave/shared/messageReactions";
 import { settingsForThread } from "@weave/shared/serverSettings";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
@@ -3747,9 +3751,9 @@ export const layer: Layer.Layer<
         return available.questions ? withTrackedAnswerContext(text, input, tracked) : text;
       };
       const heading = inputHeading(inputMessages);
-      // After a context rewind, the messages the turn already read keep their numbers.
+      // Where a turn goes on in this run, the messages it already read keep their numbers.
       const earlierIds =
-        run.contextRewindOfRunId === undefined
+        continuedRunId(run) === undefined
           ? []
           : turnInputMessageIds(run, projection.runs).filter((id) => id !== run.userMessageId);
       const earlier =

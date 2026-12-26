@@ -1322,10 +1322,20 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           runId: selectedRun.id,
         });
-      const run = latestContinuation(records.runs, original);
-      awaitedRunId = run.id;
+      const latest = latestContinuation(records.runs, original);
+      // Stop between a context rewind and its continuation holds the continuation, so the turn
+      // stopped there, even if the user resumes the queue later.
+      const stopped =
+        latest.id !== original.id &&
+        latest.contextRewindOfRunId !== undefined &&
+        latest.status === "queued" &&
+        latest.queueHeld === true;
+      const run = stopped ? { ...latest, status: "interrupted" as const } : latest;
+      awaitedRunId = stopped ? original.id : run.id;
       const continuationPending =
-        isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
+        !stopped &&
+        isTerminalRunStatus(run.status) &&
+        (yield* orchestrator.restartContinuationPending(run));
       if (continuationPending) yield* watchContinuation(run);
       if (untilDelegatedWorkSettled) {
         monitorRuns.clear();
