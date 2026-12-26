@@ -58,6 +58,7 @@ const group = (n: number, parent: number | null, extra: object = {}) =>
     order: n,
     notes: "",
     notesEditedAt: null,
+    homeProject: { environmentId: home },
     status: null,
     statusChangedAt: null,
     leadThread: null,

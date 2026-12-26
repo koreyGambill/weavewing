@@ -39,7 +39,11 @@ describe("a goal's status", () => {
       live: {},
     }));
     const row = {
-      goal: { status, statusReason: status === "blocked" ? "Waits for the app store" : undefined },
+      goal: {
+        status,
+        statusReason: status === "blocked" ? "Waits for the app store" : undefined,
+        homeProject: { environmentId },
+      },
       status: { kind: status === "needs_you" ? "marked" : "open", count: 0 },
       requests: [],
       assignments,
