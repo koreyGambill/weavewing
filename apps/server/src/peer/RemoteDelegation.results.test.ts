@@ -34,6 +34,7 @@ const parentThreadId = ThreadId.make("thread:lead");
 const childThreadId = ThreadId.make("thread:helper");
 const firstRunId = RunId.make("run:report");
 const secondRunId = RunId.make("run:follow-up");
+const thirdRunId = RunId.make("run:unattributed-wake");
 const taskId = NodeId.make("task:linked");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const at = "2026-01-01T00:00:00.000Z";
@@ -135,9 +136,30 @@ it.effect.each([
     runOnly: true,
     expected: report,
   },
+  {
+    name: "a failed follow-up",
+    independent: true,
+    oldPeer: false,
+    outcome: "failed" as const,
+    expected: `The follow-up failed.\n\nEarlier report:\n\n${report}`,
+  },
+  {
+    name: "a stopped follow-up",
+    independent: true,
+    oldPeer: false,
+    outcome: "cancelled" as const,
+    expected: `(The thread in the linked environment ended without a reply.)\n\nEarlier report:\n\n${report}`,
+  },
+  {
+    name: "an unattributed wake after two separate answers",
+    independent: true,
+    oldPeer: false,
+    unknownWake: true,
+    expected: `${report}\n\nLater answer:\n\n${answer}\n\nLater answer:\n\nThe background work ended.`,
+  },
 ])(
   "collects the linked helper's answers after $name",
-  ({ independent, oldPeer, expected, runOnly, earlierPage }) =>
+  ({ independent, oldPeer, expected, runOnly, earlierPage, outcome, unknownWake }) =>
     Effect.gen(function* () {
       const current = yield* Ref.make(task);
       const completed = yield* Deferred.make<string>();
@@ -156,13 +178,34 @@ it.effect.each([
           ? {}
           : { taskAnswerOrigin: independent ? "external" : { continuesRunId: firstRunId } }),
       });
-      const second = item(2, secondRunId, answer);
+      const second =
+        outcome === "failed"
+          ? [item(2, secondRunId, "The follow-up failed.", { type: "error", messageId: null })]
+          : outcome === "cancelled"
+            ? []
+            : [item(2, secondRunId, answer)];
+      const continuation = unknownWake
+        ? [
+            item(3, thirdRunId, "Background work finished", {
+              type: "user_message",
+              createdBy: "system",
+            }),
+            item(4, thirdRunId, "The background work ended."),
+          ]
+        : [];
+      const recentRuns: OrchestratorMcpThreadRun[] = [
+        ...(earlierPage ? [] : [run(firstRunId, 1)]),
+        { ...run(secondRunId, 2), status: outcome ?? "completed" },
+        ...(unknownWake ? [run(thirdRunId, 3)] : []),
+      ];
       const readResult = (
         items: readonly OrchestratorMcpThreadTimelineItem[],
         nextPosition: number | null,
       ): OrchestratorMcpThreadReadResult => ({
-        thread: { itemCount: 3 } as OrchestratorMcpThreadReadResult["thread"],
-        recentRuns: earlierPage ? [run(secondRunId, 2)] : [run(firstRunId, 1), run(secondRunId, 2)],
+        thread: {
+          itemCount: 2 + second.length + continuation.length,
+        } as OrchestratorMcpThreadReadResult["thread"],
+        recentRuns,
         items,
         hasMore: nextPosition !== null,
         nextPosition,
@@ -215,14 +258,20 @@ it.effect.each([
                   timedOut: false,
                   ...(runOnly
                     ? {}
-                    : { resultRun: { runId: secondRunId, status: "completed" as const } }),
+                    : {
+                        resultRun: {
+                          runId: unknownWake ? thirdRunId : secondRunId,
+                          status: outcome ?? "completed",
+                        },
+                      }),
                 }),
               readThread: (_scope, _peer, input) =>
-                Effect.succeed(
-                  input.afterPosition === undefined
+                Effect.sync(() => {
+                  expect(input.includeTaskAnswerMetadata).toBe(runOnly ? undefined : true);
+                  return input.afterPosition === undefined
                     ? readResult([first, followUp], 1)
-                    : readResult([second], null),
-                ),
+                    : readResult([...second, ...continuation], null);
+                }),
             }),
             NodeCrypto.layer,
           ),

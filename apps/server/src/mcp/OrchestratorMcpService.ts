@@ -1465,9 +1465,10 @@ function timelineItem(input: {
         ? ("monitor" as const)
         : continuedRun !== undefined
           ? { continuesRunId: continuedRun }
-          : message.notification === undefined &&
-              message.senderThreadId !== input.row.sourceThreadId
-            ? ("external" as const)
+          : message.notification === undefined
+            ? message.senderThreadId === input.row.sourceThreadId
+              ? ("self" as const)
+              : ("external" as const)
             : undefined;
   return {
     position: input.row.position,
@@ -5491,7 +5492,8 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
-      const includeTaskAnswerOrigin = scope.client?.linked === true;
+      const includeTaskAnswerOrigin =
+        scope.client?.linked === true && input.includeTaskAnswerMetadata === true;
       const runsById = includeTaskAnswerOrigin
         ? new Map(target.runs.map((run) => [run.id, run]))
         : undefined;

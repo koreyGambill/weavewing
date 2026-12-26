@@ -557,6 +557,7 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   progressOnly: Schema.optional(Schema.Boolean),
+  includeTaskAnswerMetadata: Schema.optionalKey(Schema.Literal(true)),
   itemId: Schema.optional(TurnItemId),
   textOffset: Schema.optional(NonNegativeInt),
   view: Schema.optional(Schema.Literals(["messages", "activity"])),
@@ -647,6 +648,7 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   taskAnswerOrigin: Schema.optional(
     Schema.Union([
       Schema.Literal("external"),
+      Schema.Literal("self"),
       Schema.Literal("monitor"),
       Schema.Struct({ continuesRunId: RunId }),
     ]),

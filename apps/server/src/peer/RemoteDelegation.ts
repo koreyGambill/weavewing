@@ -117,7 +117,6 @@ function linkedTaskAnswers(
   const restarted = new Set(
     runs.filter((run) => belongsToTask(run.runId)).map((run) => run.restartContinuationOfRunId),
   );
-  let latestPlace: RunId | undefined;
   for (const run of runs.toSorted((left, right) => left.ordinal - right.ordinal)) {
     if (!belongsToTask(run.runId)) continue;
     const origin = origins.get(run.runId);
@@ -130,10 +129,19 @@ function linkedTaskAnswers(
     const continues =
       run.restartContinuationOfRunId ??
       (typeof origin === "object" ? origin.continuesRunId : undefined);
-    const previousPlace = continues === undefined ? latestPlace : places.get(continues);
+    const certain =
+      origin === "self" ||
+      runs.every(
+        (candidate) =>
+          candidate.ordinal >= run.ordinal ||
+          candidate.startedAt === null ||
+          places.has(candidate.runId),
+      );
+    const only =
+      certain && new Set(places.values()).size === 1 ? places.values().next().value : undefined;
+    const previousPlace = continues === undefined ? only : places.get(continues);
     const place = origin === "external" ? run.runId : (previousPlace ?? run.runId);
     places.set(run.runId, place);
-    if (latestPlace === undefined || place === run.runId) latestPlace = place;
     const item = reports.get(run.runId);
     if (item !== undefined) answers.set(place, { run, item });
   }
@@ -791,11 +799,7 @@ const make = Effect.gen(function* () {
     let run: OrchestratorMcpThreadRun | undefined;
     const reportRuns = new Map<RunId, OrchestratorMcpThreadRun>();
     const collectAnswers =
-      !failed &&
-      probeSuccess &&
-      runId !== null &&
-      earlier.andBetween &&
-      earlier.runIds.some((id) => id !== runId);
+      runId !== null && earlier.andBetween && earlier.runIds.some((id) => id !== runId);
     const origins = new Map<RunId, TaskAnswerOrigin>();
     const reports = new Map<RunId, OrchestratorMcpThreadTimelineItem>();
     const isReply = (item: OrchestratorMcpThreadTimelineItem) =>
@@ -810,6 +814,7 @@ const make = Effect.gen(function* () {
         view: failed ? "activity" : "messages",
         limit: 100,
         runLimit: 50,
+        ...(collectAnswers ? { includeTaskAnswerMetadata: true as const } : {}),
         // Keep the first and expected final activity pages whole. A result on a
         // middle page then needs an extra text read after the scan.
         maxCharsPerItem: failed && remainingItems > 100 ? 1 : 20_000,
@@ -849,12 +854,12 @@ const make = Effect.gen(function* () {
           } else if (item.type === "user_message") {
             const origin =
               item.taskAnswerOrigin ??
-              (item.createdBy === "user" ||
-              (item.createdBy === "agent" &&
-                item.creationSource === "mcp" &&
-                item.senderThreadId !== remote.threadId)
-                ? "external"
-                : undefined);
+              (item.senderThreadId === remote.threadId
+                ? "self"
+                : item.createdBy === "user" ||
+                    (item.createdBy === "agent" && item.creationSource === "mcp")
+                  ? "external"
+                  : undefined);
             const previous = origins.get(id);
             if (
               origin !== undefined &&
@@ -910,8 +915,14 @@ const make = Effect.gen(function* () {
       error === undefined && reply === undefined && earlierReply === undefined && probeSuccess
         ? yield* deliveredThere(scope, remote, new Set([runId, ...(earlierRuns ?? [])]))
         : undefined;
-    reply = error ?? reply ?? earlierReply ?? acknowledgement;
+    reply = error ?? reply ?? (probeSuccess ? earlierReply : undefined) ?? acknowledgement;
     const executedModel = run?.executedModel ?? undefined;
+    const readReply = (item: OrchestratorMcpThreadTimelineItem | undefined) =>
+      item === undefined
+        ? Effect.undefined
+        : wholeText(scope, remote, item).pipe(
+            Effect.map((text) => subagentReportText(text, run?.status)),
+          );
     if (report !== undefined) return { text: report, executedModel };
     if (collectAnswers) {
       const runs = [...reportRuns.values()];
@@ -920,9 +931,9 @@ const make = Effect.gen(function* () {
         runs,
         origins,
         reports,
-        (id) => id === runId || included.has(id),
+        (id) => (probeSuccess && id === runId) || included.has(id),
       );
-      if (answers.length > 1) {
+      if (answers.length > (probeSuccess ? 1 : 0)) {
         const written = yield* Effect.forEach(answers, ({ item, run: answerRun }) =>
           wholeText(scope, remote, item).pipe(
             Effect.map((text) => ({
@@ -931,27 +942,31 @@ const make = Effect.gen(function* () {
             })),
           ),
         );
-        const text = written
+        const parts = written
           .filter((answer) => answer.text !== SUBAGENT_NO_RESULT)
           .map(({ text, completedAt }, index) =>
-            index === 0
+            probeSuccess && index === 0
               ? text
-              : `Later answer${completedAt === null ? "" : `, written at ${completedAt}`}:\n\n${text}`,
-          )
-          .join("\n\n");
-        if (text !== "")
+              : `${probeSuccess ? "Later answer" : "Earlier report"}${completedAt === null ? "" : `, written at ${completedAt}`}:\n\n${text}`,
+          );
+        if (parts.length > 0) {
+          const text = probeSuccess
+            ? parts.join("\n\n")
+            : [(yield* readReply(reply)) ?? noReply, ...parts].join("\n\n");
           return {
             text:
               run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
             executedModel,
           };
+        }
       }
     }
-    if (reply === undefined) return { text: undefined, executedModel };
-    const written = subagentReportText(yield* wholeText(scope, remote, reply), run?.status);
+    const written = yield* readReply(reply);
     return {
       text:
-        run === undefined ? written : withExecutedModelNote(written, run.model, run.executedModel),
+        run === undefined || written === undefined
+          ? written
+          : withExecutedModelNote(written, run.model, run.executedModel),
       executedModel,
     };
   });
@@ -1158,11 +1173,7 @@ const make = Effect.gen(function* () {
       resultRun.status === "failed",
       resultRun.status === "completed",
       {
-        // A run that did not succeed reports its own outcome.
-        runIds:
-          resultRun.status === "completed"
-            ? [...(remote.runId === undefined ? [] : [remote.runId]), waited.runId]
-            : [],
+        runIds: [...(remote.runId === undefined ? [] : [remote.runId]), waited.runId],
         andBetween: !sharedThread,
       },
     );
