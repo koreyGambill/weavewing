@@ -1,12 +1,14 @@
 import { AuthOrchestrationOperateScope, ThreadTag, type ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import { CheckIcon, PlusIcon } from "lucide-react";
+import { agentThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
+import { BotIcon, CheckIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { useThreadShell } from "../../state/entities";
+import { useThreadShell, useThreadShells } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -29,6 +31,8 @@ export function ThreadLabelsDialog(props: {
   const inputRef = useRef<HTMLInputElement>(null);
   const tag = value.trim();
   const attached = thread?.tags ?? [];
+  const threads = useThreadShells();
+  const byAgents = thread ? agentThreadLabels(thread, threads) : [];
   const available = [...new Set([...attached, ...props.labels])].sort((a, b) => a.localeCompare(b));
   const canEdit = canOperate && thread !== null && !saving;
   const changeLabel = async (label: string, tagged: boolean) => {
@@ -74,6 +78,7 @@ export function ThreadLabelsDialog(props: {
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Available labels">
               {available.map((label) => {
                 const active = attached.includes(label);
+                const applied = byAgents.find((entry) => entry.label === label);
                 return (
                   <Tooltip key={label}>
                     <TooltipTrigger
@@ -82,6 +87,7 @@ export function ThreadLabelsDialog(props: {
                           size="sm"
                           variant={active ? "secondary" : "outline"}
                           aria-pressed={active}
+                          aria-description={applied && `Added by ${applied.by}`}
                           disabled={!canEdit}
                           onClick={() => void changeLabel(label, !active)}
                         />
@@ -90,8 +96,16 @@ export function ThreadLabelsDialog(props: {
                       {active ? <CheckIcon aria-hidden /> : <PlusIcon aria-hidden />}
                       <ThreadLabelDot label={label} />
                       <span className="max-w-48 truncate">{label}</span>
+                      {applied ? <BotIcon aria-hidden className="text-muted-foreground" /> : null}
                     </TooltipTrigger>
-                    <TooltipPopup>{label}</TooltipPopup>
+                    <TooltipPopup className="max-w-80 break-words">
+                      {label}
+                      {applied ? (
+                        <p className="text-muted-foreground">
+                          Added by {applied.by}, <RelativeTime timestamp={applied.at} />
+                        </p>
+                      ) : null}
+                    </TooltipPopup>
                   </Tooltip>
                 );
               })}

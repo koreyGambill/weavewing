@@ -141,6 +141,10 @@ export function withCreationProvenance(
       const { workspaceChange: _workspaceChange, ...rest } = command;
       return rest;
     }
+    case "thread.tag.set": {
+      const { byAgent: _byAgent, ...rest } = command;
+      return rest;
+    }
     case "message.dispatch": {
       // Reply admission comes only from the scoped server send path.
       const {

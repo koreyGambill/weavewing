@@ -2377,6 +2377,7 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
+    ...(projection.thread.agentTags?.length ? { agentTags: projection.thread.agentTags } : {}),
     ...(projection.thread.sidebarGroup === undefined
       ? {}
       : { sidebarGroup: projection.thread.sidebarGroup }),
@@ -2730,6 +2731,7 @@ function shellFromState(input: {
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
+    ...(input.state.thread.agentTags?.length ? { agentTags: input.state.thread.agentTags } : {}),
     ...(input.state.thread.sidebarGroup === undefined
       ? {}
       : { sidebarGroup: input.state.thread.sidebarGroup }),

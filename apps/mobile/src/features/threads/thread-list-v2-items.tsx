@@ -1051,6 +1051,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 ...(thread.tags ?? []).map((label) => ({
                   id: `thread-label:remove:${label}`,
                   title: `Remove ${label}`,
+                  ...(thread.agentTags?.some(({ tag }) => tag === label)
+                    ? { subtitle: "Added by an agent" }
+                    : {}),
                   image: "minus",
                 })),
               ],
@@ -1133,6 +1136,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozePresetActions,
     snoozedRow,
     swipeActions.secondary,
+    thread.agentTags,
     thread.branch,
     thread.tags,
     titleMenuItems,

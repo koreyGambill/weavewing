@@ -63,7 +63,12 @@ function metadataCommand(input: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly update: ThreadMetadataMcpUpdateInput;
-}): Extract<OrchestrationV2Command, { readonly type: "thread.metadata.update" }> {
+  readonly label: string | undefined;
+  readonly byAgent: { readonly threadId?: ThreadId };
+}): Extract<
+  OrchestrationV2Command,
+  { readonly type: "thread.metadata.update" | "thread.tag.set" }
+> {
   switch (input.update.action) {
     case "rename":
       return {
@@ -79,8 +84,33 @@ function metadataCommand(input: {
         threadId: input.threadId,
         regenerateTitle: true,
       };
+    case "add_label":
+    case "remove_label":
+      return {
+        type: "thread.tag.set",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        tag: input.label!,
+        tagged: input.update.action === "add_label",
+        byAgent: input.byAgent,
+      };
   }
 }
+
+/** A thread's labels with who applied each. */
+export const threadLabels = (thread: Pick<OrchestrationV2AppThread, "tags" | "agentTags">) =>
+  (thread.tags ?? []).map((label) => {
+    const applied = thread.agentTags?.find(({ tag }) => tag === label);
+    return {
+      label,
+      addedBy: applied === undefined ? ("user" as const) : ("agent" as const),
+      ...(applied?.threadId === undefined ? {} : { threadId: applied.threadId }),
+    };
+  });
+
+/** Letter case and inner spacing do not make another label. */
+const labelKey = (label: string) => label.toLowerCase().replace(/[\s_-]+/gu, " ");
+const LISTED_LABELS = 50;
 
 function resultFromThread(input: {
   readonly action: ThreadMetadataMcpAction;
@@ -88,7 +118,7 @@ function resultFromThread(input: {
   readonly sequence: number;
   readonly thread: Pick<
     OrchestrationV2AppThread,
-    "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
+    "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "updatedAt" | "tags" | "agentTags"
   >;
 }): ThreadMetadataMcpUpdateResult {
   return {
@@ -105,6 +135,7 @@ function resultFromThread(input: {
             startedAt: DateTime.formatIso(input.thread.titleRegeneration.startedAt),
           },
     linkedPullRequest: input.thread.linkedPullRequest ?? null,
+    labels: threadLabels(input.thread),
     updatedAt: DateTime.formatIso(input.thread.updatedAt),
   };
 }
@@ -149,6 +180,35 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
+    // An existing label's own spelling wins, so agents do not add near duplicates.
+    let label = input.label;
+    if (label !== undefined && input.action === "remove_label") {
+      const key = labelKey(label);
+      const tags = shell.tags ?? [];
+      label = tags.includes(label) ? label : (tags.find((tag) => labelKey(tag) === key) ?? label);
+    } else if (label !== undefined) {
+      const { threads } = yield* threadManagement
+        .getShellSnapshot()
+        .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+      const key = labelKey(label);
+      const uses = new Map<string, number>();
+      for (const tag of [...(shell.tags ?? []), ...threads.flatMap(({ tags }) => tags ?? [])])
+        uses.set(tag, (uses.get(tag) ?? 0) + 1);
+      const existing = [...uses.keys()].toSorted((a, b) => uses.get(b)! - uses.get(a)!);
+      const match = uses.has(label) ? label : existing.find((tag) => labelKey(tag) === key);
+      if (match === undefined && input.newLabel !== true) {
+        const listed = existing.slice(0, LISTED_LABELS).map((tag) => `"${tag}"`);
+        return yield* failure(
+          "invalid_request",
+          `No thread has the label "${label}" yet. ${
+            listed.length === 0
+              ? "There are no labels so far."
+              : `Labels in use: ${listed.join(", ")}. Use one of these if it fits.`
+          } To make a new label, repeat the call with newLabel true.`,
+        );
+      }
+      label = match ?? label;
+    }
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
     const updateCommandId = commandId({
@@ -163,6 +223,8 @@ const make = Effect.gen(function* () {
           commandId: updateCommandId,
           threadId,
           update: input,
+          label,
+          byAgent: scope.thread === undefined ? {} : { threadId: scope.thread.threadId },
         }),
       )
       .pipe(
@@ -174,11 +236,13 @@ const make = Effect.gen(function* () {
         ),
       );
     const metadataEvent = dispatched.storedEvents.find(
-      (stored) => stored.event.type === "thread.metadata-updated",
+      ({ event }) =>
+        event.type === "thread.metadata-updated" || event.type === "thread.tags-updated",
     );
     // Retries may find stored events compacted away; answer from the projection.
     const thread =
-      metadataEvent?.event.type === "thread.metadata-updated"
+      metadataEvent?.event.type === "thread.metadata-updated" ||
+      metadataEvent?.event.type === "thread.tags-updated"
         ? metadataEvent.event.payload
         : yield* threadManagement
             .getThreadShell(threadId)

@@ -1,3 +1,4 @@
+import { ThreadMcpLabel } from "./threadMetadataMcp.ts";
 import {
   GoalCheckId,
   GoalCheckRecordInput,
@@ -529,6 +530,7 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   snoozedIndefinitely: Schema.optionalKey(Schema.Literal(true)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
+  labels: Schema.optional(Schema.Array(Schema.String)),
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
@@ -610,6 +612,7 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   snoozedIndefinitely: Schema.optionalKey(Schema.Literal(true)),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
+  labels: Schema.optional(Schema.Array(ThreadMcpLabel)),
   /** Absent from linked environments that predate it. */
   blockedOnThreadWait: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */

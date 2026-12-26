@@ -39,6 +39,10 @@ Drag the chosen ones, or use their arrows, to set the order. Threads with none o
 **Other**. On mobile, choose them in **Headings** in the same menu as **Group by**, and touch and hold a
 heading to move or remove it. A saved view remembers its headings.
 
+Ask an agent to label threads, and it uses your labels before it makes a new one. In **Edit labels** a small
+robot marks a label an agent added; point at it to see which thread did, and choose the label to take it
+off. The row menu has the same under **Remove an agent's label…**. An agent cannot remove a label you set.
+
 ## Arrange the thread list
 
 On web and desktop, the eye button above the list opens its options. They stay open beside the

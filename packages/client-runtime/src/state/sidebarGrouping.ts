@@ -150,3 +150,18 @@ export function sectionSidebarThreadLabels<T>(
         },
   );
 }
+
+/** The labels agents put on a thread, each with the name of the thread that did. */
+export function agentThreadLabels(
+  thread: Pick<EnvironmentThreadShell, "agentTags" | "environmentId">,
+  threads: readonly Pick<EnvironmentThreadShell, "id" | "environmentId" | "title">[],
+) {
+  return (thread.agentTags ?? []).map(({ tag, threadId, at }) => ({
+    label: tag,
+    at,
+    by:
+      threads.find(
+        ({ id, environmentId }) => id === threadId && environmentId === thread.environmentId,
+      )?.title ?? "an agent",
+  }));
+}

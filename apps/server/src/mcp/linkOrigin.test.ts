@@ -431,6 +431,54 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
     }),
   );
 
+  it.effect("labels threads as an agent, which cannot take away what the user set", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* usersOwnThread;
+      const setByUser = (tag: string, tagged = true) =>
+        orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make(`user-tag:${tag}:${tagged}`),
+          threadId,
+          tag,
+          tagged,
+        });
+      const label = (action: string, name: string, extra: Record<string, unknown> = {}) =>
+        call(claudeCode, "weave_thread_update", { threadId, action, label: name, ...extra });
+      const labels = Effect.map(
+        call(claudeCode, "weave_thread_read", { threadId }),
+        (result) =>
+          (result.structuredContent as { thread: { labels?: ReadonlyArray<unknown> } }).thread
+            .labels ?? [],
+      );
+      yield* setByUser("Needs review");
+
+      // A new label takes a second word; one that differs only in spelling is the one in use.
+      const unknown = yield* label("add_label", "bug");
+      assert.equal(failureCode(unknown), "invalid_request");
+      assert.include(JSON.stringify(unknown.content), "Needs review");
+      assert.equal((yield* label("add_label", "bug", { newLabel: true })).isError, false);
+      assert.equal((yield* label("add_label", "needs-review")).isError, false);
+      assert.deepEqual(yield* labels, [
+        { label: "Needs review", addedBy: "user" },
+        { label: "bug", addedBy: "agent" },
+      ]);
+
+      // Asking again leaves the label the user's.
+      assert.equal(
+        failureCode(yield* label("remove_label", "Needs review")),
+        "orchestration_error",
+      );
+      assert.equal((yield* label("remove_label", "bug")).isError, false);
+      assert.deepEqual(yield* labels, [{ label: "Needs review", addedBy: "user" }]);
+
+      // Once the user sets an agent's label, it is theirs.
+      yield* label("add_label", "bug", { newLabel: true });
+      yield* setByUser("bug");
+      assert.equal(failureCode(yield* label("remove_label", "bug")), "orchestration_error");
+    }),
+  );
+
   it.effect("is not fenced when the link has full access, but still says where it came from", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

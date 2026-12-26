@@ -72,7 +72,7 @@ import {
 } from "./groups.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+import { StoredAgentThreadTags, StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { WaitingCounts, WaitingItemSummary } from "./waitingItems.ts";
 import { ThreadFlagWaitingRow } from "./threadFlags.ts";
 import { TrackedAnswerWaitingRow, TrackedAsk } from "./trackedAnswers.ts";
@@ -876,6 +876,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** Which of the tags agents applied, and who. */
+  agentTags: Schema.optional(StoredAgentThreadTags),
   /** The user's sidebar group, matched by name across machines. Absent means never set, so a client may fall back to its own local grouping; null means explicitly ungrouped. */
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
   /** Claude only: tools switched on, and MCP servers left out, for this thread. Absent means none. */
@@ -3080,6 +3082,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  /** Which of the tags agents applied, and who. */
+  agentTags: Schema.optional(StoredAgentThreadTags),
   /** The user's sidebar group, matched by name across machines. Absent means never set, so a client may fall back to its own local grouping; null means explicitly ungrouped. */
   sidebarGroup: Schema.optional(Schema.NullOr(Schema.String)),
   /** Claude only: tools switched on, and MCP servers left out, for this thread. Absent means none. */
@@ -4208,6 +4212,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     tag: ThreadTag,
     tagged: Schema.Boolean,
+    /** Set by the server when an agent asks, which cannot remove a tag of the user's. */
+    byAgent: Schema.optional(Schema.Struct({ threadId: Schema.optionalKey(ThreadId) })),
   }),
   /** Replaces the thread's tool overrides and reloads its Claude session, even when unchanged. */
   Schema.Struct({
