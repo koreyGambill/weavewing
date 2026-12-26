@@ -142,7 +142,7 @@ import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/sha
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
-import { userStopTime } from "./userStopTime.ts";
+import { userHelperStopTime, userStopTime } from "./userStopTime.ts";
 import {
   isFoldableWorkItem,
   isThreadHistoryUserTurn,
@@ -1460,6 +1460,7 @@ type ShellThreadRow = {
   readonly cache_compacted: number;
   readonly latest_run_reply_text: string | null;
   readonly latest_run_stop_requested: string | null;
+  readonly latest_run_helpers_stopped: string | null;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -2160,14 +2161,25 @@ export function threadShellFromProjection(
       ? latestRun
       : latestExecutedRun(runs.filter((run) => run.startedAt !== null)));
   const cacheOutcome = cacheOutcomeFromProjection(projection, cacheRun);
-  const userStop = projection.turnItems.find(
+  const stopItem = projection.turnItems.find(
     (item) =>
       item.runId === latestRun?.id &&
       item.type === "run_interrupt_request" &&
-      item.byUserAt !== undefined &&
-      (latestRun.completedAt === null ||
-        DateTime.toEpochMillis(item.byUserAt) <= DateTime.toEpochMillis(latestRun.completedAt)),
+      item.byUserAt !== undefined,
   );
+  const userStoppedAt = stopItem?.type === "run_interrupt_request" ? stopItem.byUserAt : undefined;
+  const stopCameLater =
+    userStoppedAt !== undefined &&
+    latestRun?.completedAt != null &&
+    DateTime.isGreaterThan(userStoppedAt, latestRun.completedAt);
+  const stopCutHelpers =
+    stopCameLater &&
+    projection.subagents.some(
+      ({ status, completedAt }) =>
+        (status === "interrupted" || status === "cancelled") &&
+        completedAt !== null &&
+        DateTime.isGreaterThanOrEqualTo(completedAt, userStoppedAt),
+    );
   const activityRun =
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
@@ -2315,9 +2327,10 @@ export function threadShellFromProjection(
       projection.turnItems.some(
         (item) => item.runId === latestRun.id && item.type === "run_interrupt_request",
       ),
-    ...(userStop?.type === "run_interrupt_request" && userStop.byUserAt
-      ? { latestRunStoppedByUserAt: userStop.byUserAt }
+    ...(userStoppedAt !== undefined && !stopCameLater
+      ? { latestRunStoppedByUserAt: userStoppedAt }
       : {}),
+    ...(stopCutHelpers ? { latestRunHelpersStoppedByUserAt: userStoppedAt } : {}),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
@@ -2484,6 +2497,7 @@ type ShellThreadState = {
   readonly latestRunReactionOnly: boolean;
   readonly latestRunStopRequested: boolean;
   readonly latestRunStoppedByUserAt: DateTime.Utc | undefined;
+  readonly latestRunHelpersStoppedByUserAt: DateTime.Utc | undefined;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -2693,6 +2707,9 @@ function shellFromState(input: {
     ...(input.state.latestRunStoppedByUserAt === undefined
       ? {}
       : { latestRunStoppedByUserAt: input.state.latestRunStoppedByUserAt }),
+    ...(input.state.latestRunHelpersStoppedByUserAt === undefined
+      ? {}
+      : { latestRunHelpersStoppedByUserAt: input.state.latestRunHelpersStoppedByUserAt }),
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -9572,6 +9589,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 LIMIT 1
               ) END AS latest_run_reply_text,
               ${userStopTime(sql, "presented")} AS latest_run_stop_requested,
+              ${userHelperStopTime(sql, "presented")} AS latest_run_helpers_stopped,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
@@ -10527,6 +10545,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           latestRunStoppedByUserAt:
             row.latest_run_stop_requested && latestRunId === row.latest_run_id
               ? DateTime.makeUnsafe(row.latest_run_stop_requested)
+              : undefined,
+          latestRunHelpersStoppedByUserAt:
+            row.latest_run_helpers_stopped !== null && latestRunId === row.latest_run_id
+              ? DateTime.makeUnsafe(row.latest_run_helpers_stopped)
               : undefined,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),

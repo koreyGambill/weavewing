@@ -174,6 +174,7 @@ export interface EnvironmentThreadShell {
   readonly latestRun: ThreadRunSummary | null;
   readonly latestRunReactionOnly?: boolean;
   readonly latestRunStoppedByUserAt?: string;
+  readonly latestRunHelpersStoppedByUserAt?: string;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
   /** Threads the blocked run waits on, when it names them. */
@@ -377,6 +378,9 @@ export function presentThreadShell(
     ...(thread.latestRunStoppedByUserAt === undefined
       ? {}
       : { latestRunStoppedByUserAt: iso(thread.latestRunStoppedByUserAt) }),
+    ...(thread.latestRunHelpersStoppedByUserAt === undefined
+      ? {}
+      : { latestRunHelpersStoppedByUserAt: iso(thread.latestRunHelpersStoppedByUserAt) }),
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
     ...(thread.awaitedThreads === undefined ? {} : { awaitedThreads: thread.awaitedThreads }),
