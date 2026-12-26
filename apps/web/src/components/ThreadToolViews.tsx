@@ -773,7 +773,7 @@ export function useThreadLinkRows(
             <MiddleTruncate value={entry.title} />
           </ThreadOpenLink>
         ),
-        title: <DelegateRoleChip role={entry.role} />,
+        title: entry.role ? <DelegateRoleChip role={entry.role} /> : undefined,
         state: (
           <Badge size="sm" variant="outline" title={entry.relation}>
             {entry.relation === "Delegated this thread" ? "Delegated" : entry.relation}
@@ -1094,23 +1094,32 @@ export function LinkTableRow({
   return (
     <>
       <tr>
-        <td data-column="link">
-          <div className="w-max max-w-[clamp(4.5rem,22cqw,8rem)] @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
-            {row.link}
-          </div>
-        </td>
-        <td data-column="title" className="@min-[500px]/side-tool:text-muted-foreground">
-          {typeof row.title === "string" ? (
-            <Tooltip>
-              <TooltipTrigger render={<div className={titleClassName} />}>
-                {row.title}
-              </TooltipTrigger>
-              <TooltipPopup>{row.title}</TooltipPopup>
-            </Tooltip>
-          ) : (
-            <div className={titleClassName}>{row.title}</div>
-          )}
-        </td>
+        {row.title === undefined ? (
+          // A link without a title of its own takes that room too.
+          <td data-column="untitled-link" colSpan={2}>
+            <div className="[contain:inline-size]">{row.link}</div>
+          </td>
+        ) : (
+          <>
+            <td data-column="link">
+              <div className="w-max max-w-[clamp(4.5rem,22cqw,8rem)] @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
+                {row.link}
+              </div>
+            </td>
+            <td data-column="title" className="@min-[500px]/side-tool:text-muted-foreground">
+              {typeof row.title === "string" ? (
+                <Tooltip>
+                  <TooltipTrigger render={<div className={titleClassName} />}>
+                    {row.title}
+                  </TooltipTrigger>
+                  <TooltipPopup>{row.title}</TooltipPopup>
+                </Tooltip>
+              ) : (
+                <div className={titleClassName}>{row.title}</div>
+              )}
+            </td>
+          </>
+        )}
         <td data-column="state">
           <div className="max-w-24 truncate">
             {row.state ?? <span className="hidden @min-[500px]/side-tool:inline">–</span>}
