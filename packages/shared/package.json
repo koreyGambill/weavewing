@@ -19,9 +19,9 @@
       "types": "./src/serverPaths.ts",
       "import": "./src/serverPaths.ts"
     },
-    "./userStop": {
-      "types": "./src/userStop.ts",
-      "import": "./src/userStop.ts"
+    "./goalStop": {
+      "types": "./src/goalStop.ts",
+      "import": "./src/goalStop.ts"
     },
     "./messageReactions": {
       "types": "./src/messageReactions.ts",

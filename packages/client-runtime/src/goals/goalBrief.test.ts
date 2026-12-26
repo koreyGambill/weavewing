@@ -80,7 +80,11 @@ const thread = (
   relation,
   state,
   at,
-  link: { id: title, thread: { environmentId, threadId: ThreadId.make(title) } },
+  link: {
+    id: title,
+    thread: { environmentId, threadId: ThreadId.make(title) },
+    createdAt: ago(9000),
+  },
   shell: { title },
   ...(startedAt === null ? {} : { live: { latestRun: { startedAt } as never } }),
 });
@@ -169,66 +173,41 @@ describe("goalNoteLead", () => {
   });
 });
 
-describe("a goal whose helpers the user stopped", () => {
-  const helper = (
-    title: string,
-    state: AssignmentState,
-    minutes: number,
-    over: { stopped?: boolean; lead?: boolean } = {},
-  ) => ({
-    ...thread(title, state, ago(minutes)),
+describe("a goal whose helper the user stopped", () => {
+  const stoppedAt = ago(12);
+  const cut: GoalBriefRow["assignments"][number] = {
+    ...thread("cut", "interrupted", ago(10)),
     shell: {
-      title,
+      title: "cut",
       lineage: {
-        parentThreadId: null,
-        relationshipToParent: over.lead ? null : ("subagent" as const),
-        rootThreadId: ThreadId.make(title),
+        parentThreadId: ThreadId.make("lead"),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("lead"),
       },
-      ...(over.stopped ? { latestRunStoppedByUser: true } : {}),
+      latestRunStoppedByUserAt: stoppedAt,
     },
-  });
-  const cut = helper("cut", "interrupted", 10, { stopped: true });
-  const says = (assignments: GoalBriefRow["assignments"], over: Partial<Group> = {}) => {
-    const shown = row({ goal: goal(over), assignments });
+  };
+  const says = (cutThread: typeof cut) => {
+    const assignments = [cutThread];
+    const shown = row({ assignments });
     const status = goalWorkStatus(shown, { threads: [], live: new Set([environmentId]) });
     return goalWorkStatusText({ ...shown, runtime: goalRuntime(assignments) }, status);
   };
-  const stopped = "Stopped by you";
-  const idle = "Open, nobody is working on it";
 
-  it.each([
-    ["its helper was cut", [cut], {}, stopped],
-    ["another ended before", [cut, helper("done", "completed", 11)], {}, stopped],
-    [
-      "another just finished as the stop came",
-      [cut, helper("finished", "completed", 9, { stopped: true })],
-      {},
-      stopped,
-    ],
-    ["its lead answered since", [cut, helper("lead", "completed", 9, { lead: true })], {}, stopped],
-    ["another went on after", [cut, helper("later", "completed", 9)], {}, idle],
-    ["an agent cancelled it", [helper("cancelled", "interrupted", 10)], {}, idle],
-    [
-      "only finished helpers were marked",
-      [helper("old", "completed", 10, { stopped: true })],
-      {},
-      idle,
-    ],
-    ["work was reported since", [cut], { reportedAt: ago(9) }, idle],
-    ["work was reported before", [cut], { reportedAt: ago(11) }, stopped],
-    ["a helper works again", [cut, helper("again", "running", 1)], {}, "Working: 1 running"],
-    ["it is paused itself", [cut], { status: "paused", statusReason: "Later" }, "Paused: Later"],
-  ] satisfies [string, GoalBriefRow["assignments"], Partial<Group>, string][])(
-    "%s",
-    (_, assignments, over, expected) => expect(says(assignments, over)).toBe(expected),
-  );
+  it("says so in its status, unless the helper is elsewhere or joined later", () => {
+    expect(says(cut)).toBe("Stopped by you");
+    const idle = "Open, nobody is working on it";
+    expect(says({ ...cut, link: { ...cut.link, createdAt: ago(11) } })).toBe(idle);
+    const there = { ...cut.link.thread, environmentId: EnvironmentId.make("env-2") };
+    expect(says({ ...cut, link: { ...cut.link, thread: there } })).toBe(idle);
+  });
 
-  it("says so on its page above what the note still claims", () => {
+  it("says so on its page below what the note still claims", () => {
     const shown = brief({
       goal: goal({ notes: "Being built.", notesEditedAt: ago(20) }),
       assignments: [cut],
     });
-    expect(shown.now).toEqual({ text: stopped, at: ago(10), quiet: false });
+    expect(shown.now).toEqual({ text: "Stopped by you", at: stoppedAt, quiet: false });
     expect(shown.ran).toBeNull();
     expect(shown.note?.text).toBe("Being built.");
   });

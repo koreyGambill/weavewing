@@ -4,6 +4,7 @@ import type {
   GoalCheckTestReport,
   Group,
   GroupHistoryPage,
+  GroupMembership,
   ScopedThreadRef,
   ThreadQuestion,
 } from "@weave/contracts";
@@ -82,7 +83,7 @@ export type GoalBriefThread = Pick<
   };
 
 type Assignment = Pick<InitiativeGoalRow["assignments"][number], "relation" | "state" | "at"> & {
-  readonly link: { readonly id: string; readonly thread: ScopedThreadRef };
+  readonly link: Pick<GroupMembership, "createdAt" | "thread"> & { readonly id: string };
   readonly shell: (GoalStopShell & { readonly title: string }) | undefined;
   readonly live?:
     | Partial<Pick<EnvironmentThreadShell, "latestRun" | "pendingSubagentRequest">>

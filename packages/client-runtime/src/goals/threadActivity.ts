@@ -151,7 +151,7 @@ export function threadAsks(
       assignments: threads.map((shell) => {
         const thread = { environmentId: shell.environmentId, threadId: shell.id };
         const state = assignmentState(shell);
-        const link = { id: scopedThreadKey(thread), thread };
+        const link = { id: scopedThreadKey(thread), thread, createdAt: shell.createdAt };
         return {
           relation: "member",
           link,

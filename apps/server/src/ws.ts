@@ -2225,7 +2225,7 @@ export const layerWsRpc = (
               ),
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
-          threadManagement.forceStopThread(input),
+          threadManagement.forceStopThread({ ...input, byUser: true }),
         [ORCHESTRATION_V2_WS_METHODS.rewindWithSummary]: (input) =>
           threadManagement.rewindWithSummary({
             ...input,

@@ -104,7 +104,6 @@ import {
 } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
-import { FORCE_STOP_REASON } from "./stopReasons.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 
@@ -158,6 +157,8 @@ export function withCreationProvenance(
       return { ...command, ...provenance };
     case "queued-message.promote-to-steer":
     case "queued-run.edit":
+    case "thread.stop":
+    case "run.interrupt":
       return { ...command, byUser: provenance.createdBy === "user" };
     case "delegated_task.request": {
       const { developmentEnvironment: _developmentEnvironment, ...rest } = command;
@@ -629,7 +630,7 @@ export interface ThreadManagementServiceShape {
    * its turn as interrupted. Never kills a process other working threads share.
    */
   readonly forceStopThread: (
-    input: OrchestrationV2ForceStopThreadInput,
+    input: OrchestrationV2ForceStopThreadInput & { readonly byUser?: boolean },
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
   /**
    * Replaces a Claude thread's tool overrides and reloads its session so the next turn resumes
@@ -677,6 +678,7 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
+    readonly byUser?: boolean | undefined;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -782,6 +784,7 @@ function latestSteerableRun(
 }
 
 const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
+const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
 
@@ -1770,6 +1773,7 @@ const make = Effect.gen(function* () {
                 threadId: input.threadId,
                 runId: run.id,
                 reason: FORCE_STOP_REASON,
+                ...(input.byUser ? { byUser: true } : {}),
               })
             : orchestrator.dispatch({
                 type: "thread.background-work.settle",
@@ -2284,9 +2288,15 @@ const make = Effect.gen(function* () {
         threadId,
         stopDelegatedTasks: false,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.byUser ? { byUser: true } : {}),
       }).pipe(
         Effect.andThen(
-          stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason }),
+          stopDelegatedTasks({
+            threadId,
+            commandId: input.commandId,
+            reason: input.reason,
+            byUser: input.byUser,
+          }),
         ),
         Effect.catch((error) =>
           Effect.logWarning("Unable to stop a delegated task", {

@@ -22,21 +22,16 @@ const ARC = idOf(1);
 const OTHER_ARC = idOf(2);
 const [PARENT, CHILD, DONE, DROPPED, MOVED] = [idOf(11), idOf(12), idOf(13), idOf(14), idOf(15)];
 
-const [CUT, OVER, REPORTED] = [idOf(16), idOf(17), idOf(18)];
+const [CUT, OVER, SHARED] = [idOf(16), idOf(17), idOf(18)];
 
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 it.effect("reads every goal's lane and topmost threads at once", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const group = (
-      id: string,
-      parentId: string | null,
-      status: string | null = "active",
-      reportedAt?: string,
-    ) =>
+    const group = (id: string, parentId: string | null, status: string | null = "active") =>
       sql`INSERT INTO orchestration_group_projection (group_id, payload_json) VALUES (${id},
-        ${json({ id, kind: parentId === null ? "initiative" : "goal", parentId, status, reportedAt })})`;
+        ${json({ id, kind: parentId === null ? "initiative" : "goal", parentId, status })})`;
     const thread = (
       id: string,
       parent: string | null = null,
@@ -49,9 +44,15 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
           payload_json)
         VALUES (${id}, 'project', ${id}, 'codex', 'full-access', 'default', ${at(0)}, ${at(0)},
           ${deletedAt ?? null}, ${json({ delegateRole, lineage: { rootThreadId: "lead", parentThreadId: parent, relationshipToParent } })})`;
-    const member = (goal: string, threadId: string, relation = "member", createdAt = at(1)) =>
+    const member = (
+      goal: string,
+      threadId: string,
+      relation = "member",
+      createdAt = at(1),
+      environment = environmentId,
+    ) =>
       sql`INSERT INTO orchestration_group_membership_projection VALUES (
-        ${`${goal}:${threadId}`}, ${goal}, ${threadId}, ${environmentId},
+        ${`${goal}:${threadId}`}, ${goal}, ${threadId}, ${environment},
         ${json({ relation, createdAt })})`;
     const run = (threadId: string, ordinal: number, status: string, completedAt: string | null) =>
       sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider,
@@ -62,7 +63,7 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
       sql`INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id,
           ordinal, type, status, updated_at, payload_json)
         VALUES (${`stop:${threadId}`}, ${threadId}, ${`${threadId}:1`}, 1, 'run_interrupt_request',
-          'completed', ${startedAt}, ${json({ message: "Stopped by user", startedAt })})`;
+          'completed', ${startedAt}, ${json({ message: "Stopped by user", byUser: true, startedAt })})`;
     const report = (sequence: number, arc: string, goalId: string, runId: string, kind: string) =>
       Effect.andThen(
         sql`INSERT INTO orchestration_group_events (sequence, event_id, event_type, occurred_at,
@@ -102,18 +103,20 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
     yield* run("reviewer", 1, "running", null);
     yield* run("reviewer", 2, "queued", null);
     yield* run("gone", 1, "running", null);
-    for (const [goal, helper, status, reportedAt] of [
-      [CUT, "cut", "interrupted", undefined],
-      // One Stop also marks turns that ended long before it.
-      [OVER, "over", "completed", undefined],
-      [REPORTED, "reported", "interrupted", at(32)],
-    ] as const) {
-      yield* group(goal, OTHER_ARC, "active", reportedAt);
-      yield* thread(helper, "lead");
-      yield* member(goal, helper);
-      yield* run(helper, 1, status, status === "completed" ? at(10) : at(31));
-      yield* stop(helper, at(30));
-    }
+    yield* group(CUT, OTHER_ARC);
+    yield* group(OVER, OTHER_ARC);
+    yield* group(SHARED, OTHER_ARC);
+    yield* thread("cut", "lead");
+    yield* thread("over", "lead");
+    yield* member(CUT, "cut");
+    // One Stop also marks turns that ended long before it.
+    yield* member(OVER, "over");
+    yield* member(SHARED, "cut");
+    yield* member(SHARED, "far", "member", at(1), EnvironmentId.make("there"));
+    yield* run("cut", 1, "interrupted", at(31));
+    yield* run("over", 1, "completed", at(10));
+    yield* stop("cut", at(30));
+    yield* stop("over", at(30));
     yield* report(9, ARC, CHILD, "lead:1", "landing");
     // Said in the arc the goal has left, whose history its page no longer reads.
     yield* report(10, ARC, MOVED, "lead:1", "landing");
@@ -128,12 +131,12 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
         [MOVED, [], [], ["lead"]],
         [CUT, [], [], ["lead"]],
         [OVER, [], [], ["lead"]],
-        [REPORTED, [], [], ["lead"]],
+        [SHARED, [], [], ["lead"]],
       ],
     );
     assert.deepEqual(
       goals.flatMap(({ goalId, stoppedAt }) => (stoppedAt ? [[goalId, stoppedAt]] : [])),
-      [[CUT, at(31)]],
+      [[CUT, at(30)]],
     );
     assert.deepEqual(goals[0]?.last, {
       kind: "implementation",

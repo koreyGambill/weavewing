@@ -8,11 +8,10 @@ import {
   OrchestrationV2DelegateRole,
   RunId,
   ThreadId,
-  goalStatusNeedsReason,
   type GoalLanes as GoalLanesPage,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
-import { userStop } from "@weave/shared/userStop";
+import { goalStoppedAt } from "@weave/shared/goalStop";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
-import { stoppedByUser } from "../stopReasons.ts";
+import { userStopTime } from "../userStopTime.ts";
 import { goalLane, type LaneRun } from "./goalLane.ts";
 import type { PhaseResult } from "./phaseTimeline.ts";
 
@@ -50,9 +49,20 @@ const decodeLinks = Schema.decodeUnknownEffect(
       role: Schema.NullOr(OrchestrationV2DelegateRole),
       runId: Schema.NullOr(RunId),
       endedAt: Schema.NullOr(IsoDateTime),
-      runStatus: Schema.NullOr(Schema.String),
-      helper: Schema.Number,
-      stopped: Schema.NullOr(Schema.Number),
+    }),
+  ),
+);
+const decodeMembers = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      goalId: GroupId,
+      joinedAt: IsoDateTime,
+      elsewhere: Schema.Number,
+      helper: Schema.NullOr(Schema.Number),
+      runId: Schema.NullOr(RunId),
+      endedAt: Schema.NullOr(IsoDateTime),
+      status: Schema.NullOr(Schema.String),
+      stoppedAt: Schema.NullOr(Schema.String),
     }),
   ),
 );
@@ -93,10 +103,7 @@ export const layer = Layer.effect(
       SELECT link.group_id AS "goalId", link.thread_id AS "threadId",
         COALESCE(json_extract(thread.payload_json, '$.delegateRole'),
           json_extract(thread.payload_json, '$.delegatedFrom.role')) AS role,
-        run.run_id AS "runId", run.completed_at AS "endedAt", run.status AS "runStatus",
-        (json_extract(thread.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
-          OR json_extract(thread.payload_json, '$.delegatedFrom') IS NOT NULL) AS helper,
-        ${stoppedByUser(sql, "run")} AS stopped
+        run.run_id AS "runId", run.completed_at AS "endedAt"
       FROM orchestration_group_membership_projection AS link
       JOIN orchestration_group_projection AS goal
         ON goal.group_id = link.group_id AND goal.kind = 'goal'
@@ -115,6 +122,26 @@ export const layer = Layer.effect(
         AND json_extract(link.payload_json, '$.relation') = 'member'
         AND json_extract(goal.payload_json, '$.status') IS NOT 'dropped'
     `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeLinks));
+
+    /** Every member with its newest turn, for whether the user stopped the goal. */
+    const readMembers = sql`
+      SELECT link.group_id AS "goalId", json_extract(link.payload_json, '$.createdAt') AS "joinedAt",
+        link.thread_environment_id <> ${environmentId} AS elsewhere,
+        json_extract(thread.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+          OR json_extract(thread.payload_json, '$.delegatedFrom') IS NOT NULL AS helper,
+        run.run_id AS "runId", run.completed_at AS "endedAt", run.status,
+        ${userStopTime(sql, "run")} AS "stoppedAt"
+      FROM orchestration_group_membership_projection AS link
+      LEFT JOIN orchestration_v2_projection_threads AS thread
+        ON thread.thread_id = link.thread_id AND link.thread_environment_id = ${environmentId}
+      LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = (
+        SELECT newest.run_id FROM orchestration_v2_projection_runs AS newest
+        WHERE newest.thread_id = thread.thread_id AND newest.status NOT IN ('queued', 'rolled_back')
+        ORDER BY newest.ordinal DESC LIMIT 1
+      )
+      WHERE json_extract(link.payload_json, '$.relation') = 'member'
+        AND thread.deleted_at IS NULL AND thread.archived_at IS NULL
+    `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeMembers));
 
     /** What agents reported on goals that are still open, oldest first. */
     const readResults = sql`
@@ -166,7 +193,13 @@ export const layer = Layer.effect(
 
     return GoalLanes.of({
       read: Effect.gen(function* () {
-        const [groups, links, results] = yield* Effect.all([readGroups, readLinks, readResults]);
+        const [groups, links, members, results] = yield* Effect.all([
+          readGroups,
+          readLinks,
+          readMembers,
+          readResults,
+        ]);
+        const membersOf = Map.groupBy(members, ({ goalId }) => goalId);
         const byId = new Map(groups.map((group) => [group.id, group]));
         const arcOf = (goal: (typeof groups)[number]) => {
           let at: (typeof groups)[number] | undefined = goal;
@@ -195,24 +228,17 @@ export const layer = Layer.effect(
               // A goal's page tells only what its present arc knows, and the two must agree.
               const told = (resultsOf.get(goal.id) ?? []).filter(({ arcId }) => arcId === arc);
               const linked = linksOf.get(goal.id) ?? [];
-              const stop =
-                goal.status === "done" || goalStatusNeedsReason(goal.status)
-                  ? null
-                  : userStop(
-                      linked.flatMap(({ runId, helper, endedAt, runStatus, stopped }) =>
-                        runId === null || helper === 0
-                          ? []
-                          : [
-                              {
-                                live: endedAt === null,
-                                endedAt,
-                                status: runStatus ?? undefined,
-                                stopped: stopped === 1,
-                              },
-                            ],
-                      ),
-                      goal.reportedAt ?? undefined,
-                    );
+              const stoppedAt = goalStoppedAt(
+                { status: goal.status, ...(goal.reportedAt && { reportedAt: goal.reportedAt }) },
+                (membersOf.get(goal.id) ?? []).map((member) => ({
+                  ...member,
+                  helper: member.helper === 1,
+                  elsewhere: member.elsewhere === 1,
+                  live: member.runId !== null && member.endedAt === null,
+                  status: member.status ?? undefined,
+                  stoppedAt: member.stoppedAt || null,
+                })),
+              );
               return {
                 goalId: goal.id,
                 ...goalLane({
@@ -255,7 +281,7 @@ export const layer = Layer.effect(
                     ),
                   ),
                 ],
-                ...(stop?.endedAt ? { stoppedAt: stop.endedAt } : {}),
+                ...(stoppedAt === null ? {} : { stoppedAt }),
               };
             }),
         };

@@ -268,7 +268,6 @@ import {
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import { isOverrideSteer } from "./overrideSteer.ts";
 import { threadHasUnfinishedWork, threadUnchangedSince } from "./threadWork.ts";
-import { USER_STOP_REASON } from "./stopReasons.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -1027,6 +1026,7 @@ function delegatedTasksStopEffect(command: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly reason?: string | undefined;
+  readonly byUser?: boolean | undefined;
 }): PendingOrchestrationEffectV2 {
   return {
     id: `effect:${command.commandId}:delegated-tasks.stop`,
@@ -1035,6 +1035,7 @@ function delegatedTasksStopEffect(command: {
     request: {
       type: "delegated-tasks.stop",
       ...(command.reason === undefined ? {} : { reason: command.reason }),
+      ...(command.byUser ? { byUser: true } : {}),
     },
   };
 }
@@ -15691,7 +15692,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: now,
         updatedAt: now,
         type: "run_interrupt_request",
-        message: command.reason ?? USER_STOP_REASON,
+        message: command.reason ?? RunExecutionService.USER_STOP_REASON,
+        ...(command.byUser ? { byUser: true as const } : {}),
       },
     });
   });
@@ -16331,7 +16333,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completedAt: now,
       updatedAt: now,
       type: "run_interrupt_request",
-      message: command.reason ?? USER_STOP_REASON,
+      message: command.reason ?? RunExecutionService.USER_STOP_REASON,
+      ...(command.byUser ? { byUser: true as const } : {}),
     };
 
     const otherProviderInterrupts: Array<PendingOrchestrationEffectV2> = [];
@@ -17060,6 +17063,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: target.id,
             holdQueue: true,
             ...(command.reason === undefined ? {} : { reason: command.reason }),
+            ...(command.byUser ? { byUser: true } : {}),
           },
           interruptEvents,
           interruptEffects,

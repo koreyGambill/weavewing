@@ -135,8 +135,8 @@ import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
 import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
-import { FORCE_STOP_REASON, stoppedByUser, USER_STOP_REASON } from "./stopReasons.ts";
 import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
+import { userStopTime } from "./userStopTime.ts";
 import {
   isFoldableWorkItem,
   isThreadHistoryUserTurn,
@@ -1437,7 +1437,7 @@ type ShellThreadRow = {
   readonly prior_cache_model: string | null;
   readonly cache_compacted: number;
   readonly latest_run_reply_text: string | null;
-  readonly latest_run_stop_requested: number | null;
+  readonly latest_run_stop_requested: string | null;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -2123,6 +2123,15 @@ export function threadShellFromProjection(
       ? latestRun
       : latestExecutedRun(runs.filter((run) => run.startedAt !== null)));
   const cacheOutcome = cacheOutcomeFromProjection(projection, cacheRun);
+  const userStop = projection.turnItems.find(
+    (item) =>
+      item.runId === latestRun?.id &&
+      item.type === "run_interrupt_request" &&
+      item.byUser === true &&
+      item.startedAt !== null &&
+      (latestRun.completedAt === null ||
+        DateTime.toEpochMillis(item.startedAt) <= DateTime.toEpochMillis(latestRun.completedAt)),
+  )?.startedAt;
   const activityRun =
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
@@ -2262,18 +2271,7 @@ export function threadShellFromProjection(
       projection.turnItems.some(
         (item) => item.runId === latestRun.id && item.type === "run_interrupt_request",
       ),
-    ...(latestRun != null &&
-    projection.turnItems.some(
-      (item) =>
-        item.runId === latestRun.id &&
-        item.type === "run_interrupt_request" &&
-        (item.message === USER_STOP_REASON || item.message === FORCE_STOP_REASON) &&
-        item.startedAt !== null &&
-        (latestRun.completedAt === null ||
-          DateTime.toEpochMillis(item.startedAt) <= DateTime.toEpochMillis(latestRun.completedAt)),
-    )
-      ? { latestRunStoppedByUser: true }
-      : {}),
+    ...(userStop ? { latestRunStoppedByUserAt: userStop } : {}),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
@@ -2439,7 +2437,7 @@ type ShellThreadState = {
   readonly cacheOutcome: OrchestrationV2ThreadShell["cacheOutcome"];
   readonly latestRunReactionOnly: boolean;
   readonly latestRunStopRequested: boolean;
-  readonly latestRunStoppedByUser: boolean;
+  readonly latestRunStoppedByUserAt: DateTime.Utc | undefined;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -2645,7 +2643,9 @@ function shellFromState(input: {
     ...(input.state.cacheOutcome === undefined ? {} : { cacheOutcome: input.state.cacheOutcome }),
     latestRunReactionOnly: input.state.latestRunReactionOnly,
     latestRunStopRequested: input.state.latestRunStopRequested,
-    ...(input.state.latestRunStoppedByUser ? { latestRunStoppedByUser: true } : {}),
+    ...(input.state.latestRunStoppedByUserAt === undefined
+      ? {}
+      : { latestRunStoppedByUserAt: input.state.latestRunStoppedByUserAt }),
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -9483,7 +9483,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ORDER BY reply.ordinal DESC, reply.turn_item_id DESC
                 LIMIT 1
               ) END AS latest_run_reply_text,
-              ${stoppedByUser(sql, "presented")} AS latest_run_stop_requested,
+              ${userStopTime(sql, "presented")} AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
@@ -10419,8 +10419,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : yield* decodeReplyText(row.latest_run_reply_text),
             ),
           latestRunStopRequested,
-          latestRunStoppedByUser:
-            row.latest_run_stop_requested === 1 && latestRunId === row.latest_run_id,
+          latestRunStoppedByUserAt:
+            row.latest_run_stop_requested && latestRunId === row.latest_run_id
+              ? DateTime.makeUnsafe(row.latest_run_stop_requested)
+              : undefined,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           ...threadWaitState({

@@ -6,7 +6,7 @@ import {
   type GroupProjection,
   type ScopedThreadRef,
 } from "@weave/contracts";
-import { userStop } from "@weave/shared/userStop";
+import { goalStoppedAt } from "@weave/shared/goalStop";
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import {
@@ -365,15 +365,8 @@ function isGoalHelper(thread: Partial<ThreadGoalsShell>) {
 
 export const STOPPED_BY_YOU = "Stopped by you";
 
-/** What a goal's thread says of the user's stop. */
-export interface GoalStopAssignment {
-  readonly relation: GroupMembership["relation"];
-  readonly state: AssignmentState;
-  readonly at: string | null;
-  readonly shell: GoalStopShell | undefined;
-}
 export type GoalStopShell = Partial<
-  Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom" | "latestRunStoppedByUser">
+  Pick<EnvironmentThreadShell, "lineage" | "delegatedFrom" | "latestRunStoppedByUserAt">
 >;
 
 /** The user's stop that a goal's helpers still stand at, and how it reads; null without one. */
@@ -381,30 +374,30 @@ export function goalStop({
   goal,
   assignments,
 }: {
-  readonly goal: Pick<Group, "status" | "reportedAt">;
-  readonly assignments: readonly GoalStopAssignment[];
+  readonly goal: Pick<Group, "status" | "reportedAt" | "homeProject">;
+  readonly assignments: ReadonlyArray<{
+    readonly relation: GroupMembership["relation"];
+    readonly state: AssignmentState;
+    readonly at: string | null;
+    readonly link: Pick<GroupMembership, "thread" | "createdAt">;
+    readonly shell: GoalStopShell | undefined;
+  }>;
 }) {
-  const members = assignments.filter(({ relation }) => relation === "member");
-  if (goalFinished(goal.status) || goalStatusNeedsReason(goal.status)) return null;
-  // A helper last seen on a computer out of reach may be at work.
-  if (members.some(({ state, shell }) => assignmentIsLive(state) || (shell && state === "unknown")))
-    return null;
-  const stop = userStop(
-    members.flatMap(({ state, at, shell }) =>
-      shell && isGoalHelper(shell)
-        ? [
-            {
-              live: false,
-              endedAt: at,
-              status: state,
-              stopped: shell.latestRunStoppedByUser === true,
-            },
-          ]
-        : [],
-    ),
-    goal.reportedAt,
+  const at = goalStoppedAt(
+    goal,
+    assignments
+      .filter(({ relation }) => relation === "member")
+      .map(({ state, at: endedAt, link, shell }) => ({
+        helper: shell !== undefined && isGoalHelper(shell),
+        elsewhere: link.thread.environmentId !== goal.homeProject.environmentId,
+        joinedAt: link.createdAt,
+        live: assignmentIsLive(state) || state === "unknown",
+        endedAt,
+        status: state,
+        stoppedAt: shell?.latestRunStoppedByUserAt ?? null,
+      })),
   );
-  return stop && { text: STOPPED_BY_YOU, at: stop.endedAt };
+  return at === null ? null : { text: STOPPED_BY_YOU, at };
 }
 
 export function canLeadInitiative(thread: ThreadGoalsShell) {
@@ -524,7 +517,7 @@ export function goalNow({
 }: Pick<InitiativeGoalRow, "goal" | "status"> & {
   assignments: ReadonlyArray<
     Pick<InitiativeGoalRow["assignments"][number], "relation" | "state" | "at"> & {
-      link: { thread: ScopedThreadRef };
+      link: Pick<GroupMembership, "thread" | "createdAt">;
       shell: (GoalStopShell & { readonly title: string }) | undefined;
     }
   >;
