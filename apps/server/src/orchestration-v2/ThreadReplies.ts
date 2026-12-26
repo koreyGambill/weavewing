@@ -351,22 +351,31 @@ const make = Effect.gen(function* () {
     textLimit: number,
   ) {
     const { thread } = yield* threads.getThreadRecords(request.targetThreadId, []);
-    const heading = `${oneLine(thread.title.trim()) || "Untitled"} (thread ${request.targetThreadId})`;
-    if ("gone" in ended) return `${heading} ${ended.gone}.`;
+    const title = oneLine(thread.title.trim()) || "Untitled";
+    const part = (said: string, text = "") => ({
+      threadId: request.targetThreadId,
+      title,
+      said,
+      text,
+    });
+    if ("gone" in ended) return part(`${ended.gone}.`);
     const outcome = outcomeOf(ended.run);
     if (outcome !== "completed")
-      return `${heading} ${outcome === "failed" ? "failed" : "was stopped"} before it answered.`;
+      return part(`${outcome === "failed" ? "failed" : "was stopped"} before it answered.`);
     const reply = yield* replyText(request.targetThreadId, ended.run);
     const body = parseAssistantReactions(reply.text).body.trim();
     if (body === "")
-      return reply.reactions.size > 0
-        ? `${heading} acknowledged the message without an answer.`
-        : `${heading} finished without an answer.`;
-    const text =
+      return part(
+        reply.reactions.size > 0
+          ? "acknowledged the message without an answer."
+          : "finished without an answer.",
+      );
+    return part(
+      "answered:",
       body.length <= textLimit
         ? body
-        : `${body.slice(0, textLimit)}\n\n[Cut off. Read the rest with weave_thread_read.]`;
-    return `${heading} answered:\n${blockQuote(text)}`;
+        : `${body.slice(0, textLimit)}\n\n[Cut off. Read the rest with weave_thread_read.]`,
+    );
   });
 
   const deliverCollected = Effect.fn("ThreadReplies.deliverCollected")(function* (
@@ -408,7 +417,10 @@ const make = Effect.gen(function* () {
       origin: { kind: "system", event: "collected replies" },
       text: [
         `${summary} to the message this thread sent them. The quoted lines are theirs, not the user's.`,
-        ...parts,
+        ...parts.map(
+          ({ threadId, title, said, text }) =>
+            `${title} (thread ${threadId}) ${said}${text === "" ? "" : `\n${blockQuote(text)}`}`,
+        ),
         waiting.length === 0
           ? "No other reply is due."
           : `Not answered yet: ${waiting.join(", ")}. Weavewing passes on what they answer later; do not wait or ask again.`,
@@ -417,6 +429,13 @@ const make = Effect.gen(function* () {
         source: { kind: "system" },
         outcome: "updated",
         summary,
+        // The timeline shows a notification's summary; the replies open from there.
+        detail: [
+          ...parts.map(
+            ({ title, said, text }) => `${title} ${said}${text === "" ? "" : `\n${text}`}`,
+          ),
+          ...(waiting.length === 0 ? [] : [`Not answered yet: ${waiting.join(", ")}.`]),
+        ].join("\n\n"),
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },

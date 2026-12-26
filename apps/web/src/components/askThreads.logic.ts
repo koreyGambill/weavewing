@@ -50,10 +50,10 @@ export function askSummary(effects: ReadonlyArray<AskEffect>): {
   const waking = effects.filter((effect) => effect === "wakes").length;
   const cost =
     waking === 0
-      ? "No thread wakes up for this."
+      ? "No thread wakes up to read this."
       : `${threadCount(waking)} will wake up, and each one uses a turn.`;
   return {
-    text: `${cost} The replies come back here together. Threads that take longer than five minutes follow later.`,
+    text: `${cost} The replies arrive here together and start one turn. Those that take over five minutes follow later.`,
     sendable: true,
   };
 }

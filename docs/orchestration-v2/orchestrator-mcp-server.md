@@ -470,6 +470,13 @@ ends. Nothing is sent when that turn already answered with `replyTo` or acknowle
 turn that failed or was stopped is reported as such. The reply does not wait for work the turn
 delegated; the thread sends a later result itself.
 
+`alsoTo` puts the same message to up to 19 more threads in this environment, and `others` in the
+result says what became of each. If the first thread cannot take the message, nobody gets it.
+Their replies wait for each other for up to five minutes and arrive as one message; later ones
+follow in another. An asked thread answers with the last text of its turn: a send with `replyTo`
+is refused while its reply is due, because it would wake the asker separately. The sender's own
+delegated children still report completion one by one.
+
 The target runtime and interaction modes may not be broader than the caller's.
 Stable command and message IDs are derived from `clientRequestId` for
 idempotent retries.

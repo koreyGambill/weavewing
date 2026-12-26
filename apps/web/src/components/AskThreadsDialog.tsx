@@ -199,7 +199,11 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
                 </p>
               ) : null}
               <p aria-live="polite" className="text-sm text-muted-foreground">
-                {reachable.length === 0 ? "There is no thread to send this to." : summary.text}
+                {reachable.length > 0
+                  ? summary.text
+                  : request.picked
+                    ? "None of the selected threads can get this message."
+                    : "No other thread is working. Select threads in the sidebar first."}
               </p>
             </div>
           </DialogPanel>

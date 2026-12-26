@@ -187,6 +187,9 @@ describe("a question to several threads", () => {
           expect(message.threadId).toBe(lead);
           expect(message.text).toContain("Replies from 3 of 3 threads");
           expect(message.text).toContain("> Built it.\n> All green.");
+          expect(message.notification?.detail).toContain(
+            "builder answered:\nBuilt it.\nAll green.",
+          );
           expect(message.text).toMatch(/writer \(thread thread:writer\) failed/);
           expect(message.dispatchMode).toEqual({ type: "queue_after_active" });
         }),
