@@ -102,7 +102,7 @@ export default defineConfig({
       },
     },
   },
-  resolve: packageTestConfig.resolve,
+  resolve: { ...packageTestConfig.resolve },
   test: {
     ...packageTestConfig.test,
     ...(isRepoRootTestRun
