@@ -42,6 +42,7 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 /** How long one wait on the replying thread lasts before it looks again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
 const REPLY_TEXT_LIMIT = 8_000;
+const REMOTE_REPLY_PAGE_LIMIT = 10;
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 
 /** How a follower retries a failed read or delivery; tests step it by hand. */
@@ -89,6 +90,11 @@ export class ThreadReplies extends Context.Service<
     }) => Effect.Effect<boolean>;
     /** Follows every undelivered request, including those from before a restart. */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    readonly linkedReplyAcknowledgements: (
+      threadId: ThreadId,
+      run: OrchestrationV2Run,
+      peerEnvironmentId: EnvironmentId,
+    ) => Effect.Effect<ReadonlyArray<MessageId> | undefined, OrchestratorMcpFailure>;
   }
 >()("weave/orchestration-v2/ThreadReplies") {}
 
@@ -165,18 +171,17 @@ const make = Effect.gen(function* () {
       LIMIT 1
     `.pipe(Effect.map((rows) => rows.length > 0));
 
-  /** The number an agent uses for the request in that run's reactions. */
-  const numberIn = Effect.fn("ThreadReplies.numberIn")(function* (
-    request: ThreadReplyRequest,
+  const numberedInputs = Effect.fn("ThreadReplies.numberedInputs")(function* (
+    threadId: ThreadId,
     run: OrchestrationV2Run,
   ) {
     const ids = run.inputMessageIds ?? [run.userMessageId];
-    const { messages } = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
+    const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
       messageIds: ids,
     });
     return numberedTurnOrigins(
       ids.flatMap((id) => messages.find((message) => message.id === id) ?? []),
-    ).find(({ message }) => message.id === request.messageId)?.index;
+    );
   });
 
   const markDelivered = (request: ThreadReplyRequest) =>
@@ -205,7 +210,12 @@ const make = Effect.gen(function* () {
     let answer = "";
     if ("run" in ended && outcome === "completed") {
       const { text, reactions } = yield* replyText(request.targetThreadId, ended.run);
-      const number = reactions.size === 0 ? undefined : yield* numberIn(request, ended.run);
+      const number =
+        reactions.size === 0
+          ? undefined
+          : (yield* numberedInputs(request.targetThreadId, ended.run)).find(
+              ({ message }) => message.id === request.messageId,
+            )?.index;
       // An acknowledged request closes, so recovery never wakes the sender.
       if (number === undefined ? isReactionOnlyAssistantText(text) : reactions.has(number))
         return yield* markDelivered(request);
@@ -267,17 +277,46 @@ const make = Effect.gen(function* () {
   });
 
   /** A run can fail or stop before its steer settles, which may still move the message on. */
-  const awaitSteer = Effect.fn("ThreadReplies.awaitSteer")(function* (request: ThreadReplyRequest) {
+  const awaitSteers = Effect.fn("ThreadReplies.awaitSteers")(function* (
+    threadId: ThreadId,
+    messageIds: ReadonlyArray<MessageId>,
+  ) {
     const steers = yield* sql<{ readonly effect_id: string }>`
       SELECT effect_id FROM orchestration_v2_effect_outbox
-      WHERE thread_id = ${request.targetThreadId} AND effect_type = 'provider-turn.steer'
+      WHERE thread_id = ${threadId} AND effect_type = 'provider-turn.steer'
         AND status IN ('pending', 'running')
-        AND json_extract(payload_json, '$.messageId') = ${request.messageId}
+        AND json_extract(payload_json, '$.messageId') IN ${sql.in(messageIds)}
     `;
     return yield* Effect.forEach(steers, ({ effect_id }) => outbox.awaitSettled(effect_id), {
       discard: true,
-    }).pipe(Effect.timeoutOption(FOLLOW_WAIT_MS), Effect.map(Option.isSome));
+    });
   });
+
+  const linkedReplyAcknowledgements = Effect.fn("ThreadReplies.linkedReplyAcknowledgements")(
+    function* (threadId: ThreadId, run: OrchestrationV2Run, peerEnvironmentId: EnvironmentId) {
+      const requests = (yield* numberedInputs(threadId, run)).filter(
+        ({ message: { origin } }) =>
+          origin?.kind === "thread" &&
+          origin.environmentId === peerEnvironmentId &&
+          origin.reply === "expected",
+      );
+      if (requests.length === 0) return;
+      yield* awaitSteers(
+        threadId,
+        requests.map(({ message }) => message.id),
+      );
+      if (run.status !== "completed") return [];
+      const { reactions } = yield* replyText(threadId, run);
+      return requests.filter(({ index }) => reactions.has(index)).map(({ message }) => message.id);
+    },
+    Effect.mapError(
+      () =>
+        new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "Unable to read the linked reply.",
+        }),
+    ),
+  );
 
   /** Waits out the run that read the request, not the helpers it leaves running. */
   const follow = Effect.fn("ThreadReplies.follow")(function* (request: ThreadReplyRequest) {
@@ -300,7 +339,10 @@ const make = Effect.gen(function* () {
       if ("gone" in waited) return yield* deliver(request, waited);
       if (waited.timedOut) continue;
       // Look again after a while: the thread may be gone, and then nothing settles the steer.
-      if (!(yield* awaitSteer(request))) continue;
+      const steers = yield* awaitSteers(request.targetThreadId, [request.messageId]).pipe(
+        Effect.timeoutOption(FOLLOW_WAIT_MS),
+      );
+      if (Option.isNone(steers)) continue;
       // A queued message promoted to a steer moves to the running turn, a declined one to the next.
       const after = yield* locate(request);
       if (after.gone === undefined && after.runId !== located.runId) continue;
@@ -337,9 +379,14 @@ const make = Effect.gen(function* () {
     outcome: OrchestrationV2Notification["outcome"],
     title: string,
     answer: string,
+    receivedAcknowledgements = false,
   ) {
     const parsed = parseAssistantReactions(answer);
-    if (outcome === "completed" && isReactionOnlyAssistantText(answer))
+    if (
+      outcome === "completed" &&
+      (isReactionOnlyAssistantText(answer) ||
+        (!receivedAcknowledgements && parsed.reactions.size > 0))
+    )
       return yield* markDelivered(request);
     const sender = yield* threads.getThreadRecords(request.senderThreadId, []);
     if (sender.thread.deletedAt !== null || sender.thread.archivedAt !== null)
@@ -402,10 +449,13 @@ const make = Effect.gen(function* () {
       return undefined;
     }
     let readBy = runId;
-    let afterPosition: number | undefined;
+    const newestFirst = ended.acknowledgedReplyMessageIds !== undefined;
+    let cursor = newestFirst ? Number.MAX_SAFE_INTEGER : undefined;
+    let complete = false;
+    let foundRequest = false;
     let answer = "";
     let title = "a thread";
-    while (true) {
+    for (let page = 0; page < REMOTE_REPLY_PAGE_LIMIT; page += 1) {
       const read = yield* remoteCall(
         remote,
         "weave_thread_read",
@@ -414,12 +464,19 @@ const make = Effect.gen(function* () {
           view: "messages",
           limit: 100,
           maxCharsPerItem: REPLY_TEXT_LIMIT,
-          ...(afterPosition === undefined ? {} : { afterPosition }),
+          ...(cursor === undefined
+            ? {}
+            : newestFirst
+              ? { beforePosition: cursor }
+              : { afterPosition: cursor }),
         },
         OrchestratorMcpThreadReadResult,
       );
       title = read.thread.title.trim() || "a thread";
-      readBy = read.items.find((item) => item.messageId === messageId)?.runId ?? readBy;
+      const repliedTo = read.items.find((item) => item.messageId === messageId);
+      foundRequest ||= repliedTo !== undefined;
+      readBy = repliedTo?.runId ?? readBy;
+      if (readBy !== runId) return readBy;
       const candidates = read.items.filter(
         (item) =>
           item.type === "assistant_message" && item.runId === ended.runId && item.text?.trim(),
@@ -429,11 +486,37 @@ const make = Effect.gen(function* () {
         (answer.length === 0 || isReactionOnlyAssistantText(answer)
           ? candidates.at(-1)
           : undefined);
-      if (item !== undefined) answer = (item.text ?? "").slice(0, REPLY_TEXT_LIMIT);
-      if (!read.hasMore || read.nextPosition === null) break;
-      afterPosition = read.nextPosition;
+      if (
+        item !== undefined &&
+        (!newestFirst || answer.length === 0 || isReactionOnlyAssistantText(answer))
+      )
+        answer = (item.text ?? "").slice(0, REPLY_TEXT_LIMIT);
+      const next = newestFirst ? read.earlierPosition : read.nextPosition;
+      if (next === null || (newestFirst ? repliedTo !== undefined : !read.hasMore)) {
+        complete = true;
+        break;
+      }
+      if (
+        next === undefined ||
+        (cursor !== undefined && (newestFirst ? next >= cursor : next <= cursor))
+      )
+        break;
+      cursor = next;
     }
-    if (readBy !== runId) return readBy;
+    if (ended.acknowledgedReplyMessageIds?.includes(messageId)) {
+      yield* markDelivered(request);
+      return;
+    }
+    if (!complete || (newestFirst && !foundRequest)) {
+      yield* deliverRemote(
+        request,
+        remote,
+        "failed",
+        title,
+        "Unable to confirm the reply within the linked thread's history limit.",
+      );
+      return;
+    }
     const { status } = ended;
     yield* deliverRemote(
       request,
@@ -441,6 +524,7 @@ const make = Effect.gen(function* () {
       status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled",
       title,
       status === "completed" ? answer : "",
+      newestFirst,
     );
   });
 
@@ -618,7 +702,13 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return ThreadReplies.of({ sendRemote, followCommitted, owes, start });
+  return ThreadReplies.of({
+    sendRemote,
+    followCommitted,
+    owes,
+    start,
+    linkedReplyAcknowledgements,
+  });
 });
 
 export const layer = Layer.effect(ThreadReplies, make);
