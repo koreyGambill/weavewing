@@ -370,8 +370,6 @@ const RPC_METHODS_WITH_TRACING_DISABLED: ReadonlySet<string> = new Set([
   WS_METHODS.serverGetProcessDiagnostics,
   WS_METHODS.serverGetProcessResourceHistory,
   WS_METHODS.serverSignalProcess,
-  // An exported span would tell when somebody used the phone.
-  WS_METHODS.serverRecordPhoneTiming,
 ]);
 
 /** Add after RpcScopeAuthorization to wrap authorization and record rejected calls. */
@@ -381,6 +379,10 @@ export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation
 
 export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
   const method = rpc._tag;
+  // An exported span, or just a count that grows, would tell when somebody used the phone.
+  if (method === WS_METHODS.serverRecordPhoneTiming) {
+    return effect.pipe(Effect.provideService(References.TracerEnabled, false));
+  }
   const measured = effect.pipe(
     withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
   );

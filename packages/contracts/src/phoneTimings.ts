@@ -10,7 +10,9 @@ const when = {
 /** A plain struct drops fields it does not know without a word. This one refuses the message. */
 const only = <Fields extends Schema.Struct.Fields>(fields: Fields) =>
   Schema.Record(Schema.String, Schema.Unknown)
-    .check(Schema.makeFilter((value) => Object.keys(value).every((key) => key in fields)))
+    .check(
+      Schema.makeFilter((value) => Object.keys(value).every((key) => Object.hasOwn(fields, key))),
+    )
     .pipe(Schema.decodeTo(Schema.Struct(fields)));
 
 /** All the phone app may say about how fast it responds. */

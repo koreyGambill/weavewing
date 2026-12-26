@@ -141,7 +141,13 @@ The spans are in the environment's trace file, with `service.name` set to `weave
 kind, a time, a length and how the thread was loaded, and nothing else: no text, title, thread id, path
 or version of the app. The server refuses a message with any other field, dates it with its own clock,
 and reads the setting again right before it writes. Unlike other spans, these and the request that
-brought them are never part of a trace export.
+brought them are never part of a trace or metrics export.
+
+The times can still be matched to a thread: the same file holds the server's own spans, and those for
+`orchestration.subscribeThread` name the thread that was opened around then. What these spans add to
+what the server already knew is when the screen was touched or the app was busy, and how fast the
+phone was. If you turn the setting off and soon on again, a delayed message measured before or in
+between can still be written.
 
 ### Metrics
 

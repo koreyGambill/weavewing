@@ -23,6 +23,8 @@ const decode = Schema.decodeUnknownEffect(PhoneTiming);
 it.effect.each([
   ["another name", { ...opened, name: "web.input.slow" }],
   ["a field beyond the agreed ones", { ...opened, title: "Plans" }],
+  ["a field named like an object's own method", { ...opened, toString: "Plans" }],
+  ["a field named like an object's constructor", { ...opened, constructor: "Plans" }],
   ["a load on a tap", { ...opened, name: "mobile.input.slow" }],
   ["another load", { ...opened, loaded: "Plans" }],
   ["an opening without its load", { ...opened, loaded: undefined }],
