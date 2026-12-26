@@ -34,6 +34,7 @@ export default Effect.gen(function* () {
         ) AS row_number
       FROM projection_thread_activities
       WHERE kind = 'approval.requested'
+        AND json_valid(payload_json)
         AND json_extract(payload_json, '$.requestId') IS NOT NULL
     ) AS requested
     WHERE requested.row_number = 1
@@ -65,6 +66,7 @@ export default Effect.gen(function* () {
           ) AS row_number
         FROM projection_thread_activities
         WHERE kind = 'approval.resolved'
+          AND json_valid(payload_json)
           AND json_extract(payload_json, '$.requestId') IS NOT NULL
       ) AS resolved
       WHERE resolved.row_number = 1
@@ -115,6 +117,7 @@ export default Effect.gen(function* () {
           ) AS row_number
         FROM orchestration_events
         WHERE event_type = 'thread.approval-response-requested'
+          AND json_valid(payload_json)
           AND json_extract(payload_json, '$.requestId') IS NOT NULL
       ) AS response
       WHERE response.row_number = 1
@@ -154,6 +157,7 @@ export default Effect.gen(function* () {
           ) AS row_number
         FROM projection_thread_activities
         WHERE kind = 'provider.approval.respond.failed'
+          AND json_valid(payload_json)
           AND json_extract(payload_json, '$.requestId') IS NOT NULL
           AND (
             lower(COALESCE(json_extract(payload_json, '$.detail'), ''))
@@ -215,6 +219,7 @@ export default Effect.gen(function* () {
               ) AS row_number
             FROM projection_thread_activities AS activity
             WHERE activity.thread_id = projection_threads.thread_id
+              AND json_valid(activity.payload_json)
               AND json_extract(activity.payload_json, '$.requestId') IS NOT NULL
               AND activity.kind IN (
                 'user-input.requested',
