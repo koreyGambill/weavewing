@@ -302,8 +302,9 @@ it.effect("reads and writes a brief and rejects stale, cross-thread, and read-on
       },
     });
     expect(workspaceReads.at(-1)).toEqual({ threadId, briefOnly: true });
-    expect((yield* call("thread_brief_write", input)).structuredContent).toMatchObject({
-      brief: { text: input.text, revision: 1, author: "agent" },
+    expect((yield* call("thread_brief_write", input)).structuredContent).toEqual({
+      revision: 1,
+      updatedAt: expect.any(String),
     });
     expect(failureCode(yield* call("thread_brief_write", { ...input, expectedRevision: 2 }))).toBe(
       "invalid_request",
