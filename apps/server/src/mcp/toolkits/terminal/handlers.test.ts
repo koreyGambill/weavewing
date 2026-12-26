@@ -272,36 +272,67 @@ it.effect("requires a terminal capability and hides the tools from outside clien
   }).pipe(Effect.provide(layerRuntime)),
 );
 
-it.live("sends to a disposable NodePtyAdapter shell and reads its output through MCP", () =>
-  Effect.gen(function* () {
-    const adapter = yield* PtyAdapter.PtyAdapter;
-    const { manager, call, open } = yield* makeFixture(adapter);
-    const output = yield* Deferred.make<void>();
-    let pending = "";
-    const stop = yield* manager.subscribe((event) => {
-      if (
-        event.type !== "output" ||
-        event.threadId !== threadId ||
-        event.terminalId !== terminalId
-      ) {
-        return Effect.void;
-      }
-      const lines = (pending + event.data).split("\n");
-      pending = lines.pop() ?? "";
-      return lines.some((line) => line.trim() === "bw3837-ok")
-        ? Deferred.succeed(output, undefined).pipe(Effect.asVoid)
-        : Effect.void;
-    });
-    yield* Effect.addFinalizer(() => Effect.sync(stop));
-    const session = yield* open();
-    expect(session.status, session.error).toBe("running");
-    expect((yield* call("terminal_send", { terminalId, text: "echo bw3837-ok" })).isError).not.toBe(
-      true,
-    );
-    yield* Deferred.await(output);
-    expect((yield* call("terminal_read", { terminalId })).structuredContent).toEqual({
-      text: expect.stringMatching(/^bw3837-ok$/m),
-      truncated: false,
-    });
-  }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provideMerge(layerRuntime)))),
+it.live.each(["ready", "still starting"] as const)(
+  "sends to a disposable NodePtyAdapter shell and reads its output through MCP: %s",
+  (shell) =>
+    Effect.gen(function* () {
+      const adapter = yield* PtyAdapter.PtyAdapter;
+      const fs = yield* FileSystem.FileSystem;
+      const holds = shell === "still starting" && (yield* HostProcess.Platform) !== "win32";
+      const { manager, call, open, cwd } = yield* makeFixture(
+        holds
+          ? {
+              spawn: (input) =>
+                adapter.spawn({
+                  ...input,
+                  shell: "/bin/sh",
+                  args: ["-c", "until [ -e go ]; do sleep 0.01; done; exec /bin/sh -i"],
+                }),
+            }
+          : adapter,
+      );
+      const output = yield* Deferred.make<void>();
+      const prompted = yield* Deferred.make<void>();
+      let printed = "";
+      // The terminal also echoes the command, and a shell that reads it late prints its prompt
+      // right before the result.
+      const result = /(?<!echo )bw3837-ok/;
+      const stop = yield* manager.subscribe((event) => {
+        if (
+          event.type !== "output" ||
+          event.threadId !== threadId ||
+          event.terminalId !== terminalId
+        ) {
+          return Effect.void;
+        }
+        printed += event.data;
+        return Effect.all(
+          [
+            Deferred.succeed(prompted, undefined),
+            ...(result.test(printed) ? [Deferred.succeed(output, undefined)] : []),
+          ],
+          { discard: true },
+        );
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(stop));
+      const within = (deferred: Deferred.Deferred<void>) =>
+        Deferred.await(deferred).pipe(
+          Effect.timeoutOrElse({
+            duration: "30 seconds",
+            orElse: () => Effect.die(`The terminal printed only ${JSON.stringify(printed)}.`),
+          }),
+        );
+      const session = yield* open();
+      expect(session.status, session.error).toBe("running");
+      if (!holds) yield* within(prompted);
+      expect(
+        (yield* call("terminal_send", { terminalId, text: "echo bw3837-ok" })).isError,
+      ).not.toBe(true);
+      if (holds) yield* fs.writeFileString(`${cwd}/go`, "");
+      yield* within(output);
+      expect((yield* call("terminal_read", { terminalId })).structuredContent).toEqual({
+        text: expect.stringMatching(result),
+        truncated: false,
+      });
+    }).pipe(Effect.provide(NodePtyAdapter.layer.pipe(Layer.provideMerge(layerRuntime)))),
 );
