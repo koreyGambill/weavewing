@@ -595,7 +595,11 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       const directAttempt = attemptByRootNodeId.get(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt;
       const node = nodeById.get(nodeId);
-      if (node === undefined) return undefined;
+      if (node === undefined) {
+        // An earlier page brings items without their nodes; a run's only attempt is still theirs.
+        const ofRun = (input.attempts ?? []).filter((attempt) => attempt.runId === item.runId);
+        return ofRun.length === 1 ? ofRun[0] : undefined;
+      }
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt;
       nodeId = node.parentNodeId;

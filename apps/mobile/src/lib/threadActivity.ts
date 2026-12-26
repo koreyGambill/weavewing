@@ -2767,7 +2767,11 @@ export function buildThreadFeed(
       const directAttempt = attemptByRootNodeId.get(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt.id;
       const node = nodeById.get(nodeId);
-      if (node === undefined) return null;
+      if (node === undefined) {
+        // An earlier page brings items without their nodes; a run's only attempt is still theirs.
+        const ofRun = (options?.attempts ?? []).filter((attempt) => attempt.runId === item.runId);
+        return ofRun.length === 1 ? ofRun[0]!.id : null;
+      }
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt.id;
       nodeId = node.parentNodeId;
