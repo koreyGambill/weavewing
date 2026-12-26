@@ -524,6 +524,57 @@ it.effect.each(["restartContinuationOfRunId", "contextRewindOfRunId"] as const)(
 );
 
 it.effect.each([
+  { held: "by Stop", stopped: true, status: "interrupted", timedOut: false },
+  { held: "for another reason", stopped: false, status: "queued", timedOut: true },
+] as const)(
+  "waitForThread on a rewound run whose continuation is held $held times out: $timedOut",
+  ({ stopped, status, timedOut }) =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:thread-management:wait-held");
+      const threadId = ThreadId.make("thread:thread-management:wait-held");
+      const runId = RunId.make("run:thread-management:wait-held");
+      const continuationId = RunId.make("run:thread-management:wait-held:2");
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadEventSequence: () => Effect.succeed(0),
+            restartContinuationPending: () => Effect.succeed(false),
+            streamStoredEventsFrom: () => Stream.never,
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: { id: threadId, projectId, deletedAt: null },
+                runs: [
+                  { id: runId, status: "completed" },
+                  {
+                    id: continuationId,
+                    status: "queued",
+                    queueHeld: true,
+                    contextRewindOfRunId: runId,
+                  },
+                ],
+                turnItems: stopped ? [{ type: "run_interrupt_request", runId }] : [],
+              } as unknown as OrchestrationV2ThreadProjection),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+      const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.provide(layerTest),
+      );
+      const fiber = yield* service
+        .waitForThread({ projectId, threadId, runId, timeoutMs: 1_000 })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(fiber)).toMatchObject({
+        timedOut,
+        run: { id: continuationId, status },
+      });
+    }),
+);
+
+it.effect.each([
   "completed",
   "failed",
   "cancelled",
@@ -877,6 +928,7 @@ it.effect.each([
   "queued",
   "delegated_work",
   "delegated-work-partial",
+  "restarted",
 ] as const)(
   "rewinds the active provider thread's context and queues its continuation with state %s",
   (state) =>
@@ -946,7 +998,12 @@ it.effect.each([
                   },
                   providerThreads: [providerThread],
                   // A message queued behind the turn would run before the continuation.
-                  runs: state === "queued" ? [{ id: "run:queued", status: "queued" }] : [],
+                  runs:
+                    state === "queued"
+                      ? [{ id: "run:queued", status: "queued" }]
+                      : state === "restarted"
+                        ? [{ id: "run:2", status: "running", restartContinuationOfRunId: "run:1" }]
+                        : [],
                   subagents:
                     state === "delegated_work" || state === "delegated-work-partial"
                       ? [{ id: "task:running", origin: "app_owned", status: "running" }]
@@ -973,7 +1030,7 @@ it.effect.each([
             threadId,
             summary: "SUP-1047 belongs to Imani Okafor.",
             // Only a whole-turn rewind forgets the delegation itself.
-            wholeTurn: state === "delegated_work",
+            wholeTurn: state === "delegated_work" || state === "restarted",
           })
           .pipe(Effect.result);
       }).pipe(Effect.provide(Layer.merge(layerTest, ThreadCommandExecutor.layer)));

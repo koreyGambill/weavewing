@@ -44,30 +44,22 @@ export function isReactionOnlyAssistantText(text: string, streaming = false): bo
   return text.trim().length > 0 && parsed.body.length === 0;
 }
 
-type TurnRun = Pick<
-  OrchestrationV2Run,
-  "id" | "userMessageId" | "inputMessageIds" | "contextRewindOfRunId" | "restartContinuationOfRunId"
->;
-
-/** The run whose turn this run goes on with, after a context rewind or a restart of Weavewing. */
-export const continuedRunId = (
-  run: Pick<OrchestrationV2Run, "contextRewindOfRunId" | "restartContinuationOfRunId">,
-) => run.contextRewindOfRunId ?? run.restartContinuationOfRunId;
-
 /**
- * The messages a turn has read, in delivery order. Where a turn goes on in another run, the
- * provider still holds the messages of the runs before with their numbers, so they come first.
+ * The messages a turn has read, in delivery order. A turn goes on in a new run after its agent
+ * rewinds its context, and the messages of the runs before keep their numbers there.
  */
-export function turnInputMessageIds<Run extends TurnRun>(
-  run: Run,
-  runs: ReadonlyArray<Run>,
-): ReadonlyArray<MessageId> {
+export function turnInputMessageIds<
+  Run extends Pick<
+    OrchestrationV2Run,
+    "id" | "userMessageId" | "inputMessageIds" | "contextRewindOfRunId"
+  >,
+>(run: Run, runs: ReadonlyArray<Run>): ReadonlyArray<MessageId> {
   const chain = [run];
-  for (let source = continuedRunId(run); source !== undefined;) {
+  for (let source = run.contextRewindOfRunId; source !== undefined;) {
     const previous = runs.find(({ id }) => id === source);
     if (previous === undefined || chain.includes(previous)) break;
     chain.unshift(previous);
-    source = continuedRunId(previous);
+    source = previous.contextRewindOfRunId;
   }
   return chain.flatMap(({ inputMessageIds, userMessageId }) =>
     inputMessageIds?.length ? inputMessageIds : [userMessageId],

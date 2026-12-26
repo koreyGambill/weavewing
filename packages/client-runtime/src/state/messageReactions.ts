@@ -27,7 +27,6 @@ type MessageRun = Pick<
   | "status"
   | "mergedIntoRunId"
   | "contextRewindOfRunId"
-  | "restartContinuationOfRunId"
 >;
 
 export interface MessageRow {

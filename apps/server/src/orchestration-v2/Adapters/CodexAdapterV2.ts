@@ -55,6 +55,7 @@ import {
   MessageId,
   ThreadId,
 } from "@weave/contracts";
+import { numberedTurnOrigins } from "@weave/shared/messageReactions";
 import { SKILL_MENTION_PATTERN } from "@weave/shared/composerInlineTokens";
 import { AgentScope } from "@weave/shared/AgentScope";
 import * as HostProcess from "@weave/shared/HostProcess";
@@ -1406,6 +1407,8 @@ interface CodexTurnRewindRecord {
   sentInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput> | undefined;
   readonly steerInputs: Array<CodexSchema.V2TurnStartParams__UserInput>;
   pendingSteers: number;
+  /** A message with a number of its own joined the turn. */
+  numberedSteer: boolean;
   toolCalls: number;
   toolOutputChars: number;
   compacted: boolean;
@@ -1648,9 +1651,6 @@ const CODEX_DIRECT_ONLY_WEAVE_TOOLS = [
 
 // Steer inputs a rewind will hold in memory to resend; a turn steered more often cannot rewind.
 const CODEX_REWIND_MAX_STEER_INPUTS = 32;
-
-// The header of a message that replies name by its number.
-const NUMBERED_TURN_ORIGIN = '<weave_origin n="';
 
 // Items that are not tool calls; every other item a turn completes is one a rewind removes.
 const CODEX_NON_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
@@ -2939,6 +2939,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     sentInput: input.sentInput,
                     steerInputs: [],
                     pendingSteers: 0,
+                    numberedSteer: false,
                     toolCalls: 0,
                     toolOutputChars: 0,
                     compacted: false,
@@ -8804,13 +8805,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     return yield* refuse("message_not_rebuildable");
                   }
                   // A finished run no longer lists its steers, so the next run would reuse the number.
-                  if (
-                    record.steerInputs.some(
-                      (item) => item.type === "text" && item.text.startsWith(NUMBERED_TURN_ORIGIN),
-                    )
-                  ) {
-                    return yield* refuse("numbered_steer");
-                  }
+                  if (record.numberedSteer) return yield* refuse("numbered_steer");
                   if (record.toolCalls === 0) return yield* refuse("nothing_to_remove");
                   if (record.toolOutputChars < CONTEXT_REWIND_MIN_REMOVED_CHARS) {
                     return yield* refuse("too_small");
@@ -9268,6 +9263,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       if (rewind === undefined) return;
                       rewind.pendingSteers -= 1;
                       if (!Exit.isSuccess(exit)) return;
+                      if (numberedTurnOrigins([turnInput.message]).length > 0)
+                        rewind.numberedSteer = true;
                       // Past the cap the turn cannot be resent whole, so a rewind refuses it.
                       if (
                         rewind.steerInputs.length + codexInput.length >
