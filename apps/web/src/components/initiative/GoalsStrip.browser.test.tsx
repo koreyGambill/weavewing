@@ -3801,6 +3801,22 @@ it.effect("tells checked fixes from claimed ones, and current evidence from what
   }),
 );
 
+it.effect("stops promising phases once a goal nobody worked on is dropped", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.otherId));
+      const promise = page.getByText(/^No work yet\. Phases appear here/);
+      await expect.element(promise).toBeVisible();
+      await goalAction("Other goal", "Drop");
+      await expect
+        .element(page.getByText("No agent's work was recorded for this goal."))
+        .toBeVisible();
+      await expect.element(promise).not.toBeInTheDocument();
+    });
+  }),
+);
+
 it.effect("reads an open goal's phases again for a report, and when the arc's lead waits", () =>
   Effect.gen(function* () {
     using fixture = yield* setup();
