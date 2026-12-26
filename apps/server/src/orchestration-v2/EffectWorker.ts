@@ -146,6 +146,8 @@ export const layerExecutor: Layer.Layer<
     ) {
       const { threadId } = effect;
       if (!isGoalLookThread(threadId) || (yield* isLookAwaited(sql, threadId))) return false;
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+      if (ThreadManagementService.latestActiveRun({ runs })?.id !== runId) return true;
       yield* threads.dispatch({
         type: "run.interrupt",
         commandId: CommandId.make(`${effect.id}:stale-look`),
@@ -166,6 +168,13 @@ export const layerExecutor: Layer.Layer<
           threadId: effect.threadId,
           runId,
           willRetry,
+          ...(isGoalLookThread(effect.threadId)
+            ? {
+                mayOpen: isLookAwaited(sql, effect.threadId).pipe(
+                  Effect.orElseSucceed(() => false),
+                ),
+              }
+            : {}),
         })
         .pipe(
           Effect.catchCauseIf(
@@ -199,6 +208,8 @@ export const layerExecutor: Layer.Layer<
               ),
           ),
         );
+      // The check can end while the agent is prepared. The start then stopped short of it.
+      yield* endedStaleLook(effect, runId);
     });
     return OrchestrationEffectExecutorV2.of({
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {

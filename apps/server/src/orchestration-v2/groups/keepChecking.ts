@@ -275,6 +275,12 @@ function settle(
   };
 }
 
+const withAnswer = (
+  { answers }: GoalKeepChecking,
+  { look }: GoalPendingLook,
+  said: Omit<GoalLookAnswer, "look">,
+) => [...answers, { ...said, look }].slice(-MAX_GOAL_LOOK_ANSWERS);
+
 const askedLook = (clock: CheckingClock, freshId: () => string): GoalPendingLook => ({
   id: freshId(),
   look: "first",
@@ -299,7 +305,9 @@ export function decideChecking(input: {
   if (actor.kind !== "user") return new GroupError({ reason: "checking-user-only" });
   if (command.type === "group.keep-checking") {
     if (goal.status !== "done") return new GroupError({ reason: "checking-goal-not-done" });
-    const { promise, look, results, until } = command;
+    const { promise, look, results, until, changes } = command;
+    if (changes !== undefined && (current?.id !== changes || current.state === "paused"))
+      return new GroupError({ reason: "checking-replaced" });
     if (until < clock.day) return new GroupError({ reason: "checking-until-past" });
     if (results !== undefined && resultsTarget === undefined)
       return new GroupError({ reason: "checking-results-missing" });
@@ -378,7 +386,18 @@ export function planLook(
       const start = { ...pending, startedAt: clock.now };
       return { kind: "changed", next: { ...current, pending: start }, start };
     }
-    settled = settle(current, pending, "unsure", clock.now, freshId);
+    const sentence =
+      pending.startedAt === undefined
+        ? "No agent looked in time."
+        : "The agent gave no answer in time.";
+    const answers = withAnswer(current, pending, {
+      lookId: pending.id,
+      at: clock.now,
+      verdict: "unsure",
+      sentence,
+      evidence: [],
+    });
+    settled = settle({ ...current, answers }, pending, "unsure", clock.now, freshId);
   }
   const { next } = settled;
   // A red goal is looked at past the end, so a failure does not just disappear.
@@ -402,7 +421,7 @@ export function recordLookAnswer(
   if (current === undefined || look?.id !== said.lookId || look.startedAt === undefined)
     return { kind: "late" };
   if (isOverLimit(look.startedAt, said.at)) return { kind: "late" };
-  const answers = [...current.answers, { ...said, look: look.look }].slice(-MAX_GOAL_LOOK_ANSWERS);
+  const answers = withAnswer(current, look, said);
   return {
     kind: "recorded",
     ...settle({ ...current, answers }, look, said.verdict, said.at, freshId),
