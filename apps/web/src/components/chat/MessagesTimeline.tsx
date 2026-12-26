@@ -162,6 +162,7 @@ import type { AnswerPassage } from "@weave/shared/answerPassages";
 import { ThreadAnswerReply } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
 import { readThreadShell, useQuietThreadVisibleTurnItems } from "~/state/entities";
+import { useStartedThreadRef } from "~/state/startedThread";
 import { toggleAnswerDiscussion, useTrackedAnswerDraft } from "../answers/trackedAnswerDraft";
 import { focusNearestComposer } from "../waiting/waitingItemComposer";
 import {
@@ -1056,7 +1057,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     wokenQuestionAt,
   });
   const visibleRows = useStableRows(rawRows, listIdentityKey);
-  const trackedAsks = useTrackedAsks(citationThreadRef);
+  const trackedAsks = useTrackedAsks(useStartedThreadRef(citationThreadRef));
   const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
   const answerPassages = citationThreadRef
     ? matchVisibleAnswerPassages(visibleRows, trackedAsks, citationThreadRef.threadId)

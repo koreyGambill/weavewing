@@ -122,6 +122,7 @@ import {
   type ThemeColorRole,
 } from "../../themePalette";
 import { useThreadRelationshipShells, useThreadTitles } from "../../state/entities";
+import { useStartedThreadRef } from "../../state/startedThread";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
 import { SurfaceIcon, surfaceTitle, type TileSurfaceActions } from "../SurfaceTabContent";
@@ -1031,7 +1032,7 @@ export function ThreadTileWorkspace(props: {
     return keys ? `${label} · ${keys}` : label;
   };
   // Side chats are usually this thread's children, so its relationship shells name their tabs.
-  const relationshipShells = useThreadRelationshipShells(props.threadRef);
+  const relationshipShells = useThreadRelationshipShells(useStartedThreadRef(props.threadRef));
   const sideChatRef = (threadId: ThreadId) =>
     scopeThreadRef(props.threadRef.environmentId, threadId);
   const surfaceThreadTitles = useThreadTitles(
