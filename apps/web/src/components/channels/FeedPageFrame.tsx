@@ -9,6 +9,8 @@ import { htmlRenderFontFace } from "../../lib/htmlRenderFont";
 import { observeResize } from "../../lib/observeResize";
 import { documentMarkupPolicy } from "../files/DocumentPages";
 
+const MIN_PAGE_ZOOM = 0.6;
+const PAGE_GUTTER = 16;
 const LINK_ATTRIBUTE = "data-weave-href";
 const XLINK = "http://www.w3.org/1999/xlink";
 
@@ -17,12 +19,12 @@ const XLINK = "http://www.w3.org/1999/xlink";
  * address only as data, so nothing but the app can follow it, and only once the reader agrees.
  */
 function feedPageMarkup(source: string): string {
-  // Read back within the parser's own inert document: moved into the app's, media in it would load.
-  const body = DOMPurify.sanitize(source, {
+  const markup = DOMPurify.sanitize(source, {
     ...documentMarkupPolicy,
     FORBID_TAGS: documentMarkupPolicy.FORBID_TAGS.filter((tag) => tag !== "a"),
-    RETURN_DOM: true,
   });
+  // A parsed document is inert. In the app's own document, media in the markup would load.
+  const { body } = new DOMParser().parseFromString(`<body>${markup}`, "text/html");
   for (const link of body.querySelectorAll("a")) {
     const address = link.getAttribute("href") ?? link.getAttributeNS(XLINK, "href") ?? "";
     for (const name of link.getAttributeNames()) {
@@ -50,7 +52,12 @@ function watchPage(
   const page = frame.contentDocument;
   if (!page) return () => undefined;
   const root = page.documentElement;
-  const measure = () =>
+  const measure = () => {
+    // A page drawn for more room shrinks to fit, since a cut-off figure would read as a whole one.
+    root.style.zoom = "1";
+    const overflows = root.scrollWidth > root.clientWidth;
+    const fit = root.clientWidth / (root.scrollWidth + PAGE_GUTTER);
+    root.style.zoom = overflows ? String(Math.max(MIN_PAGE_ZOOM, fit)) : "1";
     onHeight(
       Math.ceil(
         root.scrollHeight > root.clientHeight
@@ -58,6 +65,7 @@ function watchPage(
           : root.getBoundingClientRect().height,
       ),
     );
+  };
   const openLink = (event: Event) => {
     const address = (event.target as Element | null)
       ?.closest?.(`[${LINK_ATTRIBUTE}]`)

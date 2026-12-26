@@ -1,8 +1,6 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
 import * as NodeFSP from "node:fs/promises";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A browser test command, outside any Effect runtime.
 import * as NodeDgram from "node:dgram";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A browser test command, outside any Effect runtime.
 import * as NodeNet from "node:net";
 import * as NodeZlib from "node:zlib";
 

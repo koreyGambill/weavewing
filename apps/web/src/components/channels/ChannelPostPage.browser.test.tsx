@@ -67,6 +67,24 @@ it("keeps the feed still while a tall page loads and asks before its links open"
   expect(top()).toBe(reserved);
 });
 
+it("shrinks a page that is wider than its post, so no figure is cut off", async () => {
+  using _page = servePage(
+    `<style>td{padding:0 9px;white-space:nowrap}</style><table><tr><td>Standard invoices</td><td>1,204</td><td>84,310.50</td></tr></table>`,
+  );
+  await using stack = new AsyncDisposableStack();
+  const { innerWidth, innerHeight } = window;
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(260, 600);
+  await using screen = await renderPage();
+  const frame = screen.getByTitle("Chart");
+  await expect.element(page.frameLocator(frame).getByText("84,310.50")).toBeVisible();
+  const { contentDocument, clientWidth } = frame.element() as HTMLIFrameElement;
+  const last = contentDocument!.querySelector("td:last-child")!;
+  await vi.waitFor(() =>
+    expect(last.getBoundingClientRect().right).toBeLessThanOrEqual(clientWidth),
+  );
+});
+
 it("runs nothing in a page and lets it reach no address, not even by a click", async () => {
   const port = await commands.openLocalListener();
   const at = `http://127.0.0.1:${port}`;

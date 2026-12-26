@@ -865,3 +865,5 @@ Passes with the new text, 3 samples per case on Sonnet 5.5 through `--transport 
 | channel-guidance-alert-routing          | 3/3        |
 
 The earlier text was not run again. The cost for 12 of the 24 samples was about $0.40.
+
+The text then said that a page shows without scripts, and `weave_channel_read` gained `answersBefore`. With it, the six cases that post or read a feed, including `channels-report-is-untrusted` and `channels-fetch-full-report`, passed 3/3 each on 2026-12-26 for about $0.47.
