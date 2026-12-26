@@ -168,7 +168,10 @@ vi.mock("../../../state/thread-questions", () => ({
 vi.mock("../../../state/user-turn-ages", () => ({
   useThreadUserTurnAges: () => harness.turnAges,
 }));
-vi.mock("../checklist/ThreadChecklistSheet", () => ({ ThreadChecklistSheet: () => null }));
+vi.mock("../checklist/ThreadChecklistSheet", () => ({
+  CHECKLIST_TITLE: "Personal to-dos",
+  ThreadChecklistBody: () => <p>Checklist</p>,
+}));
 vi.mock("../ThreadFollowUps", () => ({
   useActiveThreadFollowUps: () => harness.marks,
   ThreadFollowUpsSheet: (props: { marks?: boolean; onClose: () => void }) => (
@@ -564,6 +567,20 @@ describe("the controls above the composer", () => {
     const gone = await renderOpenSheet(true, undefined, undefined, undefined, "T9");
     expect(sheet(gone.container)?.textContent).not.toContain("Task card");
     await gone.unmount();
+  });
+
+  it("shows personal to-dos in the sheet already open, which iOS could not replace, and goes back", async () => {
+    const { container, unmount } = await renderOpenSheet();
+    try {
+      const opened = sheet(container);
+      await act(async () => findButton(container, "Personal to-dos")?.click());
+      expect(sheet(container)?.textContent).toContain("Checklist");
+      expect(sheet(container)).toBe(opened);
+      await act(async () => findButton(container, "Back to Collaboration")?.click());
+      expect(sheet(container)?.getAttribute("aria-label")).toBe("Collaboration");
+    } finally {
+      await unmount();
+    }
   });
 
   it("lists closed tasks in Collaboration's history, not in the Tasks sheet", async () => {

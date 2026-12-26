@@ -7,6 +7,8 @@ import {
   createLucideIcon,
   CalendarClockIcon,
   CalendarDaysIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
   FileDiffIcon,
   FolderTreeIcon,
   GitBranchIcon,
@@ -123,8 +125,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  // Below md the nav is an icon rail; searching expands it over the page.
-  const [compactSearchOpen, setCompactSearchOpen] = useState(false);
+  // On a narrow page the nav is an icon rail that opens over the page, with names or to search.
+  const [compactMenu, setCompactMenu] = useState<"closed" | "names" | "search">("closed");
+  const isCompactMenuOpen = compactMenu !== "closed";
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const searchableItems = useAvailableSettingsSearchItems();
   const results = searchSettings(query, searchableItems, m);
@@ -168,7 +171,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       }
 
       event.preventDefault();
-      setCompactSearchOpen(true);
+      setCompactMenu("search");
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
     };
@@ -178,10 +181,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- focuses the search input DOM node after the compact search opens
   useEffect(() => {
-    if (compactSearchOpen) searchInputRef.current?.focus();
-  }, [compactSearchOpen]);
+    if (compactMenu === "search") searchInputRef.current?.focus();
+  }, [compactMenu]);
 
   const handleSectionClick = (to: SettingsPath) => {
+    setCompactMenu("closed");
     void navigate({
       to,
       hash: "",
@@ -196,7 +200,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   };
   const handleSearchResultClick = (item: SettingsSearchItem) => {
     clearSearch();
-    setCompactSearchOpen(false);
+    setCompactMenu("closed");
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
     if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
@@ -242,19 +246,46 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     <nav
       {...navArea}
       role="navigation"
+      // Only focus moving elsewhere closes the menu: a tap on a section may leave focus nowhere,
+      // and closing before the click would move the section away from under it.
+      onBlur={(event) => {
+        if (
+          !isSearching &&
+          event.relatedTarget instanceof Node &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          setCompactMenu("closed");
+        }
+      }}
       className={cn(
         "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground @max-2xl/settings:w-14",
-        compactSearchOpen &&
+        isCompactMenuOpen &&
           "@max-2xl/settings:absolute @max-2xl/settings:inset-y-0 @max-2xl/settings:start-0 @max-2xl/settings:z-10 @max-2xl/settings:w-full",
       )}
     >
       <SidebarContent className="overflow-x-hidden">
         <SidebarGroup>
           <div className="flex flex-col gap-2">
+            <SidebarMenu className="@2xl/settings:hidden">
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  aria-expanded={isCompactMenuOpen}
+                  onClick={() => {
+                    clearSearch();
+                    setCompactMenu(isCompactMenuOpen ? "closed" : "names");
+                  }}
+                >
+                  {isCompactMenuOpen ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
+                  <span className={cn("truncate", !isCompactMenuOpen && "sr-only")}>
+                    {gt("Settings sections")}
+                  </span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
             <div
               className={cn(
                 "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                !compactSearchOpen && "@max-2xl/settings:hidden",
+                !isCompactMenuOpen && "@max-2xl/settings:hidden",
               )}
             >
               <SearchIcon className="size-4 shrink-0 text-sidebar-muted-foreground/80" />
@@ -269,10 +300,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   setActiveResultIndex(0);
                 }}
                 onKeyDown={handleSearchKeyDown}
-                onFocus={() => setCompactSearchOpen(true)}
-                onBlur={() => {
-                  if (!isSearching) setCompactSearchOpen(false);
-                }}
+                onFocus={() => setCompactMenu("search")}
                 placeholder={gt("Search")}
                 aria-label={gt("Search settings")}
                 role="combobox"
@@ -350,12 +378,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
               </SidebarMenu>
             ) : (
               <div className="flex flex-col gap-4">
-                {compactSearchOpen ? null : (
+                {isCompactMenuOpen ? null : (
                   <SidebarMenu className="@2xl/settings:hidden">
                     <SidebarMenuItem>
                       <SidebarMenuButton
                         aria-label={gt("Search settings")}
-                        onClick={() => setCompactSearchOpen(true)}
+                        onClick={() => setCompactMenu("search")}
                       >
                         <SearchIcon />
                       </SidebarMenuButton>
@@ -374,7 +402,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                           "px-2 text-xs font-medium text-sidebar-muted-foreground/80",
                           group.headingHidden
                             ? "sr-only"
-                            : !compactSearchOpen && "@max-2xl/settings:sr-only",
+                            : !isCompactMenuOpen && "@max-2xl/settings:sr-only",
                         )}
                       >
                         {m(group.heading)}
@@ -397,7 +425,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   <span
                                     className={cn(
                                       "truncate",
-                                      !compactSearchOpen && "@max-2xl/settings:sr-only",
+                                      !isCompactMenuOpen && "@max-2xl/settings:sr-only",
                                     )}
                                   >
                                     {m(SETTINGS_SECTION_LABELS[to])}

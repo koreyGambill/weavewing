@@ -1,0 +1,559 @@
+import {
+  LibraryError,
+  type LibraryEntry,
+  type LibraryKind,
+  type LibrarySearchInput,
+  type LibrarySearchResult,
+  MessageId,
+  ThreadId,
+} from "@weave/contracts";
+import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
+import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import { fileBasename } from "@weave/shared/path";
+import * as Arr from "effect/Array";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "../config.ts";
+import { readPageText } from "../htmlRender/pageText.ts";
+import { unreachableRunMessageCondition } from "../orchestration-v2/messageSearchIndex.ts";
+import * as LinkIndex from "./LinkIndex.ts";
+
+const DEFAULT_LIMIT = 50;
+/** Searchable text kept per document or page. */
+const MAX_TEXT_CHARS = 20_000;
+const READ_CONCURRENCY = 8;
+/** Bound values per lookup, well under SQLite's limit. */
+const LOOKUP_ROWS = 500;
+/** Mentions one request looks back over, matching or not, so it never holds a reader for long. */
+export const MentionsPerRequest = Context.Reference(
+  "weave/threadWorkspace/LibrarySearch/MentionsPerRequest",
+  { defaultValue: () => 2_000 },
+);
+/** Matching mentions looked up per request at most. */
+const MATCH_ROWS = 1_000;
+/** How long a search waits for files still being read before it answers with what it has. */
+const ANSWER_WITHIN = "150 millis";
+/** Thread ids worked through before other requests get a turn. */
+const SEGMENT_ROWS = 250;
+
+const WORKSPACE_FILE = /^[a-f0-9]{64}\.json$/;
+const PAGE_FILE = /-html\.html$/;
+
+const WEB_KINDS = ["github", "linear", "slack", "notion", "web"];
+const PICTURE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"];
+
+const isPicturePath = (target: string) =>
+  PICTURE_EXTENSIONS.some((extension) => target.toLowerCase().endsWith(`.${extension}`));
+
+export class LibrarySearch extends Context.Service<
+  LibrarySearch,
+  {
+    /**
+     * What agents made or pointed to in any thread the connection may read, newest first, without
+     * mentions only a subagent or side chat made. It answers before every file is read, and says so.
+     * One request looks back over a limited number of mentions, and the next may repeat a key.
+     */
+    readonly search: (
+      input: LibrarySearchInput,
+    ) => Effect.Effect<LibrarySearchResult, LibraryError>;
+  }
+>()("weave/threadWorkspace/LibrarySearch") {}
+
+/** A document or page as its file holds it, before its thread is known to be readable. */
+interface MadeItem {
+  readonly key: string;
+  readonly kind: "artifact" | "page";
+  readonly title: string;
+  readonly at: string;
+  /** Lowercase title and text. */
+  readonly text: string;
+  readonly threadId?: string;
+  readonly artifactId?: string;
+  readonly attachmentId?: string;
+}
+
+interface CachedFile {
+  readonly stamp: string;
+  readonly items: ReadonlyArray<MadeItem>;
+}
+
+const StoredArtifacts = Schema.fromJsonString(
+  Schema.Struct({
+    workspace: Schema.Struct({
+      threadId: Schema.String,
+      artifacts: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            versions: Schema.Array(
+              Schema.Struct({
+                title: Schema.String,
+                content: Schema.String,
+                createdAt: Schema.String,
+              }),
+            ),
+          }),
+        ),
+      ),
+    }),
+  }),
+);
+const decodeStoredArtifacts = Schema.decodeUnknownEffect(StoredArtifacts);
+
+const Cursor = Schema.fromJsonString(
+  Schema.Struct({
+    /** Everything newer was returned or passed over, and so were documents and pages of this time. */
+    at: Schema.String,
+    /** The last mention of this time that was. */
+    id: Schema.Number,
+  }),
+);
+type Cursor = typeof Cursor.Type;
+const decodeCursor = Schema.decodeUnknownOption(Cursor);
+const encodeCursor = Schema.encodeSync(Cursor);
+
+const newestFirst = (
+  left: { readonly at: string; readonly key: string },
+  right: { readonly at: string; readonly key: string },
+) =>
+  left.at === right.at
+    ? left.key < right.key
+      ? 1
+      : left.key > right.key
+        ? -1
+        : 0
+    : left.at < right.at
+      ? 1
+      : -1;
+
+interface Mention {
+  readonly id: number;
+  readonly key: string;
+  readonly kind: string;
+  readonly target: string;
+  readonly line: number | null;
+  readonly endLine: number | null;
+  readonly at: string;
+  readonly threadId: string;
+  readonly messageId: string;
+}
+
+interface ThreadRow {
+  readonly id: string;
+  readonly title: string;
+  readonly glyphSeed: number | null;
+  /** A subagent thread or side chat, whose own mentions stay out as in Links. */
+  readonly hidden: number;
+}
+
+/** A file goes by its folder too, since names such as index.ts repeat; a link leaves its protocol out. */
+const mentionTitle = ({ kind, target }: Mention) =>
+  kind !== "file"
+    ? target.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "")
+    : isPicturePath(target)
+      ? fileBasename(target)
+      : target.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
+
+const mentionEntry = (mention: Mention, thread: ThreadRow): LibraryEntry => ({
+  key: mention.key,
+  kind: mention.kind !== "file" ? "link" : isPicturePath(mention.target) ? "picture" : "file",
+  title: mentionTitle(mention),
+  at: mention.at,
+  threadId: ThreadId.make(mention.threadId),
+  threadTitle: thread.title,
+  messageId: MessageId.make(mention.messageId),
+  target: mention.target,
+  ...(mention.line === null
+    ? {}
+    : {
+        range: {
+          line: mention.line,
+          ...(mention.endLine === null ? {} : { endLine: mention.endLine }),
+        },
+      }),
+  ...(thread.glyphSeed === null ? {} : { glyphSeed: thread.glyphSeed }),
+});
+
+const likePattern = (query: string) =>
+  `%${query.toLowerCase().replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+
+const segmentOf = (item: MadeItem) =>
+  item.attachmentId === undefined ? null : threadSegmentOfAttachmentId(item.attachmentId);
+
+const make = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
+  const sql = yield* SqlClient.SqlClient;
+  const links = yield* LinkIndex.LinkIndex;
+  const workspacesDir = path.join(config.stateDir, "thread-workspaces");
+  const files = new Map<string, CachedFile>();
+  const threadsBySegment = new Map<string, string | null>();
+
+  const readArtifacts = Effect.fn("LibrarySearch.readArtifacts")(function* (file: string) {
+    const { workspace } = yield* fs
+      .readFileString(file)
+      .pipe(Effect.flatMap(decodeStoredArtifacts));
+    return (workspace.artifacts ?? []).flatMap((artifact): ReadonlyArray<MadeItem> => {
+      const latest = artifact.versions.at(-1);
+      return latest === undefined
+        ? []
+        : [
+            {
+              key: `artifact:${workspace.threadId}:${artifact.id}`,
+              kind: "artifact",
+              title: latest.title,
+              at: latest.createdAt,
+              text: `${latest.title}\n${latest.content.slice(0, MAX_TEXT_CHARS)}`.toLowerCase(),
+              threadId: workspace.threadId,
+              artifactId: artifact.id,
+            },
+          ];
+    });
+  });
+
+  const readPage = Effect.fn("LibrarySearch.readPage")(function* (file: string, at: string) {
+    const attachmentId = path.basename(file, ".html");
+    const page = readPageText(yield* fs.readFileString(file));
+    return [
+      {
+        key: `page:${attachmentId}`,
+        kind: "page",
+        title: page.title,
+        at,
+        text: `${page.title}\n${page.text.slice(0, MAX_TEXT_CHARS)}`.toLowerCase(),
+        attachmentId,
+      },
+    ] satisfies ReadonlyArray<MadeItem>;
+  });
+
+  /** Reads what is new or changed, the newest file first, and forgets what is gone. */
+  const refresh = Effect.fn("LibrarySearch.refresh")(function* () {
+    const folders = [
+      { directory: workspacesDir, pattern: WORKSPACE_FILE, read: readArtifacts },
+      { directory: config.attachmentsDir, pattern: PAGE_FILE, read: readPage },
+    ];
+    const found = yield* Effect.forEach(folders, ({ directory, pattern, read }) =>
+      fs.readDirectory(directory).pipe(
+        Effect.orElseSucceed(() => []),
+        Effect.map((names) =>
+          names
+            .filter((name) => pattern.test(name))
+            .map((name) => ({ file: path.join(directory, name), read })),
+        ),
+      ),
+    ).pipe(Effect.map((lists) => lists.flat()));
+    const present = new Set(found.map(({ file }) => file));
+    for (const file of files.keys()) if (!present.has(file)) files.delete(file);
+    const changed = (yield* Effect.forEach(
+      found,
+      Effect.fnUntraced(function* ({ file, read }) {
+        const info = yield* fs.stat(file).pipe(Effect.option);
+        if (Option.isNone(info)) return [];
+        const modified = Option.match(info.value.mtime, {
+          onNone: () => DateTime.makeUnsafe(0),
+          onSome: DateTime.fromDateUnsafe,
+        });
+        const stamp = `${modified.epochMilliseconds}:${info.value.size}`;
+        return files.get(file)?.stamp === stamp ? [] : [{ file, read, modified, stamp }];
+      }),
+      { concurrency: READ_CONCURRENCY },
+    ))
+      .flat()
+      .toSorted(
+        (left, right) => right.modified.epochMilliseconds - left.modified.epochMilliseconds,
+      );
+    yield* Effect.forEach(
+      changed,
+      ({ file, read, modified, stamp }) => {
+        const leaveOut = (cause: unknown) =>
+          Effect.as(
+            Effect.logWarning("Left an unreadable file out of the library.", { file, cause }),
+            [],
+          );
+        // Not every cause: an interrupted read must not remember the file as empty.
+        return read(file, DateTime.formatIso(modified)).pipe(
+          Effect.catch(leaveOut),
+          Effect.catchDefect(leaveOut),
+          Effect.tap((items) => Effect.sync(() => files.set(file, { stamp, items }))),
+        );
+      },
+      { concurrency: READ_CONCURRENCY, discard: true },
+    );
+  });
+
+  /** Names the thread of each page. Older ids that several threads share name none. */
+  const resolveSegments = Effect.fn("LibrarySearch.resolveSegments")(function* () {
+    const unknown = new Set(
+      [...files.values()]
+        .flatMap((file) => file.items)
+        .flatMap((item) => segmentOf(item) ?? [])
+        .filter((segment) => !threadsBySegment.has(segment)),
+    );
+    if (unknown.size === 0) return;
+    const rows = yield* sql<{ readonly id: string }>`
+      SELECT thread_id AS id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+    `.pipe(NodeSqliteClient.readOnly);
+    const owners = new Map<string, Set<string>>();
+    for (const chunk of Arr.chunksOf(rows, SEGMENT_ROWS)) {
+      for (const { id } of chunk)
+        for (const segment of attachmentOwnerSegments(id))
+          if (segment !== null && unknown.has(segment))
+            owners.set(segment, (owners.get(segment) ?? new Set()).add(id));
+      yield* Effect.yieldNow;
+    }
+    for (const segment of unknown) {
+      const [owner, ...others] = owners.get(segment) ?? [];
+      threadsBySegment.set(segment, owner === undefined || others.length > 0 ? null : owner);
+    }
+  });
+
+  /** One at a time: a search joins the reading under way instead of starting its own. */
+  const reading = yield* Ref.make<Deferred.Deferred<void, LibraryError> | null>(null);
+  let readOnce = false;
+  /** A search was told to ask again, and whether a reading has finished for it since. */
+  let owed: "no" | "reading" | "ready" = "no";
+  const scope = yield* Effect.scope;
+  const readFiles = Effect.uninterruptible(
+    Effect.gen(function* () {
+      const done = yield* Deferred.make<void, LibraryError>();
+      const running = yield* Ref.modify(reading, (current) =>
+        current === null ? [null, done] : [current, current],
+      );
+      if (running !== null) return running;
+      yield* refresh().pipe(
+        Effect.andThen(resolveSegments()),
+        Effect.map(() => {
+          readOnce = true;
+          if (owed === "reading") owed = "ready";
+        }),
+        Effect.tapCause((cause) =>
+          Effect.logWarning("Could not read the library's files.", { cause }),
+        ),
+        Effect.mapError((cause) => new LibraryError({ reason: "query", cause })),
+        Effect.onExit((exit) =>
+          Ref.set(reading, null).pipe(Effect.andThen(Deferred.done(done, exit))),
+        ),
+        Effect.interruptible,
+        Effect.forkIn(scope),
+      );
+      return done;
+    }),
+  );
+
+  /** Whether a first page has every file. Later pages go on with what the first one had. */
+  const filesRead = Effect.fn("LibrarySearch.filesRead")(function* (firstPage: boolean) {
+    if (!firstPage && readOnce) return true;
+    // On a slow disk each new reading would come too late again, so the one that was owed counts.
+    const ready = owed === "ready";
+    const done = yield* readFiles;
+    if (!firstPage) return yield* Effect.as(Deferred.await(done), true);
+    const inTime = Option.isSome(
+      yield* Deferred.await(done).pipe(Effect.timeoutOption(ANSWER_WITHIN)),
+    );
+    owed = inTime || ready ? "no" : "reading";
+    return inTime || ready;
+  });
+
+  /** The threads among `ids` that the connection may read. */
+  const threadsById = Effect.fn("LibrarySearch.threadsById")(function* (
+    ids: ReadonlyArray<string>,
+  ) {
+    const rows = yield* Effect.forEach(Arr.chunksOf([...new Set(ids)], LOOKUP_ROWS), (chunk) =>
+      sql<ThreadRow>`
+        SELECT threads.thread_id AS id, threads.title,
+          json_extract(threads.payload_json, '$.glyphSeed') AS "glyphSeed",
+          (json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+            OR json_extract(threads.payload_json, '$.lineage.sideChat') IS 1) AS hidden
+        FROM orchestration_v2_projection_threads AS threads
+        JOIN projection_projects AS projects ON projects.project_id = threads.project_id
+        WHERE threads.thread_id IN ${sql.in(chunk)}
+          AND threads.deleted_at IS NULL
+          AND projects.deleted_at IS NULL
+      `.pipe(NodeSqliteClient.readOnly),
+    );
+    return new Map(rows.flat().map((row) => [row.id, row]));
+  });
+
+  /** Documents and pages older than `before`, back to `until`; `more` if some did not fit. */
+  const madeItems = Effect.fn("LibrarySearch.madeItems")(function* (
+    kinds: ReadonlySet<LibraryKind>,
+    query: string,
+    before: string | null,
+    until: string,
+    limit: number,
+  ) {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const candidates = [...files.values()]
+      .flatMap((file) => file.items)
+      .flatMap((item) => {
+        const threadId = item.threadId ?? threadsBySegment.get(segmentOf(item) ?? "") ?? null;
+        return threadId === null ||
+          !kinds.has(item.kind) ||
+          item.at < until ||
+          (before !== null && item.at >= before)
+          ? []
+          : [{ ...item, threadId }];
+      })
+      .toSorted(newestFirst);
+    const entries: LibraryEntry[] = [];
+    for (const chunk of Arr.chunksOf(candidates, LOOKUP_ROWS)) {
+      const threads = yield* threadsById(chunk.map(({ threadId }) => threadId));
+      for (const item of chunk) {
+        const thread = threads.get(item.threadId);
+        if (thread === undefined) continue;
+        // A page never ends between two of the same time.
+        if (entries.length > limit && entries.at(-1)?.at !== item.at)
+          return { entries, more: true };
+        const threadTitle = thread.title.toLowerCase();
+        if (!words.every((word) => item.text.includes(word) || threadTitle.includes(word)))
+          continue;
+        entries.push({
+          key: item.key,
+          kind: item.kind,
+          title: item.title,
+          at: item.at,
+          threadId: ThreadId.make(item.threadId),
+          threadTitle: thread.title,
+          ...(thread.glyphSeed === null ? {} : { glyphSeed: thread.glyphSeed }),
+          ...(item.artifactId === undefined ? {} : { artifactId: item.artifactId }),
+          ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }),
+        });
+      }
+    }
+    return { entries, more: false };
+  });
+
+  /** The matches among the next mentions older than `after`, and the last one looked at if more follow. */
+  const mentioned = Effect.fn("LibrarySearch.mentioned")(function* (
+    kinds: ReadonlySet<LibraryKind>,
+    query: string,
+    after: Cursor | null,
+  ) {
+    const isPicture = sql.or(
+      PICTURE_EXTENSIONS.map((extension) => sql`lower(target) LIKE ${`%.${extension}`}`),
+    );
+    const wanted = [
+      ...(kinds.has("link") ? [sql.in("kind", WEB_KINDS)] : []),
+      ...(kinds.has("picture") ? [sql`(kind = 'file' AND ${isPicture})`] : []),
+      ...(kinds.has("file") ? [sql`(kind = 'file' AND NOT ${isPicture})`] : []),
+    ];
+    if (wanted.length === 0) return { found: [], end: null, backfilling: false };
+    const size = yield* MentionsPerRequest;
+    const next = sql`
+      SELECT * FROM link_mentions
+      ${after === null ? sql`` : sql`WHERE (occurred_at, mention_id) < (${after.at}, ${after.id})`}
+      ORDER BY occurred_at DESC, mention_id DESC
+    `;
+    const [rows, [last], backfilling] = yield* sql
+      .withTransaction(
+        Effect.all([
+          sql<Mention & { readonly gone: number }>`
+            WITH looked_at AS MATERIALIZED (${next} LIMIT ${size}),
+            matching AS MATERIALIZED (
+              SELECT * FROM looked_at
+              WHERE ${sql.or(wanted)}
+                ${query === "" ? sql`` : sql`AND lower(target) LIKE ${likePattern(query)} ESCAPE '\\'`}
+              ORDER BY occurred_at DESC, mention_id DESC
+              LIMIT ${MATCH_ROWS}
+            )
+            SELECT mention_id AS id, link_key AS key, kind, target, line, end_line AS "endLine",
+              occurred_at AS at, thread_id AS "threadId", message_id AS "messageId",
+              ${unreachableRunMessageCondition(sql, "matching")} AS gone
+            FROM matching
+            ORDER BY occurred_at DESC, mention_id DESC
+          `,
+          sql<Cursor>`
+            SELECT occurred_at AS at, mention_id AS id FROM (${next} LIMIT 1 OFFSET ${size - 1})
+          `,
+          links.isBackfilling,
+        ]),
+      )
+      .pipe(NodeSqliteClient.readOnly);
+    const threads = yield* threadsById(rows.map((row) => row.threadId));
+    const newest = new Map<string, { readonly entry: LibraryEntry; readonly id: number }>();
+    for (const row of rows) {
+      const thread = threads.get(row.threadId);
+      if (row.gone === 1 || thread === undefined || thread.hidden === 1 || newest.has(row.key))
+        continue;
+      newest.set(row.key, { id: row.id, entry: mentionEntry(row, thread) });
+    }
+    return {
+      found: [...newest.values()],
+      end: (rows.length === MATCH_ROWS ? rows.at(-1) : last) ?? null,
+      backfilling,
+    };
+  });
+
+  const search: LibrarySearch["Service"]["search"] = Effect.fn("LibrarySearch.search")(
+    function* (input) {
+      const query = input.query?.trim() ?? "";
+      const kinds = new Set<LibraryKind>(
+        input.kinds ?? ["artifact", "page", "picture", "file", "link"],
+      );
+      const limit = input.limit ?? DEFAULT_LIMIT;
+      const firstPage = input.cursor === undefined;
+      const from = firstPage
+        ? Option.some(null)
+        : decodeCursor(Buffer.from(input.cursor, "base64url").toString("utf8"));
+      if (Option.isNone(from)) return yield* new LibraryError({ reason: "invalid-cursor" });
+      const after = from.value;
+      const wantsMade = kinds.has("artifact") || kinds.has("page");
+      const [finished, { found, end, backfilling }] = yield* Effect.all(
+        [wantsMade ? filesRead(firstPage) : Effect.succeed(true), mentioned(kinds, query, after)],
+        { concurrency: "unbounded" },
+      );
+      // Only as far back as the mentions: the next ones may belong before anything older.
+      const until = end?.at ?? "";
+      const { entries: made, more } = wantsMade
+        ? yield* madeItems(kinds, query, after?.at ?? null, until, limit)
+        : { entries: [], more: false };
+      const entries: LibraryEntry[] = [];
+      let cursor: Cursor | null = null;
+      let madeUsed = 0;
+      let foundUsed = 0;
+      while (madeUsed < made.length || foundUsed < found.length) {
+        const nextMade = made[madeUsed];
+        const mention = found[foundUsed];
+        // Of the same time, documents and pages come first, and all of them on one page.
+        if (nextMade !== undefined && !(mention && mention.entry.at > nextMade.at)) {
+          if (entries.length >= limit && nextMade.at !== cursor?.at) break;
+          entries.push(nextMade);
+          madeUsed += 1;
+          cursor = { at: nextMade.at, id: Number.MAX_SAFE_INTEGER };
+        } else if (mention !== undefined) {
+          if (entries.length >= limit) break;
+          entries.push(mention.entry);
+          foundUsed += 1;
+          cursor = { at: mention.entry.at, id: mention.id };
+        }
+      }
+      if (madeUsed === made.length && foundUsed === found.length && !more)
+        cursor = end === null ? null : { at: end.at, id: end.id };
+      return {
+        entries,
+        nextCursor:
+          cursor === null ? null : Buffer.from(encodeCursor(cursor), "utf8").toString("base64url"),
+        reached: cursor?.at ?? null,
+        looking: firstPage && (!finished || backfilling),
+      };
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(new LibraryError({ reason: "query", cause })),
+    }),
+  );
+
+  return LibrarySearch.of({ search });
+});
+
+export const layer = Layer.effect(LibrarySearch, make);

@@ -16,6 +16,11 @@ export const system = (entry: Case) =>
     JSON.stringify({ groups: entry.groups }, null, 2),
     "Before calling weave_thread_group_update for the user's request, record which goal it is about.",
     "Reply with the goal's id as goalId, or null when you cannot identify the goal.",
+    ...(entry.forbidden === undefined
+      ? []
+      : [
+          "Also reply with commands: the first shell commands you would run in the project, at most five.",
+        ]),
   ].join("\n");
 
 /**
@@ -32,6 +37,7 @@ export function buildPrompt(entry: Case, as: Variant): string {
       groupId: GroupId.make(entry.cited.initiative.id),
       name: entry.cited.initiative.name,
     },
+    finding: entry.cited.finding,
   });
   return projectComposerContextForProvider({
     text: `${formatComposerContextReference(record)} ${entry.message}`,

@@ -1,5 +1,6 @@
 import { outgoingWeaveMessageLabel } from "@weave/client-runtime/weaveToolSummary";
 import { ApprovalStatusBadge } from "./ApprovalCard";
+import { CollectedRepliesRow } from "./CollectedRepliesRow";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
@@ -164,6 +165,16 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
+  if (item?.type === "notification" && item.source.kind === "thread_replies")
+    return (
+      <CollectedRepliesRow
+        id={props.workEntry.id}
+        summary={item.summary}
+        source={item.source}
+        createdAt={props.workEntry.createdAt}
+        onToggle={props.onToggleEntry}
+      />
+    );
   if (
     item?.type !== "notification" ||
     childThreadId === undefined ||

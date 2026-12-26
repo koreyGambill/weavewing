@@ -149,5 +149,5 @@ export const stallText = (stall: {
   readonly since: string;
 }): string =>
   stall.type === "approval"
-    ? `${stall.name} (taskId ${stall.taskId}) has waited since ${stall.since} for the user to let it ${stall.action}. The request is open in thread ${stall.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.`
+    ? `${stall.name} (taskId ${stall.taskId}) has waited since ${stall.since} for the user to let it ${stall.action}. The request is open in thread ${stall.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The app already shows them the request, so do not mark a goal as needing them for it. The task continues on its own once they answer, and you get no message about the answer.`
     : `${stall.name} (taskId ${stall.taskId}) is still running, but nothing has happened in it since ${stall.since}. The last thing recorded: ${stall.action}. It may be in a long command or stuck: read thread ${stall.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.`;

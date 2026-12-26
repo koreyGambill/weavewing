@@ -19,7 +19,7 @@ import {
   type ServerProviderModel,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2LimitRecovery,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ClientThreadProjection,
   orchestrationV2RunWorkStartedAt,
   type RunId,
   type ThreadId,
@@ -102,9 +102,9 @@ export function deriveProviderExtensionStatuses(
 
 function latestMatchingRun(
   projection: ThreadStructure,
-  predicate: (run: OrchestrationV2ThreadProjection["runs"][number]) => boolean,
-): OrchestrationV2ThreadProjection["runs"][number] | null {
-  return projection.runs.reduce<OrchestrationV2ThreadProjection["runs"][number] | null>(
+  predicate: (run: OrchestrationV2ClientThreadProjection["runs"][number]) => boolean,
+): OrchestrationV2ClientThreadProjection["runs"][number] | null {
+  return projection.runs.reduce<OrchestrationV2ClientThreadProjection["runs"][number] | null>(
     (latest, candidate) =>
       predicate(candidate) && (latest === null || candidate.ordinal > latest.ordinal)
         ? candidate
@@ -115,7 +115,7 @@ function latestMatchingRun(
 
 function providerStartingLabel(
   projection: ThreadStructure,
-  run: OrchestrationV2ThreadProjection["runs"][number],
+  run: OrchestrationV2ClientThreadProjection["runs"][number],
 ): string {
   const driver = projection.providerSessions.findLast(
     (session) => session.providerInstanceId === run.providerInstanceId,
@@ -126,7 +126,7 @@ function providerStartingLabel(
 
 function summarizeThreadRun(
   projection: ThreadStructure,
-  run: OrchestrationV2ThreadProjection["runs"][number],
+  run: OrchestrationV2ClientThreadProjection["runs"][number],
 ): ThreadRunSummary {
   const turnStatus = ACTIVITY_RUN_STATUSES.has(run.status)
     ? latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status
@@ -156,7 +156,7 @@ function summarizeThreadRun(
 
 function presentedUsageLimitRun(
   projection: ThreadStructure,
-): OrchestrationV2ThreadProjection["runs"][number] | null {
+): OrchestrationV2ClientThreadProjection["runs"][number] | null {
   const providerSession = projection.providerSessions.findLast(
     (session) => session.providerInstanceId === projection.thread.providerInstanceId,
   );
@@ -169,7 +169,7 @@ function presentedUsageLimitRun(
 
 function presentedLatestRun(
   projection: ThreadStructure,
-): OrchestrationV2ThreadProjection["runs"][number] | null {
+): OrchestrationV2ClientThreadProjection["runs"][number] | null {
   return presentedUsageLimitRun(projection) ?? latestUnheldRun(projection.runs);
 }
 
@@ -210,8 +210,8 @@ export function deriveProviderSubagentStatus(
   if (node === undefined) return null;
   return {
     status: node.status,
-    startedAt: node.startedAt === null ? null : DateTime.formatIso(node.startedAt),
-    completedAt: node.completedAt === null ? null : DateTime.formatIso(node.completedAt),
+    startedAt: node.startedAt ? DateTime.formatIso(node.startedAt) : null,
+    completedAt: node.completedAt ? DateTime.formatIso(node.completedAt) : null,
   };
 }
 
@@ -340,7 +340,7 @@ export function canResumeThread(
 }
 
 export function deriveThreadRuntime(
-  projection: ThreadStructure & Pick<OrchestrationV2ThreadProjection, "updatedAt">,
+  projection: ThreadStructure & Pick<OrchestrationV2ClientThreadProjection, "updatedAt">,
 ): ThreadRuntimeSummary | null {
   const runtime = deriveThreadStructureRuntime(projection);
   return runtime === null
@@ -460,7 +460,7 @@ export function deriveUsageLimitNoticeRows(
 }
 
 export function withoutUsageLimitNoticeRows<
-  Row extends OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+  Row extends OrchestrationV2ClientThreadProjection["visibleTurnItems"][number],
 >(rows: ReadonlyArray<Row>, notice: UsageLimitNoticeRows | null): ReadonlyArray<Row> {
   if (notice === null) return rows;
   const hidden = ({ item }: Row) =>
@@ -956,6 +956,7 @@ export function notificationChildThreadId(
       return source.childThreadId;
     case "thread_reply":
       return source.threadId;
+    case "thread_replies":
     case "command":
     case "monitor":
     case "background_task":

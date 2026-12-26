@@ -399,7 +399,7 @@ export function webhookDeliveryLabel(delivery: {
     coalesced: "Coalesced",
     filtered: "Filtered",
     rejected_signature: "Bad signature",
-    disabled: "Task paused",
+    disabled: "Automation paused",
     rate_limited: "Rate limited",
     expired: "Too old",
   };

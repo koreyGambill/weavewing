@@ -1,11 +1,13 @@
 import * as HttpObservability from "@weave/shared/httpObservability";
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
+import * as LibrarySearch from "./threadWorkspace/LibrarySearch.ts";
 import * as LinkIndex from "./threadWorkspace/LinkIndex.ts";
 import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
+import * as ThreadReplies from "./orchestration-v2/ThreadReplies.ts";
 import * as ChatReplay from "./orchestration-v2/ChatReplay.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadRecord from "./threadRecord/ThreadRecord.ts";
@@ -82,6 +84,7 @@ import {
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
   CLIENT_CAPABILITIES_QUERY_PARAM,
+  OrchestrationV2AskThreadsError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
@@ -185,6 +188,7 @@ import {
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
+import { isCursorKnown } from "./orchestration-v2/resumeCursor.ts";
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
 import {
   coalesceLiveUpdatedEvents,
@@ -996,6 +1000,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly acceptCompactTurnItems?: boolean;
     readonly acceptDedupedBodies?: boolean;
     readonly acceptCompactIds?: boolean;
+    readonly acceptCompactNodes?: boolean;
   }) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
@@ -1097,6 +1102,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             compactTurnItems: input.acceptCompactTurnItems === true,
             dedupeBodies,
             compactIds: input.acceptCompactIds === true,
+            compactNodes: input.acceptCompactNodes === true,
           })
         : (() => {
             const projection = projectThreadProjectionForWire(snapshot.projection);
@@ -1137,7 +1143,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       );
       // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
       if (
-        input.afterSequence > highWater ||
+        !isCursorKnown(input.afterSequence, highWater) ||
         (input.afterSequence < highWater && input.afterSequence < prunedThrough)
       ) {
         return yield* snapshotThenLive();
@@ -1639,11 +1645,13 @@ export const layerWsRpc = (
       const threadWorkspace = yield* ThreadWorkspace.ThreadWorkspace;
       const threadMarks = yield* ThreadMarks.ThreadMarks;
       const linkIndex = yield* LinkIndex.LinkIndex;
+      const library = yield* LibrarySearch.LibrarySearch;
       const contextRecords = yield* ContextRecords.ContextRecords;
       const threadInsights = yield* ThreadInsights.ThreadInsights;
       const defaultContext = yield* DefaultContext.DefaultContext;
       const agentContext = yield* AgentContext.AgentContext;
       const threadTimeline = yield* ThreadTimeline.ThreadTimeline;
+      const threadReplies = yield* ThreadReplies.ThreadReplies;
       const chatReplay = yield* ChatReplay.ChatReplay;
       const threadNotes = yield* ThreadNotes.ThreadNotes;
       const comments = yield* CommentService.CommentService;
@@ -2145,12 +2153,14 @@ export const layerWsRpc = (
             identify: identifyReviewFiles(goalPictures, threadWorkspace, true),
           }),
         [WS_METHODS.groupsImport]: (input) => groups.importGroups(input),
-        [WS_METHODS.groupsSubscribe]: () => groups.subscribe(),
+        [WS_METHODS.groupsSubscribe]: ({ changes, afterSequence, goalPlans }) =>
+          changes === true ? groups.subscribeChanges(afterSequence, goalPlans) : groups.subscribe(),
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),
         [WS_METHODS.groupsOpenGoals]: ({ leadThreadId }) => groups.openGoals(leadThreadId),
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),
         [WS_METHODS.groupsMissingDocuments]: ({ groupId }) => groups.missingDocuments(groupId),
         [WS_METHODS.groupsGoalPhases]: (input) => goalPhases.read(input),
+        [WS_METHODS.groupsGoalDecisionSources]: (input) => goalPhases.decisionSources(input),
         [WS_METHODS.groupsGoalLanes]: () => goalLanes.read,
         [WS_METHODS.groupsGoalReviews]: ({ goalId }) => groups.reviews(goalId),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
@@ -2210,11 +2220,7 @@ export const layerWsRpc = (
                       (command.type === "prepared-run.retry"
                         ? threadLaunch.retryPreparation(command)
                         : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.withCreationProvenance(command, {
-                              createdBy: "user",
-                              creationSource:
-                                "creationSource" in command ? command.creationSource : "web",
-                            }),
+                            ThreadManagementService.asClientCommand(command),
                           )
                       ).pipe(Effect.provide(intakeContext)),
                     )
@@ -2239,6 +2245,13 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread({ ...input, byUser: true }),
+        [ORCHESTRATION_V2_WS_METHODS.askThreads]: (input) =>
+          startup.enqueueCommand(threadReplies.askThreads(input)).pipe(
+            Effect.catchTags({
+              ServerRuntimeStartupError: (cause) =>
+                Effect.fail(new OrchestrationV2AskThreadsError({ cause })),
+            }),
+          ),
         [ORCHESTRATION_V2_WS_METHODS.rewindWithSummary]: (input) =>
           threadManagement.rewindWithSummary({
             ...input,
@@ -2503,7 +2516,11 @@ export const layerWsRpc = (
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
-                        message: "Failed to launch thread",
+                        message:
+                          Orchestrator.isOrchestratorCommandRejectedError(cause.cause) &&
+                          cause.cause.detail !== undefined
+                            ? cause.cause.detail
+                            : "Failed to launch thread",
                         cause,
                       }),
                     ServerRuntimeStartupError: (cause) =>
@@ -3392,6 +3409,7 @@ export const layerWsRpc = (
         [WS_METHODS.threadMarksGet]: (input) => threadMarks.get(input),
         [WS_METHODS.linksSearch]: (input) => linkIndex.search(input),
         [WS_METHODS.linksOccurrences]: (input) => linkIndex.occurrences(input),
+        [WS_METHODS.librarySearch]: (input) => library.search(input),
         [WS_METHODS.threadInsightsGet]: (input) => threadInsights.get(input),
         [WS_METHODS.threadContextGet]: (input) => contextRecords.get(input),
         [WS_METHODS.threadDefaultContextGet]: (input) => defaultContext.preview(input),
@@ -4058,6 +4076,7 @@ export const layer = Layer.unwrap(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
+    const threadReplies = yield* ThreadReplies.ThreadReplies;
     const threadHandoff = yield* Effect.serviceOption(ThreadHandoff.ThreadHandoff);
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
     const sql = yield* SqlClient.SqlClient;
@@ -4189,6 +4208,7 @@ export const layer = Layer.unwrap(
                 ),
               ),
               Layer.provide(Layer.succeed(PeerLinks.PeerLinks, peerLinks)),
+              Layer.provide(Layer.succeed(ThreadReplies.ThreadReplies, threadReplies)),
               Layer.provide(
                 Option.match(threadHandoff, {
                   onNone: () => Layer.empty,

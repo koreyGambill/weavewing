@@ -254,6 +254,16 @@ export function turnItemOutputImages(
   }));
 }
 
+/** A notification's text below its summary. Replies from several threads are listed by thread. */
+export function notificationDetail(
+  item: Extract<OrchestrationV2TurnItem, { readonly type: "notification" }>,
+): string | null {
+  if (item.source.kind !== "thread_replies") return item.detail?.trim() || null;
+  return item.source.replies
+    .map(({ title, text, note }) => `${title}${note === undefined ? `:\n${text}` : ` ${note}`}`)
+    .join("\n\n");
+}
+
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
     case "reasoning":
@@ -281,7 +291,7 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "user_input_request":
       return item.questions.length > 0;
     case "notification":
-      return Boolean(item.detail?.trim());
+      return notificationDetail(item) !== null;
     case "system_notice":
       return item.message.trim().length > 0;
     case "error":

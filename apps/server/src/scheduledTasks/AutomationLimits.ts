@@ -322,7 +322,7 @@ const nextTurnSpend = (
 };
 
 const SCHEDULING_REFUSED =
-  "An agent in a limited automation can't create tasks, change limits or run tasks now. Ask the user to do it in Settings → Scheduled tasks.";
+  "An agent in a limited automation can't create tasks, change limits or run tasks now. Ask the user to do it in Settings → Automations.";
 
 export class AutomationLimits extends Context.Service<
   AutomationLimits,

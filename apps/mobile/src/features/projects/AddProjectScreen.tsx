@@ -47,6 +47,7 @@ import {
 import {
   appendBrowsePathSegment,
   inferProjectTitleFromPath,
+  isFilesystemBrowseQuery,
   isWindowsPlatform,
 } from "@weave/client-runtime/state/projects";
 import { resolvePastedPath } from "@weave/shared/path";
@@ -1128,8 +1129,10 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmedName = name.trim();
+  // A path as a name would become one long folder name.
+  const nameIsPath = isFilesystemBrowseQuery(trimmedName, environment?.platform);
   const pathPreview =
-    environment?.newProjectsRoot != null
+    environment?.newProjectsRoot != null && !nameIsPath
       ? getNewProjectPathPreview(environment.newProjectsRoot, trimmedName)
       : null;
 
@@ -1173,7 +1176,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   // State lags a render behind, so a double tap could start a second create.
   const submittingRef = useRef(false);
   const submit = async () => {
-    if (!environment || trimmedName.length === 0 || submittingRef.current) return;
+    if (!environment || trimmedName.length === 0 || nameIsPath || submittingRef.current) return;
     const originRoute = getActiveRoute(navigation);
     submittingRef.current = true;
     setError(null);
@@ -1256,6 +1259,12 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             returnKeyType="done"
             onSubmitEditing={() => void submit()}
           />
+          {nameIsPath ? (
+            <Text className="px-1 text-sm leading-snug text-foreground-muted">
+              This is a folder path, not a project name. To use that folder, go back and choose
+              Local folder.
+            </Text>
+          ) : null}
           {pathPreview !== null ? (
             <Text className="px-1 text-sm leading-snug text-foreground-muted" numberOfLines={2}>
               {trimmedName.length > 0
@@ -1326,7 +1335,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
           ) : null}
           <PrimaryActionButton
             label="Create project"
-            disabled={isSubmitting || trimmedName.length === 0}
+            disabled={isSubmitting || trimmedName.length === 0 || nameIsPath}
             onPress={() => void submit()}
             loading={isSubmitting}
           />

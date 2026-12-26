@@ -6,6 +6,8 @@ import type {
   GroupId,
   OrchestratorMcpGroupListResult,
   OrchestratorMcpGroupListInput,
+  OrchestratorMcpGoalPlanInput,
+  OrchestratorMcpGoalPlanResult,
   OrchestratorMcpGoalReviewInput,
   OrchestratorMcpGoalReviewResult,
   OrchestratorMcpThreadGroupUpdateInput,
@@ -24,6 +26,7 @@ import {
   GroupTrackerLinkId,
   GoalReviewOfferCommand,
   GoalReviewWithdrawCommand,
+  MAX_GOAL_PLANNED_PHASES,
   GoalFindingUpdate,
   MAX_GOAL_RESULT_FILES,
   withoutInvisibleCharacters,
@@ -118,10 +121,12 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
   isChildThread,
+  isProviderNativeSubagentThread,
 } from "@weave/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@weave/shared/model";
+import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
+import { latestExecutedRun, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@weave/shared/threadPullRequests";
@@ -159,6 +164,7 @@ import {
   SUBAGENT_NO_RESULT,
   deliveredResultText,
   subagentEndedWithoutResult,
+  subagentReportOnItsWay,
   subagentResultForRun,
   taskResultText,
   delegatedTaskProgress,
@@ -230,6 +236,7 @@ import {
 } from "../checkpointing/CheckpointDrift.ts";
 import {
   OrchestratorApprovalWaitingError,
+  STOPPED_TO_SEND_REASON,
   runForSourcePoint,
 } from "../orchestration-v2/Orchestrator.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
@@ -372,6 +379,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpGroupListInput,
   ) => Effect.Effect<OrchestratorMcpGroupListResult, OrchestratorMcpFailure>;
+  readonly goalPlan: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpGoalPlanInput,
+  ) => Effect.Effect<OrchestratorMcpGoalPlanResult, OrchestratorMcpFailure>;
   readonly goalReview: (
     scope: McpInvocationScope,
     input: OrchestratorMcpGoalReviewInput,
@@ -1357,6 +1368,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");
     case "user_message":
+      return withAgentFileNames(item);
     case "assistant_message":
     case "reasoning":
       return item.text;
@@ -1826,12 +1838,64 @@ const make = Effect.gen(function* () {
       source = yield* loadSource;
     }
     const run = runForSourcePoint(source, point);
-    if (run === null || !isForkableSourceRunStatus(run.status)) {
+    if (run === null) {
+      const lastRun = latestExecutedRun(source.runs);
+      let continueHint = "";
+      if (
+        selector.threadId !== undefined &&
+        point.type === "latest_stable" &&
+        lastRun !== null &&
+        (lastRun.status === "interrupted" ||
+          lastRun.status === "cancelled" ||
+          lastRun.status === "failed") &&
+        isChildThread(
+          { environmentId: scope.environmentId, threadId: scope.thread.threadId },
+          undefined,
+          source.thread,
+        ) &&
+        !isProviderNativeSubagentThread(source.thread)
+      ) {
+        const items = yield* threadManagement
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunId: lastRun.id,
+            turnItemTypes: ["run_interrupt_request", "system_notice"],
+          })
+          .pipe(
+            Effect.map(({ turnItems }) => turnItems),
+            Effect.orElseSucceed((): ReadonlyArray<OrchestrationV2TurnItem> => []),
+          );
+        const request = items.find(
+          (
+            item,
+          ): item is Extract<OrchestrationV2TurnItem, { readonly type: "run_interrupt_request" }> =>
+            item.type === "run_interrupt_request",
+        );
+        const recoveryId = IdAllocator.derive.runSignalTurnItem({
+          runId: lastRun.id,
+          signal: "server-recovery",
+        });
+        const knownNonUserStop =
+          request === undefined
+            ? lastRun.status === "failed" || items.some((item) => item.id === recoveryId)
+            : request.message === STOPPED_TO_SEND_REASON ||
+              request.message === agentStopReason(undefined) ||
+              request.message.startsWith(agentStopReason(""));
+        continueHint =
+          request?.byUserAt !== undefined
+            ? " The user asked to stop this helper. Ask the user before you continue it."
+            : knownNonUserStop
+              ? " Its last turn was stopped. To continue it with its context, send it a message with `weave_thread_send`."
+              : " The stop's source is unknown. Ask the user before you continue it.";
+      }
       return yield* failure(
         "run_not_found",
-        run === null
-          ? `Thread ${threadId} has no finished turn at that context point.`
-          : `Run ${run.id} is ${run.status}; context can only start from a finished turn.`,
+        `Thread ${threadId} has no finished turn at that context point.${continueHint}`,
+      );
+    }
+    if (!isForkableSourceRunStatus(run.status)) {
+      return yield* failure(
+        "run_not_found",
+        `Run ${run.id} is ${run.status}; context can only start from a finished turn.`,
       );
     }
     const checkpoint = source.checkpoints.find((candidate) => candidate.id === run.checkpointId);
@@ -2746,11 +2810,7 @@ const make = Effect.gen(function* () {
       ),
     );
     for (const child of childControls.subagents) {
-      if (
-        isOrchestrationV2WorkActive(child.status) ||
-        child.completionDelivery?.state === "pending" ||
-        child.completionDelivery?.state === "claimed"
-      ) {
+      if (isOrchestrationV2WorkActive(child.status) || subagentReportOnItsWay(child)) {
         pendingWork.add(child.nativeTaskRef?.nativeId ?? child.id);
       }
     }
@@ -3249,6 +3309,232 @@ const make = Effect.gen(function* () {
     )
       return undefined;
     return { project: { id: parent.thread.projectId, root }, sandboxPolicy: policy.sandboxPolicy };
+  });
+
+  /**
+   * A link may say whose helper its sender is only about threads of its own. As a helper of a
+   * thread here it counts only while that thread's own record of the task names it.
+   */
+  const checkedLinkOrigin = Effect.fn("OrchestratorMcpService.checkedLinkOrigin")(function* (
+    { parent, relationship, ...origin }: typeof ThreadTurnOrigin.Type,
+    receiver: ThreadId,
+    here: EnvironmentId,
+  ) {
+    const delegatedBy = (threadId: ThreadId) =>
+      threadManagement.getThreadRecords(threadId, ["subagents"]).pipe(
+        Effect.map(({ subagents, thread }) =>
+          subagents.some(
+            ({ remoteChild }) =>
+              remoteChild !== undefined &&
+              remoteChild.environmentId === origin.environmentId &&
+              remoteChild.threadId === origin.threadId,
+          )
+            ? thread
+            : undefined,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+    const isChild = relationship === "child" && (yield* delegatedBy(receiver)) !== undefined;
+    const parentIn = parent?.environmentId ?? origin.environmentId;
+    const lead =
+      parent !== undefined && parentIn === here ? yield* delegatedBy(parent.threadId) : undefined;
+    return {
+      ...origin,
+      ...(isChild ? { relationship: "child" as const } : {}),
+      ...(parent !== undefined && parentIn === origin.environmentId
+        ? { parent: { ...parent, environmentId: parentIn } }
+        : lead === undefined
+          ? {}
+          : { parent: { threadId: lead.id, environmentId: here, title: lead.title } }),
+    };
+  });
+
+  const sendToOne = Effect.fn("OrchestratorMcpService.sendToOne")(function* (
+    scope: McpInvocationScope,
+    input: Omit<OrchestratorMcpThreadSendInput, "alsoTo">,
+    /** The message's id when it is one of several that ask the same; the caller then follows them. */
+    collectedMessageId?: MessageId,
+  ) {
+    const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+    yield* assertLiveCallerForOtherThread(scope, parent, target);
+    yield* checkLimits(parent?.thread.id, (automation, id) =>
+      automation.admitSend({ callerThreadId: id, targetThreadId: input.threadId }),
+    );
+    yield* assertTargetWithinLimits(limits, target.thread);
+    const claimedOrigin =
+      input.origin !== undefined && clientSpeaksFor(scope, input.origin.environmentId)
+        ? yield* checkedLinkOrigin(input.origin, input.threadId, scope.environmentId)
+        : undefined;
+    const replyToMessageId =
+      input.replyTo === undefined && parent === undefined
+        ? claimedOrigin?.replyToMessageId
+        : yield* resolveThreadReplyTo(threadManagement, scope.thread?.threadId, input.replyTo);
+
+    if (
+      replyToMessageId !== undefined &&
+      Option.isSome(replies) &&
+      parent !== undefined &&
+      (yield* replies.value.collects({
+        messageId: replyToMessageId,
+        collector: input.threadId,
+        target: parent.thread.id,
+      }))
+    )
+      return yield* failure(
+        "invalid_request",
+        "Not sent: this question went to several threads, and their answers are collected. End your turn with your answer as its last text. Weavewing passes it on.",
+      );
+
+    const mode = input.mode ?? "auto";
+    const key = yield* requestKey(input.clientRequestId);
+    const messageId =
+      collectedMessageId ??
+      stableOperationMessageId({ scope, requestKey: key, operation: "thread-send" });
+    // A delegated child already reports to its parent, and a send back to a
+    // thread this one owes a reply answers it rather than asking again.
+    const sender = parent?.thread.id;
+    const asksReply =
+      input.reply !== false &&
+      Option.isSome(replies) &&
+      sender !== undefined &&
+      sender !== input.threadId &&
+      target.thread.lineage.parentThreadId !== sender &&
+      !(yield* replies.value.owes({
+        threadId: sender,
+        to: input.threadId,
+      }));
+    const fromParent =
+      parent === undefined
+        ? undefined
+        : yield* senderParent({
+            sender: parent.thread,
+            environmentId: scope.environmentId,
+            receiver: { environmentId: scope.environmentId, threadId: input.threadId },
+            titleOf: (threadId) =>
+              threadManagement.getThreadShell(threadId).pipe(
+                Effect.map((shell) =>
+                  shell === null || shell.deletedAt !== null ? null : shell.title,
+                ),
+                Effect.mapError(threadManagementFailure),
+              ),
+          });
+    const result = yield* threadManagement
+      .sendToThread({
+        origin:
+          parent === undefined
+            ? // A linked environment without structured origins still names its sending thread.
+              (claimedOrigin ?? clientOrigin(scope.client))
+            : {
+                kind: "thread",
+                event: "message",
+                reply: input.reply === false ? "not expected" : "expected",
+                title: parent.thread.title,
+                threadId: parent.thread.id,
+                environmentId: scope.environmentId,
+                ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
+                ...(isChildThread(
+                  { environmentId: scope.environmentId, threadId: input.threadId },
+                  undefined,
+                  parent.thread,
+                )
+                  ? { relationship: "child" as const }
+                  : {}),
+                ...(fromParent === undefined ? {} : { parent: fromParent }),
+              },
+        projectId: target.thread.projectId,
+        commandId: stableCommandId({
+          scope,
+          requestKey: key,
+          // Apart from single sends, whose caller may choose any key.
+          operation: collectedMessageId === undefined ? "thread-send" : "thread-ask",
+        }),
+        threadId: input.threadId,
+        ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
+        ...(asksReply ? { replyRequested: true } : {}),
+        // A linked environment's agent has no thread here; the link names it.
+        ...(parent === undefined && scope.client?.senderThread !== undefined
+          ? { linkedSender: scope.client.senderThread }
+          : {}),
+        messageId,
+        text: input.message,
+        attachments: [],
+        mode,
+        ...(input.freshContext ? { freshContext: true } : {}),
+        createdBy: "agent",
+        creationSource: "mcp",
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          isApprovalWaitingError(error)
+            ? failure(
+                "thread_not_sendable",
+                `${error.message} Send with mode: "queue" to have it read after this turn, or wait for the user's answer.`,
+              )
+            : isThreadManagementError(error)
+              ? threadManagementFailure(error)
+              : failure(
+                  "orchestration_error",
+                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                ),
+        ),
+      );
+    const queuedNotSteered = (mode === "auto" || mode === "steer") && result.delivery === "queued";
+    const waitingApproval = queuedNotSteered
+      ? yield* threadManagement
+          .getThreadRecords(input.threadId, ["runtimeRequests", "turnItems"], {
+            turnItemTypes: ["approval_request"],
+            turnItemStatuses: ["waiting"],
+          })
+          .pipe(
+            Effect.map(({ runtimeRequests, turnItems }) => {
+              const request = waitingApprovals(runtimeRequests)[0];
+              if (request === undefined) return undefined;
+              const item = turnItems.find(
+                (candidate) =>
+                  candidate.type === "approval_request" && candidate.requestId === request.id,
+              );
+              return `Not steered: the agent there is waiting for the user to let it ${approvalSummary(item?.type === "approval_request" ? item : undefined)}.`;
+            }),
+            // The message is sent; only its explanation is missing.
+            Effect.orElseSucceed(() => undefined),
+          )
+      : undefined;
+    const followedReply = Option.isNone(replies)
+      ? false
+      : collectedMessageId === undefined
+        ? yield* replies.value.followCommitted(messageId)
+        : parent !== undefined &&
+          (yield* replies.value.collects({
+            messageId,
+            collector: parent.thread.id,
+            target: input.threadId,
+          }));
+    const reply =
+      followedReply ||
+      (parent !== undefined &&
+        (yield* ownsTaskCompletion(parent.thread.id, target.thread, result.run.delegatedTaskId)));
+    return {
+      threadId: input.threadId,
+      link: threadLinkFor(scope, input.threadId, target.thread.title),
+      messageId,
+      ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
+      runId: result.run.id,
+      ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
+      status: result.run.status,
+      delivery: result.delivery,
+      reply,
+      ...(waitingApproval === undefined ? {} : { waitingApproval }),
+      ...(queuedNotSteered
+        ? {
+            queuedUntil:
+              result.run.queueHeld === true
+                ? "Not read until the paused queue there resumes."
+                : waitingApproval === undefined
+                  ? "Not read before the running turn ends. If that is too late, send it again with `restart`, which interrupts that turn; this copy stays queued."
+                  : "Not read before the running turn ends, which waits for the user. `restart` fails until the user answers.",
+          }
+        : {}),
+    } satisfies OrchestratorMcpThreadSendResult;
   });
 
   return OrchestratorMcpService.of({
@@ -4698,8 +4984,12 @@ const make = Effect.gen(function* () {
           ? yield* goalLanes.value.read.pipe(Effect.mapError(threadManagementFailure))
           : undefined;
         const stoppedAt = lanes?.goals.find(({ goalId }) => goalId === goal.id)?.stoppedAt;
+        const planned = yield* service
+          .plannedPhases(goal)
+          .pipe(Effect.mapError(threadManagementFailure));
         return {
           groups: [summarizeGroup(goal)],
+          ...(planned.length > 0 && { planned }),
           ...(goal.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
           standing:
             stoppedAt === undefined
@@ -4737,6 +5027,7 @@ const make = Effect.gen(function* () {
                       decisions: _decisions,
                       checks: _checks,
                       sourceCheckSnapshots: _snapshots,
+                      plan: _plan,
                       ...goal
                     },
                     memberships,
@@ -4750,6 +5041,52 @@ const make = Effect.gen(function* () {
       }
       const snapshot = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
       return { groups: snapshot.groups.map(summarizeGroup) };
+    }),
+    goalPlan: Effect.fn("OrchestratorMcpService.goalPlan")(function* (scope, input) {
+      const service = yield* requireGroups;
+      const { parent } = yield* loadCaller(scope, ["runs"]);
+      yield* assertNotLinked({ scope, caller: parent?.thread }, "change this environment's goals");
+      if (parent === undefined || scope.thread === undefined)
+        return yield* failure("target_required", "Run this action from a Weavewing thread.");
+      yield* assertLiveCaller(scope, parent);
+      const phases = input.phases.map((phase) => ({ ...phase, name: phase.name.trim() }));
+      if (
+        phases.length > MAX_GOAL_PLANNED_PHASES ||
+        phases.some(({ name }) => name === "" || name.length > 40)
+      )
+        return yield* failure(
+          "invalid_request",
+          `Plan at most ${MAX_GOAL_PLANNED_PHASES} phases, each with a name of at most 40 characters.`,
+        );
+      const { replacedPlan } = yield* service
+        .dispatch(
+          {
+            commandId: CommandId.make(`goal-plan:${yield* random.uuidV4()}`),
+            commands: [
+              {
+                type: "group.set-plan",
+                groupId: input.goalId,
+                phases,
+                ...(input.decidedBy === undefined ? {} : { decidedBy: input.decidedBy }),
+              },
+            ],
+          },
+          { kind: "thread", threadId: scope.thread.threadId, environmentId: scope.environmentId },
+          undefined,
+          callerRecordingRunId(scope, parent),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            failure(
+              cause.reason === "storage" ? "orchestration_error" : "invalid_request",
+              cause.message,
+            ),
+          ),
+        );
+      return {
+        planned: phases,
+        ...(replacedPlan === undefined ? {} : { replaced: replacedPlan }),
+      };
     }),
     goalReview: Effect.fn("OrchestratorMcpService.goalReview")(function* (scope, input) {
       const service = yield* requireGroups;
@@ -5018,8 +5355,13 @@ const make = Effect.gen(function* () {
               break;
             }
             case "record_decision": {
-              const { decision, decisionId, expectedVersion } = input;
-              const source = decision.source;
+              const { decisionId, expectedVersion } = input;
+              const { source: named, ...content } = input.decision;
+              const source = named && {
+                ...named,
+                environmentId: named.environmentId ?? scope.environmentId,
+                threadId: named.threadId ?? parent.thread.id,
+              };
               if (source !== undefined) {
                 if (source.environmentId !== scope.environmentId)
                   return yield* failure(
@@ -5036,7 +5378,7 @@ const make = Effect.gen(function* () {
                 groupId,
                 decisionId,
                 expectedVersion,
-                decision,
+                decision: { ...content, ...(source === undefined ? {} : { source }) },
               });
               break;
             }
@@ -5447,11 +5789,7 @@ const make = Effect.gen(function* () {
           (shell.pendingBackgroundTasks ?? []).map((task) => task.taskId),
         );
         for (const child of children.subagents) {
-          if (
-            isOrchestrationV2WorkActive(child.status) ||
-            child.completionDelivery?.state === "pending" ||
-            child.completionDelivery?.state === "claimed"
-          ) {
+          if (isOrchestrationV2WorkActive(child.status) || subagentReportOnItsWay(child)) {
             pendingWork.add(child.nativeTaskRef?.nativeId ?? child.id);
           }
         }
@@ -5654,205 +5992,55 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      /**
-       * A link may say whose helper its sender is only about threads of its own. As a helper of a
-       * thread here it counts only while that thread's own record of the task names it.
-       */
-      const checkedLinkOrigin = Effect.fn("OrchestratorMcpService.checkedLinkOrigin")(function* (
-        { parent, relationship, ...origin }: typeof ThreadTurnOrigin.Type,
-        receiver: ThreadId,
-        here: EnvironmentId,
-      ) {
-        const delegatedBy = (threadId: ThreadId) =>
-          threadManagement.getThreadRecords(threadId, ["subagents"]).pipe(
-            Effect.map(({ subagents, thread }) =>
-              subagents.some(
-                ({ remoteChild }) =>
-                  remoteChild !== undefined &&
-                  remoteChild.environmentId === origin.environmentId &&
-                  remoteChild.threadId === origin.threadId,
-              )
-                ? thread
-                : undefined,
-            ),
-            Effect.orElseSucceed(() => undefined),
-          );
-        const isChild = relationship === "child" && (yield* delegatedBy(receiver)) !== undefined;
-        const parentIn = parent?.environmentId ?? origin.environmentId;
-        const lead =
-          parent !== undefined && parentIn === here
-            ? yield* delegatedBy(parent.threadId)
-            : undefined;
-        return {
-          ...origin,
-          ...(isChild ? { relationship: "child" as const } : {}),
-          ...(parent !== undefined && parentIn === origin.environmentId
-            ? { parent: { ...parent, environmentId: parentIn } }
-            : lead === undefined
-              ? {}
-              : { parent: { threadId: lead.id, environmentId: here, title: lead.title } }),
-        };
-      });
-      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
-      yield* assertLiveCallerForOtherThread(scope, parent, target);
-      yield* checkLimits(parent?.thread.id, (automation, id) =>
-        automation.admitSend({ callerThreadId: id, targetThreadId: input.threadId }),
+      const { alsoTo, ...single } = input;
+      const others = [...new Set(alsoTo)].filter(
+        (threadId) => threadId !== input.threadId && threadId !== scope.thread?.threadId,
       );
-      yield* assertTargetWithinLimits(limits, target.thread);
-      const claimedOrigin =
-        input.origin !== undefined && clientSpeaksFor(scope, input.origin.environmentId)
-          ? yield* checkedLinkOrigin(input.origin, input.threadId, scope.environmentId)
-          : undefined;
-      const replyToMessageId =
-        input.replyTo === undefined && parent === undefined
-          ? claimedOrigin?.replyToMessageId
-          : yield* resolveThreadReplyTo(threadManagement, scope.thread?.threadId, input.replyTo);
-
-      const mode = input.mode ?? "auto";
+      if (others.length === 0) return yield* sendToOne(scope, single);
+      if (scope.thread === undefined)
+        return yield* failure(
+          "target_required",
+          "alsoTo collects replies in the calling Weavewing thread, and this caller has none.",
+        );
       const key = yield* requestKey(input.clientRequestId);
-      const messageId = stableOperationMessageId({
-        scope,
-        requestKey: key,
-        operation: "thread-send",
-      });
-      // A delegated child already reports to its parent, and a send back to a
-      // thread this one owes a reply answers it rather than asking again.
-      const sender = parent?.thread.id;
-      const asksReply =
-        input.reply !== false &&
-        Option.isSome(replies) &&
-        sender !== undefined &&
-        sender !== input.threadId &&
-        target.thread.lineage.parentThreadId !== sender &&
-        !(yield* replies.value.owes({
-          threadId: sender,
-          to: input.threadId,
-        }));
-      const fromParent =
-        parent === undefined
-          ? undefined
-          : yield* senderParent({
-              sender: parent.thread,
-              environmentId: scope.environmentId,
-              receiver: { environmentId: scope.environmentId, threadId: input.threadId },
-              titleOf: (threadId) =>
-                threadManagement.getThreadShell(threadId).pipe(
-                  Effect.map((shell) =>
-                    shell === null || shell.deletedAt !== null ? null : shell.title,
-                  ),
-                  Effect.mapError(threadManagementFailure),
-                ),
-            });
-      const result = yield* threadManagement
-        .sendToThread({
-          origin:
-            parent === undefined
-              ? // A linked environment without structured origins still names its sending thread.
-                (claimedOrigin ?? clientOrigin(scope.client))
-              : {
-                  kind: "thread",
-                  event: "message",
-                  reply: input.reply === false ? "not expected" : "expected",
-                  title: parent.thread.title,
-                  threadId: parent.thread.id,
-                  environmentId: scope.environmentId,
-                  ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
-                  ...(isChildThread(
-                    { environmentId: scope.environmentId, threadId: input.threadId },
-                    undefined,
-                    parent.thread,
-                  )
-                    ? { relationship: "child" as const }
-                    : {}),
-                  ...(fromParent === undefined ? {} : { parent: fromParent }),
-                },
-          projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
-          threadId: input.threadId,
-          ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
-          ...(asksReply ? { replyRequested: true } : {}),
-          // A linked environment's agent has no thread here; the link names it.
-          ...(parent === undefined && scope.client?.senderThread !== undefined
-            ? { linkedSender: scope.client.senderThread }
-            : {}),
-          messageId,
-          text: input.message,
-          attachments: [],
-          mode,
-          ...(input.freshContext ? { freshContext: true } : {}),
-          createdBy: "agent",
-          creationSource: "mcp",
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            isApprovalWaitingError(error)
-              ? failure(
-                  "thread_not_sendable",
-                  `${error.message} Send with mode: "queue" to have it read after this turn, or wait for the user's answer.`,
-                )
-              : isThreadManagementError(error)
-                ? threadManagementFailure(error)
-                : failure(
-                    "orchestration_error",
-                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                  ),
+      const collector = scope.thread.threadId;
+      const collection = ThreadReplies.collectionId(
+        collector,
+        `agent:${scope.requestNamespace}:${key}`,
+      );
+      const sendAt = (threadId: ThreadId) =>
+        sendToOne(
+          scope,
+          { ...single, threadId, clientRequestId: `${encodeURIComponent(key)}:${threadId}` },
+          ThreadReplies.collectedMessageId(collection, threadId),
+        ).pipe(
+          // Whole, so what is stored when the caller goes away is what gets followed.
+          Effect.uninterruptible,
+        );
+      const { first, sent } = yield* Effect.gen(function* () {
+        // Fails before anyone gets the message when its first thread cannot take it.
+        const first = yield* sendAt(input.threadId);
+        const sent = yield* Effect.forEach(others, (threadId) =>
+          sendAt(threadId).pipe(
+            Effect.map(({ link, delivery, reply }) => ({
+              threadId,
+              ...(link === undefined ? {} : { link }),
+              delivery,
+              reply,
+            })),
+            Effect.catch((error) => Effect.succeed({ threadId, error: error.message })),
           ),
         );
-      const queuedNotSteered =
-        (mode === "auto" || mode === "steer") && result.delivery === "queued";
-      const waitingApproval = queuedNotSteered
-        ? yield* threadManagement
-            .getThreadRecords(input.threadId, ["runtimeRequests", "turnItems"], {
-              turnItemTypes: ["approval_request"],
-              turnItemStatuses: ["waiting"],
-            })
-            .pipe(
-              Effect.map(({ runtimeRequests, turnItems }) => {
-                const request = waitingApprovals(runtimeRequests)[0];
-                if (request === undefined) return undefined;
-                const item = turnItems.find(
-                  (candidate) =>
-                    candidate.type === "approval_request" && candidate.requestId === request.id,
-                );
-                return `Not steered: the agent there is waiting for the user to let it ${approvalSummary(item?.type === "approval_request" ? item : undefined)}.`;
-              }),
-              // The message is sent; only its explanation is missing.
-              Effect.orElseSucceed(() => undefined),
-            )
-        : undefined;
-      const followedReply = Option.isSome(replies)
-        ? yield* replies.value.followCommitted(messageId)
-        : false;
-      const reply =
-        followedReply ||
-        (parent !== undefined &&
-          (yield* ownsTaskCompletion(parent.thread.id, target.thread, result.run.delegatedTaskId)));
-      return {
-        threadId: input.threadId,
-        link: threadLinkFor(scope, input.threadId, target.thread.title),
-        messageId,
-        ...(replyToMessageId === undefined ? {} : { replyToMessageId }),
-        runId: result.run.id,
-        ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
-        status: result.run.status,
-        delivery: result.delivery,
-        reply,
-        ...(waitingApproval === undefined ? {} : { waitingApproval }),
-        ...(queuedNotSteered
-          ? {
-              queuedUntil:
-                result.run.queueHeld === true
-                  ? "Not read until the paused queue there resumes."
-                  : waitingApproval === undefined
-                    ? "Not read before the running turn ends. If that is too late, send it again with `restart`, which interrupts that turn; this copy stays queued."
-                    : "Not read before the running turn ends, which waits for the user. `restart` fails until the user answers.",
-            }
-          : {}),
-      } satisfies OrchestratorMcpThreadSendResult;
+        return { first, sent };
+      }).pipe(
+        // After the last send, so an early reply still waits for the others.
+        Effect.ensuring(
+          Option.isSome(replies)
+            ? replies.value.followCollection({ collection, collector })
+            : Effect.void,
+        ),
+      );
+      return { ...first, others: sent };
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);

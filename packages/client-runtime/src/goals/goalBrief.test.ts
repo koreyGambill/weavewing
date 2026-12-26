@@ -368,7 +368,7 @@ describe("goalBrief", () => {
     const elsewhere = { environmentId: away, threadId: ThreadId.make("Far") };
     const assignments = [
       thread("Near", "needs approval", ago(1)),
-      { ...thread("Far", "running"), link: { id: "Far", thread: elsewhere } },
+      { ...thread("Far", "running"), link: { id: "Far", thread: elsewhere, createdAt: ago(9000) } },
     ];
     const far = { ...shell("Far", "approval", { minutes: 9 }), environmentId: away };
     const threads = [shell("Near", "approval", { minutes: 5 }), far];

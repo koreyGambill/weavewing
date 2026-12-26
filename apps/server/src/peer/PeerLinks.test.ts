@@ -36,6 +36,7 @@ import {
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as ThreadHandlers from "../mcp/toolkits/thread/handlers.ts";
 import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
@@ -468,6 +469,7 @@ const serveFeedsB = (descriptor: ExecutionEnvironmentDescriptor) =>
         weave_channel_post: McpToolAccess.postsToFeeds(ThreadHandlers.postToChannel),
       }),
     ).pipe(
+      Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
       Layer.provide(NotificationService.layer),
       Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
       Layer.provide(Layer.merge(Sqlite.layerMemory, NodeCrypto.layer)),

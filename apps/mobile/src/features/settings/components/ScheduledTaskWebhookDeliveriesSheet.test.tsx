@@ -266,7 +266,7 @@ it("explains a delivery that produced no prompt or run without saying it was sen
   mocks.list = AsyncResult.success({ deliveries: [paused] });
   mocks.details.set("paused", AsyncResult.success({ delivery: paused }));
   render();
-  act(() => button("Task paused,").click());
+  act(() => button("Automation paused,").click());
   expect(container.textContent).toContain("No run was started for this request.");
   expect(container.textContent).not.toContain("Prompt sent to the agent");
 });

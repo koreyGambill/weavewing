@@ -2,14 +2,14 @@ import type { CalendarEvent, CalendarSubscription } from "@weave/contracts";
 
 /** Colors offered for a new subscription, in order; readable on light and dark themes. */
 export const CALENDAR_COLORS = [
-  "#3b82f6",
-  "#10b981",
-  "#f59e0b",
-  "#ef4444",
-  "#8b5cf6",
-  "#ec4899",
-  "#14b8a6",
-  "#64748b",
+  { name: "Blue", value: "#3b82f6" },
+  { name: "Green", value: "#10b981" },
+  { name: "Amber", value: "#f59e0b" },
+  { name: "Red", value: "#ef4444" },
+  { name: "Violet", value: "#8b5cf6" },
+  { name: "Pink", value: "#ec4899" },
+  { name: "Teal", value: "#14b8a6" },
+  { name: "Gray", value: "#64748b" },
 ] as const;
 
 /** The first offered color no subscription uses yet, else the first. */
@@ -17,7 +17,7 @@ export function nextCalendarColor(
   subscriptions: ReadonlyArray<Pick<CalendarSubscription, "color">>,
 ) {
   const used = new Set(subscriptions.map((entry) => entry.color.toLowerCase()));
-  return CALENDAR_COLORS.find((color) => !used.has(color)) ?? CALENDAR_COLORS[0];
+  return (CALENDAR_COLORS.find((color) => !used.has(color.value)) ?? CALENDAR_COLORS[0]).value;
 }
 
 /** `YYYY-MM-DD` for a local calendar day. */

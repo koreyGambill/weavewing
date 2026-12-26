@@ -55,6 +55,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
+import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
@@ -277,6 +278,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       ),
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
         Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
       ),
     ).pipe(
@@ -343,6 +345,7 @@ const mcpClient = McpSchema.McpServerClient.of({
 const makeLaptop = Effect.fn(function* (
   origin?: Orchestrator.OrchestratorV2["Service"],
   afterDispatch: Effect.Effect<void> = Effect.void,
+  threadsHere: Partial<ThreadManagement.ThreadManagementService["Service"]> = {},
 ) {
   const baseLinking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
   const peer = Context.get(baseLinking, PeerMcpClient.PeerMcpClient);
@@ -359,6 +362,7 @@ const makeLaptop = Effect.fn(function* (
     ),
     McpHttpServer.layerProjectRegistration,
     McpHttpServer.layerThreadToolkit.pipe(
+      Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
       Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
     ),
   ).pipe(
@@ -436,6 +440,9 @@ const makeLaptop = Effect.fn(function* (
           Effect.succeed({
             thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
           } as never),
+        hasReceipt: () => Effect.succeed(false),
+        getThreadEventSequence: () => Effect.succeed(0),
+        ...threadsHere,
       }),
     ),
     Layer.provide(
@@ -520,6 +527,8 @@ const makeLaptop = Effect.fn(function* (
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadRecords: origin.getThreadRecords,
+              hasReceipt: () => Effect.succeed(false),
+              getThreadEventSequence: () => Effect.succeed(0),
               dispatch: (command) =>
                 origin.dispatch(command).pipe(Effect.tap(() => afterRecovered)),
             }),
@@ -540,6 +549,122 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
+
+it.effect("one send reaches several threads here and collects their answers", () =>
+  Effect.gen(function* () {
+    const sender = "thread:laptop-full";
+    const [builder, tester, closed] = ["builder", "tester", "closed"].map((name) =>
+      ThreadId.make(`thread:laptop-${name}`),
+    ) as [ThreadId, ThreadId, ThreadId];
+    const sends: Array<ThreadManagement.ThreadManagementSendInput> = [];
+    const asked = (threadId: ThreadId) => sends.find((send) => send.threadId === threadId);
+    const a = yield* makeLaptop(undefined, undefined, {
+      sendToThread: (input) =>
+        input.threadId === closed
+          ? Effect.fail(
+              new ThreadManagement.ThreadManagementThreadArchivedError({
+                threadId: input.threadId,
+              }),
+            )
+          : Effect.sync(() => {
+              sends.push(input);
+              return {
+                run: { id: RunId.make(`run:${input.threadId}`), status: "running" },
+                delivery: "started",
+              } as never;
+            }),
+      getThreadRecords: ((threadId: ThreadId) =>
+        Effect.succeed({
+          thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
+          runs: [
+            {
+              id: RunId.make(`run:${threadId}`),
+              ordinal: 1,
+              status: "running",
+              userMessageId: asked(threadId)?.messageId,
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              rootNodeId: "node:root",
+            },
+          ],
+          messages: [
+            {
+              id: asked(threadId)?.messageId,
+              runId: RunId.make(`run:${threadId}`),
+              role: "user",
+              text: "Ready?",
+              origin: asked(threadId)?.origin,
+            },
+          ],
+        })) as never,
+      waitForThread: () => Effect.never,
+    });
+
+    const sent = yield* a.call(sender, "weave_thread_send", {
+      threadId: builder,
+      alsoTo: [tester, closed, builder, sender],
+      message: "Ready?",
+      clientRequestId: "ask",
+      origin: {
+        kind: "thread",
+        event: "message",
+        title: "Lead",
+        threadId: "thread:lead",
+        environmentId: box.environmentId,
+      },
+    });
+    expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+    expect(sent.structuredContent).toMatchObject({
+      threadId: builder,
+      others: [
+        { threadId: tester, delivery: "started" },
+        { threadId: closed, error: expect.stringContaining("archived") },
+      ],
+    });
+    expect(sends.map(({ threadId, replyRequested }) => [threadId, replyRequested])).toEqual([
+      [builder, true],
+      [tester, true],
+    ]);
+    const own = { kind: "thread", threadId: sender, environmentId: laptop.environmentId };
+    expect(sends.map(({ origin }) => origin)).toEqual([
+      expect.objectContaining(own),
+      expect.objectContaining(own),
+    ]);
+    // A single send may use any key, also one that reads like a part of the question.
+    const collected = sends.map(({ commandId }) => commandId);
+    for (const clientRequestId of [`ask:${builder}`, `ask:${tester}`])
+      yield* a.call(sender, "weave_thread_send", {
+        threadId: builder,
+        message: "Something else.",
+        clientRequestId,
+      });
+    const single = sends.splice(2).map(({ commandId }) => commandId);
+    expect(new Set([...collected, ...single]).size).toBe(4);
+    // What the commit of each message records.
+    for (const send of sends)
+      yield* a.sql`
+        INSERT INTO thread_reply_requests (message_id, sender_thread_id, target_thread_id, created_at)
+        VALUES (${send.messageId}, ${sender}, ${send.threadId}, '2026-12-26T00:00:00Z')`;
+
+    const answer = yield* a.call(builder, "weave_thread_send", {
+      threadId: sender,
+      message: "Ready.",
+      replyTo: 1,
+    });
+    expect(answer.isError).toBe(true);
+    expect(JSON.stringify(answer.content)).toContain("End your turn with your answer");
+    expect(sends).toHaveLength(2);
+
+    const away = yield* a.call(sender, "weave_thread_send", {
+      environmentId: box.environmentId,
+      threadId: boxThread,
+      alsoTo: [builder],
+      message: "Ready?",
+    });
+    expect(away.isError).toBe(true);
+    expect(JSON.stringify(away.content)).toContain("only threads in this environment");
+    expect(yield* Ref.get(a.peerCalls)).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("nobody here names a thread that is not their own to a linked environment", () =>
   Effect.scoped(
@@ -660,6 +785,103 @@ it.effect("a link names a thread there as its sender's lead only with a task rec
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a linked sender gets no further with several threads than with one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop();
+      yield* linkTo(a.links, b, "auto");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const claimed = {
+        kind: "thread",
+        event: "message",
+        title: "Helper",
+        threadId: "thread:laptop-full",
+        environmentId: laptop.environmentId,
+      };
+      // Straight over the link, as the laptop's own server never would.
+      const send = (alsoTo: ReadonlyArray<string>, origin: Record<string, unknown>) =>
+        a.peer
+          .call({
+            environmentId: box.environmentId,
+            tool: "weave_thread_send",
+            arguments: { threadId: boxThread, alsoTo, message: "Land it.", reply: false, origin },
+            limits: { runtimeMode: "auto", interactionMode: "default" },
+            success: Schema.Unknown,
+          })
+          .pipe(Effect.result);
+
+      // A thread there that the link did not start is out of reach, wherever it is named.
+      expect(yield* send([usersThread], claimed)).toMatchObject({
+        failure: { code: "capability_denied" },
+      });
+      expect((yield* Ref.get(seen)).sends).toEqual([]);
+
+      // Naming the same thread twice is a single send, and its claims are checked like any other.
+      const lead = { threadId: boxThread, environmentId: box.environmentId, title: "Lead" };
+      yield* send([boxThread], { ...claimed, relationship: "child", parent: lead });
+      yield* send([boxThread], { ...claimed, environmentId: "environment-elsewhere" });
+      const origins = (yield* Ref.get(seen)).sends.map(({ origin }) => origin);
+      expect(origins).toHaveLength(2);
+      expect(origins[0]).toEqual(claimed);
+      expect(origins[1]).not.toMatchObject({ environmentId: "environment-elsewhere" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("work a link started here reaches no other thread by way of alsoTo", () =>
+  Effect.gen(function* () {
+    const sends: Array<ThreadId> = [];
+    const desk = { sessionId: "session:desk", label: "Weavewing · Desk" };
+    const started = (threadId: ThreadId) => threadId.includes("desk");
+    const shell = (threadId: ThreadId) => ({
+      ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
+      ...(started(threadId) ? { linkOrigin: desk } : {}),
+    });
+    const a = yield* makeLaptop(undefined, undefined, {
+      getThreadShell: (threadId) => Effect.succeed(shell(threadId)),
+      getThreadRecords: ((threadId: ThreadId) =>
+        Effect.succeed({
+          thread: shell(threadId),
+          runs: [
+            {
+              id: RunId.make("run:desk"),
+              ordinal: 1,
+              status: "running",
+              userMessageId: MessageId.make("message:desk"),
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              rootNodeId: "node:desk",
+            },
+          ],
+          messages: [],
+        })) as never,
+      sendToThread: (input) =>
+        Effect.sync(() => {
+          sends.push(input.threadId);
+          return {
+            run: { id: RunId.make("run:sent"), status: "running" },
+            delivery: "started",
+          } as never;
+        }),
+    });
+    const send = (alsoTo: ReadonlyArray<string>) =>
+      a.call("thread:laptop-from-desk", "weave_thread_send", {
+        threadId: "thread:desk-two",
+        alsoTo,
+        message: "Land it.",
+        reply: false,
+      });
+    expect(failureOf(yield* send(["thread:laptop-full"]))).toMatchObject({
+      code: "capability_denied",
+    });
+    expect(sends).toEqual([]);
+    expect((yield* send(["thread:desk-three"])).isError).toBe(false);
+    expect(sends).toEqual(["thread:desk-two", "thread:desk-three"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>

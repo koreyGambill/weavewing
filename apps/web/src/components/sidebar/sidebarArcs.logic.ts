@@ -1,8 +1,9 @@
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { initiativeGoalTree } from "@weave/client-runtime/goals";
+import { goalSettled, initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
+import { APPROVAL_KIND_COPY } from "@weave/client-runtime/state/thread-requests";
 import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
@@ -416,9 +417,9 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         threads,
         elsewhere,
         goals: {
-          done: goals.filter(({ goal }) => goal.status === "done").length,
+          done: goals.filter(({ goal }) => goalSettled(goal)).length,
           total: goals.length,
-          open: goals.flatMap(({ goal }) => (goal.status === "done" ? [] : [goal])),
+          open: goals.flatMap(({ goal }) => (goalSettled(goal) ? [] : [goal])),
         },
       },
     ];
@@ -816,7 +817,16 @@ export function sidebarThreadNeed(
       )
     : [];
   if (status === "approval") {
-    return { tone: "approve", text: "Approve the next step", more: attention.total };
+    // With no request of its own, a helper or side chat asks, and its words are on its own row.
+    const request = thread.hasPendingApprovals ? thread.source?.pendingRuntimeRequest : undefined;
+    const text = request?.action
+      ? `Approve: ${request.action}`
+      : request && request.kind in APPROVAL_KIND_COPY
+        ? APPROVAL_KIND_COPY[request.kind as keyof typeof APPROVAL_KIND_COPY].label
+        : thread.pendingSubagentRequest === "approval"
+          ? "Subagent needs approval"
+          : "Needs approval";
+    return { tone: "approve", text, more: attention.total };
   }
   if (first !== undefined) {
     const covered = first.members?.length ?? 1;
@@ -833,10 +843,32 @@ export function sidebarThreadNeed(
       .join(", ");
     return { tone: "ask", text, more: 0 };
   }
-  if (status === "input") return { tone: "ask", text: "Waiting for your answer", more: 0 };
+  if (status === "input") {
+    // A helper's or side chat's question shows its words on its own row, and a secret card never.
+    const request = thread.hasPendingUserInput ? thread.source?.pendingRuntimeRequest : undefined;
+    const asked = request?.userOnly === true ? undefined : request?.action;
+    return {
+      tone: "ask",
+      text: asked ?? "Waiting for your answer",
+      more: asked === undefined ? 0 : (request?.moreQuestions ?? 0),
+    };
+  }
   if (status === "failed") return { tone: "fail", text: "Stopped on an error", more: 0 };
   if (status === "limited") return { tone: "limit", text: "Hit a usage limit", more: 0 };
   return null;
+}
+
+/**
+ * The next of `keys` in list order that `needs` the user, starting over at the end. The current
+ * one comes last, so it is the answer only when nothing else needs them.
+ */
+export function nextNeedingKey(
+  keys: readonly string[],
+  current: string | null,
+  needs: (key: string) => boolean,
+): string | null {
+  const from = current === null ? 0 : keys.indexOf(current) + 1;
+  return [...keys.slice(from), ...keys.slice(0, from)].find(needs) ?? null;
 }
 
 /** The need to show for a closed arc, and how many of its threads have one. */

@@ -23,7 +23,11 @@ vi.mock("../../components/ui/Button", () => ({
 
 import { EnvironmentConnectionNotice } from "./EnvironmentConnectionNotice";
 
-it("pairs an expired session again as a new route to the same environment", () => {
+it.each([
+  ["session-expired", "Session expired"],
+  ["access-removed", "Access to Laptop was removed"],
+] as const)("pairs again from %s as a new route to the same environment", (phase, title) => {
+  navigate.mockClear();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const environmentId = EnvironmentId.make("environment-laptop");
   const onRetry = vi.fn();
@@ -34,14 +38,14 @@ it("pairs an expired session again as a new route to the same environment", () =
       <EnvironmentConnectionNotice
         environmentId={environmentId}
         environmentLabel="Laptop"
-        connection={{ phase: "session-expired", error: null, traceId: null }}
+        connection={{ phase, error: null, traceId: null }}
         resourceName="terminal"
         onRetry={onRetry}
       />,
     ),
   );
 
-  expect(container.textContent).toContain("Session expired");
+  expect(container.textContent).toContain(title);
   const buttons = [...container.querySelectorAll("button")];
   expect(buttons.map((button) => button.textContent)).toEqual(["Pair again"]);
   act(() => buttons[0]?.click());

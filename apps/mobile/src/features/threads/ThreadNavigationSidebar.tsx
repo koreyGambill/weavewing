@@ -594,6 +594,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&
     !catalogState.hasConnectingEnvironment;
+  const searchRetry =
+    props.searchQuery.trim().length > 0 && threadSearch.failed ? (
+      <View className="items-center px-2 py-3">
+        <Button
+          size="compact"
+          label="Could not search all messages. Retry"
+          onPress={threadSearch.retry}
+        />
+      </View>
+    ) : null;
   const listEmpty = (
     <View>
       <Text
@@ -610,7 +620,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             : props.searchQuery.trim().length > 0
               ? threadSearch.isPending
                 ? "Searching thread messages…"
-                : "No matching threads"
+                : threadSearch.failed
+                  ? "No matching titles"
+                  : "No matching threads"
               : selectedProjectScope !== null
                 ? `No threads in ${selectedProjectScope.title}`
                 : "No threads yet"}
@@ -625,7 +637,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onPress={props.onOpenEnvironmentSettings}
           />
         </View>
-      ) : null}
+      ) : (
+        searchRetry
+      )}
     </View>
   );
 
@@ -665,6 +679,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={listItems.length > 0 ? searchRetry : null}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
@@ -718,6 +733,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={searchRetry}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>

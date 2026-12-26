@@ -62,6 +62,8 @@ export const WEAVE_WIRE_LITERALS_CAPABILITY = "weaveWireLiterals";
  * HTTP requests declare it in the same `clientCapabilities` query parameter as the socket.
  */
 export const EXPIRED_CREDENTIAL_REASON_CAPABILITY = "expiredCredentialReason";
+/** As above for the `revoked_credential` reason. */
+export const REVOKED_CREDENTIAL_REASON_CAPABILITY = "revokedCredentialReason";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",
@@ -189,6 +191,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    * `threadMarks.get`; older servers ignore that flag and return every mark.
    */
   linksIndex: Schema.optionalKey(Schema.Boolean),
+  /** Serves `library.search`. */
+  librarySearch: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.getWingTools` and `server.refreshWingTools`. */
   wingTools: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.installWingTool` and `server.removeWingTool`. */
@@ -215,6 +219,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   scheduledMessages: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
+  /** Serves `orchestration.askThreads`; hide the message to several threads where it is absent. */
+  threadAskSeveral: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.setThreadToolOverrides`; hide the thread tools control where it is absent. */
   threadToolOverrides: Schema.optionalKey(Schema.Boolean),
   /** Every protocol-2 server sends this; older mobile builds still read it. */
@@ -349,6 +355,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
+  /** Looks at finished goals the user keeps checked, and takes the four commands for it. */
+  goalKeepChecking: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

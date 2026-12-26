@@ -1,4 +1,5 @@
 import type { GoalContextRecord } from "@weave/contracts";
+import { sentContextSections } from "@weave/shared/sentContext";
 import { TargetIcon } from "lucide-react";
 
 import { useEnvironment } from "~/state/environments";
@@ -57,6 +58,14 @@ export function GoalContextChip(props: { record: GoalContextRecord; copyMarkdown
         {missing
           ? `This goal no longer exists ${where}`
           : `Goal ${where}${goal && goal.name !== record.title ? ` · cited as ${record.title}` : ""}`}
+        {sentContextSections(record)
+          .filter(({ label }) => label !== "Goal" && label !== "Arc")
+          .map(({ label, text }) => (
+            <span key={label} className="mt-1 block whitespace-pre-wrap wrap-anywhere">
+              <span className="block text-muted-foreground">{label}</span>
+              {text}
+            </span>
+          ))}
       </TooltipPopup>
     </Tooltip>
   );

@@ -54,7 +54,10 @@ import {
   type TurnItemId,
 } from "@weave/contracts";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
-import { delegatedTaskProgress } from "@weave/provider-core/server/subagentProjection";
+import {
+  delegatedTaskProgress,
+  subagentReportOnItsWay,
+} from "@weave/provider-core/server/subagentProjection";
 import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@weave/shared/threadTranscript";
 import {
@@ -118,6 +121,25 @@ export interface ThreadManagementProvenance {
 export const clientOrigin = (origin: TurnOrigin): TurnOrigin =>
   bringsUsersAnswer(origin) ? { kind: "user" } : origin;
 
+/** What a message from outside the server says about its author. */
+const messageAuthor = (origin: TurnOrigin, provenance: ThreadManagementProvenance) => ({
+  origin: clientOrigin(origin),
+  ...provenance,
+});
+
+/** Who a message sent from a client's app counts as: the user, whichever client it is. */
+export const clientMessageAuthor = (
+  origin: TurnOrigin,
+  creationSource: OrchestrationV2CreationSource,
+) => messageAuthor(origin, { createdBy: "user", creationSource });
+
+/** A client's command as the server accepts it. */
+export const asClientCommand = (command: OrchestrationV2Command) =>
+  withCreationProvenance(command, {
+    createdBy: "user",
+    creationSource: "creationSource" in command ? command.creationSource : "web",
+  });
+
 export function withCreationProvenance(
   command: OrchestrationV2Command,
   provenance: ThreadManagementProvenance,
@@ -142,11 +164,13 @@ export function withCreationProvenance(
       // Reply admission comes only from the scoped server send path.
       const {
         replyRequested: _replyRequested,
+        replyThreadId: _replyThreadId,
         idleCheckin: _idleCheckin,
         advisoryOnly: _advisoryOnly,
+        onlyIfOpen: _onlyIfOpen,
         ...rest
       } = command;
-      return { ...rest, origin: clientOrigin(command.origin), ...provenance };
+      return { ...rest, ...messageAuthor(command.origin, provenance) };
     }
     case "thread.fork": {
       // Only the server's rewind with a summary attaches one, after the agent wrote it.
@@ -223,6 +247,8 @@ export interface ThreadManagementSendInput {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly replyRequested?: boolean;
+  /** The thread that gets the reply when it is not the sender. */
+  readonly replyThreadId?: ThreadId;
   readonly idleCheckin?: boolean;
   readonly advisoryOnly?: boolean;
   readonly linkedSender?: OrchestrationV2LinkedSender;
@@ -733,13 +759,19 @@ export function latestRun(
   return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
 
-function latestRestartContinuation(
+/** The run in which the turn of `run` goes on after a restart or a context rewind. */
+function latestContinuation(
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: OrchestrationV2Run,
 ): OrchestrationV2Run {
   let current = run;
   for (let hops = 0; hops < runs.length; hops++) {
-    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    const next = runs.find(
+      (candidate) =>
+        candidate.restartContinuationOfRunId === current.id ||
+        // Stopping the turn that rewound ends it; its continuation waits for the user to resume.
+        (candidate.contextRewindOfRunId === current.id && current.status === "completed"),
+    );
     if (next === undefined) break;
     current = next;
   }
@@ -1163,6 +1195,7 @@ const make = Effect.gen(function* () {
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.replyRequested ? { replyRequested: true } : {}),
+      ...(input.replyThreadId === undefined ? {} : { replyThreadId: input.replyThreadId }),
       ...(input.idleCheckin ? { idleCheckin: true } : {}),
       ...(input.advisoryOnly ? { advisoryOnly: true } : {}),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
@@ -1299,12 +1332,7 @@ const make = Effect.gen(function* () {
       );
     const trackTask = (task: OrchestrationV2ThreadProjection["subagents"][number]) => {
       track(`task:${task.id}`, isOrchestrationV2WorkActive(task.status));
-      track(
-        `delivery:${task.id}`,
-        task.status !== "idle" &&
-          (task.completionDelivery?.state === "pending" ||
-            task.completionDelivery?.state === "claimed"),
-      );
+      track(`delivery:${task.id}`, task.status !== "idle" && subagentReportOnItsWay(task));
     };
     const trackBackground = (thread: OrchestrationV2ThreadProjection["providerThreads"][number]) =>
       track(
@@ -1330,10 +1358,29 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           runId: selectedRun.id,
         });
-      const run = latestRestartContinuation(records.runs, original);
-      awaitedRunId = run.id;
+      const latest = latestContinuation(records.runs, original);
+      // Stop between a context rewind and its continuation holds the continuation and records the
+      // stop on the run that rewound, so the turn ended there. Held for another reason, it waits.
+      const rewoundRunId = latest.contextRewindOfRunId;
+      const stopped =
+        latest.id !== original.id &&
+        rewoundRunId !== undefined &&
+        latest.status === "queued" &&
+        latest.queueHeld === true &&
+        (yield* orchestrator
+          .getThreadRecords(input.threadId, ["turnItems"], {
+            turnItemRunId: rewoundRunId,
+            turnItemTypes: ["run_interrupt_request"],
+          })
+          .pipe(Effect.mapError(loadError))).turnItems.some(
+          (item) => item.runId === rewoundRunId && item.type === "run_interrupt_request",
+        );
+      const run = stopped ? { ...latest, status: "interrupted" as const } : latest;
+      awaitedRunId = stopped ? original.id : run.id;
       const continuationPending =
-        isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
+        !stopped &&
+        isTerminalRunStatus(run.status) &&
+        (yield* orchestrator.restartContinuationPending(run));
       if (continuationPending) yield* watchContinuation(run);
       if (untilDelegatedWorkSettled) {
         monitorRuns.clear();
@@ -1405,6 +1452,7 @@ const make = Effect.gen(function* () {
               event.type === "thread.deleted" ||
               (event.type === "run.updated" &&
                 (event.payload.id === selectedRun.id ||
+                  event.payload.contextRewindOfRunId !== undefined ||
                   event.payload.restartContinuationOfRunId !== undefined))
             );
           const before = pending.size;

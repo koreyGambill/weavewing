@@ -309,6 +309,12 @@ export function liveWorkEntryLabel(
   return workEntryDisplayLabel(entry, workspaceRoot);
 }
 
+/** The live row's words for a tool call that starts only once the user approves it. */
+export function awaitingApprovalLabel(entry: Pick<WorkLogEntry, "command">) {
+  const command = entry.command?.trim();
+  return command ? `Waiting to run ${commandProgramName(command) ?? "command"}` : "Waiting for you";
+}
+
 export function workEntryIsVisibleInGroup(
   entry: WorkLogEntry,
   expandedToolGroupEntry = false,
@@ -570,6 +576,8 @@ type MessagesTimelineRowContent =
       groupId: string;
       expanded: boolean;
       active: boolean;
+      /** The call has not started: its approval is still open. */
+      awaitingApproval?: true;
       thought?: WorkLogEntry;
     }
   | {
@@ -1897,6 +1905,24 @@ export function deriveMessagesTimelineRows(input: {
         item.requestId === input.discussingApprovalRequestId)
     );
   };
+  // Providers report a call as running before its approval is answered; both carry the call's id.
+  const callIdsAwaitingApproval = new Set<string>();
+  if (input.pendingApprovalRequestIds?.size) {
+    for (const entry of input.timelineEntries) {
+      const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
+      if (
+        item?.type === "approval_request" &&
+        input.pendingApprovalRequestIds.has(item.requestId) &&
+        item.nativeItemRef?.nativeId
+      ) {
+        callIdsAwaitingApproval.add(item.nativeItemRef.nativeId);
+      }
+    }
+  }
+  const isAwaitingApproval = (entry: WorkLogEntry) => {
+    const callId = entry.projectedItem?.item.nativeItemRef?.nativeId;
+    return callId != null && callIdsAwaitingApproval.has(callId);
+  };
   const turnDiffSummaryByAssistantMessageId = new Map<MessageId, TurnDiffSummary>();
   for (const summary of input.turnDiffSummaries) {
     if (summary.assistantMessageId) {
@@ -2030,9 +2056,12 @@ export function deriveMessagesTimelineRows(input: {
   );
   const activeWorkAnchor = activeToolEntries[0];
   const latestVisibleToolEntry = visibleActiveToolEntries.at(-1);
-  const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
+  const runningToolEntries = visibleActiveToolEntries.filter((entry) =>
     workEntryIsActiveTurnActivity(entry.entry),
   );
+  const latestRunningToolEntry =
+    runningToolEntries.findLast((entry) => !isAwaitingApproval(entry.entry)) ??
+    runningToolEntries.at(-1);
   const latestToolFailed =
     latestRunningToolEntry === undefined &&
     latestVisibleToolEntry !== undefined &&
@@ -2056,6 +2085,9 @@ export function deriveMessagesTimelineRows(input: {
             groupId,
             expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,
             active: latestRunningToolEntry !== undefined,
+            ...(latestRunningToolEntry && isAwaitingApproval(latestRunningToolEntry.entry)
+              ? { awaitingApproval: true as const }
+              : {}),
             ...(latestThoughtEntry ? { thought: latestThoughtEntry.entry } : {}),
           };
         })()
@@ -2369,7 +2401,9 @@ export function deriveMessagesTimelineRows(input: {
         if (activeInProgressToolEntries.length > 0) {
           const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
-          const latestActiveToolEntry = activeInProgressToolEntries.at(-1)!;
+          const latestActiveToolEntry =
+            activeInProgressToolEntries.findLast((entry) => !isAwaitingApproval(entry)) ??
+            activeInProgressToolEntries.at(-1)!;
           nextRows.push({
             kind: "work-live",
             id: `work-live:${timelineEntry.id}`,
@@ -2379,6 +2413,7 @@ export function deriveMessagesTimelineRows(input: {
             groupId,
             expanded,
             active: true,
+            ...(isAwaitingApproval(latestActiveToolEntry) ? { awaitingApproval: true } : {}),
           });
           hasActivityRow = true;
           if (expanded) {
@@ -3375,6 +3410,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.groupId === bw.groupId &&
         a.expanded === bw.expanded &&
         a.active === bw.active &&
+        a.awaitingApproval === bw.awaitingApproval &&
         Equal.equals(a.entry, bw.entry) &&
         Equal.equals(a.groupedEntries, bw.groupedEntries)
       );

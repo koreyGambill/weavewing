@@ -4,6 +4,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
+  type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   ProjectId,
   RunId,
@@ -17,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
@@ -30,6 +32,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -68,6 +71,14 @@ interface World {
   /** The turn's input messages from other threads, numbered in this order. */
   numbered?: readonly MessageId[];
   numberedPeer?: EnvironmentId;
+  /** The asking thread's state, and what happens to it. */
+  sender?: { archivedAt: string | null; deletedAt: string | null };
+  readonly senderEvents?: Queue.Queue<OrchestrationV2StoredEvent>;
+  readonly senderWatched?: Deferred.Deferred<void>;
+  /** The mode limit the delivery ran under. */
+  deliveryLimit?: { readonly modes: unknown };
+  /** The target thread's runs, where a reply reads them. */
+  runs?: readonly OrchestrationV2Run[];
   /** Replaces the wait for an undelivered steer. */
   awaitSteer?: Effect.Effect<void>;
 }
@@ -91,6 +102,7 @@ const threadsFor = (
           title: threadId === target ? "Builder" : "Lead",
           deletedAt: threadId === target && world.targetDeleted ? "deleted" : null,
           archivedAt: null,
+          ...(threadId === sender ? world.sender : {}),
           lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
           delegatedFrom:
             threadId === target && world.targetDelegatedBySender
@@ -130,6 +142,7 @@ const threadsFor = (
                 ),
               ]
             : [],
+        runs: world.runs ?? [],
         turnItems: [],
         providerTurns: [],
       })) as never,
@@ -149,6 +162,12 @@ const threadsFor = (
               });
         }),
       ),
+    hasReceipt: () => Effect.succeed(false),
+    getThreadEventSequence: () => Effect.succeed(0),
+    streamStoredEventsFrom: () =>
+      Stream.fromQueue(world.senderEvents!).pipe(
+        Stream.onStart(Deferred.succeed(world.senderWatched!, undefined)),
+      ),
     dispatch: (command) =>
       Effect.gen(function* () {
         if (world.crashAfterReplyCommit !== undefined) {
@@ -156,6 +175,7 @@ const threadsFor = (
             Effect.orDie,
           );
         }
+        world.deliveryLimit = { modes: yield* DispatchModeLimit };
         yield* Deferred.succeed(delivered, command as Dispatch);
         if (world.crashAfterReplyCommit) return yield* Effect.never;
         return { sequence: 1 } as never;
@@ -549,6 +569,118 @@ describe("ThreadReplies", () => {
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
+  it.effect.each(
+    [false, true].flatMap((remote) =>
+      (["thread.unarchived", "thread.deleted"] as const).map((then) => ({ remote, then })),
+    ),
+  )("keeps a reply for an archived thread until $then (remote=$remote)", ({ remote, then }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const ended = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+      const observe: Statement.Transformer = (statement, _sql, fiber) =>
+        statement.compile()[0].includes("UPDATE thread_reply_requests SET delivered_at")
+          ? Deferred.succeed(ended, fiber).pipe(Effect.as(statement))
+          : Effect.succeed(statement);
+      const world: World = {
+        waits: [{ ends: run("run:replies:steered", "completed") }],
+        messageRunId: RunId.make("run:replies:steered"),
+        targetDeleted: false,
+        sender: { archivedAt: "archived", deletedAt: null },
+        senderEvents: yield* Queue.unbounded<OrchestrationV2StoredEvent>(),
+        senderWatched: yield* Deferred.make<void>(),
+        peerCall: ((call) =>
+          Effect.succeed(
+            call.tool === "weave_thread_send"
+              ? {
+                  threadId: target,
+                  messageId: request.messageId,
+                  runId: world.messageRunId,
+                  status: "running",
+                  delivery: "started",
+                }
+              : call.tool === "weave_thread_wait"
+                ? {
+                    threadId: target,
+                    runId: world.messageRunId,
+                    status: "completed",
+                    timedOut: false,
+                  }
+                : {
+                    thread: { title: "Remote builder" },
+                    items: [
+                      {
+                        type: "assistant_message",
+                        runId: world.messageRunId,
+                        text: "Done: shipped it.",
+                      },
+                    ],
+                    hasMore: false,
+                    nextPosition: null,
+                  },
+          )) as PeerMcpClient.PeerMcpClient["Service"]["call"],
+      };
+      const open = sql`SELECT message_id FROM thread_reply_requests WHERE delivered_at IS NULL`;
+      yield* serve(world, (replies, delivered) =>
+        Effect.gen(function* () {
+          if (remote)
+            yield* replies.sendRemote({
+              senderThreadId: sender,
+              environmentId: EnvironmentId.make("environment:remote"),
+              limits: { runtimeMode: "approval-required", interactionMode: "plan" },
+              input: { threadId: target, message: "do it", clientRequestId: "fwd:archived" },
+            });
+          else {
+            yield* admit;
+            yield* replies.followCommitted(request.messageId);
+          }
+          yield* Deferred.await(world.senderWatched!);
+          expect(yield* open).toHaveLength(1);
+          expect(yield* Deferred.isDone(delivered)).toBe(false);
+
+          const deleted = then === "thread.deleted";
+          world.sender = {
+            archivedAt: deleted ? "archived" : null,
+            deletedAt: deleted ? "deleted" : null,
+          };
+          yield* Queue.offer(world.senderEvents!, {
+            event: { type: then },
+          } as OrchestrationV2StoredEvent);
+          yield* Fiber.await(yield* Deferred.await(ended));
+          expect(yield* open).toHaveLength(0);
+          expect(yield* Deferred.isDone(delivered)).toBe(!deleted);
+          if (deleted) return;
+          const reply = yield* Deferred.await(delivered);
+          expect(reply.text).toBe("Done: shipped it.");
+          // Archived again just before it is recorded, it is refused and waits once more.
+          expect(reply.onlyIfOpen).toBe(true);
+        }),
+      ).pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("delivers without the asking call's mode limit", () =>
+    Effect.gen(function* () {
+      const world: World = {
+        waits: [{ ends: run("run:replies:steered", "completed") }],
+        messageRunId: RunId.make("run:replies:steered"),
+        targetDeleted: false,
+      };
+      yield* admit;
+      yield* serve(world, (replies, delivered) =>
+        Effect.gen(function* () {
+          yield* replies.followCommitted(request.messageId).pipe(
+            Effect.provideService(DispatchModeLimit, {
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+            }),
+          );
+          yield* Deferred.await(delivered);
+          expect(world.deliveryLimit).toEqual({ modes: undefined });
+        }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
   it.effect("resumes an undelivered request after a restart", () =>
     Effect.gen(function* () {
       const world: World = {
@@ -760,6 +892,40 @@ describe("ThreadReplies", () => {
   );
 
   it.effect.each([
+    { link: "contextRewindOfRunId", reactions: "1:ack", closes: true },
+    { link: "contextRewindOfRunId", reactions: "2:ack", closes: false },
+    { link: "restartContinuationOfRunId", reactions: "1:ack", closes: true },
+  ] as const)(
+    "[react $reactions] in a run linked by $link closes the request the turn read first: $closes",
+    ({ closes, link, reactions }) =>
+      Effect.gen(function* () {
+        yield* admit;
+        const summary = MessageId.make("message:replies:summary");
+        const rewound = {
+          ...run("run:replies:rewound", "completed"),
+          userMessageId: request.messageId,
+        };
+        const silent = yield* closedWithoutReply({
+          waits: [
+            {
+              ends: {
+                ...run("run:replies:steered", "completed"),
+                userMessageId: summary,
+                [link]: rewound.id,
+              },
+            },
+          ],
+          runs: [rewound],
+          messageRunId: rewound.id,
+          targetDeleted: false,
+          numbered: [request.messageId, summary],
+          answerText: `[react ${reactions}]\n\nThe build is installed.`,
+        });
+        expect(silent).toBe(closes);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect.each([
     { asked: 1, priorAnswers: [], reply: null },
     { asked: 1, priorAnswers: ["Looking at the build."], reply: null },
     { asked: 2, priorAnswers: [], reply: "finished." },
@@ -897,9 +1063,16 @@ describe("ThreadReplies", () => {
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect(
-    "a peer wait settles the steer before returning which request the turn acknowledged",
-    () =>
+  it.effect.each([
+    { history: "complete", continuation: undefined, acknowledged: [request.messageId] },
+    {
+      history: "missing",
+      continuation: RunId.make("run:replies:missing"),
+      acknowledged: undefined,
+    },
+  ])(
+    "a peer wait settles the steer before returning acknowledgements with $history history",
+    ({ continuation, acknowledged }) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const waiting = yield* Deferred.make<void>();
@@ -907,7 +1080,11 @@ describe("ThreadReplies", () => {
         const result = yield* Deferred.make<ReadonlyArray<MessageId> | undefined>();
         const peer = EnvironmentId.make("environment:remote");
         const inputIds = [MessageId.make("message:other-request"), request.messageId];
-        const ended = { ...run("run:replies:steered", "completed"), inputMessageIds: inputIds };
+        const ended = {
+          ...run("run:replies:steered", "completed"),
+          inputMessageIds: inputIds,
+          ...(continuation === undefined ? {} : { restartContinuationOfRunId: continuation }),
+        };
         yield* sql`
         INSERT INTO orchestration_v2_effect_outbox
           (effect_id, command_id, thread_id, effect_type, status, payload_json, attempt_count,
@@ -938,7 +1115,7 @@ describe("ThreadReplies", () => {
               yield* Deferred.await(waiting);
               expect(yield* Deferred.isDone(result)).toBe(false);
               yield* Deferred.succeed(release, undefined);
-              expect(yield* Deferred.await(result)).toEqual([request.messageId]);
+              expect(yield* Deferred.await(result)).toEqual(acknowledged);
             }),
         );
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
@@ -989,7 +1166,10 @@ describe("ThreadReplies", () => {
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect("replies when the turn that read the message ends, while helpers still run", () =>
+  it.effect.each([
+    { ends: "while helpers still run", held: false, reply: "Yes, go ahead." },
+    { ends: "stopped between a rewind and its continuation", held: true, reply: "was stopped." },
+  ])("replies once when the turn that read the message ends $ends", ({ held, reply }) =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("project:late");
       const lead = ThreadId.make("thread:lead");
@@ -1018,6 +1198,13 @@ describe("ThreadReplies", () => {
         { id: "own", runId: answering, status: "running" },
       ];
       const delivered = yield* Deferred.make<string>();
+      let replies = 0;
+      const rewound = {
+        ...run(RunId.make("run:rewound"), 4, 20),
+        contextRewindOfRunId: answering,
+      };
+      const closed = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+      let continuation: object = { ...rewound, status: "queued", queueHeld: true };
       const orchestrator = Layer.mock(Orchestrator.OrchestratorV2)({
         getThreadEventSequence: () => Effect.succeed(0),
         restartContinuationPending: () => Effect.succeed(false),
@@ -1034,11 +1221,14 @@ describe("ThreadReplies", () => {
               modelSelection: { instanceId: "codex", model: "gpt-6-luna" },
               lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
             },
-            runs: [run(answering, 2, 10), run(later, 3, 10_000)],
+            runs: [run(answering, 2, 10), run(later, 3, 10_000), ...(held ? [continuation] : [])],
             subagents,
             providerThreads: [],
             providerTurns: [],
-            turnItems: [],
+            turnItems:
+              held && filter?.turnItemRunId === answering
+                ? [{ type: "run_interrupt_request", runId: answering }]
+                : [],
             messages: [
               { id: asked, runId: answering, role: "user", text: "May I?" },
               answer(answering, "Yes, go ahead."),
@@ -1052,7 +1242,10 @@ describe("ThreadReplies", () => {
             ),
           } as unknown as OrchestrationV2ThreadProjection),
         dispatch: (command) =>
-          Deferred.succeed(delivered, (command as { readonly text: string }).text).pipe(
+          Effect.sync(() => replies++).pipe(
+            Effect.andThen(
+              Deferred.succeed(delivered, (command as { readonly text: string }).text),
+            ),
             Effect.as({ sequence: 1 } as never),
           ),
       });
@@ -1079,13 +1272,22 @@ describe("ThreadReplies", () => {
         ),
       );
       yield* Effect.gen(function* () {
-        const replies = yield* ThreadReplies.ThreadReplies;
-        yield* replies.followCommitted(asked);
-        const text = yield* Deferred.await(delivered);
-        expect(text).toBe("Yes, go ahead.");
+        const service = yield* ThreadReplies.ThreadReplies;
+        yield* service.followCommitted(asked);
+        expect(yield* Deferred.await(delivered)).toBe(reply);
+        // The user resumes the queue, and the continuation ends after the asker heard back.
+        continuation = { ...rewound, status: "completed" };
+        yield* Fiber.await(yield* Deferred.await(closed));
+        yield* service.followCommitted(asked);
+        expect(replies).toBe(1);
       }).pipe(
         Effect.provide(layer),
         Effect.provideService(ThreadReplies.ReplyRetrySchedule, Schedule.recurs(0)),
+        Effect.provideService(Statement.CurrentTransformer, (statement, _sql, fiber) =>
+          statement.compile()[0].includes("UPDATE thread_reply_requests SET delivered_at")
+            ? Deferred.succeed(closed, fiber).pipe(Effect.as(statement))
+            : Effect.succeed(statement),
+        ),
       );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
@@ -87,6 +88,39 @@ it("moves Tab through every settings section", async () => {
     tabbed.push(section.textContent ?? "");
   }
   expect(tabbed).toEqual(sections);
+});
+
+it.each([
+  { opener: "Settings sections", searches: false },
+  { opener: "Search settings", searches: true },
+])("opens a page by its name from the narrow menu's $opener button", async (step) => {
+  await page.viewport(390, 800);
+  await using screen = await render(
+    <SidebarProvider defaultOpen>
+      <div className="@container/settings w-full">
+        <SettingsSidebarNav pathname="/settings/general" />
+      </div>
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+  const toggle = page.getByRole("button", { name: "Settings sections" });
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  const railWidth = nav.element().getBoundingClientRect().width;
+
+  await page.getByRole("button", { name: step.opener }).click();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await expect.element(search).toBeVisible();
+  // Names alone do not bring up a phone's keyboard.
+  expect(document.activeElement === search.element()).toBe(step.searches);
+  expect(nav.element().getBoundingClientRect().width).toBeGreaterThan(railWidth);
+
+  // A real pointer: closing on press would move the section away before the release.
+  await userEvent.click(page.getByRole("button", { name: "Projects", exact: true }));
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/settings/projects"));
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(nav.element().getBoundingClientRect().width).toBe(railWidth);
 });
 
 it.each([1280, 390])("names each group by a heading outside it at %ipx wide", async (width) => {

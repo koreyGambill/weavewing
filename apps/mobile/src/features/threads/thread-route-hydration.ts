@@ -32,6 +32,7 @@ export function threadRouteIsHydrating(input: {
     input.connectionState === "reconnecting" ||
     input.connectionState === "error" ||
     input.connectionState === "session-expired" ||
+    input.connectionState === "access-removed" ||
     input.connectionState === "unsupported"
   ) {
     return false;

@@ -80,7 +80,8 @@ export function FeedSettings({
     <FitSheet
       header={null}
       avoidsKeyboard
-      keyboardShouldPersistTaps="handled"
+      keyboardShouldPersistTaps="always"
+      keyboardDismissMode="interactive"
       contentContainerClassName="gap-3 px-4 pt-2"
     >
       {navigation}

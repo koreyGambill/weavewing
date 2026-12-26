@@ -540,6 +540,9 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   activeSteeringDuringCompaction: Schema.optional(Schema.Boolean),
   supportsSteeringByInterruptRestart: Schema.Boolean,
   supportsQueuedMessages: Schema.Boolean,
+  // A new turn can first show output of work that ran before its prompt, so output does not prove
+  // that the agent read the prompt.
+  replaysEarlierOutput: Schema.optional(Schema.Boolean),
   terminalStatusQuality: Schema.Literals(["strong", "weak", "none"]),
 });
 export type OrchestrationV2TurnCapabilities = typeof OrchestrationV2TurnCapabilities.Type;
@@ -1058,6 +1061,11 @@ export type OrchestrationV2DelegatedCompletionTaskDeliveryState =
 export const OrchestrationV2DelegatedCompletionTaskDelivery = Schema.Struct({
   state: OrchestrationV2DelegatedCompletionTaskDeliveryState,
   observedByRunId: Schema.NullOr(RunId),
+  /**
+   * With `pending`: the run that was to bring the report failed or was stopped before its agent did
+   * anything. The report stays open, but no wake is on its way, so nothing may wait for one.
+   */
+  startFailed: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2DelegatedCompletionTaskDelivery =
   typeof OrchestrationV2DelegatedCompletionTaskDelivery.Type;
@@ -1170,6 +1178,8 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The provider finished and the turn-end checkpoint is still being captured. */
   checkpointPending: Schema.optionalKey(Schema.Literal(true)),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
+  /** The run whose agent rewound its context, which this one goes on with: the two are one turn. */
+  contextRewindOfRunId: Schema.optional(RunId),
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
@@ -1992,6 +2002,24 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       kind: Schema.Literal("thread_reply"),
       threadId: ThreadId,
       environmentId: Schema.optional(EnvironmentId),
+    }),
+    /** What several threads answered to one question, in the order they were asked. */
+    Schema.Struct({
+      kind: Schema.Literal("thread_replies"),
+      /** Shared by every message that brings replies to the same question. */
+      ask: Schema.String,
+      replies: Schema.Array(
+        Schema.Struct({
+          threadId: ThreadId,
+          title: Schema.String,
+          text: Schema.String,
+          /** `text` holds only the start of the answer. */
+          cut: Schema.optional(Schema.Boolean),
+          /** Why there is no text, such as "failed before it answered." */
+          note: Schema.optional(Schema.String),
+        }),
+      ),
+      waitingFor: Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.String })),
     }),
     SubagentNotificationSource,
     CommandNotificationSource,
@@ -2869,6 +2897,39 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
 
+/**
+ * What clients read of a node: which attempt an item belongs to, the request it waits on, and how a
+ * helper's turn stands. A type of its own, so that reading anything else does not compile.
+ */
+export const OrchestrationV2CompactNode = Schema.Struct({
+  id: NodeId,
+  runId: OrchestrationV2ExecutionNode.fields.runId,
+  parentNodeId: OrchestrationV2ExecutionNode.fields.parentNodeId,
+  rootNodeId: NodeId,
+  kind: OrchestrationV2ExecutionNode.fields.kind,
+  status: OrchestrationV2ExecutionNode.fields.status,
+  /** Absent without a request. */
+  runtimeRequestId: Schema.optionalKey(OrchestrationV2ExecutionNode.fields.runtimeRequestId),
+  /** Both only on root turns. */
+  startedAt: Schema.optionalKey(OrchestrationV2ExecutionNode.fields.startedAt),
+  completedAt: Schema.optionalKey(OrchestrationV2ExecutionNode.fields.completedAt),
+});
+export type OrchestrationV2CompactNode = typeof OrchestrationV2CompactNode.Type;
+
+/** A thread as clients hold it. The server's full one is assignable to it. */
+export type OrchestrationV2ClientThreadProjection = Omit<
+  OrchestrationV2ThreadProjection,
+  "nodes"
+> & {
+  readonly nodes: ReadonlyArray<OrchestrationV2CompactNode>;
+};
+
+/** On the wire, `compactNodes` replaces `nodes`, which is empty then, for clients that opted in. */
+const OrchestrationV2WireThreadProjection = OrchestrationV2ThreadProjection.mapFields((fields) => ({
+  ...fields,
+  compactNodes: Schema.optionalKey(Schema.Array(OrchestrationV2CompactNode)),
+}));
+
 export const OrchestrationV2ThreadTranscript = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -2891,6 +2952,13 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   blocking: Schema.optional(Schema.Boolean),
   /** Secret and link cards: only the user can answer them, never a coordinating agent. */
   userOnly: Schema.optional(Schema.Boolean),
+  /**
+   * What it asks, in one short line: an approval's purpose, or else its command, or the first
+   * question. Absent for secret and link cards, when nothing was given and from older servers.
+   */
+  action: Schema.optional(Schema.String),
+  /** The questions it asks beyond the first; absent when there are none. */
+  moreQuestions: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;
@@ -3280,6 +3348,12 @@ export const OrchestrationV2ExecutionNodeJson = OrchestrationV2ExecutionNode.map
   }),
 );
 export type OrchestrationV2ExecutionNodeJson = typeof OrchestrationV2ExecutionNodeJson.Type;
+
+export const OrchestrationV2CompactNodeJson = OrchestrationV2CompactNode.mapFields((fields) => ({
+  ...fields,
+  startedAt: Schema.optionalKey(OrchestrationV2ExecutionNodeJson.fields.startedAt),
+  completedAt: Schema.optionalKey(OrchestrationV2ExecutionNodeJson.fields.completedAt),
+}));
 
 export const OrchestrationV2SubagentJson = OrchestrationV2Subagent.mapFields((fields) => ({
   ...fields,
@@ -3923,9 +3997,13 @@ export const OrchestrationV2MessageDispatchCommand = Schema.Struct({
   senderThreadId: Schema.optional(ThreadId),
   /** Atomically records the sender's request for this message's terminal reply. */
   replyRequested: Schema.optional(Schema.Boolean),
+  /** The thread that gets the requested reply when it did not write the message itself. */
+  replyThreadId: Schema.optional(ThreadId),
   /** Skip this scheduled check-in unless the main thread is idle with at most one worker. */
   idleCheckin: Schema.optional(Schema.Boolean),
   advisoryOnly: Schema.optional(Schema.Boolean),
+  /** Refuse the message when the thread is archived or deleted by the time it is recorded. */
+  onlyIfOpen: Schema.optional(Schema.Boolean),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /** Start a new provider session without the thread's earlier context. Never steers. */
@@ -4985,6 +5063,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
+  askThreads: "orchestration.askThreads",
   rewindWithSummary: "orchestration.rewindWithSummary",
   setThreadToolOverrides: "orchestration.setThreadToolOverrides",
   listThreadMcpServers: "orchestration.listThreadMcpServers",
@@ -5273,6 +5352,8 @@ const handoffGroup = Group.mapFields(
     statusReason,
     member: Schema.Boolean,
     purpose: Group.fields.purpose,
+    /** The user cleared its plan, so agents there may not plan it again on their own. */
+    planCleared: Schema.optionalKey(Schema.Literal(true)),
     sourceChecks: Group.fields.checks,
     sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
     decisions: Schema.Array(
@@ -5762,6 +5843,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+  /** Nodes come as `compactNodes`, with the fields that clients read. */
+  acceptCompactNodes: Schema.optionalKey(Schema.Boolean),
   acceptTrackedAnswers: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
@@ -5781,12 +5864,17 @@ export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
   latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
 });
 export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDetailSnapshot.Type;
+/** The same as clients hold and save it. */
+export type OrchestrationV2ClientThreadDetailSnapshot = Omit<
+  OrchestrationV2ThreadDetailSnapshot,
+  "projection"
+> & { readonly projection: OrchestrationV2ClientThreadProjection };
 
 /** Keep historyCursor opaque; resume events with afterSequence = snapshotSequence. */
 export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
   Schema.Struct({
     snapshotSequence: NonNegativeInt,
-    projection: OrchestrationV2ThreadProjection,
+    projection: OrchestrationV2WireThreadProjection,
     historyCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
     latestLocalTurnOrdinal: Schema.NullOr(NonNegativeInt),
@@ -5873,7 +5961,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
     Schema.Struct({
       kind: Schema.Literal("snapshot"),
       snapshotSequence: NonNegativeInt,
-      projection: OrchestrationV2ThreadProjection,
+      projection: OrchestrationV2WireThreadProjection,
       historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
@@ -5960,6 +6048,44 @@ export class OrchestrationV2StopWorkflowError extends Schema.TaggedError<Orchest
       case "stop-failed":
         return "Failed to stop the workflow.";
     }
+  }
+}
+
+/** The most threads one message can go to: each idle one starts a turn. */
+export const ASK_THREADS_MAX = 20;
+
+export const OrchestrationV2AskThreadsInput = Schema.Struct({
+  /** The thread that collects the replies. */
+  threadId: ThreadId,
+  threadIds: Schema.Array(ThreadId).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(ASK_THREADS_MAX),
+  ),
+  text: TrimmedNonEmptyString,
+  /** Made once per message, so a second try reaches only the threads that did not get it. */
+  requestId: Schema.String.check(Schema.isPattern(/^[\w-]{1,64}$/)),
+  /** The app the user wrote it in; `web` when left out. */
+  creationSource: Schema.optional(Schema.Literals(["web", "mobile"])),
+});
+export type OrchestrationV2AskThreadsInput = typeof OrchestrationV2AskThreadsInput.Type;
+
+export const OrchestrationV2AskThreadsResult = Schema.Struct({
+  sentThreadIds: Schema.Array(ThreadId),
+  failedThreadIds: Schema.Array(ThreadId),
+});
+export type OrchestrationV2AskThreadsResult = typeof OrchestrationV2AskThreadsResult.Type;
+
+export class OrchestrationV2AskThreadsError extends Schema.TaggedError<OrchestrationV2AskThreadsError>()(
+  "OrchestrationV2AskThreadsError",
+  {
+    reason: Schema.optional(Schema.Literal("collector_closed")),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason === "collector_closed"
+      ? "The thread that should collect the replies is archived or deleted."
+      : "Could not send the message.";
   }
 }
 
@@ -6563,6 +6689,10 @@ export const OrchestrationV2RpcSchemas = {
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,
     output: OrchestrationV2ForceStopThreadResult,
+  },
+  askThreads: {
+    input: OrchestrationV2AskThreadsInput,
+    output: OrchestrationV2AskThreadsResult,
   },
   rewindWithSummary: {
     input: OrchestrationV2RewindWithSummaryInput,

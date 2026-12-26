@@ -51,9 +51,16 @@ belongs to the HTTP operation.
 
 A refused credential blocks the connection until new credentials arrive. An
 expired session has its own blocked reason, `session-expired`, which clients
-show as "Session expired" with an action to pair again; every other refusal is
-`authentication`. Pairing again replaces the stored credential and retries
-either kind at once.
+show as "Session expired" with an action to pair again. `access-removed`, shown as
+"Access removed" with the same action, means someone removed this device's
+session. Every other refusal is `authentication`. Pairing again replaces the
+stored credential and retries any of them at once.
+
+An environment with several routes can hold an older token on one of them, so
+`access-removed` stands only when every usable route gave it. Any other refusal
+wins over it, and a route that could not be reached leaves the attempt
+retrying. A saved plain HTTP address can be answered by another machine, so
+treat the state as something to show, never as a reason to delete saved data.
 
 The server closes a socket when its session is revoked or expires. When a DPoP
 access token is about to expire, the driver renews a live socket's token in its
@@ -200,8 +207,9 @@ client reconnecting in a loop. Renaming a wire literal therefore takes three ste
 
 HTTP auth failures follow the same rule. A client declares its capabilities on
 the WebSocket-ticket request with the same `clientCapabilities` query parameter,
-and the server maps `expired_credential` back to `invalid_credential` for a
-request that did not declare `expiredCredentialReason`
+and the server maps `expired_credential` and `revoked_credential` back to
+`invalid_credential` for a request that did not declare `expiredCredentialReason`
+or `revokedCredentialReason`
 ([`failEnvironmentAuthInvalid`](../../apps/server/src/auth/http.ts)). Other HTTP
 requests do not declare it, so their failures keep the older reason.
 

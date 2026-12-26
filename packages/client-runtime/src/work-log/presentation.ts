@@ -313,6 +313,8 @@ function workEntryFallbackIconPresentation(
         return { iconName: "eye", label: "Monitor" };
       case "thread_reply":
         return { iconName: "message-circle", label: "Thread reply" };
+      case "thread_replies":
+        return { iconName: "message-circle", label: "Thread replies" };
       case "background_task":
         return { iconName: "zap", label: "Background task" };
       case "system":

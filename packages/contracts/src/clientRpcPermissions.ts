@@ -31,6 +31,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.channelsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.linksSearch]: AuthOrchestrationReadScope,
   [WS_METHODS.linksOccurrences]: AuthOrchestrationReadScope,
+  [WS_METHODS.librarySearch]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPosts]: AuthOrchestrationReadScope,
   [WS_METHODS.channelsPost]: AuthOrchestrationOperateScope,
   [WS_METHODS.channelsDispatch]: AuthOrchestrationOperateScope,
@@ -44,6 +45,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.groupsTicketStates]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsMissingDocuments]: AuthFilesystemReadScope,
   [WS_METHODS.groupsGoalPhases]: AuthOrchestrationReadScope,
+  [WS_METHODS.groupsGoalDecisionSources]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsGoalLanes]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsGoalReviews]: AuthOrchestrationReadScope,
   [WS_METHODS.threadBriefUpdate]: AuthOrchestrationOperateScope,
@@ -179,6 +181,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // Force stop kills agent processes, as Stop on a terminal does.
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.askThreads]: AuthOrchestrationOperateScope,
   // Starts an agent turn, then rewinds the conversation, as sending and Rewind to here do.
   [ORCHESTRATION_V2_WS_METHODS.rewindWithSummary]: AuthOrchestrationOperateScope,
   // Reloading ends the thread's provider process, as a model or mode change does.

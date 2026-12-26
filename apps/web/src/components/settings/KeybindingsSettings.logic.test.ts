@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import type { ResolvedKeybindingsConfig } from "@weave/contracts";
 import {
   compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
   parseKeybindingShortcut,
 } from "@weave/shared/keybindings";
 
@@ -13,6 +14,7 @@ import {
   canRemoveKeybindingRow,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
+  keybindingRowsForThisComputer,
   parseWhenExpressionDraft,
   shortcutToKeybindingInput,
   unknownWhenVariables,
@@ -38,6 +40,43 @@ describe("KeybindingsSettings.logic", () => {
     expect(after.find((row) => row.command === "chat.new")?.id).not.toBe(
       before.find((row) => row.command === "chat.new")?.id,
     );
+  });
+
+  it.each([
+    { computer: "Linux browser", platform: "Linux x86_64", isDesktop: false, mac: false },
+    { computer: "Mac app", platform: "MacIntel", isDesktop: true, mac: true },
+  ])("lists the default shortcuts that work in a $computer", ({ platform, isDesktop, mac }) => {
+    const all = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, platform);
+    const rows = keybindingRowsForThisComputer(all, platform, isDesktop);
+    const conditions = (command: string) =>
+      rows.filter((row) => row.command === command).map((row) => row.when);
+
+    expect(conditions("toolSidebar.toggle")).toEqual([mac ? "isMac" : "!isMac"]);
+    // Depends on where the focus is as well, so it can apply on both.
+    expect(conditions("sidebar.toggle")).toContain("isMac || !terminalFocus");
+    expect(conditions("workspace.tile.newTab").includes("isDesktop")).toBe(isDesktop);
+    // No command disappears.
+    expect(new Set(rows.map((row) => row.command))).toEqual(new Set(all.map((row) => row.command)));
+  });
+
+  it("keeps the only entry of a command that has no default here", () => {
+    const all = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, "Linux x86_64");
+    const only = all.filter(
+      (row) => row.command === "workspace.tile.newTab" && row.when === "isDesktop",
+    );
+    expect(only).toHaveLength(1);
+    expect(keybindingRowsForThisComputer(only, "Linux x86_64", false)).toEqual(only);
+  });
+
+  it("keeps an own shortcut that is meant for another computer", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "chat.new", key: "mod+n" },
+        { command: "chat.new", key: "ctrl+meta+n", when: "isMac" },
+      ]),
+      "Linux x86_64",
+    );
+    expect(keybindingRowsForThisComputer(rows, "Linux x86_64", false)).toEqual(rows);
   });
 
   it("removes a default only while its command keeps another binding", () => {

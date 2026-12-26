@@ -3,12 +3,15 @@ import {
   GroupId,
   GoalCheckId,
   GoalDecisionId,
+  GroupError,
+  MessageId,
   ProjectId,
   ThreadId,
   type Group,
   type GroupProjection,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
+import { AsyncResult } from "effect/reactivity";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -18,16 +21,36 @@ const harness = vi.hoisted(() => ({
   threads: [] as Array<unknown>,
   questions: undefined as Array<unknown> | undefined,
   opened: [] as Array<unknown>,
+  canChange: true,
+  sent: [] as Array<unknown>,
+  refused: null as unknown,
+  sources: undefined as Array<unknown> | undefined,
 }));
 
 vi.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ScrollView: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
-  Pressable: (props: { children?: ReactNode; onPress?: () => void }) => (
-    <button type="button" onClick={props.onPress}>
+  Pressable: (props: { children?: ReactNode; disabled?: boolean; onPress?: () => void }) => (
+    <button type="button" disabled={props.disabled} onClick={props.onPress}>
       {props.children}
     </button>
   ),
+  TextInput: (props: { value?: string; onChangeText?: (text: string) => void }) => (
+    <input
+      value={props.value}
+      onInput={(event) => props.onChangeText?.(event.currentTarget.value)}
+    />
+  ),
+}));
+vi.mock("../../../lib/uuid", () => ({ uuidv4: () => "id" }));
+vi.mock("../../../state/session", () => ({ useEnvironmentScope: () => harness.canChange }));
+vi.mock("../../../state/use-atom-command", () => ({
+  useAtomCommand: () => async (sent: { input: { commands: Array<unknown> } }) => {
+    harness.sent.push(...sent.input.commands);
+    return harness.refused === null
+      ? AsyncResult.success(undefined)
+      : AsyncResult.fail(harness.refused);
+  },
 }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => harness.cardsOn }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
@@ -47,6 +70,11 @@ vi.mock("../../../state/groups", () => ({
   useGroupProjection: () => null,
   useLiveShellEnvironments: () => new Set(["env-1"]),
   useGroupHistory: () => null,
+  groupEnvironment: {},
+  useGoalDecisionSources: () => harness.sources,
+}));
+vi.mock("./DecisionMessage", () => ({
+  DecisionMessage: ({ message }: { message: { text: string } }) => <p>{message.text}</p>,
 }));
 vi.mock("../WorkStatusMark", () => ({
   WORK_STATUS_TEXT_CLASS: {},
@@ -69,6 +97,7 @@ vi.mock("../useDismissThenOpenThread", () => ({
   }),
 }));
 
+import { pendingThreadMessageJump } from "../threadMessageJump";
 import { MobileGoalsSheet } from "./MobileGoalsContent";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -164,7 +193,15 @@ function render(over: Partial<Group> = {}, memberships: GroupProjection["members
     [...container.querySelectorAll<HTMLElement>("[data-status]")].map(
       ({ dataset }) => dataset.status,
     );
-  return { count, expandGoal, marks, press, unmount: () => act(() => root.unmount()) };
+  /** Presses what sends a change, and waits for the answer. */
+  const send = (text: string) => act(async () => press(text));
+  const type = (text: string) =>
+    act(() => {
+      const input = container.querySelector("input")!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  return { count, expandGoal, marks, press, send, type, unmount: () => act(() => root.unmount()) };
 }
 
 describe("MobileGoalsSheet", () => {
@@ -179,6 +216,77 @@ describe("MobileGoalsSheet", () => {
       expect(sheet.marks()).toEqual([mark]);
     } finally {
       sheet.unmount();
+    }
+  });
+
+  it("shows a finished goal that no longer holds with its reason, and takes the user's word on it", async () => {
+    const broken: Partial<Group> = {
+      status: "done",
+      keepChecking: {
+        id: "watch",
+        revision: 2,
+        promise: "It stays fast.",
+        look: "The trace",
+        until: "2099-01-01",
+        state: "wrong",
+        since: "2026-12-09",
+        answers: [
+          {
+            lookId: "second",
+            look: "second",
+            at,
+            verdict: "wrong",
+            sentence: "It takes nine seconds.",
+            evidence: ["trace.log:4 shows 9012 ms"],
+          },
+        ],
+        days: [],
+        falseAlarms: [],
+      },
+    };
+    harness.sent.length = 0;
+    const sheet = render(broken);
+    try {
+      // It stands among the open goals, not behind the finished ones.
+      expect(sheet.marks()).toEqual(["broken"]);
+      expect(sheet.count("No longer holds")).toBe(1);
+      expect(sheet.count("finished goal")).toBe(0);
+      sheet.expandGoal();
+      expect(sheet.count("It takes nine seconds.")).toBe(1);
+      expect(sheet.count("trace.log:4 shows 9012 ms")).toBe(1);
+      await sheet.send("Check now");
+      sheet.press("False alarm");
+      await sheet.send("It still holds");
+      expect(harness.sent).toHaveLength(1);
+      sheet.type("That was my own laptop.");
+      harness.refused = new GroupError({ reason: "checking-not-wrong" });
+      await sheet.send("It still holds");
+      expect(sheet.count("Nothing is reported wrong on this goal now.")).toBe(1);
+      const seen = { id: "watch", revision: 2 };
+      expect(harness.sent).toEqual([
+        { type: "group.check-now", groupId: goalId, seen },
+        {
+          type: "group.false-alarm",
+          groupId: goalId,
+          seen,
+          finding: "second",
+          reason: "That was my own laptop.",
+        },
+      ]);
+    } finally {
+      harness.refused = null;
+      sheet.unmount();
+    }
+
+    harness.canChange = false;
+    const readOnly = render(broken);
+    try {
+      readOnly.expandGoal();
+      expect(readOnly.count("It takes nine seconds.")).toBe(1);
+      expect(readOnly.count("Check now") + readOnly.count("False alarm")).toBe(0);
+    } finally {
+      harness.canChange = true;
+      readOnly.unmount();
     }
   });
 
@@ -216,6 +324,42 @@ describe("MobileGoalsSheet", () => {
       expect(sheet.count("Withdrawn")).toBe(1);
       expect(sheet.count("Version 2")).toBe(2);
     } finally {
+      sheet.unmount();
+    }
+  });
+
+  it("opens the user's own message behind a decision, and says when none backs one", () => {
+    const decision = (id: number) =>
+      ({
+        id: GoalDecisionId.make(`10000000-0000-4000-8000-00000000000${id}`),
+        kind: "product",
+        choice: `Choice ${id}`,
+        rationale: "Because",
+        decidedBy: "user",
+        recordedBy: { kind: "thread", environmentId, threadId: ThreadId.make("writer") },
+        recordedAt: at,
+        version: 1,
+        withdrawn: false,
+      }) as const;
+    const thread = { environmentId, threadId: ThreadId.make("writer") };
+    const messageId = MessageId.make("said");
+    const message = { text: "Keep it wide", attachments: [], answers: [], thread, messageId };
+    harness.sources = [
+      { decisionId: decision(1).id, version: 1, state: "yours", message },
+      { decisionId: decision(2).id, version: 1, state: "unnamed", message: null },
+    ];
+    harness.opened = [];
+    const sheet = render({ decisions: [decision(1), decision(2)] });
+    try {
+      sheet.expandGoal();
+      sheet.press("More");
+      expect(sheet.count("Keep it wide")).toBe(1);
+      expect(sheet.count("No message from you is named for this decision.")).toBe(1);
+      sheet.press("Go to the message");
+      expect(harness.opened).toEqual([[thread]]);
+      expect(pendingThreadMessageJump("env-1:writer")).toBe(messageId);
+    } finally {
+      harness.sources = undefined;
       sheet.unmount();
     }
   });

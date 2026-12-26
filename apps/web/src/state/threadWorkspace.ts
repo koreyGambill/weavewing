@@ -25,15 +25,9 @@ export const threadListSavedRead = createEnvironmentRpcQueryAtomFamily(connectio
   tag: WS_METHODS.threadListRead,
   ...queryOptions,
 });
-export const sidebarWorkspaceGet = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "thread-context:workspace",
-  tag: WS_METHODS.threadWorkspaceGet,
-  staleTimeMs: 0,
-  idleTtlMs: 0,
-});
 /**
- * Refetches every view of a thread's list after a write: the hidden sidebar's attention dot, the
- * open Checklist view, and the workspace the chat's cards read, so no card acts on a stale revision.
+ * Refetches every view of a thread's list after a write: the open Checklist view, and the workspace
+ * that the sidebar's attention dot and the chat's cards share, so no card acts on a stale revision.
  */
 export function refreshTodos(
   registry: AtomRegistry.AtomRegistry,
@@ -44,7 +38,6 @@ export function refreshTodos(
 ) {
   const { environmentId } = target;
   const { threadId } = target.input;
-  registry.refresh(sidebarWorkspaceGet({ environmentId, input: { threadId } }));
   registry.refresh(threadListRead({ environmentId, input: { threadId, all: true } }));
   registry.refresh(threadWorkspaceGet({ environmentId, input: { threadId } }));
 }

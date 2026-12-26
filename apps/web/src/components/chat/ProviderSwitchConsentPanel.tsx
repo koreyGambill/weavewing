@@ -157,7 +157,7 @@ export function ProviderSwitchConsentPanel(props: {
           stay();
         }}
       >
-        Cancel and stay
+        Stay on current model
       </Button>
     );
 
@@ -286,7 +286,7 @@ export function ProviderSwitchConsentPanel(props: {
         </Button>
         {cancelAndStay}
         <Button size="xs" variant="outline" disabled={consent.sending} onClick={dismiss}>
-          Cancel
+          Don't send yet
         </Button>
         {omits ? (
           <span className="text-muted-foreground">

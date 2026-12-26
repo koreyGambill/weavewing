@@ -140,7 +140,12 @@ function LocalControls({
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the open quick look lives in a store the row below the composer shares, so leaving the thread closes it rather than reopening it on return, unless the user pinned it
   useEffect(() => () => dropComposerLocalArea(threadRef, { keepPinned: true }), [threadRef]);
   const waitingTabs = localControlTabs({ summary: waiting?.summary ?? null, marks: marks.length });
-  const goalCount = goals?.kind === "lead" ? goals.goals.length : goals === null ? 0 : 1;
+  const goalCount =
+    goals?.kind === "lead"
+      ? goals.goals.filter(({ status }) => status !== "dropped").length
+      : goals === null
+        ? 0
+        : 1;
   const tabs = [
     ...(stepAside ? [] : waitingTabs.filter((tab) => tab.kind === "questions")),
     ...(updates.length === 0

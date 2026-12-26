@@ -15,6 +15,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
@@ -91,6 +92,29 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   };
   return candidate;
 };
+
+// Codex gets CODEX_RESUME_PROMPT, "the user pressed Resume", only for `manualContinuationOfRunId`.
+it("goes on after a reset in Weavewing's own name, not as if the user had pressed Resume", () => {
+  const limited = failedThread(6 * HOUR_MS, HOUR_MS);
+  const command = limitRecoveryCommand(
+    {
+      ...limited,
+      limitRecovery: {
+        runId: limited.latestRunId!,
+        resetAt: limited.usageLimitResetAt!,
+        autoResume: true,
+      },
+    },
+    true,
+    nowMs,
+  );
+  if (command?.type !== "message.dispatch") return assert.fail("no message after the reset");
+  assert.equal(command.usageLimitContinuationOfRunId, limited.latestRunId!);
+  assert.isUndefined(command.manualContinuationOfRunId);
+  const text = renderTurnOriginText(command.origin, command.text, null);
+  assert.include(text, 'title="usage-limit recovery">Weavewing, not the user.');
+  assert.notInclude(text, "Resume");
+});
 
 describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {

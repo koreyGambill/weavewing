@@ -285,7 +285,8 @@ export function ProviderSwitchConsentNotice(props: {
         </SwitchDetails>
         {omits ? (
           <AppText textRole="footnote" className="text-foreground-muted">
-            To change the history, cancel and choose what to carry under Context handoff pending.
+            To change the history, close this and choose what to carry under Context handoff
+            pending.
           </AppText>
         ) : null}
       </ScrollView>
@@ -312,7 +313,7 @@ export function ProviderSwitchConsentNotice(props: {
         <View className="flex-row flex-wrap justify-center gap-2">
           {stayButton}
           <Button
-            label="Cancel"
+            label={sendsDraft ? "Don't send yet" : "Don't continue yet"}
             accessibilityHint="Keeps your message and the model pick without sending"
             size="compact"
             disabled={consent.sending}

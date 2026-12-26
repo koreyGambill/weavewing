@@ -1,7 +1,7 @@
 import {
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ThreadDetailSnapshot,
+  type OrchestrationV2ClientThreadDetailSnapshot,
   type ServerConfig,
   type ThreadId,
   type VcsListRefsResult,
@@ -100,12 +100,12 @@ export class EnvironmentCacheStore extends Context.Service<
       environmentId: EnvironmentId,
       threadId: ThreadId,
     ) => Effect.Effect<
-      Option.Option<OrchestrationV2ThreadDetailSnapshot>,
+      Option.Option<OrchestrationV2ClientThreadDetailSnapshot>,
       ConnectionPersistenceError
     >;
     readonly saveThread: (
       environmentId: EnvironmentId,
-      snapshot: OrchestrationV2ThreadDetailSnapshot,
+      snapshot: OrchestrationV2ClientThreadDetailSnapshot,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly removeThread: (
       environmentId: EnvironmentId,

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { assignmentSections, assignmentStateLabel } from "@weave/client-runtime/goal-runtime";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
@@ -9,6 +10,7 @@ import {
 } from "@weave/client-runtime/goal-brief";
 import { assignmentWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import {
+  DECISION_WITHOUT_WORDS,
   goalReason,
   initiativeGoals,
   subgoalProgress,
@@ -20,6 +22,8 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { goalFlagIndex, goalFlags, type GoalFlag } from "@weave/client-runtime/state/thread-flags";
 import type {
   EnvironmentId,
+  GoalDecision,
+  GoalDecisionBasis,
   Group,
   GroupId,
   GroupProjection,
@@ -36,8 +40,14 @@ import { RelativeTime } from "../../../components/RelativeTime";
 import { cn } from "../../../lib/cn";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 import { useThreadShell, useThreadShells } from "../../../state/entities";
-import { useGroupProjection, useLiveShellEnvironments } from "../../../state/groups";
+import {
+  useGoalDecisionSources,
+  useGroupProjection,
+  useLiveShellEnvironments,
+} from "../../../state/groups";
 import { waitingCardsEnvironmentIdsAtom } from "../../../state/waiting-scopes";
+import { DecisionMessage } from "./DecisionMessage";
+import { requestThreadMessageJump } from "../threadMessageJump";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { WORK_STATUS_TEXT_CLASS, WorkStatusMark } from "../WorkStatusMark";
 import {
@@ -144,7 +154,11 @@ function HelpingGoal(props: {
           {reason.label}: {reason.reason}
         </Text>
       ) : null}
-      <GoalNote goal={goal} />
+      <GoalNote
+        goal={goal}
+        environmentId={props.goals.environmentId}
+        openThread={props.openThread}
+      />
       <ThreadLinkRow
         label={`Lead: ${leadShell?.title ?? "lead thread"}`}
         onPress={() => props.openThread(lead)}
@@ -384,6 +398,7 @@ function GoalDetails(props: {
     <View className="gap-1 px-3 pb-3">
       <MobileGoalAnswers
         row={row}
+        environmentId={props.environmentId}
         threads={props.threads}
         openFlags={flags.filter(({ flag }) => flag.state === "open").length}
         openThread={props.openThread}
@@ -406,7 +421,11 @@ function GoalDetails(props: {
       {more ? (
         <View className="gap-3">
           <GoalFlagLinks flags={flags} openThread={props.openThread} />
-          <GoalNote goal={row.goal} />
+          <GoalNote
+            goal={row.goal}
+            environmentId={props.environmentId}
+            openThread={props.openThread}
+          />
           <DetailSection title="History">
             <MobileGoalTimeline
               row={row}
@@ -559,7 +578,51 @@ function AssignmentRow(props: {
   );
 }
 
-function GoalNote(props: { readonly goal: Group }) {
+/** The user's message behind a decision that an agent recorded as theirs, or that none is known. */
+function DecisionBasis(props: {
+  readonly basis: GoalDecisionBasis;
+  readonly source: GoalDecision["source"];
+  readonly openThread: OpenThread;
+}) {
+  const { state, message } = props.basis;
+  const named = message ?? (state === "not_yours" ? props.source : undefined);
+  const messageId = named?.messageId;
+  const link = messageId ? (
+    <ThreadLinkRow
+      label="Go to the message"
+      onPress={() => {
+        const { environmentId, threadId } = message?.thread ?? props.source!;
+        const thread = { environmentId, threadId };
+        requestThreadMessageJump(scopedThreadKey(thread), messageId);
+        props.openThread(thread);
+      }}
+    />
+  ) : null;
+  if (state !== "yours")
+    return (
+      <View className="gap-1">
+        <Text className="text-sm text-foreground">{DECISION_WITHOUT_WORDS[state]}</Text>
+        {link}
+      </View>
+    );
+  if (message === null) return null;
+  return (
+    <View className="gap-1">
+      <Text className="text-xs text-foreground-muted">
+        {message.text === "" && message.answers.length > 0 ? "Your answer" : "Your message"}
+      </Text>
+      <DecisionMessage message={message} />
+      {link}
+    </View>
+  );
+}
+
+function GoalNote(props: {
+  readonly goal: Group;
+  readonly environmentId: EnvironmentId;
+  readonly openThread: OpenThread;
+}) {
+  const sources = useGoalDecisionSources(props.environmentId, props.goal);
   const decisions = [...(props.goal.decisions ?? [])].sort(
     (a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt),
   );
@@ -579,45 +642,58 @@ function GoalNote(props: { readonly goal: Group }) {
       </DetailSection>
       {decisions.length > 0 && (
         <DetailSection title="Decisions">
-          {decisions.map((decision) => (
-            <View key={decision.id} className="gap-1 py-1">
-              <Text className="text-xs text-foreground-muted">
-                {
-                  { product: "Product", design: "Design", engineering: "Engineering" }[
-                    decision.kind
-                  ]
-                }{" "}
-                · Version {decision.version}
-                {decision.withdrawn ? " · Withdrawn" : ""} ·{" "}
-                <RelativeTime timestamp={decision.recordedAt} />
-              </Text>
-              <Text selectable className="font-weave-medium text-sm text-foreground">
-                {decision.choice}
-              </Text>
-              <Text selectable className="text-sm text-foreground-secondary">
-                {decision.rationale}
-              </Text>
-              {decision.alternative && (
-                <Text selectable className="text-xs text-foreground-secondary">
-                  Rejected alternative · {decision.alternative}
+          {decisions.map((decision) => {
+            const basis = sources?.find(
+              ({ decisionId, version }) =>
+                decisionId === decision.id && version === decision.version,
+            );
+            return (
+              <View key={decision.id} className="gap-1 py-1">
+                <Text className="text-xs text-foreground-muted">
+                  {
+                    { product: "Product", design: "Design", engineering: "Engineering" }[
+                      decision.kind
+                    ]
+                  }{" "}
+                  · Version {decision.version}
+                  {decision.withdrawn ? " · Withdrawn" : ""} ·{" "}
+                  <RelativeTime timestamp={decision.recordedAt} />
                 </Text>
-              )}
-              {decision.reconsiderWhen && (
-                <Text selectable className="text-xs text-foreground-secondary">
-                  Revisit when · {decision.reconsiderWhen}
+                <Text selectable className="font-weave-medium text-sm text-foreground">
+                  {decision.choice}
                 </Text>
-              )}
-              <Text className="text-xs text-foreground-muted">
-                {decision.decidedBy === "user" ? "User choice" : "Agent choice"} ·{" "}
-                {decision.recordedBy.kind === "user"
-                  ? "Recorded by a user"
-                  : decision.recordedBy.kind === "thread"
-                    ? "Recorded by an agent"
-                    : "Transferred record"}
-                {decision.source?.questionRef && ` · ${decision.source.questionRef}`}
-              </Text>
-            </View>
-          ))}
+                {basis && (
+                  <DecisionBasis
+                    basis={basis}
+                    source={decision.source}
+                    openThread={props.openThread}
+                  />
+                )}
+                <Text selectable className="text-sm text-foreground-secondary">
+                  {decision.rationale}
+                </Text>
+                {decision.alternative && (
+                  <Text selectable className="text-xs text-foreground-secondary">
+                    Rejected alternative · {decision.alternative}
+                  </Text>
+                )}
+                {decision.reconsiderWhen && (
+                  <Text selectable className="text-xs text-foreground-secondary">
+                    Revisit when · {decision.reconsiderWhen}
+                  </Text>
+                )}
+                <Text className="text-xs text-foreground-muted">
+                  {decision.decidedBy === "user" ? "User choice" : "Agent choice"} ·{" "}
+                  {decision.recordedBy.kind === "user"
+                    ? "Recorded by a user"
+                    : decision.recordedBy.kind === "thread"
+                      ? "Recorded by an agent"
+                      : "Transferred record"}
+                  {!basis && decision.source?.questionRef && ` · ${decision.source.questionRef}`}
+                </Text>
+              </View>
+            );
+          })}
         </DetailSection>
       )}
     </>

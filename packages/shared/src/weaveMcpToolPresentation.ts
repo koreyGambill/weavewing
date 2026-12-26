@@ -167,13 +167,13 @@ const WEAVE_MCP_TOOLS: Readonly<Record<string, WeaveMcpToolDefinition>> = {
     "task-cancel",
   ),
   schedule_task: tool(["Schedule", "Scheduling", "Scheduled", "a task"], "schedule-create"),
-  list_scheduled_tasks: tool(["List", "Listing", "Listed", "scheduled tasks"], "schedule-list"),
+  list_scheduled_tasks: tool(["List", "Listing", "Listed", "automations"], "schedule-list"),
   update_scheduled_task: tool(
-    ["Update", "Updating", "Updated", "a scheduled task"],
+    ["Update", "Updating", "Updated", "an automation"],
     "schedule-update",
   ),
   delete_scheduled_task: tool(
-    ["Delete", "Deleting", "Requested deletion of", "a scheduled task"],
+    ["Delete", "Deleting", "Requested deletion of", "an automation"],
     "schedule-delete",
   ),
   set_wake: tool(["Set", "Setting", "Set", "a wake"], "schedule-create"),
@@ -307,7 +307,7 @@ const WEAVE_MCP_TOOLS: Readonly<Record<string, WeaveMcpToolDefinition>> = {
   ),
   device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
   run_scheduled_task_now: tool(
-    ["Run", "Running", "Requested a run of", "a scheduled task"],
+    ["Run", "Running", "Requested a run of", "an automation"],
     "schedule-run",
   ),
   weave_queue: tool(["Manage", "Managing", "Managed", "queued messages"], "queue-edit"),

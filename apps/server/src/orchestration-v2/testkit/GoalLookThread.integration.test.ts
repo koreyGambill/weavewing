@@ -7,6 +7,7 @@ import {
   RunId,
   type ThreadBrief,
 } from "@weave/contracts";
+import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -144,6 +145,99 @@ it.live("a look's agent is told its task and nothing an agent wrote", () =>
             },
           ),
           decisionsLayer,
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.live.each([
+  ["right before its agent opens", 0],
+  ["while its agent opens", 1],
+] as const)("a check stopped %s gives the agent nothing to do", ([, opened]) =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("goal-look-stopped");
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const database = SqlitePersistence.layerFromPath(`${cwd}/.git/state.sqlite`).pipe(
+      Layer.provide(NodeServices.layer),
+    );
+    const { sql } = yield* Effect.provide(
+      Effect.all({ sql: SqlClient.SqlClient }),
+      yield* Layer.build(database),
+    );
+    const stop = sql`UPDATE orchestration_group_projection
+        SET payload_json = json_remove(payload_json, '$.keepChecking')`.pipe(Effect.orDie);
+    const adapter = makeTestAdapter({
+      instanceId: CODEX_MODEL_SELECTION.instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      capabilities: CodexProviderCapabilitiesV2,
+      modelSelection: CODEX_MODEL_SELECTION,
+      responseByRunOrdinal: {},
+      capturedTurns,
+    });
+    let opens = 0;
+    const stopping: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      ...adapter,
+      openSession: (input) =>
+        Effect.suspend(() => {
+          opens += 1;
+          return opened === 1 ? stop : Effect.void;
+        }).pipe(Effect.andThen(adapter.openSession(input))),
+    };
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* sql`INSERT INTO orchestration_group_projection
+          (group_id, payload_json) VALUES (${goalId}, ${`{"kind":"goal","status":"done","keepChecking":{"pending":{"id":"${lookId}"}}}`})`;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("goal-look:create"),
+        threadId,
+        projectId: ProjectId.make("project:goal-look"),
+        title: "A look",
+        modelSelection: CODEX_MODEL_SELECTION,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        looksOnly: { readablePaths: [] },
+        goalLook: { goalId, lookId } as never,
+        createdBy: "system",
+        creationSource: "server",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("goal-look:start"),
+        threadId,
+        messageId: goalLookMessageId(lookId),
+        text: "Look.",
+        attachments: [],
+        modelSelection: CODEX_MODEL_SELECTION,
+        origin: { kind: "system", event: "look at a finished goal" },
+        createdBy: "system",
+        creationSource: "server",
+        dispatchMode: { type: "start_immediately" },
+      });
+      const { runs } = yield* waitForIdle(threadId);
+      assert.deepEqual(
+        runs.map(({ status }) => status),
+        ["interrupted"],
+      );
+      assert.lengthOf(yield* Ref.get(capturedTurns), 0);
+      assert.equal(opens, opened);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "goal-look-stopped", runtimePolicyOverride: { cwd } },
+          ProviderAdapterRegistry.layerFromAdapters([stopping]),
+          {
+            databaseLayer: database,
+            // The start reads its run once more just before it opens the agent.
+            wrapProjectionStore: (store) => ({
+              ...store,
+              getRun: (...run) =>
+                (opened === 0 ? stop : Effect.void).pipe(Effect.andThen(store.getRun(...run))),
+            }),
+          },
         ),
       ),
     );

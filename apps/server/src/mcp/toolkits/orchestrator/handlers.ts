@@ -206,6 +206,13 @@ const handlers = {
       return yield* service.listGroups(scope, input);
     }),
   ),
+  weave_goal_plan: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      return yield* service.goalPlan(scope, input);
+    }),
+  ),
   weave_goal_review: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -246,7 +253,7 @@ const handlers = {
   ),
   weave_thread_send: McpToolAccess.afterForwarding(
     McpToolAccess.writesThreads(
-      (input) => [input.threadId],
+      (input) => [input.threadId, ...(input.alsoTo ?? [])],
       (input) =>
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;

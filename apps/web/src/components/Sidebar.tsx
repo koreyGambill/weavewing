@@ -79,7 +79,7 @@ import {
   type OlderSettledScope,
 } from "@weave/client-runtime/state/threads";
 
-import { ChevronDownIcon, PlusIcon, SettingsIcon, TargetIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, RotateCwIcon, SettingsIcon, TargetIcon } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -128,12 +128,17 @@ import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
 } from "../threadSelectionStore";
+import { openAskThreads } from "./AskThreadsDialog";
+import { askCandidates } from "./askThreads.logic";
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSortedProjectGroups, useUnsortedProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
+import { registerCommands } from "../shortcuts/dispatcher";
+import { useLiveShellEnvironments } from "./initiative/state";
+import { registerNextWaiting } from "./waiting/threadList/nextWaitingCommand";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
@@ -155,11 +160,13 @@ import {
   type SidebarGroupChange,
   sidebarRowPlaces,
   moveSidebarEntries,
+  nextNeedingKey,
   placeShownEntries,
   resolveSidebarEntryDrop,
   sidebarArcsOf,
   sidebarAreasOf,
   sidebarEntryThreads,
+  sidebarThreadNeed,
   type SidebarArc,
   type SidebarDropBlock,
   type SidebarEntry,
@@ -254,6 +261,7 @@ import {
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
   searchSidebarThreads,
+  neighbourAfterThreadPark,
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
   sidebarMarkerId,
@@ -261,6 +269,8 @@ import {
   sortPinnedThreadsForSidebar,
   sortWorkingThreadsBySend,
   useSnoozeWakeClock,
+  resolveSidebarRowStatus,
+  resolveThreadLastVisitedAt,
   threadShortcutContext,
   useThreadJumpHintsVisible,
   type SidebarListItem,
@@ -1106,6 +1116,15 @@ function useSidebarThreads(input: {
     ),
     orderedThreadKeys: [...new Set(orderedThreads.map(threadShellKey))],
     traversalThreadKeys: [...new Set(traversalThreads.map(threadShellKey))],
+    // Closed groups count too, where they sit. Snoozed and settled threads are put away.
+    needOrder: [
+      ...new Map(
+        [
+          ...pinnedThreads,
+          ...containers.flatMap(({ hiddenThreads, threads }) => [...threads, ...hiddenThreads]),
+        ].map((thread) => [threadShellKey(thread), thread] as const),
+      ),
+    ],
     threadByKey: new Map(
       traversalThreads.map((thread) => [threadShellKey(thread), thread] as const),
     ),
@@ -1351,6 +1370,19 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
     presentedProjectByKey,
     projectDisplayNameByKey,
   };
+}
+
+/** The open thread, when it can collect the replies to a message for several threads. */
+function readAskCollector(
+  openThread: ScopedThreadRef | null,
+  serverConfigs: ReturnType<typeof useServerConfigs>,
+): ScopedThreadRef | null {
+  return openThread !== null &&
+    serverConfigs.get(openThread.environmentId)?.environment.capabilities.threadAskSeveral ===
+      true &&
+    readThreadShell(openThread) !== null
+    ? openThread
+    : null;
 }
 
 function canOperateThreads(
@@ -2211,6 +2243,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     familyDepthByKey,
     orderedThreadKeys,
     traversalThreadKeys,
+    needOrder,
     threadByKey,
     settledThreadKeys,
     snoozedThreadKeys,
@@ -3183,6 +3216,60 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       openThreadQuestions(scopeThreadRef(thread.environmentId, thread.id), true);
     }
   });
+  const liveEnvironments = useLiveShellEnvironments();
+  const openNextNeed = useStableCallback(() => {
+    const visited = useUiStateStore.getState().threadLastVisitedAtById;
+    const threadsInOrder = new Map(needOrder);
+    const key = nextNeedingKey(
+      [...threadsInOrder.keys()],
+      readRouteThreadKey(router),
+      (candidate) => {
+        const thread = threadsInOrder.get(candidate)!;
+        const seen = {
+          ...thread,
+          lastVisitedAt: resolveThreadLastVisitedAt(thread.lastVisitedAt, visited[candidate]),
+        };
+        return (
+          liveEnvironments.has(thread.environmentId) &&
+          sidebarThreadNeed(
+            seen,
+            resolveSidebarRowStatus(seen),
+            waitingCardsEnvironments.has(thread.environmentId),
+          ) !== null
+        );
+      },
+    );
+    if (key === null || key === readRouteThreadKey(router)) {
+      toastManager.add({
+        type: "info",
+        title:
+          key !== null
+            ? "Only this thread needs you"
+            : isFiltered
+              ? "Nothing in this filtered list needs you"
+              : "Nothing needs you right now",
+        timeout: 2000,
+      });
+      if (isMobile) setOpenMobile(false);
+      return;
+    }
+    openArcNeed(threadsInOrder.get(key)!);
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this list's step to the next thread in need for the shortcut and the command palette
+  useEffect(() => {
+    const stopStep = registerNextWaiting(openNextNeed);
+    const stopCommand = registerCommands({
+      "waiting.next": (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openNextNeed();
+      },
+    });
+    return () => {
+      stopStep();
+      stopCommand();
+    };
+  }, [openNextNeed]);
   const handleArcContextMenu = useStableCallback(
     (arc: SidebarArc<EnvironmentThreadShell>, position: { x: number; y: number }) => {
       const api = readLocalApi();
@@ -3288,6 +3375,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const readReplyCollector = useStableCallback(() =>
+    readAskCollector(routeThreadRef, serverConfigs),
+  );
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
@@ -3317,23 +3407,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     coParkingKeys?: ReadonlySet<string>,
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
-    const shell = threadByKeyRef.current.get(threadKey);
-    const orderedKeys = traversalThreadKeysRef.current;
-    const settledKeys = settledThreadKeysRef.current;
-    const snoozedKeys = snoozedThreadKeysRef.current;
-    const currentIndex = orderedKeys.indexOf(threadKey);
-    const nextCardKey =
-      currentIndex === -1
-        ? null
-        : ([...orderedKeys.slice(currentIndex + 1), ...orderedKeys.slice(0, currentIndex)].find(
-            (key) => !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key),
-          ) ?? null);
-    const nextThread = nextCardKey ? threadByKeyRef.current.get(nextCardKey) : null;
+    const nextKey = neighbourAfterThreadPark(
+      traversalThreadKeysRef.current,
+      threadKey,
+      (key) =>
+        !settledThreadKeysRef.current.has(key) &&
+        !snoozedThreadKeysRef.current.has(key) &&
+        !coParkingKeys?.has(key) &&
+        // A thread nobody has written in yet holds nothing to go on with.
+        threadByKeyRef.current.get(key)?.visibleItemCount !== 0,
+    );
+    const nextThread = nextKey === null ? undefined : threadByKeyRef.current.get(nextKey);
     return nextThread
-      ? () => navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id))
-      : shell
-        ? () => void handleNewThread(scopeProjectRef(shell.environmentId, shell.projectId))
-        : () => void router.navigate({ to: "/" });
+      ? () => void navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id))
+      : null;
   };
 
   const attemptSettle = (
@@ -4242,6 +4329,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const pinnedSelectedThreads = selectedThreads.filter(
         (thread) => serverConfigs.has(thread.environmentId) && thread.pinnedAt != null,
       );
+      const collector = readReplyCollector();
+      const askable = collector === null ? [] : askCandidates(selectedThreads, collector).reachable;
       const unpinMenuItem = buildBulkUnpinContextMenuItem({
         pinnedCount: pinnedSelectedThreads.length,
       });
@@ -4298,6 +4387,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               : []),
             { id: "mark-unread", label: `Mark unread (${count})` },
             {
+              id: "ask",
+              label: askable.length === 0 ? "Message…" : `Message (${askable.length})…`,
+              ...(collector === null ? { detail: "Open a thread for the replies first" } : {}),
+              disabled: askable.length === 0 || !canOperateThreads(askable),
+            },
+            {
               id: "delete",
               label: `Delete (${count})`,
               destructive: true,
@@ -4308,6 +4403,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
+      if (clicked.value === "ask") {
+        if (collector !== null)
+          openAskThreads({ collector, threads: selectedThreads, picked: true });
+        return;
+      }
       const actionTargets =
         clicked.value === "unpin"
           ? pinnedSelectedThreads
@@ -5269,9 +5369,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 role="status"
                 className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
               >
-                {threadSearch.isPending ? "Searching thread messages…" : "No threads found"}
+                {threadSearch.isPending
+                  ? "Searching thread messages…"
+                  : threadSearch.failed
+                    ? "No matching titles"
+                    : "No threads found"}
               </p>
             )
+          ) : null}
+          {isSearchingThreads && threadSearch.failed ? (
+            <button
+              type="button"
+              onClick={threadSearch.retry}
+              className="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+            >
+              <RotateCwIcon aria-hidden className="size-4 shrink-0" />
+              Could not search all messages. Retry
+            </button>
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&

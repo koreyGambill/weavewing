@@ -4,6 +4,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   MessageId,
@@ -264,6 +265,23 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.visibleTurnItems[0]).toBe(visibleTurnItems[0]);
   });
 
+  it("keeps the messages a run read when its end leaves them out", () => {
+    const inputMessageIds = [run.userMessageId, MessageId.make("message-steer")];
+    const event = {
+      id: "event-run-end",
+      type: "run.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: { ...run, status: "completed" },
+    } as OrchestrationV2DomainEvent;
+    const next = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [{ ...run, inputMessageIds }] },
+      event,
+    );
+    expect(next?.runs[0]).toMatchObject({ status: "completed", inputMessageIds });
+  });
+
   it("replaces only the updated visible item and retains its deferred work cursor", () => {
     const deferredWork = { cursor: "remaining-work", itemCount: 100, lastOrdinal: 101 };
     const first = { ...commandItem("item-first", "first"), deferredWork };
@@ -459,7 +477,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         runItem("item-steer-user", steerRunId, 3_000_001),
         runItem("item-steer-reply", steerRunId, 3_000_002),
       ];
-      let projection: OrchestrationV2ThreadProjection | null = windowOf(
+      let projection: OrchestrationV2ClientThreadProjection | null = windowOf(
         [run, queuedRun, steerRun],
         steerItems,
       );
@@ -576,7 +594,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         payload,
       }) as OrchestrationV2DomainEvent;
     const apply = (
-      projection: OrchestrationV2ThreadProjection | null,
+      projection: OrchestrationV2ClientThreadProjection | null,
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       options?: Parameters<typeof applyOrchestrationV2ProjectionEvent>[2],
     ) =>
@@ -584,7 +602,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         (next, item) => applyOrchestrationV2ProjectionEvent(next, item, options),
         projection,
       );
-    const visibleIds = (projection: OrchestrationV2ThreadProjection | null) =>
+    const visibleIds = (projection: OrchestrationV2ClientThreadProjection | null) =>
       projection?.visibleTurnItems.map((row) => row.item.id);
 
     const accepted = apply(emptyProjection, [

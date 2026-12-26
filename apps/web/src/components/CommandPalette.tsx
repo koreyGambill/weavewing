@@ -13,6 +13,9 @@ import {
 import { ArrowRightIcon, QrCodeIcon } from "lucide-react";
 import { openConnectWizard, PAIR_ACTION_LABEL } from "./settings/environments/connectWizardStore";
 import { DraftProjectPicker } from "./chat/DraftProjectPicker";
+import { openAskThreads } from "./AskThreadsDialog";
+import { askEffect } from "./askThreads.logic";
+import { useThreadSelectionStore } from "../threadSelectionStore";
 import { openDraftProjectPicker } from "~/draftProjectPicker";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { lastFocusedTerminalFind } from "~/lib/terminalFocus";
@@ -24,6 +27,7 @@ import { useGlobalViewEnvironmentId } from "../views/globalViewEnvironment";
 import { viewDefinition } from "../views/viewRegistry";
 import { bitwingAvailable } from "../state/bitwing";
 import { channelsAtom } from "../state/channels";
+import { openLibrarySearch } from "./library/librarySearchStore";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { changeThreadFolder } from "../state/xwingEnvironments";
@@ -197,6 +201,7 @@ import {
   useServerConfigs,
   useVisibleThreadShells,
   waitForProject,
+  readThreadShells,
 } from "../state/entities";
 import { isShownUnderParent, visibleLinkedThreads } from "@weave/client-runtime/state/threads";
 import {
@@ -235,6 +240,7 @@ import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
 import { openThreadInstructions } from "./decisions/decisionReveal";
 import { openWaitingTile } from "./questions/openThreadQuestions";
+import { goToNextWaiting } from "./waiting/threadList/nextWaitingCommand";
 import { openWaitingList } from "./waiting/threadList/waitingListCommand";
 import { waitingThreadsAtom } from "./waiting/threadList/waitingOnYou";
 import {
@@ -1032,6 +1038,7 @@ function OpenCommandPaletteDialog(props: {
     threadMessageItems,
     now: searchNow,
     isSearchPending: isThreadSearchPending,
+    retrySearchItem,
   } = useCommandPaletteThreadItems({ activeThread: activeThread ?? null, threadSearchQuery });
   // Recent means used recently: written in or opened, whichever is later. The
   // open thread would always lead that list, so it is left out.
@@ -1091,8 +1098,10 @@ function OpenCommandPaletteDialog(props: {
     }
   }
 
-  const startAddProjectBrowse = async (environmentId: EnvironmentId): Promise<void> => {
-    const initialQuery = getAddProjectInitialQueryForEnvironment(environmentId);
+  const startAddProjectBrowse = async (
+    environmentId: EnvironmentId,
+    initialQuery = getAddProjectInitialQueryForEnvironment(environmentId),
+  ): Promise<void> => {
     const initialBrowsePath = getBrowseDirectoryPath(initialQuery);
     const browseCwd = getBrowseCwdForEnvironment(environmentId);
     const view: CommandPaletteView = {
@@ -2326,6 +2335,38 @@ function OpenCommandPaletteDialog(props: {
       run: async () => dispatchMenuAction("composer.sendLater"),
     });
   }
+  if (
+    activeThread !== null &&
+    activeThreadServerConfig?.environment.capabilities.threadAskSeveral === true &&
+    readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
+  ) {
+    actionItems.push({
+      kind: "action",
+      value: "action:message-several-threads",
+      title: "Message several threads…",
+      searchTerms: ["ask", "broadcast", "send", "replies", "selected"],
+      icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        const collector = scopeThreadRef(activeThread.environmentId, activeThread.id);
+        const shells = readThreadShells();
+        const { selectedThreadKeys } = useThreadSelectionStore.getState();
+        const selected = shells.filter((thread) =>
+          selectedThreadKeys.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))),
+        );
+        const picked = selected.length > 0;
+        openAskThreads({
+          collector,
+          picked,
+          threads: picked
+            ? selected
+            : shells.filter(
+                (thread) =>
+                  thread.environmentId === collector.environmentId && askEffect(thread) !== "wakes",
+              ),
+        });
+      },
+    });
+  }
   if (activeThread !== null && waitingCardsEnvironmentIds.includes(activeThread.environmentId)) {
     actionItems.push({
       kind: "action",
@@ -2377,6 +2418,14 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         useThreadContextSidebarStore.getState().show("links");
       },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:library-everything",
+      title: "Find something an agent made",
+      searchTerms: ["library", "search", "artifacts", "pictures", "pages", "files", "links"],
+      icon: <library.icon className={ITEM_ICON_CLASS} />,
+      run: async () => openLibrarySearch(),
     });
     actionItems.push({
       kind: "action",
@@ -2457,6 +2506,18 @@ function OpenCommandPaletteDialog(props: {
     run: async () => {
       openConnectWizard();
       await navigate({ to: "/settings/connections" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:next-waiting",
+    title: "Go to next thread that needs you",
+    searchTerms: ["next", "waiting", "needs you", "approval", "question", "task", "inbox"],
+    icon: <HourglassIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "waiting.next",
+    run: async () => {
+      if (!goToNextWaiting()) openWaitingView();
     },
   });
 
@@ -2878,6 +2939,9 @@ function OpenCommandPaletteDialog(props: {
     newProjectPublishKind,
   );
   const newProjectName = query.trim();
+  // A path as a name would become one long folder name, so it goes to the folder browser instead.
+  const newProjectNameIsPath =
+    newProjectFlow !== null && isFilesystemBrowseQuery(newProjectName, browseEnvironmentPlatform);
   const canSubmitNewProject =
     newProjectFlow !== null &&
     newProjectName.length > 0 &&
@@ -2886,6 +2950,11 @@ function OpenCommandPaletteDialog(props: {
 
   async function submitNewProject(): Promise<void> {
     if (newProjectFlow === null || !canSubmitNewProject || newProjectSubmittingRef.current) {
+      return;
+    }
+    if (newProjectNameIsPath) {
+      popView();
+      await startAddProjectBrowse(newProjectFlow.environmentId, newProjectName);
       return;
     }
     newProjectSubmittingRef.current = true;
@@ -3173,7 +3242,9 @@ function OpenCommandPaletteDialog(props: {
 
   const newProjectsRoot = newProjectFlow ? newProjectsRootFor(newProjectFlow.environmentId) : null;
   const newProjectPathPreview =
-    newProjectsRoot === null ? null : getNewProjectPathPreview(newProjectsRoot, newProjectName);
+    newProjectsRoot === null || newProjectNameIsPath
+      ? null
+      : getNewProjectPathPreview(newProjectsRoot, newProjectName);
   const newProjectPublishToggleValue = "new-project:publish";
   const showExistingProjectSources = (environmentId: EnvironmentId) => {
     const sourcesEnvironmentId = newProjectFlow?.sourcesEnvironmentId ?? null;
@@ -3300,7 +3371,10 @@ function OpenCommandPaletteDialog(props: {
           },
         ];
 
-  let displayedGroups: CommandPaletteView["groups"] = filteredGroups;
+  let displayedGroups: CommandPaletteView["groups"] =
+    retrySearchItem !== null && currentView === null && !isLinkedThreadSearch
+      ? [...filteredGroups, { value: "thread-search-retry", label: "", items: [retrySearchItem] }]
+      : filteredGroups;
   if (newProjectFlow !== null) {
     displayedGroups = [
       ...(newProjectMachineGroup ? [newProjectMachineGroup] : []),
@@ -3727,14 +3801,18 @@ function OpenCommandPaletteDialog(props: {
       : canCreateProject
         ? `${submitActionLabel} (${addShortcutLabel})`
         : "This connection cannot add projects.";
+  const newProjectActionLabel = newProjectNameIsPath ? "Open folder" : "Create";
+  const newProjectSubmitLabel =
+    isCreatingNewProject && !newProjectNameIsPath ? "Creating" : newProjectActionLabel;
+  const newProjectSubmitHint = `${newProjectActionLabel} (${createShortcutLabel})`;
   const inputAccessory =
     newProjectFlow !== null ? (
       <CommandPaletteSubmitButton
         id={submitButtonId}
-        label={isCreatingNewProject ? "Creating" : "Create"}
+        label={newProjectSubmitLabel}
         shortcutLabel={createShortcutLabel}
-        ariaLabel={`Create (${createShortcutLabel})`}
-        tooltip={`Create (${createShortcutLabel})`}
+        ariaLabel={newProjectSubmitHint}
+        tooltip={newProjectSubmitHint}
         disabled={!canSubmitNewProject}
         onSubmit={() => {
           void submitNewProject();
@@ -3781,7 +3859,7 @@ function OpenCommandPaletteDialog(props: {
   const footerActionLabel =
     newProjectFlow !== null
       ? highlightedItemValue === null
-        ? "Create"
+        ? newProjectActionLabel
         : highlightedItemValue === newProjectPublishToggleValue
           ? "Toggle"
           : "Select"
@@ -3919,6 +3997,11 @@ function OpenCommandPaletteDialog(props: {
       showBackHint={isSubmenu}
       value={query}
     >
+      {newProjectNameIsPath ? (
+        <p role="status" className="px-4 pt-3 text-muted-foreground text-sm">
+          This is a folder path, not a project name. Open the folder to use it as the project.
+        </p>
+      ) : null}
       {newProjectPathPreview !== null ? (
         <NewProjectSummary
           name={newProjectName}

@@ -1,4 +1,6 @@
 import type {
+  OrchestrationV2ClientThreadProjection,
+  OrchestrationV2CompactNode,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadProjection,
 } from "@weave/contracts";
@@ -12,9 +14,9 @@ function isLocalTimelineRow(
   return row.visibility === "local" || row.sourceThreadId === projection.thread.id;
 }
 
-export function omitLocalVisibleTurnItems(
-  projection: OrchestrationV2ThreadProjection,
-): OrchestrationV2ThreadProjection | null {
+export function omitLocalVisibleTurnItems<
+  P extends Pick<OrchestrationV2ThreadProjection, "thread" | "visibleTurnItems" | "turnItems">,
+>(projection: P): P | null {
   let omitted = 0;
   for (const row of projection.visibleTurnItems) {
     if (!isLocalTimelineRow(projection, row)) continue;
@@ -27,9 +29,9 @@ export function omitLocalVisibleTurnItems(
 }
 
 /** Restore marked snapshots before reducers or caches see them. */
-export function restoreLocalVisibleTurnItems(
-  projection: OrchestrationV2ThreadProjection,
-): OrchestrationV2ThreadProjection {
+export function restoreLocalVisibleTurnItems<
+  P extends Pick<OrchestrationV2ThreadProjection, "thread" | "visibleTurnItems" | "turnItems">,
+>(projection: P): P {
   const local = projection.visibleTurnItems
     .filter((row) => isLocalTimelineRow(projection, row))
     .map((row) => row.item);
@@ -37,14 +39,21 @@ export function restoreLocalVisibleTurnItems(
   return { ...projection, turnItems: [...local, ...projection.turnItems] };
 }
 
-/** Undoes both opt-in compactions; bodies carry their own markers, so they need no flag. */
+/**
+ * Undoes the opt-in compactions; bodies carry their own markers, so they need no flag. The nodes
+ * stay short: a client has no use for the rest, and an older server's full ones have it as well.
+ */
 export function boundedSnapshotProjection(snapshot: {
-  readonly projection: OrchestrationV2ThreadProjection;
+  readonly projection: OrchestrationV2ThreadProjection & {
+    readonly compactNodes?: ReadonlyArray<OrchestrationV2CompactNode>;
+  };
   readonly turnItemsOmitLocalVisible?: true | undefined;
-}): OrchestrationV2ThreadProjection {
-  return restoreSnapshotBodies(
-    snapshot.turnItemsOmitLocalVisible === true
-      ? restoreLocalVisibleTurnItems(snapshot.projection)
-      : snapshot.projection,
-  );
+}): OrchestrationV2ClientThreadProjection {
+  const { compactNodes, ...projection } = snapshot.projection;
+  return restoreSnapshotBodies<OrchestrationV2ClientThreadProjection>({
+    ...(snapshot.turnItemsOmitLocalVisible === true
+      ? restoreLocalVisibleTurnItems(projection)
+      : projection),
+    nodes: compactNodes ?? projection.nodes,
+  });
 }

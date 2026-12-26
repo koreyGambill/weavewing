@@ -1,5 +1,5 @@
 import { goalAskDetail } from "@weave/client-runtime/goal-brief";
-import { goalFinished, STOPPED_BY_YOU } from "@weave/client-runtime/goals";
+import { goalBroken, goalFinished, goalSettled, STOPPED_BY_YOU } from "@weave/client-runtime/goals";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type {
@@ -125,18 +125,27 @@ export function arcCards(
   });
 }
 
-const URGENCY: Partial<Record<WorkStatus, number>> = { "needs you": 0, blocked: 1, working: 2 };
+const URGENCY: Partial<Record<WorkStatus, number>> = {
+  "needs you": 0,
+  broken: 0,
+  blocked: 1,
+  working: 2,
+};
 const finishedAt = ({ goal }: LaneCard) => goal.statusChangedAt ?? goal.updatedAt;
 
 /** What needs someone first, and otherwise the order the arc keeps, so that cards hold still. */
 function sortCards(cards: readonly LaneCard[]) {
   const rank = ({ line }: LaneCard) => URGENCY[line.status] ?? 3;
   return cards.toSorted((a, b) =>
-    goalFinished(a.goal.status) && goalFinished(b.goal.status)
+    goalSettled(a.goal) && goalSettled(b.goal)
       ? finishedAt(b).localeCompare(finishedAt(a))
       : rank(a) - rank(b),
   );
 }
+
+/** The cards a folded lane shows: the first ones, and every goal that no longer holds. */
+export const foldedCards = (cards: readonly LaneCard[], limit: number) =>
+  cards.filter(({ goal }, at) => at < limit || goalBroken(goal));
 
 /** Lanes side by side that share a card, or a single lane. */
 interface LaneBlock {
@@ -185,7 +194,10 @@ export function laneBoard(given: readonly LaneCard[]): LaneBoard {
     counts: LANES.map(({ id }, at) => ({
       lane: id,
       cards: cards.filter(
-        ({ span, apart }) => (span && span.from <= at && at <= span.to) || apart.includes(id),
+        ({ goal, span, apart }) =>
+          // One that no longer holds stands there, but counts as finished nowhere.
+          !(id === "done" && goalBroken(goal)) &&
+          ((span && span.from <= at && at <= span.to) || apart.includes(id)),
       ),
     })),
   };
@@ -279,6 +291,7 @@ export function cardSays({
   }
   if (note?.kind === "halted")
     return { tone: status === "blocked" ? "bad" : "quiet", text: note.text };
+  if (note?.kind === "broken") return { tone: "bad", text: "No longer holds" };
   if (goal.status === "done")
     return { tone: "quiet", text: "Done", at: goal.statusChangedAt ?? goal.updatedAt };
   const running = state?.running ?? [];
@@ -324,7 +337,7 @@ export function openAtFirst(
 ): ReadonlySet<string> {
   return new Set(
     sections
-      .filter(({ cards }) => cards.some(({ goal }) => !goalFinished(goal.status)))
+      .filter(({ cards }) => cards.some(({ goal }) => !goalSettled(goal)))
       .slice(0, OPEN_ARCS)
       .map(({ key }) => key),
   );

@@ -102,7 +102,7 @@ export class PrimaryEnvironmentPairingCredentialRequiredError extends Schema.Tag
   },
 ) {
   override get message(): string {
-    return "Enter a pairing token to continue.";
+    return "Paste a pairing link or its code to continue.";
   }
 }
 
