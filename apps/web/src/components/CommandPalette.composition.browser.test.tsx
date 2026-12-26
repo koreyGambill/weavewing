@@ -316,6 +316,8 @@ it.each(["search", "command"] as const)(
     await input.fill("zzqx");
     const retry = page.getByRole("option", { name: "Could not search all messages. Retry" });
     await expect.element(retry).toBeVisible();
+    // Enter retries here, so the footer must not promise to open a thread.
+    await expect.element(page.getByText("Open thread")).not.toBeInTheDocument();
     await expect.element(page.getByText(/^No match/)).not.toBeInTheDocument();
     await userEvent.keyboard("{Enter}");
     expect(scopes.retrySearch).toHaveBeenCalledOnce();

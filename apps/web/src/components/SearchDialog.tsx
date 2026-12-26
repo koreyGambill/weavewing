@@ -158,9 +158,7 @@ export function SearchDialog(props: {
       : shownItems;
   // Titles match from the first letter; messages need a longer word.
   const isTooShortForMessages =
-    tab === "threads" &&
-    normalizedQuery.length > 0 &&
-    messageSearchTokens(query).long.length === 0;
+    tab === "threads" && normalizedQuery.length > 0 && messageSearchTokens(query).long.length === 0;
   const changeQuery = (value: string) => {
     setQuery(value);
     setShown(PAGE_SIZE);
@@ -218,7 +216,15 @@ export function SearchDialog(props: {
                 : "Search projects by name or path…",
           }}
           onItemHighlighted={(value) => setHighlighted(typeof value === "string" ? value : null)}
-          footerActionLabel={tab === "threads" ? "Open thread" : "New thread"}
+          footerActionLabel={
+            tab !== "threads"
+              ? "New thread"
+              : // The first row is highlighted until another one is.
+                threadSearch.retrySearchItem !== null &&
+                  (highlighted ?? listItems[0]?.value) === threadSearch.retrySearchItem.value
+                ? "Retry"
+                : "Open thread"
+          }
           footerTrailing={
             connected.length > 1 && preferredEnvironmentId !== null ? (
               <Button

@@ -415,17 +415,17 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
     let read: Atom.Atom<unknown> | null = null;
     return Atom.readable(
       (get) => {
-      const generation = get(searchGenerationAtom(environmentId));
-      // Nothing is read before this session's first snapshot, which would drop the rows. It shows
-      // as loading only while that snapshot is on its way, so an offline environment never spins.
-      if (typeof generation !== "number") {
-        read = null;
-        return AsyncResult.initial(generation === "waiting");
-      }
-      const searchRead = searchReadAtom({ environmentId, input: { generation, search } });
-      read = searchRead;
-      return get(searchRead);
-    },
+        const generation = get(searchGenerationAtom(environmentId));
+        // Nothing is read before this session's first snapshot, which would drop the rows. It shows
+        // as loading only while that snapshot is on its way, so an offline environment never spins.
+        if (typeof generation !== "number") {
+          read = null;
+          return AsyncResult.initial(generation === "waiting");
+        }
+        const searchRead = searchReadAtom({ environmentId, input: { generation, search } });
+        read = searchRead;
+        return get(searchRead);
+      },
       // Refreshing the search sends it again.
       (refresh) => {
         if (read !== null) refresh(read);

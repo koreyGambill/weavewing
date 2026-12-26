@@ -5281,7 +5281,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <button
               type="button"
               onClick={threadSearch.retry}
-              className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+              className="flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             >
               <RotateCwIcon aria-hidden className="size-4 shrink-0" />
               Could not search all messages. Retry

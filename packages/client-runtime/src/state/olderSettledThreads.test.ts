@@ -530,6 +530,33 @@ describe("createOlderSettledThreadAtoms", () => {
     }),
   );
 
+  it.effect("sends a failed search again when it is refreshed", () =>
+    Effect.gen(function* () {
+      const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();
+      const input = { query: "old", olderSettledBefore: before };
+      const search = atoms.searchAtom(environmentId, input);
+      setShell({
+        snapshot: shellSnapshot({ sequence: 3, asOfSequence: 3, count: 30 }),
+        status: "live",
+        generation: 1,
+      });
+      registry.mount(search);
+      yield* Queue.offer(
+        replies,
+        Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "read failed" })),
+      );
+      yield* until(search, AsyncResult.isFailure);
+
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ matches: [], snapshotSequence: 3, threads: [] }),
+      );
+      registry.refresh(search);
+      yield* until(search, AsyncResult.isSuccess);
+      expect(requests).toEqual([input, input]);
+    }),
+  );
+
   it.effect("growing reads only the next page, and collapsing stops the shelf's reads", () =>
     Effect.gen(function* () {
       const { replies, requestLog, atoms, registry, setShell, until } = yield* makeAtoms();
