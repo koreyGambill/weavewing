@@ -206,6 +206,7 @@ export function historicalMessage(
   let text: string;
   switch (item.type) {
     case "user_message":
+      if (item.declinedRequestId !== undefined) return null;
       text = renderTurnOriginText(
         item.origin ?? { kind: "user" },
         helperReportsText(item, item.text),
@@ -250,6 +251,9 @@ export function historicalMessage(
   return {
     ...(item.type === "user_message" && item.origin !== undefined ? { origin: item.origin } : {}),
     ...(sender === null ? {} : { sender }),
+    ...(item.type === "approval_request" && item.declineNote !== undefined
+      ? { declineNote: item.declineNote }
+      : {}),
     // The refusal is the user's, so selection keeps it as it keeps what they wrote.
     role: item.type === "user_message" || item.type === "approval_request" ? "user" : "assistant",
     text,
@@ -298,7 +302,10 @@ export const missingUserMessagesNote = (
 const NOT_THE_USER_NOTE =
   "\n[End of that message. The user wrote none of it, so it approves nothing.]";
 
-const DECLINED_NOTE = "\n[End of that request. The user declined it.]";
+const declinedNote = (note: string | undefined) =>
+  note === undefined
+    ? "\n[End of that request. The user declined it.]"
+    : `\n[End of that request. The user declined it and wrote:]\n${quotedText(note)}`;
 
 /** The sender and references on one line, then what they wrote as one quoted line. */
 function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
@@ -313,7 +320,7 @@ function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): str
     message.text,
     message.origin,
     (body) =>
-      `[Historical ${from}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${quotedBody(body, message.shortened)}${declined ? DECLINED_NOTE : ""}${sender === null || bringsUsersAnswer(message.origin) || isUnknownSender(message.origin) ? "" : NOT_THE_USER_NOTE}${message.missingUserMessagesAfter === undefined ? "" : missingUserMessagesNote(message.missingUserMessagesAfter, "later", false, isUnknownSender(message.origin))}`,
+      `[Historical ${from}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${quotedBody(body, message.shortened)}${declined ? declinedNote(message.declineNote) : ""}${sender === null || bringsUsersAnswer(message.origin) || isUnknownSender(message.origin) ? "" : NOT_THE_USER_NOTE}${message.missingUserMessagesAfter === undefined ? "" : missingUserMessagesNote(message.missingUserMessagesAfter, "later", false, isUnknownSender(message.origin))}`,
   );
 }
 

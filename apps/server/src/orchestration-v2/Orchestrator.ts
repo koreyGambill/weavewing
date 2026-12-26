@@ -13805,6 +13805,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.decision === "discuss"
           ? ("cancelled" as const)
           : ("completed" as const);
+      const declinedByUser =
+        approvalTurnItem?.type === "approval_request" &&
+        command.byUser === true &&
+        (command.decision === "decline" || command.decision === "cancel");
       const replies: string[] = [];
       if (
         runtimeRequest.responseCapability.type === "message" &&
@@ -13942,6 +13946,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             messageId,
             inputIntent: "steer",
             text: command.feedback,
+            ...(declinedByUser ? { declinedRequestId: command.requestId } : {}),
             attachments: [],
             createdBy: "user",
             creationSource: "server",
@@ -14013,16 +14018,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
                 }
               : {}),
-            ...(approvalTurnItem.type === "approval_request" &&
-            command.byUser === true &&
-            (command.decision === "decline" || command.decision === "cancel")
-              ? { declinedByUser: true }
+            ...(declinedByUser
+              ? {
+                  declinedByUser,
+                  ...(command.feedback === undefined ? {} : { declineNote: command.feedback }),
+                }
               : {}),
             status: resolvedNodeStatus,
             completedAt: now,
             updatedAt: now,
           },
         });
+      }
+      // The user's latest answer to the same request counts, so approving it ends their refusal.
+      if (
+        approvalTurnItem?.type === "approval_request" &&
+        approvalTurnItem.prompt !== undefined &&
+        command.byUser === true &&
+        resolvedNodeStatus === "completed"
+      ) {
+        const { turnItems } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["turnItems"], {
+            turnItemTypes: ["approval_request"],
+          })
+          .pipe(mapDispatchError(command));
+        for (const item of turnItems) {
+          if (
+            item.type !== "approval_request" ||
+            item.declinedByUser !== true ||
+            item.requestKind !== approvalTurnItem.requestKind ||
+            item.prompt !== approvalTurnItem.prompt
+          )
+            continue;
+          yield* emitEvent({
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            ...(item.runId === null ? {} : { runId: item.runId }),
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            occurredAt: now,
+            payload: { ...item, declinedByUser: false, updatedAt: now },
+          });
+        }
       }
       if (runtimeRequest.responseCapability.type === "message") {
         if (resolvedNodeStatus === "cancelled") return;

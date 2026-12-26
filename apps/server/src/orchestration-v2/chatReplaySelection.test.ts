@@ -179,7 +179,12 @@ describe("selectChatReplay", () => {
       [
         user(1, 0, "Clean up."),
         card(1, "ls build", {}),
-        card(2, "rm -rf build", { status: "cancelled", declinedByUser: true }),
+        card(2, "rm -rf build", {
+          status: "cancelled",
+          declinedByUser: true,
+          declineNote: "Too much.",
+        }),
+        user(1, 5, "Too much.", { declinedRequestId: RuntimeRequestId.make("request:2") }),
         card(3, "rm -rf dist", { status: "cancelled" }),
         user(1, 4, "Only the dist folder."),
       ],
@@ -189,6 +194,7 @@ describe("selectChatReplay", () => {
     assert.deepEqual(renderChatReplayMessages(selection.messages).trim().split("\n"), [
       'User 2026-12-17 00:00: "Clean up."',
       'The user declined to let you 2026-12-17 00:00: "run a command: rm -rf build"',
+      'The user\'s note on that: "Too much."',
       'User 2026-12-17 00:00: "Only the dist folder."',
     ]);
   });

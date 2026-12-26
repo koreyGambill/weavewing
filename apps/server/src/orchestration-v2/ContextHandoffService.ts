@@ -410,10 +410,14 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   const line = (label: string, text: string) => `- ${label}: ${quotedText(compactText(text))}`;
   switch (item.type) {
     case "user_message":
+      if (item.declinedRequestId !== undefined) return null;
       return line(senderLabel(item) ?? "User", item.text);
     case "approval_request": {
       const declined = historicalMessage(item, null);
-      return declined === null ? null : line("The user declined", declined.text);
+      if (declined === null) return null;
+      const note =
+        declined.declineNote === undefined ? "" : `, and wrote ${quotedText(declined.declineNote)}`;
+      return line("The user declined", declined.text) + note;
     }
     case "assistant_message":
       return line("Assistant", item.text);

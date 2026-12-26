@@ -204,7 +204,7 @@ describe("handoff budget", () => {
     assert.equal(historyResponseItems([command!], "Activity")[1]?.type, "message");
   });
   it("hands over what the user declined on its card, and no request that merely ended", () => {
-    const card = (extra: { readonly declinedByUser?: boolean }) =>
+    const card = (extra: { readonly declinedByUser?: boolean; readonly declineNote?: string }) =>
       historicalMessage(
         {
           id: TurnItemId.make("item:approval"),
@@ -239,6 +239,11 @@ describe("handoff budget", () => {
     assert.match(quote!, /^"run a command: rm -rf build.*Yes, delete it\."$/);
     assert.equal(note, "[End of that request. The user declined it.]");
     assert.deepEqual(rest, []);
+    const noted = renderHistory([card({ declinedByUser: true, declineNote: "Ask first." })!], "");
+    assert.deepEqual(noted.split("\n").slice(-2), [
+      "[End of that request. The user declined it and wrote:]",
+      '"Ask first."',
+    ]);
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {

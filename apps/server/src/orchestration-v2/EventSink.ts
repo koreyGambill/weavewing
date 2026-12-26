@@ -444,6 +444,7 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2DomainEvent>) {
         const isOpen = (status: string) =>
           status === "idle" || status === "pending" || status === "running" || status === "waiting";
+        const isClosure = (status: string) => status === "cancelled" || status === "failed";
         const staleRequests = new Set<RuntimeRequestId>();
         const staleNodes = new Set<NodeId>();
         const staleItems = new Set<TurnItemId>();
@@ -468,7 +469,7 @@ const layerBase: Layer.Layer<
             }
           } else if (
             event.type === "node.updated" &&
-            event.payload.status === "cancelled" &&
+            isClosure(event.payload.status) &&
             event.payload.runtimeRequestId !== null
           ) {
             const { nodes } = yield* projectionStore.getThreadRecords(event.threadId, ["nodes"], {
@@ -478,7 +479,7 @@ const layerBase: Layer.Layer<
             if (current !== undefined && !isOpen(current.status)) staleNodes.add(current.id);
           } else if (
             event.type === "turn-item.updated" &&
-            event.payload.status === "cancelled" &&
+            isClosure(event.payload.status) &&
             (event.payload.type === "approval_request" ||
               event.payload.type === "user_input_request")
           ) {
@@ -509,15 +510,14 @@ const layerBase: Layer.Layer<
                 !staleRequests.has(event.payload.id)
               );
             case "node.updated":
-              return event.payload.status !== "cancelled" || !staleNodes.has(event.payload.id);
+              return !isClosure(event.payload.status) || !staleNodes.has(event.payload.id);
             case "turn-item.updated":
               return (
                 (event.payload.type !== "user_input_request" &&
                   event.payload.type !== "approval_request") ||
                 !(
                   staleItems.has(event.payload.id) ||
-                  (event.payload.status === "cancelled" &&
-                    staleRequests.has(event.payload.requestId))
+                  (isClosure(event.payload.status) && staleRequests.has(event.payload.requestId))
                 )
               );
             default:

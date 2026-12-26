@@ -14,8 +14,11 @@ since the record was written counts as omitted. Records from older servers store
 
 An approval request goes along only when its item has `declinedByUser`. The answer from the user's own
 client sets it on Decline or Cancel. Discuss, an agent's answer, and a request that a restart, Stop or
-the provider closed do not. Selection treats the refusal as something the user said, and the chat replay
-after a compaction includes it too. A note sent with the refusal is a user message of its own.
+the provider closed do not. When the user later approves a request of the same kind with the same prompt
+in that thread, the mark is cleared, and nothing says that they approved it, so the new agent asks again.
+A note sent with the refusal is `declineNote` on the request; its own message is left out of histories,
+so neither is delivered without the other. Selection treats a refusal as something the user said, and
+the chat replay after a compaction includes it too.
 
 Delivery selects from the combined items of every pending handoff against the turn's budget from
 `handoffBudget`: the model window less native usage, attachments, a work reserve of a quarter of the

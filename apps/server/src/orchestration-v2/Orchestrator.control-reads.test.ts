@@ -50,6 +50,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -445,15 +446,18 @@ it.effect("remembers on the card that the user, and nobody else, declined it", (
       },
     });
     const answers = {
-      user: { decision: "decline", byUser: true },
+      user: { decision: "decline", byUser: true, feedback: "Keep it for the demo." },
       agent: { decision: "decline", byUser: false },
       discussed: { decision: "discuss", byUser: true },
       approved: { decision: "accept", byUser: true },
+      overruled: { decision: "decline", byUser: true, feedback: "Not now." },
+      again: { decision: "acceptForSession", byUser: true },
     } as const;
+    const prompts: Record<string, string> = { again: "rm -rf overruled" };
     const card = (
       name: string,
       ordinal: number,
-      status: "waiting" | "completed" | "cancelled",
+      status: "waiting" | "completed" | "cancelled" | "failed",
     ) => ({
       id: EventId.make(`card:${name}:${status}`),
       type: "turn-item.updated" as const,
@@ -477,7 +481,7 @@ it.effect("remembers on the card that the user, and nobody else, declined it", (
         type: "approval_request" as const,
         requestId: RuntimeRequestId.make(name),
         requestKind: "command" as const,
-        prompt: `rm -rf ${name}`,
+        prompt: prompts[name] ?? `rm -rf ${name}`,
       },
     });
     for (const [index, [name, answer]] of Object.entries(answers).entries()) {
@@ -498,6 +502,7 @@ it.effect("remembers on the card that the user, and nobody else, declined it", (
             type: "live",
             providerSessionId: sessionId,
             supportsDiscuss: true,
+            supportsFeedback: true,
           },
           createdAt: now,
           resolvedAt: null,
@@ -535,22 +540,36 @@ it.effect("remembers on the card that the user, and nobody else, declined it", (
         ...answer,
       });
     }
+    const histories = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      items.flatMap((item) => {
+        const message = historicalMessage(item, null);
+        return message === null ? [] : [[message.kind, message.text, message.declineNote]];
+      });
+    const discussion = histories(yield* projections.getTurnStartHistory(threadId)).filter(
+      ([kind]) => kind === "user_message",
+    );
+    assert.lengthOf(discussion, 1);
+    const expected = [
+      ["approval_request", "run a command: rm -rf user", "Keep it for the demo."],
+      ...discussion,
+    ];
     // Some adapters report an answered request again, as completed or as closed.
-    yield* events.write({
-      guardStaleRequestClosures: true,
-      events: [card("user", 1, "completed"), card("user", 1, "cancelled")],
-    });
-    const declined = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
-      items.flatMap((item) =>
-        item.type === "approval_request" && item.declinedByUser === true ? [item.prompt] : [],
-      );
-    assert.deepEqual(declined(yield* projections.getTurnStartHistory(threadId)), ["rm -rf user"]);
+    for (const status of ["completed", "cancelled", "failed"] as const) {
+      yield* events.write({
+        guardStaleRequestClosures: true,
+        events: [card("user", 1, status)],
+      });
+      assert.deepEqual(histories(yield* projections.getTurnStartHistory(threadId)), expected);
+    }
     const page = yield* projections.getTimelinePage(threadId, {
       view: "replay",
       beforePosition: Number.POSITIVE_INFINITY,
       limit: 20,
     });
-    assert.deepEqual(declined(page.items.map(({ item }) => item)), ["rm -rf user"]);
+    assert.deepEqual(
+      page.items.flatMap(({ item }) => (item.type === "approval_request" ? [item.prompt] : [])),
+      ["rm -rf user"],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
