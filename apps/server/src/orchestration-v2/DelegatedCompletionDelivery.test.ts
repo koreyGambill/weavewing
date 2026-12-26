@@ -4252,6 +4252,149 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }),
     );
 
+    it.effect.each([
+      { joined: "steer", ends: "completed", listed: true, then: "sent again" },
+      { joined: "steer", ends: "completed", listed: false, then: "sent again" },
+      { joined: "promoted_queued_to_steer", ends: "failed", listed: true, then: "sent again" },
+      { joined: "steer", ends: "cancelled", listed: true, then: "given back" },
+      { joined: "queued_turn", ends: "completed", listed: true, then: "delivered" },
+    ] as const)(
+      "a report that joined as $joined a run that ends $ends unaccepted is $then (listed: $listed)",
+      ({ joined, ends, listed, then }) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          const name = `joined-${joined}-${ends}-${listed}`;
+          const threadId = ThreadId.make(`thread:${name}`);
+          const originRunId = RunId.make(`run:${name}:origin`);
+          const leadRunId = RunId.make(`run:${name}:lead`);
+          const taskId = NodeId.make(`node:${name}:task`);
+          yield* seedParentWithTerminalTask({
+            threadId,
+            projectId: ProjectId.make(`project:${name}`),
+            runId: originRunId,
+            rootNodeId: NodeId.make(`node:${name}:root`),
+            taskId,
+            deliveryState: "claimed",
+            deliveryTaskIds: [taskId],
+            parentRunStatus: "completed",
+            now,
+          });
+          const delivery = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!
+            .delegatedCompletion!.delivery!;
+          const lead = (status: OrchestrationV2Run["status"]) => {
+            const event = runEvent({ threadId, runId: leadRunId, ordinal: 2, status, now });
+            return {
+              ...event,
+              payload: {
+                ...event.payload,
+                ...(listed
+                  ? { inputMessageIds: [event.payload.userMessageId, delivery.messageId] }
+                  : {}),
+              },
+            };
+          };
+          const report = {
+            text: "Background task finished",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "server",
+            origin: { kind: "system", event: "delegated completion" },
+          } as const;
+          yield* sink.write({
+            events: [
+              lead("running"),
+              {
+                id: EventId.make(`event:${name}:message`),
+                type: "message.updated",
+                threadId,
+                runId: leadRunId,
+                occurredAt: now,
+                payload: {
+                  ...report,
+                  id: delivery.messageId,
+                  threadId,
+                  runId: leadRunId,
+                  nodeId: null,
+                  role: "user",
+                  streaming: false,
+                  createdAt: now,
+                  updatedAt: now,
+                  delegatedCompletion: {
+                    parentRunId: originRunId,
+                    generation: delivery.generation,
+                    taskIds: delivery.taskIds,
+                  },
+                },
+              },
+              {
+                id: EventId.make(`event:${name}:item`),
+                type: "turn-item.updated",
+                threadId,
+                runId: leadRunId,
+                occurredAt: now,
+                payload: {
+                  ...report,
+                  id: TurnItemId.make(`item:${name}`),
+                  type: "user_message",
+                  threadId,
+                  runId: leadRunId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "completed",
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  messageId: delivery.messageId,
+                  inputIntent: joined,
+                },
+              },
+            ],
+          });
+          yield* sink.write({ events: [lead(ends)] });
+          yield* orchestrator.recoverDelegatedTask(threadId, { completedRunId: leadRunId });
+
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          const cohort = after.runs.find((run) => run.id === originRunId)!.delegatedCompletion!;
+          const state = after.subagents.find((task) => task.id === taskId)?.completionDelivery
+            ?.state;
+          if (then === "delivered") {
+            assert.equal(state, "delivered");
+            assert.isNull(cohort.delivery);
+            return;
+          }
+          assert.equal(state, "claimed");
+          assert.deepEqual(cohort.delivery?.taskIds, [taskId]);
+          // A cancelled run's report goes out under a new message, any other under its own.
+          assert.equal(cohort.delivery?.messageId === delivery.messageId, then === "sent again");
+          yield* orchestrator.dispatch({
+            ...report,
+            type: "message.dispatch",
+            commandId: CommandId.make(`command:${name}:again`),
+            threadId,
+            messageId: cohort.delivery!.messageId,
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+            delegatedCompletion: {
+              parentRunId: originRunId,
+              generation: cohort.delivery!.generation,
+              taskIds: cohort.delivery!.taskIds,
+            },
+          });
+          const sent = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(
+            sent.runs.filter((run) => run.userMessageId === cohort.delivery!.messageId),
+            1,
+          );
+        }),
+    );
+
     it.effect("checkpoint retry releases a pending sibling after its wake offer failed", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;

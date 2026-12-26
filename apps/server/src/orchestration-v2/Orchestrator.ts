@@ -186,6 +186,7 @@ import { completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResult
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
+  steeredInto,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -2657,9 +2658,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runIds: [message.runId],
         });
         const run = runs.runs[0];
-        const turns = yield* projectionStore.getThreadRecords(threadId, ["providerTurns"], {
-          providerTurnAttemptIds: run?.activeAttemptId == null ? [] : [run.activeAttemptId],
-        });
+        const turns = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["providerTurns", "turnItems"],
+          {
+            providerTurnAttemptIds: run?.activeAttemptId == null ? [] : [run.activeAttemptId],
+            turnItemRunId: message.runId,
+            turnItemTypes: ["user_message"],
+          },
+        );
         if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
           return;
       }
@@ -18339,11 +18346,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (message.delegatedCompletion === undefined) return;
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
-      ["runs", "messages", "subagents"],
+      ["runs", "messages", "subagents", "turnItems"],
       {
         runIds: [runId, message.delegatedCompletion.parentRunId],
         messageIds: [message.id],
         subagentRunIds: [message.delegatedCompletion.parentRunId],
+        turnItemRunId: runId,
+        turnItemTypes: ["user_message"],
       },
     );
     const deliveryRun = projection.runs.find((candidate) => candidate.id === runId);
@@ -18353,6 +18362,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.messages.find((candidate) => candidate.id === message.id);
     const messageOwnership = deliveryMessage?.delegatedCompletion;
     if (deliveryRun === undefined || messageOwnership === undefined) {
+      return;
+    }
+    // A cancelled run gives its reports back below; any other end leaves a steer's report open
+    // until the provider accepts it or it is sent again.
+    if (
+      deliveryRun.status !== "cancelled" &&
+      steeredInto(deliveryRun, projection.turnItems, message.id)
+    ) {
       return;
     }
     const parentRun = projection.runs.find(
