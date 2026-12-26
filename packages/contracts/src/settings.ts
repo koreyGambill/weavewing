@@ -50,7 +50,12 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { OutsideWorkspaceEditGrant, ProjectScript, type ProjectMutation } from "./project.ts";
+import {
+  OutsideWorkspaceEditGrant,
+  projectCreateHasDefaults,
+  ProjectScript,
+  type ProjectMutation,
+} from "./project.ts";
 import { DEFAULT_LOAD_WATCHERS, LoadWatchers } from "./agentContext.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -1975,6 +1980,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Holds an OS sleep inhibitor while any run is active; closing a laptop lid still sleeps it. */
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Lets the phone app store how fast it responds in this server's trace file, and only there. */
+  recordPhoneTimings: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   cloudSpeechCredentials: CloudSpeechCredentials.pipe(
@@ -2539,6 +2546,7 @@ export const ServerSettingsPatch = Schema.Struct({
   autoLoadRemoteMedia: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
+  recordPhoneTimings: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   cloudSpeechCredentials: Schema.optionalKey(
     Schema.Struct({
@@ -2798,17 +2806,21 @@ export function requiredScopesForServerSettingsPatch(
   ];
 }
 
-/** Host-executed project scripts require settings-write authority in addition to orchestration:operate. */
+/** Editing project defaults requires the same authority as editing them in Settings. */
 export function requiredScopesForProjectMutation(
   mutation: ProjectMutation,
 ): ReadonlyArray<AuthEnvironmentScope> {
-  if (mutation.type === "project.delete" || mutation.scripts === undefined) {
-    return [AuthOrchestrationOperateScope];
-  }
-  return [
-    AuthOrchestrationOperateScope,
-    ...requiredScopesForServerSettingsPatch({ defaultProjectScripts: mutation.scripts }),
-  ];
+  const changesDefaults =
+    mutation.type === "project.create"
+      ? projectCreateHasDefaults(mutation)
+      : mutation.type === "project.update" &&
+        (mutation.defaultModelSelection !== undefined ||
+          mutation.scripts !== undefined ||
+          mutation.defaultThreadEnvMode !== undefined ||
+          mutation.autoPull !== undefined);
+  return changesDefaults
+    ? [AuthOrchestrationOperateScope, AuthSettingsWriteScope]
+    : [AuthOrchestrationOperateScope];
 }
 
 export const ClientSettingsPatch = Schema.Struct({

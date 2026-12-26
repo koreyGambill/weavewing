@@ -16,6 +16,7 @@ export default Effect.gen(function* () {
       payload_json -> '$.output' AS output_json
     FROM orchestration_v2_projection_turn_items
     WHERE type = 'dynamic_tool' AND status = 'completed'
+      AND json_valid(payload_json)
       AND inline_work_output = 0 AND instr(payload_json, 'filedTasks') > 0
   `;
   const ids = candidates

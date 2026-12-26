@@ -111,10 +111,14 @@ it("searches visible choices, reasons and offline members but excludes watchers 
 
 it("distinguishes idle sessions from missing and offline session state", () => {
   const { idle, environmentId, workerEnvironmentId, projection } = fixture();
-  const visibleActivity = (shells: readonly (typeof idle)[], live: EnvironmentId[]) =>
+  const visibleActivity = (
+    shells: readonly (typeof idle)[],
+    live: EnvironmentId[],
+    shown = projection,
+  ) =>
     initiativeSections(
       environmentId,
-      projection,
+      shown,
       shells,
       {
         live: new Set(live),
@@ -127,4 +131,14 @@ it("distinguishes idle sessions from missing and offline session state", () => {
   expect(visibleActivity([idle], [environmentId, workerEnvironmentId])).toBe("Idle");
   expect(visibleActivity([], [environmentId, workerEnvironmentId])).toBe("Activity unconfirmed");
   expect(visibleActivity([idle], [environmentId])).toBe("Activity offline");
+
+  // Its helper is still linked once the goal is done, so nothing may say that no thread is.
+  const finished = {
+    ...projection,
+    groups: projection.groups.map((group) =>
+      group.kind === "goal" ? { ...group, status: "done" as const } : group,
+    ),
+  };
+  expect(visibleActivity([idle], [environmentId, workerEnvironmentId], finished)).toBeNull();
+  expect(visibleActivity([idle], [], finished)).toBe("Activity offline");
 });

@@ -64,6 +64,24 @@ it("finds the Vim starting folder in General Settings", () => {
   });
 });
 
+it.each([
+  ["night mode", "color-scheme"],
+  ["bigger text", "interface-font"],
+  ["reduce motion", "panel-animations"],
+  ["mute", "thread-notifications"],
+  ["enter to send", "send-shortcut"],
+  ["newline", "send-shortcut"],
+  ["rename project", "project-overview"],
+  ["cron", "scheduled-tasks"],
+  ["reminder", "scheduled-tasks"],
+  ["disk space", "storage-artifacts"],
+  ["sandbox", "default-permissions"],
+  ["second computer", "connect"],
+  ["log out", "privacy"],
+])("finds the setting someone means by %j", (query, id) => {
+  expect(searchSettings(query)[0]?.id).toBe(id);
+});
+
 describe("searchSettings", () => {
   it("matches titles, sections, and remembered setting details", () => {
     expect(searchSettings("word", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);

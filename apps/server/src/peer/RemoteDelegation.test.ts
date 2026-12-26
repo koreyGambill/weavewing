@@ -21,7 +21,9 @@ import {
   type ServerProvider,
   ThreadId,
   TurnItemId,
+  type TurnOrigin,
 } from "@weave/contracts";
+import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -120,6 +122,8 @@ interface BoxThread {
   readonly launchedWith: Ref.Ref<LaunchedWith | null>;
   /** The first message the thread there was launched with. */
   readonly message: Ref.Ref<string | null>;
+  /** Who that message is from, as the box recorded it. */
+  readonly messageOrigin: Ref.Ref<TurnOrigin | null>;
   readonly status: Ref.Ref<OrchestrationV2Run["status"]>;
   readonly reply: Ref.Ref<string | null>;
   readonly error: Ref.Ref<string | null>;
@@ -178,6 +182,7 @@ const makeBoxThread = Effect.gen(function* () {
     delegatedFrom: yield* Ref.make<ThreadLaunch.ThreadLaunchInput["delegatedFrom"] | null>(null),
     launchedWith: yield* Ref.make<LaunchedWith | null>(null),
     message: yield* Ref.make<string | null>(null),
+    messageOrigin: yield* Ref.make<TurnOrigin | null>(null),
     status: yield* Ref.make<OrchestrationV2Run["status"]>("running"),
     reply: yield* Ref.make<string | null>("Working…"),
     error: yield* Ref.make<string | null>(null),
@@ -590,6 +595,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
             Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
             Effect.andThen(Ref.set(thread.delegatedFrom, input.delegatedFrom ?? null)),
             Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
+            Effect.andThen(Ref.set(thread.messageOrigin, input.initialMessage?.origin ?? null)),
             Effect.andThen(
               Ref.set(thread.launchedWith, {
                 modelSelection: input.modelSelection,
@@ -1122,6 +1128,18 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
         title: "Laptop parent",
         role: "test",
       });
+      // The helper there reads its task as that parent's, not as an outside program's.
+      const opened = (yield* Ref.get(thread.messageOrigin))!;
+      expect(opened).toEqual({
+        kind: "thread",
+        event: "message",
+        title: "Laptop parent",
+        threadId: parentThreadId,
+        environmentId: laptop.environmentId,
+      });
+      expect(renderTurnOriginText(opened, "Run it.", box.environmentId, 1, true)).toContain(
+        ">A task for you, from an agent, not the user. Do it and report the result.<",
+      );
       // A retry with the same key launches nothing new and records nothing new.
       const retried = yield* delegateToBox(a);
       expect(retried.taskId).toBe(delegated.taskId);

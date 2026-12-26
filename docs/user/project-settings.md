@@ -227,8 +227,8 @@ by itself, such as when a background command ends, and a turn that only continue
 On providers with native goal controls, all `/goal` commands leave replay for the next turn too.
 
 Set it in Settings → Threads or in a thread's Context → Handoff, which shows about how many turns
-each budget would keep of that thread's chat. The replay holds your messages and the agent's replies in
-their original order, each with its speaker and time, keeps a short answer with the question it
+each budget would keep of that thread's chat. The replay holds your messages, the agent's replies and
+the requests you declined on an approval card in their original order, each with its speaker and time, keeps a short answer with the question it
 answers, and is marked as history
 so the agent treats only the message that started the turn as a request. It leaves out tool activity, attachments,
 reasoning, internal and agent-sent messages, fresh-session scheduled runs, replies that were

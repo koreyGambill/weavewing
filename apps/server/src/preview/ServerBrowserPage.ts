@@ -1090,8 +1090,14 @@ const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;
 /**
  * A same-site navigation reuses the renderer, so it never commits while a page script holds it.
  * Call before starting the navigation: Chrome does not deliver a terminate once one is pending.
+ * An open dialog leaves the probe unanswered too, but its script is waiting, not stuck.
  */
-export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinity) => {
+export const stopUnresponsiveScript = async (
+  cdp: CDPSession,
+  hasDialog: () => boolean,
+  budgetMs = Infinity,
+) => {
+  if (hasDialog()) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const answered = cdp.send("Runtime.evaluate", { expression: "0" }).then(
     () => true,
@@ -1102,26 +1108,28 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
   });
   const responsive = await Promise.race([answered, expired]).finally(() => clearTimeout(timer));
   // Not awaited: a renderer blocked on something other than script may never acknowledge it.
-  if (!responsive) void cdp.send("Runtime.terminateExecution").catch(constVoid);
+  if (!responsive && !hasDialog()) void cdp.send("Runtime.terminateExecution").catch(constVoid);
 };
 
-/** Terminate expired page scripts so a hung expression cannot block the tab's control queue. */
+/** Stops a hung expression at its timeout, so it cannot block the tab's control queue. */
 export const evaluate = async (
   cdp: CDPSession,
   input: PreviewAutomationEvaluateInput,
   timeoutMs: number,
+  hasDialog: () => boolean = () => false,
 ) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       timedOut = true;
-      // Stops a busy script; an awaited promise is abandoned and settles unread.
-      void cdp.send("Runtime.terminateExecution").catch(constVoid);
+      // A terminate ends whatever the page runs, not just this expression. Cutting off the app's
+      // own render would leave it broken, so a page that still answers is left alone.
+      void stopUnresponsiveScript(cdp, hasDialog);
       reject(
         new ServerBrowserOperationError({
           tag: "PreviewAutomationTimeoutError",
-          message: `Evaluation did not finish within ${timeoutMs}ms and was stopped.`,
+          message: `Evaluation did not finish within ${timeoutMs}ms.`,
         }),
       );
     }, timeoutMs);

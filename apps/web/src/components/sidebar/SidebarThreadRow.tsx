@@ -648,6 +648,8 @@ type SidebarThreadRowProps = {
   environmentMachine: EnvironmentMachineKind;
   /** What tells its server from this app's own of the same name; empty while no name is shared. */
   environmentDistinction: string;
+  /** How long its server has not answered, once that is hours; null otherwise. */
+  environmentSilentFor: string | null;
   scratchMachineLabel: string | null;
   /** The thread's environment has agent questions on. */
   waitingCardsEnabled: boolean;
@@ -1356,7 +1358,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   // The lines under the title start where the title does, past the icon and its gap.
   const textIndent = "ps-6";
   // Busy threads are what the user looks for, so only threads at rest step back.
-  const quiet = need === null && mark !== "blocked" && shouldRecede && !isBusy;
+  const quiet =
+    props.environmentSilentFor !== null ||
+    (need === null && mark !== "blocked" && shouldRecede && !isBusy);
   const arcs = initiatives ?? [];
   const labels = fields.labels && thread.tags?.length ? thread.tags.join(", ") : null;
   const arcChoice = (named: boolean) =>
@@ -1439,7 +1443,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {arcNames}
       {labels ? <span className="min-w-0 flex-1 basis-14 truncate">{labels}</span> : null}
       {props.environmentDistinction ? (
-        <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
+        <>
+          <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
+          {/* This line is there anyway, so the title keeps its room. */}
+          {props.environmentSilentFor !== null ? (
+            <span className="shrink-0">No answer for {props.environmentSilentFor}</span>
+          ) : null}
+        </>
       ) : null}
       {compact ? null : (
         <>
@@ -1592,6 +1602,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     </TooltipTrigger>
                     <TooltipPopup side="top">Woke. Dismiss this mark</TooltipPopup>
                   </Tooltip>
+                ) : props.environmentSilentFor !== null && !props.environmentDistinction ? (
+                  // In the time's place, so the row keeps its height; its age says little by now.
+                  <span className="@max-[11rem]/thread-list:hidden">
+                    No answer for {props.environmentSilentFor}
+                  </span>
                 ) : mark === null || mark === "working" || mark === "needs you" ? (
                   <span className={cn("@max-[11rem]/thread-list:hidden", !fields.time && "hidden")}>
                     <RelativeTimeLabel

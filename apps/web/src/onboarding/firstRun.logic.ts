@@ -1,3 +1,4 @@
+import type { ServerLifecycleWelcomePayload } from "@weave/contracts";
 import { normalizeProjectPathForComparison } from "@weave/shared/path";
 
 export type FirstRunDecision = "pending" | "app" | "wizard";
@@ -104,6 +105,18 @@ export function isFreshFirstRunWorkspace(input: FirstRunWorkspaceInput): boolean
     bootstrapThread.latestUserMessageAt === null &&
     bootstrapThread.runtime === null
   );
+}
+
+/** The empty thread this start made for the folder Weavewing was started in, where setup ends. */
+export function firstStartThread(
+  welcome: Pick<
+    ServerLifecycleWelcomePayload,
+    "environment" | "bootstrapThreadId" | "bootstrapThreadCreated"
+  > | null,
+) {
+  return welcome?.bootstrapThreadCreated === true && welcome.bootstrapThreadId !== undefined
+    ? { environmentId: welcome.environment.environmentId, threadId: welcome.bootstrapThreadId }
+    : null;
 }
 
 export function resolveFirstRunDecision(input: FirstRunDecisionInput): {

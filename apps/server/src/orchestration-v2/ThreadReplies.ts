@@ -156,12 +156,14 @@ const make = Effect.gen(function* () {
     };
   });
 
-  /** Whether the thread already sent the asker a message that names this one in `replyTo`. */
-  const answered = (senderThreadId: ThreadId, messageId: MessageId) =>
+  /** Whether the asked thread itself already sent the asker a message that names this one in `replyTo`. */
+  const answered = (request: ThreadReplyRequest, messageId: MessageId, answeredIn: EnvironmentId) =>
     sql`
       SELECT 1 FROM orchestration_v2_projection_messages
-      WHERE thread_id = ${senderThreadId} AND role = 'user'
+      WHERE thread_id = ${request.senderThreadId} AND role = 'user'
         AND json_extract(payload_json, '$.origin.replyToMessageId') = ${messageId}
+        AND json_extract(payload_json, '$.origin.threadId') = ${request.targetThreadId}
+        AND json_extract(payload_json, '$.origin.environmentId') = ${answeredIn}
       LIMIT 1
     `.pipe(Effect.map((rows) => rows.length > 0));
 
@@ -204,7 +206,7 @@ const make = Effect.gen(function* () {
     if (sender.thread.deletedAt !== null || sender.thread.archivedAt !== null) {
       return yield* markDelivered(request);
     }
-    if (yield* answered(request.senderThreadId, request.messageId))
+    if (yield* answered(request, request.messageId, environmentId))
       return yield* markDelivered(request);
     const target = yield* threads.getThreadRecords(request.targetThreadId, []);
     const outcome = "run" in ended ? outcomeOf(ended.run) : "failed";
@@ -403,7 +405,7 @@ const make = Effect.gen(function* () {
         OrchestratorMcpThreadWaitResult,
       );
     } while (ended.timedOut);
-    if (yield* answered(request.senderThreadId, messageId)) {
+    if (yield* answered(request, messageId, remote.environmentId)) {
       yield* markDelivered(request);
       return undefined;
     }

@@ -136,6 +136,7 @@ import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/sha
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
+import { userStopTime } from "./userStopTime.ts";
 import {
   isFoldableWorkItem,
   isThreadHistoryUserTurn,
@@ -489,7 +490,8 @@ export interface ProjectionTimelinePageOptions {
   readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
-  readonly view?: "messages" | "activity";
+  /** `replay` is `messages` with the requests the user declined. */
+  readonly view?: "messages" | "activity" | "replay";
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {
@@ -1439,7 +1441,7 @@ type ShellThreadRow = {
   readonly prior_cache_model: string | null;
   readonly cache_compacted: number;
   readonly latest_run_reply_text: string | null;
-  readonly latest_run_stop_requested: number;
+  readonly latest_run_stop_requested: string | null;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -2125,6 +2127,14 @@ export function threadShellFromProjection(
       ? latestRun
       : latestExecutedRun(runs.filter((run) => run.startedAt !== null)));
   const cacheOutcome = cacheOutcomeFromProjection(projection, cacheRun);
+  const userStop = projection.turnItems.find(
+    (item) =>
+      item.runId === latestRun?.id &&
+      item.type === "run_interrupt_request" &&
+      item.byUserAt !== undefined &&
+      (latestRun.completedAt === null ||
+        DateTime.toEpochMillis(item.byUserAt) <= DateTime.toEpochMillis(latestRun.completedAt)),
+  );
   const activityRun =
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
@@ -2264,6 +2274,9 @@ export function threadShellFromProjection(
       projection.turnItems.some(
         (item) => item.runId === latestRun.id && item.type === "run_interrupt_request",
       ),
+    ...(userStop?.type === "run_interrupt_request" && userStop.byUserAt
+      ? { latestRunStoppedByUserAt: userStop.byUserAt }
+      : {}),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
@@ -2429,6 +2442,7 @@ type ShellThreadState = {
   readonly cacheOutcome: OrchestrationV2ThreadShell["cacheOutcome"];
   readonly latestRunReactionOnly: boolean;
   readonly latestRunStopRequested: boolean;
+  readonly latestRunStoppedByUserAt: DateTime.Utc | undefined;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -2634,6 +2648,9 @@ function shellFromState(input: {
     ...(input.state.cacheOutcome === undefined ? {} : { cacheOutcome: input.state.cacheOutcome }),
     latestRunReactionOnly: input.state.latestRunReactionOnly,
     latestRunStopRequested: input.state.latestRunStopRequested,
+    ...(input.state.latestRunStoppedByUserAt === undefined
+      ? {}
+      : { latestRunStoppedByUserAt: input.state.latestRunStoppedByUserAt }),
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -6091,6 +6108,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           WHERE thread_id = ${threadId}
             AND (type IN ('user_message','assistant_message','command_execution','error',
               'run_interrupt_result','file_change','proposed_plan')
+              OR (type = 'approval_request'
+                AND json_extract(payload_json, '$.declinedByUser') = 1)
               OR (type = 'handoff'
                 AND json_extract(payload_json, '$.strategy') = 'checkpoint_summary'))
             AND ${runIds === undefined ? sql`1` : sql`run_id IN ${sql.in(runIds)}`}
@@ -9036,6 +9055,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const declinedRequest = sql`item.type = 'approval_request'
+      AND json_extract(item.payload_json, '$.declinedByUser') = 1`;
+    const inMessagesView = (view: ProjectionTimelinePageOptions["view"]) => {
+      const messages = sql`item.type IN ('user_message', 'assistant_message', 'proposed_plan')`;
+      return view === "replay" ? sql`(${messages} OR (${declinedRequest}))` : messages;
+    };
+
     /**
      * The rows `getTimelinePage` matches, cut after the first `limit + 1`, with their positions
      * in the full visible index. Reads only the rows from the start position to the page end.
@@ -9073,7 +9099,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       const candidates = (yield* local.read(
         messagesOnly
           ? sql`AND item.ordinal >= ${start}
-              AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`
+              AND ${inMessagesView(options.view)}`
           : sql`AND item.ordinal >= ${start}`,
         sql`LIMIT ${firstPosition - base + Math.min(options.limit, totalItems) + 1 + hiddenAfter}`,
       )).filter(local.isVisible);
@@ -9102,7 +9128,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           (!messagesOnly ||
             (yield* local.read(
               sql`AND item.ordinal < ${start}
-                AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`,
+                AND ${inMessagesView(options.view)}`,
               sql`LIMIT ${local.hidden.length + 1}`,
             )).some(local.isVisible)));
       return { matching, totalItems, hasEarlier };
@@ -9185,12 +9211,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         (row) => `${row.thread_id}:${row.turn_item_id}`,
                       ),
                     );
+              const declinedRequests = new Set(
+                options.view !== "replay"
+                  ? []
+                  : (yield* sql<{ thread_id: string; turn_item_id: string }>`
+          SELECT item.thread_id, item.turn_item_id
+          FROM orchestration_v2_projection_turn_items AS item
+          WHERE item.thread_id IN ${sql.in([...new Set(index.visible.map((row) => row.sourceThreadId))])}
+            AND ${declinedRequest}`).map((row) => `${row.thread_id}:${row.turn_item_id}`),
+              );
               const inView = index.visible
                 .map((row, position) => ({ ...row, position }))
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
-                      ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type)
+                      ["user_message", "assistant_message", "proposed_plan"].includes(
+                        row.item.type,
+                      ) ||
+                      declinedRequests.has(`${row.sourceThreadId}:${row.sourceItemId}`)
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(
@@ -9474,11 +9512,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ORDER BY reply.ordinal DESC, reply.turn_item_id DESC
                 LIMIT 1
               ) END AS latest_run_reply_text,
-              EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
-                WHERE stop_request.thread_id = t.thread_id AND stop_request.run_id = presented.run_id
-                  AND stop_request.type = 'run_interrupt_request'
-              ) AS latest_run_stop_requested,
+              ${userStopTime(sql, "presented")} AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
@@ -10323,7 +10357,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           row.latest_run_completed_at === null
             ? null
             : DateTime.makeUnsafe(row.latest_run_completed_at);
-        let latestRunStopRequested = row.latest_run_stop_requested === 1;
+        let latestRunStopRequested = row.latest_run_stop_requested !== null;
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
         if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
           const blockingFailure = yield* decodeTurnItemPayload(
@@ -10414,6 +10448,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : yield* decodeReplyText(row.latest_run_reply_text),
             ),
           latestRunStopRequested,
+          latestRunStoppedByUserAt:
+            row.latest_run_stop_requested && latestRunId === row.latest_run_id
+              ? DateTime.makeUnsafe(row.latest_run_stop_requested)
+              : undefined,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           ...threadWaitState({

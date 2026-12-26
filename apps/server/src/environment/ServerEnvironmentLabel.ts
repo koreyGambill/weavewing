@@ -6,6 +6,9 @@ import * as Schema from "effect/Schema";
 
 import * as ProcessRunner from "../processRunner.ts";
 
+/** A file in the state directory that says its database was copied from another server's. */
+export const TEST_COPY_MARKER = "test-copy";
+
 interface ResolveServerEnvironmentLabelInput {
   readonly cwdBaseName: string;
 }

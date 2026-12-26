@@ -1,4 +1,6 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { shouldHandleComposerAttachmentPaste } from "./composerAttachmentFiles";
+import { splitTransferredFiles } from "./workspaceFileDrop";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
@@ -8,7 +10,7 @@ export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   '[contenteditable="plaintext-only"]',
   '[role="textbox"]',
 ].join(",");
-const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
+export const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   "button",
   "a[href]",
   "summary",
@@ -107,7 +109,8 @@ export function shouldRedirectInputToComposer(event: Event): boolean {
 export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.isComposing) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
-  if (event.key.length !== 1) return false;
+  // Space pages the chat, as it does on any page.
+  if (event.key.length !== 1 || event.key === " ") return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
   if (isKeyClaimedInPath(event)) return false;
@@ -115,9 +118,20 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   return true;
 }
 
+/** Files and folders of a stray paste that the composer attaches, as when pasted into it. */
+export function pasteFilesToFocusComposer(
+  event: ClipboardEvent,
+): { readonly files: File[]; readonly folders: File[] } | null {
+  if (!event.clipboardData || !shouldRedirectInputToComposer(event)) return null;
+  const { files, folders } = splitTransferredFiles(event.clipboardData);
+  const plainText = event.clipboardData.getData("text/plain");
+  return folders.length > 0 || shouldHandleComposerAttachmentPaste({ files, plainText })
+    ? { files, folders }
+    : null;
+}
+
 export function pasteTextToFocusComposer(event: ClipboardEvent): string | null {
-  if (!event.clipboardData || event.clipboardData.files.length > 0) return null;
-  if (!shouldRedirectInputToComposer(event)) return null;
+  if (!event.clipboardData || !shouldRedirectInputToComposer(event)) return null;
   const text = event.clipboardData.getData("text/plain");
   return text.length > 0 ? text : null;
 }

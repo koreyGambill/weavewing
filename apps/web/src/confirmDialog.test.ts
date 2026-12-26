@@ -36,6 +36,7 @@ describe("confirm dialog coordinator", () => {
       status: "closing",
       message: "Delete the project?",
       variant: "default",
+      confirmLabel: "Confirm",
       initialFocus: "confirm",
       confirmDelayMs: 0,
     });
@@ -45,6 +46,7 @@ describe("confirm dialog coordinator", () => {
       status: "confirming",
       message: "Delete the worktree too?",
       variant: "default",
+      confirmLabel: "Confirm",
       confirmDelayMs: 0,
     });
 

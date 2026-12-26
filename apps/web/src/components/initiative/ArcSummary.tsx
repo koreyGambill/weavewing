@@ -223,7 +223,12 @@ export function ArcSummary({
                       {group !== initiative && (
                         <GroupLink name={group.name} onPress={() => onGoal(group.id)} />
                       )}
-                      <GoalDecisionRecord record={record} threads={threads} relative />
+                      <GoalDecisionRecord
+                        record={record}
+                        threads={threads}
+                        goal={{ environmentId, goalId: group.id }}
+                        relative
+                      />
                     </li>
                   ))}
                 </ul>

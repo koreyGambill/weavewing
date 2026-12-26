@@ -167,6 +167,9 @@ export const ThreadTurnOrigin = Schema.Struct({
   ),
 });
 
+/** The system event of a message from a program that no thread speaks for, through the agent API. */
+export const OUTSIDE_PROGRAM_EVENT = "agent API";
+
 export const TurnOrigin = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("user") }),
   ThreadTurnOrigin,
@@ -177,7 +180,12 @@ export const TurnOrigin = Schema.Union([
     threadId: ThreadId,
     environmentId: EnvironmentId,
   }),
-  Schema.Struct({ kind: Schema.Literal("scheduled-task"), title: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("scheduled-task"),
+    title: Schema.String,
+    /** Set when an agent or a program wrote the task, not the user. Older servers leave it out. */
+    writtenBy: Schema.optionalKey(Schema.Literal("agent")),
+  }),
   Schema.Struct({ kind: Schema.Literal("wake"), detail: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("system"), event: Schema.String }),
 ]);
@@ -1667,6 +1675,8 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
   shortened: Schema.optional(Schema.Struct({ at: Schema.Number, chars: Schema.Number })),
   /** How many later messages from the user a handoff left out right after this one. */
   missingUserMessagesAfter: Schema.optional(Schema.Number),
+  /** What the user wrote when they declined this request. */
+  declineNote: Schema.optional(Schema.String),
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),
@@ -2376,6 +2386,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    /** The request this is the `declineNote` of. Histories show the note there, with its request. */
+    declinedRequestId: Schema.optional(RuntimeRequestId),
     /** Same as the text of message `messageId`. */
     textOmitted: DedupedBodyMarker,
     context: Schema.optional(OrchestrationMessageContext),
@@ -2469,6 +2481,18 @@ export const OrchestrationV2TurnItem = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    /**
+     * Equal for two requests only when they run the same command, argument for argument, in the same
+     * folder. Absent when the provider does not say both; `prompt` alone can look the same for two.
+     */
+    exactAction: Schema.optional(Schema.String),
+    /**
+     * The user refused it on its card, which a request that merely ended does not say. Cleared when
+     * they approve the same `exactAction` later.
+     */
+    declinedByUser: Schema.optional(Schema.Boolean),
+    /** What the user wrote when they refused it. */
+    declineNote: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2484,6 +2508,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("run_interrupt_request"),
     message: Schema.String,
+    /** When the user asked for it themselves. Absent for anyone else, and on older records. */
+    byUserAt: Schema.optionalKey(Schema.DateTimeUtc),
     /** Set when the provider did not confirm the stop in time; clients then offer Force stop. */
     unresponsiveAt: Schema.optionalKey(Schema.DateTimeUtc),
   }),
@@ -2930,6 +2956,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** The latest executed run's first-request cache score, when the provider reported both counts. */
   cacheOutcome: Schema.optionalKey(OrchestrationV2CacheOutcome),
   latestRunStopRequested: Schema.optional(Schema.Boolean),
+  /** When the user's own stop reached the latest run, if that came before the run ended. */
+  latestRunStoppedByUserAt: Schema.optional(Schema.DateTimeUtc),
   /** The latest completed run ended with reactions and no visible body. Absent from older servers. */
   latestRunReactionOnly: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
@@ -3382,6 +3410,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    declinedRequestId: Schema.optional(RuntimeRequestId),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
@@ -3472,6 +3501,9 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    exactAction: Schema.optional(Schema.String),
+    declinedByUser: Schema.optional(Schema.Boolean),
+    declineNote: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3484,6 +3516,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("run_interrupt_request"),
     message: Schema.String,
+    /** When the user asked for it themselves. Absent for anyone else, and on older records. */
+    byUserAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
     unresponsiveAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
   }),
   Schema.Struct({
@@ -3661,6 +3695,7 @@ export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFiel
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+  latestRunStoppedByUserAt: Schema.optional(Schema.DateTimeUtcFromString),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummaryJson),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),
@@ -3954,6 +3989,10 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     reason: Schema.optional(Schema.String),
+    /** Set by the server for a stop from the user's client; a value sent here is replaced. */
+    byUser: Schema.optional(Schema.Boolean),
+    /** When the user asked, which every helper's own stop keeps. Only the server sets it. */
+    byUserAt: Schema.optional(Schema.DateTimeUtc),
     /**
      * False when the caller stops the thread's delegated tasks itself, as the server's tree walks
      * do under their caller's dispatch limit. Otherwise Stop also stops every task under the thread.
@@ -4326,6 +4365,10 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     reason: Schema.optional(Schema.String),
+    /** Set by the server for a stop from the user's client; a value sent here is replaced. */
+    byUser: Schema.optional(Schema.Boolean),
+    /** When the user asked, which every helper's own stop keeps. Only the server sets it. */
+    byUserAt: Schema.optional(Schema.DateTimeUtc),
     holdQueue: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
@@ -4382,6 +4425,8 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    /** Set by the server for an answer from the user's client; a value sent here is replaced. */
+    byUser: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
@@ -4838,6 +4883,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     providerTurnId: ProviderTurnId,
     /** Replaces the Stop's own reason on the result, as Force stop does. */
     reason: Schema.optional(Schema.String),
+    byUser: Schema.optional(Schema.Boolean),
+    byUserAt: Schema.optional(Schema.DateTimeUtc),
     subagent: Schema.optional(
       Schema.Struct({
         id: NodeId,

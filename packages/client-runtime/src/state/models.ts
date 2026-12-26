@@ -173,6 +173,7 @@ export interface EnvironmentThreadShell {
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
   readonly latestRunReactionOnly?: boolean;
+  readonly latestRunStoppedByUserAt?: string;
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
   /** Threads the blocked run waits on, when it names them. */
@@ -373,6 +374,9 @@ export function presentThreadShell(
     ...(thread.latestRunReactionOnly === undefined
       ? {}
       : { latestRunReactionOnly: thread.latestRunReactionOnly }),
+    ...(thread.latestRunStoppedByUserAt === undefined
+      ? {}
+      : { latestRunStoppedByUserAt: iso(thread.latestRunStoppedByUserAt) }),
     runtime,
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
     ...(thread.awaitedThreads === undefined ? {} : { awaitedThreads: thread.awaitedThreads }),

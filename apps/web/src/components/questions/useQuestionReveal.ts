@@ -9,17 +9,22 @@ import { servePendingQuestionReveal, subscribeQuestionReveal } from "./questionR
 export function useQuestionReveal(
   threadKey: string,
   rowCount: number | null,
-  reveal: (target: string, notFound: () => void) => boolean,
+  reveal: (target: string, notFound: () => void, search: boolean) => boolean,
 ) {
   const onReveal = useEffectEvent(reveal);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes the open timeline to reveal requests from the questions panel
   useEffect(
-    () => subscribeQuestionReveal(threadKey, (target, notFound) => onReveal(target, notFound)),
+    () =>
+      subscribeQuestionReveal(threadKey, (target, notFound, search) =>
+        onReveal(target, notFound, search),
+      ),
     [threadKey],
   );
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- serves a reveal requested while this timeline was not mounted or its rows not loaded
   useEffect(() => {
     if (rowCount !== null)
-      servePendingQuestionReveal(threadKey, (target, notFound) => onReveal(target, notFound));
+      servePendingQuestionReveal(threadKey, (target, notFound, search) =>
+        onReveal(target, notFound, search),
+      );
   }, [threadKey, rowCount]);
 }

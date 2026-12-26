@@ -47,7 +47,8 @@ const returnedWorkspaceAtom = Atom.family((_threadKey: string) =>
 const threadKey = (environmentId: EnvironmentId, threadId: string) =>
   `${environmentId}:${threadId}`;
 
-const remember = (
+/** Shows a workspace a command returned at once, unless a newer one already shows. */
+export const rememberThreadWorkspace = (
   target: { readonly environmentId: EnvironmentId; readonly input: { readonly threadId: string } },
   registry: AtomRegistry.AtomRegistry,
   workspace: ThreadWorkspace,
@@ -69,19 +70,19 @@ const latestWorkspace = (
 export const threadQuestionUpdate = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "mobile:question:update",
   tag: WS_METHODS.threadQuestionUpdate,
-  onSuccess: remember,
+  onSuccess: rememberThreadWorkspace,
 });
 export const threadQuestionDraft = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "mobile:question:draft",
   tag: WS_METHODS.threadQuestionDraft,
-  onSuccess: remember,
+  onSuccess: rememberThreadWorkspace,
 });
 
 export const threadArtifactAnswer = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "mobile:artifact:answer",
   tag: WS_METHODS.threadArtifactAnswer,
   onSuccess: (target, registry, workspace) =>
-    remember(target, registry, workspace).pipe(
+    rememberThreadWorkspace(target, registry, workspace).pipe(
       Effect.andThen(
         Effect.sync(() => {
           const ref = { environmentId: target.environmentId, threadId: target.input.threadId };

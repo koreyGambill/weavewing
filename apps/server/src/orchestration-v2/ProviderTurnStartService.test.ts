@@ -5655,6 +5655,54 @@ effectIt.effect("names results that a working group holds back, each once", () =
   }),
 );
 
+effectIt.effect.each([
+  { wake: "reserved", named: true },
+  { wake: "sent", named: false },
+])("names a result whose wake was reserved before a sibling joined: $wake", ({ wake, named }) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "What's done?",
+      goalContext: { checkpoint: "", changes: "" },
+    });
+    const projection = harness.projection();
+    const task = heldTask(projection);
+    const review = task("review", "completed", {
+      completionDelivery: { state: "claimed", observedByRunId: null },
+    });
+    const messageId = MessageId.make("message:wake");
+    harness.setProjection({
+      ...projection,
+      runs: [
+        {
+          ...projection.runs[0]!,
+          id: review.runId!,
+          ordinal: 0,
+          status: "completed",
+          delegatedCompletion: {
+            disposition: "open",
+            nextGeneration: 2,
+            delivery: { generation: 1, messageId, taskIds: [review.id] },
+          },
+        },
+        ...projection.runs,
+      ],
+      messages:
+        wake === "sent"
+          ? [{ ...projection.messages[0]!, id: messageId, runId: null }, ...projection.messages]
+          : projection.messages,
+      subagents: [task("load", "running"), review],
+    });
+    yield* Effect.gen(function* () {
+      yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({
+        threadId: projection.thread.id,
+        runId: projection.runs[0]!.id,
+      });
+    }).pipe(Effect.provide(harness.layer));
+    const { text } = harness.startTurn.mock.lastCall![0].message;
+    expect(text.includes("(taskId task:review)")).toBe(named);
+  }),
+);
+
 effectIt.effect("names a held result again until the provider shows it read the prompt", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({

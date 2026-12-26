@@ -1,5 +1,5 @@
 import { goalAskDetail } from "@weave/client-runtime/goal-brief";
-import { goalFinished } from "@weave/client-runtime/goals";
+import { goalFinished, STOPPED_BY_YOU } from "@weave/client-runtime/goals";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import type {
@@ -197,6 +197,8 @@ export interface CardSays {
   /** When it happened, for what is over. */
   readonly at?: string;
   readonly more?: number;
+  /** The symbol it takes where the goal's own status has none to show. */
+  readonly mark?: WorkStatus;
 }
 
 const DOING = {
@@ -289,6 +291,8 @@ export function cardSays({
   }
   // Only this app knows of turns on another computer.
   if (status === "working") return { tone: "work", text: "Being worked on" };
+  if (state?.stoppedAt)
+    return asOf({ tone: "quiet", text: STOPPED_BY_YOU, at: state.stoppedAt, mark: "paused" });
   if (note?.kind === "failed")
     return { tone: "bad", text: `Check failed: ${note.text}`, more: note.more };
   if (state?.last) return asOf(lastSaid(state.last));

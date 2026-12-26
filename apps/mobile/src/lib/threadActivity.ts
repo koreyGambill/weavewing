@@ -86,6 +86,7 @@ import type { McpAppReference } from "@weave/shared/mcpApp";
 import {
   compactDynamicToolOutput,
   decisionIdFromToolItem,
+  filedTasksFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
   mcpAppFromToolItem,
@@ -522,6 +523,20 @@ export function questionIdsOfActivityGroup(entry: ThreadFeedActivityGroup): Read
   const [activity] = entry.activities;
   return entry.activities.length === 1 && activity !== undefined
     ? itemQuestionIds(activity.projectedItem.item)
+    : [];
+}
+
+function itemTaskRefs(item: OrchestrationV2TurnItem): ReadonlyArray<string> {
+  return item.type === "dynamic_tool" && item.status === "completed"
+    ? filedTasksFromToolItem(item)
+    : [];
+}
+
+/** The user tasks a lone `list_update` or `list_rewrite` call filed, whose cards take its place. */
+export function taskRefsOfActivityGroup(entry: ThreadFeedActivityGroup): ReadonlyArray<string> {
+  const [activity] = entry.activities;
+  return entry.activities.length === 1 && activity !== undefined
+    ? itemTaskRefs(activity.projectedItem.item)
     : [];
 }
 
@@ -976,6 +991,7 @@ function toFeedActivity(
       itemIsProminent(item) ||
       itemDecisionId(item) !== undefined ||
       itemQuestionIds(item).length > 0 ||
+      itemTaskRefs(item).length > 0 ||
       (item.type === "error" && item.status === "failed") ||
       workEntryOutgoingMessage(workEntry) !== null,
     status:

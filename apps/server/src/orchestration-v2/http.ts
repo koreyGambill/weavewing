@@ -20,6 +20,8 @@ import {
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
+import { resolveProjectDefaults } from "../project/ProjectService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   buildBoundedThreadProjection,
   decodeThreadHistoryCursor,
@@ -62,22 +64,26 @@ export const layer = HttpApiBuilder.group(
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
 
-    const enrichProjectShells = Effect.fn("http.orchestration.enrichProjectShells")(
-      (projects: ReadonlyArray<OrchestrationProjectShell>) =>
-        Effect.forEach(
-          projects,
-          (project) =>
-            // Use available enrichment only; git probes can take a minute and exceed shell-snapshot budgets.
-            projectEnrichment.getAvailable(project.workspaceRoot).pipe(
-              Effect.map((enrichment) => ({
-                ...project,
-                repositoryIdentity: enrichment.repositoryIdentity,
-              })),
-            ),
-          { concurrency: 16 },
-        ),
-    );
+    const enrichProjectShells = Effect.fn("http.orchestration.enrichProjectShells")(function* (
+      projects: ReadonlyArray<OrchestrationProjectShell>,
+    ) {
+      const settings = yield* serverSettings.getSettings;
+      return yield* Effect.forEach(
+        projects,
+        (project) =>
+          // Use available enrichment only; git probes can take a minute and exceed shell-snapshot budgets.
+          projectEnrichment.getAvailable(project.workspaceRoot).pipe(
+            Effect.map((enrichment) => ({
+              ...project,
+              ...resolveProjectDefaults(settings, project),
+              repositoryIdentity: enrichment.repositoryIdentity,
+            })),
+          ),
+        { concurrency: 16 },
+      );
+    });
 
     const loadShellSnapshot = Effect.fn("http.orchestration.loadShellSnapshot")(
       function* (options: {

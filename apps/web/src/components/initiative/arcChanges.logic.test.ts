@@ -41,12 +41,12 @@ const check = (status: GoalCheck["status"], reason?: string): GoalCheck => ({
   ...(reason ? { reason } : {}),
 });
 
-/** Records each step in turn, a minute apart, and tells the newest ones. */
-function told(steps: ReadonlyArray<readonly [Group | null, Group]>, limit = 5) {
+/** Records each step in turn, a minute apart unless told otherwise, and tells the newest ones. */
+function told(steps: ReadonlyArray<readonly [Group | null, Group]>, limit = 5, apart = 1) {
   const entries = steps
     .map(([before, after], index): GroupHistoryPage["entries"][number] => ({
       sequence: index + 1,
-      occurredAt: at(index + 1),
+      occurredAt: at((index + 1) * apart),
       actor: { kind: "user" },
       changes: [{ entity: "group", before, after }],
     }))
@@ -95,6 +95,33 @@ it("tells the newest changes in words, each with its reason or result", () => {
     "Print labels · Blocked · The printer is on order.",
     "Print labels · Added",
   ]);
+});
+
+it("tells a note and the status recorded moments before or after it as one change", () => {
+  const noted = { ...labels, notes: "Committed. All tests pass." };
+  const done = { ...noted, status: "done" as const };
+  const paused = { ...labels, status: "paused" as const };
+  const second = 1 / 60;
+  expect(
+    told(
+      [
+        [labels, noted],
+        [noted, done],
+      ],
+      1,
+      second,
+    ),
+  ).toEqual(["Print labels · Finished · Committed. All tests pass."]);
+  expect(
+    told(
+      [
+        [labels, paused],
+        [paused, { ...paused, notes: "Stopped at your request." }],
+      ],
+      5,
+      second,
+    ),
+  ).toEqual(["Print labels · Paused · Stopped at your request."]);
 });
 
 it("tells a rewritten note once, skips quiet changes and goals that left, and stops at its limit", () => {

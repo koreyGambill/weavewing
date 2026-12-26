@@ -151,6 +151,9 @@ it.effect("tells the peer which thread a call is made for", () =>
         });
       expect(yield* call({ sender })).toEqual({ senderThread: sender });
       expect(yield* call({})).toEqual({ senderThread: null });
+      // A thread in an environment other than the one that linked is not recorded.
+      const third = { ...sender, environmentId: EnvironmentId.make("environment-c") };
+      expect(yield* call({ sender: third })).toEqual({ senderThread: null });
       // A long title is cut to whole characters rather than breaking the call.
       const long = yield* call({ sender: { ...sender, title: "🧵".repeat(5000) } });
       expect(long.senderThread?.title).toBe("🧵".repeat(200));

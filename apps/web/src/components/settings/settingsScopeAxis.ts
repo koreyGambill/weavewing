@@ -64,6 +64,15 @@ function environmentIdentities(environment: ScopeEnvironment) {
   ];
 }
 
+/** What a name adds in brackets to another server's name, such as "test copy"; empty otherwise. */
+function addedToAnotherName(
+  { label }: ScopeEnvironment,
+  environments: readonly ScopeEnvironment[],
+) {
+  const base = environments.find((other) => label.startsWith(`${other.label} (`));
+  return base === undefined ? "" : label.slice(base.label.length + 2).replace(/\)$/, "");
+}
+
 export function settingsScopeEnvironmentLabels(
   environment: ScopeEnvironment,
   environments: readonly ScopeEnvironment[],
@@ -86,12 +95,14 @@ export function settingsScopeEnvironmentLabels(
     secondary,
     /** What tells it apart in as few letters as will do, for a row; empty while its name is its own. */
     short:
-      secondary !== "" && secondary === folder
-        ? shortestDifference(
-            folder,
-            duplicates.flatMap((other) => environmentDataFolder(other) ?? []),
-          )
-        : secondary,
+      secondary === ""
+        ? addedToAnotherName(environment, environments)
+        : secondary === folder
+          ? shortestDifference(
+              folder,
+              duplicates.flatMap((other) => environmentDataFolder(other) ?? []),
+            )
+          : secondary,
   };
 }
 

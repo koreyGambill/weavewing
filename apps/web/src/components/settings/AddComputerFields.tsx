@@ -224,12 +224,12 @@ export function AddComputerFields({
         pairingCode: savedBackendPairingCode,
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to add backend.";
+      const message = error instanceof Error ? error.message : "Failed to add the computer.";
       onErrorChange(message);
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not add backend",
+          title: "Could not add the computer",
           description: message,
         }),
       );
@@ -244,12 +244,12 @@ export function AddComputerFields({
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        const message = error instanceof Error ? error.message : "Failed to add backend.";
+        const message = error instanceof Error ? error.message : "Failed to add the computer.";
         onErrorChange(message);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Could not add backend",
+            title: "Could not add the computer",
             description: message,
           }),
         );
@@ -268,8 +268,8 @@ export function AddComputerFields({
           }
         : {
             type: "success",
-            title: "Backend added",
-            description: "The environment is saved and will reconnect on app startup.",
+            title: "Computer added",
+            description: "It is saved here and reconnects when the app starts.",
           },
     );
     setIsAddingSavedBackend(false);

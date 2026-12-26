@@ -52,6 +52,15 @@ describe("sidebar toggle shortcut", () => {
   });
 });
 
+it("offers the drop-down terminal only where the app can open it", async () => {
+  await page.viewport(1280, 800);
+  await using screen = await render(<AppSidebarLayout>Content</AppSidebarLayout>);
+  const terminal = screen.getByRole("button", { name: "Drop-down terminal" });
+  await expect.element(terminal).toBeVisible();
+  await screen.rerender(<AppSidebarLayout showSidebar={false}>Content</AppSidebarLayout>);
+  await expect.element(terminal).not.toBeInTheDocument();
+});
+
 function PanelAnimationReader() {
   return (
     <output data-panel-animation-reader="">{String(usePanelAnimationSettings().active)}</output>

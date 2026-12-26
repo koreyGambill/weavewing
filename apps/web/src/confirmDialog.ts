@@ -6,6 +6,7 @@ export type ConfirmDialogState =
       readonly status: "confirming";
       readonly message: string;
       readonly variant: ConfirmDialogVariant;
+      readonly confirmLabel: string;
       readonly initialFocus: ConfirmDialogOptions["initialFocus"];
       readonly confirmDelayMs: number;
     }
@@ -13,6 +14,7 @@ export type ConfirmDialogState =
       readonly status: "closing";
       readonly message: string;
       readonly variant: ConfirmDialogVariant;
+      readonly confirmLabel: string;
       readonly initialFocus: ConfirmDialogOptions["initialFocus"];
       readonly confirmDelayMs: number;
     };
@@ -20,6 +22,7 @@ export type ConfirmDialogState =
 type PendingConfirmation = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
+  readonly confirmLabel: string;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
   readonly confirmDelayMs: number;
   readonly resolve: (confirmed: boolean) => void;
@@ -75,6 +78,7 @@ export function requestConfirmDialog(
     const pending = {
       message,
       variant: options?.variant ?? "default",
+      confirmLabel: options?.confirmLabel ?? "Confirm",
       initialFocus: options?.initialFocus,
       confirmDelayMs: options?.confirmDelayMs ?? 0,
       resolve,
@@ -89,6 +93,7 @@ export function requestConfirmDialog(
       status: "confirming",
       message,
       variant: pending.variant,
+      confirmLabel: pending.confirmLabel,
       initialFocus: pending.initialFocus,
       confirmDelayMs: pending.confirmDelayMs,
     });
@@ -111,6 +116,7 @@ export function respondToConfirmDialog(confirmed: boolean): void {
     status: "closing",
     message: state.message,
     variant: state.variant,
+    confirmLabel: state.confirmLabel,
     initialFocus: state.initialFocus,
     confirmDelayMs: state.confirmDelayMs,
   });
@@ -130,6 +136,7 @@ export function completeConfirmDialogClose(): void {
     status: "confirming",
     message: next.message,
     variant: next.variant,
+    confirmLabel: next.confirmLabel,
     initialFocus: next.initialFocus,
     confirmDelayMs: next.confirmDelayMs,
   });

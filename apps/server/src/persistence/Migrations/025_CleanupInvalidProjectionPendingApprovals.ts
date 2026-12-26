@@ -10,8 +10,10 @@ export default Effect.gen(function* () {
       SELECT 1
       FROM projection_thread_activities AS activity
       WHERE activity.kind = 'approval.requested'
-        AND json_extract(activity.payload_json, '$.requestId')
-          = projection_pending_approvals.request_id
+        AND CASE WHEN json_valid(activity.payload_json)
+          THEN json_extract(activity.payload_json, '$.requestId') = projection_pending_approvals.request_id
+          ELSE activity.thread_id = projection_pending_approvals.thread_id
+        END
     )
   `;
 

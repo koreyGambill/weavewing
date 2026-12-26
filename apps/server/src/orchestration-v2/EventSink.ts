@@ -15,6 +15,7 @@ import {
   RunAttemptId,
   RunId,
   type RuntimeMode,
+  type ServerSettingsError,
   RuntimeRequestId,
   NodeId,
   type ProjectId,
@@ -310,6 +311,7 @@ export interface EventSinkV2Shape {
     readonly commandType: string;
     readonly acceptedAt: DateTime.Utc;
     readonly event: UnsequencedProjectEvent;
+    readonly writeDefaults?: Effect.Effect<void, ServerSettingsError>;
   }) => Effect.Effect<
     { readonly receipt: CommandReceiptStore.ProjectCommandReceiptV2; readonly committed: boolean },
     EventSinkV2Error
@@ -445,6 +447,7 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (events: ReadonlyArray<OrchestrationV2DomainEvent>) {
         const isOpen = (status: string) =>
           status === "idle" || status === "pending" || status === "running" || status === "waiting";
+        const isClosure = (status: string) => status === "cancelled" || status === "failed";
         const staleRequests = new Set<RuntimeRequestId>();
         const staleNodes = new Set<NodeId>();
         const staleItems = new Set<TurnItemId>();
@@ -469,7 +472,7 @@ const layerBase: Layer.Layer<
             }
           } else if (
             event.type === "node.updated" &&
-            event.payload.status === "cancelled" &&
+            isClosure(event.payload.status) &&
             event.payload.runtimeRequestId !== null
           ) {
             const { nodes } = yield* projectionStore.getThreadRecords(event.threadId, ["nodes"], {
@@ -479,7 +482,7 @@ const layerBase: Layer.Layer<
             if (current !== undefined && !isOpen(current.status)) staleNodes.add(current.id);
           } else if (
             event.type === "turn-item.updated" &&
-            event.payload.status === "cancelled" &&
+            isClosure(event.payload.status) &&
             (event.payload.type === "approval_request" ||
               event.payload.type === "user_input_request")
           ) {
@@ -488,6 +491,18 @@ const layerBase: Layer.Layer<
               itemId: event.payload.id,
             });
             if (current !== null && !isOpen(current.status)) staleItems.add(current.id);
+          } else if (
+            event.type === "turn-item.updated" &&
+            event.payload.type === "approval_request" &&
+            event.payload.status === "completed"
+          ) {
+            // Some providers report every answered request as completed, a refused one too.
+            const current = yield* projectionStore.getTurnItem({
+              threadId: event.threadId,
+              itemId: event.payload.id,
+            });
+            if (current?.type === "approval_request" && current.declinedByUser === true)
+              staleItems.add(current.id);
           }
         }
         return events.filter((event) => {
@@ -498,13 +513,15 @@ const layerBase: Layer.Layer<
                 !staleRequests.has(event.payload.id)
               );
             case "node.updated":
-              return event.payload.status !== "cancelled" || !staleNodes.has(event.payload.id);
+              return !isClosure(event.payload.status) || !staleNodes.has(event.payload.id);
             case "turn-item.updated":
               return (
                 (event.payload.type !== "user_input_request" &&
                   event.payload.type !== "approval_request") ||
-                event.payload.status !== "cancelled" ||
-                !(staleRequests.has(event.payload.requestId) || staleItems.has(event.payload.id))
+                !(
+                  staleItems.has(event.payload.id) ||
+                  (isClosure(event.payload.status) && staleRequests.has(event.payload.requestId))
+                )
               );
             default:
               return true;
@@ -1208,6 +1225,8 @@ const layerBase: Layer.Layer<
             yield* projectStore.apply(event);
             const receipt = { ...reserved, resultSequence: event.sequence };
             yield* commandReceipts.upsert(receipt);
+            // Keep the reservation through the file write so a concurrent command ID collision cannot leave stray defaults.
+            yield* input.writeDefaults ?? Effect.void;
             return { receipt, event };
           }),
           (result) =>
