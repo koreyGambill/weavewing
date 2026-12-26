@@ -255,8 +255,8 @@ describe("ThreadReplies", () => {
     {
       remote: true,
       status: "completed",
-      reply: null,
-      answer: "[react 1:ack]\nThis answer has no confirmed recipient on an older peer.",
+      reply: "The report is ready.",
+      answer: "[react 1:ack]\nThe report is ready.",
       priorAnswers: [],
       acknowledged: undefined,
     },

@@ -379,15 +379,10 @@ const make = Effect.gen(function* () {
     outcome: OrchestrationV2Notification["outcome"],
     title: string,
     answer: string,
-    receivedAcknowledgements = false,
   ) {
-    const parsed = parseAssistantReactions(answer);
-    if (
-      outcome === "completed" &&
-      (isReactionOnlyAssistantText(answer) ||
-        (!receivedAcknowledgements && parsed.reactions.size > 0))
-    )
+    if (outcome === "completed" && isReactionOnlyAssistantText(answer))
       return yield* markDelivered(request);
+    const parsed = parseAssistantReactions(answer);
     const sender = yield* threads.getThreadRecords(request.senderThreadId, []);
     if (sender.thread.deletedAt !== null || sender.thread.archivedAt !== null)
       return yield* markDelivered(request);
@@ -524,7 +519,6 @@ const make = Effect.gen(function* () {
       status === "completed" ? "completed" : status === "failed" ? "failed" : "cancelled",
       title,
       status === "completed" ? answer : "",
-      newestFirst,
     );
   });
 
