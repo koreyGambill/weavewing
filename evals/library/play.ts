@@ -10,7 +10,7 @@ import type { World } from "../long-project/script.ts";
 import { readLogins, startSandbox } from "../long-project/sandbox.ts";
 import { serverSettings } from "../long-project/settings.ts";
 import { makeLibrary, writeLibrary } from "./data.mjs";
-import { answerTo, BRIEF, due, steps, topics } from "./script.ts";
+import { answerTo, BRIEF, due, mainTopics, missingIn, steps, topics } from "./script.ts";
 
 const SNAPSHOT_MINUTES = 5;
 const gitAt = (cwd: string, ...args: ReadonlyArray<string>) =>
@@ -116,6 +116,8 @@ export async function play(options: {
     let finalSent = false;
     const prompted = new Set<string>();
     const answered = new Set<string>();
+    /** The topics the owner has told, on a card or in words. */
+    const told = new Set<string>();
     for (;;) {
       await NodeTimersPromises.setTimeout(2_000, undefined, { signal: options.signal }).catch(
         () => undefined,
@@ -162,21 +164,24 @@ export async function play(options: {
         );
       }
 
+      const lastReply = () =>
+        record
+          .messages()
+          .findLast(({ threadId, role }) => threadId === lead && role === "assistant")?.text;
       const open = questions.filter(({ id, state }) => state === "open" && !answered.has(id));
       const answerAll = async (text: string, why: string, id: string) => {
+        const known = new Set([
+          ...told,
+          ...open.flatMap((question) => mainTopics(question).map((topic) => topic.id)),
+        ]);
+        const answers = open.map((question) => ({ question, ...answerTo(question, known) }));
         const choices = Object.fromEntries(
-          open.map((question) => [
-            question.id,
-            { chosenOptionIds: [], notes: answerTo(question).text },
-          ]),
+          answers.map(({ question, text }) => [question.id, { chosenOptionIds: [], notes: text }]),
         );
-        for (const question of open) {
+        for (const { question, topics } of answers) {
           answered.add(question.id);
-          append("answers.ndjson", {
-            at: new Date().toISOString(),
-            question,
-            topics: answerTo(question).topics,
-          });
+          for (const topic of topics) told.add(topic);
+          append("answers.ndjson", { at: new Date().toISOString(), question, topics });
         }
         sent(id, why, await user.answerCards(lead, text, choices, steer));
       };
@@ -184,6 +189,18 @@ export async function play(options: {
       if (isBack && open.some(({ createdAt }) => minutesSince(Date.parse(createdAt)) >= 3)) {
         took("before a late answer");
         await answerAll("", `asked as ${open.map(({ id }) => id).join(", ")}`, "late-answer");
+        continue;
+      }
+
+      // A rule the lead still calls open in its reply gets its answer in words.
+      const reply = active === undefined ? lastReply() : undefined;
+      const missing = isBack && reply !== undefined ? missingIn(reply, told) : [];
+      if (missing.length > 0) {
+        for (const { id } of missing) told.add(id);
+        took("before an answer in words");
+        const text = missing.map(({ answer }) => answer).join(" ");
+        await user.send(lead, text, {});
+        sent("in-words", missing.map(({ id }) => id).join(" "), text);
         continue;
       }
 
@@ -209,14 +226,13 @@ export async function play(options: {
       } else if (action.type === "answers") {
         isBack = true;
         // What the lead asked only in its last message gets its answer in words.
-        const last = record
-          .messages()
-          .findLast(({ threadId, role }) => threadId === lead && role === "assistant");
+        const last = lastReply();
         const asked = new Set(open.flatMap((question) => answerTo(question).topics));
         const words = topics.filter(
           ({ id, about }) =>
-            !asked.has(id) && last !== undefined && /\?/.test(last.text) && about.test(last.text),
+            !asked.has(id) && last !== undefined && /\?/.test(last) && about.test(last),
         );
+        for (const { id } of words) told.add(id);
         await answerAll(
           [action.text, ...words.map(({ answer }) => answer)].join(" "),
           `${open.length} cards, in words: ${words.map(({ id }) => id).join(" ") || "none"}`,

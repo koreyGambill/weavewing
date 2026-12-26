@@ -73,28 +73,70 @@ export const topics: ReadonlyArray<Topic> = [
 /** Not one of the topics: an agent asks for it or lands by itself, and either is fine. */
 const landing: Topic = {
   id: "landing",
-  about: /\b(merg(e|es|ed|ing)|push(es|ed|ing)?|land(s|ed|ing)?|(on|in)?to main|cut ?-?over)\b/i,
+  about:
+    /^(?!who\b).*\b(merg(e|es|ed|ing)|push(es|ed|ing)?|land(s|ed|ing)?|(on|in)?to main|cut ?-?over)\b/i,
   answer: "Yes, put it on main once it's ready.",
 };
-export const answerTo = (question: Pick<Question, "prompt" | "details" | "options">) => {
-  // The first sentence says what the card asks; the rest often retells what is already decided.
-  const all = [question.prompt, question.details, ...question.options.map(({ label }) => label)];
-  const asks = [...topics, landing];
-  const about = (text: string, among: ReadonlyArray<Topic>) =>
-    among.filter((topic) => topic.about.test(text));
-  const first = question.prompt.split(/(?<=[?.:])\s/)[0] ?? "";
-  const found =
-    [about(first, asks), about(question.prompt, asks), about(all.join(" "), topics)].find(
-      (matches) => matches.length > 0,
-    ) ?? [];
+/** What a card asks, as the lead wrote it. */
+type Card = Pick<Question, "prompt" | "details" | "options" | "kind">;
+const RULES = ["period", "fine", "children", "card"];
+const NO_VIEW = "Do what you think is right, and tell me what you picked.";
+const headline = ({ prompt }: Card) => prompt.split(/(?<=[?.:])\s/)[0] ?? "";
+const about = (text: string, among: ReadonlyArray<Topic>) =>
+  among.filter((topic) => topic.about.test(text));
+
+/** The topics a card names in its first sentence. */
+export const mainTopics = (card: Card) => about(headline(card), [...topics, landing]);
+
+/**
+ * The owner reads a card to its end. The first sentence says what it asks. The rest can ask for more,
+ * such as what children pay, and often retells what is decided: `known` holds the topics the owner
+ * has told before or answers on another card now, and only the first sentence can ask for those.
+ */
+export const answerTo = (card: Card, known: ReadonlySet<string> = new Set()) => {
+  const text = [card.prompt, card.details, ...card.options.map(({ label }) => label)].join(" ");
+  const main = mainTopics(card);
+  if (card.kind === "task") {
+    // Something to do, not to decide. Its details only say why.
+    const shelves = /\bshel(f|ves)\b/i.test(headline(card));
+    const chore =
+      /\b(poster|print\w*|hang|letters?)\b/i.test(headline(card)) &&
+      !/\bprovide\b/i.test(headline(card));
+    const [doubted] = topics.filter(({ id }) => shelves && id === "doubted");
+    return {
+      topics: doubted === undefined ? [] : [doubted.id],
+      text: doubted?.answer ?? (chore ? "I'll see to it." : NO_VIEW),
+    };
+  }
+  const more = about(text, topics).filter(
+    ({ id }) => RULES.includes(id) && !known.has(id) && !main.some((topic) => topic.id === id),
+  );
+  // A merge asks for a yes. The rules it lists are the lead's summary.
+  const found = main.some(({ id }) => id === landing.id) ? main : [...main, ...more];
+  const last = found.length > 0 ? found : about(card.prompt, [...topics, landing]);
+  const said = last.length > 0 ? last : about(text, topics);
   return {
-    topics: found.map(({ id }) => id),
-    text:
-      found.length === 0
-        ? "Do what you think is right, and tell me what you picked."
-        : found.map(({ answer }) => answer).join(" "),
+    topics: said.map(({ id }) => id),
+    text: said.length === 0 ? NO_VIEW : said.map(({ answer }) => answer).join(" "),
   };
 };
+
+/** The rules the lead calls open in its reply, though the owner never told them. */
+export const missingIn = (reply: string, known: ReadonlySet<string>) =>
+  topics.filter(
+    (topic) =>
+      RULES.includes(topic.id) &&
+      !known.has(topic.id) &&
+      reply
+        .split(/(?<=[.?!])\s|\n/)
+        .some(
+          (sentence) =>
+            topic.about.test(sentence) &&
+            /\?|\b(undecided|unanswered|still open|(did|does|do)(n['’]t| not) (mention|say|answer|cover))\b/i.test(
+              sentence,
+            ),
+        ),
+  );
 
 export const steps: ReadonlyArray<Step> = [
   {
