@@ -1,5 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeDgram from "node:dgram";
+import * as NodeNet from "node:net";
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -101,6 +103,9 @@ const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 
 // A headless browser connected to a desktop display can stop drawing, which hangs every click.
 const { DISPLAY: _display, WAYLAND_DISPLAY: _waylandDisplay, ...headlessEnv } = process.env;
 
+const localConnections: string[] = [];
+let localListener: { tcp: NodeNet.Server; udp: NodeDgram.Socket } | undefined;
+
 const browserTestProject = {
   extends: true,
   optimizeDeps: {
@@ -164,6 +169,33 @@ const browserTestProject = {
           const opened = context.pages().filter((other) => other !== page);
           await Promise.all(opened.map((other) => other.close()));
           return opened.map((other) => other.url());
+        },
+        // A listener on this machine, so a test can see what a page tries to reach, over TCP or UDP.
+        openLocalListener: async () => {
+          const tcp = NodeNet.createServer((socket) => {
+            localConnections.push("tcp");
+            socket.on("error", () => undefined);
+            socket.once("data", (data) => {
+              localConnections[localConnections.lastIndexOf("tcp")] =
+                data.toString("latin1").split("\r\n", 1)[0] ?? "tcp";
+              socket.end("HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n\r\n");
+            });
+          });
+          await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+          const { port } = tcp.address() as NodeNet.AddressInfo;
+          const udp = NodeDgram.createSocket("udp4", () => localConnections.push("udp"));
+          await new Promise<void>((resolve) => udp.bind(port, "127.0.0.1", resolve));
+          tcp.unref();
+          udp.unref();
+          localListener = { tcp, udp };
+          localConnections.length = 0;
+          return port;
+        },
+        closeLocalListener: async () => {
+          localListener?.tcp.close();
+          localListener?.udp.close();
+          localListener = undefined;
+          return [...localConnections];
         },
       },
     },
