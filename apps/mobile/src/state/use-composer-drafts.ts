@@ -2210,7 +2210,11 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
   await persistenceQueue.run(() =>
     writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
   );
-  await releaseUnusedComposerAttachmentFiles(removedAttachments);
+  // Removing a server waits for this, and a request to that server would wait for its removal.
+  // The server expires the uploads itself.
+  await releaseUnusedComposerAttachmentFiles(
+    removedAttachments.map(stripAttachmentUploadReference),
+  );
 }
 
 const composerDraftAtom = Atom.family((draftKey: string) =>
