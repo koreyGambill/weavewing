@@ -36,6 +36,7 @@ import {
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 
 import { ProjectFavicon } from "../../components/ProjectFavicon";
+import { Button } from "../../components/ui/Button";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -886,7 +887,9 @@ export function CommandPalette(props: {
                             : "Open a thread to search its files."))
                       : search.isPending
                         ? "Searching…"
-                        : "No results"}
+                        : search.failed
+                          ? "No matching titles"
+                          : "No results"}
                   </Text>
                 }
                 // Message results from slower environments may still arrive below.
@@ -895,6 +898,14 @@ export function CommandPalette(props: {
                     <Text className="px-5 pt-2 text-xs text-foreground-muted">
                       Searching messages…
                     </Text>
+                  ) : search.failed && !query.startsWith(">") ? (
+                    <View className="items-center px-5 py-2">
+                      <Button
+                        size="compact"
+                        label="Could not search all messages. Retry"
+                        onPress={search.retry}
+                      />
+                    </View>
                   ) : undefined
                 }
                 renderItem={({ item, index }) => (
