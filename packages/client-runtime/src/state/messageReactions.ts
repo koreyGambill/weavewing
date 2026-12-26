@@ -1,6 +1,6 @@
 import type {
   MessageId,
-  OrchestrationV2ExecutionNode,
+  OrchestrationV2CompactNode,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@weave/contracts";
@@ -29,7 +29,7 @@ export interface MessageRow {
 export function buildMessageRows(
   runs: ReadonlyArray<MessageRun>,
   items: ReadonlyArray<OrchestrationV2TurnItem>,
-  nodes: ReadonlyArray<OrchestrationV2ExecutionNode> = [],
+  nodes: ReadonlyArray<OrchestrationV2CompactNode> = [],
 ): MessageRow[] {
   const messages = new Map(
     items.flatMap((item) =>

@@ -2869,6 +2869,39 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
 
+/**
+ * What clients read of a node: which attempt an item belongs to, the request it waits on, and how a
+ * helper's turn stands. A type of its own, so that reading anything else does not compile.
+ */
+export const OrchestrationV2CompactNode = Schema.Struct({
+  id: NodeId,
+  runId: OrchestrationV2ExecutionNode.fields.runId,
+  parentNodeId: OrchestrationV2ExecutionNode.fields.parentNodeId,
+  rootNodeId: NodeId,
+  kind: OrchestrationV2ExecutionNode.fields.kind,
+  status: OrchestrationV2ExecutionNode.fields.status,
+  /** Absent without a request. */
+  runtimeRequestId: Schema.optionalKey(OrchestrationV2ExecutionNode.fields.runtimeRequestId),
+  /** Both only on root turns. */
+  startedAt: Schema.optionalKey(OrchestrationV2ExecutionNode.fields.startedAt),
+  completedAt: Schema.optionalKey(OrchestrationV2ExecutionNode.fields.completedAt),
+});
+export type OrchestrationV2CompactNode = typeof OrchestrationV2CompactNode.Type;
+
+/** A thread as clients hold it. The server's full one is assignable to it. */
+export type OrchestrationV2ClientThreadProjection = Omit<
+  OrchestrationV2ThreadProjection,
+  "nodes"
+> & {
+  readonly nodes: ReadonlyArray<OrchestrationV2CompactNode>;
+};
+
+/** On the wire, `compactNodes` replaces `nodes`, which is empty then, for clients that opted in. */
+const OrchestrationV2WireThreadProjection = OrchestrationV2ThreadProjection.mapFields((fields) => ({
+  ...fields,
+  compactNodes: Schema.optionalKey(Schema.Array(OrchestrationV2CompactNode)),
+}));
+
 export const OrchestrationV2ThreadTranscript = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -3280,6 +3313,12 @@ export const OrchestrationV2ExecutionNodeJson = OrchestrationV2ExecutionNode.map
   }),
 );
 export type OrchestrationV2ExecutionNodeJson = typeof OrchestrationV2ExecutionNodeJson.Type;
+
+export const OrchestrationV2CompactNodeJson = OrchestrationV2CompactNode.mapFields((fields) => ({
+  ...fields,
+  startedAt: Schema.optionalKey(OrchestrationV2ExecutionNodeJson.fields.startedAt),
+  completedAt: Schema.optionalKey(OrchestrationV2ExecutionNodeJson.fields.completedAt),
+}));
 
 export const OrchestrationV2SubagentJson = OrchestrationV2Subagent.mapFields((fields) => ({
   ...fields,
@@ -5762,6 +5801,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+  /** Nodes come as `compactNodes`, with the fields that clients read. */
+  acceptCompactNodes: Schema.optionalKey(Schema.Boolean),
   acceptTrackedAnswers: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
@@ -5781,12 +5822,17 @@ export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
   latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
 });
 export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDetailSnapshot.Type;
+/** The same as clients hold and save it. */
+export type OrchestrationV2ClientThreadDetailSnapshot = Omit<
+  OrchestrationV2ThreadDetailSnapshot,
+  "projection"
+> & { readonly projection: OrchestrationV2ClientThreadProjection };
 
 /** Keep historyCursor opaque; resume events with afterSequence = snapshotSequence. */
 export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
   Schema.Struct({
     snapshotSequence: NonNegativeInt,
-    projection: OrchestrationV2ThreadProjection,
+    projection: OrchestrationV2WireThreadProjection,
     historyCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
     latestLocalTurnOrdinal: Schema.NullOr(NonNegativeInt),
@@ -5873,7 +5919,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
     Schema.Struct({
       kind: Schema.Literal("snapshot"),
       snapshotSequence: NonNegativeInt,
-      projection: OrchestrationV2ThreadProjection,
+      projection: OrchestrationV2WireThreadProjection,
       historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),

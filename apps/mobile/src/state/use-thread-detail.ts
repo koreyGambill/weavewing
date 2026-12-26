@@ -3,7 +3,7 @@ import type { EnvironmentThreadStructure } from "@weave/client-runtime/state/mod
 import type { EnvironmentThread } from "@weave/client-runtime/state/shell";
 import type {
   EnvironmentId,
-  OrchestrationV2ThreadProjection,
+  OrchestrationV2ClientThreadProjection,
   ScopedThreadRef,
   ThreadId,
 } from "@weave/contracts";
@@ -19,7 +19,7 @@ const EMPTY_THREAD_STRUCTURE_ATOM = Atom.make<EnvironmentThreadStructure | null>
   Atom.withLabel("mobile-thread-structure:empty"),
 );
 const EMPTY_VISIBLE_TURN_ITEMS_ATOM = Atom.make<
-  OrchestrationV2ThreadProjection["visibleTurnItems"]
+  OrchestrationV2ClientThreadProjection["visibleTurnItems"]
 >(Object.freeze([])).pipe(Atom.withLabel("mobile-thread-visible-turn-items:empty"));
 
 export interface ThreadDetailTarget {
@@ -65,7 +65,7 @@ export function useSelectedThreadProjection(): EnvironmentThread | null {
 
 function useThreadVisibleTurnItems(
   target: ThreadDetailTarget,
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+): OrchestrationV2ClientThreadProjection["visibleTurnItems"] {
   return useAtomValue(
     target.environmentId === null || target.threadId === null
       ? EMPTY_VISIBLE_TURN_ITEMS_ATOM
@@ -76,7 +76,7 @@ function useThreadVisibleTurnItems(
   );
 }
 
-export function useSelectedThreadVisibleTurnItems(): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+export function useSelectedThreadVisibleTurnItems(): OrchestrationV2ClientThreadProjection["visibleTurnItems"] {
   const { selectedThreadDetailRef } = useThreadSelection();
   return useThreadVisibleTurnItems({
     environmentId: selectedThreadDetailRef?.environmentId ?? null,
