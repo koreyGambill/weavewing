@@ -6,6 +6,7 @@ import {
   type LibrarySources,
   NEW_LIBRARY_SOURCE,
   nextLibraryPages,
+  refreshLibraryPages,
   type ScopedLibraryEntry,
 } from "@weave/client-runtime/state/library";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
@@ -136,10 +137,11 @@ async function request(
   environmentId: EnvironmentId,
   cursor: string | null,
   asked = 0,
+  quiet = false,
 ) {
   const controller = new AbortController();
   current.requests.set(environmentId, controller);
-  setSource(environmentId, { status: "waiting" });
+  if (!quiet) setSource(environmentId, { status: "waiting" });
   const result = await executeAtomQuery(
     appAtomRegistry,
     orchestrationEnvironment.librarySearch({
@@ -159,14 +161,23 @@ async function request(
   if (result._tag === "Failure") setSource(environmentId, { status: "failed" });
   else {
     const source = useLibrarySearchStore.getState().sources.get(environmentId)!;
-    setSource(environmentId, addLibraryPage(source, environmentId, result.value, cursor === null));
+    const refreshed =
+      cursor === null && source.answered && !source.looking
+        ? refreshLibraryPages(source, environmentId, result.value)
+        : undefined;
+    setSource(
+      environmentId,
+      refreshed ?? addLibraryPage(source, environmentId, result.value, cursor === null),
+    );
+    // The rows from before would hide the gap. A reader further down keeps them until they ask.
+    if (refreshed === null && !current.held) useLibrarySearchStore.setState({ rows: [] });
     if (result.value.looking)
       current.timers.set(
         environmentId,
         window.setTimeout(
           () => {
             current.timers.delete(environmentId);
-            void request(current, environmentId, null, asked + 1);
+            void request(current, environmentId, null, asked + 1, quiet);
           },
           ASK_AGAIN_MS[Math.min(asked, ASK_AGAIN_MS.length - 1)],
         ),
@@ -202,6 +213,17 @@ function goOn(current: Run) {
     if (!current.requests.has(environmentId)) void request(current, environmentId, cursor);
 }
 
+/**
+ * Asks for the newest again, as agents go on making things. The rows shown stay, and what is new
+ * joins them as late rows do.
+ */
+export function refreshLibrary() {
+  if (run === null) return;
+  for (const [environmentId, source] of useLibrarySearchStore.getState().sources)
+    if (source.answered && !source.looking && !run.requests.has(environmentId))
+      void request(run, environmentId, null, 0, true);
+}
+
 /** Searches these environments, and goes on where a stopped search of the same words left off. */
 export function searchLibrary(
   query: string,
@@ -209,13 +231,15 @@ export function searchLibrary(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ) {
   const key = searchKey(query, show);
-  if (run?.key !== key) {
+  const starts = run?.key !== key;
+  if (starts) {
     stopLibrarySearch();
     useLibrarySearchStore.setState((state) => ({
       searched: key,
       ...(state.searched === key ? {} : { sources: new Map() }),
       ...(state.answered === key ? {} : { scrollTop: 0 }),
     }));
+    const { answered, scrollTop } = useLibrarySearchStore.getState();
     const current: Run = {
       key,
       input: {
@@ -229,13 +253,13 @@ export function searchLibrary(
         goOn(current);
       }, FIRST_ROWS_WITHIN_MS),
       sortingIn: null,
-      // Coming back to a list finds it as it was.
-      held: useLibrarySearchStore.getState().answered === key,
+      // Coming back to a place in the list finds it as it was.
+      held: answered === key && scrollTop > 0,
       wanted: LIBRARY_PAGE_ROWS,
     };
     run = current;
   }
-  const current = run;
+  const current = run!;
   // One that dropped out is asked anew once it is back.
   const { sources } = useLibrarySearchStore.getState();
   for (const environmentId of sources.keys())
@@ -248,15 +272,16 @@ export function searchLibrary(
     if (status === "idle" && (!answered || looking) && !current.timers.has(environmentId))
       void request(current, environmentId, null);
   }
+  // Before any older page, as one request at a time goes to each computer.
+  if (starts) refreshLibrary();
   goOn(current);
 }
 
-/** Asks the environments that failed once more, from where they had got to. */
+/** Asks the environments that failed for the newest again; older pages go on from there. */
 export function retryLibrary() {
   if (run === null) return;
-  for (const [environmentId, source] of useLibrarySearchStore.getState().sources)
-    if (source.status === "failed")
-      void request(run, environmentId, source.looking ? null : source.nextCursor);
+  for (const [environmentId, { status }] of useLibrarySearchStore.getState().sources)
+    if (status === "failed") void request(run, environmentId, null);
 }
 
 export function loadMoreLibrary() {
@@ -273,8 +298,7 @@ export function holdLibraryRows() {
 
 /** Puts the rows that came late in their places, and starts again from the top. */
 export function showLateLibraryRows() {
-  useLibrarySearchStore.setState(({ sources, rows }) => ({
-    ...arrangeLibrary(sources, rows, false),
-    scrollTop: 0,
-  }));
+  if (run === null) return;
+  useLibrarySearchStore.setState({ rows: [], scrollTop: 0 });
+  goOn(run);
 }
