@@ -1635,7 +1635,7 @@ export const layer = Layer.effect(
                       type: "event",
                       summary: `${scheduledTaskEventLabel(eventSchedule)}: ${eventFire.subject}`,
                     }
-                  : { type: "schedule", summary: reason ?? "On schedule" };
+                  : { type: "schedule", summary: reason?.text ?? "On schedule" };
         const skipUnchanged =
           trigger === "scheduled" &&
           active.threadId !== null &&
@@ -1843,7 +1843,11 @@ export const layer = Layer.effect(
           scheduledMessage !== undefined
             ? { kind: "user" as const }
             : reason !== null || active.wake === true
-              ? { kind: "wake" as const, detail: reason ?? active.title }
+              ? {
+                  kind: "wake" as const,
+                  detail: reason?.text ?? active.title,
+                  ...(reason?.threadId === undefined ? {} : { awaitedThreadId: reason.threadId }),
+                }
               : {
                   kind: "scheduled-task" as const,
                   title: active.title,

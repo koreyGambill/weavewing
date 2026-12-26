@@ -186,7 +186,15 @@ export const TurnOrigin = Schema.Union([
     /** Set when an agent or a program wrote the task, not the user. Older servers leave it out. */
     writtenBy: Schema.optionalKey(Schema.Literal("agent")),
   }),
-  Schema.Struct({ kind: Schema.Literal("wake"), detail: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("wake"),
+    detail: Schema.String,
+    /**
+     * The thread whose end the wake waited for, which `detail` names only by its title. Absent for
+     * other wakes and from older servers. Not `threadId`, by which clients know a sender.
+     */
+    awaitedThreadId: Schema.optionalKey(ThreadId),
+  }),
   Schema.Struct({ kind: Schema.Literal("system"), event: Schema.String }),
 ]);
 export type TurnOrigin = typeof TurnOrigin.Type;

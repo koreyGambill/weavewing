@@ -208,8 +208,10 @@ function senderOriginLabel(
       };
     case "scheduled-task":
       return { label: "Automation", name: origin.title };
-    case "wake":
-      return origin.detail ? { label: "Wake", name: origin.detail } : { label: "Wake" };
+    case "wake": {
+      const label = "Agent's own wake";
+      return origin.detail ? { label, name: origin.detail } : { label };
+    }
     case "system":
       return {
         label:

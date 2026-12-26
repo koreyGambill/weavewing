@@ -388,7 +388,19 @@ describe("senderCardDetails", () => {
     ).toEqual({ label: "Automation", name: "Daily audit", preview: "Check it." });
     expect(
       senderCardDetails({ kind: "wake", detail: "Resume work" }, "Go on.", receiver, null),
-    ).toEqual({ label: "Wake", name: "Resume work", preview: "Go on." });
+    ).toEqual({ label: "Agent's own wake", name: "Resume work", preview: "Go on." });
+    // The thread it waited for did not send it.
+    const wake = {
+      kind: "wake",
+      detail: "thread “Price list” finished",
+      awaitedThreadId: ThreadId.make("awaited"),
+    } as const;
+    const { sender, attribution } = resolveUserMessagePresentation({
+      role: "user",
+      text: "Go on.",
+      origin: wake,
+    });
+    expect([sender, attribution]).toEqual([undefined, "weave"]);
     expect(senderCardDetails({ kind: "system", event: "agent API" }, " ", receiver, null)).toEqual({
       label: "Program outside Weavewing",
       preview: "",
