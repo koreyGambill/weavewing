@@ -906,6 +906,14 @@ a `setup.groupLayout` goal renders the reminder with this checkout's `renderTick
 2026-12-24 Haiku 5.5 (8 samples per case), Opus 5.6 (6) and GPT-6.1 Sol (5) passed every sample of all four. With
 the reminder absent, all three passed none of the first three and every sample of the control.
 
+## Goal status reason cases
+
+Four cases in `cases/groups.ndjson` check that an agent gives the reason together with a goal's status:
+`goal-needs-you-says-what-for`, `goal-dropped-says-why`, `groups-block-goal-with-reason` and
+`groups-pause-goal-with-reason`. On 2026-12-26 Opus 5.6, through `--transport claude-cli`, and GPT-6.1 Sol,
+through `--transport codex-cli`, passed all four in 3 of 3 samples each. The wording before the change was
+not run, so this does not show that the new tool text helps. The Opus runs cost about $1.60 together.
+
 ## Goal reporting
 
 From the eval package, run:
