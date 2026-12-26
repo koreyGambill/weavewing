@@ -4983,7 +4983,7 @@ export function permissionResultFromDecision(input: {
 /** What "Always allow this session" sends back to Claude; the card describes this same list. */
 export function claudeSessionUpdates(input: {
   readonly toolName: string;
-  readonly suggestions?: ReadonlyArray<PermissionUpdate>;
+  readonly suggestions?: ReadonlyArray<PermissionUpdate> | undefined;
   /** Under an administrator's ceiling, Weavewing's mode is the only one; Claude cannot switch it. */
   readonly managedCeiling?: boolean;
 }): Array<PermissionUpdate> {
