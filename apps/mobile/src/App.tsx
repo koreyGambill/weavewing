@@ -98,6 +98,7 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
+import { installClientTimings, noteTap } from "./lib/clientTimings";
 
 import "../global.css";
 
@@ -193,6 +194,7 @@ declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
 const appServiceDisposers = [
   installUiRuntimeMemoryWarningGc(),
+  installClientTimings(),
   subscribeComposerDraftModelReconciliation({
     registry: appAtomRegistry,
     threadShellAtom: environmentThreadShells.threadShellAtom,
@@ -276,7 +278,7 @@ function AppContent() {
     <>
       <SplashScreenCoordinator />
       <SubscriptionUsageCoordinator />
-      <GestureHandlerRootView className="flex-1">
+      <GestureHandlerRootView className="flex-1" onTouchEndCapture={noteTap}>
         <KeyboardProvider statusBarTranslucent>
           <SafeAreaProvider>
             <StatusBar barStyle={themeAppearance === "dark" ? "light-content" : "dark-content"} />

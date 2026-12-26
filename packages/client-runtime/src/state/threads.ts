@@ -193,7 +193,10 @@ function matchesThreadSnapshot(
   );
 }
 
-function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
+function cachedThreadState({
+  loaded: _loaded,
+  ...value
+}: EnvironmentThreadState): EnvironmentThreadState {
   return {
     ...value,
     status:
@@ -462,6 +465,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         error: previous.error,
         history,
         sequence,
+        // Only a snapshot brings its history along.
+        ...(options === undefined ? {} : { loaded: "full" as const }),
       };
     });
     // Active projections can update many times per second and retain large tool
@@ -645,6 +650,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ? {
               ...current,
               status: "live" as const,
+              loaded: current.loaded ?? ("resumed" as const),
               error: Option.none(),
               data:
                 item.trackedAsks === undefined

@@ -116,7 +116,33 @@ when somebody was using the app, and they go to an outside service if you export
 
 The desktop app sends these and its other spans to its own primary server, whichever server a thread
 runs on. On Windows with an extra WSL backend that is the Windows server, so look in the trace file of
-the Windows home, not the one in WSL. The phone app doesn't record them.
+the Windows home, not the one in WSL.
+
+#### Waits in the phone app
+
+The phone app records three kinds of span:
+
+- `mobile.thread.open`: from the tap that opened a thread until its messages are laid out. Without a
+  tap in the last 2 seconds, as from a notification, it starts when the thread opens. `weave.loaded`
+  is `full` when the server sent the whole thread and `resumed` when it sent only what was missed.
+  The messages can come from the phone's saved copy, so the span can end before the server answers.
+- `mobile.input.slow`: at least 100 ms from the end of a touch to the next drawing, as React Native
+  reports it. The end of a scroll counts as a touch too. Work that a gesture handler starts outside
+  React Native's touch events isn't included.
+- `mobile.frame.long`: at least 200 ms in which the app's JavaScript was busy without a break.
+
+Every opened thread is kept, and the ten longest of the other two per minute. An opening that the
+user leaves, or that the app's background interrupts, isn't recorded.
+
+The app sends them every minute, and when it goes to the background, to the server of the last opened
+thread. They are in that server's trace file, next to its own spans, with `service.name` set to
+`weave-mobile`. For a thread that runs in WSL that is the file in WSL. Without a connection they are
+dropped, and so are they when the server is older than this address.
+
+The spans hold a kind, a time, a length and how the thread was loaded, and nothing else: no text,
+title, thread id, path or version of the app. Unlike the other spans, they arrive at an address that
+only writes to the trace file, `/api/observability/v1/local-traces`, so a trace export doesn't
+forward them.
 
 ### Metrics
 

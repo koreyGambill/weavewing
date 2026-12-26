@@ -61,6 +61,7 @@ import {
   useRequestedThreadAsk,
 } from "./requestedThreadAsk";
 import { beginThreadSubmission } from "../../state/thread-submission";
+import { useThreadOpenTiming } from "../../lib/clientTimings";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { useThreadShell } from "../../state/entities";
@@ -296,6 +297,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
       : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const selectedThreadDetailState = useSelectedThreadDetailState();
   const detailError = selectedThreadDetailState.error;
+  useThreadOpenTiming(environmentId, routeThreadKey, selectedThreadDetailState.loaded);
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
     routeConnectionState === "connected" ? Option.none<string>() : detailError,
   );

@@ -88,6 +88,7 @@ import {
   formatComposerContextReference,
 } from "@weave/shared/composerContextReferences";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
+import { useThreadShownTiming } from "../../lib/clientTimings";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import { sentContextOverview } from "../../lib/sentContextOverview";
 import {
@@ -3904,6 +3905,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   // LegendList hides rows until it has scrolled to the end, but not its header.
   const settling = groupedFeed.length > 0 && loadedListKey !== feedThreadKey;
+  useThreadShownTiming(feedThreadKey, groupedFeed.length > 0 && !settling);
   const historyPrefetch = useThreadHistoryPrefetch({
     threadKey: feedThreadKey,
     controls: props.historyControls,
