@@ -216,6 +216,7 @@ it.effect(
           apply: () => Effect.void,
           getForkSourceRewindOrdinal: () => Effect.die("unused getForkSourceRewindOrdinal"),
           getSideChatRefresh: () => Effect.die("unused getSideChatRefresh"),
+          getRunOutlines: () => Effect.die("unused getRunOutlines"),
           getThreadComments: () => Effect.die("unused getThreadComments"),
           getCommentByForkThread: () => Effect.die("unused getCommentByForkThread"),
           getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
