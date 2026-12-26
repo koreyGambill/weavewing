@@ -4,7 +4,13 @@ import { scratchProjectFolderLabel } from "@weave/client-runtime/operations/proj
 import { rankPickerProjects } from "@weave/client-runtime/project-picker";
 import { selectProjectGroupingSettings } from "@weave/client-runtime/state/project-grouping";
 import { deriveEnvironmentHomeDirectory } from "@weave/client-runtime/state/projects";
-import { rankSearchItems, foldSearchQuery, scoreThreadSearch } from "@weave/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  messageSearchTokens,
+  rankSearchItems,
+  scoreThreadSearch,
+} from "@weave/shared/paletteSearch";
+import { ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -146,6 +152,32 @@ export function SearchDialog(props: {
     }),
   );
   const items = tab === "threads" ? threadItems : projectItems;
+  const shownItems = items.slice(0, shown);
+  // Rows, so the arrow keys and Enter reach them: Tab switches tabs here.
+  const showMoreItem: CommandPaletteActionItem = {
+    kind: "action",
+    value: "search:show-more",
+    title: "Show more",
+    searchTerms: [],
+    icon: <ChevronDownIcon className="size-4 text-muted-foreground" />,
+    keepOpen: true,
+    run: async () => {
+      setShown(shown + PAGE_SIZE);
+      setHighlighted(null);
+    },
+  };
+  const listItems = [
+    ...shownItems,
+    ...(items.length > shown ? [showMoreItem] : []),
+    ...(tab === "threads" && threadSearch.retrySearchItem !== null
+      ? [threadSearch.retrySearchItem]
+      : []),
+  ];
+  // The first row is highlighted until another one is.
+  const highlightedValue = highlighted ?? listItems[0]?.value;
+  // Titles match from the first letter; messages need a longer word.
+  const isTooShortForMessages =
+    tab === "threads" && normalizedQuery.length > 0 && messageSearchTokens(query).long.length === 0;
   const changeQuery = (value: string) => {
     setQuery(value);
     setShown(PAGE_SIZE);
@@ -203,7 +235,16 @@ export function SearchDialog(props: {
                 : "Search projects by name or path…",
           }}
           onItemHighlighted={(value) => setHighlighted(typeof value === "string" ? value : null)}
-          footerActionLabel={tab === "threads" ? "Open thread" : "New thread"}
+          footerActionLabel={
+            highlightedValue === showMoreItem.value
+              ? "Show more"
+              : highlightedValue !== undefined &&
+                  highlightedValue === threadSearch.retrySearchItem?.value
+                ? "Retry"
+                : tab === "threads"
+                  ? "Open thread"
+                  : "New thread"
+          }
           footerTrailing={
             connected.length > 1 && preferredEnvironmentId !== null ? (
               <Button
@@ -222,38 +263,28 @@ export function SearchDialog(props: {
         >
           <CommandPaletteThreadQueryContext value={threadSearchQuery}>
             <CommandPaletteResults
-              groups={items.length ? [{ value: tab, label: "", items: items.slice(0, shown) }] : []}
+              groups={listItems.length ? [{ value: tab, label: "", items: listItems }] : []}
               highlightedItemValue={highlighted}
               isActionsOnly={false}
               keybindings={keybindings}
               onExecuteItem={(item) => {
                 if (item.kind !== "action") return;
-                props.setOpen(false);
+                if (!item.keepOpen) props.setOpen(false);
                 void item.run();
               }}
               emptyStateMessage={
                 tab === "threads" && threadSearch.isSearchPending
                   ? "Searching thread messages…"
-                  : "No matches."
+                  : isTooShortForMessages
+                    ? "No matching titles."
+                    : "No matches."
               }
             />
           </CommandPaletteThreadQueryContext>
-          {items.length > shown ? (
-            <div className="flex justify-end px-3 py-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={(event) => {
-                  setShown(shown + PAGE_SIZE);
-                  event.currentTarget
-                    .closest("[data-command-palette]")
-                    ?.querySelector<HTMLInputElement>('input[role="combobox"]')
-                    ?.focus();
-                }}
-              >
-                Show more ▸
-              </Button>
-            </div>
+          {isTooShortForMessages ? (
+            <p role="status" className="px-4 py-2 text-xs text-muted-foreground">
+              Messages are searched from three letters on.
+            </p>
           ) : null}
         </CommandPaletteContent>
       )}
