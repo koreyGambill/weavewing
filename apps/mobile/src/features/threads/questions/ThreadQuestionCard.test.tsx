@@ -4,6 +4,7 @@ import {
   ThreadId,
   type OrchestrationMessageContext,
   type ThreadQuestion,
+  type WaitingItemSummary,
 } from "@weave/contracts";
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-item-references";
@@ -16,10 +17,15 @@ import { expect, it, vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   jump: vi.fn(),
   canAct: true,
+  cardsOn: true,
   draftsLoaded: true,
   draftLoadedAtom: Symbol(),
   draftListeners: new Set<() => void>(),
-  workspace: { revision: 1, questions: [] as ThreadQuestion[], items: [] },
+  workspace: {
+    revision: 1,
+    questions: [] as ThreadQuestion[],
+    items: [] as Array<{ id: string; owner: string; state: string }>,
+  },
   refresh: vi.fn(),
   draft: { text: "", context: undefined } as {
     text: string;
@@ -107,7 +113,7 @@ vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => harnes
 vi.mock("../../../state/thread-questions", () => ({
   threadQuestionDraft: { permissionAtom: () => null },
   threadQuestionUpdate: {},
-  useWaitingCardsEnabled: () => true,
+  useWaitingCardsEnabled: () => harness.cardsOn,
   useThreadQuestionsWorkspace: () => ({
     workspace: harness.workspace,
     sentNotes: [],
@@ -129,6 +135,7 @@ vi.mock("./questionComposer", () => ({
   addQuestionResponseToComposer: harness.addResponse,
   removeQuestionResponseFromComposer: harness.removeResponse,
   removeQuestionRecordFromComposer: vi.fn(),
+  removeQuestionRecordsFromComposer: vi.fn(),
   syncQuestionRecordsInComposer: vi.fn(),
 }));
 vi.mock("./useFocusedQuestionsRefresh", () => ({ useFocusedQuestionsRefresh: vi.fn() }));
@@ -302,6 +309,87 @@ it("drops a saved reference to a closed question when the draft loads after its 
     expect(harness.setText).toHaveBeenCalledWith("env:chat", "Keep");
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+const taskReference = waitingItemDiscussRecord({
+  itemKind: "task",
+  key: "item-1",
+  ref: "T1",
+  title: "Rotate the key",
+});
+
+function mountSync() {
+  const root = createRoot(document.createElement("div"));
+  return {
+    render: (waiting: ReadonlyArray<WaitingItemSummary> | undefined) =>
+      act(async () =>
+        root.render(
+          <ThreadQuestionsSync
+            {...threadRef}
+            latestRun={null}
+            waiting={waiting}
+            waitingCounts={undefined}
+          />,
+        ),
+      ),
+    [Symbol.asyncDispose]: () => act(async () => root.unmount()),
+  };
+}
+
+it("refetches when another device closes a task, and its reference then leaves the message", async () => {
+  setup({ canAct: true, draftText: null });
+  harness.refresh.mockClear();
+  harness.setText.mockClear();
+  harness.workspace = {
+    ...harness.workspace,
+    items: [{ id: "item-1", owner: "you", state: "open" }],
+  };
+  harness.draft = {
+    text: `About ${formatComposerContextReference(taskReference)} `,
+    context: { version: 1, records: [taskReference] },
+  };
+  await using sync = mountSync();
+  await sync.render([
+    { kind: "task", ref: "T1", key: "item-1", title: "Rotate the key", state: "open" },
+  ]);
+  expect(harness.refresh).not.toHaveBeenCalled();
+  expect(harness.setText).not.toHaveBeenCalled();
+
+  harness.refresh.mockImplementationOnce(() => {
+    harness.workspace = {
+      ...harness.workspace,
+      items: [{ id: "item-1", owner: "you", state: "done" }],
+    };
+  });
+  await sync.render([]);
+  expect(harness.refresh).toHaveBeenCalledOnce();
+  await sync.render([]);
+  expect(harness.setText).toHaveBeenCalledWith("env:chat", "About");
+});
+
+it("takes question and task references out of the message once waiting cards are off", async () => {
+  setup({ canAct: true, draftText: null });
+  harness.setText.mockClear();
+  harness.workspace = {
+    ...harness.workspace,
+    items: [{ id: "item-1", owner: "you", state: "open" }],
+  };
+  const [question, task] = [reference, taskReference].map(formatComposerContextReference);
+  harness.draft = {
+    text: `Keep ${question} and ${task} `,
+    context: { version: 1, records: [reference, taskReference] },
+  };
+  harness.cardsOn = false;
+  try {
+    await using sync = mountSync();
+    await sync.render(undefined);
+    const text = harness.setText.mock.lastCall?.[1];
+    expect(text).toContain("Keep");
+    expect(text).not.toContain(question);
+    expect(text).not.toContain(task);
+  } finally {
+    harness.cardsOn = true;
   }
 });
 

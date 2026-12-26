@@ -14,6 +14,7 @@ const harness = vi.hoisted(() => ({
   canAct: true,
   loaded: true,
   items: [] as ListItem[],
+  revision: 7,
   update: vi.fn(),
   inComposer: new Set<string>(),
   added: [] as WaitingItemContextRecord[],
@@ -82,7 +83,7 @@ vi.mock("../../../state/thread-checklist", () => ({
 vi.mock("../../../state/thread-questions", () => ({
   useWaitingCardsEnabled: () => harness.cardsOn,
   useThreadQuestionsWorkspace: () => ({
-    workspace: harness.loaded ? { revision: 7, items: harness.items } : null,
+    workspace: harness.loaded ? { revision: harness.revision, items: harness.items } : null,
     error: null,
   }),
 }));
@@ -136,6 +137,7 @@ async function render(node: ReactNode) {
         if (found === undefined) throw new Error(`No button ${label}`);
         found.click();
       }),
+    rerender: (next: ReactNode) => act(async () => root.render(next)),
     [Symbol.asyncDispose]: () => act(async () => root.unmount()),
   };
 }
@@ -150,7 +152,11 @@ const card = (onLeave?: () => void) => (
 );
 const written = (change: object) => ({
   environmentId: "env",
-  input: { threadId: "chat", expectedRevision: 7, changes: [{ id: "item-T1", ...change }] },
+  input: {
+    threadId: "chat",
+    expectedRevision: harness.revision,
+    changes: [{ id: "item-T1", ...change }],
+  },
 });
 
 beforeEach(() => {
@@ -158,6 +164,8 @@ beforeEach(() => {
   harness.canAct = true;
   harness.loaded = true;
   harness.items = [task("T1")];
+  // Past what the previous test wrote from, as the server's list is after every write.
+  harness.revision += 1;
   harness.update.mockReset().mockResolvedValue({ _tag: "Success" });
   harness.inComposer = new Set();
   harness.added = [];
@@ -179,10 +187,48 @@ it("keeps the reference in the message and says why when the list changed first"
   });
   await using view = await render(card());
   await view.press("Dismiss T1");
+  await view.press("Dismiss T1 now");
   expect(harness.update).toHaveBeenCalledExactlyOnceWith(written({ state: "dropped" }));
   expect(harness.removed).toEqual([]);
   expect(view.container.querySelector('[role="alert"]')?.textContent).toBe(
     "The list changed while saving T1. Check it and try again.",
+  );
+});
+
+it("writes a task once however fast it is tapped and however many cards show it", async () => {
+  let answer = (_result: unknown) => {};
+  harness.update.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  await using view = await render(
+    <>
+      {card()}
+      {card()}
+    </>,
+  );
+  const [first, second] = [...view.container.querySelectorAll("button")].filter(
+    (entry) => entry.getAttribute("aria-label") === "Done: T1",
+  );
+  // Both cards and a repeat, before React has redrawn anything.
+  await act(async () => {
+    first?.click();
+    second?.click();
+    first?.click();
+  });
+  expect(harness.update).toHaveBeenCalledOnce();
+  expect([first?.disabled, second?.disabled]).toEqual([true, true]);
+  // The write landed but the cards still show the list it was made from.
+  await act(async () => answer({ _tag: "Success" }));
+  await act(async () => second?.click());
+  expect(harness.update).toHaveBeenCalledOnce();
+});
+
+it("saves a dismissal and its reason together, and closes nothing before that", async () => {
+  await using view = await render(card());
+  await view.press("Dismiss T1");
+  expect(harness.update).not.toHaveBeenCalled();
+  await view.press("Type reason");
+  await view.press("Dismiss T1 now");
+  expect(harness.update).toHaveBeenCalledExactlyOnceWith(
+    written({ state: "dropped", note: "No longer needed" }),
   );
 });
 
@@ -212,6 +258,8 @@ it("reopens a dismissed task and saves why it was dismissed", async () => {
   await view.press("Type reason");
   await view.press("Save why T1 was dismissed");
   expect(harness.update).toHaveBeenLastCalledWith(written({ note: "No longer needed" }));
+  harness.revision += 1;
+  await view.rerender(card());
   await view.press("Reopen T1");
   expect(harness.update).toHaveBeenLastCalledWith(written({ state: "open" }));
 });
