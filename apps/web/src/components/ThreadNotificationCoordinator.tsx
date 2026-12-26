@@ -59,6 +59,7 @@ import { useSettingsTile } from "./settings/settingsTile";
 import { closeAppModal, isAppModalPage } from "./sidebar/mainAppLocation";
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
 import {
+  askedSince,
   createThreadNotificationGate,
   isSnoozedForNotification,
   type ThreadNotificationKind,
@@ -208,18 +209,28 @@ export function startThreadNotifications(
         presentation: visible ? "pane" : "overlay",
       });
     }
-    const title =
+    const startedAt = Date.parse(thread.latestRun?.startedAt ?? "");
+    const asked =
       kind === "completion"
-        ? "Thread completed"
-        : status === "approval"
-          ? "Approval needed"
-          : status === "limited"
-            ? "Usage limit reached"
-            : status === "failed"
-              ? "Thread failed"
-              : "Input needed";
+        ? askedSince(state.raw.waiting, Number.isFinite(startedAt) ? startedAt : null)
+        : null;
+    const body = asked === null ? thread.title : `${thread.title}: ${asked.title}`;
+    const title =
+      asked !== null
+        ? asked.kind === "question"
+          ? "Question for you"
+          : "Task for you"
+        : kind === "completion"
+          ? "Thread completed"
+          : status === "approval"
+            ? "Approval needed"
+            : status === "limited"
+              ? "Usage limit reached"
+              : status === "failed"
+                ? "Thread failed"
+                : "Input needed";
     if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
+      void playNotificationSound(asked === null ? kind : "input", () =>
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
@@ -232,13 +243,20 @@ export function startThreadNotifications(
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
-        type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
+        type:
+          asked !== null
+            ? "warning"
+            : kind === "completion"
+              ? "success"
+              : status === "failed"
+                ? "error"
+                : "warning",
         title,
-        description: thread.title,
+        description: body,
         data: {
           hideCopyButton: true,
           leadingIcon:
-            kind === "completion" ? (
+            kind === "completion" && asked === null ? (
               <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
             ) : status === "approval" ? (
               <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
@@ -273,7 +291,7 @@ export function startThreadNotifications(
       return;
     try {
       const notification = new Notification(title, {
-        body: thread.title,
+        body,
         tag: threadNotificationTag(environmentId, thread.id),
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.

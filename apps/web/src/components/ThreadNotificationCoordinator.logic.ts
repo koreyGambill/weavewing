@@ -2,8 +2,26 @@ import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@weave/client-runtime/state/thread-settled";
+import type { WaitingItemSummary } from "@weave/contracts";
 
 export type ThreadNotificationKind = "input" | "completion";
+
+/** The first question or task for the user that the agent added since `startedAt`, still open. */
+export function askedSince(
+  waiting: ReadonlyArray<WaitingItemSummary> | undefined,
+  startedAt: number | null,
+): WaitingItemSummary | null {
+  if (startedAt === null) return null;
+  return (
+    waiting?.find(
+      (item) =>
+        item.state === "open" &&
+        item.sent !== true &&
+        item.since !== undefined &&
+        Date.parse(item.since) >= startedAt,
+    ) ?? null
+  );
+}
 
 export interface ThreadNotificationObservation {
   /** Status and request key, or status and run without a request, while the thread needs attention. */
