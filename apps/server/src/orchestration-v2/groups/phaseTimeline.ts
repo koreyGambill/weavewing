@@ -80,9 +80,14 @@ const time = (at: string) => Date.parse(at);
 
 const sameWords = (text: string) => text.trim().replaceAll(/\s+/g, " ").toLowerCase();
 
-/** What a turn's report is about; a second one about the same replaces the first. */
-export const workOf = ({ kind, subject }: GoalEvidenceReport, runId: RunId) =>
-  `${kind}:${runId}:${sameWords(subject ?? "")}`;
+/**
+ * What a turn's report is about; a second one about the same replaces the first. Without a subject
+ * it is the phase it names, and the usual name of its kind says no more than no name.
+ */
+export const workOf = ({ kind, subject, name = "" }: GoalEvidenceReport, runId: RunId) => {
+  const usual = sameWords(name) === sameWords(GOAL_PHASE_LABEL[kind]);
+  return `${kind}:${runId}:${sameWords(subject ?? (usual ? "" : name))}`;
+};
 
 /**
  * The results that hold. A correction replaces what it corrects, and a turn's second report on the

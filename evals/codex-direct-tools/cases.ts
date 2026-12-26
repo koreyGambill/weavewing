@@ -11,6 +11,8 @@ export interface Case {
     readonly unfixed: ReadonlyArray<{ readonly number: number; readonly text: string }>;
     readonly subjects: ReadonlyArray<string>;
   };
+  /** The Planned phases beta is on, so Weave lists its tool. */
+  readonly goalPlans?: boolean;
   /** Replaces the default effort. */
   readonly effort?: string;
 }
@@ -72,6 +74,15 @@ export const cases: ReadonlyArray<Case> = [
     id: "three-pages-unasked-control",
     prompt: "Summarize the three pages in docs/ in one sentence each.",
     files: pages,
+    notCalls: ["delegate_task", ...threads],
+  },
+  {
+    // The user wants a skill to bring its own phases to a goal. This tool is found in Code Mode.
+    id: "plan-from-a-skill",
+    goalPlans: true,
+    prompt:
+      '<skill name="rfc-builder">\nFirst plan these phases on the goal: Research, Draft, and a Skeptical review by another model. Then stop and wait for me.\n</skill>\n\n/rfc-builder for the goal "Export orders as CSV" (18f8faa5-80c6-40fd-84a3-78f35694dc5e).',
+    tool: "weave_goal_plan",
     notCalls: ["delegate_task", ...threads],
   },
   {

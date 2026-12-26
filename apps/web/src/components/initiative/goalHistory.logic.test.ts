@@ -55,6 +55,12 @@ describe("activity summaries", () => {
       details: [{ label: "Planned phases", before: "Review", after: "Review, then Second look" }],
     });
     expect(lines(planned("Review"), goal)).toEqual(["Migrate data · Plan cleared"]);
+    const cleared = { ...goal, plan: { at, phases: [], cleared: true as const } };
+    const asked = planned("Review");
+    expect(lines(planned("Review"), cleared)).toEqual(["Migrate data · Plan cleared"]);
+    expect(
+      lines(cleared, { ...asked, plan: { ...asked.plan, decidedBy: "user" as const } }),
+    ).toEqual(["Migrate data · Phases planned, as you asked, its agent says"]);
   });
 
   it("describes a check waiver with its prior status and reason", () => {

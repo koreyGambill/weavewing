@@ -829,10 +829,13 @@ export type OrchestratorMcpGoalReviewInput = typeof OrchestratorMcpGoalReviewInp
 export const OrchestratorMcpGoalPlanInput = Schema.Struct({
   goalId: GroupId,
   phases: Schema.Array(Schema.Struct({ ...GoalPlannedPhase.fields, name: Schema.String })),
+  decidedBy: Schema.optionalKey(Schema.Literal("user")),
 });
 export type OrchestratorMcpGoalPlanInput = typeof OrchestratorMcpGoalPlanInput.Type;
 export const OrchestratorMcpGoalPlanResult = Schema.Struct({
   planned: Schema.Array(GoalPlannedPhase),
+  /** The names of the plan this one took the place of. */
+  replaced: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type OrchestratorMcpGoalPlanResult = typeof OrchestratorMcpGoalPlanResult.Type;
 

@@ -419,11 +419,6 @@ export function GoalPage({
               <GoalPhaseList
                 {...{ phases, planned, next, environmentId }}
                 goalDone={goal.status === "done"}
-                onClearPlan={
-                  mutation.allowed && !mutation.pending
-                    ? () => void mutation.change({ type: "group.set-plan", groupId, phases: [] })
-                    : undefined
-                }
               />
             )}
             {earlier}

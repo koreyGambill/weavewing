@@ -448,7 +448,14 @@ const GoalPlannedPhases = Schema.Array(GoalPlannedPhase).check(
   Schema.isMaxLength(MAX_GOAL_PLANNED_PHASES),
 );
 /** What an agent last said is ahead, and when. What has a result since is still in it. */
-export const GoalPlan = Schema.Struct({ at: IsoDateTime, phases: GoalPlannedPhases });
+export const GoalPlan = Schema.Struct({
+  at: IsoDateTime,
+  phases: GoalPlannedPhases,
+  /** Absent when an agent planned on its own. An agent's word for the user's wish is only a report. */
+  decidedBy: Schema.optionalKey(Schema.Literal("user")),
+  /** The user wants no plan here, so an agent may set one only when the user asks for it. */
+  cleared: Schema.optionalKey(Schema.Literal(true)),
+});
 export type GoalPlan = typeof GoalPlan.Type;
 
 export const Group = Schema.Struct({
@@ -899,6 +906,8 @@ export const GroupCommand = Schema.Union([
     type: Schema.Literal("group.set-plan"),
     ...GroupTarget,
     phases: GoalPlannedPhases,
+    /** An agent says that the user asked for this. */
+    decidedBy: Schema.optionalKey(Schema.Literal("user")),
   }),
   GoalReviewOfferCommand,
   GoalReviewWithdrawCommand,
@@ -1097,6 +1106,8 @@ export const GroupCommandResult = Schema.Struct({
   ticketReminder: Schema.optionalKey(Schema.String),
   /** After link_ticket, when the goal does not hold the link that was sent. */
   ticketLink: Schema.optionalKey(Schema.String),
+  /** After set-plan: the names of the plan this one took the place of. */
+  replacedPlan: Schema.optionalKey(Schema.Array(GoalPhaseName)),
   /** After a goal was reopened: the goals still blocked on it, to bring up to date. */
   waitingGoals: Schema.optionalKey(Schema.String),
 });
@@ -1240,6 +1251,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "plans-off",
     "plan-names",
     "plan-recorded",
+    "plan-cleared",
     "goal-required",
     "cycle",
     "invalid-status",
@@ -1363,6 +1375,8 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Give each planned phase a name of its own.";
       case "plan-recorded":
         return 'A phase in this list already has its result. Leave it out, or give a repeat a new name, such as "Second review".';
+      case "plan-cleared":
+        return "The user cleared this goal's plan. Plan it again only if the user asked for that, and then pass decidedBy 'user'.";
       case "goal-not-open":
         return "The goal must be open in this environment.";
       case "goal-uses-initiative-lead":

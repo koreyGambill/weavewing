@@ -7,6 +7,7 @@ import { GroupId, type EnvironmentId, type Group } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { goalContextRecord } from "@weave/shared/composerContextReferences";
+import { useAtomValue } from "@effect/atom-react";
 import { useState, type ReactNode } from "react";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -48,7 +49,12 @@ import { GoalPage } from "./GoalPage";
 import { GoalRequestSummary } from "./GoalRequestList";
 import { LiveElapsed, ThreadLink } from "./GoalAssignments";
 import { ReviewMark } from "./ReviewMark";
-import { useArchivedGoalThreads, useGoalMutation, useLiveShellEnvironments } from "./state";
+import {
+  goalPlansOnAtom,
+  useArchivedGoalThreads,
+  useGoalMutation,
+  useLiveShellEnvironments,
+} from "./state";
 import { GoalReasonDialog, GoalStatusReason } from "./GoalStatusReason";
 
 export function GoalEditor({
@@ -305,6 +311,7 @@ export function GoalRow({
   });
   const citeTarget = useGoalCiteTarget(environmentId);
   const [addingSubgoal, setAddingSubgoal] = useState(false);
+  const plansOn = useAtomValue(goalPlansOnAtom(environmentId));
   const groupId = goal.id;
   const halted = goalReason(goal);
   const closed = status.kind === "done" || status.kind === "dropped";
@@ -368,6 +375,16 @@ export function GoalRow({
               <MenuItem disabled={mutation.pending} onClick={() => setEditing(true)}>
                 Edit
               </MenuItem>
+              {plansOn && (goal.plan?.phases.length ?? 0) > 0 && (
+                <MenuItem
+                  disabled={mutation.pending}
+                  onClick={() =>
+                    void mutation.change({ type: "group.set-plan", groupId, phases: [] })
+                  }
+                >
+                  Clear plan
+                </MenuItem>
+              )}
               {!closed && (
                 <MenuItem disabled={mutation.pending} onClick={() => setAddingSubgoal(true)}>
                   Add part

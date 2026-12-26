@@ -30,15 +30,19 @@ it("names planned phases as not done, and is the same as ever without a plan", (
   const plain = renderPhaseReportContext(goals, options);
   assert.equal(renderPhaseReportContext(goals, { ...options, planned: [] }), plain);
   assert.notInclude(plain, "lanned");
-  const planned = Array.from({ length: 9 }, (_, index) => ({
-    name: `Review ${index}`,
+  // As many and as long as a plan may be. All of them count, so none may be cut.
+  const planned = Array.from({ length: 8 }, (_, index) => ({
+    name: `Review ${index} `.padEnd(40, "x"),
     kind: "review" as const,
     ...(index === 0 ? { by: "other_model" as const } : {}),
   }));
   const text = renderPhaseReportContext(goals, { ...options, planned });
-  assert.include(text, 'Planned, no result yet: "Review 0" (review, by another model), "Review 1"');
-  assert.include(text, "and 3 more");
-  assert.isBelow(text.length - plain.length, 500);
+  assert.include(
+    text,
+    `Planned, no result yet: "${planned[0]!.name}" (review, by another model), `,
+  );
+  for (const { name } of planned) assert.include(text, `"${name}"`);
+  assert.isBelow(text.length - plain.length, 700);
 });
 
 it("stays short on a goal with many findings and says how many it left out", () => {

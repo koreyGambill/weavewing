@@ -561,8 +561,17 @@ export class GroupDecision {
         const { phases } = command;
         if (new Set(phases.map(({ name }) => name.toLowerCase())).size < phases.length)
           return new GroupError({ reason: "plan-names" });
-        const { plan: _previous, ...goal } = current;
-        this.put(goal, phases.length === 0 ? {} : { plan: { at: this.now, phases } });
+        const { plan: previous, ...goal } = current;
+        const isUsers = context.actor.kind === "user" || command.decidedBy === "user";
+        if (previous?.cleared && !isUsers) {
+          if (phases.length === 0) break;
+          return new GroupError({ reason: "plan-cleared" });
+        }
+        if (phases.length === 0 && (previous === undefined || previous.cleared)) break;
+        const by = command.decidedBy === undefined ? {} : { decidedBy: command.decidedBy };
+        const plan = { at: this.now, phases, ...by };
+        if (phases.length > 0) this.put(goal, { plan });
+        else this.put(goal, isUsers ? { plan: { ...plan, cleared: true } } : {});
         break;
       }
       case "group.attach-document":

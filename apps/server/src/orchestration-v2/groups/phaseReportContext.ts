@@ -6,7 +6,6 @@ const MAX_GOALS = 3;
 const MAX_FINDINGS = 8;
 const MAX_FINDING_CHARS = 100;
 const MAX_SUBJECTS = 6;
-const MAX_PLANNED = 6;
 const BY = { fresh_agent: ", by a fresh agent", other_model: ", by another model" } as const;
 
 type Findings = ReadonlyArray<{ readonly number: number; readonly text: string }>;
@@ -56,11 +55,8 @@ export function renderPhaseReportContext(
     ...(planned.length > 0
       ? [
           `Planned, no result yet: ${planned
-            .slice(0, MAX_PLANNED)
             .map(({ name, kind, by }) => `${quote(name, 40)} (${kind}${by ? BY[by] : ""})`)
-            .join(
-              ", ",
-            )}${planned.length > MAX_PLANNED ? ` and ${planned.length - MAX_PLANNED} more` : ""}`,
+            .join(", ")}`,
         ]
       : []),
     "</weave_phase>",

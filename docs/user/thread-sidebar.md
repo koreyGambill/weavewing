@@ -552,8 +552,9 @@ problems counts, because it took place. A build or landing that failed or is par
 phase an agent skips shows among the phases with the reason. If a goal is done and part of its plan has no
 result, its page says **Planned, but no result was recorded**. The goal keeps its own copy of the plan, so
 changing or removing the skill changes nothing on it. Turning the setting off hides plans and keeps them.
-A plan has at most eight phases. **Clear plan** in its row removes it, and **Every change** shows who set or
-cleared one, with the plan before and after. A plan stays behind when its goal is handed off to another
+A plan has at most eight phases. **Clear plan** in the goal's menu removes it. Agents then cannot plan the
+goal again unless you ask for it, which they report themselves. **Every change** shows who set or cleared a
+plan, what it was before, and when an agent says that you asked for it. A plan stays behind when its goal is handed off to another
 computer, and a server from before plans existed drops one when it changes the goal.
 
 A review or a test lists its findings. A finding is **Not fixed yet**, **Fixed** or **Left out on

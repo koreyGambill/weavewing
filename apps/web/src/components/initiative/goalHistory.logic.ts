@@ -121,7 +121,16 @@ export function describeGoalActivity(
   const previousPlan = plannedNames(before);
   const nextPlan = plannedNames(after);
   if (previousPlan !== nextPlan)
-    record("Planned phases", nextPlan ? "Phases planned" : "Plan cleared", previousPlan, nextPlan);
+    record(
+      "Planned phases",
+      !nextPlan
+        ? "Plan cleared"
+        : after?.plan?.decidedBy === "user"
+          ? "Phases planned, as you asked, its agent says"
+          : "Phases planned",
+      previousPlan,
+      nextPlan,
+    );
   const previousReason = before?.statusReason ?? null;
   const nextReason = after?.statusReason ?? null;
   if (previousReason !== nextReason) {

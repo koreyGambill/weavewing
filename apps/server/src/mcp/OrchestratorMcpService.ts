@@ -4723,11 +4723,18 @@ const make = Effect.gen(function* () {
           "invalid_request",
           `Plan at most ${MAX_GOAL_PLANNED_PHASES} phases, each with a name of at most 40 characters.`,
         );
-      yield* service
+      const { replacedPlan } = yield* service
         .dispatch(
           {
             commandId: CommandId.make(`goal-plan:${yield* random.uuidV4()}`),
-            commands: [{ type: "group.set-plan", groupId: input.goalId, phases }],
+            commands: [
+              {
+                type: "group.set-plan",
+                groupId: input.goalId,
+                phases,
+                ...(input.decidedBy === undefined ? {} : { decidedBy: input.decidedBy }),
+              },
+            ],
           },
           { kind: "thread", threadId: scope.thread.threadId, environmentId: scope.environmentId },
           undefined,
@@ -4741,7 +4748,10 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-      return { planned: phases };
+      return {
+        planned: phases,
+        ...(replacedPlan === undefined ? {} : { replaced: replacedPlan }),
+      };
     }),
     goalReview: Effect.fn("OrchestratorMcpService.goalReview")(function* (scope, input) {
       const service = yield* requireGroups;

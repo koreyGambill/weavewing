@@ -19,6 +19,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
+import { serverEnvironment } from "../../state/server";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { archivedThreadTitles, goalArchiveEnvironments } from "@weave/client-runtime/goal-brief";
 import { initiativeGoalTree, type InitiativeGoalRow } from "@weave/client-runtime/goals";
@@ -28,11 +29,19 @@ import { environmentThreadShells, threadFamilies } from "../../state/threads";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+/** Whether a computer's Planned phases beta is on. Its answers about goals change with it. */
+export const goalPlansOnAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) => get(serverEnvironment.settingsValueAtom(environmentId))?.goalPlansEnabled === true,
+  ),
+);
+
 export const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "groups:history",
   tag: WS_METHODS.groupsHistory,
   staleTimeMs: 0,
   idleTtlMs: 0,
+  refreshTrigger: ({ environmentId }) => goalPlansOnAtom(environmentId),
 });
 
 /** Says something new when an arc, one of its goals or a thread linked to them has changed. */
@@ -48,7 +57,10 @@ const arcVersionAtom = Atom.family((key: string) => {
     const groups = [arc, ...initiativeGoalTree(projection.groups, arc).map(({ goal }) => goal)];
     const ids = new Set(groups.map(({ id }) => id));
     const links = projection.memberships.filter(({ groupId }) => ids.has(groupId));
-    return [...groups, ...links].map(({ id, updatedAt }) => `${id} ${updatedAt}`).join();
+    return [
+      get(goalPlansOnAtom(environmentId)),
+      ...[...groups, ...links].map(({ id, updatedAt }) => `${id} ${updatedAt}`),
+    ].join();
   });
 });
 
@@ -103,6 +115,7 @@ const goalPhasesVersionAtom = Atom.family((key: string) => {
       links.map(({ id, updatedAt }) => [id, updatedAt]),
       runs,
       asked?.map(({ id }) => id).toSorted() ?? [],
+      get(goalPlansOnAtom(environmentId)),
     ]);
   });
 });

@@ -337,7 +337,7 @@ const ThreadGroupUpdateTool = Tool.make("weave_thread_group_update", {
 
 const GoalPlanTool = Tool.make(McpInvocationContext.GOAL_PLAN_TOOL, {
   description:
-    "Plan the phases of a goal's work when a skill or the user asks for it. phases is all that is still ahead, in order, and replaces the plan before; an empty list clears it. name is what the user reads, such as 'Skeptical review'. by says who should do it, if not you. You cannot mark a phase done: it leaves the plan when add_evidence records a result with its kind and name.",
+    "Plan the phases of a goal's work when a skill or the user asks for it. phases is all that is still ahead, in order, and replaces the plan before; an empty list clears it. name is what the user reads, such as 'Skeptical review'. by says who should do it, if not you. Pass decidedBy 'user' only when the user asked for this plan; after the user clears one, nothing else sets it again. You cannot mark a phase done: it leaves the plan when add_evidence records a result with its kind and name.",
   parameters: OrchestratorMcpGoalPlanInput,
   success: OrchestratorMcpGoalPlanResult,
   failure: OrchestratorMcpFailure,

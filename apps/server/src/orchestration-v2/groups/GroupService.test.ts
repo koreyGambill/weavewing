@@ -3634,7 +3634,7 @@ it.effect("plans phases only while that is on, and lets only results take one ou
         ),
       );
     const turnPlans = (goalPlansEnabled: boolean) => settings.updateSettings({ goalPlansEnabled });
-    const plan = (...names: string[]) =>
+    const planAs = (by: { actor?: GroupMembershipActor; decidedBy?: "user" }, ...names: string[]) =>
       dispatch(
         {
           type: "group.set-plan",
@@ -3643,8 +3643,24 @@ it.effect("plans phases only while that is on, and lets only results take one ou
             name,
             kind: name === "Build" ? "implementation" : "review",
           })),
+          ...(by.decidedBy === undefined ? {} : { decidedBy: by.decidedBy }),
         },
-        member,
+        by.actor,
+      );
+    const plan = (...names: string[]) => planAs({ actor: member }, ...names);
+    /** The newest changes of the goal's plan, as "Every change" and an agent are given them. */
+    const planChanges = groups
+      .history({ initiativeId: second, limit: 3 })
+      .pipe(
+        Effect.map(({ entries }) =>
+          entries.flatMap(({ actor, changes }) =>
+            changes.flatMap((change) =>
+              change.entity === "group"
+                ? [[actor.kind, change.before?.plan, change.after?.plan]]
+                : [],
+            ),
+          ),
+        ),
       );
     const report = (report: GoalEvidenceReport) =>
       dispatch({ type: "group.add-evidence", groupId: goalId, report }, member);
@@ -3698,7 +3714,31 @@ it.effect("plans phases only while that is on, and lets only results take one ou
     yield* dispatch({ type: "group.move", groupId: goalId, parentId: second });
     assert.deepEqual(yield* ahead, ["Skeptical review"]);
 
+    // The user's clearing holds against every agent until the user asks for a plan again.
+    yield* planAs({});
+    assert.deepEqual(yield* ahead, undefined);
+    assert.equal((yield* Effect.flip(plan("Skeptical review"))).reason, "plan-cleared");
+    yield* plan();
+    assert.equal((yield* Effect.flip(plan("Skeptical review"))).reason, "plan-cleared");
+    const asked = yield* planAs({ actor: member, decidedBy: "user" }, "Second review");
+    assert.isUndefined(asked.replacedPlan);
+    const latest = yield* planAs({ actor: member }, "Skeptical review");
+    assert.deepEqual(latest.replacedPlan, ["Second review"]);
+    const [replaced, planned, cleared] = yield* planChanges;
+    assert.deepInclude(planned?.[2], { decidedBy: "user" });
+    assert.notProperty(replaced?.[2], "decidedBy");
+    assert.deepInclude(cleared?.[2], { phases: [], cleared: true });
+    assert.equal(cleared?.[0], "user");
+
     yield* turnPlans(false);
+    assert.deepEqual(
+      (yield* planChanges).map(([actor, ...plans]) => [actor, ...plans]),
+      [
+        ["thread", undefined, undefined],
+        ["thread", undefined, undefined],
+        ["user", undefined, undefined],
+      ],
+    );
     const stored = yield* everything;
     yield* turnPlans(true);
     assert.deepEqual(yield* ahead, ["Skeptical review"]);

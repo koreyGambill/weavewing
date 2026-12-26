@@ -155,6 +155,29 @@ describe("stillPlanned", () => {
     assert.deepEqual(ahead(...results()), expected);
   });
 
+  it("keeps both of two reviews that one turn reports without a subject", () => {
+    const calm = result(other, 14, { kind: "review", name: "Calm review", result: "passed" });
+    const wanted = {
+      at: at(10),
+      phases: [
+        { name: "Skeptical review", kind: "review" },
+        { name: "Calm review", kind: "review" },
+      ],
+    } as const;
+    const first = result(other, 13, { ...skeptical, result: "failed" });
+    assert.deepEqual(stillPlanned(wanted, [first, calm]), []);
+    // The same review again replaces what the turn said before, and the usual name is no name.
+    const again = result(other, 15, { ...skeptical, name: "skeptical review", result: "partial" });
+    assert.deepEqual(stillPlanned(wanted, [first, calm, again]), [wanted.phases[0]]);
+    const plain = result(other, 16, { kind: "review", summary: "First" });
+    const usual = result(other, 17, { kind: "review", name: "Review", summary: "Second" });
+    const [phase] = phases({ runs: [other], results: [plain, usual] });
+    assert.deepEqual(
+      phase?.results.map(({ report }) => report.summary),
+      ["Second"],
+    );
+  });
+
   it("follows corrections, and takes one of earlier work for no new work", () => {
     const built = result(worker, 11, {});
     const failed = result(other, 13, { result: "failed", correctsSequence: built.sequence });

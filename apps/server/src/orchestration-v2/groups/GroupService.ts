@@ -254,6 +254,8 @@ const GroupRequest = Schema.Union([
 ]);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(GroupRequest));
 
+const withoutPlan = ({ plan: _plan, ...group }: Group): Group => group;
+
 function storageError(cause: unknown) {
   return isGroupError(cause) ? cause : new GroupError({ reason: "storage", cause });
 }
@@ -867,6 +869,10 @@ const make = Effect.gen(function* () {
                   ),
                 ])
               : new Map();
+          const setsPlan = commands.find((command) => command.type === "group.set-plan");
+          const replacedPlan = before.groups
+            .find(({ id }) => id === setsPlan?.groupId)
+            ?.plan?.phases.map(({ name }) => name);
           for (const command of commands) {
             if (command.type === "group.set-plan") yield* checkPlan(before, command);
             const failure = decision.apply(command, {
@@ -971,6 +977,7 @@ const make = Effect.gen(function* () {
           return {
             committed: true,
             ...(checkReporting === undefined ? {} : { checkReporting }),
+            ...(replacedPlan?.length ? { replacedPlan } : {}),
             sequence,
           };
         }),
@@ -1029,9 +1036,25 @@ const make = Effect.gen(function* () {
     goal: Effect.fn("GroupService.goal")((goalId: GroupId) =>
       readGoal(sql, goalId).pipe(Effect.mapError(storageError)),
     ),
-    history: Effect.fn("GroupService.history")((input: GroupHistoryInput) =>
-      readGroupHistory(sql, input).pipe(Effect.mapError(storageError)),
-    ),
+    history: Effect.fn("GroupService.history")(function* (input: GroupHistoryInput) {
+      const page = yield* readGroupHistory(sql, input);
+      if (yield* plansOn) return page;
+      return {
+        ...page,
+        entries: page.entries.map((entry) => ({
+          ...entry,
+          changes: entry.changes.map((change) =>
+            change.entity === "membership"
+              ? change
+              : {
+                  ...change,
+                  before: change.before && withoutPlan(change.before),
+                  after: change.after && withoutPlan(change.after),
+                },
+          ),
+        })),
+      };
+    }, Effect.mapError(storageError)),
     ticketStates: Effect.fn("GroupService.ticketStates")(function* (initiativeId: GroupId) {
       const { groups } = yield* list();
       const subtree = (parentId: GroupId): Group[] =>
