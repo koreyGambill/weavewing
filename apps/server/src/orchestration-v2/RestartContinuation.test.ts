@@ -694,6 +694,14 @@ it.effect.each([
     ", as a delegated child",
     true,
   ],
+  [
+    "completed",
+    ProjectId.make("restart-project"),
+    { pendingBackgroundTasks: [], work: null },
+    false,
+    ", as a delegated child whose last job just ended",
+    true,
+  ],
 ] as const)(
   "cleans up background work of a $0 run in project $1 and wakes it only for awaited work$4",
   ([status, projectId, background, wakes, followUp, delegated]) =>
@@ -803,6 +811,7 @@ it.effect.each([
               : [],
         );
         assert.lengthOf(commits, 1);
+        if (background.work === null) continue;
         const events = commits[0]!.events;
         if ("turnItem" in background) {
           assert.isTrue(

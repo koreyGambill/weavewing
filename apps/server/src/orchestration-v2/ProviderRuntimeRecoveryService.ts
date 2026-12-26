@@ -1060,10 +1060,10 @@ export const make = Effect.gen(function* () {
             },
           ]
         : projection.thread.lineage?.relationshipToParent === "subagent" &&
-            endedJobs.length > 0 &&
             !backgroundWorkHoldsCompletion(endedJobs)
           ? [
-              // Its jobs kept a finished helper open, and the restart ended them.
+              // A job kept a finished helper open. The restart ended it, or the wait that follows a
+              // job's end. Settling refuses a helper that is not finished.
               {
                 id: `effect:${commandId}:delegated-tasks.settle`,
                 commandId,
