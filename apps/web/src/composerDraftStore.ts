@@ -5280,6 +5280,115 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 
 composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
 
+const draftClearedElsewhereListeners = new Set<(draftKey: string) => void>();
+
+/** Reports a draft with content that emptied here because another window sent or cleared it. */
+export function subscribeComposerDraftClearedElsewhere(
+  listener: (draftKey: string) => void,
+): () => void {
+  draftClearedElsewhereListeners.add(listener);
+  return () => {
+    draftClearedElsewhereListeners.delete(listener);
+  };
+}
+
+/** Whether every attachment is in storage, so another window's copy of the draft holds it too. */
+function draftAttachmentsAreSaved(draft: ComposerThreadDraftState): boolean {
+  const savedImageIds = new Set(draft.persistedAttachments.map((image) => image.id));
+  return (
+    draft.nonPersistedImageIds.length === 0 &&
+    draft.images.every((image) => savedImageIds.has(image.id)) &&
+    draft.files.every((file) => file.file === null || file.uploadedAttachmentId !== undefined)
+  );
+}
+
+/**
+ * Takes over drafts another window saved, so text sent there cannot be sent again from here. A
+ * draft changed here since the last save stays, as does an open edit of a queued message, which
+ * would otherwise empty under the user.
+ */
+function adoptDraftsFromOtherWindows(): void {
+  const text = composerDraftBaseStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+  const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
+  if (typeof text !== "string" || text === composerDraftLastWrite?.text || !baseline) return;
+  const known = composerDraftLastWrite?.merged ?? composerDraftLoadedState;
+  const stored = readStoredComposerDraftState();
+  if (!stored || !known) return;
+
+  const state = composerDraftStore.getState();
+  const local = partializeComposerDraftStoreState(state).draftsByThreadKey;
+  const incoming = normalizeCurrentPersistedComposerDraftStoreState(stored).draftsByThreadKey;
+  const draftsByThreadKey = { ...state.draftsByThreadKey };
+  const adoptedKeys: string[] = [];
+  const clearedKeys: string[] = [];
+  for (const key of new Set([
+    ...Object.keys(stored.draftsByThreadKey),
+    ...Object.keys(known.draftsByThreadKey),
+  ])) {
+    if (Equal.equals(stored.draftsByThreadKey[key], known.draftsByThreadKey[key])) continue;
+    if (!Equal.equals(local[key], baseline.draftsByThreadKey[key])) continue;
+    if (key.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX)) continue;
+    const current = state.draftsByThreadKey[key];
+    if (current && !draftAttachmentsAreSaved(current)) continue;
+    const saved = incoming[key];
+    const next: ComposerThreadDraftState = {
+      ...(saved ? toHydratedThreadDraft(saved) : createEmptyThreadDraft()),
+      ...(current?.contextCarry ? { contextCarry: current.contextCarry } : {}),
+    };
+    revokeDraftThreadPreviewUrls(current);
+    if (shouldRemoveDraft(next)) delete draftsByThreadKey[key];
+    else draftsByThreadKey[key] = next;
+    adoptedKeys.push(key);
+    if (composerDraftHasUserContent(current) && !composerDraftHasUserContent(next)) {
+      clearedKeys.push(key);
+    }
+  }
+
+  const adopted = partializeComposerDraftStoreState({ ...state, draftsByThreadKey });
+  const baselineDrafts = { ...baseline.draftsByThreadKey };
+  for (const key of adoptedKeys) {
+    const draft = adopted.draftsByThreadKey[key];
+    if (draft) baselineDrafts[key] = draft;
+    else delete baselineDrafts[key];
+  }
+  // Drafts kept above keep their old baseline, so the next save still writes them as edited here.
+  composerDraftLastWrite = {
+    text,
+    local: { ...baseline, draftsByThreadKey: baselineDrafts },
+    merged: stored,
+  };
+  if (adoptedKeys.length === 0) return;
+  composerDraftStore.setState({ draftsByThreadKey });
+  for (const key of clearedKeys) {
+    for (const listener of draftClearedElsewhereListeners) listener(key);
+  }
+}
+
+// The editor hands over a finished composition a moment after the browser ends it.
+const COMPOSITION_SETTLE_MS = 100;
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  let composing = false;
+  let adoptAfterComposition = false;
+  window.addEventListener("storage", (event) => {
+    if (event.key !== COMPOSER_DRAFT_STORAGE_KEY) return;
+    if (composing) adoptAfterComposition = true;
+    else adoptDraftsFromOtherWindows();
+  });
+  // Text still in the input method is not in the draft yet, so replacing the draft would lose it.
+  window.addEventListener("compositionstart", () => {
+    composing = true;
+  });
+  window.addEventListener("compositionend", () => {
+    setTimeout(() => {
+      composing = false;
+      if (!adoptAfterComposition) return;
+      adoptAfterComposition = false;
+      adoptDraftsFromOtherWindows();
+    }, COMPOSITION_SETTLE_MS);
+  });
+}
+
 const legacyAnswerDraftKey = "weave-tracked-answer-drafts";
 const legacyAnswerDrafts = decodeLegacyTrackedAnswers(
   composerDraftBaseStorage.getItem(legacyAnswerDraftKey),
