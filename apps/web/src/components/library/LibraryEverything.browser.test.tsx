@@ -163,31 +163,44 @@ it("shows only the answer to the text in the field, whichever arrives last", asy
   await expect.element(panel.getByText("Found slow")).not.toBeInTheDocument();
 });
 
-it("shows what is there at once and says when the server found something newer", async () => {
-  let asked = 0;
-  const { panel, results, fixtures } = await mountSearch(() => {
-    asked += 1;
-    return Effect.succeed({
-      entries: asked === 1 ? [plan(1)] : [plan(0), plan(1)],
-      nextCursor: null,
-      reached: null,
-      looking: asked === 1,
-    } satisfies LibrarySearchResult);
-  });
-  await using _app = fixtures;
-  await expect.element(results.getByRole("button", { name: "Plan 1", exact: true })).toBeVisible();
-  // It is newer than the row already there, which therefore stays where it is.
-  await expect.element(panel.getByText("1 more result has arrived.")).toBeVisible();
-  await expect
-    .element(results.getByRole("button", { name: "Plan 0", exact: true }))
-    .not.toBeInTheDocument();
-  await userEvent.click(panel.getByRole("button", { name: "Show", exact: true }));
-  await expect.element(results.getByRole("button", { name: "Plan 0", exact: true })).toBeVisible();
-  await expect
-    .element(panel.getByText("Still looking through older things…"))
-    .not.toBeInTheDocument();
-  expect(asked).toBe(2);
-});
+it.each([false, true])(
+  "sorts in what the server finds later, or says so once the focus is in the list: %s",
+  async (focused) => {
+    let asked = 0;
+    let finish: () => void = () => {};
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const { panel, results, fixtures } = await mountSearch(() => {
+      asked += 1;
+      const looking = asked === 1;
+      return Effect.as(looking ? Effect.void : Effect.promise(() => finished), {
+        entries: looking ? [plan(1)] : [plan(0), plan(1)],
+        nextCursor: null,
+        reached: null,
+        looking,
+      });
+    });
+    await using _app = fixtures;
+    const older = results.getByRole("button", { name: "Plan 1", exact: true });
+    const newer = results.getByRole("button", { name: "Plan 0", exact: true });
+    await expect.element(older).toBeVisible();
+    if (focused) await act(() => (older.element() as HTMLElement).focus());
+    await vi.waitFor(() => expect(asked).toBe(2));
+    await act(() => finish());
+    if (focused) {
+      await expect.element(panel.getByText("1 more result has arrived.")).toBeVisible();
+      await expect.element(newer).not.toBeInTheDocument();
+      await userEvent.click(panel.getByRole("button", { name: "Show", exact: true }));
+    }
+    await expect.element(newer).toBeVisible();
+    await expect.element(panel.getByText("more result", { exact: false })).not.toBeInTheDocument();
+    await expect
+      .element(panel.getByText("Still looking through older things…"))
+      .not.toBeInTheDocument();
+    expect(asked).toBe(2);
+  },
+);
 
 it("goes on through empty pages until it finds something, and stops when replaced or closed", async () => {
   const asked: Array<string | undefined> = [];

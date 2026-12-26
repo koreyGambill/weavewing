@@ -97,17 +97,19 @@ export const libraryRowId = (entry: Pick<ScopedLibraryEntry, "environmentId" | "
   `${entry.environmentId} ${entry.key}`;
 
 /**
- * The list after `shown`, whose rows stay where they are: new ones only join below them. `late`
- * counts those that belong further up. Without `shown` everything is in its place.
+ * The list after `shown`, which loses no row. Held, its rows stay where they are: new ones only
+ * join below them, and `late` counts those that belong further up. Otherwise each goes to its place.
  */
 export function arrangeLibrary(
   sources: LibrarySources,
   shown: ReadonlyArray<ScopedLibraryEntry>,
+  held: boolean,
 ): { readonly rows: ReadonlyArray<ScopedLibraryEntry>; readonly late: number } {
   const kept = shown.filter(({ environmentId }) => sources.has(environmentId));
   const known = new Set(kept.map(libraryRowId));
   const last = kept.at(-1);
   const fresh = split(sources).ready.filter((entry) => !known.has(libraryRowId(entry)));
+  if (!held) return { rows: [...kept, ...fresh].sort(inOrder), late: 0 };
   const below = fresh.filter((entry) => last === undefined || inOrder(entry, last) >= 0);
   return { rows: [...kept, ...below], late: fresh.length - below.length };
 }

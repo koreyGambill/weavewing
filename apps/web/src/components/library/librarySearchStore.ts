@@ -80,6 +80,8 @@ const ASK_AGAIN_MS = [400, 800, 1_600, 5_000];
 
 /** How long the first rows wait for every computer, so a slower one's need not come in above them. */
 const FIRST_ROWS_WITHIN_MS = 300;
+/** How long later rows go to their places by themselves after the first ones, in an untouched list. */
+const SORT_IN_MS = 2_000;
 
 /** A search while a view shows it. */
 interface Run {
@@ -89,7 +91,12 @@ interface Run {
   readonly requests: Map<EnvironmentId, AbortController>;
   /** Environments to be asked again shortly. */
   readonly timers: Map<EnvironmentId, number>;
+  /** Running until the first rows no longer wait for every computer. */
   firstRows: number | null;
+  /** Running while later rows are sorted in. */
+  sortingIn: number | null;
+  /** The rows stay where they are from now on. */
+  held: boolean;
   wanted: number;
 }
 
@@ -118,6 +125,7 @@ export function stopLibrarySearch() {
   const stopped = run;
   run = null;
   if (stopped.firstRows !== null) window.clearTimeout(stopped.firstRows);
+  if (stopped.sortingIn !== null) window.clearTimeout(stopped.sortingIn);
   for (const environmentId of stopped.requests.keys()) setSource(environmentId, { status: "idle" });
   for (const environmentId of useLibrarySearchStore.getState().sources.keys())
     cancel(stopped, environmentId);
@@ -179,8 +187,16 @@ function goOn(current: Run) {
     const waiting = first.filter(({ status }) => status !== "failed").length;
     if (waiting > 0 && (current.firstRows !== null || first.length === sources.size)) return;
   }
-  const { rows, late } = arrangeLibrary(sources, answered === current.key ? earlier : []);
+  const { rows, late } = arrangeLibrary(
+    sources,
+    answered === current.key ? earlier : [],
+    current.held,
+  );
   useLibrarySearchStore.setState({ answered: current.key, rows, late });
+  if (rows.length > 0)
+    current.sortingIn ??= window.setTimeout(() => {
+      current.held = true;
+    }, SORT_IN_MS);
   if (rows.length + late >= current.wanted) return;
   for (const { environmentId, cursor } of nextLibraryPages(sources))
     if (!current.requests.has(environmentId)) void request(current, environmentId, cursor);
@@ -212,6 +228,9 @@ export function searchLibrary(
         current.firstRows = null;
         goOn(current);
       }, FIRST_ROWS_WITHIN_MS),
+      sortingIn: null,
+      // Coming back to a list finds it as it was.
+      held: useLibrarySearchStore.getState().answered === key,
       wanted: LIBRARY_PAGE_ROWS,
     };
     run = current;
@@ -247,10 +266,15 @@ export function loadMoreLibrary() {
   goOn(run);
 }
 
+/** The reader scrolled, clicked or moved the focus into the list, so its rows stay put. */
+export function holdLibraryRows() {
+  if (run !== null && useLibrarySearchStore.getState().answered === run.key) run.held = true;
+}
+
 /** Puts the rows that came late in their places, and starts again from the top. */
 export function showLateLibraryRows() {
-  useLibrarySearchStore.setState(({ sources }) => ({
-    ...arrangeLibrary(sources, []),
+  useLibrarySearchStore.setState(({ sources, rows }) => ({
+    ...arrangeLibrary(sources, rows, false),
     scrollTop: 0,
   }));
 }

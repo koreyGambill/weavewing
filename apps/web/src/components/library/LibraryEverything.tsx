@@ -46,6 +46,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  holdLibraryRows,
   type LibraryShow,
   loadMoreLibrary,
   retryLibrary,
@@ -278,9 +279,13 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
                 ?.focus({ preventScroll: true });
               openedFrom.current = null;
             }}
-            onScroll={(event) =>
-              useLibrarySearchStore.setState({ scrollTop: event.currentTarget.scrollTop })
-            }
+            onPointerDown={holdLibraryRows}
+            onFocus={holdLibraryRows}
+            onScroll={({ currentTarget: { scrollTop } }) => {
+              // A new search puts the list back to its top, which nobody scrolled to.
+              if (scrollTop > 0) holdLibraryRows();
+              useLibrarySearchStore.setState({ scrollTop });
+            }}
           >
             {rows.map((entry) => (
               <LibraryRow

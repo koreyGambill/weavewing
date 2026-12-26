@@ -41,13 +41,13 @@ it("holds rows back that another computer's next page could come before", () => 
     [desk, first(desk, [50, 40, 30], "2")],
     [laptop, first(laptop, [45, 5], null)],
   ]);
-  const { rows } = arrangeLibrary(sources, []);
+  const { rows } = arrangeLibrary(sources, [], true);
   // The laptop's 5 waits: the desk still holds something older than 30.
   expect(names(rows)).toEqual(["desk 50", "laptop 45", "desk 40", "desk 30"]);
   expect(asked(sources)).toEqual([desk]);
 
   sources.set(desk, addLibraryPage(sources.get(desk)!, desk, page([30, 20], null), false));
-  expect(names(arrangeLibrary(sources, rows).rows)).toEqual([
+  expect(names(arrangeLibrary(sources, rows, true).rows)).toEqual([
     ...names(rows),
     "desk 20",
     "laptop 5",
@@ -62,7 +62,7 @@ it("goes on without a computer that failed or is still indexing", () => {
       [laptop, first(laptop, [45, 5], "2")],
       [server, NEW_LIBRARY_SOURCE],
     ]);
-    expect(names(arrangeLibrary(sources, []).rows)).toEqual([
+    expect(names(arrangeLibrary(sources, [], true).rows)).toEqual([
       "desk 50",
       "laptop 45",
       "desk 40",
@@ -74,12 +74,12 @@ it("goes on without a computer that failed or is still indexing", () => {
 
 it("counts what belongs above rows already shown instead of moving them", () => {
   const sources = new Map([[laptop, first(laptop, [45, 35], null)]]);
-  const { rows } = arrangeLibrary(sources, []);
+  const { rows } = arrangeLibrary(sources, [], true);
   sources.set(desk, first(desk, [50, 40, 30], null));
-  const next = arrangeLibrary(sources, rows);
+  const next = arrangeLibrary(sources, rows, true);
   expect(names(next.rows)).toEqual(["laptop 45", "laptop 35", "desk 30"]);
   expect(next.late).toBe(2);
-  const whole = arrangeLibrary(sources, []);
+  const whole = arrangeLibrary(sources, next.rows, false);
   expect(names(whole.rows)).toEqual(["desk 50", "laptop 45", "desk 40", "laptop 35", "desk 30"]);
   expect(whole.late).toBe(0);
 });
@@ -89,9 +89,9 @@ it("drops the rows of a computer that is gone", () => {
     [laptop, first(laptop, [45], null)],
     [desk, first(desk, [50], null)],
   ]);
-  const { rows } = arrangeLibrary(sources, []);
+  const { rows } = arrangeLibrary(sources, [], true);
   sources.delete(desk);
-  expect(names(arrangeLibrary(sources, rows).rows)).toEqual(["laptop 45"]);
+  expect(names(arrangeLibrary(sources, rows, true).rows)).toEqual(["laptop 45"]);
 });
 
 it("ends with the plain merge of three computers, whatever arrives when", () => {
@@ -162,16 +162,34 @@ it("ends with the plain merge of three computers, whatever arrives when", () => 
           cursor === null,
         ),
       );
-      const next = arrangeLibrary(sources, rows);
+      const next = arrangeLibrary(sources, rows, true);
       // Rows on the screen never move.
       expect(names(next.rows).slice(0, rows.length)).toEqual(names(rows));
       rows = next.rows;
     }
-    const { rows: whole, late } = arrangeLibrary(sources, []);
+    const { rows: whole, late } = arrangeLibrary(sources, [], true);
     expect(
       whole.map(({ environmentId, key, at: time }) => `${environmentId} ${key} ${time}`),
     ).toEqual(plain);
     expect(late).toBe(0);
-    expect(arrangeLibrary(sources, rows).late).toBe(plain.length - rows.length);
+    expect(arrangeLibrary(sources, rows, true).late).toBe(plain.length - rows.length);
   }
+});
+
+it("sorts rows into a list nobody touched without taking any away", () => {
+  const sources = new Map([[laptop, first(laptop, [45, 5], null)]]);
+  const { rows } = arrangeLibrary(sources, [], false);
+  // The desk has looked back only to 30, which alone would hold the laptop's 5 back.
+  sources.set(desk, first(desk, [50, 30], "2"));
+  const next = arrangeLibrary(sources, rows, false);
+  expect(names(next.rows)).toEqual(["desk 50", "laptop 45", "desk 30", "laptop 5"]);
+  expect(next.late).toBe(0);
+  sources.set(desk, addLibraryPage(sources.get(desk)!, desk, page([20], null), false));
+  expect(names(arrangeLibrary(sources, next.rows, false).rows)).toEqual([
+    "desk 50",
+    "laptop 45",
+    "desk 30",
+    "desk 20",
+    "laptop 5",
+  ]);
 });

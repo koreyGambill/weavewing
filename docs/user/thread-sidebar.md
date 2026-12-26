@@ -756,7 +756,9 @@ a subagent or side chat mentioned are left out. A result opens over the list, wh
 and your place in it. A file from another thread opens the conversation that mentioned it. Use the
 speech bubble on a row to see a picture, file or link where it was mentioned, or to open the thread
 an artifact or page belongs to. A computer that
-is offline or needs an update is named above the results. The phone app does not have this search yet.
+is offline or needs an update is named above the results. Results that arrive after you
+start using the list do not move it: a line above it counts them, and **Show** puts them in their
+places. The phone app does not have this search yet.
 
 ### Marks
 
