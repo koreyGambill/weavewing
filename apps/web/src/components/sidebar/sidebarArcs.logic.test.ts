@@ -610,6 +610,7 @@ describe("what an arc's heading says", () => {
     finished: 0,
     goals: { done: 0, total: 0 },
     paused: false,
+    stopped: null,
   };
 
   it("puts what needs the user first and says nothing when there is nothing to say", () => {

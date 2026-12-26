@@ -239,6 +239,7 @@ export interface FakeThread {
       | "waiting"
       | "latestUserAuthoredMessageAt"
       | "status"
+      | "latestRunStoppedByUserAt"
       | "activeRunId"
       | "hasQueuedRun"
       | "visibleItemCount"
