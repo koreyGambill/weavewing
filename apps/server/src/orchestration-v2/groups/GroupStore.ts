@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { presentedShellRunId } from "../presentedRunSql.ts";
+import { isCursorKnown, isGapComplete } from "../resumeCursor.ts";
 import { GroupDecision, type GroupThreadAccess } from "./GroupDecision.ts";
 import { GoalReviewEntry, type GOAL_REVIEW_EVENT } from "./goalReviews.ts";
 import {
@@ -147,12 +148,91 @@ export const readGroupProjection = Effect.fn("GroupStore.readProjection")(functi
   const [snapshot] = yield* sql`
     SELECT
       COALESCE((SELECT MAX(sequence) FROM orchestration_group_events), 0) AS sequence,
-      (SELECT json_group_array(json(payload_json)) FROM orchestration_group_projection
+      (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_projection
         WHERE ${groupFilter}) AS groups,
-      (SELECT json_group_array(json(payload_json)) FROM orchestration_group_membership_projection
+      (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_membership_projection
         WHERE ${memberFilter}) AS memberships
   `.pipe(NodeSqliteClient.readOnly);
   return yield* readSnapshot(snapshot);
+});
+
+/** Beyond this many events the full list costs less than working out what changed. */
+const MAX_CHANGE_EVENTS = 1_000;
+
+const readChangeRow = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    sequence: NonNegativeInt,
+    events: NonNegativeInt,
+    recreated: Schema.Int,
+    groups: Schema.fromJsonString(Schema.Array(Group)),
+    memberships: Schema.fromJsonString(Schema.Array(GroupMembership)),
+    removedGroupIds: Schema.fromJsonString(Schema.Array(GroupId)),
+    removedMembershipIds: Schema.fromJsonString(Schema.Array(GroupMembershipId)),
+  }),
+);
+
+/** How far the events go, and whether a client at `afterSequence` can get along with changes. */
+export const readGroupCursor = Effect.fn("GroupStore.readCursor")(function* (
+  sql: SqlClient.SqlClient,
+  afterSequence: number,
+) {
+  const [row] = yield* sql<{ readonly through: number; readonly events: number }>`
+    SELECT COALESCE(MAX(sequence), 0) AS through,
+      (SELECT COUNT(*) FROM orchestration_group_events WHERE sequence > ${afterSequence}) AS events
+    FROM orchestration_group_events
+  `.pipe(NodeSqliteClient.readOnly);
+  const { through, events } = row!;
+  return { through, canContinue: canContinue(afterSequence, through, events) };
+});
+
+const canContinue = (afterSequence: number, through: number, events: number) =>
+  events <= MAX_CHANGE_EVENTS &&
+  isCursorKnown(afterSequence, through) &&
+  isGapComplete(afterSequence, through, events);
+
+/**
+ * The rows that the events after `afterSequence` name, as they are now, or null when only the full
+ * list will do. Evidence, a review and a daily check change a goal that their event names apart.
+ */
+export const readGroupChanges = Effect.fn("GroupStore.readChanges")(function* (
+  sql: SqlClient.SqlClient,
+  afterSequence: number,
+) {
+  const [found] = yield* sql`
+    WITH missed AS MATERIALIZED (
+      SELECT payload_json AS payload FROM orchestration_group_events
+      WHERE sequence > ${afterSequence} ORDER BY sequence LIMIT ${MAX_CHANGE_EVENTS + 1}
+    ), changed_groups(id) AS MATERIALIZED (
+      SELECT json_extract(value, '$.id') FROM missed, json_each(payload, '$.groups')
+      UNION SELECT value FROM missed, json_each(payload, '$.deletedGroupIds')
+      UNION SELECT json_extract(payload, '$.evidence.goalId') FROM missed
+      UNION SELECT json_extract(payload, '$.review.goalId') FROM missed
+      UNION SELECT json_extract(payload, '$.checking.goalId') FROM missed
+    ), changed_memberships(id) AS MATERIALIZED (
+      SELECT json_extract(value, '$.id') FROM missed, json_each(payload, '$.memberships')
+      UNION SELECT value FROM missed, json_each(payload, '$.deletedMembershipIds')
+    )
+    SELECT
+      COALESCE((SELECT MAX(sequence) FROM orchestration_group_events), 0) AS sequence,
+      (SELECT COUNT(*) FROM missed) AS events,
+      -- Deleted and created again under the same id: it stands elsewhere now than in the client's list.
+      EXISTS (SELECT 1 FROM missed, json_each(payload, '$.deletedGroupIds') AS deleted
+        JOIN orchestration_group_projection ON group_id = deleted.value) AS recreated,
+      (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_projection
+        WHERE group_id IN (SELECT id FROM changed_groups)) AS groups,
+      (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_membership_projection
+        WHERE membership_id IN (SELECT id FROM changed_memberships)) AS memberships,
+      (SELECT json_group_array(id) FROM changed_groups
+        WHERE id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM orchestration_group_projection WHERE group_id = id)) AS "removedGroupIds",
+      (SELECT json_group_array(id) FROM changed_memberships
+        WHERE id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM orchestration_group_membership_projection
+          WHERE membership_id = id)) AS "removedMembershipIds"
+  `.pipe(NodeSqliteClient.readOnly);
+  const { events, recreated, ...changes } = yield* readChangeRow(found);
+  if (recreated !== 0 || !canContinue(afterSequence, changes.sequence, events)) return null;
+  return { kind: "changes" as const, afterSequence, ...changes };
 });
 
 const matchesCompletion = (sql: SqlClient.SqlClient, ref: GoalCompletionRef) => sql`
@@ -377,7 +457,8 @@ const decodePhaseResults = Schema.decodeUnknownEffect(
 /** What agents reported about their phases of a goal, oldest first. */
 export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(function* (
   sql: SqlClient.SqlClient,
-  arcId: GroupId,
+  /** Null reads what was reported in every arc the goal was in. */
+  arcId: GroupId | null,
   goalId: GroupId,
 ) {
   // Read once: looking for it again for every report took a second on a long history.
@@ -385,7 +466,7 @@ export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(functio
     WITH reopened AS MATERIALIZED (
       SELECT since.sequence
       FROM orchestration_initiative_history AS since, json_each(since.changes_json) AS change
-      WHERE since.initiative_id = ${arcId} AND instr(since.changes_json, ${goalId}) > 0
+      WHERE ${arcId === null ? sql`1` : sql`since.initiative_id = ${arcId}`} AND instr(since.changes_json, ${goalId}) > 0
         AND json_extract(change.value, '$.after.id') = ${goalId}
         AND json_extract(change.value, '$.before.status') = 'done'
         AND json_extract(change.value, '$.after.status') IS NOT 'done'
@@ -403,7 +484,8 @@ export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(functio
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
     LEFT JOIN orchestration_v2_projection_runs AS run
       ON run.run_id = json_extract(event.payload_json, '$.recordingTurn.runId')
-    WHERE history.initiative_id = ${arcId} AND history.changes_json = '[]'
+    WHERE ${arcId === null ? sql`1` : sql`history.initiative_id = ${arcId}`}
+      AND history.changes_json = '[]'
       AND json_extract(event.payload_json, '$.evidence.goalId') = ${goalId}
     ORDER BY history.sequence
   `.pipe(NodeSqliteClient.readOnly);
@@ -1200,7 +1282,10 @@ export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(fun
           }),
     },
   });
-  return { committed: isShownChange(checkingChange(goal.keepChecking, after)), sequence };
+  // Whoever asked for a step waits to see it, whatever it changed.
+  const isShown =
+    input.command !== undefined || isShownChange(checkingChange(goal.keepChecking, after));
+  return { committed: isShown, sequence };
 });
 
 /** An explicit group start, a goal assigned by a delegating thread, or the initiative of a fork. */

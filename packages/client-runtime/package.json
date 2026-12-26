@@ -259,6 +259,10 @@
       "types": "./src/weaveToolSummary.ts",
       "default": "./src/weaveToolSummary.ts"
     },
+    "./state/library": {
+      "types": "./src/state/library.ts",
+      "default": "./src/state/library.ts"
+    },
     "./state/links": {
       "types": "./src/state/links.ts",
       "default": "./src/state/links.ts"
@@ -662,6 +666,10 @@
     "./mcp-apps": {
       "types": "./src/mcpApps/host.ts",
       "default": "./src/mcpApps/host.ts"
+    },
+    "./state/arc-history": {
+      "types": "./src/state/arcHistory.ts",
+      "default": "./src/state/arcHistory.ts"
     },
     "./state/groups": {
       "types": "./src/state/groups.ts",

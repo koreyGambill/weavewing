@@ -469,6 +469,11 @@ export type AuthPairingLinkRevokeResult = typeof AuthPairingLinkRevokeResult.Typ
 
 export const AuthClientSessionRevokeResult = Schema.Struct({
   revoked: Schema.Boolean,
+  /**
+   * This server ends every connection the session has open, live pictures and speech included, also
+   * when it was revoked before. Absent from older servers, which may leave some of them running.
+   */
+  endsConnections: Schema.optionalKey(Schema.Literal(true)),
 });
 export type AuthClientSessionRevokeResult = typeof AuthClientSessionRevokeResult.Type;
 
@@ -654,6 +659,7 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   compactTurnItems: Schema.optionalKey(Schema.String),
   dedupeBodies: Schema.optionalKey(Schema.String),
   compactIds: Schema.optionalKey(Schema.String),
+  compactNodes: Schema.optionalKey(Schema.String),
 });
 
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({

@@ -124,6 +124,16 @@ it("Esc in the keybindings search clears the query without closing Settings", as
   expect(onOpenChange).not.toHaveBeenCalled();
 });
 
+it("lists a default for another kind of computer only when searched for", async () => {
+  await using _screen = await render(<KeybindingsSettingsPanel />);
+  // Its two defaults are for a Mac and for every other computer.
+  const entries = page.getByRole("button", { name: /^Edit shortcut for Tool Sidebar: Toggle:/ });
+  await expect.element(entries).toBeVisible();
+  expect(entries.elements()).toHaveLength(1);
+  await page.getByRole("searchbox", { name: "Search keybindings" }).fill("toolSidebar.toggle");
+  await vi.waitFor(() => expect(entries.elements()).toHaveLength(2));
+});
+
 it("re-enables Save when a When editor closes on an expression it could not parse", async () => {
   await using screen = await render(
     <RegistryProvider>

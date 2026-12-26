@@ -17,10 +17,12 @@ import {
   type OrchestrationV2ThreadDetailSnapshot,
   type ThreadPullRequestLink,
 } from "@weave/contracts";
+import { EnvironmentQueryStore } from "@weave/client-runtime/state/query-persistence";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -28,6 +30,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { make } from "./environment-cache-store";
+import * as QueryStore from "./pull-request-cache-store";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -292,6 +295,25 @@ function makeDatabase() {
 }
 
 describe("mobile SQLite environment cache store", () => {
+  it.effect("clears saved answers, such as the arcs and goals, with their environment", () => {
+    const { database } = makeDatabase();
+    const other = EnvironmentId.make("environment-2");
+    return Effect.gen(function* () {
+      const answers = (yield* EnvironmentQueryStore)!;
+      yield* answers.save(ENVIRONMENT_ID, "groups", "goals");
+      yield* answers.save(other, "groups", "other goals");
+      yield* (yield* make()).clear(ENVIRONMENT_ID);
+      expect(yield* answers.load(ENVIRONMENT_ID, "groups")).toEqual(Option.none());
+      expect(yield* answers.load(other, "groups")).toEqual(Option.some("other goals"));
+    }).pipe(
+      Effect.provide(
+        QueryStore.layer.pipe(
+          Layer.provideMerge(Layer.succeed(MobileDatabase.MobileDatabase, database)),
+        ),
+      ),
+    );
+  });
+
   it.effect("loads a V5 record and migrates to V6 on the next save without losing items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();

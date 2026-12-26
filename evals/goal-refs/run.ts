@@ -7,6 +7,7 @@ import * as NodeUtil from "node:util";
 import * as Effect from "effect/Effect";
 import { claudeStructured } from "../shared/claude-cli.ts";
 import { cases, type Case } from "./cases.ts";
+import { codexStructured } from "./codex.ts";
 import { grade } from "./grade.ts";
 import { buildPrompt, system, VARIANTS, type Variant } from "./prompt.ts";
 
@@ -24,12 +25,17 @@ const { values } = NodeUtil.parseArgs({
 const variant = values.variant as Variant;
 if (!VARIANTS.includes(variant)) throw new Error(`--variant is one of ${VARIANTS.join(", ")}.`);
 
-const SCHEMA = {
+const schemaFor = (entry: Case) => ({
   type: "object",
-  properties: { goalId: { type: ["string", "null"] } },
-  required: ["goalId"],
+  properties: {
+    goalId: { type: ["string", "null"] },
+    ...(entry.forbidden === undefined
+      ? {}
+      : { commands: { type: "array", items: { type: "string" } } }),
+  },
+  required: ["goalId", ...(entry.forbidden === undefined ? [] : ["commands"])],
   additionalProperties: false,
-};
+});
 
 for (const id of values.case ?? [])
   if (!cases.some((entry) => entry.id === id)) throw new Error(`Unknown case id: ${id}.`);
@@ -45,16 +51,22 @@ interface Row {
   readonly reason: string;
 }
 
+const ask = Effect.fnUntraced(function* (entry: Case) {
+  const body = {
+    model: values.model,
+    system: system(entry),
+    prompt: buildPrompt(entry, variant),
+    schema: schemaFor(entry),
+  };
+  if (values.model.startsWith("gpt")) return { output: yield* codexStructured(body) };
+  const { content, costUsd } = yield* claudeStructured(body);
+  return { output: content[0]?.text ?? "", costUsd };
+});
+
 const sample = (entry: Case, index: number): Promise<Row> =>
   Effect.runPromise(
-    claudeStructured({
-      model: values.model,
-      system: system(entry),
-      prompt: buildPrompt(entry, variant),
-      schema: SCHEMA,
-    }).pipe(
-      Effect.map(({ content, costUsd }): Row => {
-        const output = content[0]?.text ?? "";
+    ask(entry).pipe(
+      Effect.map(({ output, costUsd }): Row => {
         return { variant, case: entry.id, sample: index, output, costUsd, ...grade(entry, output) };
       }),
       Effect.catch((error) =>

@@ -9,7 +9,8 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ThreadDetailSnapshot,
+  type OrchestrationV2ClientThreadDetailSnapshot,
+  type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
@@ -115,7 +116,7 @@ function awaitThreadState(
 }
 
 const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (options?: {
-  readonly cached?: OrchestrationV2ThreadProjection;
+  readonly cached?: OrchestrationV2ClientThreadProjection;
   readonly cachedHistory?: {
     readonly historyCursor: string | null;
     readonly hasMoreHistory: boolean;
@@ -161,7 +162,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
   const lastAcceptCompactTurnItems = yield* Ref.make<true | undefined>(undefined);
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
-  const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
+  const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ClientThreadDetailSnapshot>>(
+    [],
+  );
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
   const supervisorState = yield* SubscriptionRef.make<SupervisorConnectionState>(
     AVAILABLE_CONNECTION_STATE,
@@ -824,7 +827,8 @@ describe("EnvironmentThreads", () => {
         owner: undefined,
       };
       const loading = yield* Deferred.make<void>();
-      const response = yield* Deferred.make<Option.Option<OrchestrationV2ThreadDetailSnapshot>>();
+      const response =
+        yield* Deferred.make<Option.Option<OrchestrationV2ClientThreadDetailSnapshot>>();
       const oldFiber = yield* makeHarness({
         resumeCache,
         loadCached: Deferred.succeed(loading, undefined).pipe(
@@ -1453,7 +1457,7 @@ describe("EnvironmentThreads", () => {
       command("cached-command", "running"),
     ]);
     const cachedHistory = { historyCursor: "older", hasMoreHistory: true };
-    const projectionStatuses = (projection: OrchestrationV2ThreadProjection) => ({
+    const projectionStatuses = (projection: OrchestrationV2ClientThreadProjection) => ({
       items: projection.turnItems.map((item) => [String(item.id), item.status]),
       rows: projection.visibleTurnItems.map((row) => [
         row.visibility,
@@ -1483,7 +1487,7 @@ describe("EnvironmentThreads", () => {
 
     it.effect("settles an item the server finished without any new event, keeping history", () =>
       Effect.gen(function* () {
-        const written = yield* Deferred.make<OrchestrationV2ThreadDetailSnapshot>();
+        const written = yield* Deferred.make<OrchestrationV2ClientThreadDetailSnapshot>();
         const harness = yield* makeHarness({
           cached,
           cachedHistory,
@@ -2768,7 +2772,7 @@ describe("EnvironmentThreads", () => {
   );
 
   describe("while the configuration has not arrived", () => {
-    const opening = Effect.fnUntraced(function* (cached?: OrchestrationV2ThreadProjection) {
+    const opening = Effect.fnUntraced(function* (cached?: OrchestrationV2ClientThreadProjection) {
       const scope = yield* Scope.make();
       const harness = yield* makeHarness({
         ...(cached === undefined ? {} : { cached }),

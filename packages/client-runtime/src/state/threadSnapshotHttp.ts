@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadDetailSnapshot, ThreadId } from "@weave/contracts";
+import type { OrchestrationV2ClientThreadDetailSnapshot, ThreadId } from "@weave/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
@@ -13,7 +13,7 @@ export type ThreadSnapshotHistoryMeta = {
 export type ThreadSnapshotLoadResult =
   | {
       readonly _tag: "present";
-      readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
+      readonly snapshot: OrchestrationV2ClientThreadDetailSnapshot;
       readonly history?: ThreadSnapshotHistoryMeta;
     }
   | { readonly _tag: "missing" }

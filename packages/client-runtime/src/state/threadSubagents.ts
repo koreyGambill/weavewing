@@ -1,11 +1,14 @@
 import * as DateTime from "effect/DateTime";
-import type { OrchestrationV2Subagent, OrchestrationV2ThreadProjection } from "@weave/contracts";
+import type {
+  OrchestrationV2Subagent,
+  OrchestrationV2ClientThreadProjection,
+} from "@weave/contracts";
 import { copySorted } from "@weave/shared/Array";
 
 import { isActiveSubagentStatus, isTerminalSubagentStatus } from "./subagentRuntime.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
 
-type Projection = OrchestrationV2ThreadProjection;
+type Projection = OrchestrationV2ClientThreadProjection;
 type Subagent = OrchestrationV2Subagent;
 type RunId = Projection["runs"][number]["id"];
 

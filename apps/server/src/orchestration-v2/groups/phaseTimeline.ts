@@ -7,6 +7,8 @@ import type {
   GoalPhaseContributor,
   GoalPhaseKind,
   GoalPhaseResult,
+  GoalPlan,
+  GoalPlannedPhase,
   GoalResultFile,
   Group,
   MessageId,
@@ -15,6 +17,7 @@ import type {
   ScopedThreadRef,
   ThreadQuestion,
 } from "@weave/contracts";
+import { GOAL_PHASE_LABEL } from "@weave/contracts";
 
 /** One turn of a thread that helps with the goal. */
 export interface PhaseRun {
@@ -78,9 +81,19 @@ const time = (at: string) => Date.parse(at);
 
 const sameWords = (text: string) => text.trim().replaceAll(/\s+/g, " ").toLowerCase();
 
-/** What a turn's report is about; a second one about the same replaces the first. */
-export const workOf = ({ kind, subject }: GoalEvidenceReport, runId: RunId) =>
-  `${kind}:${runId}:${sameWords(subject ?? "")}`;
+/**
+ * What a turn's report is about; a second one about the same replaces the first. Without a subject
+ * it is the phase it names, and the usual name of its kind says no more than no name. A subject and
+ * a name in the same words are still two things.
+ */
+export const workOf = ({ kind, subject, name = "" }: GoalEvidenceReport, runId: RunId) => {
+  const usual = sameWords(name) === sameWords(GOAL_PHASE_LABEL[kind]);
+  const about =
+    subject === undefined
+      ? `name:${usual ? "" : sameWords(name)}`
+      : `subject:${sameWords(subject)}`;
+  return `${kind}:${runId}:${about}`;
+};
 
 /**
  * The results that hold. A correction replaces what it corrects, and a turn's second report on the
@@ -102,6 +115,39 @@ export function standingResults(results: readonly PhaseResult[]) {
     results: sorted.filter(({ sequence }) => !replacedBy.has(sequence)),
     replacedBy,
   };
+}
+
+/** What makes a planned phase and a result the same. */
+export const planKey = ({ kind, name }: Pick<GoalPlannedPhase, "kind" | "name">) =>
+  `${kind}:${sameWords(name)}`;
+
+/**
+ * What of a plan has no result yet. A phase leaves it only by a standing result of its kind and name
+ * that was first reported after the plan was made. A check that failed did take place, but any other
+ * work that failed or is partly done is still ahead. A skipped phase shows as skipped in the timeline.
+ */
+export function stillPlanned(plan: GoalPlan, results: readonly PhaseResult[]) {
+  const { results: standing, replacedBy } = standingResults(results);
+  const before = new Set<number>();
+  for (const { sequence, at } of results) {
+    if (time(at) >= time(plan.at)) continue;
+    // Its correction is still about work from before the plan.
+    for (let next: number | undefined = sequence; next !== undefined; next = replacedBy.get(next))
+      before.add(next);
+  }
+  const settled = new Set(
+    standing.flatMap((result) => {
+      const { kind, name, result: outcome } = result.report;
+      const settles =
+        outcome === "skipped" ||
+        (outcome === "failed" && isChecking(kind)) ||
+        (outcome !== "partial" && succeeded(result));
+      return settles && !result.outdated && !before.has(result.sequence)
+        ? [planKey({ kind, name: name ?? GOAL_PHASE_LABEL[kind] })]
+        : [];
+    }),
+  );
+  return plan.phases.filter((phase) => !settled.has(planKey(phase)));
 }
 
 interface NumberedFinding {

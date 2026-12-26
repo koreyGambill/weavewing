@@ -4,7 +4,7 @@ import type {
   CheckpointScopeId,
   MessageId,
   OrchestrationV2CheckpointFileTotals,
-  OrchestrationV2ThreadProjection,
+  OrchestrationV2ClientThreadProjection,
   RunId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
@@ -29,7 +29,7 @@ export interface ThreadCheckpointSummary {
 }
 
 export function deriveThreadCheckpointSummaries(
-  projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "messages">,
+  projection: Pick<OrchestrationV2ClientThreadProjection, "checkpoints" | "messages">,
 ): ReadonlyArray<ThreadCheckpointSummary> {
   let assistantMessageIdsByRun: Map<RunId, MessageId | null | undefined> | undefined;
   let nextMessageIndex = -1;

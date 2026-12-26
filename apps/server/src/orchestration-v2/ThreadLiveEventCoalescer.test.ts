@@ -3,6 +3,7 @@ import {
   MessageId,
   ProjectId,
   ProviderInstanceId,
+  type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2ThreadProjection,
   ThreadId,
   RunId,
@@ -362,7 +363,7 @@ describe("ThreadLiveEventCoalescer", () => {
           updatedAt: now,
         } satisfies OrchestrationV2ThreadProjection;
         const apply = (inputs: ReadonlyArray<ThreadEvent>, partialTimeline: boolean) => {
-          let projection: OrchestrationV2ThreadProjection = emptyProjection;
+          let projection: OrchestrationV2ClientThreadProjection = emptyProjection;
           let latestLocalTurnOrdinal = 0;
           for (const { event } of inputs) {
             const next = applyOrchestrationV2ProjectionEvent(projection, event, {

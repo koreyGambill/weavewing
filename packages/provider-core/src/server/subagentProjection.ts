@@ -390,6 +390,17 @@ export function subagentResultForRun(
   };
 }
 
+/** A finished task's report has yet to reach its lead, and a wake will still bring it. */
+export function subagentReportOnItsWay(
+  task: Pick<OrchestrationV2ThreadProjection["subagents"][number], "completionDelivery">,
+): boolean {
+  const delivery = task.completionDelivery;
+  return (
+    delivery?.state === "claimed" ||
+    (delivery?.state === "pending" && delivery.startFailed === undefined)
+  );
+}
+
 export function subagentHoldsCompletion(
   task: Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">,
 ): boolean {
@@ -397,9 +408,7 @@ export function subagentHoldsCompletion(
     isOrchestrationV2WorkActive(task.status) ||
     // Publishing a child's result precedes scheduling its parent's wake.
     // The parent still owes that follow-up even between those transactions.
-    (task.status !== "idle" &&
-      (task.completionDelivery?.state === "pending" ||
-        task.completionDelivery?.state === "claimed"))
+    (task.status !== "idle" && subagentReportOnItsWay(task))
   );
 }
 

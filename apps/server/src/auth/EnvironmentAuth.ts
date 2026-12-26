@@ -497,6 +497,13 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeSession: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
+    /**
+     * Completes when the session is revoked or expires. Also when that cannot be read, so that a
+     * connection waiting for it ends rather than outlives its session.
+     */
+    readonly awaitSessionEnd: (
+      session: Pick<AuthenticatedSession, "sessionId" | "proofKeyThumbprint">,
+    ) => Effect.Effect<void>;
     readonly listClientSessions: (
       currentSessionId: AuthSessionId,
     ) => Effect.Effect<ReadonlyArray<AuthClientSession>, ServerAuthInternalError>;
@@ -1248,6 +1255,15 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.revokeSession"),
     );
 
+  const awaitSessionEnd: EnvironmentAuth["Service"]["awaitSessionEnd"] = (session) =>
+    sessions
+      .awaitInvalidation(session.sessionId, session.proofKeyThumbprint)
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not follow a session, so its connection ends.", { cause }),
+        ),
+      );
+
   const revokeOtherSessionsExcept = (sessionId: AuthSessionId) =>
     sessions.revokeAllExcept(sessionId).pipe(
       Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })),
@@ -1603,6 +1619,7 @@ export const make = Effect.gen(function* () {
     issueSession,
     listSessions,
     revokeSession,
+    awaitSessionEnd,
     listClientSessions,
     revokeClientSession,
     revokeOtherClientSessions,

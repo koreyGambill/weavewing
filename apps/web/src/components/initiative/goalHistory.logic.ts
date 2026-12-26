@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   GoalCheck,
   GoalDecision,
+  Group,
   GroupHistoryChange,
   GroupHistoryPage,
   GroupTrackerLink,
@@ -39,6 +40,10 @@ export function changedCheckVersions(change: GroupHistoryChange) {
     return before?.version === after.version ? [] : [{ before, after }];
   });
 }
+
+/** A plan as it was written down, whether or not some of it had a result by then. */
+const plannedNames = (group: Group | null) =>
+  group?.plan?.phases.map(({ name }) => name).join(", then ") || null;
 
 function describeCheck(check: GoalCheck) {
   return [
@@ -113,6 +118,23 @@ export function describeGoalActivity(
   const nextPurpose = after?.purpose ?? null;
   if (previousPurpose !== nextPurpose)
     record("What it is for", "Purpose updated", previousPurpose, nextPurpose);
+  const previousPlan = plannedNames(before);
+  const nextPlan = plannedNames(after);
+  const was = before?.plan;
+  const is = after?.plan;
+  const saysYouAsked = is?.decidedBy === "user" && is.at !== was?.at;
+  const isCleared = is?.cleared === true && !was?.cleared;
+  if (previousPlan !== nextPlan || saysYouAsked || isCleared)
+    record(
+      "Planned phases",
+      !nextPlan
+        ? "Plan cleared"
+        : is?.decidedBy === "user"
+          ? "Phases planned, as you asked, its agent says"
+          : "Phases planned",
+      previousPlan,
+      nextPlan,
+    );
   const previousReason = before?.statusReason ?? null;
   const nextReason = after?.statusReason ?? null;
   if (previousReason !== nextReason) {

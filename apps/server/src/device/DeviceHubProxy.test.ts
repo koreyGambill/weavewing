@@ -59,6 +59,7 @@ const fixture = (
                   method: "bearer-access-token",
                   scopes,
                 }),
+          awaitSessionEnd: () => Effect.never,
         }),
       ),
       Layer.provideMerge(
@@ -195,13 +196,24 @@ describe("device hub proxy", () => {
       new Request("http://weave.test/api/device-hub/vendor/serve-sim/helper/udid-1/webrtc/offer", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: '{"type":"offer"}',
+        body: '{"type":"offer","sessionId":"viewer"}',
       }),
     );
     expect(offer.status).toBe(200);
     await offer.text();
     expect(requests).toEqual(["http://hub.test/vendor/serve-sim/helper/udid-1/webrtc/offer"]);
     expect(headers[0]?.["content-type"]).toBe("application/json");
+
+    // Without an id nobody could close the view when its session ends.
+    const unnamed = await handler(
+      new Request("http://weave.test/api/device-hub/vendor/serve-sim/helper/udid-1/webrtc/offer", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"type":"offer"}',
+      }),
+    );
+    expect(unnamed.status).toBe(400);
+    expect(requests).toHaveLength(1);
   });
 
   it("lets a viewer read Android stream capabilities and signal WebRTC with read scope", async () => {

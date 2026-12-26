@@ -4,8 +4,10 @@ import { assert, it } from "@effect/vitest";
 import {
   CodexSettings,
   CommandId,
+  EnvironmentId,
   MessageId,
   ProjectId,
+  type RunId,
   ThreadId,
   type ChatAttachment,
   type OrchestrationV2Command,
@@ -30,6 +32,7 @@ import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { resolveThreadReplyTo } from "../mcp/threadReplyTo.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CodexAdapterV2 from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -211,193 +214,238 @@ const makeScriptedCodex = Effect.gen(function* () {
   return { client, requests, turnIds, completeItem };
 });
 
-const runRewindScenario = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const cwd = yield* checkpointWorkspace("codex-context-rewind");
-  const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
-    "codex-context-rewind",
-  ).pipe(Effect.orDie);
-  const imagePath = resolveAttachmentPath({
-    attachmentsDir: serverConfig.attachmentsDir,
-    attachment,
-  })!;
-  yield* fileSystem.makeDirectory(serverConfig.attachmentsDir, { recursive: true });
-  yield* fileSystem.writeFile(imagePath, imageBytes);
-  const codex = yield* makeScriptedCodex;
-  const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-    instanceId: modelSelection.instanceId,
-    settings,
-    environment: {},
-    clientFactory: { open: () => Effect.succeed(codex.client) },
-    digest: yield* Digest.Digest,
-    fileSystem,
-    idAllocator: yield* IdAllocator.IdAllocatorV2,
-    serverConfig,
-  });
-  return yield* Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    const threads = yield* ThreadManagementService.ThreadManagementService.pipe(
-      Effect.provide(
-        ThreadManagementService.layer.pipe(
-          Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(
-            CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+const runRewindScenario = (options: { readonly twice: boolean }) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* checkpointWorkspace("codex-context-rewind");
+    const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
+      "codex-context-rewind",
+    ).pipe(Effect.orDie);
+    const imagePath = resolveAttachmentPath({
+      attachmentsDir: serverConfig.attachmentsDir,
+      attachment,
+    })!;
+    yield* fileSystem.makeDirectory(serverConfig.attachmentsDir, { recursive: true });
+    yield* fileSystem.writeFile(imagePath, imageBytes);
+    const codex = yield* makeScriptedCodex;
+    const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+      instanceId: modelSelection.instanceId,
+      settings,
+      environment: {},
+      clientFactory: { open: () => Effect.succeed(codex.client) },
+      digest: yield* Digest.Digest,
+      fileSystem,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      serverConfig,
+    });
+    return yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.provide(
+          ThreadManagementService.layer.pipe(
+            Layer.provide(ServerSettings.layerTest()),
+            Layer.provide(
+              CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+            ),
           ),
         ),
-      ),
-    );
-    const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-      orchestrator.streamDomainEvents.pipe(
-        Stream.filter(predicate),
-        Stream.take(1),
-        Stream.runDrain,
-        Effect.forkScoped,
       );
-    const dispatchMessage = (input: {
-      readonly id: string;
-      readonly text: string;
-      readonly dispatchMode: Extract<
-        OrchestrationV2Command,
-        { readonly type: "message.dispatch" }
-      >["dispatchMode"];
-      readonly attachments?: ReadonlyArray<ChatAttachment>;
-    }) =>
-      orchestrator.dispatch({
-        type: "message.dispatch",
-        origin: { kind: "user" },
-        commandId: CommandId.make(input.id),
+      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(predicate),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      const dispatchMessage = (input: {
+        readonly id: string;
+        readonly text: string;
+        readonly fromAgent?: boolean;
+        readonly dispatchMode: Extract<
+          OrchestrationV2Command,
+          { readonly type: "message.dispatch" }
+        >["dispatchMode"];
+        readonly attachments?: ReadonlyArray<ChatAttachment>;
+      }) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: input.fromAgent
+            ? {
+                kind: "thread",
+                event: "message",
+                threadId: ThreadId.make("thread:lead"),
+                environmentId: EnvironmentId.make("environment:lead"),
+                title: "Lead",
+              }
+            : { kind: "user" },
+          commandId: CommandId.make(input.id),
+          threadId,
+          messageId: MessageId.make(input.id),
+          text: input.text,
+          attachments: input.attachments ?? [],
+          dispatchMode: input.dispatchMode,
+          createdBy: input.fromAgent ? "agent" : "user",
+          creationSource: input.fromAgent ? "server" : "web",
+        });
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create"),
         threadId,
-        messageId: MessageId.make(input.id),
-        text: input.text,
-        attachments: input.attachments ?? [],
-        dispatchMode: input.dispatchMode,
+        projectId,
+        title: "Codex context rewind",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
         createdBy: "user",
         creationSource: "web",
       });
+      const running = yield* watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+      yield* dispatchMessage({
+        id: "first",
+        text: prompt,
+        fromAgent: true,
+        attachments: [attachment],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* worker.drain();
+      yield* Fiber.join(running);
+      const rewoundTurn = codex.turnIds[0]!;
 
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create"),
-      threadId,
-      projectId,
-      title: "Codex context rewind",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: cwd,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const running = yield* watch(
-      (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      const lookUp = Effect.fn(function* (turnId: string) {
+        const looked = yield* watch(
+          (event) =>
+            event.type === "turn-item.updated" &&
+            event.payload.type === "command_execution" &&
+            event.payload.status === "completed",
+        );
+        yield* codex.completeItem(turnId, {
+          type: "commandExecution",
+          id: `lookup-${turnId}`,
+          command: "cat tickets.txt",
+          cwd: "/workspace",
+          processId: "42",
+          source: "agent",
+          status: "completed",
+          commandActions: [{ type: "unknown", command: "cat tickets.txt" }],
+          aggregatedOutput: "x".repeat(70_000),
+          exitCode: 0,
+          durationMs: 10,
+        });
+        yield* Fiber.join(looked);
+      });
+      /** Completes the rewind call, which ends the turn, and starts the run that goes on with it. */
+      const goOn = Effect.fn(function* (turnId: string, runId: RunId, nextTurnId: string) {
+        const ended = yield* watch(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === runId &&
+            event.payload.status !== "running" &&
+            event.payload.status !== "starting",
+        );
+        yield* codex.completeItem(turnId, {
+          type: "mcpToolCall",
+          id: `rewind-${turnId}`,
+          server: "weave-direct",
+          tool: "context_rewind_turn",
+          status: "completed",
+          arguments: { summary },
+          result: { content: [{ type: "text", text: "End your turn now." }] },
+        });
+        yield* Fiber.join(ended);
+        yield* worker.drain();
+        const started = yield* watch(
+          (event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running" &&
+            event.payload.nativeTurnRef?.nativeId === nextTurnId,
+        );
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        yield* Fiber.join(started);
+      });
+      yield* lookUp(rewoundTurn);
+
+      // A steer that reaches the turn before the rewind belongs to the message the rewind resends.
+      const parent = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      yield* dispatchMessage({
+        id: "steer",
+        text: steered,
+        dispatchMode: { type: "steer_active", targetRunId: parent.id },
+      });
+      yield* worker.drain();
+
+      const rewound = yield* threads.rewindContext({ threadId, summary }).pipe(Effect.result);
+
+      // A steer after the rewind would be dropped with the turn, so it queues behind the continuation.
+      // A waiting message would also refuse a second rewind.
+      if (!options.twice)
+        yield* dispatchMessage({
+          id: "late",
+          text: lateSteer,
+          dispatchMode: { type: "steer_active", targetRunId: parent.id },
+        });
+      yield* worker.drain();
+      const queued = yield* orchestrator.getThreadProjection(threadId);
+
+      yield* goOn(rewoundTurn, parent.id, "turn-2");
+      if (options.twice) {
+        const continued = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        yield* dispatchMessage({
+          id: "steer-before-rewind",
+          text: "Skip closed tickets.",
+          fromAgent: true,
+          dispatchMode: { type: "steer_active", targetRunId: continued.id },
+        });
+        yield* worker.drain();
+        yield* lookUp("turn-2");
+        yield* threads.rewindContext({ threadId, summary });
+        yield* goOn("turn-2", continued.id, "turn-3");
+        const last = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        yield* dispatchMessage({
+          id: "numbered-steer",
+          text: "Skip closed tickets.",
+          fromAgent: true,
+          dispatchMode: { type: "steer_active", targetRunId: last.id },
+        });
+        yield* worker.drain();
+      }
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      const repliesTo = yield* Effect.forEach(options.twice ? [1, 2, 3, 4, 5] : [1, 2], (n) =>
+        resolveThreadReplyTo(threads, threadId, n),
+      );
+      return { repliesTo, rewound, queued, after, parent, requests: codex.requests, rewoundTurn };
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "codex-context-rewind" },
+          ProviderAdapterRegistry.layerSingle(adapter),
+          { runEffectWorker: false },
+        ),
+      ),
     );
-    yield* dispatchMessage({
-      id: "first",
-      text: prompt,
-      attachments: [attachment],
-      dispatchMode: { type: "start_immediately" },
-    });
-    yield* worker.drain();
-    yield* Fiber.join(running);
-    const rewoundTurn = codex.turnIds[0]!;
-
-    const looked = yield* watch(
-      (event) =>
-        event.type === "turn-item.updated" &&
-        event.payload.type === "command_execution" &&
-        event.payload.status === "completed",
-    );
-    yield* codex.completeItem(rewoundTurn, {
-      type: "commandExecution",
-      id: "lookup",
-      command: "cat tickets.txt",
-      cwd: "/workspace",
-      processId: "42",
-      source: "agent",
-      status: "completed",
-      commandActions: [{ type: "unknown", command: "cat tickets.txt" }],
-      aggregatedOutput: "x".repeat(70_000),
-      exitCode: 0,
-      durationMs: 10,
-    });
-    yield* Fiber.join(looked);
-
-    // A steer that reaches the turn before the rewind belongs to the message the rewind resends.
-    const parent = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-    yield* dispatchMessage({
-      id: "steer",
-      text: steered,
-      dispatchMode: { type: "steer_active", targetRunId: parent.id },
-    });
-    yield* worker.drain();
-
-    const rewound = yield* threads.rewindContext({ threadId, summary }).pipe(Effect.result);
-
-    // A steer after the rewind would be dropped with the turn, so it queues behind the continuation.
-    yield* dispatchMessage({
-      id: "late",
-      text: lateSteer,
-      dispatchMode: { type: "steer_active", targetRunId: parent.id },
-    });
-    yield* worker.drain();
-    const queued = yield* orchestrator.getThreadProjection(threadId);
-
-    const parentEnded = yield* watch(
-      (event) =>
-        event.type === "run.updated" &&
-        event.payload.id === parent.id &&
-        event.payload.status !== "running" &&
-        event.payload.status !== "starting",
-    );
-    yield* codex.completeItem(rewoundTurn, {
-      type: "mcpToolCall",
-      id: "rewind-call",
-      server: "weave-direct",
-      tool: "context_rewind_turn",
-      status: "completed",
-      arguments: { summary },
-      result: { content: [{ type: "text", text: "End your turn now." }] },
-    });
-    yield* Fiber.join(parentEnded);
-    yield* worker.drain();
-    const continuationStarted = yield* watch(
-      (event) =>
-        event.type === "provider-turn.updated" &&
-        event.payload.status === "running" &&
-        event.payload.nativeTurnRef?.nativeId === "turn-2",
-    );
-    yield* orchestrator.resumeQueuedRuns;
-    yield* worker.drain();
-    yield* Fiber.join(continuationStarted);
-    const after = yield* orchestrator.getThreadProjection(threadId);
-    return { rewound, queued, after, parent, requests: codex.requests, rewoundTurn };
   }).pipe(
     Effect.provide(
-      ProviderReplayHarness.layerWithRegistry(
-        { name: "codex-context-rewind" },
-        ProviderAdapterRegistry.layerSingle(adapter),
-        { runEffectWorker: false },
+      Layer.mergeAll(
+        IdAllocator.layer,
+        McpProviderSessions.layer,
+        NodeServices.layer,
+        NodeCrypto.layer,
       ),
     ),
   );
-}).pipe(
-  Effect.provide(
-    Layer.mergeAll(
-      IdAllocator.layer,
-      McpProviderSessions.layer,
-      NodeServices.layer,
-      NodeCrypto.layer,
-    ),
-  ),
-);
 
 it.effect(
   "reverts the rewound Codex turn and resends its message, image and steer before the summary",
   () =>
     Effect.gen(function* () {
-      const { rewound, queued, after, parent, requests, rewoundTurn } = yield* runRewindScenario;
+      const { rewound, queued, after, parent, requests, rewoundTurn, repliesTo } =
+        yield* runRewindScenario({ twice: false });
       assert.equal(rewound._tag, "Success");
 
       // The late steer was declined and queued behind the continuation, each in its own run.
@@ -436,5 +484,39 @@ it.effect(
       assert.include(note, summary);
       assert.lengthOf(resent, sent.length + 2);
       assert.notInclude(JSON.stringify(resent), lateSteer);
+
+      // The resent message keeps its number, and a reply to that number still reaches it.
+      assert.match(String(resent[0]?.text), /<weave_origin n="1" from="thread"/);
+      assert.match(note, /^<weave_origin n="2" from="system"/);
+      assert.deepEqual(repliesTo, [MessageId.make("first"), continuation!.userMessageId]);
     }),
+);
+
+it.effect("keeps every message's number when a turn rewinds twice and is then steered", () =>
+  Effect.gen(function* () {
+    const { after, requests, repliesTo } = yield* runRewindScenario({ twice: true });
+    const [first, second, third] = after.runs;
+    assert.equal(second?.contextRewindOfRunId, first?.id);
+    assert.equal(third?.contextRewindOfRunId, second?.id);
+    const numbersIn = (method: string) =>
+      (
+        requests.findLast((request) => request.method === method)!.params.input as ReadonlyArray<{
+          readonly text?: string;
+        }>
+      ).flatMap(({ text }) => /^<weave_origin n="(\d+)"/.exec(text ?? "")?.[1] ?? []);
+    assert.deepEqual(numbersIn("turn/start"), ["1", "2", "3", "4"]);
+    assert.deepEqual(numbersIn("turn/steer"), ["5"]);
+    // The run that ended with the rewind still lists the message that steered it.
+    assert.deepEqual(second?.inputMessageIds, [
+      second!.userMessageId,
+      MessageId.make("steer-before-rewind"),
+    ]);
+    assert.deepEqual(repliesTo, [
+      MessageId.make("first"),
+      second!.userMessageId,
+      MessageId.make("steer-before-rewind"),
+      third!.userMessageId,
+      MessageId.make("numbered-steer"),
+    ]);
+  }),
 );

@@ -1,6 +1,10 @@
 import type { ChatAttachment } from "@weave/contracts";
 import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@weave/shared/composerContextReferences";
+import { agentFileName } from "@weave/shared/agentFileName";
+import {
+  replaceComposerContextReferences,
+  withAgentFileNames,
+} from "@weave/shared/composerContextReferences";
 import { truncate } from "@weave/shared/String";
 
 import { collectComposerModelMentions } from "../composerModelMentions.ts";
@@ -27,13 +31,17 @@ function modelMentionsAsSlugs(value: string): string {
 
 export function threadTitleTextFromPrompt(value: string): string {
   const imageIds = new Set<string>();
-  const prose = replaceComposerContextReferences(value, (reference) => {
-    if (reference.kind === "image") {
-      imageIds.add(reference.contextId);
-      return "";
-    }
-    return reference.label;
-  });
+  // Agents read titles too.
+  const prose = replaceComposerContextReferences(
+    withAgentFileNames({ text: value }),
+    (reference) => {
+      if (reference.kind === "image") {
+        imageIds.add(reference.contextId);
+        return "";
+      }
+      return reference.label;
+    },
+  );
   return (
     normalizeTitleSeed(modelMentionsAsSlugs(prose)) ||
     (imageIds.size > 0 ? (imageIds.size === 1 ? "Attached image" : "Attached images") : "")
@@ -51,7 +59,7 @@ export function deriveThreadTitleSeed(input: ThreadTitleSeedInput): string {
     return images.length === 1 ? "Attached image" : "Attached images";
   }
 
-  const attachmentName = normalizeTitleSeed(input.attachments[0]?.name ?? "");
+  const attachmentName = normalizeTitleSeed(agentFileName(input.attachments[0]?.name ?? "", 0));
   if (attachmentName.length > 0) {
     return truncate(`File: ${attachmentName}`);
   }

@@ -129,6 +129,7 @@ const PiProviderCapabilitiesV2 = {
     supportsActiveSteering: true,
     supportsSteeringByInterruptRestart: false,
     supportsQueuedMessages: true,
+    replaysEarlierOutput: true,
     terminalStatusQuality: "strong",
   },
   streaming: {

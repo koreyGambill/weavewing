@@ -12,7 +12,10 @@ import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  isOrchestratorCommandRejectedError,
+  OrchestratorRuntimeModeAboveCeilingError,
+} from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
@@ -333,7 +336,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               });
             }
             // The administrator's ceiling refuses the mode; say so rather than "unavailable".
-            if (error._tag === "ThreadLaunchError" && isAboveCeilingError(error.cause)) {
+            if (
+              error._tag === "ThreadLaunchError" &&
+              (isAboveCeilingError(error.cause) ||
+                (isOrchestratorCommandRejectedError(error.cause) &&
+                  error.cause.detail !== undefined))
+            ) {
               return new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message: error.cause.message,

@@ -8,7 +8,12 @@ import {
 import { isDevProxiedPath } from "@weave/shared/devProxy";
 import { injectMcpAppCookieBootstrap, injectMcpAppThemeBootstrap } from "@weave/shared/mcpApp";
 import { decodeOtlpTraceRecords } from "@weave/shared/observability";
-import { AGENT_HTML_SANDBOX, OFFLINE_HTML_CSP } from "@weave/shared/weavewingOutbound";
+import {
+  AGENT_HTML_SANDBOX,
+  FEED_PAGE_CSP,
+  isFeedPageFile,
+  OFFLINE_HTML_CSP,
+} from "@weave/shared/weavewingOutbound";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -68,6 +73,8 @@ const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inlin
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
 // Agent HTML can open without a click, so disallow blocking modals.
 const HTML_CONTENT_SECURITY_POLICY = `${OFFLINE_HTML_CSP}; sandbox ${AGENT_HTML_SANDBOX}`;
+const htmlContentSecurityPolicy = (filePath: string) =>
+  isFeedPageFile(filePath) ? `${FEED_PAGE_CSP}; sandbox` : HTML_CONTENT_SECURITY_POLICY;
 
 // Proxies may strip disposition; force document-capable downloads to octet-stream.
 const DOWNLOAD_MIME_TYPE_PATTERN = /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/;
@@ -127,13 +134,13 @@ export function assetResponseHeaders(
                   ? "text/html; charset=utf-8"
                   : "application/pdf",
               ...(inlineMimeType.toLowerCase() === "text/html"
-                ? { "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY }
+                ? { "Content-Security-Policy": htmlContentSecurityPolicy(filePath) }
                 : {}),
             }
           : lowerPath.endsWith(".html") || lowerPath.endsWith(".htm")
             ? {
                 "Content-Type": "text/html; charset=utf-8",
-                "Content-Security-Policy": HTML_CONTENT_SECURITY_POLICY,
+                "Content-Security-Policy": htmlContentSecurityPolicy(filePath),
               }
             : {}),
     ...(!options?.download && lowerPath.endsWith(".svg")

@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 
 import { handoffCoverage, historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { quotedText } from "@weave/provider-core/server/quotedText";
 import { senderLabel } from "@weave/provider-core/server/turnOriginText";
 import { createOrchestrationV2TurnItemVisibility } from "@weave/shared/orchestrationV2Timeline";
@@ -411,7 +412,7 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message":
       if (item.declinedRequestId !== undefined) return null;
-      return line(senderLabel(item) ?? "User", item.text);
+      return line(senderLabel(item) ?? "User", withAgentFileNames(item));
     case "approval_request": {
       const declined = historicalMessage(item, null);
       if (declined === null) return null;
@@ -514,7 +515,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   const sections = items.flatMap((item) => {
     switch (item.type) {
       case "user_message":
-        return [{ label: "User", body: item.text }];
+        return [{ label: "User", body: withAgentFileNames(item) }];
       case "assistant_message":
         return [{ label: "Assistant", body: item.text }];
       default:

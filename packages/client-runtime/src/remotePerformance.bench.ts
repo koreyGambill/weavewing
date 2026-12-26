@@ -3,6 +3,7 @@ import {
   EventId,
   MessageId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2ThreadProjection,
 } from "@weave/contracts";
 import * as Effect from "effect/Effect";
@@ -125,7 +126,7 @@ describe("remote message replay", () => {
     const name = `apply 200 message updates to ${count} loaded messages`;
     test(name, async ({ bench }) => {
       await bench(name, () => {
-        let current: OrchestrationV2ThreadProjection = loaded;
+        let current: OrchestrationV2ClientThreadProjection = loaded;
         for (let index = 0; index < 200; index += 1) {
           current =
             applyOrchestrationV2ProjectionEvent(current, {

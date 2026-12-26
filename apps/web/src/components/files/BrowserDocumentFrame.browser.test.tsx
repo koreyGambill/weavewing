@@ -76,6 +76,26 @@ describe("HtmlRenderDocument", () => {
     );
   });
 
+  it("hands the page the interface font it may not fetch itself", async () => {
+    const html = injectHtmlRenderBootstrap(
+      `<script>addEventListener("message", () => parent.postMessage({ families: [...document.fonts].map((font) => font.family) }, "*"));</script>`,
+    );
+    using pageUrl = (() => {
+      const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+      return { url, [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+    })();
+    const families: unknown[] = [];
+    const collect = (event: MessageEvent) => families.push(event.data?.families);
+    window.addEventListener("message", collect);
+    using _listener = {
+      [Symbol.dispose]: () => window.removeEventListener("message", collect),
+    };
+    await using _screen = await render(<HtmlRenderDocument src={pageUrl.url} title="Report" />);
+    await vi.waitFor(() =>
+      expect(families).toContainEqual([expect.stringContaining("Inter Variable")]),
+    );
+  });
+
   it("opens a clicked image with the other images of its block in the viewer", async () => {
     const swatch = (color: string) =>
       `data:image/svg+xml,${encodeURIComponent(

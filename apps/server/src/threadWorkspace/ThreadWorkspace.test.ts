@@ -84,6 +84,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
   const turnMessage = {
     current: null as MessageId | null,
     sole: true,
+    correctionRefusal: null as "multiple" | "superseded" | null,
     anchors: [] as Array<string>,
   };
   const fs = yield* FileSystem.FileSystem;
@@ -207,7 +208,21 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
         Effect.sync(() => {
           if (options?.soleSince === undefined) return turnMessage.current;
           turnMessage.anchors.push(options.soleSince);
-          return turnMessage.sole || options.allowEarlierPrompts ? turnMessage.current : null;
+          return turnMessage.sole ? turnMessage.current : null;
+        }),
+      getCurrentCorrectionPrompt: () =>
+        Effect.sync(() => {
+          if (turnMessage.correctionRefusal !== null)
+            return { kind: turnMessage.correctionRefusal };
+          const message = messages.find(({ id }) => id === turnMessage.current);
+          if (message === undefined) return { kind: "missing" as const };
+          return {
+            kind: "current" as const,
+            id: message.id,
+            text: message.text,
+            createdAt: DateTime.formatIso(message.createdAt),
+            attached: message.attachments.length > 0 || (message.context?.records.length ?? 0) > 0,
+          };
         }),
       getThreadRecords: (id) =>
         hooks.beforeRead(id).pipe(
@@ -2779,6 +2794,7 @@ it.effect.each([
   ["Q1", "Actually, q1 should be administrators only."],
   ["Q2", "Sorry, I meant administrators only for Q1."],
   ["Q1", "Correction to Q1: Include auditors too."],
+  ["Q2", "Actually, allow administrators and auditors."],
 ] as const)(
   "preserves a submitted answer when recording a sourced correction through %j",
   ([id, laterText]) =>
@@ -2809,15 +2825,20 @@ it.effect.each([
       h.acceptTurn("original-run");
       const original = yield* h.service.questionGet({ threadId, id: "Q1" });
       expect(original).toMatchObject({ state: "answered", answeredBy: "user" });
-      const source = { ...userMessage("correction", []), text: input.correctionText };
+      const source = {
+        ...userMessage("correction", []),
+        text: input.correctionText,
+        createdAt: DateTime.add(at, { milliseconds: 1 }),
+      };
       h.messages.push(source);
       h.turnMessage.current = source.id;
 
-      h.turnMessage.sole = false;
+      h.turnMessage.correctionRefusal = "multiple";
       expect(yield* h.service.questionUpdate(input, "agent").pipe(Effect.result)).toMatchObject({
         _tag: "Failure",
+        failure: { message: expect.stringContaining("more than one user message") },
       });
-      h.turnMessage.sole = true;
+      h.turnMessage.correctionRefusal = null;
       expect(
         yield* h.service
           .questionUpdate({ ...input, correctionText: "An older message" }, "agent")
@@ -2856,11 +2877,11 @@ it.effect.each([
             .pipe(Effect.result),
         ).toMatchObject({ _tag: "Failure" });
       }
-      h.turnMessage.sole = false;
       h.messages.push(userMessage("intervening", []));
       const later = {
         ...userMessage("later-correction", []),
         text: laterText,
+        createdAt: DateTime.add(at, { milliseconds: 2 }),
       };
       h.messages.push(later);
       h.turnMessage.current = later.id;
@@ -2892,14 +2913,16 @@ it.effect.each([
           _tag: "Failure",
           failure: {
             code: "invalid",
-            message: "The submitted answer's source is unavailable or out of order.",
+            message: expect.stringContaining(
+              "The submitted answer's source is unavailable or out of order.",
+            ),
           },
         });
       }
       h.messages[historyIndex] = source;
       const latest = yield* h.service.questionUpdate({ ...latestInput, id }, "agent");
       expect(latest.correction).toEqual({ id: "Q3", replaced: "Q2" });
-      for (const id of ["Q1", "Q2", "Q3"]) {
+      for (const id of /\bQ1\b/i.test(laterText) ? ["Q1", "Q2", "Q3"] : ["Q2", "Q3"]) {
         const retry = yield* h.service.questionUpdate({ ...latestInput, id }, "agent");
         expect(retry.revision).toBe(latest.revision);
         expect(retry.correction).toEqual(latest.correction);
@@ -2970,7 +2993,10 @@ it.effect.each([
         answers: { Q4: { chosenOptionIds: ["everyone"], notes: "" } },
       });
       const newRevision = redrafted.questions[3]!.answer!.draftRevision!;
-      h.messages.push(userMessage("resubmit", [answerRecord("Q4", newRevision, "Everyone", "")]));
+      h.messages.push({
+        ...userMessage("resubmit", [answerRecord("Q4", newRevision, "Everyone", "")]),
+        createdAt: DateTime.add(at, { milliseconds: 3 }),
+      });
       h.threadRuns.push(threadRun("resubmit-run", "resubmit", "running"));
       h.acceptTurn("resubmit-run");
       expect(yield* h.service.questionGet({ threadId, id: "Q4" })).toMatchObject({
@@ -2978,7 +3004,11 @@ it.effect.each([
         answeredBy: "user",
         sentInMessageId: "resubmit",
       });
-      const afterResubmit = { ...userMessage("after-resubmit", []), text: laterText };
+      const afterResubmit = {
+        ...userMessage("after-resubmit", []),
+        text: laterText,
+        createdAt: DateTime.add(at, { milliseconds: 4 }),
+      };
       h.messages.push(afterResubmit);
       h.turnMessage.current = afterResubmit.id;
       expect(
@@ -2994,6 +3024,101 @@ it.effect.each([
         { id: "Q4", replacedBy: "Q5", sentInMessageId: "resubmit" },
         { id: "Q5", settledFromMessageId: afterResubmit.id },
       ]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["context link", "reused source", "task card"] as const)(
+  "refuses a correction from a %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(at) + 60_000);
+      const h = yield* harness();
+      yield* h.service.questionAsk({
+        threadId,
+        questions: [
+          { prompt: "Who can export?", options: [choice("everyone", "Everyone")] },
+          { prompt: "Who can print?", options: [choice("everyone", "Everyone")] },
+          { prompt: "Review the report", kind: "task" },
+        ],
+      });
+      const drafted = yield* h.service.questionDraft({
+        threadId,
+        answers: {
+          Q1: { chosenOptionIds: ["everyone"], notes: "" },
+          Q2: { chosenOptionIds: ["everyone"], notes: "" },
+          Q3: { chosenOptionIds: ["wont-do"], notes: "" },
+        },
+      });
+      const records = drafted.questions.map((card, index) =>
+        answerRecord(
+          card.id,
+          card.answer!.draftRevision!,
+          index === 2 ? "Won't do" : "Everyone",
+          "",
+        ),
+      );
+      h.messages.push(userMessage("original-answers", records));
+      h.threadRuns.push(threadRun("original-answers-run", "original-answers", "running"));
+      h.acceptTurn("original-answers-run");
+      for (const id of ["Q1", "Q2", "Q3"]) {
+        expect(yield* h.service.questionGet({ threadId, id })).toMatchObject({
+          state: "answered",
+          answeredBy: "user",
+        });
+      }
+
+      const artifact = { ...records[0]!, label: "Only administrators can export" };
+      const source = {
+        ...userMessage("source", scenario === "context link" ? [artifact] : []),
+        createdAt: DateTime.add(at, { milliseconds: 1 }),
+        ...(scenario === "context link"
+          ? {}
+          : {
+              text:
+                scenario === "task card"
+                  ? "The report review is complete."
+                  : "Only administrators should be able to export or print.",
+            }),
+      };
+      h.messages.push(source);
+      h.turnMessage.current = source.id;
+      const correct = (id: string, text = source.text) =>
+        h.service.questionUpdate(
+          {
+            threadId,
+            id,
+            state: "answered",
+            correctionText: text,
+            answer: {
+              notes:
+                scenario === "task card"
+                  ? "The review is complete."
+                  : "Restrict access to administrators.",
+              ...(scenario === "task card" ? { chosenOptionIds: ["done"] } : {}),
+            },
+          },
+          "agent",
+        );
+      if (scenario === "context link") {
+        expect((yield* correct("Q1").pipe(Effect.flip)).message).toContain("no changed answer");
+        const text = `Limit export to administrators. ${source.text}`;
+        h.messages[1] = { ...source, text };
+        const corrected = yield* correct("Q1", text);
+        expect(corrected.questions.at(-1)).toMatchObject({
+          settledFromMessageId: source.id,
+          correctionSourceHasAttachments: true,
+        });
+        expect(corrected.correction).toMatchObject({ sourceHasAttachments: true });
+      } else if (scenario === "reused source") {
+        yield* correct("Q1");
+        expect((yield* correct("Q2").pipe(Effect.flip)).message).toContain(
+          "already recorded on another card",
+        );
+      } else {
+        expect((yield* correct("Q3").pipe(Effect.flip)).message).toContain(
+          "change or reopen the task on its card",
+        );
+      }
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
@@ -4510,6 +4635,27 @@ it.effect("records the user's Got it, dismissal and restore without a turn or me
     expect(
       yield* h.service.updateFlag({ threadId, id: "F9", action: "receive" }).pipe(Effect.flip),
     ).toMatchObject({ code: "not_found" });
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("withdraws a tracked question that steered a run once that run is rolled back", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* Effect.forkScoped(h.service.followQuestionDeliveries);
+    const steer = trackedMessage("steer");
+    yield* h.service.recordTrackedMessages(threadId, [steer], true);
+    yield* Queue.clear(h.changed);
+    yield* Queue.offer(h.domainEvents, {
+      type: "run.updated",
+      threadId,
+      payload: threadRun("r1", "u1", "rolled_back", {
+        inputMessageIds: [MessageId.make("u1"), steer.id],
+      }),
+    } as unknown as OrchestrationV2DomainEvent);
+    yield* Queue.take(h.changed);
+    expect((yield* h.service.get({ threadId })).asks).toMatchObject([
+      { id: "A1", state: "withdrawn", withdrawnBecause: "rollback" },
+    ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

@@ -25,8 +25,10 @@ import {
   type AssignmentThread,
 } from "./goalRuntime.ts";
 import {
+  goalBroken,
   goalFinished,
   goalReason,
+  goalSettled,
   goalStale,
   goalStop,
   type GoalStopShell,
@@ -460,7 +462,7 @@ export function goalsAsks(
   return [
     ...new Map(
       rows
-        .filter(({ goal }) => !goalFinished(goal.status))
+        .filter(({ goal }) => !goalSettled(goal))
         .flatMap((row) => goalAsks(row, context))
         .map((ask) => [ask.id, ask]),
     ).values(),
@@ -530,6 +532,7 @@ function standing(
   asks: readonly GoalAsk[],
   [first]: readonly GoalWorker[],
 ): WorkStatus {
+  if (goalBroken(goal)) return "broken";
   if (goal.status === "done" || goal.status === "dropped") return goal.status;
   if (asks.length > 0 || status.kind === "marked") return "needs you";
   if (goal.status === "blocked" || goal.status === "paused") return goal.status;
@@ -714,7 +717,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
     failed,
     required,
     mixed: checksDiffer(checks),
-    parts: { done: parts.filter((part) => part.status === "done").length, total: parts.length },
+    parts: { done: parts.filter(goalSettled).length, total: parts.length },
     /** Nothing at all is recorded, which one line says better than three. */
     blank:
       !closed &&

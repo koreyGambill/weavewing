@@ -66,7 +66,8 @@ const formattedDocumentPolicy = {
   ],
 };
 
-const markupPolicy = {
+/** HTML, SVG and styles without scripts, links, forms or anything that loads or navigates. */
+export const documentMarkupPolicy = {
   USE_PROFILES: { html: true, svg: true, svgFilters: true },
   FORCE_BODY: true,
   ADD_TAGS: ["style"],
@@ -87,7 +88,7 @@ const markupPolicy = {
 
 export function sanitizeDocumentHtml(source: string, markup = false): string {
   const fragment = DOMPurify.sanitize(source, {
-    ...(markup ? markupPolicy : formattedDocumentPolicy),
+    ...(markup ? documentMarkupPolicy : formattedDocumentPolicy),
     RETURN_DOM_FRAGMENT: true,
   });
   const imageSource = markup
@@ -97,7 +98,8 @@ export function sanitizeDocumentHtml(source: string, markup = false): string {
     if (!imageSource.test(image.getAttribute("src") ?? "")) image.remove();
     image.removeAttribute("srcset");
   }
-  const container = document.createElement("div");
+  // In the parser's own inert document: moved into the app's, media in the markup would load.
+  const container = fragment.ownerDocument.createElement("div");
   container.append(fragment);
   return container.innerHTML;
 }

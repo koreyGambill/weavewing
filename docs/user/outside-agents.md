@@ -184,7 +184,8 @@ What the sign-in can do:
 - It sees only `weave_channel_post`. Every other tool is refused, and posting to
   a channel outside its list fails with an error that names the ones it may use.
 - Its posts carry the name you gave the code, never one the agent picks, and
-  show **via feed grant** beside it. A channel its first post creates is named
+  show **Outside** beside it. They are text only: a page is
+  refused. A channel its first post creates is named
   by its slug, and a failure it reports shows as a warning, never an urgent alert.
 - It may post 30 times an hour across its channels, within each channel's own
   limits and the usual size limits on a post.
