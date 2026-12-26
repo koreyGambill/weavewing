@@ -2434,6 +2434,19 @@ code {
   overflow-wrap: break-word;
 }
 
+/* In a narrow chat, fitting the lane would break most cells into many short lines. Columns
+   take their natural width up to a cap and the table scrolls, as in the phone app. */
+@container chat-canvas (max-width: 40rem) {
+  .chat-markdown table {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .chat-markdown :is(th, td) {
+    max-width: 15rem;
+  }
+}
+
 /* Formula cells keep their natural width and scroll with the table. */
 .chat-markdown :is(th, td):has([data-markdown-math]) {
   max-width: none;
