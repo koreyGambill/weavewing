@@ -472,8 +472,9 @@ export function useThreadLinkRows(
   }
   const linkRows: LinkRow[] = [
     ...tickets.map(({ key: ticket, mentionedAt }): LinkRow => {
-      const state = linkStates.stateOf(ticket);
-      const url = state?.url;
+      const known = linkStates.titledStateOf(ticket);
+      const state = linkStates.liveStateOf(ticket);
+      const url = known?.url;
       return {
         key: `ticket:${ticket}`,
         kind: "ticket",
@@ -486,7 +487,7 @@ export function useThreadLinkRows(
             <MiddleTruncate value={ticket} />
           </span>
         ),
-        title: state?.title,
+        title: known?.title,
         added: mentionedAt,
         state: (
           <Badge
@@ -498,16 +499,16 @@ export function useThreadLinkRows(
             {state?.label ?? (linkStates.checking(ticket) ? "Checking…" : "Unavailable")}
           </Badge>
         ),
-        search: [state?.title, state?.label, state?.url],
-        copyText: [ticket, state?.label, state?.url].filter(Boolean).join(" "),
+        search: [known?.title, state?.label, known?.url],
+        copyText: [ticket, state?.label, known?.url].filter(Boolean).join(" "),
         copyValue: ticket,
         copyLabel: "Copy ticket ID",
         menu: (
           <>
             <MenuItem onClick={() => copy(ticket, `ticket:${ticket}`)}>Copy ticket ID</MenuItem>
             {url ? <MenuItem onClick={() => copy(url)}>Copy link</MenuItem> : null}
-            {state?.title ? (
-              <MenuItem onClick={() => copy(`${ticket} ${state.title}`)}>
+            {known?.title ? (
+              <MenuItem onClick={() => copy(`${ticket} ${known.title}`)}>
                 Copy ID and title
               </MenuItem>
             ) : null}

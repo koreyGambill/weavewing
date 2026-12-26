@@ -615,7 +615,15 @@ it("lists a thread's tickets in Library while the tracker is still being asked a
     Effect.succeed({
       ...emptyWorkspace,
       threadId: input.threadId,
-      items: linkedChecklist(thread).items,
+      items: linkedChecklist(thread, [
+        {
+          type: "ticket",
+          target: "BW-1",
+          state: "unknown",
+          label: "Remembered title",
+          title: "Remembered title",
+        },
+      ]).items,
     } satisfies ThreadWorkspace),
   );
   using _list = answerRpc(WS_METHODS.threadListRead, () =>
@@ -642,6 +650,7 @@ it("lists a thread's tickets in Library while the tracker is still being asked a
   // Only the checklist's own ticket is looked up; a mentioned one never gets a state.
   const row = (key: string) => library.getByRole("row", { name: new RegExp(`^${key}\\b`) });
   await expect.element(row("BW-1").getByText("Checking…")).toBeVisible();
+  await expect.element(row("BW-1").getByText("Remembered title")).toBeVisible();
   await expect.element(row("BW-77").getByText("Unavailable")).toBeVisible();
   Deferred.doneUnsafe(release, Effect.void);
   await expect.element(library.getByText("Shipped")).toBeVisible();

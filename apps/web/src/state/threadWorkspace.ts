@@ -34,8 +34,8 @@ export const threadListSavedRead = createEnvironmentRpcQueryAtomFamily(connectio
 });
 /**
  * The states of the links on `items`, from the live list the Checklist polls. The workspace carries
- * only what the server remembers of a ticket, which stands in until the live answer. Reads nothing
- * while no item links anything.
+ * only the title the server remembers of a ticket, which stands in until the live answer. Reads
+ * nothing while no item links anything.
  */
 export function useLinkStates(
   threadRef: ScopedThreadRef,
@@ -49,15 +49,20 @@ export function useLinkStates(
         })
       : null,
   );
-  const live = query.data?.[0]?.items ?? [];
-  const states = [...live, ...items].flatMap((item) => item.linkStates ?? []);
+  const live = query.data?.[0]?.items.flatMap((item) => item.linkStates ?? []) ?? [];
+  const states = [...live, ...items.flatMap((item) => item.linkStates ?? [])];
+  const liveStateOf = (target: string) => live.find((state) => state.target === target);
   return {
     stateOf: (target: string) => states.find((state) => state.target === target),
+    liveStateOf,
+    /** Its title and address, which a live answer lacks while the tracker is unreachable. */
+    titledStateOf: (target: string) =>
+      states.find((state) => state.target === target && state.title !== undefined),
     /** Whether a lookup of this link is still to answer; one no item links is never looked up. */
     checking: (target: string) =>
       query.error === null &&
       items.some((item) => item.links.some((link) => link.target === target)) &&
-      !states.some((state) => state.target === target),
+      liveStateOf(target) === undefined,
   };
 }
 /**

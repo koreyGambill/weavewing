@@ -892,7 +892,7 @@ it.effect("requires handed_off while a ticket is open and reads its live state",
     // Nothing was looked up yet, and the workspace does not go and ask.
     expect((yield* saved)?.linkStates).toBeUndefined();
     expect((yield* listed)?.linkStates?.[0]?.state).toBe("open");
-    const remembered = [{ target: "BW-1", state: "open", label: "active", title: "Sample ticket" }];
+    const remembered = [{ target: "BW-1", state: "unknown", label: "Sample ticket" }];
     expect((yield* saved)?.linkStates).toMatchObject(remembered);
     h.closeTicket();
     expect((yield* saved)?.linkStates).toMatchObject(remembered);

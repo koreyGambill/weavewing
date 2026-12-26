@@ -1451,7 +1451,8 @@ const make = Effect.gen(function* () {
     const sentNotes = questionSentNotes(records.messages, records.runs, records.accepted);
     return { ...workspace, sentNotes, ...freshness };
   }, lock.withPermit);
-  // Clients that do not ask `listRead` for live link states show what this server last learned.
+  // Clients that do not ask `listRead` for live link states show a ticket's title. The state this
+  // server last saw may be out of date, so it stays out.
   const withKnownTickets = Effect.fn("ThreadWorkspace.withKnownTickets")(function* (
     workspace: Workspace,
   ) {
@@ -1459,9 +1460,21 @@ const make = Effect.gen(function* () {
       Effect.forEach(
         item.links.filter((link) => link.type === "ticket"),
         (link) =>
-          tracker
-            .lastKnown(link.target)
-            .pipe(Effect.map((ticket) => (ticket === null ? [] : [ticketState(link, ticket)]))),
+          tracker.lastKnown(link.target).pipe(
+            Effect.map((ticket) =>
+              ticket === null
+                ? []
+                : [
+                    {
+                      ...link,
+                      state: "unknown" as const,
+                      label: ticket.title,
+                      title: ticket.title,
+                      url: ticket.url,
+                    },
+                  ],
+            ),
+          ),
       ).pipe(
         Effect.map((states) => {
           const linkStates = states.flat();
