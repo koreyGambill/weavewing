@@ -1,3 +1,4 @@
+import { STANDARD_APPROVAL_OPTIONS } from "@weave/shared/waitingApprovals";
 import type {
   RunId,
   EnvironmentId,
@@ -111,6 +112,7 @@ export interface ThreadPendingApproval {
 export type ThreadApprovalStatus =
   | "waiting"
   | "approved"
+  | "always-allowed"
   | "discussion-queued"
   | "discussing"
   | "discussed"
@@ -311,9 +313,10 @@ function approvalStatus(
   }
   switch (request.decision) {
     case "accept":
-    case "acceptForSession":
     case "acceptAlways":
       return "approved";
+    case "acceptForSession":
+      return "always-allowed";
     case "decline":
       return "declined";
     case "cancel":
@@ -326,6 +329,7 @@ function approvalStatus(
 export const APPROVAL_STATUS_COPY = {
   waiting: { label: "Waiting", help: "The agent is paused until you answer." },
   approved: { label: "Approved", help: "You approved this." },
+  "always-allowed": { label: "Always allowed", help: "You approved this and more like it." },
   "discussion-queued": {
     label: "Discussion queued",
     help: "It did not run. Your question goes to the agent as your next message once its current turn ends.",
@@ -360,24 +364,54 @@ export const APPROVAL_KIND_COPY = {
 export const APPROVAL_DISCUSS_HELP =
   "Ask the agent to explain this before you decide. It does not run, and the agent asks again if it still needs it.";
 
-export const APPROVAL_ANSWER_HELP: Partial<Record<ProviderApprovalDecision, string>> = {
+const APPROVAL_ANSWER_HELP: Partial<Record<ProviderApprovalDecision, string>> = {
   accept: "Let the agent do this once.",
   decline: "Refuse it. The agent carries on without it.",
 };
 
-const DEFAULT_APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
-  { decision: "accept", label: "Approve" },
-  { decision: "decline", label: "Decline" },
-  { decision: "acceptForSession", label: "Always allow this session" },
-  { decision: "cancel", label: "Cancel" },
-];
+const grantText = ({ allows, lasts }: ProviderApprovalOption) =>
+  allows === undefined ? undefined : [allows, lasts].filter(Boolean).join(" ");
+
+/** What an answer does, for its tooltip or spoken hint: a warning first, then what it allows. */
+export function approvalAnswerHelp(option: ProviderApprovalOption): string | undefined {
+  return (
+    [option.warning, grantText(option)].filter(Boolean).join(" ") ||
+    APPROVAL_ANSWER_HELP[option.decision]
+  );
+}
+
+/** Each standing answer a card offers with what it allows and until when, to read before choosing. */
+export function approvalGrantNotes(approval: Pick<ThreadPendingApproval, "options">) {
+  return (approval.options ?? []).flatMap((option) => {
+    const text = grantText(option);
+    return text === undefined ? [] : [{ label: option.label, text }];
+  });
+}
+
+/** What the user allowed with a standing answer, where the provider says. */
+export function approvalGrantedText(
+  status: ThreadApprovalStatus | undefined,
+  options: ReadonlyArray<ProviderApprovalOption> | undefined,
+): string | undefined {
+  if (status !== "always-allowed") return undefined;
+  const granted = options?.find((option) => option.decision === "acceptForSession");
+  return granted && grantText(granted);
+}
+
+/** What an approval's status means, for its tooltip or spoken label. */
+export function approvalStatusHelp(
+  status: ThreadApprovalStatus,
+  options: ReadonlyArray<ProviderApprovalOption> | undefined,
+): string {
+  return approvalGrantedText(status, options) ?? APPROVAL_STATUS_COPY[status].help;
+}
 
 /**
  * Splits an approval's answers into its buttons and its overflow menu: Approve and Decline, then
  * any answer the provider marks prominent, are buttons; the rest go in the menu.
  */
 export function approvalAnswers(approval: Pick<ThreadPendingApproval, "options">) {
-  const options = approval.options ?? DEFAULT_APPROVAL_OPTIONS;
+  const options = approval.options ?? STANDARD_APPROVAL_OPTIONS;
   const approve = options.find((option) => option.decision === "accept");
   const decline = options.find((option) => option.decision === "decline");
   const isButton = (option: ProviderApprovalOption) =>

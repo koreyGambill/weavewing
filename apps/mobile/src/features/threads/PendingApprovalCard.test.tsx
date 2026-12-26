@@ -45,6 +45,7 @@ function setup(
   supportsDiscuss: boolean,
   status: ThreadApprovalStatus = "waiting",
   answer: Awaited<ReturnType<ApprovalResponder>> = undefined,
+  options?: PendingApproval["options"],
 ) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const onRespond = vi.fn<ApprovalResponder>(async () => answer);
@@ -55,6 +56,7 @@ function setup(
     detail: "rm -rf build",
     responseCapability: "live",
     ...(supportsDiscuss ? { supportsDiscuss: true } : {}),
+    ...(options ? { options } : {}),
   };
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -139,4 +141,19 @@ it("keeps the Discuss question when the answer is refused", async () => {
 
   expect(screen.onRespond).toHaveBeenCalledWith("request-1", "discuss", "Is it tracked?");
   expect(screen.note()).toBe("Is it tracked?");
+});
+
+it("shows what always allowing covers without opening the menu it sits in", () => {
+  const card = setup(false, "waiting", undefined, [
+    { decision: "accept", label: "Approve" },
+    {
+      decision: "acceptForSession",
+      label: "Always allow this session",
+      allows: "Allows every file edit.",
+      lasts: "Lasts until the agent's process ends.",
+    },
+  ]);
+  expect(card.text()).toContain(
+    "Always allow this session: Allows every file edit. Lasts until the agent's process ends.",
+  );
 });

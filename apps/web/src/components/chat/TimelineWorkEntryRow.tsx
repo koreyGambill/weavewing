@@ -1,3 +1,4 @@
+import { approvalGrantedText } from "@weave/client-runtime/state/thread-requests";
 import { outgoingWeaveMessageLabel } from "@weave/client-runtime/weaveToolSummary";
 import { ApprovalStatusBadge } from "./ApprovalCard";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
@@ -287,6 +288,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const approvalStatus =
     failureItem?.type === "approval_request"
       ? ctx.approvalStatuses.get(failureItem.requestId)
+      : undefined;
+  const granted =
+    failureItem?.type === "approval_request"
+      ? approvalGrantedText(approvalStatus, failureItem.options)
       : undefined;
   if (failureItem?.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
@@ -581,7 +586,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       trailing={
         <>
-          {approvalStatus ? <ApprovalStatusBadge status={approvalStatus} /> : null}
+          {approvalStatus && failureItem?.type === "approval_request" ? (
+            <ApprovalStatusBadge status={approvalStatus} options={failureItem.options} />
+          ) : null}
           {createdThread ? (
             <button
               type="button"
@@ -646,6 +653,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             maxHeightRem={16}
             onImageExpand={expandImage}
           />
+        </WorkLogDetails>
+      ) : null}
+      {expanded && granted ? (
+        <WorkLogDetails>
+          <p className="text-sm text-muted-foreground">{granted}</p>
         </WorkLogDetails>
       ) : null}
       {expanded && workEntry.questionAnswer ? (
