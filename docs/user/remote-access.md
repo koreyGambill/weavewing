@@ -366,8 +366,9 @@ running is left alone.
 Each desktop app keeps one session on the host for its SSH connection and reuses
 it when it reconnects. Remove sessions you no longer use from the host's access
 list: expand it under **Settings → Environments**. On a headless host, use
-`weavewing auth session list` and `weavewing auth session revoke <id>`. A desktop that can
-still sign in over SSH pairs again on its next connect.
+`weavewing auth session list` and `weavewing auth session revoke <id>`. Revoking also closes the
+connections the session has open; if the running server doesn't answer, the command says so and
+fails. A desktop that can still sign in over SSH pairs again on its next connect.
 
 Antigravity's Google sign-in finishes with a pasted code, so it works from any device; see
 [Antigravity sign-in](./providers-antigravity.md#sign-in).

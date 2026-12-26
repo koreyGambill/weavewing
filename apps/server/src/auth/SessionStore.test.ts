@@ -166,6 +166,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
+  it.effect("ends the open connections of a session that another process revoked before", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const repository = yield* AuthSessions.AuthSessionRepository;
+      const client = yield* sessions.issue({ subject: "client" });
+      const open = yield* sessions
+        .awaitInvalidation(client.sessionId)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* repository.revoke({
+        sessionId: client.sessionId,
+        revokedAt: yield* DateTime.now,
+      });
+      expect(yield* sessions.revoke(client.sessionId)).toBe(false);
+      yield* Fiber.join(open);
+    }).pipe(Effect.scoped, Effect.provide(layerSessionStore())),
+  );
+
   it.effect("moves an extending session's expiry out on use, past its issued lifetime", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
