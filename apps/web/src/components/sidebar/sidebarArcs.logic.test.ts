@@ -23,6 +23,7 @@ import {
   sidebarArcSummary,
   sidebarFolderStatus,
   type SidebarArcThread,
+  nextNeedingKey,
   sidebarThreadNeed,
 } from "./sidebarArcs.logic";
 
@@ -700,6 +701,36 @@ describe("what a row says it needs", () => {
         waitingCounts: { question: 3, qa: 0, task: 0 },
       }),
     ).toEqual({ tone: "ask", text: "Pick a color", more: 2 });
+  });
+
+  it("shows a provider's first question and counts the others, but no secret card's words", () => {
+    const asks = (request: object) =>
+      need({ hasPendingUserInput: true, source: { pendingRuntimeRequest: request } }, "input");
+    expect(asks({ kind: "user_input", action: "Which color fits?", moreQuestions: 2 })).toEqual({
+      tone: "ask",
+      text: "Which color fits?",
+      more: 2,
+    });
+    expect(asks({ kind: "user_input" })).toMatchObject({
+      text: "Waiting for your answer",
+      more: 0,
+    });
+    expect(asks({ kind: "user_input", userOnly: true, action: "Paste the key" })).toMatchObject({
+      text: "Waiting for your answer",
+    });
+  });
+
+  it("steps to the next thread in need, starting over, and to the open one last", () => {
+    const keys = ["a", "b", "c", "d"];
+    const next = (current: string | null, ...needing: string[]) =>
+      nextNeedingKey(keys, current, (key) => needing.includes(key));
+    expect(next("a", "a", "b", "d")).toBe("b");
+    expect(next("b", "a", "b", "d")).toBe("d");
+    expect(next("d", "a", "b", "d")).toBe("a");
+    expect(next("b", "b")).toBe("b");
+    expect(next(null, "c")).toBe("c");
+    expect(next("elsewhere", "a", "c")).toBe("a");
+    expect(next("a")).toBeNull();
   });
 
   it("says what to approve in the words of the approval's card", () => {

@@ -134,6 +134,9 @@ import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSortedProjectGroups, useUnsortedProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
+import { registerCommands } from "../shortcuts/dispatcher";
+import { useLiveShellEnvironments } from "./initiative/state";
+import { registerNextWaiting } from "./waiting/threadList/nextWaitingCommand";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
 import { waitingCardsEnvironmentIdsAtom } from "../state/threadQuestions";
@@ -155,11 +158,13 @@ import {
   type SidebarGroupChange,
   sidebarRowPlaces,
   moveSidebarEntries,
+  nextNeedingKey,
   placeShownEntries,
   resolveSidebarEntryDrop,
   sidebarArcsOf,
   sidebarAreasOf,
   sidebarEntryThreads,
+  sidebarThreadNeed,
   type SidebarArc,
   type SidebarDropBlock,
   type SidebarEntry,
@@ -261,6 +266,8 @@ import {
   sortPinnedThreadsForSidebar,
   sortWorkingThreadsBySend,
   useSnoozeWakeClock,
+  resolveSidebarRowStatus,
+  resolveThreadLastVisitedAt,
   threadShortcutContext,
   useThreadJumpHintsVisible,
   type SidebarListItem,
@@ -1106,6 +1113,15 @@ function useSidebarThreads(input: {
     ),
     orderedThreadKeys: [...new Set(orderedThreads.map(threadShellKey))],
     traversalThreadKeys: [...new Set(traversalThreads.map(threadShellKey))],
+    // Closed groups count too, where they sit. Snoozed and settled threads are put away.
+    needOrder: [
+      ...new Map(
+        [
+          ...pinnedThreads,
+          ...containers.flatMap(({ hiddenThreads, threads }) => [...threads, ...hiddenThreads]),
+        ].map((thread) => [threadShellKey(thread), thread] as const),
+      ),
+    ],
     threadByKey: new Map(
       traversalThreads.map((thread) => [threadShellKey(thread), thread] as const),
     ),
@@ -2211,6 +2227,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     familyDepthByKey,
     orderedThreadKeys,
     traversalThreadKeys,
+    needOrder,
     threadByKey,
     settledThreadKeys,
     snoozedThreadKeys,
@@ -3183,6 +3200,60 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       openThreadQuestions(scopeThreadRef(thread.environmentId, thread.id), true);
     }
   });
+  const liveEnvironments = useLiveShellEnvironments();
+  const openNextNeed = useStableCallback(() => {
+    const visited = useUiStateStore.getState().threadLastVisitedAtById;
+    const threadsInOrder = new Map(needOrder);
+    const key = nextNeedingKey(
+      [...threadsInOrder.keys()],
+      readRouteThreadKey(router),
+      (candidate) => {
+        const thread = threadsInOrder.get(candidate)!;
+        const seen = {
+          ...thread,
+          lastVisitedAt: resolveThreadLastVisitedAt(thread.lastVisitedAt, visited[candidate]),
+        };
+        return (
+          liveEnvironments.has(thread.environmentId) &&
+          sidebarThreadNeed(
+            seen,
+            resolveSidebarRowStatus(seen),
+            waitingCardsEnvironments.has(thread.environmentId),
+          ) !== null
+        );
+      },
+    );
+    if (key === null || key === readRouteThreadKey(router)) {
+      toastManager.add({
+        type: "info",
+        title:
+          key !== null
+            ? "Only this thread needs you"
+            : isFiltered
+              ? "Nothing in this filtered list needs you"
+              : "Nothing needs you right now",
+        timeout: 2000,
+      });
+      if (isMobile) setOpenMobile(false);
+      return;
+    }
+    openArcNeed(threadsInOrder.get(key)!);
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers this list's step to the next thread in need for the shortcut and the command palette
+  useEffect(() => {
+    const stopStep = registerNextWaiting(openNextNeed);
+    const stopCommand = registerCommands({
+      "waiting.next": (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openNextNeed();
+      },
+    });
+    return () => {
+      stopStep();
+      stopCommand();
+    };
+  }, [openNextNeed]);
   const handleArcContextMenu = useStableCallback(
     (arc: SidebarArc<EnvironmentThreadShell>, position: { x: number; y: number }) => {
       const api = readLocalApi();

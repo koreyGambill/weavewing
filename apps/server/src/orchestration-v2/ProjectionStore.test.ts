@@ -9324,6 +9324,49 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
       }
 
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-question:item"),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("item:projection-shell-question"),
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "user_input_request",
+          requestId,
+          questions: ["Which color\nfits?", "Which size?", "Which font?"].map((question) => ({
+            id: question,
+            header: "Look",
+            question,
+            options: [],
+          })),
+        },
+      });
+      for (const questionShell of [
+        (yield* projectionStore.getShellSnapshot()).threads.find((row) => row.id === threadId)!,
+        ProjectionStore.threadShellFromProjection(
+          yield* projectionStore.getThreadProjection(threadId),
+        ),
+      ]) {
+        assert.equal(questionShell.pendingRuntimeRequest?.action, "Which color fits?");
+        assert.equal(questionShell.pendingRuntimeRequest?.moreQuestions, 2);
+      }
+
       const approvalId = RuntimeRequestId.make("request:projection-shell-approval");
       const approvalNodeId = NodeId.make("node:projection-shell-approval");
       const approval = {

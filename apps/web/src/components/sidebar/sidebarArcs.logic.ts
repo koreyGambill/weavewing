@@ -843,10 +843,32 @@ export function sidebarThreadNeed(
       .join(", ");
     return { tone: "ask", text, more: 0 };
   }
-  if (status === "input") return { tone: "ask", text: "Waiting for your answer", more: 0 };
+  if (status === "input") {
+    // A helper's or side chat's question shows its words on its own row, and a secret card never.
+    const request = thread.hasPendingUserInput ? thread.source?.pendingRuntimeRequest : undefined;
+    const asked = request?.userOnly === true ? undefined : request?.action;
+    return {
+      tone: "ask",
+      text: asked ?? "Waiting for your answer",
+      more: asked === undefined ? 0 : (request?.moreQuestions ?? 0),
+    };
+  }
   if (status === "failed") return { tone: "fail", text: "Stopped on an error", more: 0 };
   if (status === "limited") return { tone: "limit", text: "Hit a usage limit", more: 0 };
   return null;
+}
+
+/**
+ * The next of `keys` in list order that `needs` the user, starting over at the end. The current
+ * one comes last, so it is the answer only when nothing else needs them.
+ */
+export function nextNeedingKey(
+  keys: readonly string[],
+  current: string | null,
+  needs: (key: string) => boolean,
+): string | null {
+  const from = current === null ? 0 : keys.indexOf(current) + 1;
+  return [...keys.slice(from), ...keys.slice(0, from)].find(needs) ?? null;
 }
 
 /** The need to show for a closed arc, and how many of its threads have one. */

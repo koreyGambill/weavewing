@@ -72,6 +72,7 @@ import {
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
+import { registerThreadListOpener } from "./waiting/threadList/nextWaitingCommand";
 import {
   SelectedToolSignalsHost,
   ThreadToolsAttentionDot,
@@ -309,7 +310,12 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar, isMobile } = useSidebar();
+  const { toggleSidebar, isMobile, setOpenMobile } = useSidebar();
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- registers the opener the "next thread that needs you" command uses at phone width
+  useEffect(
+    () => (isMobile ? registerThreadListOpener(() => setOpenMobile(true)) : undefined),
+    [isMobile, setOpenMobile],
+  );
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const toolsAttention = useThreadToolsAttention();
