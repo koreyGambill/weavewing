@@ -299,6 +299,9 @@ function observeAssistantCitationSource({
       }
       activation.scrolled = true;
       request.onComplete();
+      // Rows above can still fill in, such as question cards; the list would hold its first
+      // visible row and push this one away. The reader's own scrolling lets go of it.
+      list?.anchorVisibleContent({ key: itemKey });
       if (!range) {
         toastManager.add({
           type: "warning",

@@ -49,6 +49,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { openChangeThreadFolder } from "~/components/chat/changeThreadFolderDialogState";
+import { messageRevealNavigation } from "~/lib/assistantCitationNavigation";
 import { AppRoot } from "~/AppRoot";
 import appCss from "~/index.css?inline";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -2132,8 +2133,8 @@ async function openTimelineAtEnd(threads: ReadonlyArray<{ readonly id: ThreadId 
 }
 
 /** Starts a run in the thread; each call to the result grows its answer to that many lines. */
-async function startAnswer(threadId: ThreadId) {
-  const active = runningRun(threadId, `${threadId}-new`, 7, `${threadId}-new-user`);
+async function startAnswer(threadId: ThreadId, userMessageId = `${threadId}-new-user`) {
+  const active = runningRun(threadId, `${threadId}-new`, 7, userMessageId);
   await act(() => emitThreadEvent(threadId, { type: "run.created", payload: active }));
   return async (...lengths: ReadonlyArray<number>) => {
     for (const lines of lengths) {
@@ -2162,6 +2163,51 @@ it("unfolding a long message at the end moves nothing, and folding it follows ne
   await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(2));
   const grow = await startAnswer(thread.id);
   await grow(20, 40, 60);
+});
+
+it.each([
+  ["Scroll to end", 0],
+  ["a sent message", 4],
+  ["a sent message", null],
+] as const)("%s follows the next answer (after a jump to answer %s)", async (how, jump) => {
+  const thread = threadWithHistory(`after-jump-${how.replaceAll(" ", "-")}-${jump}`, 6);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using app = await openTimelineAtEnd([thread]);
+  if (jump !== null) {
+    const target = MessageId.make(`${thread.id}-assistant-${jump}`);
+    await act(() =>
+      app.router.navigate(messageRevealNavigation(ENVIRONMENT_ID, thread.id, target)),
+    );
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+        `Answer ${jump}`,
+      ),
+    );
+    expect(timelineFromEnd()).toBeGreaterThan(50);
+  }
+
+  let sent = `${thread.id}-new-user`;
+  if (how === "Scroll to end") {
+    await page.getByRole("button", { name: /^Scroll to end/ }).click();
+    await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(2));
+  } else {
+    await userEvent.click(page.getByTestId("composer-editor"));
+    await userEvent.keyboard("Next question{Enter}");
+    await vi.waitFor(() => {
+      const command = dispatchedCommands().find(({ type }) => type === "message.dispatch");
+      expect(command).toBeDefined();
+      sent = (command as { readonly messageId: string }).messageId;
+    });
+  }
+  const grow = await startAnswer(thread.id, sent);
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: userItem(thread.id, RunId.make(`${thread.id}-new`), sent, 99, "Next question"),
+    }),
+  );
+  await expect.element(page.getByText("Next question", { exact: true })).toBeInViewport();
+  await grow(5, 20, 40, 60);
 });
 
 it("opening a comment at the end still follows the next answer", async () => {
