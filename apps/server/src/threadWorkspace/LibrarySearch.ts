@@ -385,7 +385,7 @@ const make = Effect.gen(function* () {
     return new Map(rows.flat().map((row) => [row.id, row]));
   });
 
-  /** Documents and pages older than `before`, back to `until`: a few more than fit, if there are. */
+  /** Documents and pages older than `before`, back to `until`; `more` if some did not fit. */
   const madeItems = Effect.fn("LibrarySearch.madeItems")(function* (
     kinds: ReadonlySet<LibraryKind>,
     query: string,
@@ -413,7 +413,8 @@ const make = Effect.gen(function* () {
         const thread = threads.get(item.threadId);
         if (thread === undefined) continue;
         // A page never ends between two of the same time.
-        if (entries.length > limit && entries.at(-1)?.at !== item.at) return entries;
+        if (entries.length > limit && entries.at(-1)?.at !== item.at)
+          return { entries, more: true };
         const threadTitle = thread.title.toLowerCase();
         if (!words.every((word) => item.text.includes(word) || threadTitle.includes(word)))
           continue;
@@ -430,7 +431,7 @@ const make = Effect.gen(function* () {
         });
       }
     }
-    return entries;
+    return { entries, more: false };
   });
 
   /** The matches among the next mentions older than `after`, and the last one looked at if more follow. */
@@ -514,7 +515,9 @@ const make = Effect.gen(function* () {
       );
       // Only as far back as the mentions: the next ones may belong before anything older.
       const until = end?.at ?? "";
-      const made = wantsMade ? yield* madeItems(kinds, query, after?.at ?? null, until, limit) : [];
+      const { entries: made, more } = wantsMade
+        ? yield* madeItems(kinds, query, after?.at ?? null, until, limit)
+        : { entries: [], more: false };
       const entries: LibraryEntry[] = [];
       let cursor: Cursor | null = null;
       let madeUsed = 0;
@@ -535,7 +538,7 @@ const make = Effect.gen(function* () {
           cursor = { at: mention.entry.at, id: mention.id };
         }
       }
-      if (madeUsed === made.length && foundUsed === found.length)
+      if (madeUsed === made.length && foundUsed === found.length && !more)
         cursor = end === null ? null : { at: end.at, id: end.id };
       return {
         entries,

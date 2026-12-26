@@ -232,6 +232,19 @@ describe("LibrarySearch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("goes on past a page that ends with several documents of the same time", () =>
+    Effect.gen(function* () {
+      yield* addThread("beta");
+      for (const [n, minute] of [3, 3, 2, 1].entries())
+        yield* addPage(`beta-${uuid(n)}-html`, `<h1>Page ${n}</h1>`, minute);
+      const pages = yield* pagesOf({ kinds: ["page"], limit: 1 });
+      assert.deepEqual(
+        pages.map(({ entries }) => entries.map(({ title }) => title).toSorted()),
+        [["Page 0", "Page 1"], ["Page 2"], ["Page 3"]],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("finds what a plain full search finds, however few mentions a request looks at", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
