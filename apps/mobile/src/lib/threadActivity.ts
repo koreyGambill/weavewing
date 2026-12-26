@@ -2757,6 +2757,11 @@ export function buildThreadFeed(
   const attemptByRootNodeId = new Map(
     (options?.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
   );
+  // An earlier page brings items without their nodes; a run's only attempt is still theirs.
+  const onlyAttemptByRunId = new Map<RunId, OrchestrationV2RunAttempt | null>();
+  for (const attempt of options?.attempts ?? []) {
+    onlyAttemptByRunId.set(attempt.runId, onlyAttemptByRunId.has(attempt.runId) ? null : attempt);
+  }
   const nodeById = new Map((options?.nodes ?? []).map((node) => [node.id, node] as const));
   const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
     if (item.nodeId === null || item.runId === null) return null;
@@ -2767,11 +2772,7 @@ export function buildThreadFeed(
       const directAttempt = attemptByRootNodeId.get(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt.id;
       const node = nodeById.get(nodeId);
-      if (node === undefined) {
-        // An earlier page brings items without their nodes; a run's only attempt is still theirs.
-        const ofRun = (options?.attempts ?? []).filter((attempt) => attempt.runId === item.runId);
-        return ofRun.length === 1 ? ofRun[0]!.id : null;
-      }
+      if (node === undefined) return onlyAttemptByRunId.get(item.runId)?.id ?? null;
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt.id;
       nodeId = node.parentNodeId;
