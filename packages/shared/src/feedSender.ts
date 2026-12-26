@@ -23,7 +23,10 @@ const visibleName = (name: string) =>
  * name of this machine's own, so such a name is left out instead of repeated as if it were true.
  */
 export const recordedSenderName = (post: Pick<ChannelPost, "author" | "origin">) => {
-  if (post.author.kind !== "system" || post.origin === "here") return post.author.id;
+  if (post.author.kind !== "system") return post.author.id;
+  // Trusted only on a post from here: a program could sign in as a reminder's id.
+  if (post.origin === "here")
+    return post.author.id.startsWith("bookmark:") ? "Your reminder" : post.author.id;
   const name = cleanSenderName(post.author.id);
   return name === "" || (post.origin === undefined && OWN_NAMES.test(visibleName(post.author.id)))
     ? "Unknown sender"
