@@ -82,8 +82,9 @@ export function turnInputMessageIds<
 }
 
 /**
- * Whether a message joined the run while it worked and is not in the run's list. Older versions
- * dropped such messages from a finished run, although its agent had read them under a number.
+ * Whether a numbered message joined the run while it worked and is not in the run's list. Older
+ * versions dropped such messages from a finished run, although its agent had read them. One without
+ * a number, such as the user's note on a declined request, shifts nothing.
  */
 export const lacksSteeredMessage = (
   run: Pick<OrchestrationV2Run, "id" | "userMessageId" | "inputMessageIds">,
@@ -95,7 +96,8 @@ export const lacksSteeredMessage = (
       item.runId === run.id &&
       (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
       item.messageId !== run.userMessageId &&
-      !run.inputMessageIds?.includes(item.messageId),
+      !run.inputMessageIds?.includes(item.messageId) &&
+      numberedTurnOrigins([item]).length > 0,
   );
 
 /** The messages in order, or undefined when one is missing, which would shift later numbers. */

@@ -636,8 +636,9 @@ export interface ProjectionStoreV2Shape {
   /** Whether the thread's agent ever used a tool. Weavewing preparing its workspace is not one. */
   readonly hasToolUse: (threadId: ThreadId) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /**
-   * Whether the run's agent wrote or ran anything, which proves that it read the run's prompt. A
-   * provider turn does not: most adapters record theirs before they send the prompt.
+   * Whether the run shows anything its agent wrote or ran. That proves that the agent read the run's
+   * prompt, except where the provider `replaysEarlierOutput`. A recorded provider turn is no proof
+   * on any provider: most adapters record theirs before they send the prompt.
    */
   readonly hasAgentOutput: (
     threadId: ThreadId,

@@ -18464,6 +18464,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  /** Unknown for a provider that is gone, so its reports are rather named twice than lost. */
+  const outputProvesPromptRead = (providerInstanceId: OrchestrationV2Run["providerInstanceId"]) =>
+    providerAdapters.get(providerInstanceId).pipe(
+      Effect.flatMap((adapter) => adapter.getCapabilities()),
+      Effect.map(({ turns }) => turns.replaysEarlierOutput !== true),
+      Effect.orElseSucceed(() => false),
+    );
+
   const finalizeCompletionMessage = Effect.fn("Orchestrator.finalizeCompletionMessage")(function* (
     threadId: ThreadId,
     runId: RunId,
@@ -18517,7 +18525,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A run that ended before its agent did anything may have shown its reports to nobody.
     const accepted =
       deliveryRun.status === "completed" ||
-      (yield* projectionStore.hasAgentOutput(threadId, runId));
+      ((yield* outputProvesPromptRead(deliveryRun.providerInstanceId)) &&
+        (yield* projectionStore.hasAgentOutput(threadId, runId)));
     const settledDelivery =
       deliveryRun.status === "cancelled" && cohort.disposition === "open"
         ? { state: "pending" as const, observedByRunId: null }

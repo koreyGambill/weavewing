@@ -77,6 +77,17 @@ it.effect.each([
     numbers: [],
   },
   {
+    turn: "restarted, after the user wrote why they declined a request",
+    runs: [
+      run("1", "cancelled", { ...batch, note: MessageId.make("declined") }),
+      run("2", "running", {
+        restartContinuationOfRunId: "1",
+        inputMessageIds: [MessageId.make("from-2"), MessageId.make("steer")],
+      }),
+    ],
+    numbers: ["asked", "also", "steer"],
+  },
+  {
     turn: "rewound, with a message missing",
     runs: [
       run("1", "completed", {
@@ -102,18 +113,22 @@ it.effect.each([
               filter?.runIds?.includes(id) ||
               (filter?.runStatuses as ReadonlyArray<string> | undefined)?.includes(status),
           ),
-          turnItems: runs.flatMap((candidate) =>
-            "dropped" in candidate && filter?.turnItemRunIds?.includes(candidate.id)
-              ? [
-                  {
-                    type: "user_message",
-                    inputIntent: "steer",
-                    runId: candidate.id,
-                    messageId: candidate.dropped,
-                  },
-                ]
-              : [],
-          ),
+          turnItems: runs.flatMap((candidate) => {
+            if (!filter?.turnItemRunIds?.includes(candidate.id)) return [];
+            const steer = {
+              type: "user_message",
+              inputIntent: "steer",
+              runId: candidate.id,
+              text: "Do it",
+            };
+            return [
+              ...("dropped" in candidate
+                ? [{ ...steer, messageId: candidate.dropped, origin: { kind: "thread" } }]
+                : []),
+              // The note on a declined request is stored as a steer without a sender.
+              ...("note" in candidate ? [{ ...steer, messageId: candidate.note }] : []),
+            ];
+          }),
           messages: (filter?.messageIds ?? [])
             .filter((id) => id !== "gone")
             .map((id) => ({

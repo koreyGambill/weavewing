@@ -133,11 +133,29 @@ const providerInstance = {
   textGeneration: {} as ProviderInstance["textGeneration"],
 } satisfies ProviderInstance;
 
+/** Like Pi, OpenCode and Muse: a new turn can first show what ran before its prompt. */
+const replayingInstanceId = ProviderInstanceId.make("replaying");
+const replayingInstance = {
+  ...providerInstance,
+  instanceId: replayingInstanceId,
+  orchestrationAdapter: {
+    ...orchestrationAdapter,
+    instanceId: replayingInstanceId,
+    getCapabilities: () =>
+      Effect.succeed({
+        ...CodexProviderCapabilitiesV2,
+        turns: { ...CodexProviderCapabilitiesV2.turns, replaysEarlierOutput: true },
+      }),
+  },
+} satisfies ProviderInstance;
+
 const layerTestProviderInstanceRegistry = Layer.succeed(
   ProviderInstanceRegistry.ProviderInstanceRegistry,
   {
     getInstance: (instanceId) =>
-      Effect.succeed(instanceId === providerInstance.instanceId ? providerInstance : undefined),
+      Effect.succeed(
+        [providerInstance, replayingInstance].find((item) => item.instanceId === instanceId),
+      ),
     listInstances: Effect.succeed([providerInstance]),
     listUnavailable: Effect.succeed([]),
     streamChanges: Stream.empty,
@@ -4495,6 +4513,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       // Claude and most others record their turn before they send the prompt.
       { reached: "a provider turn", sibling: false },
       { reached: "an answer", sibling: false },
+      // Where earlier output can show up in the new turn, only a completed run is proof.
+      { reached: "replayed output", sibling: false },
     ] as const)(
       "a wake whose run failed closes its reports only if its agent did something: $reached, new sibling: $sibling",
       ({ reached, sibling }) =>
@@ -4539,8 +4559,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           const failWake = (runId: RunId, ordinal: number) =>
             Effect.gen(function* () {
               const delivery = (yield* cohort).delivery!;
-              const wake = (status: "running" | "failed") =>
-                runEvent({
+              const wake = (status: "running" | "failed") => {
+                const event = runEvent({
                   threadId,
                   runId,
                   ordinal,
@@ -4548,6 +4568,13 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                   userMessageId: delivery.messageId,
                   now,
                 });
+                return reached === "replayed output"
+                  ? {
+                      ...event,
+                      payload: { ...event.payload, providerInstanceId: replayingInstanceId },
+                    }
+                  : event;
+              };
               yield* sink.write({
                 events: [
                   wake("running"),
@@ -4625,7 +4652,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                   ],
                 });
               }
-              if (accepted) {
+              if (accepted || reached === "replayed output") {
                 yield* sink.write({
                   events: [
                     {
