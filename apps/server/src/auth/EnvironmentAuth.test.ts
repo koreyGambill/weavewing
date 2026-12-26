@@ -824,11 +824,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
 
           const refused: Array<string> = [];
           for (let i = 0; i < 6; i++) refused.push(yield* outcome(revoked.token, "192.0.2.41"));
-          expect(refused).toEqual([...Array(5).fill("invalid_credential"), "backoff"]);
+          expect(refused).toEqual([...Array(5).fill("revoked_credential"), "backoff"]);
         }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
-    it.effect("reports an expired session only for a signed, known, unrevoked credential", () =>
+    it.effect("names an expired or revoked session only for a signed, known credential", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
@@ -900,6 +900,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           http: {
             expired: yield* http(expiring.token),
             forged: yield* http(forged),
+            forgedRevoked: yield* http(`${revoked.token.split(".")[0]}.${signature}`),
             badSignature: yield* http(`${payload}.${"A".repeat(signature?.length ?? 43)}`),
             revoked: yield* http(revoked.token),
             removedRow: yield* http(removed.token),
@@ -925,8 +926,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           http: {
             expired: "expired_credential",
             forged: "invalid_credential",
+            forgedRevoked: "invalid_credential",
             badSignature: "invalid_credential",
-            revoked: "invalid_credential",
+            revoked: "revoked_credential",
             removedRow: "invalid_credential",
             dpopBoundWithoutProof: "expired_credential",
             foreignOriginCookie: "invalid_credential",
@@ -934,9 +936,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           upgrade: {
             expiredBearer: "expired_credential",
             forgedBearer: "invalid_credential",
-            revokedBearer: "invalid_credential",
+            revokedBearer: "revoked_credential",
             expiredSessionTicket: "expired_credential",
-            revokedSessionTicket: "invalid_credential",
+            revokedSessionTicket: "revoked_credential",
             // A ticket is minted per connection; its own expiry says nothing about the session.
             expiredTicket: "invalid_credential",
           },

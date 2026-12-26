@@ -74,6 +74,8 @@ export const ConnectionBlockedReason = Schema.Literals([
   "authentication",
   // The environment signed this device's session and it has expired; pairing again restores it.
   "session-expired",
+  // Someone removed this device's access there; only pairing with a new code restores it.
+  "access-removed",
   "configuration",
   "permission",
   "unsupported",
@@ -85,7 +87,7 @@ export type ConnectionBlockedReason = typeof ConnectionBlockedReason.Type;
 
 /** The environment refused this device's credential, so only new credentials can reconnect it. */
 export function isCredentialRejectedReason(reason: string | undefined): boolean {
-  return reason === "authentication" || reason === "session-expired";
+  return reason === "authentication" || reason === "session-expired" || reason === "access-removed";
 }
 
 /** A part of the path to an environment: this device, or the app on the host. */

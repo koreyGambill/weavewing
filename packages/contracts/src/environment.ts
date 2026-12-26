@@ -62,6 +62,8 @@ export const WEAVE_WIRE_LITERALS_CAPABILITY = "weaveWireLiterals";
  * HTTP requests declare it in the same `clientCapabilities` query parameter as the socket.
  */
 export const EXPIRED_CREDENTIAL_REASON_CAPABILITY = "expiredCredentialReason";
+/** As above for the `revoked_credential` reason. */
+export const REVOKED_CREDENTIAL_REASON_CAPABILITY = "revokedCredentialReason";
 
 export const ExecutionEnvironmentPlatformOs = Schema.Literals([
   "darwin",

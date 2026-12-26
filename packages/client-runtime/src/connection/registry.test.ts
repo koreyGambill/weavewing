@@ -1067,7 +1067,7 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
-  it.effect.each(["authentication", "session-expired"] as const)(
+  it.effect.each(["authentication", "session-expired", "access-removed"] as const)(
     "a replaced platform bearer wakes a supervisor blocked on the old one (%s)",
     (reason) =>
       Effect.gen(function* () {

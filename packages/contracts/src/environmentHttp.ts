@@ -117,14 +117,16 @@ export const EnvironmentRequestInvalidReason = Schema.Literals([
 export type EnvironmentRequestInvalidReason = typeof EnvironmentRequestInvalidReason.Type;
 
 /**
- * `expired_credential` means a credential this environment signed has expired; anything forged,
- * unknown or revoked reads `invalid_credential`. Only clients that declare
- * `EXPIRED_CREDENTIAL_REASON_CAPABILITY` receive it.
+ * `expired_credential` means a credential this environment signed has expired, and
+ * `revoked_credential` that its access was removed; anything forged or unknown reads
+ * `invalid_credential`. Only clients that declare `EXPIRED_CREDENTIAL_REASON_CAPABILITY` or
+ * `REVOKED_CREDENTIAL_REASON_CAPABILITY` receive the one it names.
  */
 export const EnvironmentAuthInvalidReason = Schema.Literals([
   "missing_credential",
   "invalid_credential",
   "expired_credential",
+  "revoked_credential",
 ]);
 export type EnvironmentAuthInvalidReason = typeof EnvironmentAuthInvalidReason.Type;
 

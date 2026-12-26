@@ -44,12 +44,19 @@ export function mapRemoteEnvironmentError(
             traceId: error.traceId,
             hop: "server",
           })
-        : new ConnectionBlockedError({
-            reason: "authentication",
-            detail: "The environment credential is invalid.",
-            traceId: error.traceId,
-            hop: "server",
-          });
+        : error.reason === "revoked_credential"
+          ? new ConnectionBlockedError({
+              reason: "access-removed",
+              detail: "This device's access was removed. Pair it again with a new code.",
+              traceId: error.traceId,
+              hop: "server",
+            })
+          : new ConnectionBlockedError({
+              reason: "authentication",
+              detail: "The environment credential is invalid.",
+              traceId: error.traceId,
+              hop: "server",
+            });
     case "EnvironmentTooManyAttemptsError":
       return new ConnectionTransientError({
         reason: "too-many-attempts",
