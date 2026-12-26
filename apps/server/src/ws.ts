@@ -1,6 +1,7 @@
 import * as HttpObservability from "@weave/shared/httpObservability";
 import * as ContextRecords from "./threadInsights/ContextRecords.ts";
 import * as ThreadMarks from "./threadWorkspace/ThreadMarks.ts";
+import * as LibrarySearch from "./threadWorkspace/LibrarySearch.ts";
 import * as LinkIndex from "./threadWorkspace/LinkIndex.ts";
 import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
@@ -1639,6 +1640,7 @@ export const layerWsRpc = (
       const threadWorkspace = yield* ThreadWorkspace.ThreadWorkspace;
       const threadMarks = yield* ThreadMarks.ThreadMarks;
       const linkIndex = yield* LinkIndex.LinkIndex;
+      const library = yield* LibrarySearch.LibrarySearch;
       const contextRecords = yield* ContextRecords.ContextRecords;
       const threadInsights = yield* ThreadInsights.ThreadInsights;
       const defaultContext = yield* DefaultContext.DefaultContext;
@@ -3397,6 +3399,7 @@ export const layerWsRpc = (
         [WS_METHODS.threadMarksGet]: (input) => threadMarks.get(input),
         [WS_METHODS.linksSearch]: (input) => linkIndex.search(input),
         [WS_METHODS.linksOccurrences]: (input) => linkIndex.occurrences(input),
+        [WS_METHODS.librarySearch]: (input) => library.search(input),
         [WS_METHODS.threadInsightsGet]: (input) => threadInsights.get(input),
         [WS_METHODS.threadContextGet]: (input) => contextRecords.get(input),
         [WS_METHODS.threadDefaultContextGet]: (input) => defaultContext.preview(input),

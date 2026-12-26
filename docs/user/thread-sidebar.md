@@ -239,9 +239,10 @@ The thread's views open in the side panel on the right:
   across threads. A snoozed thread's items leave the badge
   and the every-thread lists until it wakes; turn on **Show snoozed threads** in
   the filter to list them. You can then pick a snoozed thread in that filter.
-- **Library** has two tabs. **Links** collects files, web links, tickets, pull
+- **Library** has three tabs. **Links** collects files, web links, tickets, pull
   requests and related threads. **Artifacts** holds documents agents publish
-  and the questions attached to them.
+  and the questions attached to them. **Everything** finds something an agent made
+  in any thread.
 - **Context** has five tabs. **Thread** holds history and
   handoff controls, usage and the context window. **Brief** edits the thread brief;
   your draft stays in memory when you switch tabs or follow a source. Save it before
@@ -758,6 +759,18 @@ An artifact opens on its latest version. Use **Older**, **Newer** and **Latest**
 to navigate its versions. Answer the questions in a Markdown artifact's latest
 version, tap **Save answers**, then **Add to composer** and send your message.
 Earlier versions are read only.
+
+To find something without knowing its thread, open **Everything**, or run **Find something an agent
+made** from the command palette. It searches the artifacts, rendered pages, pictures, files and web
+links of all threads on every connected computer, newest first. Artifacts and pages are also found by their text
+and their thread's name; pictures, files and links by their path or address. Files and links that only
+a subagent or side chat mentioned are left out. A result opens over the list, which keeps your search
+and your place in it. A file from another thread opens the conversation that mentioned it. Use the
+speech bubble on a row to see a picture, file or link where it was mentioned, or to open the thread
+an artifact or page belongs to. A computer that
+is offline or needs an update is named above the results. Results that arrive after you
+start using the list do not move it: a line above it counts them, and **Show** puts them in their
+places. The phone app does not have this search yet.
 
 ### Marks
 

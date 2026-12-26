@@ -24,6 +24,7 @@ import { useGlobalViewEnvironmentId } from "../views/globalViewEnvironment";
 import { viewDefinition } from "../views/viewRegistry";
 import { bitwingAvailable } from "../state/bitwing";
 import { channelsAtom } from "../state/channels";
+import { openLibrarySearch } from "./library/librarySearchStore";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { openChangeThreadFolder } from "./chat/changeThreadFolderDialogState";
 import { changeThreadFolder } from "../state/xwingEnvironments";
@@ -2380,6 +2381,14 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         useThreadContextSidebarStore.getState().show("links");
       },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:library-everything",
+      title: "Find something an agent made",
+      searchTerms: ["library", "search", "artifacts", "pictures", "pages", "files", "links"],
+      icon: <library.icon className={ITEM_ICON_CLASS} />,
+      run: async () => openLibrarySearch(),
     });
     actionItems.push({
       kind: "action",

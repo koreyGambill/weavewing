@@ -57,6 +57,8 @@ export class LinkIndex extends Context.Service<
      * then messages queued since. Returns once nothing is left.
      */
     readonly catchUp: Effect.Effect<void, SqlError.SqlError>;
+    /** Whether history is still being indexed, not counting messages that just settled. */
+    readonly isBackfilling: Effect.Effect<boolean, SqlError.SqlError>;
   }
 >()("weave/threadWorkspace/LinkIndex") {}
 
@@ -668,7 +670,15 @@ const make = Effect.gen(function* () {
     readSnapshot,
   );
 
-  return LinkIndex.of({ search, occurrences, catchUp });
+  return LinkIndex.of({
+    search,
+    occurrences,
+    catchUp,
+    isBackfilling: readState.pipe(
+      Effect.map((state) => state.version !== EXTRACTOR_VERSION || state.backfillAfter !== null),
+      NodeSqliteClient.readOnly,
+    ),
+  });
 });
 
 export const layer = Layer.effect(LinkIndex, make);

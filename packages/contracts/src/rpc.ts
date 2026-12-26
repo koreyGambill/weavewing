@@ -57,6 +57,7 @@ import {
   LinksSearchInput,
   LinksSearchResult,
 } from "./links.ts";
+import { LibraryError, LibrarySearchInput, LibrarySearchResult } from "./library.ts";
 import {
   ThreadInsights,
   ThreadInsightsGetInput,
@@ -692,6 +693,7 @@ export const WS_METHODS = {
   threadMarksGet: "threadMarks.get",
   linksSearch: "links.search",
   linksOccurrences: "links.occurrences",
+  librarySearch: "library.search",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -1926,6 +1928,12 @@ const WsLinksOccurrencesRpc = Rpc.make(WS_METHODS.linksOccurrences, {
   payload: LinksOccurrencesInput,
   success: LinksOccurrencesResult,
   error: Schema.Union([LinksError, EnvironmentAuthorizationError]),
+});
+
+const WsLibrarySearchRpc = Rpc.make(WS_METHODS.librarySearch, {
+  payload: LibrarySearchInput,
+  success: LibrarySearchResult,
+  error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
 });
 
 const WsThreadContextGetRpc = Rpc.make(WS_METHODS.threadContextGet, {
@@ -3418,6 +3426,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadMarksGetRpc,
   WsLinksSearchRpc,
   WsLinksOccurrencesRpc,
+  WsLibrarySearchRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,

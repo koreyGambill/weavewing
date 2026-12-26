@@ -189,6 +189,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    * `threadMarks.get`; older servers ignore that flag and return every mark.
    */
   linksIndex: Schema.optionalKey(Schema.Boolean),
+  /** Serves `library.search`. */
+  librarySearch: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.getWingTools` and `server.refreshWingTools`. */
   wingTools: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.installWingTool` and `server.removeWingTool`. */
