@@ -1089,8 +1089,7 @@ describe("composerDraftStore in several windows", () => {
         modules,
         prompts: () =>
           modules.map(
-            (module) =>
-              module.useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt,
+            (module) => module.useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt,
           ),
         settle: async () => {
           await vi.advanceTimersByTimeAsync(300);
@@ -1104,10 +1103,10 @@ describe("composerDraftStore in several windows", () => {
     }
   }
 
-  it("follows a change, then empties and says so when one of three windows sends", async () => {
+  it("follows a change unless it typed itself, and empties everywhere when one of three sends", async () => {
     await withWindows(3, async ({ modules, prompts, settle }) => {
       const [first, second, third] = modules as [DraftModule, DraftModule, DraftModule];
-      const cleared = [second, third].map((module) => {
+      const cleared = [first, second].map((module) => {
         const listener = vi.fn();
         module.subscribeComposerDraftClearedElsewhere(listener);
         return listener;
@@ -1118,10 +1117,10 @@ describe("composerDraftStore in several windows", () => {
 
       third.useComposerDraftStore.getState().setPrompt(threadRef, "ship it now");
       await settle();
-      expect(prompts()).toEqual(["ship it now", "ship it now", "ship it now"]);
+      expect(prompts()).toEqual(["ship it", "ship it now", "ship it now"]);
 
       // What a send does to the draft.
-      first.useComposerDraftStore.getState().clearComposerContent(threadRef);
+      third.useComposerDraftStore.getState().clearComposerContent(threadRef);
       await settle();
       expect(prompts()).toEqual([undefined, undefined, undefined]);
       for (const listener of cleared) {
@@ -1141,6 +1140,7 @@ describe("composerDraftStore in several windows", () => {
       const [first] = modules as [DraftModule, DraftModule];
       first.useComposerDraftStore.getState().setPrompt(threadRef, "never mind");
       await settle();
+      expect(prompts()[1]).toBe("never mind");
       first.useComposerDraftStore.getState().setPrompt(threadRef, "");
       await settle();
       expect(prompts()[1] ?? "").toBe("");
@@ -1164,6 +1164,43 @@ describe("composerDraftStore in several windows", () => {
       expect(prompts()[1]).toBe("ship it, but check first");
     });
   });
+
+  it.each([
+    { does: "saves its older version", prompt: "an older thought", saved: "an older thought" },
+    { does: "clears its older version", prompt: "", saved: "typed here and saved" },
+  ])(
+    "keeps text typed and saved here when a window that never saw it $does",
+    async ({ prompt, saved }) => {
+      await withWindows(2, async ({ modules, prompts, settle }) => {
+        const [first, second] = modules as [DraftModule, DraftModule];
+        // An unsaved picture stops the first window from following.
+        first.useComposerDraftStore.getState().setPrompt(threadRef, "older thought");
+        first.useComposerDraftStore.getState().addImage(
+          threadRef,
+          first.hydrateImagesFromPersisted([
+            {
+              id: "unsaved",
+              name: "unsaved.png",
+              mimeType: "image/png",
+              sizeBytes: 1,
+              dataUrl: "data:image/png;base64,YQ==",
+            },
+          ])[0]!,
+        );
+        await settle();
+        second.useComposerDraftStore.getState().setPrompt(threadRef, "typed here and saved");
+        await settle();
+        expect(prompts()).toEqual(["older thought", "typed here and saved"]);
+
+        if (prompt === "") first.useComposerDraftStore.getState().clearComposerContent(threadRef);
+        else first.useComposerDraftStore.getState().setPrompt(threadRef, prompt);
+        await settle();
+        expect(prompts()[1]).toBe("typed here and saved");
+        const stored = JSON.parse(localStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)!);
+        expect(stored.state.draftsByThreadKey[scopedThreadKey(threadRef)].prompt).toBe(saved);
+      });
+    },
+  );
 
   it("keeps an open edit of a queued message when the other window saves it", async () => {
     await withWindows(2, async ({ modules, settle }) => {
