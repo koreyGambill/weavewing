@@ -3152,10 +3152,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  // regression: BW-4716 an orderly stop leaves Codex's "The user interrupted the previous turn on
-  // purpose" in the history; without the restart notice after it, the agent answered "Stopped."
+  // regression: BW-4716 Stop and an orderly shutdown leave Codex's "The user interrupted the previous
+  // turn on purpose" in the history; with no text after it, the agent did not go on.
   it.effect.each(["native", "ordinary", "restart"] as const)(
-    "resumes Codex without a prompt only when the user continues a conversation (%s)",
+    "tells Codex to go on when the user resumes a turn, and sends any other prompt as it is (%s)",
     (mode) =>
       Effect.gen(function* () {
         const nativeThreadId = `resume-${mode}`;
@@ -3181,7 +3181,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                         ...entry.frame,
                         params: {
                           ...entry.frame.params,
-                          input: [],
+                          input: [{ type: "text", text: CodexAdapterV2.CODEX_RESUME_PROMPT }],
                         },
                       },
                     }
@@ -14402,7 +14402,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const { rewind, delivered, awaitItem } = yield* runRewind({
           scenario: "codex-context-rewind-resume",
           resume: true,
-          entries: [...preamble([]), lookup(70_000)],
+          entries: [
+            ...preamble([{ type: "text", text: CodexAdapterV2.CODEX_RESUME_PROMPT }]),
+            lookup(70_000),
+          ],
         });
         yield* awaitItem("lookup");
         assert.equal(refusalOf(yield* rewind()), "message_not_rebuildable");

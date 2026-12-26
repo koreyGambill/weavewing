@@ -146,7 +146,8 @@ Legacy intents without a count keep the five-minute chain guard. Stable
 command and message IDs prevent duplicate submissions after an outbox retry. Every
 adapter receives the continuation message through its normal turn path. Codex needs it:
 an orderly shutdown leaves "The user interrupted the previous turn on purpose" in its
-history, and without the message the agent takes that for a Stop.
+history, and without the message the agent takes that for a Stop. The user's own Resume
+after a Stop sends Codex a short text for the same reason.
 
 Delegated tasks (`delegate_task` child threads) are reconciled as their own threads,
 never as the parent's background work. The orchestrator settles child results and

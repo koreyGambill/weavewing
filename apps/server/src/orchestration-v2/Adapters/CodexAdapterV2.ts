@@ -1636,6 +1636,13 @@ export class CodexAppServerClientFactory extends Context.Service<
   CodexAppServerClientFactoryShape
 >()("weave/orchestration-v2/Adapters/CodexAdapterV2/CodexAppServerClientFactory") {}
 
+/**
+ * What Resume tells Codex. Stop leaves "The user interrupted the previous turn on purpose" in its
+ * history, and a turn that starts without input after that reads it as the latest word.
+ */
+export const CODEX_RESUME_PROMPT =
+  "Message from Weavewing: the user pressed Resume, so they want you to go on now with the work that was interrupted, even if they stopped it on purpose before. A command that was running may have been cut off or may have finished. Before you repeat one that changes state, check whether it took effect.";
+
 /** MCP startup grace in milliseconds; the 1 s default excludes cold npx/uvx servers from the first model request. */
 export const CODEX_THREAD_CONFIG = {
   "tools.update_plan.enabled": true,
@@ -8348,6 +8355,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
+            // A resumed turn has no message of its own that a rewind could send again.
+            const sentInput = turnInput.resume === true ? [] : codexInput;
             const restored = contextRestores.get(threadId);
             if (restored !== undefined) yield* Deferred.await(restored);
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
@@ -8406,7 +8415,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             });
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
-              updated.set(threadId, { turnInput, sentInput: codexInput });
+              updated.set(threadId, { turnInput, sentInput });
               return updated;
             });
             yield* Ref.update(additionalContextByThread, (current) => {
@@ -8487,7 +8496,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if ((yield* Ref.get(pendingRootTurns)).get(threadId)?.turnInput !== turnInput) return;
             yield* registerRootTurn({
               turnInput,
-              sentInput: codexInput,
+              sentInput,
               nativeTurnId: started.turn.id,
               startedAt: codexTimestamp(started.turn.startedAt),
               waitForNativeStart: started.turn.startedAt === null,
@@ -9201,9 +9210,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   : yield* contextRewindContinuationInput(turnInput, nativeThreadId);
               yield* startNativeTurn(
                 turnInput,
-                // Only the user's own Continue starts without input. After a restart the notice must
-                // follow the "interrupted on purpose" that an orderly stop leaves in the history.
-                rewound ?? (turnInput.resume === true ? [] : yield* toCodexInput(turnInput)),
+                rewound ??
+                  (turnInput.resume === true
+                    ? [{ type: "text", text: CODEX_RESUME_PROMPT }]
+                    : yield* toCodexInput(turnInput)),
               );
               if (rewound !== undefined && nativeThreadId != null) {
                 settleContextRewind(nativeThreadId, turnInput.message.messageId);
