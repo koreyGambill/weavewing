@@ -18937,16 +18937,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : [],
         ),
       ]);
-    const getShell = (threadId: ThreadId) =>
-      projectionStore
-        .getThreadShell(threadId)
-        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    // The thread's own row holds the marks; its shell would also read checkpoints and items.
+    const getSource = (threadId: ThreadId) =>
+      projectionStore.getThread(threadId).pipe(
+        Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }),
+        Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      );
     const marked = new Set<string>();
     for (const event of events) {
       if (event.type !== "thread.created") continue;
-      let outside = event.payload.startedOutside === true || (yield* callerIsOutside(getShell));
+      let outside = event.payload.startedOutside === true || (yield* callerIsOutside(getSource));
       for (const threadId of sourcesOf(event.payload)) {
-        outside ||= isOutsideThread(yield* getShell(threadId));
+        outside ||= isOutsideThread(yield* getSource(threadId));
       }
       if (outside) marked.add(event.payload.id);
     }
