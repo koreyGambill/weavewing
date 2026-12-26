@@ -135,9 +135,11 @@ export function sectionSidebarThreadLabels<T>(
   const sections = new Map<string | null, T[]>(
     [...headings, null].map((heading) => [heading, []] as const),
   );
+  const ranks = new Map(headings.map((heading, rank) => [heading, rank]));
   for (const item of items) {
-    const tags = tagsOf(item);
-    sections.get(headings.find((heading) => tags?.includes(heading)) ?? null)!.push(item);
+    let first = headings.length;
+    for (const tag of tagsOf(item) ?? []) first = Math.min(first, ranks.get(tag) ?? first);
+    sections.get(headings[first] ?? null)!.push(item);
   }
   return [...sections].flatMap(([heading, items]) =>
     items.length === 0
@@ -148,6 +150,17 @@ export function sectionSidebarThreadLabels<T>(
           heading,
           items,
         },
+  );
+}
+
+/** Whether the user adding a label does something: the thread lacks it, or has it from an agent. */
+export function canAddThreadLabel(
+  thread: Pick<EnvironmentThreadShell, "tags" | "agentTags">,
+  label: string,
+) {
+  return (
+    thread.tags?.includes(label) !== true ||
+    thread.agentTags?.some(({ tag }) => tag === label) === true
   );
 }
 

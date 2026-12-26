@@ -155,6 +155,8 @@ interface Fixture {
   readonly otherModel?: boolean;
   /** Labels each thread, by position. */
   readonly tags?: ReadonlyArray<readonly string[]>;
+  /** Says an agent added this label, wherever a thread has it. */
+  readonly agentLabel?: string;
   /** Leaves out the operate grant, which group edits need. */
   readonly readOnly?: boolean;
   /** Pins the thread outside the folder. */
@@ -174,7 +176,10 @@ async function setup(stack: AsyncDisposableStack, fixture: Fixture) {
     );
     const tags = fixture.tags?.[index];
     if (tags === undefined) return thread;
-    const tagged: FakeThread = { ...thread, shell: { tags: [...tags] } };
+    const agentTags = tags
+      .filter((tag) => tag === fixture.agentLabel)
+      .map((tag) => ({ tag, at: "2026-01-01T00:00:00.000Z" }));
+    const tagged: FakeThread = { ...thread, shell: { tags: [...tags], agentTags } };
     return tagged;
   });
   const outside: FakeThread = {
@@ -392,6 +397,39 @@ it("lists each thread once under the headings the user chooses and orders", asyn
   await vi.waitFor(() => expect(sections()[0]![0]).toBe("label:web"));
   expect(getClientSettings().threadLabelColors).toEqual(colors);
   expect(threadCommands()).toEqual([]);
+});
+
+it("makes an agent's label the user's when they add it, and removes it at one click", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { threads } = await setup(stack, {
+    group: "none",
+    order: "fixed",
+    tags: [["api", "web"]],
+    agentLabel: "api",
+  });
+  await using _sidebar = await mountSidebar(stack, threads);
+  await page.getByRole("button", { name: /^Thread alpha/ }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit labels…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit labels" });
+  const name = dialog.getByRole("textbox", { name: "New label" });
+  const add = dialog.getByRole("button", { name: "Add", exact: true });
+  const sent = () =>
+    threadCommands().flatMap((command) =>
+      command.type === "thread.tag.set" ? [[command.tag, command.tagged]] : [],
+    );
+  // The user's own label is already what adding it would make it.
+  await name.fill("web");
+  await expect.element(add).toBeDisabled();
+  await name.fill("api");
+  await add.click();
+  await vi.waitFor(() => expect(sent()).toEqual([["api", true]]));
+  await dialog.getByRole("button", { name: "api", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(sent()).toEqual([
+      ["api", true],
+      ["api", false],
+    ]),
+  );
 });
 
 it("reorders Ungrouped under Fixed order without the grant group edits need", async () => {

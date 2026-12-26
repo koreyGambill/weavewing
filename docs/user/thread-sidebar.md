@@ -36,12 +36,13 @@ and choose a label to see threads with that label. Under
 first heading that is one of its labels. Its other labels stay on the row as small colored tags; point
 at them to read them. Every label is a heading, from A to Z, until you choose some under **Headings**.
 Drag the chosen ones, or use their arrows, to set the order. Threads with none of them are under
-**Other**. On mobile, choose them in **Headings** in the same menu as **Group by**, and touch and hold a
-heading to move or remove it. A saved view remembers its headings.
+**Other**. On mobile, choose, move and remove them in **Headings** in the same menu as **Group by**, or
+touch and hold a heading in the list. A saved view remembers its headings.
 
 Ask an agent to label threads, and it uses your labels before it makes a new one. In **Edit labels** a small
 robot marks a label an agent added; point at it to see which thread did, and choose the label to take it
 off. The row menu has the same under **Remove an agent's label…**. An agent cannot remove a label you set.
+To make an agent's label yours, type its name and choose **Add**.
 
 ## Arrange the thread list
 

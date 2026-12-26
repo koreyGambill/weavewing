@@ -1,6 +1,6 @@
 import { AuthOrchestrationOperateScope, ThreadTag, type ScopedThreadRef } from "@weave/contracts";
 import * as Schema from "effect/Schema";
-import { agentThreadLabels } from "@weave/client-runtime/state/sidebar-grouping";
+import { agentThreadLabels, canAddThreadLabel } from "@weave/client-runtime/state/sidebar-grouping";
 import { BotIcon, CheckIcon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -35,6 +35,8 @@ export function ThreadLabelsDialog(props: {
   const byAgents = thread ? agentThreadLabels(thread, threads) : [];
   const available = [...new Set([...attached, ...props.labels])].sort((a, b) => a.localeCompare(b));
   const canEdit = canOperate && thread !== null && !saving;
+  // Adding a label an agent put here makes it the user's own.
+  const canAdd = canEdit && isLabel(tag) && canAddThreadLabel(thread, tag);
   const changeLabel = async (label: string, tagged: boolean) => {
     if (!canEdit) return;
     setSaving(true);
@@ -58,7 +60,7 @@ export function ThreadLabelsDialog(props: {
             className="flex items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              if (isLabel(tag) && !attached.includes(tag)) void changeLabel(tag, true);
+              if (canAdd) void changeLabel(tag, true);
             }}
           >
             <Input
@@ -70,7 +72,7 @@ export function ThreadLabelsDialog(props: {
               onChange={(event) => setValue(event.target.value)}
               readOnly={!canOperate}
             />
-            <Button type="submit" disabled={!canEdit || !isLabel(tag) || attached.includes(tag)}>
+            <Button type="submit" disabled={!canAdd}>
               Add
             </Button>
           </form>
@@ -85,7 +87,7 @@ export function ThreadLabelsDialog(props: {
                       render={
                         <Button
                           size="sm"
-                          variant={active ? "secondary" : "outline"}
+                          variant={active ? "contrast-outline" : "outline"}
                           aria-pressed={active}
                           aria-description={applied && `Added by ${applied.by}`}
                           disabled={!canEdit}

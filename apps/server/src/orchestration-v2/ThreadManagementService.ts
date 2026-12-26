@@ -576,6 +576,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getRemovableAttachmentIds: Orchestrator.OrchestratorV2["Service"]["getRemovableAttachmentIds"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
+  readonly listThreadLabels: Orchestrator.OrchestratorV2["Service"]["listThreadLabels"];
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
     readonly projectId?: ProjectId | undefined;
@@ -2435,6 +2436,7 @@ const make = Effect.gen(function* () {
     ),
     getRemovableAttachmentIds: orchestrator.getRemovableAttachmentIds,
     getThreadTitles: orchestrator.getThreadTitles,
+    listThreadLabels: orchestrator.listThreadLabels,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
     listProjectThreads,
     sendToThread,

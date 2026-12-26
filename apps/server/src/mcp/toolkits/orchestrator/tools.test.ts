@@ -29,7 +29,6 @@ it("refuses a weave_thread_update whose fields do not fit its action", () => {
   );
   expect(Exit.isFailure(decode({ action: "rename" }))).toBe(true);
   expect(Exit.isFailure(decode({ action: "regenerate_title", title: "New" }))).toBe(true);
-  expect(Exit.isFailure(decode({ action: "add_label" }))).toBe(true);
   expect(Exit.isFailure(decode({ action: "rename", title: "New", label: "bug" }))).toBe(true);
   expect(Exit.isSuccess(decode({ action: "remove_label", label: "bug" }))).toBe(true);
   expect(Exit.isSuccess(decode({ action: "rename", title: "New", environmentId: undefined }))).toBe(

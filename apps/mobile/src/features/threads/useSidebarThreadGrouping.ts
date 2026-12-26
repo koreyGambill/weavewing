@@ -24,6 +24,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectScope } from "../home/homeThreadList";
 import type { HomeListFilterMenuEnvironment } from "../home/home-list-filter-menu";
+import { labelHeadingMenuItems } from "./labelHeadingMenu";
 
 const NO_HEADINGS: readonly string[] = [];
 
@@ -189,26 +190,7 @@ export function useSidebarThreadGrouping(input: {
           {
             id: "label-headings",
             title: "Headings",
-            items: [
-              {
-                id: "label-headings:all",
-                title: "All labels, A to Z",
-                selected: labelHeadings.length === 0,
-                onPress: () => setHeadings(() => NO_HEADINGS),
-              },
-              // In the headings' order first, so the menu shows the order they apply in.
-              ...[...new Set([...labelHeadings, ...labels])].map((label) => ({
-                id: `label-headings:name:${label}`,
-                title: label,
-                selected: labelHeadings.includes(label),
-                onPress: () =>
-                  setHeadings((current) =>
-                    current.includes(label)
-                      ? current.filter((entry) => entry !== label)
-                      : [...current, label],
-                  ),
-              })),
-            ],
+            items: labelHeadingMenuItems(labelHeadings, labels, setHeadings),
           },
         ]
       : []),

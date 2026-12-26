@@ -479,6 +479,72 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
     }),
   );
 
+  it.effect("keeps one spelling of a label, the thread's own first", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const first = yield* launch(claudeCode, "First to triage");
+      const second = yield* launch(claudeCode, "Second to triage");
+      const add = (threadId: ThreadId, label: string) =>
+        call(claudeCode, "weave_thread_update", {
+          threadId,
+          action: "add_label",
+          label,
+          newLabel: true,
+        });
+      const tagsOf = (threadId: ThreadId) =>
+        Effect.map(projections.getThreadShell(threadId), (shell) => shell?.tags ?? []);
+
+      // Two agents name the same new label at the same moment.
+      yield* Effect.all([add(first, "Needs Triage"), add(second, "needs-triage")], {
+        concurrency: "unbounded",
+      });
+      const spelling = yield* tagsOf(first);
+      assert.lengthOf(spelling, 1);
+      assert.deepEqual(yield* tagsOf(second), spelling);
+
+      // The user spelled it their own way here, so the common spelling adds no second label.
+      const third = yield* launch(claudeCode, "Third to triage");
+      yield* orchestrator.dispatch({
+        type: "thread.tag.set",
+        commandId: CommandId.make("user-tag:own-spelling"),
+        threadId: third,
+        tag: "NEEDS_TRIAGE",
+        tagged: true,
+      });
+      yield* add(third, spelling[0]!);
+      assert.deepEqual(yield* tagsOf(third), ["NEEDS_TRIAGE"]);
+    }),
+  );
+
+  it.effect("answers a repeated label request as accepted, also once the label is gone", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* launch(claudeCode, "Labeled once");
+      const other = yield* launch(claudeCode, "Labeled by the user");
+      const setByUser = (target: ThreadId, tagged: boolean) =>
+        orchestrator.dispatch({
+          type: "thread.tag.set",
+          commandId: CommandId.make(`user-tag:short-lived:${target}:${tagged}`),
+          threadId: target,
+          tag: "short-lived",
+          tagged,
+        });
+      const add = call(claudeCode, "weave_thread_update", {
+        threadId,
+        action: "add_label",
+        label: "short-lived",
+        clientRequestId: "label-once",
+      });
+      yield* setByUser(other, true);
+      const accepted = yield* add;
+      assert.equal(accepted.isError, false, JSON.stringify(accepted.content));
+      yield* setByUser(other, false);
+      yield* setByUser(threadId, false);
+      assert.deepEqual((yield* add).structuredContent, accepted.structuredContent);
+    }),
+  );
+
   it.effect("is not fenced when the link has full access, but still says where it came from", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;

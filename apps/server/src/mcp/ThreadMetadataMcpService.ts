@@ -13,6 +13,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -144,6 +145,39 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
 
+  // One agent's label is saved before the next is looked up, so two spellings never become two labels.
+  const labeling = yield* Semaphore.make(1);
+
+  /** The label to save: the thread's own spelling of it, else the one most in use, else a new one. */
+  const resolveLabel = Effect.fn("ThreadMetadataMcpService.resolveLabel")(function* (
+    threadId: ThreadId,
+    { action, label, newLabel }: ThreadMetadataMcpUpdateInput,
+  ) {
+    if (label === undefined) return undefined;
+    const readFailure = Effect.mapError((error: unknown) =>
+      failure("orchestration_error", errorMessage(error)),
+    );
+    const key = labelKey(label);
+    const spelledIn = (labels: ReadonlyArray<string>) =>
+      labels.includes(label) ? label : labels.find((candidate) => labelKey(candidate) === key);
+    const own = spelledIn(
+      (yield* readFailure(threadManagement.getThreadShell(threadId)))?.tags ?? [],
+    );
+    if (own !== undefined || action === "remove_label") return own ?? label;
+    const inUse = yield* readFailure(threadManagement.listThreadLabels);
+    const known = spelledIn(inUse);
+    if (known !== undefined || newLabel === true) return known ?? label;
+    const listed = inUse.slice(0, LISTED_LABELS).map((candidate) => `"${candidate}"`);
+    return yield* failure(
+      "invalid_request",
+      `No thread has the label "${label}" yet. ${
+        listed.length === 0
+          ? "There are no labels so far."
+          : `Labels in use: ${listed.join(", ")}. Use one of these if it fits.`
+      } To make a new label, repeat the call with newLabel true.`,
+    );
+  });
+
   const update = Effect.fn("ThreadMetadataMcpService.update")(function* (
     scope: McpInvocationScope,
     input: ThreadMetadataMcpUpdateInput,
@@ -180,35 +214,6 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
-    // An existing label's own spelling wins, so agents do not add near duplicates.
-    let label = input.label;
-    if (label !== undefined && input.action === "remove_label") {
-      const key = labelKey(label);
-      const tags = shell.tags ?? [];
-      label = tags.includes(label) ? label : (tags.find((tag) => labelKey(tag) === key) ?? label);
-    } else if (label !== undefined) {
-      const { threads } = yield* threadManagement
-        .getShellSnapshot()
-        .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
-      const key = labelKey(label);
-      const uses = new Map<string, number>();
-      for (const tag of [...(shell.tags ?? []), ...threads.flatMap(({ tags }) => tags ?? [])])
-        uses.set(tag, (uses.get(tag) ?? 0) + 1);
-      const existing = [...uses.keys()].toSorted((a, b) => uses.get(b)! - uses.get(a)!);
-      const match = uses.has(label) ? label : existing.find((tag) => labelKey(tag) === key);
-      if (match === undefined && input.newLabel !== true) {
-        const listed = existing.slice(0, LISTED_LABELS).map((tag) => `"${tag}"`);
-        return yield* failure(
-          "invalid_request",
-          `No thread has the label "${label}" yet. ${
-            listed.length === 0
-              ? "There are no labels so far."
-              : `Labels in use: ${listed.join(", ")}. Use one of these if it fits.`
-          } To make a new label, repeat the call with newLabel true.`,
-        );
-      }
-      label = match ?? label;
-    }
     const requestKey =
       input.clientRequestId === undefined ? yield* random.uuidV4() : input.clientRequestId;
     const updateCommandId = commandId({
@@ -217,24 +222,32 @@ const make = Effect.gen(function* () {
       action: input.action,
       requestKey,
     });
-    const dispatched = yield* threadManagement
-      .dispatch(
-        metadataCommand({
-          commandId: updateCommandId,
-          threadId,
-          update: input,
-          label,
-          byAgent: scope.thread === undefined ? {} : { threadId: scope.thread.threadId },
-        }),
-      )
-      .pipe(
-        Effect.mapError((error) =>
-          failure(
-            "orchestration_error",
-            `Unable to ${input.action} for thread ${threadId}: ${errorMessage(error)}`,
+    const run = Effect.gen(function* () {
+      // A repeated request gets its first answer, whatever became of the label since.
+      const repeated =
+        input.clientRequestId !== undefined &&
+        (yield* threadManagement.hasReceipt(updateCommandId));
+      const label = repeated ? input.label : yield* resolveLabel(threadId, input);
+      return yield* threadManagement
+        .dispatch(
+          metadataCommand({
+            commandId: updateCommandId,
+            threadId,
+            update: input,
+            label,
+            byAgent: scope.thread === undefined ? {} : { threadId: scope.thread.threadId },
+          }),
+        )
+        .pipe(
+          Effect.mapError((error) =>
+            failure(
+              "orchestration_error",
+              `Unable to ${input.action} for thread ${threadId}: ${errorMessage(error)}`,
+            ),
           ),
-        ),
-      );
+        );
+    });
+    const dispatched = yield* input.label === undefined ? run : labeling.withPermits(1)(run);
     const metadataEvent = dispatched.storedEvents.find(
       ({ event }) =>
         event.type === "thread.metadata-updated" || event.type === "thread.tags-updated",

@@ -819,6 +819,8 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, ProjectionStoreV2Error>;
+  /** The labels on threads that are not archived, the most used first. */
+  readonly listThreadLabels: Effect.Effect<ReadonlyArray<string>, ProjectionStoreV2Error>;
   readonly getThreadWorktreePaths: (options?: {
     readonly includeArchived?: boolean;
     readonly includeProjectRoots?: boolean;
@@ -11199,6 +11201,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return Object.fromEntries(rows.map((row) => [row.thread_id, row.title]));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listThreadLabels = sql<{ readonly label: string }>`
+      SELECT tag.value AS label
+      FROM orchestration_v2_projection_threads t, json_each(t.payload_json, '$.tags') tag
+      WHERE t.deleted_at IS NULL AND t.archived_at IS NULL AND tag.type = 'text'
+      GROUP BY tag.value
+      ORDER BY COUNT(*) DESC, tag.value
+    `.pipe(
+      Effect.map((rows) => rows.map(({ label }) => label)),
+      Effect.mapError(shellSnapshotReadError),
+      Effect.withSpan("ProjectionStore.listThreadLabels"),
+    );
+
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
@@ -11358,6 +11372,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),
+      listThreadLabels: listThreadLabels.pipe(NodeSqliteClient.readOnly),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),

@@ -1,8 +1,7 @@
 import { threadLabelAccent } from "@weave/client-runtime/thread-label-colors";
 import { useThreadLabelColors } from "../../state/thread-label-colors";
+import { handleThreadLabelAction } from "./threadLabelActions";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { ThreadTag } from "@weave/contracts";
-import * as Schema from "effect/Schema";
 import { ThreadGlyph } from "./ThreadGlyph";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -299,8 +298,6 @@ function ThreadListV2ShelfHeader(
     />
   );
 }
-
-const isThreadLabel = Schema.is(ThreadTag);
 
 export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedShelfHeader(
   props: ThreadListV2ShelfHeaderProps,
@@ -1144,29 +1141,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
       if (canOperateThread && nativeEvent.event.startsWith("thread-label:")) {
-        const change = (tag: string, tagged: boolean) =>
-          void setTag({
-            environmentId: thread.environmentId,
-            input: { threadId: thread.id, tag, tagged },
-          });
-        if (nativeEvent.event === "thread-label:add") {
-          Dialog.prompt({
-            title: "Add label",
-            initialValue: "",
-            confirmText: "Add",
-            onConfirm: (value) => {
-              const tag = value.trim();
-              if (!isThreadLabel(tag)) {
-                Dialog.alert("Invalid label", "Use one line of text with 1 to 64 characters.");
-              } else if (!thread.tags?.includes(tag)) {
-                change(tag, true);
-              }
-            },
-          });
-        } else {
-          const tag = nativeEvent.event.slice("thread-label:remove:".length);
-          if (thread.tags?.includes(tag)) change(tag, false);
-        }
+        handleThreadLabelAction(
+          nativeEvent.event,
+          thread,
+          (tag, tagged) =>
+            void setTag({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id, tag, tagged },
+            }),
+        );
         return;
       }
       if (

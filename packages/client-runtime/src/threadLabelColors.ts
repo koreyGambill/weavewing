@@ -46,10 +46,16 @@ export function giveThreadLabelColors(
   const missing = labels.filter((label) => !Object.hasOwn(colors, label));
   if (missing.length === 0) return null;
   const given = new Map(Object.entries(colors));
+  const names = LABEL_COLORS.map(({ name }) => name);
+  const uses = names.map(() => 0);
+  for (const name of given.values()) {
+    const index = names.indexOf(name);
+    if (index !== -1) uses[index]! += 1;
+  }
   for (const label of missing) {
-    const used = [...given.values()];
-    const uses = LABEL_COLORS.map(({ name }) => used.filter((other) => other === name).length);
-    given.set(label, LABEL_COLORS[uses.indexOf(Math.min(...uses))]!.name);
+    const index = uses.indexOf(Math.min(...uses));
+    uses[index]! += 1;
+    given.set(label, names[index]!);
   }
   return Object.fromEntries(given);
 }
