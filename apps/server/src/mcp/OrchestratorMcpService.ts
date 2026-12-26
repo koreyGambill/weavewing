@@ -231,6 +231,7 @@ import {
 } from "../checkpointing/CheckpointDrift.ts";
 import {
   OrchestratorApprovalWaitingError,
+  STOPPED_TO_SEND_REASON,
   runForSourcePoint,
 } from "../orchestration-v2/Orchestrator.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
@@ -1828,18 +1829,54 @@ const make = Effect.gen(function* () {
     }
     const run = runForSourcePoint(source, point);
     if (run === null) {
-      const continueHint =
+      const lastRun = latestExecutedRun(source.runs);
+      let continueHint = "";
+      if (
         selector.threadId !== undefined &&
         point.type === "latest_stable" &&
-        latestExecutedRun(source.runs)?.status === "interrupted" &&
+        lastRun !== null &&
+        (lastRun.status === "interrupted" ||
+          lastRun.status === "cancelled" ||
+          lastRun.status === "failed") &&
         isChildThread(
           { environmentId: scope.environmentId, threadId: scope.thread.threadId },
           undefined,
           source.thread,
         ) &&
         !isProviderNativeSubagentThread(source.thread)
-          ? " Its last turn was stopped. To continue it with its context, send it a message with `weave_thread_send`."
-          : "";
+      ) {
+        const items = yield* threadManagement
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunId: lastRun.id,
+            turnItemTypes: ["run_interrupt_request", "system_notice"],
+          })
+          .pipe(
+            Effect.map(({ turnItems }) => turnItems),
+            Effect.orElseSucceed((): ReadonlyArray<OrchestrationV2TurnItem> => []),
+          );
+        const request = items.find(
+          (
+            item,
+          ): item is Extract<OrchestrationV2TurnItem, { readonly type: "run_interrupt_request" }> =>
+            item.type === "run_interrupt_request",
+        );
+        const recoveryId = IdAllocator.derive.runSignalTurnItem({
+          runId: lastRun.id,
+          signal: "server-recovery",
+        });
+        const knownNonUserStop =
+          request === undefined
+            ? lastRun.status === "failed" || items.some((item) => item.id === recoveryId)
+            : request.message === STOPPED_TO_SEND_REASON ||
+              request.message === agentStopReason(undefined) ||
+              request.message.startsWith(agentStopReason(""));
+        continueHint =
+          request?.byUserAt !== undefined
+            ? " The user asked to stop this helper. Ask the user before you continue it."
+            : knownNonUserStop
+              ? " Its last turn was stopped. To continue it with its context, send it a message with `weave_thread_send`."
+              : " The stop's source is unknown. Ask the user before you continue it.";
+      }
       return yield* failure(
         "run_not_found",
         `Thread ${threadId} has no finished turn at that context point.${continueHint}`,

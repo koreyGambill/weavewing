@@ -538,6 +538,8 @@ export class OrchestratorWorkspaceSelectionRejectedError extends Schema.TaggedEr
   }
 }
 
+export const STOPPED_TO_SEND_REASON = "Stopped to send a new message";
+
 export const OrchestratorV2Error = Schema.Union([
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
@@ -9524,7 +9526,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // replacement prompt queues for a fresh context.
           queuedRunStop = {
             runId: target.id,
-            reason: "Stopped to send a new message",
+            reason: STOPPED_TO_SEND_REASON,
             skipsHeldQueue: true,
             ...(runtimeModeRestartRequired ? { failOnInterruptError: true as const } : {}),
           };
@@ -9550,7 +9552,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) {
           queuedRunStop = {
             runId: target.id,
-            reason: "Stopped to send a new message",
+            reason: STOPPED_TO_SEND_REASON,
             skipsHeldQueue: true,
             failOnInterruptError: true,
           };
@@ -9595,9 +9597,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ) {
           queuedRunStop = {
             runId: target.id,
-            reason: requiresRuntimeModeStop
-              ? "Stopped to send a new message"
-              : "Stopped to apply /goal",
+            reason: requiresRuntimeModeStop ? STOPPED_TO_SEND_REASON : "Stopped to apply /goal",
             ...(requiresRuntimeModeStop
               ? { skipsHeldQueue: true as const, failOnInterruptError: true as const }
               : {}),
@@ -9691,7 +9691,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // The restart replaces the stopped turn, so an older held queue does not hold it.
         queuedRunStop = {
           runId: target.id,
-          reason: "Stopped to send a new message",
+          reason: STOPPED_TO_SEND_REASON,
           skipsHeldQueue: true,
           ...(runtimeModeRestartRequired ? { failOnInterruptError: true as const } : {}),
         };

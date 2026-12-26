@@ -2353,9 +2353,48 @@ describe("OrchestratorMcpService provider resolution", () => {
         const privateThreadId = ThreadId.make("thread:mcp-context-private");
         const stoppedHelperId = ThreadId.make("thread:mcp-context-stopped-helper");
         const stoppedOtherId = ThreadId.make("thread:mcp-context-stopped-other");
+        const stoppedByUserId = ThreadId.make("thread:mcp-context-stopped-by-user");
+        const unknownStopId = ThreadId.make("thread:mcp-context-unknown-stop");
+        const failedAfterUnknownStopId = ThreadId.make(
+          "thread:mcp-context-failed-after-unknown-stop",
+        );
+        const restartId = ThreadId.make("thread:mcp-context-restarted");
+        const failedId = ThreadId.make("thread:mcp-context-failed");
         const scoutRunId = RunId.make("run:mcp-context-scout-1");
         const busyRunId = RunId.make("run:mcp-context-scout-2");
         const checkpointId = CheckpointId.make("checkpoint:mcp-context-scout-1");
+        const stoppedSources = [
+          stoppedHelperId,
+          stoppedOtherId,
+          stoppedByUserId,
+          unknownStopId,
+          failedAfterUnknownStopId,
+          restartId,
+          failedId,
+        ];
+        const stoppedAt = DateTime.makeUnsafe("2026-12-01T10:00:00.000Z");
+        const stopItems = (threadId: ThreadId) =>
+          threadId === stoppedByUserId || threadId === stoppedHelperId
+            ? [
+                {
+                  type: "run_interrupt_request",
+                  message: "Stopped by an agent",
+                  ...(threadId === stoppedByUserId ? { byUserAt: stoppedAt } : {}),
+                },
+              ]
+            : threadId === failedAfterUnknownStopId
+              ? [{ type: "run_interrupt_request", message: "Earlier stop request" }]
+              : threadId === restartId
+                ? [
+                    {
+                      type: "system_notice",
+                      id: IdAllocator.derive.runSignalTurnItem({
+                        runId: scoutRunId,
+                        signal: "server-recovery",
+                      }),
+                    },
+                  ]
+                : [];
         const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
         let delegated = false;
         const task = {
@@ -2398,6 +2437,9 @@ describe("OrchestratorMcpService provider resolution", () => {
                   ? parentProjection(delegated ? [task] : [])
                   : ({
                       ...childProjection,
+                      ...(stoppedSources.includes(threadId)
+                        ? { turnItems: stopItems(threadId) }
+                        : {}),
                       contextTransfers: [forkTransfer],
                     } as unknown as OrchestrationV2ThreadProjection),
               ),
@@ -2411,7 +2453,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                     ],
                     checkpoints: [{ id: checkpointId, ref: CheckpointRef.make("refs/weave/gone") }],
                   } as never)
-                : threadId === stoppedHelperId || threadId === stoppedOtherId
+                : stoppedSources.includes(threadId)
                   ? Effect.succeed({
                       thread: {
                         id: threadId,
@@ -2419,12 +2461,21 @@ describe("OrchestratorMcpService provider resolution", () => {
                         creationSource: "mcp",
                         lineage: {
                           parentThreadId:
-                            threadId === stoppedHelperId ? parentThreadId : privateThreadId,
+                            threadId === stoppedOtherId ? privateThreadId : parentThreadId,
                           relationshipToParent: "subagent",
                         },
                       },
                       runs: [
-                        { id: scoutRunId, ordinal: 1, status: "interrupted", checkpointId: null },
+                        {
+                          id: scoutRunId,
+                          ordinal: 1,
+                          status:
+                            threadId === failedId || threadId === failedAfterUnknownStopId
+                              ? "failed"
+                              : "interrupted",
+                          checkpointId: null,
+                          completedAt: stoppedAt,
+                        },
                       ],
                       checkpoints: [],
                     } as never)
@@ -2534,6 +2585,17 @@ describe("OrchestratorMcpService provider resolution", () => {
             stoppedOther.message,
             `Thread ${stoppedOtherId} has no finished turn at that context point.`,
           );
+          for (const threadId of [stoppedByUserId, unknownStopId, failedAfterUnknownStopId]) {
+            const refusal = yield* delegate({ threadId }, `context:${threadId}`).pipe(Effect.flip);
+            if (threadId === stoppedByUserId)
+              assert.include(refusal.message, "The user asked to stop this helper.");
+            assert.match(refusal.message, /Ask the user before you continue it/);
+            assert.notInclude(refusal.message, "weave_thread_send");
+          }
+          for (const threadId of [restartId, failedId]) {
+            const refusal = yield* delegate({ threadId }, `context:${threadId}`).pipe(Effect.flip);
+            assert.include(refusal.message, "send it a message with `weave_thread_send`");
+          }
           const remote = yield* service
             .delegateTask(scope, {
               task: "Implement part one.",
