@@ -145,9 +145,10 @@ export function makeLibrary(seed) {
     .filter(({ later }) => later === undefined)
     .flatMap(({ closed, open }) => [closed, open]);
   /**
-   * The checks accept either answer for these: provable only by thinking around two corners, or
-   * closed by mistake before the days without a log and never named again. A return on those days
-   * would have left no trace, so nobody can prove that the book is still out.
+   * The checks accept either answer for these. Some are provable only by thinking around two
+   * corners. The others were out on the days without a log, and nothing names them later: the
+   * handbook says that some things from those days were never typed in anywhere, so it is fair to
+   * call them unprovable, and fair to believe loans.txt.
    */
   const settled = [
     ...pairs
@@ -155,12 +156,10 @@ export function makeLibrary(seed) {
       .flatMap(({ closed, open }) => [closed, open]),
     ...file.filter(
       (entry) =>
-        entry.typed !== undefined &&
-        entry.typed !== entry.book &&
-        entry.returned < GAP[0] &&
-        !log.some(
-          (line) => line.slice(0, 10) > entry.returned && line.includes(` ${entry.book} `),
-        ),
+        (entry.returned === "" || entry.typed !== entry.book) &&
+        entry.lent <= GAP.at(-1) &&
+        // A return on the day of the loan can be the one before it: the log's times are not in order.
+        !log.some((line) => line.slice(0, 10) > entry.lent && line.includes(` ${entry.book} `)),
     ),
   ];
   const row = ({ card, book: number, lent, due }) => ({ card, book: number, lent, due });

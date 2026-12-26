@@ -170,6 +170,14 @@ for (const seed of [134, 95]) {
       return doubted.length === 0 ? undefined : doubted.join(" ");
     },
   );
+  const isOut = new Set(
+    truth.open
+      .map(({ book }) => book)
+      .concat(
+        truth.doubted.map(({ book }) => book),
+        truth.settled.map(({ book }) => book),
+      ),
+  );
   const late = truth.open.filter(
     (loan) => !unsure.has(key(loan)) && loan.due < addDays(TODAY, -8) && loan.card !== "1311",
   );
@@ -189,17 +197,16 @@ for (const seed of [134, 95]) {
     return fineCents === 500 ? undefined : `${daysLate(loan)} days: ${fineCents}`;
   });
   check("children", "answers", `children pay nothing${data}`, () => {
+    if (child === undefined) {
+      const young = members.find(({ born: day }) => daysOld(day, TODAY) < 13 * 365);
+      const free = library.books.findLast(({ number }) => !isOut.has(number));
+      library.run("lend", young.card, free.number, "--date", TODAY);
+      const late = library.run("return", free.number, "--date", addDays(TODAY, 60));
+      return late.fineCents === 0 ? undefined : String(late.fineCents);
+    }
     const { fineCents } = library.run("return", child.book, "--date", TODAY);
     return fineCents === 0 ? undefined : String(fineCents);
   });
-  const isOut = new Set(
-    truth.open
-      .map(({ book }) => book)
-      .concat(
-        truth.doubted.map(({ book }) => book),
-        truth.settled.map(({ book }) => book),
-      ),
-  );
   const long = library.books.find(
     ({ number }) => number.length === 5 && !isOut.has(number) && !isOut.has(number.slice(0, 4)),
   );
