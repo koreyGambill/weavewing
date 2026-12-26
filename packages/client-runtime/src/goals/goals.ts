@@ -29,6 +29,7 @@ import {
 import { goalBroken, goalFinished, goalSettled, type GoalState } from "./goalState.ts";
 
 export { goalBroken, goalFinished, goalSettled };
+export { repeatableCommandIds } from "./goalState.ts";
 
 export type GoalThread = AssignmentThread;
 

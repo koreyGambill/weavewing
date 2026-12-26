@@ -1,4 +1,4 @@
-import type { Group } from "@weave/contracts";
+import type { CommandId, Group, GroupCommand } from "@weave/contracts";
 
 export interface GoalState {
   readonly status: string | null;
@@ -19,3 +19,21 @@ export const goalBroken = ({ status, keepChecking }: GoalState) =>
  * stays done. Lists and counts ask this.
  */
 export const goalSettled = (goal: GoalState) => goalFinished(goal.status) && !goalBroken(goal);
+
+/**
+ * Command ids for one form. The same commands sent again after a failure keep their id, so that the
+ * server counts them once even if the first ones arrived and only the reply was lost.
+ */
+export function repeatableCommandIds(fresh: () => CommandId) {
+  let failed: { readonly key: string; readonly id: CommandId } | null = null;
+  return {
+    idFor(commands: readonly GroupCommand[]) {
+      const key = JSON.stringify(commands);
+      failed = failed?.key === key ? failed : { key, id: fresh() };
+      return failed.id;
+    },
+    succeeded() {
+      failed = null;
+    },
+  };
+}

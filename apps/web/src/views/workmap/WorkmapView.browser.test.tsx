@@ -183,6 +183,7 @@ function workflowFixture() {
     status: "done",
     keepChecking: {
       id: "watch",
+      revision: 0,
       promise: "The build stays small.",
       look: "The project",
       until: "2099-01-01",

@@ -627,10 +627,6 @@
       "types": "./src/PtyAdapter.ts",
       "import": "./src/PtyAdapter.ts"
     },
-    "./breakMentions": {
-      "types": "./src/breakMentions.ts",
-      "import": "./src/breakMentions.ts"
-    },
     "./markdownMath": {
       "types": "./src/markdownMath.ts",
       "import": "./src/markdownMath.ts"

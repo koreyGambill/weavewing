@@ -1,8 +1,12 @@
+import { repeatableCommandIds } from "@weave/client-runtime/goals";
 import {
   AuthOrchestrationOperateScope,
+  brokenFinding,
+  seenCheck,
   CommandId,
   GroupError,
   type EnvironmentId,
+  type GoalKeepChecking,
   type Group,
   type GroupCommand,
 } from "@weave/contracts";
@@ -32,8 +36,13 @@ export function MobileBrokenGoal(props: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState<string | null>(null);
+  /** The check as it was when the user began to call it a false alarm. */
+  const [doubted, setDoubted] = useState<GoalKeepChecking | null>(null);
+  const [ids] = useState(() => repeatableCommandIds(() => CommandId.make(uuidv4())));
   const watch = goal.keepChecking;
-  const found = watch?.answers.findLast(({ verdict }) => verdict === "wrong");
+  if (watch === undefined) return null;
+  const found = brokenFinding(watch);
+  const finding = doubted === null ? undefined : brokenFinding(doubted)?.lookId;
 
   const change = async (command: GroupCommand) => {
     if (pending) return;
@@ -41,10 +50,13 @@ export function MobileBrokenGoal(props: {
     setError(null);
     const result = await dispatch({
       environmentId,
-      input: { commandId: CommandId.make(uuidv4()), commands: [command] },
+      input: { commandId: ids.idFor([command]), commands: [command] },
     });
     setPending(false);
-    if (result._tag === "Success") return setReason(null);
+    if (result._tag === "Success") {
+      ids.succeeded();
+      return setReason(null);
+    }
     const failure = Option.getOrNull(Cause.findErrorOption(result.cause));
     setError(isGroupError(failure) ? failure.message : "Could not save the change.");
   };
@@ -62,17 +74,26 @@ export function MobileBrokenGoal(props: {
       <Text className="text-xs text-foreground-muted">
         A second agent tried to disprove it and could not.
       </Text>
-      {watch?.pending?.asked ? (
+      {watch.pending?.asked ? (
         <Text className="text-sm text-foreground-muted">Checking now…</Text>
       ) : null}
       {canChange && reason === null ? (
         <View className="flex-row flex-wrap gap-x-5">
           <Action
             label="Check now"
-            disabled={pending || watch?.pending !== undefined}
-            onPress={() => void change({ type: "group.check-now", groupId: goal.id })}
+            disabled={pending || watch.pending !== undefined}
+            onPress={() =>
+              void change({ type: "group.check-now", groupId: goal.id, seen: seenCheck(watch) })
+            }
           />
-          <Action label="False alarm…" disabled={pending} onPress={() => setReason("")} />
+          <Action
+            label="False alarm…"
+            disabled={pending}
+            onPress={() => {
+              setDoubted(watch);
+              setReason("");
+            }}
+          />
         </View>
       ) : null}
       {canChange && reason !== null ? (
@@ -91,13 +112,16 @@ export function MobileBrokenGoal(props: {
             <Action
               label="It still holds"
               disabled={pending || reason.trim() === ""}
-              onPress={() =>
+              onPress={() => {
+                if (doubted === null || finding === undefined) return;
                 void change({
                   type: "group.false-alarm",
                   groupId: goal.id,
+                  seen: seenCheck(doubted),
+                  finding,
                   reason: reason.trim(),
-                })
-              }
+                });
+              }}
             />
             <Action label="Cancel" disabled={pending} onPress={() => setReason(null)} />
           </View>

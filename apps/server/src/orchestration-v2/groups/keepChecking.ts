@@ -1,4 +1,5 @@
 import {
+  brokenFinding,
   GoalKeepChecking,
   GroupError,
   GroupId,
@@ -6,6 +7,7 @@ import {
   MAX_GOAL_LOOK_DAYS,
   ProjectId,
   ThreadId,
+  type GoalCheckSeen,
   type GoalLookAnswer,
   type GoalLookVerdict,
   type GoalPendingLook,
@@ -289,6 +291,14 @@ const askedLook = (clock: CheckingClock, freshId: () => string): GoalPendingLook
   asked: true,
 });
 
+/** What became of the check the user was looking at, or null while it is the same. */
+function sinceSeen(current: GoalKeepChecking | undefined, seen: GoalCheckSeen | null) {
+  if (current === undefined) return seen === null ? null : "checking-stopped";
+  if (seen === null) return "checking-started";
+  if (seen.id !== current.id) return "checking-restarted";
+  return seen.revision === current.revision ? null : "checking-changed";
+}
+
 /** Decides one of the steps that are the user's alone. */
 export function decideChecking(input: {
   readonly command: CheckingCommand;
@@ -305,9 +315,9 @@ export function decideChecking(input: {
   if (actor.kind !== "user") return new GroupError({ reason: "checking-user-only" });
   if (command.type === "group.keep-checking") {
     if (goal.status !== "done") return new GroupError({ reason: "checking-goal-not-done" });
-    const { promise, look, results, until, changes } = command;
-    if (changes !== undefined && (current?.id !== changes || current.state === "paused"))
-      return new GroupError({ reason: "checking-replaced" });
+    const { promise, look, results, until } = command;
+    const reason = sinceSeen(current, command.seen);
+    if (reason !== null) return new GroupError({ reason });
     if (until < clock.day) return new GroupError({ reason: "checking-until-past" });
     if (results !== undefined && resultsTarget === undefined)
       return new GroupError({ reason: "checking-results-missing" });
@@ -321,11 +331,13 @@ export function decideChecking(input: {
       current.resultsTarget === resultsTarget &&
       current.projectPath === projectPath;
     if (goesOn && current.until === until) return new GroupError({ reason: "checking-already" });
-    if (goesOn) return { step: "started", after: { ...current, until } };
+    if (goesOn)
+      return { step: "started", after: { ...current, revision: current.revision + 1, until } };
     return {
       step: "started",
       after: {
         id: freshId(),
+        revision: 0,
         promise,
         look,
         goalName: plainLine(goal.name),
@@ -341,22 +353,27 @@ export function decideChecking(input: {
       },
     };
   }
-  if (current === undefined) return new GroupError({ reason: "checking-not-found" });
+  const reason = sinceSeen(current, command.seen);
+  if (reason !== null || current === undefined)
+    return new GroupError({ reason: reason ?? "checking-not-found" });
+  const revision = current.revision + 1;
   if (command.type === "group.stop-checking") return { step: "stopped", after: null };
   if (command.type === "group.check-now") {
     if (goal.status !== "done") return new GroupError({ reason: "checking-goal-not-done" });
     if (current.state === "paused") return new GroupError({ reason: "checking-not-found" });
     if (current.pending !== undefined) return new GroupError({ reason: "checking-under-way" });
-    return { step: "asked", after: { ...current, pending: askedLook(clock, freshId) } };
+    return { step: "asked", after: { ...current, revision, pending: askedLook(clock, freshId) } };
   }
   if (current.state !== "wrong") return new GroupError({ reason: "checking-not-wrong" });
+  if (brokenFinding(current)?.lookId !== command.finding)
+    return new GroupError({ reason: "checking-new-finding" });
   // A look under way judges without knowing the user's reason, so it no longer counts.
   const { pending: _dropped, ...rest } = current;
   const falseAlarms = [...current.falseAlarms, { at: clock.now, reason: command.reason }];
   const stops = falseAlarms.length >= FALSE_ALARMS;
   return {
     step: "false-alarm",
-    after: { ...rest, falseAlarms, state: stops ? "paused" : "quiet", since: clock.day },
+    after: { ...rest, revision, falseAlarms, state: stops ? "paused" : "quiet", since: clock.day },
   };
 }
 

@@ -36,7 +36,7 @@ import { goalLookPrompt } from "./goalLookPrompt.ts";
 import { goalLookCommandId, goalLookMessageId, goalLookThreadId } from "./goalLookThread.ts";
 import { GroupService } from "./GroupService.ts";
 import { claimCheckingNews, readOwedCheckingNews } from "./GroupStore.ts";
-import { checkingClock, planLook, type CheckingNews } from "./keepChecking.ts";
+import { checkingClock, plainLine, planLook, type CheckingNews } from "./keepChecking.ts";
 
 const CODEX = ProviderDriverKind.make("codex");
 /** How often a watched goal is asked whether a look is due. Nothing runs while none is watched. */
@@ -60,13 +60,17 @@ type Watched = Effect.Success<ReturnType<typeof decodeWatched>>[number];
 
 class GoalLookStartError extends Schema.TaggedError<GoalLookStartError>()("GoalLookStartError", {
   reason: Schema.Literals(["project", "folder", "codex", "results", "failed", "completed"]),
+  /** What the provider reported, when it did. */
+  detail: Schema.optionalKey(Schema.String),
 }) {
   override get message(): string {
     switch (this.reason) {
       case "project":
         return "No agent looked, because the goal's project no longer exists.";
       case "failed":
-        return "The agent stopped before it had an answer. Check that Codex is installed and signed in.";
+        return this.detail === undefined
+          ? "The agent stopped before it had an answer."
+          : `The agent stopped before it had an answer: ${this.detail}`;
       case "completed":
         return "The agent ended without an answer.";
       case "folder":
@@ -79,6 +83,8 @@ class GoalLookStartError extends Schema.TaggedError<GoalLookStartError>()("GoalL
   }
 }
 
+/** The longest sentence an answer takes. */
+const SENTENCE_LIMIT = 280;
 const NAME_LIMIT = 70;
 /** Fixed words only. What an agent wrote stays on the goal page, where it shows as plain text. */
 function checkingPost({ kind, goal, wasRed }: Pick<CheckingNews, "kind" | "goal" | "wasRed">) {
@@ -225,11 +231,22 @@ const make = Effect.gen(function* () {
     look: GoalPendingLook,
   ) {
     yield* projectFolder(projectId, watch);
-    const { runs } = yield* threads.getThreadRecords(goalLookThreadId(look.id), ["runs"]);
+    const { runs, turnItems } = yield* threads.getThreadRecords(
+      goalLookThreadId(look.id),
+      ["runs", "turnItems"],
+      { turnItemTypes: ["error"] },
+    );
     // An interrupted run can go on after a restart, so only these two are the end.
     const status = runs.at(-1)?.status;
-    if (status === "failed" || status === "completed")
-      return yield* new GoalLookStartError({ reason: status });
+    if (status === "completed") return yield* new GoalLookStartError({ reason: status });
+    if (status !== "failed") return;
+    const detail = turnItems.flatMap((item) =>
+      item.type === "error" ? [plainLine(item.failure.message)] : [],
+    );
+    return yield* new GoalLookStartError({
+      reason: status,
+      ...(detail.length === 0 ? {} : { detail: detail.at(-1)! }),
+    });
   });
 
   /** Every id comes from the look, so a second start finds the first one's receipts. */
@@ -305,7 +322,7 @@ const make = Effect.gen(function* () {
           groups.answerLook(goal.goalId, {
             lookId: look.id,
             verdict: "unsure",
-            sentence: message,
+            sentence: message.slice(0, SENTENCE_LIMIT).trim(),
             evidence: [],
           }),
       }),

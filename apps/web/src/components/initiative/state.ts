@@ -21,7 +21,11 @@ import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { archivedThreadTitles, goalArchiveEnvironments } from "@weave/client-runtime/goal-brief";
-import { initiativeGoalTree, type InitiativeGoalRow } from "@weave/client-runtime/goals";
+import {
+  initiativeGoalTree,
+  repeatableCommandIds,
+  type InitiativeGoalRow,
+} from "@weave/client-runtime/goals";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { goalRequestIndex, type GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { environmentThreadShells, threadFamilies } from "../../state/threads";
@@ -228,15 +232,19 @@ export function useGoalMutation(environmentId: EnvironmentId, requestId?: Comman
   const dispatch = useAtomCommand(groupEnvironment.dispatch);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ids] = useState(() => repeatableCommandIds(() => CommandId.make(randomUUID())));
 
   async function change(...commands: GroupCommand[]) {
     if (!allowed || pending) return false;
-    const commandId = requestId ?? CommandId.make(randomUUID());
+    const commandId = requestId ?? ids.idFor(commands);
     setPending(true);
     setError(null);
     const result = await dispatch({ environmentId, input: { commandId, commands } });
     setPending(false);
-    if (result._tag === "Success") return true;
+    if (result._tag === "Success") {
+      ids.succeeded();
+      return true;
+    }
     const failure = Option.getOrNull(Cause.findErrorOption(result.cause));
     setError(isGroupError(failure) ? failure.message : "Could not save the change.");
     return false;

@@ -1,4 +1,5 @@
 import {
+  CommandId,
   EnvironmentId,
   GroupId,
   GroupMembershipId,
@@ -24,6 +25,7 @@ import {
   initiativeRequests,
   isLastKnown,
   keepLastKnownGroups,
+  repeatableCommandIds,
   threadGoals,
   subgoalFinishOffer,
   subgoalProgress,
@@ -1176,4 +1178,16 @@ it("keeps the groups of a computer that says nothing as last known, and drops th
   expect(refused.size).toBe(0);
   expect(keepLastKnownGroups(refused, [[environmentId, null]]).size).toBe(0);
   expect(keepLastKnownGroups(silent, []).size).toBe(0);
+});
+
+it("gives a decision sent again after a failure the same id, and any other a new one", () => {
+  let count = 0;
+  const ids = repeatableCommandIds(() => CommandId.make(`id-${++count}`));
+  const groupId = GroupId.make("00000000-0000-4000-8000-000000000001");
+  const look = { type: "group.check-now", groupId, seen: { id: "watch", revision: 1 } } as const;
+  expect(ids.idFor([look])).toBe("id-1");
+  expect(ids.idFor([{ ...look }])).toBe("id-1");
+  expect(ids.idFor([{ ...look, seen: { id: "watch", revision: 2 } }])).toBe("id-2");
+  ids.succeeded();
+  expect(ids.idFor([{ ...look, seen: { id: "watch", revision: 2 } }])).toBe("id-3");
 });

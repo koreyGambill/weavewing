@@ -6,6 +6,7 @@ import {
 import { stripHtmlRenderAnswerText } from "@weave/shared/htmlRender";
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
+  goalLookFinding,
   type ChatAttachment,
   type OrchestrationMessageContext,
   type OrchestrationV2Command,
@@ -14,8 +15,11 @@ import {
   type ScheduledTaskUpsertInput,
   type ThreadId,
 } from "@weave/contracts";
+import * as NodeUtil from "node:util";
+
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { attachmentBelongsToThread } from "@weave/shared/attachmentIds";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
@@ -31,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as AttachmentClaims from "./AttachmentClaims.ts";
 import { isGoalLookThread } from "./groups/goalLookThread.ts";
+import { GroupService } from "./groups/GroupService.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -112,13 +117,40 @@ function withOwnPageAnswers(
   return changed ? { ...context, records } : context;
 }
 
-function withOwnPageAnswersInCommand(command: OrchestrationV2Command): OrchestrationV2Command {
+/**
+ * Takes away a goal's finding unless it is the one this server stores for that goal now. No client
+ * can put its own words under the watching agent's name. The goal itself stays.
+ */
+const withStoredFindings = Effect.fn("ThreadMessageIntake.withStoredFindings")(function* (
+  context: OrchestrationMessageContext,
+) {
+  if (!context.records.some((record) => "finding" in record)) return context;
+  const groups = Option.getOrUndefined(yield* Effect.serviceOption(GroupService));
+  const records = yield* Effect.forEach(context.records, (record) =>
+    Effect.gen(function* () {
+      if (record.kind !== "goal" || !("groupId" in record)) return record;
+      const { finding, ...rest } = record;
+      if (finding === undefined) return rest;
+      const goal = yield* groups === undefined
+        ? Effect.undefined
+        : groups.goal(record.groupId).pipe(Effect.orElseSucceed(() => undefined));
+      const stored = goal && goalLookFinding(goal);
+      return stored && NodeUtil.isDeepStrictEqual({ ...finding }, { ...stored }) ? record : rest;
+    }),
+  );
+  return { ...context, records };
+});
+
+const withOwnRecords = (threadId: string | undefined, context: OrchestrationMessageContext) =>
+  withStoredFindings(withOwnPageAnswers(threadId, context));
+
+const withOwnRecordsInCommand = Effect.fnUntraced(function* (command: OrchestrationV2Command) {
   switch (command.type) {
     case "message.dispatch":
     case "queued-run.edit":
       return command.context === undefined
         ? command
-        : { ...command, context: withOwnPageAnswers(command.threadId, command.context) };
+        : { ...command, context: yield* withOwnRecords(command.threadId, command.context) };
     case "thread.create": {
       const message = command.initialMessage;
       return message?.context === undefined
@@ -127,14 +159,14 @@ function withOwnPageAnswersInCommand(command: OrchestrationV2Command): Orchestra
             ...command,
             initialMessage: {
               ...message,
-              context: withOwnPageAnswers(command.threadId, message.context),
+              context: yield* withOwnRecords(command.threadId, message.context),
             },
           };
     }
     default:
       return command;
   }
-}
+});
 
 function sentMessage(command: OrchestrationV2Command) {
   switch (command.type) {
@@ -266,7 +298,7 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       commandType: command.type,
       field: "comment",
     });
-  const incoming = withOwnPageAnswersInCommand(command);
+  const incoming = yield* withOwnRecordsInCommand(command);
   yield* logUnavailableReferences(incoming);
   if (incoming.type !== "queued-run.edit") return yield* dispatchAccepted(incoming);
   const workspace = yield* ThreadWorkspace;
@@ -421,7 +453,7 @@ type ClaimingSend = Extract<
  */
 export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchClaimingUploads")(
   function* <E, R>(
-    command: ClaimingSend,
+    given: ClaimingSend,
     send: (claimed: ClaimingSend) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, E, R>,
     notAccepted: (
       error: E | Orchestrator.OrchestratorDispatchError,
@@ -431,6 +463,11 @@ export const dispatchClaimingUploads = Effect.fn("ThreadMessageIntake.dispatchCl
       readonly alreadyCarried?: ReadonlySet<string> | undefined;
     },
   ) {
+    // An approved provider switch comes here straight from the client.
+    const command =
+      given.context === undefined
+        ? given
+        : { ...given, context: yield* withStoredFindings(given.context) };
     const attachments = command.attachments ?? [];
     const claimed: AttachmentClaims.ClaimedAttachments =
       options?.replay === true
@@ -487,7 +524,7 @@ export const sendToThread = Effect.fn("ThreadMessageIntake.sendToThread")(functi
   const input =
     request.context === undefined
       ? request
-      : { ...request, context: withOwnPageAnswers(request.threadId, request.context) };
+      : { ...request, context: yield* withOwnRecords(request.threadId, request.context) };
   const threads = yield* ThreadManagement.ThreadManagementService;
   const claimed = yield* AttachmentClaims.claimPendingAttachments(input);
   return yield* threads.sendToThread({ ...input, attachments: claimed.attachments }).pipe(
@@ -515,7 +552,7 @@ export const upsertScheduledTask = Effect.fn("ThreadMessageIntake.upsertSchedule
   }
   const threadId = input.threadId;
   const sanitizedContext =
-    message.context === undefined ? undefined : withOwnPageAnswers(threadId, message.context);
+    message.context === undefined ? undefined : yield* withOwnRecords(threadId, message.context);
   if (
     message.attachments.some(
       (attachment) => !AttachmentClaims.attachmentIsPendingUpload(attachment),
@@ -587,7 +624,7 @@ export const launchThread = Effect.fn("ThreadMessageIntake.launchThread")(functi
           ...incoming,
           initialMessage: {
             ...message,
-            context: withOwnPageAnswers(incoming.threadId, message.context),
+            context: yield* withOwnRecords(incoming.threadId, message.context),
           },
         };
   const requested = request.workspaceStrategy;

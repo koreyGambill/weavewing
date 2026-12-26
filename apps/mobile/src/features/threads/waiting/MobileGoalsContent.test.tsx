@@ -217,6 +217,7 @@ describe("MobileGoalsSheet", () => {
       status: "done",
       keepChecking: {
         id: "watch",
+        revision: 2,
         promise: "It stays fast.",
         look: "The trace",
         until: "2099-01-01",
@@ -254,9 +255,16 @@ describe("MobileGoalsSheet", () => {
       harness.refused = new GroupError({ reason: "checking-not-wrong" });
       await sheet.send("It still holds");
       expect(sheet.count("Nothing is reported wrong on this goal now.")).toBe(1);
+      const seen = { id: "watch", revision: 2 };
       expect(harness.sent).toEqual([
-        { type: "group.check-now", groupId: goalId },
-        { type: "group.false-alarm", groupId: goalId, reason: "That was my own laptop." },
+        { type: "group.check-now", groupId: goalId, seen },
+        {
+          type: "group.false-alarm",
+          groupId: goalId,
+          seen,
+          finding: "second",
+          reason: "That was my own laptop.",
+        },
       ]);
     } finally {
       harness.refused = null;
