@@ -1228,6 +1228,7 @@ describe("OrchestratorMcpService", () => {
         runs: [{ id: RunId.make("run:mcp-inexact-child"), status: "running" }],
         contextTransfers: [],
         messages: [],
+        turnItems: [],
         subagents: [],
         providerThreads: [],
         providerTurns: [],

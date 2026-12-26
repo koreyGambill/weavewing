@@ -1993,23 +1993,20 @@ const make = Effect.gen(function* () {
    * Agents drop parts of a long task id or undo its encoding. Only the caller's own tasks are
    * searched, so an inexact id never reaches another thread's task.
    */
-  const resolveTaskId = Effect.fn("OrchestratorMcpService.resolveTaskId")(function* (
-    scope: McpThreadInvocationScope,
+  const findOwnTask = Effect.fn("OrchestratorMcpService.findOwnTask")(function* (
+    { thread: { threadId } }: McpThreadInvocationScope,
     taskId: NodeId,
   ) {
-    yield* requireCapability(scope);
-    const { threadId } = scope.thread;
     const isOwn = (task: OrchestrationV2Subagent) =>
       task.origin === "app_owned" &&
       task.threadId === threadId &&
       (task.childThreadId !== null || task.remoteChild !== undefined);
-    if ((yield* loadTasks(threadId, [taskId])).some((task) => task.id === taskId && isOwn(task)))
-      return taskId;
+    const exact = (yield* loadTasks(threadId, [taskId])).find(
+      (task) => task.id === taskId && isOwn(task),
+    );
+    if (exact !== undefined) return exact;
     const own = (yield* loadTasks(threadId)).filter(isOwn);
-    const match = matchTaskId(own, taskId);
-    return match === undefined
-      ? yield* failure("task_not_found", unknownTaskMessage(own))
-      : match.id;
+    return matchTaskId(own, taskId) ?? (yield* failure("task_not_found", unknownTaskMessage(own)));
   });
 
   const ownsTaskCompletion = Effect.fn("OrchestratorMcpService.ownsTaskCompletion")(function* (
@@ -2384,7 +2381,7 @@ const make = Effect.gen(function* () {
 
   const readTaskSnapshot = Effect.fn("OrchestratorMcpService.readTask")(function* (
     scope: McpThreadInvocationScope,
-    taskId: NodeId,
+    givenId: NodeId,
     waitTimedOut = false,
     acknowledgeTerminal = false,
     acknowledgementOperation = "task-status-acknowledge",
@@ -2397,15 +2394,8 @@ const make = Effect.gen(function* () {
     OrchestratorMcpFailure
   > {
     yield* requireCapability(scope);
-    const task = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
-      (candidate) =>
-        candidate.id === taskId &&
-        candidate.origin === "app_owned" &&
-        candidate.threadId === scope.thread.threadId,
-    );
-    if (task === undefined || (task.childThreadId === null && task.remoteChild === undefined)) {
-      return yield* failure("task_not_found", "No task of yours has this ID.");
-    }
+    const task = yield* findOwnTask(scope, givenId);
+    const taskId = task.id;
     if (task.childThreadId === null) {
       const result = yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
       const progress = compactTaskProgress(result, task.title ?? "Remote child", null, null, false);
@@ -4090,23 +4080,18 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true),
       );
     }),
-    taskProgress: Effect.fn("OrchestratorMcpService.taskProgress")(
-      function* (callerScope, givenId) {
-        const scope = yield* requireThreadScope(callerScope, "task_progress");
-        const taskId = yield* resolveTaskId(scope, givenId);
-        return (yield* readTaskSnapshot(scope, taskId, false, false, "task-progress", true))
-          .progress;
-      },
-    ),
-    taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, givenId) {
+    taskProgress: Effect.fn("OrchestratorMcpService.taskProgress")(function* (callerScope, taskId) {
+      const scope = yield* requireThreadScope(callerScope, "task_progress");
+      return (yield* readTaskSnapshot(scope, taskId, false, false, "task-progress", true)).progress;
+    }),
+    taskStatus: Effect.fn("OrchestratorMcpService.taskStatus")(function* (callerScope, taskId) {
       const scope = yield* requireThreadScope(callerScope, "task_status");
-      const taskId = yield* resolveTaskId(scope, givenId);
       return yield* readTask(scope, taskId, false, true);
     }),
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, request) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
-      const input = { ...request, taskId: yield* resolveTaskId(scope, request.taskId) };
-      const current = yield* readTask(scope, input.taskId);
+      const current = yield* readTask(scope, request.taskId);
+      const input = { ...request, taskId: current.taskId };
       const childThreadId = current.childThreadId;
       if (childThreadId === null) {
         // The task runs in a linked environment: its thread there is stopped through the link.
