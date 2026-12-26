@@ -26,6 +26,7 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
 import type { PendingApproval } from "../../lib/threadActivity";
+import { useChatFormField } from "./chatFormField";
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
@@ -104,6 +105,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const blocked = !answerable || props.respondingApprovalId === approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [discussNote, setDiscussNote] = useState<string | null>(null);
+  const form = useChatFormField(answerable && discussNote !== null);
   const respond = (decision: ProviderApprovalDecision, feedback?: string) => {
     if (!blocked) void props.onRespond(approval.requestId, decision, feedback);
   };
@@ -208,10 +210,16 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             multiline
             className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
             onChangeText={setDiscussNote}
-            onFocus={() => props.onInputFocusChange?.(true)}
-            onBlur={() => props.onInputFocusChange?.(false)}
+            onFocus={() => {
+              form.field.onFocus();
+              props.onInputFocusChange?.(true);
+            }}
+            onBlur={() => {
+              form.field.onBlur();
+              props.onInputFocusChange?.(false);
+            }}
           />
-          <View className="flex-row flex-wrap items-center gap-2">
+          <View className="flex-row flex-wrap items-center gap-2" {...form.actions}>
             <Button
               label="Discuss"
               accessibilityHint={APPROVAL_DISCUSS_HELP}

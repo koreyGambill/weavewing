@@ -623,6 +623,21 @@ function FloatingStatusLabel(props: {
       </StatusLabelRow>
     );
   }
+  if (props.status.kind === "jump") {
+    return (
+      <StatusLabelRow
+        key="jump"
+        accessibilityLabel={props.status.label}
+        className="gap-2"
+        onLayout={props.onLayout}
+      >
+        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+        <Text className="shrink font-weave-medium text-xs text-foreground" numberOfLines={1}>
+          {props.status.label}
+        </Text>
+      </StatusLabelRow>
+    );
+  }
   if (props.status.kind === "goal") {
     return (
       <StatusLabelRow

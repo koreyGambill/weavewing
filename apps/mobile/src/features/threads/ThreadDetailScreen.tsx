@@ -128,6 +128,7 @@ import {
 } from "react-native";
 import {
   KeyboardController,
+  KeyboardEvents,
   KeyboardStickyView,
   useKeyboardState,
   useReanimatedKeyboardAnimation,
@@ -875,6 +876,14 @@ function ThreadDetailBody(
           Dialog.alert("Pi", props.extensionStatuses?.map((status) => status.text).join("\n\n")),
       }
     : null;
+  // A palette message result opens the thread at that message: earlier
+  // history loads until the message is in the feed, which then scrolls to it.
+  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    pendingThreadMessageJump(selectedThreadKey),
+  );
+  const jumpEntryId =
+    jumpMessageId === null ? null : jumpTargetEntryId(props.selectedThreadFeed, jumpMessageId);
+  const jumpMessageLoaded = jumpEntryId !== null;
   const pairAgain = usePairAgain(props.environmentId);
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus({
@@ -886,6 +895,10 @@ function ThreadDetailBody(
     });
     if (connectionStatus !== null && !props.draftMode) {
       return connectionStatus;
+    }
+    // Without a delay: laying out a long history can hold up any later update.
+    if (jumpMessageId !== null && !jumpMessageLoaded && props.historyControls?.error == null) {
+      return { kind: "jump", label: "Going to the message…" };
     }
     // Before the request check: an agent stuck on an approval may also ignore Stop.
     if (runStop !== null && contentPresentationKind === "ready") {
@@ -1042,14 +1055,6 @@ function ThreadDetailBody(
           (entry) => "acknowledged" in entry && entry.acknowledged === true,
         )));
   const selectedThreadFeed = props.selectedThreadFeed;
-  // A palette message result opens the thread at that message: earlier
-  // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
-    pendingThreadMessageJump(selectedThreadKey),
-  );
-  const jumpEntryId =
-    jumpMessageId === null ? null : jumpTargetEntryId(selectedThreadFeed, jumpMessageId);
-  const jumpMessageLoaded = jumpEntryId !== null;
   const rewind = props.selectedThread.source.contextRewind;
   const sideChats = useSideChats({
     environmentId: props.environmentId,
@@ -1432,6 +1437,21 @@ function ThreadDetailBody(
     }),
     flexGrow: 0,
   }));
+  const approvalScrollRef = useRef<Animated.ScrollView>(null);
+  // By request, since a card that goes away sends no blur and the next one starts at its command.
+  const approvalQuestionFocused = useRef<RuntimeRequestId | null>(null);
+  // The keyboard takes height from the card, whose question is at its end, below a long command.
+  const showApprovalQuestion = () => {
+    const requestId = props.activePendingApproval?.requestId;
+    if (requestId !== undefined && approvalQuestionFocused.current === requestId)
+      approvalScrollRef.current?.scrollToEnd({ animated: false });
+  };
+  const keyboardShown = useEffectEvent(showApprovalQuestion);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- scrolls the native card once the keyboard is up, because its height shrinks on the UI thread without a layout event
+  useEffect(() => {
+    const shown = KeyboardEvents.addListener("keyboardDidShow", () => keyboardShown());
+    return () => shown.remove();
+  }, []);
   // The usage panel stacks with the composer and any approval card, so it gets
   // whatever room they leave below the header. Measured only while it is open
   // so typing in the composer does not re-render the screen.
@@ -2291,7 +2311,10 @@ function ThreadDetailBody(
                         {props.activePendingApproval ? (
                           <Animated.ScrollView
                             key={props.activePendingApproval.requestId}
+                            ref={approvalScrollRef}
                             style={approvalHeightStyle}
+                            onLayout={showApprovalQuestion}
+                            onContentSizeChange={showApprovalQuestion}
                             keyboardShouldPersistTaps="handled"
                             nestedScrollEnabled
                           >
@@ -2301,7 +2324,12 @@ function ThreadDetailBody(
                               status="waiting"
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}
-                              onInputFocusChange={handleOwnedInputFocusChange}
+                              onInputFocusChange={(focused) => {
+                                approvalQuestionFocused.current = focused
+                                  ? (props.activePendingApproval?.requestId ?? null)
+                                  : null;
+                                handleOwnedInputFocusChange(focused);
+                              }}
                             />
                           </Animated.ScrollView>
                         ) : null}

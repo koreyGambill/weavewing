@@ -11,6 +11,7 @@ import {
   flushComposerDrafts,
   releaseUnusedComposerAttachmentFiles,
   scheduleUnusedComposerAttachmentCleanup,
+  stripAttachmentUploadReference,
   waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
 
@@ -83,6 +84,9 @@ export async function clearThreadOutboxEnvironment(
     filesLeft:
       attachments === null
         ? removed.flatMap((message) => attachmentFileUris(message.attachments))
-        : await releaseUnusedComposerAttachmentFiles(attachments),
+        : // As for drafts: the removal would wait for its own server to drop the uploads.
+          await releaseUnusedComposerAttachmentFiles(
+            attachments.map(stripAttachmentUploadReference),
+          ),
   };
 }
