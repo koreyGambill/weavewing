@@ -30,7 +30,7 @@ import {
 } from "../../../state/thread-questions";
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { useThreadUserTurnAges } from "../../../state/user-turn-ages";
-import { ThreadChecklistSheet } from "../checklist/ThreadChecklistSheet";
+import { CHECKLIST_TITLE, ThreadChecklistBody } from "../checklist/ThreadChecklistSheet";
 import { ThreadTaskHistory, WaitingTaskCard } from "../tasks/ThreadTaskCard";
 import { ThreadFollowUpsSheet, useActiveThreadFollowUps } from "../ThreadFollowUps";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
@@ -391,11 +391,14 @@ function WaitingSheet(
 
   if (personalTodosOpen) {
     return (
-      <ThreadChecklistSheet
-        threadRef={props.threadRef}
+      <Sheet
+        title={CHECKLIST_TITLE}
         onClose={props.onClose}
         onBack={() => setPersonalTodosOpen(false)}
-      />
+        backLabel={`Back to ${title}`}
+      >
+        <ThreadChecklistBody threadRef={props.threadRef} />
+      </Sheet>
     );
   }
 
