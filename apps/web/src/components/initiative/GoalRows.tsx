@@ -1,6 +1,6 @@
 import {
+  goalAsks,
   goalBrief,
-  goalStops,
   goalWorkStatus,
   goalWorkStatusText,
 } from "@weave/client-runtime/goal-brief";
@@ -51,7 +51,7 @@ import { citeGoalInComposer, useGoalCiteTarget } from "./goalCitation";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { GoalPage } from "./GoalPage";
 import { useOpenAsk } from "./GoalAnswers";
-import { GOAL_NEED_LINK, GoalRequestSummary } from "./GoalRequestList";
+import { GoalRequestSummary } from "./GoalRequestList";
 import { LiveElapsed, ThreadLink } from "./GoalAssignments";
 import { ReviewMark } from "./ReviewMark";
 import { useArchivedGoalThreads, useGoalMutation, useLiveShellEnvironments } from "./state";
@@ -290,10 +290,8 @@ export function GoalRow({
   /** A finished goal shown dimmed only because an open subgoal sits beneath it. */
   context?: boolean;
 }) {
-  const { goal, links, activityAt, status, requests, unavailable, unreadable } = row;
+  const { goal, links, activityAt, status, unavailable, unreadable } = row;
   const doubts = { environmentId, unreadable, unavailable, links };
-  // The summary after the name speaks the status itself for these, so it is not said twice.
-  const summarized = requests.length > 0 || status.kind === "marked";
   const now = minuteTickMs(useNowMinute());
   const mutation = useGoalMutation(environmentId);
   const [editing, setEditing] = useState(false);
@@ -581,9 +579,13 @@ export function GoalRow({
   const workStatusText = goalWorkStatusText(row, workStatus);
   if (line) {
     const depth = line.attribution ? 0 : row.depth;
-    const [stop] =
-      !line.expanded && current.kind === "needs you" ? goalStops(row, { threads, live }) : [];
-    const hideSummary = summarized && (current.kind === "note" || current.kind === "idle");
+    const asks = line.expanded ? [] : goalAsks(row, { threads, live });
+    // The summary after the name speaks the status itself for these, so it is not said twice.
+    const hideSummary =
+      (asks.length > 0 || status.kind === "marked") &&
+      (current.kind === "note" ||
+        current.kind === "idle" ||
+        (asks.length > 0 && current.kind === "needs you"));
     return (
       <li className="relative list-none text-sm" style={goalIndent(depth)}>
         <GoalGuides depth={depth} />
@@ -617,25 +619,17 @@ export function GoalRow({
               {!line.expanded && (
                 <>
                   <ReviewMark environmentId={environmentId} goals={[goal]} goalId={groupId} />
-                  <GoalRequestSummary {...{ status, requests, doubts }} />
+                  <GoalRequestSummary {...{ status, asks, doubts }} onOpen={openAsk} />
                   {!hideSummary && (
                     <Tooltip>
                       <TooltipTrigger
                         render={
-                          stop ? (
-                            <button
-                              type="button"
-                              className={GOAL_NEED_LINK}
-                              onClick={() => openAsk(stop)}
-                            />
-                          ) : (
-                            <span
-                              className={cn(
-                                "min-w-0 truncate text-xs",
-                                NOW_TONE[current.kind] ?? "text-muted-foreground",
-                              )}
-                            />
-                          )
+                          <span
+                            className={cn(
+                              "min-w-0 truncate text-xs",
+                              NOW_TONE[current.kind] ?? "text-muted-foreground",
+                            )}
+                          />
                         }
                       >
                         {current.text}

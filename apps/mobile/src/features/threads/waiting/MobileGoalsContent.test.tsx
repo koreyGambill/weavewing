@@ -269,6 +269,32 @@ describe("MobileGoalsSheet", () => {
     }
   });
 
+  it("opens the exact task a goal's thread waits on", () => {
+    const threads = harness.threads;
+    const thread = { environmentId, threadId: ThreadId.make("writer") };
+    harness.cardsOn = [environmentId];
+    harness.threads = [
+      {
+        ...(threads[0] as object),
+        waiting: [
+          { kind: "task", ref: "T1", key: "task-1", title: "Rotate the key", state: "open" },
+        ],
+      },
+    ];
+    harness.opened = [];
+    const sheet = render({}, [
+      { id: goalId, groupId: goalId, thread, relation: "member" },
+    ] as never);
+    try {
+      sheet.press("Open");
+      expect(harness.opened).toEqual([[thread, { kind: "task", id: "task-1" }]]);
+    } finally {
+      harness.threads = threads;
+      harness.cardsOn = [];
+      sheet.unmount();
+    }
+  });
+
   it("shows no flags while waiting cards are off for the environment", () => {
     harness.cardsOn = [];
     const sheet = render();

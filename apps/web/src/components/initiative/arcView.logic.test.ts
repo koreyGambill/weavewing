@@ -11,6 +11,7 @@ import {
   type Group,
   type GroupMembership,
 } from "@weave/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 import { arcView, createArcViews, keepArcViews, listedGoals } from "./arcView.logic";
 import { closeArcQuestion } from "./closeArc";
@@ -197,6 +198,19 @@ it("keeps every arc but the one that changed", () => {
   const asked = keepArcViews(before, viewsOf(groups, [asker("a", [2])]));
   expect(asked[0]).not.toBe(before[0]);
   expect(asked[1]).toBe(before[1]);
+  // The words and the time stay, but the line must open the approval that waits now.
+  const approving = (id: string) => ({
+    ...asker("a", []),
+    hasPendingApprovals: true,
+    source: { pendingRuntimeRequest: { id, kind: "command", createdAt: DateTime.makeUnsafe(at) } },
+  });
+  const waitsOn = (id: string) =>
+    viewsOf(groups, [approving(id) as unknown as EnvironmentThreadShell], [member(2, "a")]);
+  const first = waitsOn("request-1");
+  expect(keepArcViews(first, waitsOn("request-1"))).toBe(first);
+  expect(keepArcViews(first, waitsOn("request-2"))[0]!.lines[0]!.note).toMatchObject({
+    asks: [{ requestId: "request-2" }],
+  });
 });
 
 it("reads again only the arcs a changed thread is about", () => {

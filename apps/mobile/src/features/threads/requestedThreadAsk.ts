@@ -5,9 +5,9 @@ import { Atom } from "effect/reactivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 
-/** One question or approval a thread's screen is asked to open. */
+/** One question, task or approval a thread's screen is asked to open. */
 export interface ThreadAskTarget {
-  readonly kind: "question" | "approval";
+  readonly kind: "question" | "task" | "approval";
   readonly id: string;
 }
 

@@ -1240,6 +1240,7 @@ function ThreadRouteContent(
     focused && requestedAsk?.kind === "question"
       ? { threadKey: waitingThreadKey, startQuestionId: requestedAsk.id }
       : questionsSheetFor;
+  const requestedTask = focused && requestedAsk?.kind === "task" ? requestedAsk.id : null;
   const chosenApproval = requestedApproval({
     approvals: requests.activePendingApprovals,
     requested: focused ? requestedAsk : null,
@@ -1336,8 +1337,12 @@ function ThreadRouteContent(
           }
           selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
           selectedThreadDetailRef={selectedThreadDetailRef}
-          waitingSheetOpen={waitingSheetFor === waitingThreadKey}
-          onWaitingSheetOpenChange={(open) => setWaitingSheetFor(open ? waitingThreadKey : null)}
+          waitingSheetOpen={waitingSheetFor === waitingThreadKey || requestedTask !== null}
+          waitingSheetTaskId={requestedTask}
+          onWaitingSheetOpenChange={(open) => {
+            if (!open && requestedTask !== null) clearRequestedThreadAsk();
+            setWaitingSheetFor(open ? waitingThreadKey : null);
+          }}
           questionsSheetOpen={questionsSheet?.threadKey === waitingThreadKey}
           questionsSheetStartId={questionsSheet?.startQuestionId ?? null}
           {...(selectedThreadDetailRef === null

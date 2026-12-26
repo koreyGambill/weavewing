@@ -126,6 +126,8 @@ interface WaitingSheetProps {
 export function ThreadWaitingStrip(
   props: WaitingSheetProps & {
     readonly open: boolean;
+    /** The task whose card the sheet opens on, in place of everything that waits. */
+    readonly openTaskId?: string | null;
     readonly onOpenChange: (open: boolean) => void;
   },
 ) {
@@ -135,6 +137,8 @@ export function ThreadWaitingStrip(
 function LocalControls(
   props: WaitingSheetProps & {
     readonly open: boolean;
+    /** The task whose card the sheet opens on, in place of everything that waits. */
+    readonly openTaskId?: string | null;
     readonly onOpenChange: (open: boolean) => void;
   },
 ) {
@@ -154,7 +158,9 @@ function LocalControls(
   const { width } = useWindowDimensions();
   // Labels give way to icon and count before the row would wrap on a narrow phone.
   const compact = tabs.length > 3 || (tabs.length > 2 && width < 360);
-  const view: WaitingSheetView | null = props.open ? "all" : selected === "marks" ? null : selected;
+  const openTaskId = props.openTaskId ?? null;
+  const asked: WaitingSheetView = openTaskId === null ? "all" : "tasks";
+  const view: WaitingSheetView | null = props.open ? asked : selected === "marks" ? null : selected;
   return (
     <>
       {tabs.length === 0 ? null : (
@@ -188,7 +194,9 @@ function LocalControls(
       {view === null ? null : (
         <WaitingSheet
           {...props}
+          key={openTaskId}
           view={view}
+          openTaskId={props.open ? openTaskId : null}
           rows={rows}
           counts={counts}
           answerRows={answerRows}
@@ -256,6 +264,7 @@ function LocalControlButton(props: {
 function WaitingSheet(
   props: WaitingSheetProps & {
     readonly view: WaitingSheetView;
+    readonly openTaskId: string | null;
     readonly rows: ReadonlyArray<WaitingItemSummary> | undefined;
     readonly counts: WaitingCounts | undefined;
     readonly answerRows: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
@@ -269,7 +278,9 @@ function WaitingSheet(
   const navigation = useDismissThenOpenThread(props.onClose);
   const { view } = props;
   const [personalTodosOpen, setPersonalTodosOpen] = useState(false);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(
+    props.openTaskId === null ? null : `task:${props.openTaskId}`,
+  );
   // The asks Got it and Reopen returned, shown until the query catches up.
   const [returned, setReturned] = useState<ReadonlyMap<string, TrackedAsk>>(new Map());
   const readsAnswers = view === "all" || view === "answers";

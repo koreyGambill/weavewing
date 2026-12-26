@@ -335,6 +335,7 @@ export function initiativeGoals<T extends GoalThread & GoalRequestThread>(
       requests,
       unavailable,
       unreadable,
+      questionsOn: scope.questionsOn,
     };
   });
 }

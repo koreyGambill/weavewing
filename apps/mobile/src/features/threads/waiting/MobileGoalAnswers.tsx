@@ -177,6 +177,7 @@ function Now(props: {
 /** What the thread's screen opens for an ask; nothing where only its thread is known. */
 export function goalAskTarget(ask: GoalAsk): ThreadAskTarget | undefined {
   if (ask.kind === "question") return { kind: "question", id: ask.request.questionId };
+  if (ask.kind === "task") return { kind: "task", id: ask.taskId };
   return ask.kind === "approval" && ask.requestId !== null
     ? { kind: "approval", id: ask.requestId }
     : undefined;

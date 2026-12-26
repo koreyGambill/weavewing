@@ -1,6 +1,5 @@
 import type { EnvironmentId, Group, GroupProjection } from "@weave/contracts";
 
-import { waitingRowKey } from "../designGroups.ts";
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
 import { hasUnseenRunFailure } from "../state/threadSettled.ts";
@@ -10,6 +9,7 @@ import {
   goalStops,
   goalWorkStatus,
   questionAsk,
+  taskAsk,
   threadFamily,
   threadIndex,
   type GoalAsk,
@@ -195,22 +195,6 @@ function plainAsk(
     at,
     thread,
     requestId: null,
-  };
-}
-
-function taskAsk(
-  { environmentId, id: threadId }: EnvironmentThreadShell,
-  item: NonNullable<EnvironmentThreadShell["waiting"]>[number],
-): GoalAsk {
-  const thread = { environmentId, threadId };
-  const threadKey = scopedThreadKey(thread);
-  return {
-    kind: "task",
-    id: `${threadKey}:${item.key}`,
-    text: item.title,
-    at: item.since ?? null,
-    thread,
-    rowKey: waitingRowKey(threadKey, "tasks", item),
   };
 }
 
