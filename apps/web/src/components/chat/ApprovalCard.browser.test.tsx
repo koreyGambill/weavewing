@@ -73,10 +73,17 @@ it("says what always allowing covers before the choice, and in the record after 
   await using screen = await render(
     <ApprovalCard approval={{ ...approval, options }} status="waiting" onRespond={vi.fn()} />,
   );
-  await expect.element(screen.getByText(grant, { exact: false })).toBeVisible();
+  const note = screen.getByText(grant, { exact: false });
+  await expect.element(note).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Always allow this session" }))
     .toHaveAccessibleDescription(grant);
+  const command = screen.getByLabelText("Command", { exact: true }).element();
+  const noteBox = note.element().getBoundingClientRect();
+  expect(noteBox.top).toBeGreaterThanOrEqual(command.getBoundingClientRect().bottom);
+  for (const button of screen.getByRole("button").elements()) {
+    expect(noteBox.bottom).toBeLessThanOrEqual(button.getBoundingClientRect().top);
+  }
 
   await using record = await render(
     <ApprovalStatusBadge status="always-allowed" options={options} />,

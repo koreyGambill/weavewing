@@ -179,6 +179,17 @@ export function ApprovalCard({
       >
         {approval.detail || presentation.label}
       </code>
+      {/* Above the buttons, whose hints open downwards and would cover it. */}
+      {answerable
+        ? approvalGrantNotes(approval).map(({ label, text }) => (
+            <p
+              key={label}
+              className="max-h-38 overflow-auto text-xs text-muted-foreground select-text wrap-anywhere [scrollbar-width:thin]"
+            >
+              <span className="font-medium">{label}:</span> {text}
+            </p>
+          ))
+        : null}
       {approval.appName ? (
         <p className="text-xs text-muted-foreground wrap-anywhere">{approval.appName}</p>
       ) : null}
@@ -244,16 +255,6 @@ export function ApprovalCard({
           {[...prominent, ...menuOptions].map((option) => optionButton(option))}
         </div>
       ) : null}
-      {answerable && discussNote === null
-        ? approvalGrantNotes(approval).map(({ label, text }) => (
-            <p
-              key={label}
-              className="max-h-38 overflow-auto text-xs text-muted-foreground select-text wrap-anywhere [scrollbar-width:thin]"
-            >
-              <span className="font-medium">{label}:</span> {text}
-            </p>
-          ))
-        : null}
     </ThreadCard>
   );
 }
