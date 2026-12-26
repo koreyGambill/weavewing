@@ -1079,14 +1079,15 @@ export const recordChannelWake = Effect.fn("ScheduledTaskEventTriggers.recordCha
   },
 );
 
-/** Whether every message a run took may still reach the feed's listening thread. */
+/** Whether this thread still listens to the feed, and may still get every message a run took. */
 export const mayStillSend = Effect.fn("ScheduledTaskEventTriggers.mayStillSend")(function* (
   channelId: string,
+  threadId: string,
   fire: EventFire,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const listener = yield* readFeedListener(channelId);
-  if (listener === null) return false;
+  if (listener === null || listener.threadId !== threadId) return false;
   const [row] = yield* sql<{ event_json: string | null }>`
     SELECT event_json FROM scheduled_task_event_subjects
     WHERE task_id = ${listener.taskId} AND subject = ${fire.subject}`;

@@ -2876,9 +2876,14 @@ it.effect("a run checks again right before it sends what it took", () =>
           [],
           reports,
         );
-        expect(yield* EventTriggers.mayStillSend(reports, fire!)).toBe(true);
+        expect(yield* EventTriggers.mayStillSend(reports, "thread:desk", fire!)).toBe(true);
+        // Another thread listens since: what the run took is for that one now.
+        yield* sql`UPDATE scheduled_tasks SET thread_id = 'thread:other'`;
+        yield* sql`UPDATE channels SET listener_outside_thread_id = 'thread:other'`;
+        expect(yield* EventTriggers.mayStillSend(reports, "thread:desk", fire!)).toBe(false);
+        expect(yield* EventTriggers.mayStillSend(reports, "thread:other", fire!)).toBe(true);
         yield* sql`UPDATE channels SET listener_outside_thread_id = NULL`;
-        expect(yield* EventTriggers.mayStillSend(reports, fire!)).toBe(false);
+        expect(yield* EventTriggers.mayStillSend(reports, "thread:desk", fire!)).toBe(false);
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),

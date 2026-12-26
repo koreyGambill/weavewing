@@ -41,17 +41,22 @@ import {
   waitForRun,
 } from "./thread.ts";
 
+/** The identities the command line signed in with, newest last. */
+const identities = vi.hoisted((): Array<string | undefined> => []);
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
-      issueMcpClientSession: () =>
-        Effect.map(DateTime.now, (expiresAt) => ({
-          sessionId: AuthSessionId.make("test-session"),
-          token: "synthetic-token",
-          expiresAt,
-        })),
+      issueMcpClientSession: ({ postingIdentity }) =>
+        Effect.map(DateTime.now, (expiresAt) => {
+          identities.push(postingIdentity);
+          return {
+            sessionId: AuthSessionId.make("test-session"),
+            token: "synthetic-token",
+            expiresAt,
+          };
+        }),
       revokeSession: () => Effect.succeed(true),
     }),
   };
@@ -134,6 +139,23 @@ it.effect(
           JSON.stringify({ threadId, projectId: expectedProjectId, runId: null }),
           identifier,
         );
+      }
+
+      // An agent's shell names its thread, which the server then knows the command by.
+      for (const [environment, identity] of [
+        [{ WEAVE_THREAD_ID: "thread:agent" }, "local-cli:thread:thread:agent"],
+        [{ WEAVE_THREAD_ID: "" }, "local-cli"],
+        [{}, "local-cli"],
+      ] as const) {
+        yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+          "start",
+          "intended-project",
+          "Inspect this project",
+          "--json",
+          "--base-dir",
+          baseDir,
+        ]).pipe(Effect.provideService(HostProcess.Environment, environment));
+        assert.strictEqual(identities.at(-1), identity);
       }
     }).pipe(
       Effect.scoped,
@@ -753,7 +775,8 @@ it.live("channel post, list and read use the authenticated local MCP connection"
       "--output=json",
       "--base-dir",
       baseDir,
-    ]);
+    ]).pipe(Effect.provideService(HostProcess.Environment, { WEAVE_THREAD_ID: "thread:agent" }));
+    assert.strictEqual(identities.at(-1), "local-cli:thread:thread:agent");
     yield* run(["list", "-o", "plain", "--base-dir", baseDir]);
     yield* run([
       "read",

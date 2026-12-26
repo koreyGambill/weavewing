@@ -68,7 +68,11 @@ export const NotificationSource = Schema.Union([
     findingId: MonitoringFindingId,
   }),
   /** Any agent, through `weave_notify`. */
-  Schema.Struct({ kind: Schema.Literal("agent"), threadId: ThreadId }),
+  Schema.Struct({
+    kind: Schema.Literal("agent"),
+    threadId: ThreadId,
+    origin: Schema.optionalKey(FeedMessageOrigin),
+  }),
   /** A due reminder on a saved message; the notification's `threadId` holds the message. */
   Schema.Struct({
     kind: Schema.Literal("bookmark"),

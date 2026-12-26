@@ -56,9 +56,15 @@ it("marks a post made through a Post to feeds grant as from outside", () => {
   expect(feedPostSender({ author })).toBe("Sam's agents");
   expect(
     feedPostSender({ author, postedThrough: { kind: "feed-grant", name: "Sam's agents" } }),
-  ).toBe("Sam's agents · via feed grant, from outside");
+  ).toBe("Outside · Sam's agents · feed grant");
   const weave = { kind: "system", id: "weave" } as const;
-  expect(feedPostSender({ author: weave, origin: "outside" })).toBe("weave · from outside");
+  expect(feedPostSender({ author: weave, origin: "outside" })).toBe("Outside · weave");
+  expect(
+    feedPostSender({
+      author: { kind: "system", id: "weave\n\u202e from here" },
+      origin: "outside",
+    }),
+  ).toBe("Outside · weave from here");
   expect(feedPostSender({ author: weave, origin: "here" })).toBe("weave");
   // Stored before origins were kept: it neither passes for Weavewing nor counts as outside.
   expect(feedPostSender({ author: weave })).toBe("Unknown sender");

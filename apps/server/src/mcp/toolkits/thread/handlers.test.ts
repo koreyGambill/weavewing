@@ -568,6 +568,21 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     // Another thread's wake is not a task to run: only its own thread can cancel it.
     const wakeRun = yield* channelCall("run_scheduled_task_now", { taskId: "wake:elsewhere" });
     expect(JSON.stringify(wakeRun.content)).toContain("cancel_wake");
+    // An alert says where it came from, as a post does; an older one makes no claim.
+    const fromLinked = ThreadId.make("linked-full");
+    yield* notify({ title: "Rotate the keys now", importance: "urgent" }, true, fromLinked);
+    const alertOrigin = notifications
+      .pageChannelByName("alerts", {})
+      .pipe(
+        Effect.map(
+          ({ posts }) => posts.find((post) => post.title === "Rotate the keys now")?.origin,
+        ),
+      );
+    expect(yield* alertOrigin).toBe("outside");
+    yield* sql`UPDATE notifications SET source_json = json_remove(source_json, '$.origin')
+      WHERE title = 'Rotate the keys now'`;
+    expect(yield* alertOrigin).toBeUndefined();
+    yield* sql`DELETE FROM notifications WHERE title = 'Rotate the keys now'`;
     const tooLong = yield* Effect.flip(notify({ title: "x".repeat(121), importance: "important" }));
     expect(tooLong.message).toContain("at most 120");
     const legacyItems = Option.getOrThrow(
@@ -580,8 +595,8 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         source: expect.objectContaining({ kind: "automation" }),
       }),
     );
-    // Four posts above reached Alerts: three from weave_notify and one outside client's alert.
-    for (let index = 0; index < NotificationService.ALERTS_POSTS_PER_HOUR - 4; index++)
+    // Five posts above reached Alerts: four from weave_notify and one outside client's alert.
+    for (let index = 0; index < NotificationService.ALERTS_POSTS_PER_HOUR - 5; index++)
       yield* notify({ title: `finding ${index}`, importance: "important" });
     expect(
       JSON.stringify((yield* notify({ title: "one too many", importance: "important" })).content),

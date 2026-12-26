@@ -8,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   ContextTransferId,
+  MessageId,
   EnvironmentId,
   NodeId,
   type OrchestrationV2Run,
@@ -409,6 +410,13 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
             worktreePath: null,
             createdBy: "agent",
             creationSource: "mcp",
+            initialMessage: {
+              messageId: MessageId.make(`message:${id}`),
+              origin: { kind: "user" },
+              text: "Start",
+              attachments: [],
+              workspaceStrategy: { type: "root" },
+            },
           })
           .pipe(Effect.as(ThreadId.make(id)));
       const inThread = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
@@ -426,6 +434,17 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       };
       const local = yield* launch(cli, "Started by this machine's command line");
       assert.isFalse(yield* marked(local));
+      // An agent's shell names its thread, so the command line does not launder work from outside.
+      const cliIn = (threadId: string) => ({
+        ...claudeCode,
+        client: {
+          ...claudeCode.client!,
+          postingIdentity: McpInvocationContext.localCliIdentity(threadId),
+        },
+      });
+      assert.isTrue(yield* marked(yield* launch(cliIn(plain), "By a marked thread's command")));
+      assert.isFalse(yield* marked(yield* launch(cliIn(local), "By a local thread's command")));
+      assert.isFalse(yield* marked(yield* launch(cliIn("elsewhere"), "Another server's thread")));
 
       // A helper, a new thread or a task's run started by marked work is marked too.
       const context = McpInvocationContext.McpInvocationContext;

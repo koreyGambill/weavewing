@@ -2135,7 +2135,9 @@ export const layer = Layer.effect(
                     // follows the thread's current provider, so it passes none.
                     (listensTo === undefined || eventFire === null
                       ? Effect.succeed(true)
-                      : EventTriggers.mayStillSend(listensTo, eventFire).pipe(withSql)
+                      : EventTriggers.mayStillSend(listensTo, active.threadId, eventFire).pipe(
+                          withSql,
+                        )
                     ).pipe(
                       Effect.filterOrFail(
                         (may) => may,

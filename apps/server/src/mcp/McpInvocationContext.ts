@@ -10,7 +10,7 @@ import {
   type OrchestrationV2LinkedSender,
   OUTSIDE_PROGRAM_EVENT,
   type RuntimeMode,
-  type ThreadId,
+  ThreadId,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -33,6 +33,21 @@ export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
 /** The posting identity of this machine's own command line, which no other sign-in can carry. */
 export const LOCAL_CLI_IDENTITY = "local-cli";
+const LOCAL_CLI_THREAD_PREFIX = `${LOCAL_CLI_IDENTITY}:thread:`;
+
+/** The command line's identity, naming the thread whose agent runs it, if one does. */
+export const localCliIdentity = (threadId: string | undefined) =>
+  threadId === undefined ? LOCAL_CLI_IDENTITY : `${LOCAL_CLI_THREAD_PREFIX}${threadId}`;
+
+export const isLocalCli = (client: Pick<McpClientCaller, "postingIdentity"> | undefined) =>
+  client?.postingIdentity === LOCAL_CLI_IDENTITY ||
+  client?.postingIdentity?.startsWith(LOCAL_CLI_THREAD_PREFIX) === true;
+
+/** The thread whose agent runs the command line, as its shell says. */
+export const localCliThread = (client: Pick<McpClientCaller, "postingIdentity"> | undefined) =>
+  client?.postingIdentity?.startsWith(LOCAL_CLI_THREAD_PREFIX) === true
+    ? ThreadId.make(client.postingIdentity.slice(LOCAL_CLI_THREAD_PREFIX.length))
+    : undefined;
 
 /** The one tool a Post-to-feeds client may call. */
 export const FEED_POST_TOOL = "weave_channel_post";

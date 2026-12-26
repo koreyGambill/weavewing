@@ -47,7 +47,7 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
 import { htmlRenderFailure } from "../html/handlers.ts";
-import { isOutsideThread } from "../../../orchestration-v2/StartedOutside.ts";
+import { callerIsOutside, isOutsideThread } from "../../../orchestration-v2/StartedOutside.ts";
 import { frameChannelReports } from "./channelReportFrame.ts";
 import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
 import { assertNotLinked, callerLinkOrigin } from "../../linkOrigin.ts";
@@ -200,7 +200,7 @@ const movesTurns = <P extends { readonly threadId?: ThreadId | undefined }, A, E
   );
 
 const clientPostingIdentity = (client: McpInvocationContext.McpClientCaller) =>
-  `mcp:${client.postingIdentity ?? `session:${client.sessionId}`}`;
+  `mcp:${McpInvocationContext.isLocalCli(client) ? McpInvocationContext.LOCAL_CLI_IDENTITY : (client.postingIdentity ?? `session:${client.sessionId}`)}`;
 
 const encodeChannelList = Schema.encodeEffect(Schema.fromJsonString(ChannelList));
 const encodeChannelPage = Schema.encodeEffect(Schema.fromJsonString(ChannelPostsPage));
@@ -245,9 +245,11 @@ const storePostPage = Effect.fn("ThreadHandlers.storePostPage")(function* (
 const feedMessageOrigin = Effect.fn("ThreadHandlers.feedMessageOrigin")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
   if (scope.thread === undefined) {
-    return scope.client?.postingIdentity === McpInvocationContext.LOCAL_CLI_IDENTITY
-      ? ("here" as const)
-      : ("outside" as const);
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const outside = yield* callerIsOutside(threads.getThreadShell).pipe(
+      Effect.mapError(unavailable),
+    );
+    return outside ? ("outside" as const) : ("here" as const);
   }
   const context = yield* readCaller();
   if (callerLinkOrigin(context) !== undefined || isOutsideThread(context.caller ?? null)) {
@@ -523,7 +525,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .raise({
           ...input,
           severity: importance === "urgent" ? "critical" : "warning",
-          source: { kind: "agent", threadId: callerId },
+          source: { kind: "agent", threadId: callerId, origin: yield* feedMessageOrigin() },
           threadId: target.id,
           projectId: target.projectId,
         })

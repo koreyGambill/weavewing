@@ -3342,6 +3342,27 @@ it.effect("a send that must start now changes nothing in a busy thread and repla
     assert.isTrue((yield* send("first")).replayed);
     assert.deepEqual(yield* runs, started);
     assert.equal(yield* orchestrator.getThreadEventSequence(threadId), sequence);
+
+    // A thread still without its worktree queues what it gets, so this send is refused there too.
+    const [run] = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+    for (const status of ["failed", "interrupted"] as const) {
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make(`worktree-setup:${status}`),
+        type: "run.updated",
+        threadId,
+        runId: run!.id,
+        occurredAt: now,
+        payload: {
+          ...run!,
+          status,
+          completedAt: now,
+          workspacePreparation: { type: "worktree", baseRef: "main" },
+        },
+      });
+      assert.equal((yield* Effect.flip(send(status)))._tag, "OrchestratorThreadBusyError");
+      assert.deepEqual(yield* runs, [status]);
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

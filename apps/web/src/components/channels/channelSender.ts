@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { ThreadId, type ChannelPost, type EnvironmentId } from "@weave/contracts";
-import { recordedSenderName } from "@weave/shared/feedSender";
+import { cleanSenderName, recordedSenderName } from "@weave/shared/feedSender";
 
 type Author = ChannelPost["author"];
 type ChannelSender = {
@@ -37,7 +37,15 @@ export function channelSender(
     };
   }
   if (outside) {
-    return { kind: "Outside", name: postedThrough?.name ?? author.id, id: null, outside };
+    return {
+      kind: "Outside",
+      name:
+        postedThrough === undefined
+          ? recordedSenderName({ author, origin: "outside" })
+          : cleanSenderName(postedThrough.name),
+      id: null,
+      outside,
+    };
   }
   if (author.kind === "system" && origin === undefined) {
     return { kind: "Unknown", name: recordedSenderName({ author }), id: null, outside };

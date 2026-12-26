@@ -10078,6 +10078,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         setup?.phase === "running" &&
         setup.stages.some((stage) => stage.id === "agent" && stage.status === "pending")
       ) {
+        if (command.onlyWhenIdle)
+          return yield* new OrchestratorThreadBusyError({ threadId: command.threadId });
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -10088,6 +10090,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queueBehindRun = activeRun ?? worktreeMissingRun ?? heldRunsToRelease[0];
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    // Whatever it would wait behind, also a worktree still to be set up, it may not wait here.
+    if (shouldQueue && command.onlyWhenIdle)
+      return yield* new OrchestratorThreadBusyError({ threadId: command.threadId });
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -18846,21 +18851,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const markStartedOutside = Effect.fn("Orchestrator.markStartedOutside")(function* (
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
   ) {
+    /** Threads whose conversation a new thread starts from: its parent, and any it was handed. */
+    const sourcesOf = (thread: OrchestrationV2AppThread) =>
+      new Set([
+        ...(thread.lineage.parentThreadId === null ? [] : [thread.lineage.parentThreadId]),
+        ...events.flatMap((event) =>
+          event.type === "context-transfer.created" && event.payload.targetThreadId === thread.id
+            ? [event.payload.sourceThreadId]
+            : [],
+        ),
+      ]);
     const getShell = (threadId: ThreadId) =>
       projectionStore
         .getThreadShell(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    return yield* Effect.forEach(events, (event) =>
-      Effect.gen(function* () {
-        if (event.type !== "thread.created" || event.payload.startedOutside === true) return event;
-        const parentId = event.payload.lineage.parentThreadId;
-        const outside =
-          (yield* callerIsOutside(getShell)) ||
-          (parentId !== null && isOutsideThread(yield* getShell(parentId)));
-        return outside
-          ? { ...event, payload: { ...event.payload, startedOutside: true as const } }
-          : event;
-      }),
+    const marked = new Set<string>();
+    for (const event of events) {
+      if (event.type !== "thread.created") continue;
+      let outside = event.payload.startedOutside === true || (yield* callerIsOutside(getShell));
+      for (const threadId of sourcesOf(event.payload)) {
+        outside ||= isOutsideThread(yield* getShell(threadId));
+      }
+      if (outside) marked.add(event.payload.id);
+    }
+    // Later events of the same command carry the whole thread again, and must not drop the mark.
+    return events.map((event) =>
+      "lineage" in event.payload && marked.has(event.payload.id)
+        ? ({
+            ...event,
+            payload: { ...event.payload, startedOutside: true },
+          } as OrchestrationV2DomainEvent)
+        : event,
     );
   });
 

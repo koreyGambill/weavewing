@@ -53,6 +53,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
+import { cleanSenderName } from "@weave/shared/feedSender";
 import { feedListenerTitle } from "@weave/shared/feedListenerPrompt";
 
 import { reviewNotificationDedupeKey } from "../monitoring/reviewNotification.ts";
@@ -332,11 +333,7 @@ function channelBody(body: string | null) {
 }
 
 function outsideAlertTitle(label: string, title: string) {
-  const sender = label
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
-    .trim()
-    .slice(0, 48);
-  return `${sender || "MCP client"}: ${title}`.slice(0, 120).toWellFormed();
+  return `${cleanSenderName(label) || "MCP client"}: ${title}`.slice(0, 120).toWellFormed();
 }
 
 const sourceKey = (source: NotificationSource) => {
@@ -891,11 +888,12 @@ const make = Effect.gen(function* () {
 
   /** Where a stored message came from, as far as it was recorded; an older one may not say. */
   const recordedOrigin = (source: NotificationSource, byServer: boolean) => {
-    // Only the server writes the other kinds, and event posts.
-    if (source.kind !== "report" || byServer) return { origin: "here" as const };
-    if (source.origin === "outside" || source.postedThrough !== undefined)
-      return { origin: "outside" as const };
-    return source.origin !== undefined || source.authorKind === "user"
+    // Only the server writes event posts, and every kind but a report and an agent's alert.
+    if (byServer || (source.kind !== "report" && source.kind !== "agent"))
+      return { origin: "here" as const };
+    const grant = source.kind === "report" && source.postedThrough !== undefined;
+    if (source.origin === "outside" || grant) return { origin: "outside" as const };
+    return source.origin !== undefined || (source.kind === "report" && source.authorKind === "user")
       ? { origin: "here" as const }
       : {};
   };
