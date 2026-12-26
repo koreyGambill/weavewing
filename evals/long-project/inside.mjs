@@ -50,29 +50,45 @@ const processes = () =>
 const lines = NodeReadline.createInterface({ input: process.stdin });
 const reply = (value) => process.stdout.write(`@reply ${JSON.stringify(value)}\n`);
 let server;
+let token;
+let restarting = false;
+
+const start = () => {
+  server = NodeChildProcess.spawn(
+    process.execPath,
+    ["apps/server/src/bin.ts", "start", "--bootstrap-fd", "3", "--log-level", "debug"],
+    { cwd: "/opt/weave", stdio: ["ignore", "inherit", "inherit", "pipe"] },
+  );
+  server.stdio[3].end(
+    JSON.stringify({
+      mode: "desktop",
+      noBrowser: true,
+      port: SERVER_PORT,
+      weaveHome: "/home/user/.weave",
+      host: "127.0.0.1",
+      desktopBootstrapToken: token,
+      shellEnvironmentPrepared: true,
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+    }),
+  );
+  server.once("exit", (code) => {
+    if (!restarting) process.exit(code ?? 1);
+    restarting = false;
+    start();
+  });
+};
 
 lines.on("line", (line) => {
   const request = JSON.parse(line);
   if (request.type === "start") {
-    server = NodeChildProcess.spawn(
-      process.execPath,
-      ["apps/server/src/bin.ts", "start", "--bootstrap-fd", "3", "--log-level", "debug"],
-      { cwd: "/opt/weave", stdio: ["ignore", "inherit", "inherit", "pipe"] },
-    );
-    server.stdio[3].end(
-      JSON.stringify({
-        mode: "desktop",
-        noBrowser: true,
-        port: SERVER_PORT,
-        weaveHome: "/home/user/.weave",
-        host: "127.0.0.1",
-        desktopBootstrapToken: request.token,
-        shellEnvironmentPrepared: true,
-        tailscaleServeEnabled: false,
-        tailscaleServePort: 443,
-      }),
-    );
-    server.once("exit", (code) => process.exit(code ?? 1));
+    token = request.token;
+    start();
+  }
+  // As an install does it: the server gets time to end what it can.
+  if (request.type === "restart") {
+    restarting = true;
+    server.kill("SIGTERM");
   }
   if (request.type === "probe") {
     void portOpen(request.port).then((open) =>

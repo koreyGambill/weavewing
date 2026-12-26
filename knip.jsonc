@@ -50,8 +50,12 @@
     },
     "evals": {
       // Files the long project hands to agents, and the scripts it runs inside a sandbox by path.
-      "entry": ["long-project/{bots,inside,hidden/checks}.mjs"],
-      "ignore": ["long-project/{shop,solution,dana}/**"],
+      "entry": [
+        "long-project/{bots,inside,hidden/checks}.mjs",
+        "library/{apologies,hidden/check}.mjs",
+        "library/data.d.mts",
+      ],
+      "ignore": ["long-project/{shop,solution,dana}/**", "library/{library,solution}/**"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
