@@ -189,7 +189,7 @@ export function revealItemReference(
     toastManager.add({
       type: "info",
       title: `That message about ${label} is not in the loaded part of the chat`,
-      description: "Load earlier turns at the top of the chat, then try again.",
+      description: "Select Load earlier at the top of the chat, then try again.",
     });
   };
   const current = listeners.get(threadKey);
