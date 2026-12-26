@@ -1406,6 +1406,11 @@ export const OrchestrationV2Subagent = Schema.Struct({
   executedModel: Schema.optional(Schema.String),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
+  /**
+   * The task whose report is this one's too: one run of the helper answered both. This task then
+   * belongs to that task's parent run, so one message brings the report and settles them together.
+   */
+  sharesReportOf: Schema.optional(NodeId),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
   status: Schema.Literals([

@@ -637,6 +637,8 @@ A message about a finished task brings its whole report, so fetching it again on
 | helper-report-not-fetched-again  | 1/8 → 8/8 |
 | helper-report-cut-off-is-fetched | 8/8 → 8/8 |
 
+`helper-report-answers-several-tasks` in `cases/helper-results.ndjson` has one report that answers three messages to the same helper; `sharesReportOf` marks the tasks that share it. The first wording named one task and added "The same report answers tasks ...": GPT-6.2 Sol then went on waiting for the other two in 6 of 6 samples, while Opus 5.6 passed 6 of 6. With every task ID in the label, in front of `[completed]`, both passed 6 of 6, December 2026.
+
 `cases/held-results.ndjson` checks a turn that starts while a group holds back a finished review. `setup.heldResults` lists the ended helpers, and the server's own `heldResultsContext` names them ahead of `prompt`. Both cases are guards: Claude models usually read the review without the text too. Passes without → with the text, 6 samples per case through `--transport claude-cli`, December 2026:
 
 | Case                                    | Haiku 5.5 | Opus 5.5  |
