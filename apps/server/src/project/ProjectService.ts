@@ -6,9 +6,12 @@ import {
   type ProjectCreatePayload,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
+  type ServerSettings as ServerSettingsValue,
+  type ServerSettingsError,
   type ThreadId,
 } from "@weave/contracts";
 import * as KeyedLock from "@weave/shared/KeyedLock";
+import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -190,6 +193,17 @@ export const make = Effect.gen(function* () {
   );
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
+  const readSettings = (projectId?: ProjectId) =>
+    serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new ProjectOperationError({
+            operation: "read-project",
+            ...(projectId === undefined ? {} : { projectId }),
+            cause,
+          }),
+      ),
+    );
 
   const toProject = (
     row: ProjectStore.ProjectRow,
@@ -212,12 +226,19 @@ export const make = Effect.gen(function* () {
     deletedAt: row.deletedAt,
   });
 
-  const hydrate = Effect.fn("ProjectService.hydrate")(function* (row: ProjectStore.ProjectRow) {
+  const hydrate = Effect.fn("ProjectService.hydrate")(function* (
+    row: ProjectStore.ProjectRow,
+    settings?: ServerSettingsValue,
+  ) {
     const enrichment =
       row.deletedAt === null
         ? yield* projectEnrichment.getAvailable(row.workspaceRoot)
         : yield* projectEnrichment.peek(row.workspaceRoot);
-    return toProject(row, enrichment);
+    const project = toProject(row, enrichment);
+    return {
+      ...project,
+      ...resolveProjectDefaults(settings ?? (yield* readSettings(row.projectId)), project),
+    };
   });
 
   const readRow = (projectId: ProjectId, options?: { readonly includeDeleted?: boolean }) =>
@@ -287,13 +308,28 @@ export const make = Effect.gen(function* () {
         now,
       });
       if (Result.isSuccess(planned)) {
-        const { receipt } = yield* eventSink.commitProjectCommand({
+        const accepted = {
           commandId: command.commandId,
           projectId,
           commandType: command.type,
           acceptedAt: now,
           event: planned.success,
-        });
+        };
+        const changesDefaults =
+          command.type !== "project.delete" &&
+          (command.defaultModelSelection !== undefined ||
+            command.scripts !== undefined ||
+            (command.type === "project.meta.update" &&
+              (command.defaultThreadEnvMode !== undefined || command.autoPull !== undefined)));
+        const { receipt } = yield* changesDefaults
+          ? serverSettings.withProjectDefaultsWrite(
+              projectId,
+              command.commandId,
+              command,
+              (writeDefaults: Effect.Effect<void, ServerSettingsError>) =>
+                eventSink.commitProjectCommand({ ...accepted, writeDefaults }),
+            )
+          : eventSink.commitProjectCommand(accepted);
         return receipt;
       }
       return yield* eventSink.commitRejectedProjectCommand({
@@ -407,6 +443,9 @@ export const make = Effect.gen(function* () {
         projectId: input.projectId,
         title: input.title,
         workspaceRoot,
+        ...(input.defaultModelSelection === undefined
+          ? {}
+          : { defaultModelSelection: input.defaultModelSelection }),
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
       });
       yield* projectEnrichment.invalidate([workspaceRoot]);
@@ -592,10 +631,11 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const enrichShell = (shell: OrchestrationProjectShell) =>
+  const enrichShell = (shell: OrchestrationProjectShell, settings: ServerSettingsValue) =>
     projectEnrichment.getAvailable(shell.workspaceRoot).pipe(
       Effect.map((enrichment) => ({
         ...shell,
+        ...resolveProjectDefaults(settings, shell),
         repositoryIdentity: enrichment.repositoryIdentity,
       })),
     );
@@ -609,7 +649,9 @@ export const make = Effect.gen(function* () {
             (cause) => new ProjectOperationError({ operation: "read-project", projectId, cause }),
           ),
         );
-      return Option.isNone(shell) ? shell : Option.some(yield* enrichShell(shell.value));
+      return Option.isNone(shell)
+        ? shell
+        : Option.some(yield* enrichShell(shell.value, yield* readSettings(projectId)));
     },
   );
 
@@ -623,7 +665,10 @@ export const make = Effect.gen(function* () {
           (cause) => new ProjectOperationError({ operation: "list-projects", cause }),
         ),
       );
-    return yield* Effect.forEach(shells, enrichShell, { concurrency: 16 });
+    const settings = yield* readSettings();
+    return yield* Effect.forEach(shells, (shell) => enrichShell(shell, settings), {
+      concurrency: 16,
+    });
   });
 
   const listRows = projects
@@ -634,7 +679,10 @@ export const make = Effect.gen(function* () {
 
   const snapshot = Effect.gen(function* () {
     const rows = yield* listRows;
-    const hydrated = yield* Effect.forEach(rows, hydrate, { concurrency: 8 });
+    const settings = yield* readSettings();
+    const hydrated = yield* Effect.forEach(rows, (row) => hydrate(row, settings), {
+      concurrency: 8,
+    });
     return {
       projects: hydrated,
       updatedAt: DateTime.formatIso(yield* DateTime.now),
@@ -644,10 +692,11 @@ export const make = Effect.gen(function* () {
   const listPage: ProjectService["Service"]["listPage"] = Effect.fn("ProjectService.listPage")(
     function* ({ cursor, limit }) {
       const rows = (yield* listRows).filter((project) => project.deletedAt === null);
+      const settings = yield* readSettings();
       const projects = yield* Effect.forEach(
         rows.slice(cursor, cursor + limit),
         (row) =>
-          hydrate(row).pipe(
+          hydrate(row, settings).pipe(
             Effect.filterOrElse(
               (project) => project.repositoryIdentity !== null,
               (project) =>
@@ -676,6 +725,21 @@ export const make = Effect.gen(function* () {
     listShells,
   });
 });
+
+/** Report folded defaults using the same settings resolution as thread launches and handoffs. */
+export function resolveProjectDefaults(
+  settings: ServerSettingsValue,
+  project: Pick<OrchestrationProjectShell, "id" | "defaultModelSelection" | "defaultThreadEnvMode">,
+) {
+  if (!settings.projectSettingsFolded) return {};
+  const resolved = resolveProjectSettings(settings, project.id, project).settings;
+  return {
+    defaultModelSelection: resolved.defaultModelSelection,
+    defaultThreadEnvMode: resolved.defaultThreadEnvMode,
+    autoPull: resolved.defaultAutoPull,
+    scripts: resolved.defaultProjectScripts,
+  };
+}
 
 export const layer = Layer.effect(ProjectService, make).pipe(
   Layer.provide(ThreadCommandExecutor.layer),

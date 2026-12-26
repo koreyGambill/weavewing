@@ -378,7 +378,6 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
-          // Only updates record model defaults; reject defaults that creation would silently drop.
           if (
             input.scripts !== undefined ||
             input.createWorkspaceRootIfMissing !== undefined ||
@@ -411,6 +410,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...project,
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
+        }
+        if (input.defaultModelSelection !== undefined || input.scripts !== undefined) {
+          yield* McpToolAccess.environmentWriteAccess("change project defaults");
         }
         const commandId = yield* newCommandId();
         return yield* projects

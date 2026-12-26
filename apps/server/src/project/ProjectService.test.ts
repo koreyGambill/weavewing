@@ -121,6 +121,9 @@ it.effect("uses project mutations as effective defaults after settings have fold
     const projectId = ProjectId.make("project:folded-defaults");
     const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
     const updated = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "sonnet" };
+    yield* settings.updateSettings({
+      projectSettingsOverrides: { [projectId]: { sidebarAutoSettleOnMerge: true } },
+    });
     const created = yield* projects.create({
       commandId: CommandId.make("command:folded:create"),
       projectId,
@@ -143,16 +146,42 @@ it.effect("uses project mutations as effective defaults after settings have fold
     assert.deepEqual(saved?.defaultModelSelection, updated);
     assert.equal(saved?.defaultThreadEnvMode, "worktree");
     assert.isTrue(saved?.defaultAutoPull);
+    assert.isTrue(saved?.sidebarAutoSettleOnMerge);
+    assert.deepEqual(saved?.defaultProjectScripts, []);
+
+    const refused = yield* projects
+      .update({
+        ...update,
+        commandId: CommandId.make("command:folded:invalid"),
+        autoPull: false,
+        scripts: [
+          {
+            id: "Invalid.Id",
+            name: "Setup",
+            command: "true",
+            icon: "play",
+            runOnWorktreeCreate: false,
+          },
+        ],
+      })
+      .pipe(Effect.flip);
+    assert.equal(refused._tag, "ProjectInvalidError");
+    assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], saved);
 
     yield* settings.updateSettings({
       projectSettingsOverrides: { [projectId]: { defaultModelSelection: original } },
     });
     assert.deepEqual((yield* projects.update(update)).defaultModelSelection, original);
-    assert.deepEqual(Option.getOrThrow(yield* projects.getById(projectId)).defaultModelSelection, original);
+    assert.deepEqual(
+      Option.getOrThrow(yield* projects.getById(projectId)).defaultModelSelection,
+      original,
+    );
     assert.deepEqual((yield* projects.snapshot).projects[0]?.defaultModelSelection, original);
-  }).pipe(
-    Effect.provide(layerTestFor(layerMetadata, { projectSettingsFolded: true })),
-  ),
+    assert.deepEqual(
+      Option.getOrThrow(yield* projects.getShell(projectId)).defaultModelSelection,
+      original,
+    );
+  }).pipe(Effect.provide(layerTestFor(layerMetadata, { projectSettingsFolded: true }))),
 );
 
 it.effect("resolves only the requested active project page in creation order", () =>

@@ -710,7 +710,12 @@ describe("requiredScopesForProjectMutation", () => {
       { autoPull: false },
     ]) {
       expect(
-        requiredScopesForProjectMutation({ type: "project.update", commandId, projectId, ...defaults }),
+        requiredScopesForProjectMutation({
+          type: "project.update",
+          commandId,
+          projectId,
+          ...defaults,
+        }),
       ).toEqual(["orchestration:operate", "settings:write"]);
     }
   });

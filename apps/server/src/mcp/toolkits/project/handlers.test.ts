@@ -1,6 +1,7 @@
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
   GitCommandError,
   ProjectId,
@@ -36,6 +37,7 @@ import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementSer
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import { layerProjectCommands } from "../../../project/ProjectService.testHarness.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as DevelopmentEnvironmentLifecycle from "../../../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
@@ -58,6 +60,7 @@ const clientLaunchHarness = (input: {
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
+  readonly persistProjectDefaults?: true;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
@@ -74,28 +77,28 @@ const clientLaunchHarness = (input: {
   const projectDefaults: { model: ModelSelection | null } = {
     model: input.overrideModel === undefined ? modelSelection : null,
   };
+  const settings = ServerSettings.layerTest({
+    fallbackModelSelection: input.fallbackModel ?? null,
+    ...(input.defaultRuntimeMode === undefined
+      ? {}
+      : { defaultRuntimeMode: input.defaultRuntimeMode }),
+    ...(input.newWorktreesStartFromOrigin === undefined
+      ? {}
+      : { newWorktreesStartFromOrigin: input.newWorktreesStartFromOrigin }),
+    ...(input.persistProjectDefaults ? { projectSettingsFolded: true } : {}),
+    ...(input.overrideModel === undefined
+      ? {}
+      : {
+          projectSettingsFolded: true,
+          projectSettingsOverrides: { [projectId]: { defaultModelSelection: input.overrideModel } },
+        }),
+  });
   const layerDependencies = Layer.mergeAll(
     Layer.mock(ThreadWorkspace)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(input.providers ?? []),
     }),
-    ServerSettings.layerTest({
-      fallbackModelSelection: input.fallbackModel ?? null,
-      ...(input.defaultRuntimeMode === undefined
-        ? {}
-        : { defaultRuntimeMode: input.defaultRuntimeMode }),
-      ...(input.newWorktreesStartFromOrigin === undefined
-        ? {}
-        : { newWorktreesStartFromOrigin: input.newWorktreesStartFromOrigin }),
-      ...(input.overrideModel === undefined
-        ? {}
-        : {
-            projectSettingsFolded: true,
-            projectSettingsOverrides: {
-              [projectId]: { defaultModelSelection: input.overrideModel },
-            },
-          }),
-    }),
+    settings,
     Layer.succeed(McpInvocationContext.McpInvocationContext, {
       environmentId: EnvironmentId.make("environment"),
       requestNamespace: "client:session-1",
@@ -161,18 +164,20 @@ const clientLaunchHarness = (input: {
         } as unknown as ThreadLaunch.ThreadLaunchResult);
       },
     }),
-    Layer.mock(Project.ProjectService)({
-      getById: (id) =>
-        Effect.succeed(
-          id === projectId
-            ? Option.some({
-                id,
-                workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
-                defaultModelSelection: projectDefaults.model,
-              } as unknown as ProjectRecord)
-            : Option.none(),
-        ),
-    }),
+    input.persistProjectDefaults
+      ? layerProjectCommands.pipe(Layer.provide(settings))
+      : Layer.mock(Project.ProjectService)({
+          getById: (id) =>
+            Effect.succeed(
+              id === projectId
+                ? Option.some({
+                    id,
+                    workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
+                    defaultModelSelection: projectDefaults.model,
+                  } as unknown as ProjectRecord)
+                : Option.none(),
+            ),
+        }),
     Layer.mock(PeerForwarding.PeerForwarding)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
@@ -193,6 +198,40 @@ const clientLaunchHarness = (input: {
   );
   return { projectId, modelSelection, projectDefaults, dependencies: layerDependencies };
 };
+
+it.effect("uses the model just set through MCP when launching a new thread", () => {
+  const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+  const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+    runtimeModeCeiling: "full-access",
+    defaultRuntimeMode: "approval-required",
+    persistProjectDefaults: true,
+    launched,
+  });
+  return Effect.gen(function* () {
+    const projects = yield* Project.ProjectService;
+    yield* projects.create({
+      commandId: CommandId.make("mcp-client:create-project"),
+      title: "Acme",
+      projectId,
+      workspaceRoot: "/projects/client-target",
+    });
+    const toolkit = yield* ProjectToolkit;
+    const changed = yield* toolkit
+      .handle("weave_project_update", { projectId, defaultModelSelection: modelSelection })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(changed.at(-1)?.result).toMatchObject({ defaultModelSelection: modelSelection });
+    yield* toolkit
+      .handle("weave_thread_launch", { title: "Review", projectId })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(launched[0]?.modelSelection).toEqual(modelSelection);
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+        Layer.provideMerge(dependencies),
+      ),
+    ),
+  );
+});
 
 it.effect(
   "a client launches with the project's default model and mode, capped at its ceiling",
