@@ -2791,15 +2791,17 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
     { ending: "a Stop with no bound child run", delivers: ["first"] },
     { ending: "cancelled", delivers: ["first"] },
     { ending: "failed", delivers: ["first", "second"] },
+    { ending: "failed", read: true, delivers: ["second"] },
   ] as const)(
-    "releases a held result when the group's last task ends $ending",
-    ({ ending, delivers }) =>
+    "releases a held result the lead has not read when the group's last task ends: $ending, $read",
+    ({ ending, delivers, ...options }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const now = yield* DateTime.now;
-        const key = `group-ending-${ending.split(" ")[0]}`;
+        const read = "read" in options;
+        const key = `group-ending-${ending.split(" ")[0]}-${read}`;
         const threadId = ThreadId.make(`thread:${key}`);
         const projectId = ProjectId.make(`project:${key}`);
         const runId = RunId.make(`run:${key}`);
@@ -2922,6 +2924,14 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
           held.subagents.find((task) => task.id === first.taskId)?.completionDelivery?.state,
           "pending",
         );
+        if (read)
+          yield* orchestrator.dispatch({
+            type: "delegated_task.completion-delivery.acknowledge",
+            commandId: CommandId.make(`command:${key}-read`),
+            parentThreadId: threadId,
+            taskId: first.taskId,
+            observedByRunId: runId,
+          });
         const beforeEnding = yield* sink.latestSequence({ threadId });
         if (ending === "a Stop with no bound child run") {
           yield* orchestrator.dispatch({

@@ -25,6 +25,9 @@ import {
   OrchestrationV2PrepareSummaryHandoffError,
   CommentId,
   RunId,
+  TurnItemId,
+  RunAttemptId,
+  ProviderThreadId,
   ScheduledTaskId,
   ThreadId,
   WS_METHODS,
@@ -2193,12 +2196,7 @@ it("an unfolded message that shrinks again leaves the reader following the next 
     }),
   );
   await expect.element(page.getByText("Shorter now", { exact: true })).toBeVisible();
-  // The list settles in a few steps after the row has shrunk.
-  let settled = 0;
-  await vi.waitFor(() => {
-    settled = timelineFromEnd() < 2 ? settled + 1 : 0;
-    expect(settled).toBeGreaterThan(5);
-  });
+  await expectSettledAtEnd();
   const grow = await startAnswer(thread.id);
   await grow(20, 40, 60);
 });
@@ -2225,6 +2223,127 @@ it("unfolding a message and leaving at once opens the next thread at its end", a
   const grow = await startAnswer(next.id);
   await grow(20, 40, 60);
 });
+
+/** Ends in a turn with a superseded attempt and two groups of commands, all folded. */
+function threadEndingInFolds(name: string) {
+  const history = threadWithHistory(name, 6);
+  const run = history.runs.at(-1)!;
+  const [question, answer] = history.items.slice(-2);
+  if (answer?.type !== "assistant_message") throw new Error("The history ends in an answer");
+  const attempt = (ordinal: number, status: "superseded" | "completed") => ({
+    id: RunAttemptId.make(`${name}-attempt-${ordinal}`),
+    runId: run.id,
+    attemptOrdinal: ordinal,
+    rootNodeId: NodeId.make(`${name}-node-${ordinal}`),
+    providerInstanceId: run.providerInstanceId,
+    providerThreadId: ProviderThreadId.make(`${name}-provider`),
+    providerTurnId: null,
+    reason: ordinal === 1 ? ("initial" as const) : ("steering_restart" as const),
+    status,
+    startedAt: null,
+    completedAt: null,
+  });
+  const attempts = [attempt(1, "superseded"), attempt(2, "completed")];
+  const say = (id: string, ordinal: number, text: string, of: number) => ({
+    ...answer,
+    id: TurnItemId.make(`${name}-${id}`),
+    messageId: MessageId.make(`${name}-${id}`),
+    nodeId: attempts[of]!.rootNodeId,
+    ordinal,
+    text,
+  });
+  const { messageId: _message, text: _text, streaming: _streaming, ...base } = answer;
+  const commands = (group: string, from: number) =>
+    Array.from({ length: 6 }, (_, index) => ({
+      ...base,
+      id: TurnItemId.make(`${name}-${group}-${index}`),
+      nodeId: attempts[1]!.rootNodeId,
+      ordinal: from + index,
+      type: "command_execution" as const,
+      input: `run ${group} ${index}`,
+      output: Array.from({ length: 8 }, (_, line) => `Output ${line}`).join("\n"),
+    }));
+  return {
+    ...history,
+    attempts,
+    items: [
+      ...history.items.slice(0, -2),
+      question!,
+      say("first-try", 20, "A first try.\n\n".repeat(10), 0),
+      say("start", 21, "Starting again.", 1),
+      ...commands("early", 22),
+      say("middle", 30, "Half way.", 1),
+      ...commands("late", 31),
+      say("answer", 40, answer.text, 1),
+    ],
+  };
+}
+
+/** Waits until the list stays at its end; after a fold it settles in a few steps. */
+async function expectSettledAtEnd() {
+  let settled = 0;
+  await vi.waitFor(() => {
+    settled = timelineFromEnd() < 2 ? settled + 1 : 0;
+    expect(settled).toBeGreaterThan(5);
+  });
+}
+
+const lastFold = (name: RegExp) => {
+  const folds = [...timelineScroller().querySelectorAll<HTMLElement>("[aria-expanded]")];
+  const fold = folds.findLast((each) => name.test(each.ariaLabel ?? each.textContent ?? ""));
+  if (!fold) throw new Error(`No fold matches ${name}`);
+  return fold;
+};
+
+/** Lets the list settle, then scrolls to its end as a reader would. */
+async function scrollTimelineToEnd() {
+  timelineScroller().dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true }));
+  await vi.waitFor(() => {
+    timelineScroller().scrollTop = timelineScroller().scrollHeight;
+    expect(timelineFromEnd()).toBeLessThan(2);
+  });
+}
+
+it.each([
+  { fold: "a turn", name: /^Worked for/, inside: [] },
+  { fold: "an attempt", name: /Cut off by a steer/, inside: [/^Worked for/] },
+  { fold: "a group of commands", name: /^Ran 6 commands/, inside: [/^Worked for/] },
+  { fold: "a command", name: /run late 5/, inside: [/^Worked for/, /^Ran 6 commands/] },
+])(
+  "opening and closing $fold at the end moves nothing and follows the next answer",
+  async ({ fold, name, inside }) => {
+    const thread = threadEndingInFolds(`folds-${fold.replaceAll(" ", "-")}`);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    for (const outer of inside) {
+      await page.elementLocator(lastFold(outer)).click();
+      await expect.poll(() => lastFold(outer).ariaExpanded).toBe("true");
+      await scrollTimelineToEnd();
+    }
+    const press = async (input: "mouse" | "keyboard", expanded: "true" | "false") => {
+      const top = lastFold(name).getBoundingClientRect().top;
+      lastFold(name).focus({ preventScroll: true });
+      if (input === "keyboard") await userEvent.keyboard("{Enter}");
+      // Near its top edge, because an open command shows its output below.
+      else await page.elementLocator(lastFold(name)).click({ position: { x: 40, y: 8 } });
+      await expect.poll(() => lastFold(name).ariaExpanded).toBe(expanded);
+      return top;
+    };
+
+    for (const input of ["mouse", "keyboard"] as const) {
+      const top = await press(input, "true");
+      await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(2));
+      expect(lastFold(name).getBoundingClientRect().top).toBeCloseTo(top, 0);
+      await press(input, "false");
+      await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(2));
+    }
+    lastFold(name).focus({ preventScroll: true });
+    await userEvent.keyboard("{Enter}{Enter}");
+    await expectSettledAtEnd();
+    const grow = await startAnswer(thread.id);
+    await grow(20, 40, 60);
+  },
+);
 
 it("selecting a side-chat tab focuses that side chat's composer", async () => {
   const parent = threadWithHistory("focus-parent", 1);

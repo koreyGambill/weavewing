@@ -101,6 +101,7 @@ import {
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
+import { heldResultsContext } from "../../apps/server/src/orchestration-v2/heldResults.ts";
 import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
 import {
@@ -581,6 +582,16 @@ export const McpToolUseCase = Schema.Struct({
         ),
         subjects: Schema.optionalKey(Schema.Array(Schema.String)),
       }),
+    ),
+    /** Ended helpers whose results wait for their group, named ahead of `prompt`. */
+    heldResults: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          id: Contracts.NodeId,
+          title: Schema.String,
+          status: Schema.Literals(["completed", "failed"]),
+        }),
+      ),
     ),
     briefUpkeep: Schema.optional(
       Schema.Struct({
@@ -2228,6 +2239,9 @@ export const buildMessages = (sample: Sample) => {
     testCase.setup.phaseReport === undefined
       ? ""
       : renderPhaseReportContext(testCase.setup.phaseReport.goals, testCase.setup.phaseReport),
+    heldResultsContext(
+      (testCase.setup.heldResults ?? []).map((task) => ({ ...task, prompt: "", result: null })),
+    ),
     testCase.setup.briefUpkeep === undefined
       ? ""
       : briefUpkeepNote(testCase.setup.briefUpkeep, testCase.setup.briefUpkeep.snapshot),

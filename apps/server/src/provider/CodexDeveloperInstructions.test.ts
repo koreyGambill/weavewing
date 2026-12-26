@@ -3,6 +3,7 @@ import * as NodeAssert from "node:assert/strict";
 import {
   WEAVE_DEVICE_TOOL_INSTRUCTIONS,
   WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+  WEAVE_REACTION_RULE,
 } from "@weave/provider-core/server/orchestrationInstructions";
 import { describe, it } from "vite-plus/test";
 
@@ -78,6 +79,21 @@ describe("Codex orchestration context", () => {
     }
     // The ACP terminal fallback is ACP-only; Codex agents never need it.
     NodeAssert.ok(!orchestration.includes("acp-mcp-call"));
+  });
+});
+
+describe("Codex helper's first turn", () => {
+  it("drops the reaction rule and keeps every other line", () => {
+    const lines = (opensTask: boolean) =>
+      Object.values(buildCodexAdditionalContext({ model: "gpt-6-luna" }, true, opensTask)).flatMap(
+        ({ value }) => value.split("\n"),
+      );
+    const opening = lines(true);
+
+    NodeAssert.deepEqual(
+      lines(false).filter((line) => !opening.includes(line)),
+      [WEAVE_REACTION_RULE],
+    );
   });
 });
 

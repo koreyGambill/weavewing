@@ -605,6 +605,7 @@ function makeLocalCommandHarness(input: {
     readonly sandboxPolicy?: unknown;
   };
   readonly goalContextFailure?: GroupError;
+  readonly acknowledgesPrompts?: true;
   readonly groups?: ReadonlyArray<Group>;
   readonly documentMemberships?: ReadonlyArray<GroupMembership>;
   readonly artifactRead?: ThreadWorkspace["Service"]["artifactRead"];
@@ -1381,6 +1382,7 @@ function makeLocalCommandHarness(input: {
     forkThread,
     startTurn,
     compactThread,
+    ...(input.acknowledgesPrompts === true ? { acknowledgesPrompts: true } : {}),
     ...(input.promptCharsLeft === undefined ? {} : { promptCharsLeft: input.promptCharsLeft }),
     resumeTurn: input.nativeResumeUnsupported
       ? undefined
@@ -5577,6 +5579,109 @@ effectIt.effect("leaves delegated children to their own runs when the parent sta
       relatedThreadIds: [ThreadId.make("thread:provider_native")],
       relatedProviderThreadIds: [ProviderThreadId.make("provider-thread:provider_native")],
     });
+  }),
+);
+
+const heldTask =
+  (projection: OrchestrationV2ThreadProjection) =>
+  (
+    name: string,
+    status: "completed" | "failed" | "running",
+    extra: Partial<OrchestrationV2ThreadProjection["subagents"][number]> = {},
+  ): OrchestrationV2ThreadProjection["subagents"][number] => ({
+    id: NodeId.make(`task:${name}`),
+    threadId: projection.thread.id,
+    runId: RunId.make("run:earlier"),
+    parentNodeId: NodeId.make("node:earlier"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerThreadId: null,
+    childThreadId: ThreadId.make(`thread:${name}`),
+    nativeTaskRef: null,
+    completionGroup: "checks",
+    completionDelivery: { state: "pending", observedByRunId: null },
+    prompt: "work",
+    title: name,
+    model: null,
+    status,
+    result: status === "running" ? null : "Review did not pass.",
+    startedAt: null,
+    completedAt: null,
+    updatedAt: projection.updatedAt,
+    ...extra,
+  });
+
+effectIt.effect("names results that a working group holds back, each once", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "What's done?",
+      goalContext: { checkpoint: "", changes: "" },
+    });
+    const projection = harness.projection();
+    const task = heldTask(projection);
+    const prompts = (
+      ...turns: ReadonlyArray<ReadonlyArray<OrchestrationV2ThreadProjection["subagents"][number]>>
+    ) =>
+      Effect.gen(function* () {
+        const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        harness.startTurn.mockClear();
+        for (const subagents of turns) {
+          harness.setProjection({ ...projection, subagents });
+          yield* service.start({ threadId: projection.thread.id, runId: projection.runs[0]!.id });
+        }
+        return harness.startTurn.mock.calls.map(([turn]) => turn.message.text);
+      }).pipe(Effect.provide(harness.layer));
+
+    const load = task("load", "running");
+    const read = task("read", "completed", {
+      completionDelivery: { state: "acknowledged", observedByRunId: null },
+    });
+    const other = task("other group", "completed", { completionGroup: "other" });
+    const review = task("review", "completed");
+    const [first, second, third] = yield* prompts(
+      [load, read, other, review],
+      [load, read, other, review],
+      [load, read, other, review, task("docs", "failed")],
+    );
+    expect(first).toContain('- "review" completed (taskId task:review)');
+    expect(first).not.toMatch(/task:(load|read|other)/);
+    expect(second).toBe("What's done?");
+    expect(third).toContain('- "docs" failed (taskId task:docs)');
+    expect(third).not.toContain("task:review");
+    // With nothing running, the group's own report is on its way.
+    expect(yield* prompts([review])).toEqual(["What's done?"]);
+  }),
+);
+
+effectIt.effect("names a held result again until the provider shows it read the prompt", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "What's done?",
+      goalContext: { checkpoint: "", changes: "" },
+      acknowledgesPrompts: true,
+    });
+    const projection = harness.projection();
+    const task = heldTask(projection);
+    const turn = Effect.gen(function* () {
+      harness.setProjection({
+        ...projection,
+        subagents: [task("load", "running"), task("review", "completed")],
+      });
+      yield* (yield* ProviderTurnStart.ProviderTurnStartServiceV2).start({
+        threadId: projection.thread.id,
+        runId: projection.runs[0]!.id,
+      });
+      return harness.startTurn.mock.lastCall![0];
+    });
+    yield* Effect.gen(function* () {
+      expect((yield* turn).message.text).toContain("task:review");
+      const read = yield* turn;
+      expect(read.message.text).toContain("task:review");
+      yield* read.onPromptAcknowledged!;
+      expect((yield* turn).message.text).toBe("What's done?");
+    }).pipe(Effect.provide(harness.layer));
   }),
 );
 

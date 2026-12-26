@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -39,6 +40,9 @@ import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as ThreadReplies from "./ThreadReplies.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
@@ -2182,6 +2186,163 @@ it.effect("starts a steer that missed the turn on the saved next-turn selection"
         ),
       );
     }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("replies from the turn that reads a steer its failed turn had declined", () =>
+  Effect.gen(function* () {
+    const database = Layer.succeedContext(yield* Layer.build(SqlitePersistence.layerMemory));
+    const steerEntered = yield* Deferred.make<void>();
+    const decline = yield* Deferred.make<void>();
+    const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      "steering-late-reply",
+      false,
+      true,
+      Effect.void,
+      true,
+      undefined,
+      (turn) =>
+        Deferred.succeed(steerEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(decline)),
+          Effect.andThen(
+            Effect.fail(
+              new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId: turn.providerTurnId,
+              }),
+            ),
+          ),
+        ),
+      [],
+      { databaseLayer: database },
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const replies = yield* ThreadReplies.ThreadReplies;
+      const threadId = yield* startFirstTurn;
+      const asker = ThreadId.make("thread:asker");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-asker"),
+        threadId: asker,
+        projectId: ProjectId.make("project:steering-late-reply"),
+        title: "Asker",
+        modelSelection: runSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const messageId = MessageId.make("message:asked");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        origin: { kind: "user" as const },
+        commandId: CommandId.make("ask"),
+        threadId,
+        messageId,
+        text: "May I?",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: started[0]!.runId },
+        senderThreadId: asker,
+        replyRequested: true,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const endTurn = Effect.fn("endTurn")(function* (
+        index: number,
+        status: "completed" | "failed",
+      ) {
+        const { attemptId, runId, runOrdinal } = started[index]!;
+        const settled = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === runId &&
+              event.payload.status === status,
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns.find(
+          (candidate) => candidate.runAttemptId === attemptId,
+        )!;
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...turn, status, completedAt: yield* DateTime.now },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          runOrdinal,
+          threadDisposition: "reusable",
+          ...(status === "completed"
+            ? { status, failure: null }
+            : { status, failure: { class: "provider_error", message: "Out of tokens" } }),
+        } as ProviderAdapter.ProviderAdapterV2Event);
+        yield* Fiber.join(settled);
+      });
+      const reply = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter((event) => event.type === "message.updated" && event.threadId === asker),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      const delivering = yield* worker.drain().pipe(Effect.forkScoped);
+      yield* Deferred.await(steerEntered);
+      yield* endTurn(0, "failed");
+      yield* replies.followCommitted(messageId);
+      const secondRuns = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running" &&
+            event.runId !== started[0]!.runId,
+        ),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.succeed(decline, undefined);
+      yield* Fiber.join(delivering);
+      yield* orchestrator.resumeQueuedRuns;
+      yield* worker.drain();
+      yield* Fiber.join(secondRuns);
+      yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(threadId, Effect.void);
+      assert.equal(started[1]?.message.messageId, messageId);
+      yield* endTurn(1, "completed");
+      yield* worker.drain();
+
+      const sent = Option.getOrThrow(yield* Fiber.join(reply));
+      assert.isTrue(sent.type === "message.updated");
+      if (sent.type === "message.updated") {
+        assert.equal(sent.payload.notification?.outcome, "completed");
+      }
+    }).pipe(
+      Effect.provide(
+        ThreadReplies.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+              Layer.mock(ServerEnvironment.ServerEnvironment)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:replies")),
+              }),
+              ThreadManagementService.layer.pipe(
+                Layer.provide(ServerSettings.layerTest()),
+                Layer.provide(CommandReceiptStore.layer),
+              ),
+            ),
+          ),
+          Layer.provideMerge(layer),
+          Layer.provide(database),
+        ),
+      ),
+    );
   }),
 );
 
