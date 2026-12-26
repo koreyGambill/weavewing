@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect } from "vite-plus/test";
@@ -535,8 +536,14 @@ function launcherFixture(committed: Record<string, string> = {}) {
     `
     import fs from 'node:fs';
     import path from 'node:path';
+    import { spawnSync } from 'node:child_process';
     const args = process.argv.slice(2);
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    if (args[0] === 'test' && process.env.FIXTURE_VITEST) {
+      const test = spawnSync(process.execPath, [process.env.FIXTURE_VITEST, ...args.slice(1), '--maxWorkers=2'], { stdio: 'inherit' });
+      if (test.error) throw test.error;
+      process.exit(test.status ?? 1);
+    }
     console.log('fixture stdout: ' + args[0]);
     console.error('fixture stderr: ' + args[0]);
     if (args[0] === 'run' && args.includes('typecheck')) {
@@ -614,6 +621,32 @@ function launcherFixture(committed: Record<string, string> = {}) {
     },
   };
 }
+
+it("rejects a failing migration consumer when only a migration changes", () => {
+  const migration = "apps/server/src/persistence/Migrations/001_fixture.ts";
+  const scriptTest = "apps/server/scripts/migrate-dev-db.test.ts";
+  const previewTest = "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts";
+  const failure = "migration gate fixture rejected the stale script";
+  using project = launcherFixture({
+    "vite.config.ts": "export default { test: { globals: true } };\n",
+    [migration]: "export const fixture = 1;\n",
+    [scriptTest]: `test("checks the migrated script database", () => { throw new Error(${JSON.stringify(failure)}); });\n`,
+    [previewTest]: 'test("checks preview reconciliation", () => {});\n',
+  });
+  const require = NodeModule.createRequire(import.meta.resolve("vite-plus/test"));
+  const vitest = NodePath.join(
+    NodePath.dirname(require.resolve("vitest/package.json")),
+    "vitest.mjs",
+  );
+  project.write(migration, "export const fixture = 2;\n");
+  const result = project.run("", { FIXTURE_VITEST: vitest });
+  const output = result.stdout + result.stderr;
+  expect(result.status, output).toBe(1);
+  expect(output).toContain(failure);
+  expect(project.calls().find(({ args }) => args[0] === "test")?.args).toEqual(
+    expect.arrayContaining([scriptTest, previewTest]),
+  );
+});
 
 it("checks changed source paths through the Windows launcher", () => {
   using project = launcherFixture();
