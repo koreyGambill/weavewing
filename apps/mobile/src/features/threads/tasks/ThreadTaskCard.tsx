@@ -372,7 +372,7 @@ export function ThreadTaskCard(
           onPress={() => void settle("dropped")}
         />
         <Button
-          label={inComposer ? "Remove from message" : "Discuss"}
+          label={inComposer ? "Don't discuss" : "Discuss"}
           size="compact"
           accessibilityLabel={
             inComposer ? `Remove ${task.ref} from your message` : `Discuss ${task.ref}`
