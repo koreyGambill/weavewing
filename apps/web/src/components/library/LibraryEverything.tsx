@@ -49,6 +49,7 @@ import {
   holdLibraryRows,
   type LibraryShow,
   loadMoreLibrary,
+  refreshLibrary,
   retryLibrary,
   searchLibrary,
   showLateLibraryRows,
@@ -140,6 +141,11 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
   useEffect(() => {
     searchLibrary(query, show, splitIds(searchedKey));
   }, [query, show, searchedKey]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- window focus listener: agents went on making things meanwhile
+  useEffect(() => {
+    window.addEventListener("focus", refreshLibrary);
+    return () => window.removeEventListener("focus", refreshLibrary);
+  }, []);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the servers stop searching once this view is gone
   useEffect(() => stopLibrarySearch, []);
   const [viewed, setViewed] = useState<

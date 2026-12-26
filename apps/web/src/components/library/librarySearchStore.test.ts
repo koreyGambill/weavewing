@@ -22,8 +22,10 @@ vi.mock("../../state/orchestration", () => ({
 
 import {
   holdLibraryRows,
+  refreshLibrary,
   resetLibrarySearchForTests,
   searchLibrary,
+  stopLibrarySearch,
   useLibrarySearchStore,
 } from "./librarySearchStore";
 
@@ -87,6 +89,42 @@ it("sorts a slower computer's rows in for two seconds after the first ones", asy
   await vi.advanceTimersByTimeAsync(1_999);
   await answer(laptop, [50, 30]);
   expect(shown()).toEqual({ rows: ["50", "40", "30", "20"], late: 0 });
+});
+
+it("shows what was made since when the list opens again", async () => {
+  await answer(desk, [40, 20]);
+  await answer(laptop, [30]);
+  stopLibrarySearch();
+  searchLibrary("", "all", [desk, laptop]);
+  // What was here shows at once, without waiting.
+  expect(shown()).toEqual({ rows: ["40", "30", "20"], late: 0 });
+  await answer(desk, [50, 40, 20]);
+  await answer(laptop, [30]);
+  expect(shown()).toEqual({ rows: ["50", "40", "30", "20"], late: 0 });
+  expect(requests).toEqual([]);
+});
+
+it("keeps the reader's place when the list opens again, and counts what was made since", async () => {
+  await answer(desk, [40, 20]);
+  await answer(laptop, [30]);
+  useLibrarySearchStore.setState({ scrollTop: 120 });
+  stopLibrarySearch();
+  searchLibrary("", "all", [desk, laptop]);
+  await answer(desk, [50, 40, 20]);
+  await answer(laptop, [30]);
+  expect(shown()).toEqual({ rows: ["40", "30", "20"], late: 1 });
+});
+
+it("asks each computer once more on a refresh, and not twice at the same time", async () => {
+  await answer(desk, [40]);
+  await answer(laptop, [30]);
+  await vi.advanceTimersByTimeAsync(2_000);
+  refreshLibrary();
+  refreshLibrary();
+  expect(requests).toHaveLength(2);
+  await answer(desk, [50, 40]);
+  await answer(laptop, [30]);
+  expect(shown()).toEqual({ rows: ["40", "30"], late: 1 });
 });
 
 it.each(["two seconds are over", "the reader touched the list"])(

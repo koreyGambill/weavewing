@@ -136,10 +136,11 @@ async function request(
   environmentId: EnvironmentId,
   cursor: string | null,
   asked = 0,
+  quiet = false,
 ) {
   const controller = new AbortController();
   current.requests.set(environmentId, controller);
-  setSource(environmentId, { status: "waiting" });
+  if (!quiet) setSource(environmentId, { status: "waiting" });
   const result = await executeAtomQuery(
     appAtomRegistry,
     orchestrationEnvironment.librarySearch({
@@ -202,6 +203,22 @@ function goOn(current: Run) {
     if (!current.requests.has(environmentId)) void request(current, environmentId, cursor);
 }
 
+/**
+ * Asks for the newest again, as agents go on making things. The rows shown stay, and what is new
+ * joins them as late rows do.
+ */
+export function refreshLibrary() {
+  if (run === null) return;
+  for (const [environmentId, source] of useLibrarySearchStore.getState().sources)
+    if (
+      source.answered &&
+      !source.looking &&
+      source.status === "idle" &&
+      !run.requests.has(environmentId)
+    )
+      void request(run, environmentId, null, 0, true);
+}
+
 /** Searches these environments, and goes on where a stopped search of the same words left off. */
 export function searchLibrary(
   query: string,
@@ -209,13 +226,15 @@ export function searchLibrary(
   environmentIds: ReadonlyArray<EnvironmentId>,
 ) {
   const key = searchKey(query, show);
-  if (run?.key !== key) {
+  const starts = run?.key !== key;
+  if (starts) {
     stopLibrarySearch();
     useLibrarySearchStore.setState((state) => ({
       searched: key,
       ...(state.searched === key ? {} : { sources: new Map() }),
       ...(state.answered === key ? {} : { scrollTop: 0 }),
     }));
+    const { answered, scrollTop } = useLibrarySearchStore.getState();
     const current: Run = {
       key,
       input: {
@@ -229,13 +248,13 @@ export function searchLibrary(
         goOn(current);
       }, FIRST_ROWS_WITHIN_MS),
       sortingIn: null,
-      // Coming back to a list finds it as it was.
-      held: useLibrarySearchStore.getState().answered === key,
+      // Coming back to a place in the list finds it as it was.
+      held: answered === key && scrollTop > 0,
       wanted: LIBRARY_PAGE_ROWS,
     };
     run = current;
   }
-  const current = run;
+  const current = run!;
   // One that dropped out is asked anew once it is back.
   const { sources } = useLibrarySearchStore.getState();
   for (const environmentId of sources.keys())
@@ -249,6 +268,7 @@ export function searchLibrary(
       void request(current, environmentId, null);
   }
   goOn(current);
+  if (starts) refreshLibrary();
 }
 
 /** Asks the environments that failed once more, from where they had got to. */
