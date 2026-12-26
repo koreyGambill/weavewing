@@ -49,7 +49,6 @@ import {
   readPrimaryEnvironmentTarget,
   type PrimaryEnvironmentTarget,
 } from "../environments/primary/target";
-import { clearComposerDraftsEnvironment } from "../composerDraftStore";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { randomUUID } from "../lib/utils";
@@ -60,6 +59,8 @@ import {
   readDesktopSecondaryBootstrapsResult,
   type DesktopSecondaryBootstrapsRead,
 } from "./desktopLocal";
+import { layerEnvironmentOwnedDataCleanup } from "./environmentOwnedDataCleanup";
+import { makePendingEnvironmentRemovals } from "./pendingEnvironmentRemovals";
 import * as ConnectionStorage from "./storage";
 import { clientPresentationMetadata, currentBrowserIdentity } from "./clientMetadata";
 import { unpublishedSshServerMessage } from "./sshErrors";
@@ -813,35 +814,9 @@ const layerPlatformConnectionSource = Layer.effect(
   }),
 );
 
-const layerEnvironmentOwnedDataCleanup = Layer.succeed(
-  Persistence.EnvironmentOwnedDataCleanup,
-  Persistence.EnvironmentOwnedDataCleanup.of({
-    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(
-      function (environmentId, kept) {
-        return Effect.sync(() => {
-          if (!kept?.unsent) clearComposerDraftsEnvironment(environmentId);
-        }).pipe(
-          Effect.andThen(
-            // Loaded on use: these stores read connections, which this module sets up.
-            Effect.promise(async () => {
-              const forget = await import("../environments/forgetEnvironment");
-              forget.forgetEnvironmentUse(environmentId);
-              if (!kept?.browserSignIns) await forget.forgetEnvironmentBrowserData(environmentId);
-            }),
-          ),
-          Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "Could not clear everything this device remembers of an environment.",
-              {
-                environmentId,
-                cause,
-              },
-            ),
-          ),
-        );
-      },
-    ),
-  }),
+const layerPendingEnvironmentRemovals = Layer.succeed(
+  Persistence.PendingEnvironmentRemovals,
+  makePendingEnvironmentRemovals(),
 );
 
 const layerRpcRequestObserver = Layer.succeed(
@@ -868,6 +843,7 @@ type ConnectionPlatformLayerSource =
   | typeof layerCapabilities
   | typeof layerPlatformConnectionSource
   | typeof layerEnvironmentOwnedDataCleanup
+  | typeof layerPendingEnvironmentRemovals
   | typeof layerRpcRequestObserver;
 
 export const layer: Layer.Layer<
@@ -881,5 +857,6 @@ export const layer: Layer.Layer<
   layerCapabilities,
   layerPlatformConnectionSource,
   layerEnvironmentOwnedDataCleanup,
+  layerPendingEnvironmentRemovals,
   layerRpcRequestObserver,
 );

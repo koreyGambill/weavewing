@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { clearPullRequestReviewDrafts } from "../features/pull-requests/usePullRequestReviewDraft";
 import { appAtomRegistry } from "../state/atom-registry";
 import { preferencesWithoutEnvironment } from "../state/forget-environment-preferences";
 import { updateMobilePreferencesAtom } from "../state/preferences";
@@ -24,19 +25,20 @@ export const layer = Layer.succeed(
       function (environmentId, kept) {
         // Each clear settles on its own: a failure must not interrupt a clear that is still running.
         const settle = (
-          operation: "outbox" | "drafts",
+          data: Persistence.UndeletedEnvironmentData,
           clear: (environmentId: EnvironmentId) => Promise<void>,
         ) =>
           Effect.tryPromise({
             try: () => clear(environmentId),
             catch: (cause) => new EnvironmentOwnedDataClearError({ cause }),
           }).pipe(
+            Effect.as<ReadonlyArray<Persistence.UndeletedEnvironmentData>>([]),
             Effect.catch((error) =>
               Effect.logWarning("Could not clear mobile environment-owned data.", {
                 environmentId,
-                operation,
+                data,
                 ...safeErrorLogAttributes(error.cause),
-              }),
+              }).pipe(Effect.as([data])),
             ),
           );
         return Effect.all(
@@ -44,11 +46,12 @@ export const layer = Layer.succeed(
             ...(kept?.unsent
               ? []
               : [
-                  settle("outbox", clearThreadOutboxEnvironment),
-                  settle("drafts", clearComposerDraftsEnvironment),
+                  settle("queued messages", clearThreadOutboxEnvironment),
+                  settle("unsent drafts", clearComposerDraftsEnvironment),
+                  settle("review comments", clearPullRequestReviewDrafts),
                 ]),
-            Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
-            Effect.sync(() =>
+            Effect.sync(() => {
+              clearThreadComposerErrorsForEnvironment(environmentId);
               appAtomRegistry.set(updateMobilePreferencesAtom, {
                 transform: (preferences) => {
                   const { environmentAccents, ...others } = preferencesWithoutEnvironment(
@@ -60,11 +63,12 @@ export const layer = Layer.succeed(
                     ? others
                     : { ...others, environmentAccents };
                 },
-              }),
-            ),
+              });
+              return [];
+            }),
           ],
-          { concurrency: "unbounded", discard: true },
-        );
+          { concurrency: "unbounded" },
+        ).pipe(Effect.map((left) => left.flat()));
       },
     ),
   }),

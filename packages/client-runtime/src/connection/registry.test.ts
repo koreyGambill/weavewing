@@ -19,6 +19,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
+import { TestClock } from "effect/testing";
 
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
@@ -174,6 +175,9 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     readonly directEndpoints?: ServerConfig["directEndpoints"];
     readonly listError?: Persistence.ConnectionPersistenceError;
     readonly cacheClearError?: Persistence.ConnectionPersistenceError;
+    readonly undeleted?: ReadonlyArray<Persistence.UndeletedEnvironmentData>;
+    readonly pendingRemovals?: ReadonlyArray<EnvironmentId>;
+    readonly beforeOwnedDataClear?: Effect.Effect<void>;
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
@@ -303,9 +307,22 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   });
   const ownedDataCleanup = Persistence.EnvironmentOwnedDataCleanup.of({
     clear: (environmentId, kept) =>
-      Ref.update(ownedDataClears, (environmentIds) => [...environmentIds, environmentId]).pipe(
+      (options?.beforeOwnedDataClear ?? Effect.void).pipe(
+        Effect.andThen(
+          Ref.update(ownedDataClears, (environmentIds) => [...environmentIds, environmentId]),
+        ),
         Effect.andThen(Ref.update(ownedDataKept, (current) => [...current, kept])),
+        Effect.as(options?.undeleted ?? []),
       ),
+  });
+  const pending = yield* SubscriptionRef.make<ReadonlyArray<EnvironmentId>>(
+    options?.pendingRemovals ?? [],
+  );
+  const pendingRemovals = Persistence.PendingEnvironmentRemovals.of({
+    list: SubscriptionRef.get(pending),
+    add: (environmentId) => SubscriptionRef.update(pending, (ids) => [...ids, environmentId]),
+    done: (environmentId) =>
+      SubscriptionRef.update(pending, (ids) => ids.filter((id) => id !== environmentId)),
   });
   const networkStatus = yield* SubscriptionRef.make<"unknown" | "offline" | "online">("online");
   const connectivity = Connectivity.Connectivity.of({
@@ -457,6 +474,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         layerCache,
         Layer.succeed(Persistence.EnvironmentSaveGate, saveGate),
         Layer.succeed(Persistence.EnvironmentOwnedDataCleanup, ownedDataCleanup),
+        Layer.succeed(Persistence.PendingEnvironmentRemovals, pendingRemovals),
       ),
     ),
   );
@@ -469,6 +487,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     cacheClears,
     ownedDataClears,
     ownedDataKept,
+    pending,
     sessions,
     releasedSessions,
     storedProfiles,
@@ -778,14 +797,105 @@ describe("EnvironmentRegistry", () => {
       const harness = yield* makeHarness([REMOTE_TARGET], [remoteProfile(REMOTE_TARGET)], [], {
         prepareError: accessRemoved,
         cacheClearError,
+        undeleted: ["unsent drafts"],
       });
       yield* Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
         yield* registry.start;
-        expect(yield* Effect.flip(registry.deleteSavedData(environmentId, KEPT))).toBe(
-          cacheClearError,
-        );
+        expect(yield* registry.deleteSavedData(environmentId, KEPT)).toEqual([
+          "saved threads",
+          "unsent drafts",
+        ]);
         expect((yield* SubscriptionRef.get(registry.entries)).has(environmentId)).toBe(true);
+        expect(yield* registry.remove(environmentId)).toEqual(["saved threads", "unsent drafts"]);
+        // Noted, so the next start tries again.
+        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([environmentId]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("notes a removal before it deletes anything, and until all of it is deleted", () =>
+    Effect.gen(function* () {
+      const environmentId = REMOTE_TARGET.environmentId;
+      const clearing = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const harness = yield* makeHarness([REMOTE_TARGET], [remoteProfile(REMOTE_TARGET)], [], {
+        beforeOwnedDataClear: Deferred.succeed(clearing, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+        ),
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const removal = yield* Effect.forkChild(registry.remove(environmentId));
+        yield* Deferred.await(clearing);
+        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([environmentId]);
+        yield* Deferred.succeed(finish, undefined);
+        yield* Fiber.join(removal);
+        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect(
+    "finishes a removal the app was closed in, but never deletes a listed server's data",
+    () =>
+      Effect.gen(function* () {
+        const gone = EnvironmentId.make("removed-before-the-app-closed");
+        const harness = yield* makeHarness([REMOTE_TARGET], [remoteProfile(REMOTE_TARGET)], [], {
+          pendingRemovals: [gone, REMOTE_TARGET.environmentId],
+        });
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          yield* registry.start;
+          yield* SubscriptionRef.changes(harness.pending).pipe(
+            Stream.filter((ids) => ids.length === 0),
+            Stream.runHead,
+          );
+          expect(yield* Ref.get(harness.ownedDataClears)).toEqual([gone]);
+          expect(yield* Ref.get(harness.ownedDataKept)).toEqual([undefined]);
+          expect(yield* Ref.get(harness.cacheClears)).toEqual([gone]);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect("deletes nothing at start when the saved servers could not be read", () =>
+    Effect.gen(function* () {
+      const environmentId = REMOTE_TARGET.environmentId;
+      const harness = yield* makeHarness([], [], [], {
+        pendingRemovals: [environmentId],
+        listError: new Persistence.ConnectionPersistenceError({
+          operation: "list-targets",
+          message: "Unreadable.",
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        // Runs whatever the start left in the background.
+        yield* TestClock.adjust("1 minute");
+        expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
+        expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
+        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([environmentId]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("drops the note when the removal itself fails", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([REMOTE_TARGET], [remoteProfile(REMOTE_TARGET)], [], {
+        beforeRegistrationRemove: () =>
+          Effect.fail(
+            new Persistence.ConnectionPersistenceError({
+              operation: "remove-connection",
+              message: "Disk is full.",
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* Effect.flip(registry.remove(REMOTE_TARGET.environmentId));
+        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([]);
+        expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -2028,7 +2138,7 @@ describe("EnvironmentRegistry routes", () => {
     }),
   );
 
-  it.effect("removing the last route forgets the environment", () =>
+  it.effect("never removes the environment with its last route", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(
         [LAN_TARGET, REMOTE_TARGET],
@@ -2043,11 +2153,15 @@ describe("EnvironmentRegistry routes", () => {
         ]);
         expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
 
-        yield* registry.removeRoute(LAN_TARGET.environmentId, REMOTE_TARGET.connectionId);
-        expect(hasRoutes(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId)).toBe(
-          false,
+        const refusal = yield* Effect.flip(
+          registry.removeRoute(LAN_TARGET.environmentId, REMOTE_TARGET.connectionId),
         );
-        expect(yield* Ref.get(harness.cacheClears)).toEqual([LAN_TARGET.environmentId]);
+        expect(refusal._tag).toBe("ConnectionBlockedError");
+        expect(routesOf(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId)).toEqual([
+          REMOTE_TARGET,
+        ]);
+        expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
+        expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );

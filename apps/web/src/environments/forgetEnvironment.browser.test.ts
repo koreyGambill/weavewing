@@ -9,11 +9,15 @@ import { useWorkspaceNavigation } from "../components/reviews/workspaceNavigatio
 import { useDiffPanelStore } from "../diffPanelStore";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
+import { tabNamesKey } from "../components/chat/tileTabPreferences";
+import { writePullRequestDetailSnapshot } from "../components/pullRequest/pullRequestDetail.logic";
+import { terminalThemeMatchKey, useTerminalThemeMatches } from "../terminalThemeRules";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useUiStateStore } from "../uiStateStore";
-import { forgetEnvironmentUse } from "./forgetEnvironment";
+import { forgetEnvironmentUse, remembersEnvironmentUse } from "./forgetEnvironment";
 
+const LIST_SCOPE = 'weave.pullRequests.listScope:{"state":"open"}';
 const stored = () => JSON.stringify(Object.entries(localStorage));
 
 function use(server: "gone" | "kept") {
@@ -62,6 +66,26 @@ function use(server: "gone" | "kept") {
   useUiStateStore.getState().setProjectExpanded(project, false);
   writeExpandedDirectories(`${server}:/repo`, ["src"]);
   localStorage.setItem(LAST_USED_PROJECT_STORAGE_KEY, JSON.stringify(project));
+  localStorage.setItem(tabNamesKey(ref), JSON.stringify({ tab: `${server} tab` }));
+  localStorage.setItem(
+    `weave:workmap-checklist-starters:v1:${JSON.stringify([environmentId, "project"])}`,
+    JSON.stringify([`${server} check`]),
+  );
+  for (const host of [undefined, "git.example"])
+    writePullRequestDetailSnapshot(
+      localStorage,
+      environmentId,
+      { host, projectId: "project", repository: "acme/app", number: 1 },
+      { title: `${server} pull request` } as never,
+    );
+  const lists = JSON.parse(localStorage.getItem(LIST_SCOPE) ?? "{}");
+  localStorage.setItem(
+    LIST_SCOPE,
+    JSON.stringify({ ...lists, [environmentId]: { entries: [{ title: `${server} row` }] } }),
+  );
+  useTerminalThemeMatches.setState({
+    [terminalThemeMatchKey(environmentId, threadId, "terminal")]: "theme",
+  });
 }
 
 it("leaves nothing of a removed server in this window's storage, and all of the others", async () => {
@@ -72,9 +96,16 @@ it("leaves nothing of a removed server in this window's storage, and all of the 
     expect(localStorage.getItem("weave:ui-state:v1") ?? "").toContain("gone:thread"),
   );
 
+  expect(remembersEnvironmentUse(EnvironmentId.make("gone"))).toBe(true);
   forgetEnvironmentUse(EnvironmentId.make("gone"));
 
   await vi.waitFor(() => expect(stored()).not.toContain("gone"));
+  expect(remembersEnvironmentUse(EnvironmentId.make("gone"))).toBe(false);
+  expect(remembersEnvironmentUse(EnvironmentId.make("kept"))).toBe(true);
+  for (const text of ["kept tab", "kept check", "kept row"]) expect(stored()).toContain(text);
+  expect(Object.values(localStorage).filter((value) => value.includes("kept pull"))).toHaveLength(
+    2,
+  );
   const { recent, stack, cursor } = useWorkspaceNavigation.getState();
   expect([recent.length, stack.length, cursor]).toEqual([1, 1, 0]);
   expect(useClosedViewStore.getState().entries).toHaveLength(2);
@@ -89,6 +120,8 @@ it("leaves nothing of a removed server in this window's storage, and all of the 
     "weave:dropdown-terminal-tabs",
     "weave:ui-state:v1",
     "weave.fileTreeExpandedDirectories",
+    "weave:terminal-theme-matches",
+    "weave.pullRequests.recentDetails",
   ])
     expect(localStorage.getItem(store), store).toContain("kept");
 });

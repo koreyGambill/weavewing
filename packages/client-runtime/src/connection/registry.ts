@@ -117,10 +117,11 @@ export class EnvironmentRegistry extends Context.Service<
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
     ) => Effect.Effect<void>;
+    /** Removes an environment with everything this device keeps of it. Returns what is left. */
     readonly remove: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<
-      void,
+      ReadonlyArray<Persistence.UndeletedEnvironmentData>,
       | Persistence.ConnectionPersistenceError
       | ConnectionAttemptError
       | EnvironmentNotRegisteredError
@@ -128,20 +129,24 @@ export class EnvironmentRegistry extends Context.Service<
     >;
     /**
      * Deletes what this device saved from an environment. The environment stays saved, so pairing
-     * again restores it. Nothing is saved for it until it connects.
+     * again restores it. Nothing is saved for it until it connects. Returns what is left.
      */
     readonly deleteSavedData: (
       environmentId: EnvironmentId,
       kept: Persistence.KeptEnvironmentData,
     ) => Effect.Effect<
-      void,
-      | Persistence.ConnectionPersistenceError
-      | EnvironmentNotRegisteredError
-      | PlatformEnvironmentRemovalError
+      ReadonlyArray<Persistence.UndeletedEnvironmentData>,
+      EnvironmentNotRegisteredError | PlatformEnvironmentRemovalError
+    >;
+    readonly savedCopy: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<
+      Persistence.SavedEnvironmentCopySummary,
+      Persistence.ConnectionPersistenceError
     >;
     /**
-     * Removing an environment's last route removes the environment, the same as
-     * `remove`.
+     * Fails for the last route the user added. Without it the environment would go, and only
+     * `remove` may do that, because its callers say what is deleted.
      */
     readonly removeRoute: (
       environmentId: EnvironmentId,
@@ -149,7 +154,7 @@ export class EnvironmentRegistry extends Context.Service<
     ) => Effect.Effect<
       void,
       | Persistence.ConnectionPersistenceError
-      | ConnectionAttemptError
+      | ConnectionBlockedError
       | EnvironmentNotRegisteredError
       | PlatformEnvironmentRemovalError
     >;
@@ -220,6 +225,8 @@ export const make = Effect.gen(function* () {
   const cache = yield* Persistence.EnvironmentCacheStore;
   const saveGate = yield* Persistence.EnvironmentSaveGate;
   const ownedDataCleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+  const savedCopies = yield* Persistence.SavedEnvironmentCopy;
+  const pendingRemovals = yield* Persistence.PendingEnvironmentRemovals;
   const profiles = yield* ConnectionProfileStore.ConnectionProfileStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const pullRequestRoutingPermissions = yield* PullRequestRoutingPermissions;
@@ -229,14 +236,15 @@ export const make = Effect.gen(function* () {
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const tailcatForwarder = yield* ClientCapabilities.TailcatForwarder;
   // Saved connections must not gate platform environments such as the desktop's own backend.
-  const { persistedTargets, disabledIds } = yield* Effect.all({
+  const { persistedTargets, disabledIds, savedListRead } = yield* Effect.all({
     persistedTargets: storage.list,
     disabledIds: storage.listDisabled,
+    savedListRead: Effect.succeed(true),
   }).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Could not read saved connections; starting without them.", {
         error,
-      }).pipe(Effect.as({ persistedTargets: [], disabledIds: [] })),
+      }).pipe(Effect.as({ persistedTargets: [], disabledIds: [], savedListRead: false })),
     ),
   );
   const disabledEnvironmentIds = new Set(disabledIds);
@@ -379,15 +387,45 @@ export const make = Effect.gen(function* () {
   const dropSavedCopy = Effect.fn("EnvironmentRegistry.dropSavedCopy")(function* (
     environmentId: EnvironmentId,
   ) {
-    yield* saveGate.forget(environmentId, cache.clear(environmentId)).pipe(
+    return yield* saveGate.forget(environmentId, cache.clear(environmentId)).pipe(
+      Effect.as<ReadonlyArray<Persistence.UndeletedEnvironmentData>>([]),
       Effect.catch((error) =>
-        Effect.logWarning("Could not clear cached environment data after removal.", {
+        Effect.logWarning("Could not clear cached environment data.", {
           environmentId,
           error,
-        }),
+        }).pipe(Effect.as(["saved threads" as const])),
       ),
     );
   });
+
+  const deleteData = Effect.fn("EnvironmentRegistry.deleteData")(function* (
+    environmentId: EnvironmentId,
+    kept?: Persistence.KeptEnvironmentData,
+  ) {
+    const left = yield* Effect.all(
+      [dropSavedCopy(environmentId), ownedDataCleanup.clear(environmentId, kept)],
+      { concurrency: "unbounded" },
+    );
+    return left.flat();
+  });
+
+  /** Deletes the rest of what a closed app left behind, but never data of a listed server. */
+  const finishPendingRemovals = Effect.gen(function* () {
+    if (!savedListRead) return;
+    yield* Effect.forEach(
+      yield* pendingRemovals.list,
+      (environmentId) =>
+        withLeaseLock(
+          environmentId,
+          Effect.gen(function* () {
+            const listed = (yield* SubscriptionRef.get(entries)).has(environmentId);
+            const left = listed ? [] : yield* deleteData(environmentId);
+            if (left.length === 0) yield* pendingRemovals.done(environmentId);
+          }),
+        ),
+      { discard: true },
+    );
+  }).pipe(Effect.withSpan("EnvironmentRegistry.finishPendingRemovals"));
 
   const createServiceScope = Effect.fn("EnvironmentRegistry.createServiceScope")(
     (entry: ConnectionCatalogEntry) =>
@@ -518,6 +556,7 @@ export const make = Effect.gen(function* () {
         discard: true,
       },
     );
+    yield* finishPendingRemovals.pipe(Effect.forkIn(registryScope));
   }).pipe(Effect.withSpan("EnvironmentRegistry.start"));
 
   const installEntryLocked = Effect.fn("EnvironmentRegistry.installEntryLocked")(function* (
@@ -626,6 +665,7 @@ export const make = Effect.gen(function* () {
           entry = next.entry;
         }
         yield* registrations.register(registration, persistedRoutes(entry));
+        yield* pendingRemovals.done(environmentId);
         yield* Ref.update(persistedEnvironmentIds, (current) =>
           new Set(current).add(environmentId),
         );
@@ -692,6 +732,7 @@ export const make = Effect.gen(function* () {
             );
             if (Exit.isFailure(revoked)) return false;
           }
+          yield* pendingRemovals.done(target.environmentId);
           yield* Ref.update(platformEnvironmentIds, (current) => {
             const next = new Set(current);
             next.add(target.environmentId);
@@ -885,7 +926,10 @@ export const make = Effect.gen(function* () {
     const entry = yield* getEntry(environmentId);
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
-    yield* registrations.remove(environmentId);
+    yield* pendingRemovals.add(environmentId);
+    yield* registrations
+      .remove(environmentId)
+      .pipe(Effect.tapError(() => pendingRemovals.done(environmentId)));
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
@@ -897,10 +941,8 @@ export const make = Effect.gen(function* () {
       next.delete(environmentId);
       return next;
     });
-    yield* Effect.all([dropSavedCopy(environmentId), ownedDataCleanup.clear(environmentId)], {
-      concurrency: "unbounded",
-      discard: true,
-    });
+    const left = yield* deleteData(environmentId);
+    if (left.length === 0) yield* pendingRemovals.done(environmentId);
 
     for (const route of connectionRoutes(entry)) {
       const profile = Option.getOrNull(route.profile);
@@ -908,6 +950,7 @@ export const make = Effect.gen(function* () {
         yield* disconnectSsh(environmentId, profile);
       }
     }
+    return left;
   });
 
   const remove = Effect.fn("EnvironmentRegistry.remove")(function* (environmentId: EnvironmentId) {
@@ -917,13 +960,12 @@ export const make = Effect.gen(function* () {
   const deleteSavedData: EnvironmentRegistry["Service"]["deleteSavedData"] = Effect.fn(
     "EnvironmentRegistry.deleteSavedData",
   )(function* (environmentId, kept) {
-    yield* withLeaseLock(
+    return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
         const entry = yield* userEntry(environmentId);
         yield* closeServiceScope(environmentId);
-        yield* saveGate.forget(environmentId, cache.clear(environmentId)).pipe(
-          Effect.andThen(ownedDataCleanup.clear(environmentId, kept)),
+        return yield* deleteData(environmentId, kept).pipe(
           // A new entry makes every open view start over, without what it held in memory.
           Effect.ensuring(installEntryLocked({ ...entry })),
         );
@@ -1015,8 +1057,6 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     routeId: string,
   ) {
-    // One lock for the whole decision: a route registered between "this was
-    // the last route" and the removal must not be deleted with it.
     yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
@@ -1025,7 +1065,11 @@ export const make = Effect.gen(function* () {
         const route = routes.find((candidate) => connectionRouteId(candidate.target) === routeId);
         if (route === undefined) return;
         const remaining = routesAfterRemoving(routes, routeId);
-        if (remaining.length === 0) return yield* removeLocked(environmentId);
+        if (remaining.length === 0)
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            detail: "This is the only address. Remove the server instead.",
+          });
         yield* replaceRoutesLocked(entry, remaining);
         const profile = Option.getOrNull(route.profile);
         if (profile !== null && isSshConnectionProfile(profile)) {
@@ -1203,6 +1247,7 @@ export const make = Effect.gen(function* () {
     reconcilePlatform,
     remove,
     deleteSavedData,
+    savedCopy: savedCopies.read,
     removeRoute,
     reorderRoutes,
     retryNow,

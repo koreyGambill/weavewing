@@ -262,4 +262,26 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   });
 });
 
-export const layer = Layer.effect(Persistence.EnvironmentCacheStore, make());
+const layerSavedCopy = Layer.effect(
+  Persistence.SavedEnvironmentCopy,
+  Effect.gen(function* () {
+    const database = yield* MobileDatabase.MobileDatabase;
+    const cache = yield* Persistence.EnvironmentCacheStore;
+    return Persistence.SavedEnvironmentCopy.of({
+      read: Effect.fn("MobileEnvironmentCache.readSavedCopy")(function* (environmentId) {
+        const rows = yield* database
+          .listCacheKeys(environmentId)
+          .pipe(Effect.mapError(mapDatabaseError("load-shell")));
+        return Persistence.summarizeSavedCopy({
+          shell: yield* cache.loadShell(environmentId),
+          threadIds: rows.flatMap(({ kind, cacheKey }) => (kind === "thread" ? [cacheKey] : [])),
+          any: rows.length > 0,
+        });
+      }),
+    });
+  }),
+);
+
+export const layer = layerSavedCopy.pipe(
+  Layer.provideMerge(Layer.effect(Persistence.EnvironmentCacheStore, make())),
+);

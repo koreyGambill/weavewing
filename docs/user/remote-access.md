@@ -845,9 +845,9 @@ again to change it. Command-line management is available through
 
 When a server takes a device's access away, that device shows **Access removed**
 the next time it connects. The threads, lists and settings it saved from the
-server stay until you choose **Delete this computer's data** there. The server
-stays listed, so **Pair again** still works. Unsent drafts, queued messages and
-sign-ins in the desktop app's built-in browser stay unless you choose to delete
+server stay until you choose **Delete saved data** there. The server
+stays listed, so **Pair again** still works. Unsent drafts, queued messages, review
+comments and sign-ins in the desktop app's built-in browser stay unless you choose to delete
 them too. A device that never connects again keeps its copy, so revoking access
 to a lost device does not erase it. The button also does not cover the page a
 server serves itself: clear that site's data in the browser instead.

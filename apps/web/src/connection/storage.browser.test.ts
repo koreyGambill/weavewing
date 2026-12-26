@@ -44,6 +44,19 @@ describe("IndexedDB query cache", () => {
     }).pipe(Effect.provide(ConnectionStorage.layer)),
   );
 
+  it.effect("says whether anything of an environment is saved, without a thread list too", () =>
+    Effect.gen(function* () {
+      const store = (yield* EnvironmentQueryStore)!;
+      const saved = yield* Persistence.SavedEnvironmentCopy;
+      const environmentId = EnvironmentId.make("query-summary");
+      expect(yield* saved.read(environmentId)).toEqual({ threads: 0, any: false });
+      yield* store.save(environmentId, "pr", "cached");
+      expect(yield* saved.read(environmentId)).toEqual({ threads: 0, any: true });
+      yield* (yield* Persistence.EnvironmentCacheStore).clear(environmentId);
+      expect(yield* saved.read(environmentId)).toEqual({ threads: 0, any: false });
+    }).pipe(Effect.provide(ConnectionStorage.layer)),
+  );
+
   it.effect("two tabs' bursts of saves end within 256 rows and 32 MiB", () =>
     Effect.gen(function* () {
       const openTab = Layer.build(Layer.fresh(ConnectionStorage.layer)).pipe(

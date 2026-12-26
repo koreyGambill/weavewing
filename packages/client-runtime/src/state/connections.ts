@@ -165,6 +165,14 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.deleteSavedData(input.environmentId, input.kept)),
       ),
   });
+  const readSavedCopy = createRuntimeCommand(runtime, {
+    label: "environment-catalog:read-saved-copy",
+    scheduler: commandScheduler,
+    execute: (environmentId: EnvironmentIdType) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.savedCopy(environmentId)),
+      ),
+  });
   const removeRoute = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove-route",
     scheduler: commandScheduler,
@@ -208,6 +216,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     register,
     remove,
     deleteSavedData,
+    readSavedCopy,
     removeRoute,
     reorderRoutes,
     retryNow,

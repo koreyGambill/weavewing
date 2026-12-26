@@ -5,6 +5,11 @@ import { useBrowserHistoryStore } from "../browserHistoryStore";
 import { useClosedViewStore } from "../closedViewStore";
 import { forgetExpandedDirectories } from "../components/files/fileTreeExpansion";
 import { previewBridge } from "../components/preview/previewBridge";
+import { forgetPullRequestDetailSnapshots } from "../components/pullRequest/pullRequestDetail.logic";
+import {
+  readPullRequestListPreferences,
+  writePullRequestListPreferences,
+} from "../components/pullRequest/pullRequestListPreferences";
 import { useWorkspaceNavigation } from "../components/reviews/workspaceNavigation";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
@@ -12,13 +17,54 @@ import { LAST_USED_PROJECT_STORAGE_KEY, readLastUsedProjectKey } from "../hooks/
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { getClientSettings } from "../hooks/useSettings";
 import { useRightPanelStore } from "../rightPanelStore";
+import { forgetPullRequestListAnswers } from "../state/pullRequests";
+import { useTerminalThemeMatches } from "../terminalThemeRules";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useUiStateStore } from "../uiStateStore";
 
+/** Stores that name servers in their values. The others name the server in the key. */
+const USE_STORAGE_KEYS = [
+  "weave-workspace-navigation",
+  "weave:closed-views:v2",
+  "weave:browser-history:v1",
+  "weave:browser-favicons:v1",
+  "weave:diff-panel-state:v1",
+  "weave:terminal-state:v1",
+  "weave:terminal-theme-matches",
+  "weave:right-panel-state:v2",
+  "weave:dropdown-terminal-tabs",
+  "weave:ui-state:v1",
+  "weave.fileTreeExpandedDirectories",
+  "weave.pullRequests.preferences",
+  LAST_USED_PROJECT_STORAGE_KEY,
+];
+
+/** Such as a thread's tab names or a project's checklist starters. */
+function isKeyOfEnvironment(key: string, environmentId: EnvironmentId): boolean {
+  // Pull request trust belongs to the pairing, and removing the server ends it.
+  if (!key.startsWith("weave") || key.startsWith("weave:github-routing:")) return false;
+  return (
+    key.includes(`:${environmentId}:`) ||
+    key.endsWith(`:${environmentId}`) ||
+    key.includes(JSON.stringify(environmentId))
+  );
+}
+
+/** Whether `forgetEnvironmentUse` would find something to delete. */
+export function remembersEnvironmentUse(environmentId: EnvironmentId): boolean {
+  return Object.keys(localStorage).some(
+    (key) =>
+      isKeyOfEnvironment(key, environmentId) ||
+      ((USE_STORAGE_KEYS.includes(key) || key.startsWith("weave.pullRequests.listScope:")) &&
+        (localStorage.getItem(key) ?? "").includes(environmentId)),
+  );
+}
+
 /**
  * Deletes what this window remembers of using a server: recent threads and their titles, closed
- * views, the built-in browser's history, panel layouts and terminal tabs. Prompts the user set
- * aside name no server and were never sent, so they stay.
+ * views, the built-in browser's history, panel layouts, terminal tabs, tab names, and the pull
+ * requests and checklist starters it kept. Prompts the user set aside name no server and were
+ * never sent, so they stay.
  */
 export function forgetEnvironmentUse(environmentId: EnvironmentId): void {
   const prefix = `${environmentId}:`;
@@ -83,6 +129,18 @@ export function forgetEnvironmentUse(environmentId: EnvironmentId): void {
     ),
   }));
   forgetExpandedDirectories(prefix);
+  useTerminalThemeMatches.setState((state) => others(state), true);
+  const {
+    environmentId: listed,
+    projectId: _projectId,
+    host: _host,
+    ...preferences
+  } = readPullRequestListPreferences();
+  if (listed === environmentId) writePullRequestListPreferences(preferences);
+  forgetPullRequestDetailSnapshots(localStorage, environmentId);
+  forgetPullRequestListAnswers(localStorage, environmentId);
+  for (const key of Object.keys(localStorage))
+    if (isKeyOfEnvironment(key, environmentId)) removeLocalStorageItem(key);
   if (readLastUsedProjectKey()?.startsWith(prefix))
     removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);
 }

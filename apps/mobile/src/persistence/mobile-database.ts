@@ -84,6 +84,12 @@ export class MobileDatabase extends Context.Service<
     readonly listCache: (
       kind: ClientCacheKind,
     ) => Effect.Effect<ReadonlyArray<string>, MobileDatabaseError>;
+    readonly listCacheKeys: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly kind: string; readonly cacheKey: string }>,
+      MobileDatabaseError
+    >;
     readonly saveCache: (
       environmentId: EnvironmentId,
       kind: ClientCacheKind,
@@ -195,6 +201,16 @@ const makeAvailable = Effect.gen(function* () {
           ),
         catch: databaseError("list-cache"),
       }).pipe(Effect.map((rows) => rows.map((row) => row.payload))),
+    ),
+    listCacheKeys: Effect.fn("MobileDatabase.listCacheKeys")((environmentId) =>
+      Effect.tryPromise({
+        try: () =>
+          database.getAllAsync<{ readonly kind: string; readonly cacheKey: string }>(
+            "SELECT kind, cache_key AS cacheKey FROM client_cache WHERE environment_id = ?",
+            environmentId,
+          ),
+        catch: databaseError("list-cache"),
+      }),
     ),
     saveCache: Effect.fn("MobileDatabase.saveCache")(
       (environmentId, kind, cacheKey, schemaVersion, payload) =>
@@ -338,6 +354,7 @@ function makeUnavailable(error: MobileDatabaseError): MobileDatabase["Service"] 
   return MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(() => fail),
     listCache: Effect.fn("MobileDatabase.listCache")(() => fail),
+    listCacheKeys: Effect.fn("MobileDatabase.listCacheKeys")(() => fail),
     saveCache: Effect.fn("MobileDatabase.saveCache")(() => fail),
     removeCache: Effect.fn("MobileDatabase.removeCache")(() => fail),
     clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")(() => fail),

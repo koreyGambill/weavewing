@@ -11,6 +11,10 @@ vi.mock("expo-secure-store", () => ({
   deleteItemAsync: vi.fn(),
 }));
 
+import { Persistence } from "@weave/client-runtime/platform";
+import { EnvironmentId } from "@weave/contracts";
+
+import * as PendingEnvironmentRemovals from "../connection/pending-environment-removals";
 import * as MobileDatabase from "./mobile-database";
 import * as MobilePreferences from "./mobile-preferences";
 import * as MobileSecureStorage from "./mobile-secure-storage";
@@ -37,6 +41,26 @@ function preferencesLayer(stored: unknown) {
     Layer.provide(Layer.succeed(MobileSecureStorage.MobileSecureStorage, secureStorage)),
   );
 }
+
+it.effect("keeps an unfinished server removal across loads until it is done", () =>
+  Effect.gen(function* () {
+    const [office, home] = [EnvironmentId.make("office"), EnvironmentId.make("home")];
+    const notes = yield* Persistence.PendingEnvironmentRemovals;
+    expect(yield* notes.list).toEqual([office]);
+    yield* notes.add(home);
+    yield* notes.add(home);
+    // Every read decodes the stored preferences again, as the next start does.
+    expect(yield* notes.list).toEqual([office, home]);
+    yield* notes.done(office);
+    expect(yield* notes.list).toEqual([home]);
+  }).pipe(
+    Effect.provide(
+      PendingEnvironmentRemovals.layer.pipe(
+        Layer.provide(preferencesLayer({ pendingEnvironmentRemovals: ["office"] })),
+      ),
+    ),
+  ),
+);
 
 describe("environment accents", () => {
   it.effect("keeps saved accents and drops a malformed record on load", () =>

@@ -1,34 +1,34 @@
-export interface UnsentCounts {
-  readonly drafts: number;
-  readonly queued: number;
-}
+import {
+  COUNTS_GREW_TEXT,
+  type ServerDataCounts,
+  unsentDataText,
+} from "@weave/client-runtime/connection";
 
-const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+const threadCount = (threads: number) => `${threads} ${threads === 1 ? "thread" : "threads"}`;
 
-/** "2 unsent drafts and 1 queued message", or null when nothing is unsent. */
-function unsentText({ drafts, queued }: UnsentCounts): string | null {
-  const parts = [
-    ...(drafts === 0 ? [] : [counted(drafts, "unsent draft")]),
-    ...(queued === 0 ? [] : [counted(queued, "queued message")]),
-  ];
-  return parts.length === 0 ? null : parts.join(" and ");
-}
-
-/** `unsent` is null when this device could not count it. */
-export function removeEnvironmentText(label: string, unsent: UnsentCounts | null): string {
-  const lost = unsent === null ? "any unsent drafts and queued messages" : unsentText(unsent);
-  return `${
+export function removeEnvironmentText(
+  label: string,
+  { threads, unsent }: ServerDataCounts,
+  grew = false,
+): string {
+  const lost = unsentDataText(unsent);
+  return `${grew ? `${COUNTS_GREW_TEXT} ` : ""}${
     lost === null ? "" : `This permanently deletes ${lost} for ${label}. `
-  }This device forgets its pairing, credentials and saved copies of its threads. The threads on ${label} stay. Switch it off instead to keep everything here.`;
+  }This device forgets its pairing, credentials${
+    threads === 0 ? "" : `, saved copies of ${threadCount(threads)}`
+  } and saved settings. The threads on ${label} stay. Switch it off instead to keep everything here.`;
 }
 
-/** `unsent` is null when this device could not count it. */
-export function deleteSavedDataText(threads: number, unsent: UnsentCounts | null): string {
-  const kept = unsent === null ? "unsent drafts and queued messages" : unsentText(unsent);
-  const one = unsent !== null && unsent.drafts + unsent.queued === 1;
-  return `This deletes the saved list of ${counted(threads, "thread")}, saved messages and a copy of the server’s settings. Nothing is deleted on the server. It stays listed here, so you can pair again.${
+export function deleteSavedDataText({ threads, unsent }: ServerDataCounts, grew = false): string {
+  const kept = unsentDataText(unsent);
+  const one = unsent !== null && unsent.drafts + unsent.queued + unsent.reviews === 1;
+  return `${grew ? `${COUNTS_GREW_TEXT} ` : ""}This deletes ${
+    threads === 0 ? "" : `the saved list of ${threadCount(threads)}, saved messages and `
+  }a copy of the server’s settings. Nothing is deleted on the server. It stays listed here, so you can pair again.${
     kept === null
       ? ""
-      : `\n\nYour ${kept} ${one ? "stays" : "stay"} unless you delete ${one ? "it" : "them"} too.`
+      : unsent === null
+        ? "\n\nAny unsent drafts, queued messages and reviews stay unless you delete them too."
+        : `\n\nYour ${kept} ${one ? "stays" : "stay"} unless you delete ${one ? "it" : "them"} too.`
   }`;
 }

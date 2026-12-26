@@ -1,14 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  COUNTS_GREW_TEXT,
+  serverDataGrew,
+  undeletedText,
+  unsentDataText,
+} from "@weave/client-runtime/connection";
+import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import type { EnvironmentId } from "@weave/contracts";
-import * as Option from "effect/Option";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
-import { countUnsentDrafts } from "~/composerDraftStore";
 import { environmentCatalog } from "~/connection/catalog";
+import { type SavedServerData, useSavedServerData } from "~/environments/useSavedServerData";
 import { environmentShell } from "~/state/shell";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { previewBridge } from "../../preview/previewBridge";
@@ -34,62 +39,104 @@ export function DeleteSavedDataAction({
   readonly label: string;
 }) {
   const { snapshot } = useAtomValue(environmentShell.stateValueAtom(environmentId));
+  const { readSaved, reviewsToClear } = useSavedServerData();
   const deleteSavedData = useAtomCommand(environmentCatalog.deleteSavedData, {
     reportFailure: false,
   });
+  const [saved, setSaved] = useState<SavedServerData | null>(null);
+  const [grew, setGrew] = useState(false);
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [unsent, setUnsent] = useState(false);
   const [signIns, setSignIns] = useState(false);
-  if (Option.isNone(snapshot)) return null;
-  const threads = snapshot.value.threads.length;
-  const drafts = open ? countUnsentDrafts(environmentId) : 0;
+  const readLatest = useEffectEvent(readSaved);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reads browser storage, again whenever the server's saved list changes
+  useEffect(() => {
+    let current = true;
+    void readLatest(environmentId).then((next) => {
+      if (current) setSaved(next);
+    });
+    return () => {
+      current = false;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a changed saved list means the stored copy changed too
+  }, [environmentId, snapshot]);
+  // The built-in browser cannot say whether it holds sign-ins, so the desktop app always offers it.
+  if (saved === null || !(saved.any || previewBridge)) return null;
+  const { threads } = saved;
+  const unsentText =
+    saved.unsent && saved.unsent.drafts + saved.unsent.reviews > 0
+      ? unsentDataText(saved.unsent)
+      : null;
 
+  const show = async () => {
+    setSaved(await readSaved(environmentId));
+    setUnsent(false);
+    setSignIns(false);
+    setGrew(false);
+    setOpen(true);
+  };
   const confirm = async () => {
     setDeleting(true);
+    const now = await readSaved(environmentId);
+    if (serverDataGrew(saved, now)) {
+      setSaved(now);
+      setGrew(true);
+      setDeleting(false);
+      return;
+    }
+    const clearReviews = reviewsToClear(environmentId);
     const result = await deleteSavedData({
       environmentId,
       kept: { unsent: !unsent, browserSignIns: !signIns },
     });
+    if (result._tag === "Success" && unsent) clearReviews();
+    setSaved(await readSaved(environmentId));
     setDeleting(false);
     setOpen(false);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
+    if (isAtomCommandInterrupted(result)) return;
+    const problem =
+      result._tag === "Failure"
+        ? squashAtomCommandFailure(result)
+        : result.value.length > 0
+          ? `${undeletedText(result.value)} Try again.`
+          : null;
+    if (problem !== null)
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not delete it",
-          description: error instanceof Error ? error.message : String(error),
+          title: "Could not delete everything",
+          description: problem instanceof Error ? problem.message : String(problem),
         }),
       );
-    }
   };
 
   return (
     <>
-      <Button type="button" size="xs" variant="outline" onClick={() => setOpen(true)}>
-        Delete this computer’s data
+      <Button type="button" size="xs" variant="outline" onClick={() => void show()}>
+        Delete saved data
       </Button>
       <AlertDialog
         open={open}
         onOpenChange={(next) => {
-          if (deleting) return;
-          setUnsent(false);
-          setSignIns(false);
-          setOpen(next);
+          if (!deleting) setOpen(next);
         }}
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete what this device saved from {label}?</AlertDialogTitle>
             <AlertDialogDescription>
-              This deletes the saved list of {threads} {threads === 1 ? "thread" : "threads"}, saved
-              messages, a copy of the server’s settings and what you opened there. Nothing is
-              deleted on the server. It stays listed here, so you can pair again.
+              {grew ? `${COUNTS_GREW_TEXT} ` : ""}
+              This deletes{" "}
+              {threads === 0
+                ? ""
+                : `the saved list of ${threads} ${threads === 1 ? "thread" : "threads"}, saved messages, `}
+              a copy of the server’s settings and what you opened there. Nothing is deleted on the
+              server. It stays listed here, so you can pair again.
             </AlertDialogDescription>
-            {drafts > 0 ? (
+            {unsentText !== null ? (
               <Choice checked={unsent} onChange={setUnsent}>
-                Also delete {drafts} unsent {drafts === 1 ? "draft" : "drafts"}
+                Also delete {unsentText}
               </Choice>
             ) : null}
             {previewBridge ? (

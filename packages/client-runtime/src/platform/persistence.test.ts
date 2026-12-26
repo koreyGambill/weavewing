@@ -3,9 +3,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import { TestClock } from "effect/testing";
 
-import { makeSaveGate } from "./persistence.ts";
+import { makeSaveGate, summarizeSavedCopy } from "./persistence.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -24,6 +25,14 @@ const makeCopy = () => {
   };
 };
 
+it("counts listed, archived and separately saved threads once each", () => {
+  const shell = Option.some({ threads: [{ id: "a" }], archivedThreads: [{ id: "b" }] } as never);
+  expect(summarizeSavedCopy({ shell, threadIds: ["b", "c"], any: true })).toEqual({
+    threads: 3,
+    any: true,
+  });
+});
+
 describe("makeSaveGate", () => {
   it.effect("forgets a copy although a save hangs, and what that save still writes later", () =>
     Effect.gen(function* () {
@@ -40,9 +49,27 @@ describe("makeSaveGate", () => {
 
       yield* Deferred.succeed(hangs, undefined);
       yield* Fiber.join(hung);
-      // Queued behind the second clear, and refused itself.
+      yield* Effect.yieldNow;
       yield* save("late");
       expect([...copy]).toEqual([]);
+    }),
+  );
+
+  it.effect("a save that never ends holds up no later one", () =>
+    Effect.gen(function* () {
+      const { gate, copy, save, forget } = makeCopy();
+      yield* save("hung", Effect.never).pipe(Effect.forkChild({ startImmediately: true }));
+      const forgetting = yield* forget.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(forgetting);
+      yield* gate.allow(environmentId);
+      const later = yield* save("later").pipe(
+        Effect.timeoutOption("1 second"),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(later);
+      expect([...copy]).toEqual(["later"]);
     }),
   );
 

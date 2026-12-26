@@ -48,7 +48,10 @@ describe("offline pull request cache", () => {
       expect(yield* database.loadCache(environmentId, "pull-request", "v1:list")).toEqual(
         Option.some('{"entries":[]}'),
       );
+      const [saved] = yield* database.listCacheKeys(environmentId);
+      expect(saved).toMatchObject({ kind: "pull-request", cacheKey: "v1:list" });
       yield* database.clearEnvironmentCache(environmentId);
+      expect(yield* database.listCacheKeys(environmentId)).toEqual([]);
       expect((yield* database.loadCache(environmentId, "pull-request", "v1:list"))._tag).toBe(
         "None",
       );

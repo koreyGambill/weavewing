@@ -7,10 +7,11 @@ import {
   type VcsListRefsResult,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 
 import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { DeferredShellSnapshot } from "../state/shellPullRequests.ts";
@@ -158,8 +159,8 @@ export interface SaveGate {
     write: Effect.Effect<void, E, R>,
   ) => Effect.Effect<void, E, R>;
   /**
-   * Refuses saves from now on and runs `clear` after a save that has begun. One that hangs is not
-   * waited for: `clear` runs without it, and again if it still ends while saves are refused.
+   * Refuses saves from now on and runs `clear` after the saves that have begun. One that hangs is
+   * not waited for: `clear` runs without it, and again if it still ends while saves are refused.
    */
   readonly forget: <E>(
     environmentId: EnvironmentId,
@@ -171,33 +172,40 @@ export interface SaveGate {
 
 export function makeSaveGate(): SaveGate {
   const refused = new Set<EnvironmentId>();
-  const locks = new Map<EnvironmentId, Semaphore.Semaphore>();
-  const lockFor = (environmentId: EnvironmentId) => {
-    const existing = locks.get(environmentId);
-    if (existing !== undefined) return existing;
-    const lock = Semaphore.makeUnsafe(1);
-    locks.set(environmentId, lock);
-    return lock;
-  };
+  // Saves run side by side, so one that never ends holds up no other.
+  const begun = new Map<EnvironmentId, Set<Deferred.Deferred<void>>>();
   return {
     save: (environmentId, write) =>
-      Effect.suspend(() =>
-        lockFor(environmentId).withPermit(
-          Effect.suspend(() => (refused.has(environmentId) ? Effect.void : write)),
-        ),
-      ),
+      Effect.suspend(() => {
+        if (refused.has(environmentId)) return Effect.void;
+        const running = begun.get(environmentId) ?? new Set();
+        begun.set(environmentId, running);
+        const ended = Deferred.makeUnsafe<void>();
+        running.add(ended);
+        return write.pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              running.delete(ended);
+              Deferred.doneUnsafe(ended, Exit.void);
+            }),
+          ),
+        );
+      }),
     forget: Effect.fn("EnvironmentSaveGate.forget")(function* (environmentId, clear) {
       refused.add(environmentId);
-      const saved = yield* lockFor(environmentId)
-        .withPermit(Effect.void)
-        .pipe(Effect.timeoutOption(BEGUN_SAVE_TIMEOUT));
+      const running = Effect.forEach([...(begun.get(environmentId) ?? [])], Deferred.await, {
+        concurrency: "unbounded",
+        discard: true,
+      });
+      const ended = yield* running.pipe(Effect.timeoutOption(BEGUN_SAVE_TIMEOUT));
       yield* clear;
-      if (Option.isSome(saved)) return;
-      yield* lockFor(environmentId)
-        .withPermit(
+      if (Option.isSome(ended)) return;
+      yield* running.pipe(
+        Effect.andThen(
           Effect.suspend(() => (refused.has(environmentId) ? Effect.ignore(clear) : Effect.void)),
-        )
-        .pipe(Effect.forkDetach);
+        ),
+        Effect.forkDetach,
+      );
     }),
     allow: (environmentId) => Effect.sync(() => void refused.delete(environmentId)),
     isRefused: (environmentId) => refused.has(environmentId),
@@ -222,11 +230,67 @@ export interface KeptEnvironmentData {
   readonly browserSignIns: boolean;
 }
 
+/** Something of a server that could not be deleted, in the words the user reads. */
+export type UndeletedEnvironmentData =
+  | "saved threads"
+  | "unsent drafts"
+  | "queued messages"
+  | "review comments"
+  | "sign-ins in the built-in browser"
+  | "what you opened there";
+
 export class EnvironmentOwnedDataCleanup extends Context.Reference<{
-  /** Without `kept` the server is being removed, and everything goes. */
-  readonly clear: (environmentId: EnvironmentId, kept?: KeptEnvironmentData) => Effect.Effect<void>;
+  /** Without `kept` the server is being removed, and everything goes. Returns what is left. */
+  readonly clear: (
+    environmentId: EnvironmentId,
+    kept?: KeptEnvironmentData,
+  ) => Effect.Effect<ReadonlyArray<UndeletedEnvironmentData>>;
 }>("@weave/client-runtime/platform/persistence/EnvironmentOwnedDataCleanup", {
   defaultValue: () => ({
-    clear: () => Effect.void,
+    clear: () => Effect.succeed([]),
+  }),
+}) {}
+
+/** What the cache holds of a server. */
+export interface SavedEnvironmentCopySummary {
+  /** Threads in the saved list, archived ones too, and threads whose messages are saved. */
+  readonly threads: number;
+  /** Whether anything at all is saved, such as settings without a thread. */
+  readonly any: boolean;
+}
+
+export function summarizeSavedCopy(input: {
+  readonly shell: Option.Option<OrchestrationV2ShellSnapshot>;
+  readonly threadIds: ReadonlyArray<string>;
+  readonly any: boolean;
+}): SavedEnvironmentCopySummary {
+  const listed = Option.match(input.shell, {
+    onNone: () => [],
+    onSome: ({ threads, archivedThreads }) => [...threads, ...archivedThreads].map(({ id }) => id),
+  });
+  return { threads: new Set<string>([...listed, ...input.threadIds]).size, any: input.any };
+}
+
+export class SavedEnvironmentCopy extends Context.Reference<{
+  readonly read: (
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<SavedEnvironmentCopySummary, ConnectionPersistenceError>;
+}>("@weave/client-runtime/platform/persistence/SavedEnvironmentCopy", {
+  defaultValue: () => ({ read: () => Effect.succeed({ threads: 0, any: false }) }),
+}) {}
+
+/**
+ * Servers the user removed whose data may not all be deleted yet, for example because the app was
+ * closed in between. The registry finishes them at the next start.
+ */
+export class PendingEnvironmentRemovals extends Context.Reference<{
+  readonly list: Effect.Effect<ReadonlyArray<EnvironmentId>>;
+  readonly add: (environmentId: EnvironmentId) => Effect.Effect<void>;
+  readonly done: (environmentId: EnvironmentId) => Effect.Effect<void>;
+}>("@weave/client-runtime/platform/persistence/PendingEnvironmentRemovals", {
+  defaultValue: () => ({
+    list: Effect.succeed([]),
+    add: () => Effect.void,
+    done: () => Effect.void,
   }),
 }) {}

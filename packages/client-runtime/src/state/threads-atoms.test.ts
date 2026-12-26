@@ -137,6 +137,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     reconcilePlatform: () => Effect.die("Unexpected environment reconciliation"),
     remove: () => Effect.die("Unexpected environment removal"),
     deleteSavedData: () => Effect.die("Unexpected data deletion"),
+    savedCopy: () => Effect.die("Unexpected read of the saved copy"),
     removeRoute: () => Effect.die("Unexpected route removal"),
     reorderRoutes: () => Effect.die("Unexpected route reorder"),
     retryNow: () => Effect.void,

@@ -364,6 +364,20 @@ export function rememberPullRequestListAnswer(
   } catch {}
 }
 
+/** Deletes one server's rows from every kept list. */
+export function forgetPullRequestListAnswers(storage: Storage, environmentId: string): void {
+  for (const key of Object.keys(storage)) {
+    if (!key.startsWith(LIST_SCOPE_KEY_PREFIX)) continue;
+    try {
+      const { [environmentId]: gone, ...others } = JSON.parse(storage.getItem(key) ?? "{}");
+      if (gone !== undefined) storage.setItem(key, JSON.stringify(others));
+    } catch {
+      // Unreadable, so nothing can show it and nothing can tell whose it is.
+      storage.removeItem(key);
+    }
+  }
+}
+
 /**
  * The kept answers for these reads, merged the way live answers are. An environment without a
  * kept answer is left out rather than failing the restore: one whose projects were all assigned

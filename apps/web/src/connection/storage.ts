@@ -437,6 +437,29 @@ function removeDatabaseValue(database: DatabaseHandle, storeName: string, key: I
   );
 }
 
+function listDatabaseKeys(database: DatabaseHandle, storeName: string, range: IDBKeyRange) {
+  return withDatabase(database, (opened) =>
+    Effect.callback<ReadonlyArray<IDBValidKey>, ConnectionTransientError>((resume) => {
+      try {
+        const request = opened
+          .transaction(storeName, "readonly")
+          .objectStore(storeName)
+          .getAllKeys(range);
+        request.addEventListener("error", () => {
+          resume(
+            Effect.fail(catalogError("read", request.error ?? "Unknown IndexedDB read error")),
+          );
+        });
+        request.addEventListener("success", () => {
+          resume(Effect.succeed(request.result));
+        });
+      } catch (cause) {
+        resume(Effect.fail(catalogError("read", cause)));
+      }
+    }),
+  );
+}
+
 function removeDatabaseValuesInRange(
   database: DatabaseHandle,
   storeName: string,
@@ -1071,6 +1094,25 @@ export const layer = Layer.effectContext(
       }),
     });
 
+    const savedCopy = Persistence.SavedEnvironmentCopy.of({
+      read: Effect.fn("Persistence.SavedEnvironmentCopy.read")(function* (environmentId) {
+        const prefixed = IDBKeyRange.bound(`${environmentId}:`, `${environmentId}:\uffff`);
+        const [threads, ...others] = yield* Effect.all([
+          listDatabaseKeys(database, THREAD_STORE_NAME, prefixed),
+          listDatabaseKeys(database, SHELL_STORE_NAME, IDBKeyRange.only(environmentId)),
+          listDatabaseKeys(database, SERVER_CONFIG_STORE_NAME, IDBKeyRange.only(environmentId)),
+          listDatabaseKeys(database, VCS_REFS_STORE_NAME, prefixed),
+          listDatabaseKeys(database, QUERY_STORE_NAME, prefixed),
+        ]).pipe(Effect.mapError((cause) => persistenceError("load-shell", cause)));
+        const shell = yield* cacheStore.loadShell(environmentId);
+        return Persistence.summarizeSavedCopy({
+          shell,
+          threadIds: threads.map((key) => String(key).slice(environmentId.length + 1)),
+          any: threads.length > 0 || others.some((keys) => keys.length > 0),
+        });
+      }),
+    });
+
     const queryStore: NonNullable<typeof EnvironmentQueryStore.Service> = {
       load: Effect.fn("EnvironmentQueryStore.load")(
         function* (environmentId, key) {
@@ -1108,6 +1150,7 @@ export const layer = Layer.effectContext(
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),
       Context.add(Persistence.EnvironmentCacheStore, cacheStore),
+      Context.add(Persistence.SavedEnvironmentCopy, savedCopy),
       Context.add(EnvironmentQueryStore, queryStore),
     );
   }),

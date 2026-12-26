@@ -15,6 +15,7 @@ type PreferencesUpdate = {
 const harness = vi.hoisted(() => ({
   clearOutbox: vi.fn<(environmentId: string) => Promise<void>>(),
   clearDrafts: vi.fn<(environmentId: string) => Promise<void>>(),
+  clearReviews: vi.fn<(environmentId: string) => Promise<void>>(),
   clearComposerErrors: vi.fn(),
   updatePreferences: vi.fn<(update: PreferencesUpdate) => void>(),
 }));
@@ -24,6 +25,9 @@ vi.mock("../state/thread-outbox-removal", () => ({
 }));
 vi.mock("../state/use-composer-drafts", () => ({
   clearComposerDraftsEnvironment: harness.clearDrafts,
+}));
+vi.mock("../features/pull-requests/usePullRequestReviewDraft", () => ({
+  clearPullRequestReviewDrafts: harness.clearReviews,
 }));
 vi.mock("../state/preferences", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -50,11 +54,13 @@ describe("EnvironmentOwnedDataCleanup", () => {
         vi.resetAllMocks();
         harness.clearOutbox.mockResolvedValue();
         harness.clearDrafts.mockResolvedValue();
+        harness.clearReviews.mockResolvedValue();
         const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
-        yield* cleanup.clear(ENVIRONMENT_ID, { unsent, browserSignIns: true });
+        expect(yield* cleanup.clear(ENVIRONMENT_ID, { unsent, browserSignIns: true })).toEqual([]);
 
         expect(harness.clearOutbox).toHaveBeenCalledTimes(unsent ? 0 : 1);
         expect(harness.clearDrafts).toHaveBeenCalledTimes(unsent ? 0 : 1);
+        expect(harness.clearReviews).toHaveBeenCalledTimes(unsent ? 0 : 1);
         const { transform } = harness.updatePreferences.mock.calls[0]![0];
         expect(
           transform({
@@ -85,20 +91,23 @@ describe("EnvironmentOwnedDataCleanup", () => {
         }),
       );
 
+      harness.clearReviews.mockRejectedValue(new Error("Could not restore review drafts."));
+
       const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
-      yield* cleanup.clear(ENVIRONMENT_ID);
+      expect(yield* cleanup.clear(ENVIRONMENT_ID)).toEqual(["queued messages", "review comments"]);
 
       expect(draftsCleared).toBe(true);
       const { transform } = harness.updatePreferences.mock.calls[0]![0];
       expect(transform({ environmentAccents: { [ENVIRONMENT_ID]: "blue" } })).toEqual({
         environmentAccents: {},
       });
-      expect(warnings).toEqual([
+      expect(warnings).toHaveLength(2);
+      expect(warnings.slice(0, 1)).toEqual([
         [
           "Could not clear mobile environment-owned data.",
           {
             environmentId: ENVIRONMENT_ID,
-            operation: "outbox",
+            data: "queued messages",
             errorType: "error",
             errorName: "Error",
             stack: expect.any(String),

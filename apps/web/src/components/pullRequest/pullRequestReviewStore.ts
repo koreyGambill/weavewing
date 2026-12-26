@@ -70,6 +70,25 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()((
     }),
 }));
 
+/** The pull requests of these projects that hold review comments or a summary nobody sent. */
+export function unsentReviewKeys(projectIds: ReadonlySet<string>): ReadonlyArray<string> {
+  const { drafts, summaries } = usePullRequestReviewStore.getState();
+  const started = [
+    ...Object.keys(drafts).filter((key) => (drafts[key]?.length ?? 0) > 0),
+    ...Object.keys(summaries).filter((key) => summaries[key]?.trim()),
+  ];
+  return [...new Set(started)].filter((key) => projectIds.has(JSON.parse(key)[0]));
+}
+
+export function clearUnsentReviews(keys: ReadonlyArray<string>): void {
+  const others = <T>(record: Readonly<Record<string, T>>): Record<string, T> =>
+    Object.fromEntries(Object.entries(record).filter(([key]) => !keys.includes(key)));
+  usePullRequestReviewStore.setState((state) => ({
+    drafts: others(state.drafts),
+    summaries: others(state.summaries),
+  }));
+}
+
 export function usePendingReviewComments(
   reference: PullRequestRef,
 ): ReadonlyArray<PendingReviewComment> {

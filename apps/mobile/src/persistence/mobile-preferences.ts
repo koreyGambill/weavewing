@@ -177,6 +177,8 @@ export interface Preferences {
   /** Thread row item ids in the chosen order; unset or empty for the default order. */
   readonly threadRowItemOrder?: readonly string[];
   readonly threadListFilters?: ThreadListFilters;
+  /** Servers whose removal has begun; the next start deletes what is left of them. */
+  readonly pendingEnvironmentRemovals?: readonly string[];
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
   /**
@@ -275,6 +277,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadRowItems?: Readonly<Record<string, string>>;
     threadRowItemOrder?: readonly string[];
     threadListFilters?: ThreadListFilters;
+    pendingEnvironmentRemovals?: readonly string[];
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
     overrideReceiptsSeenThrough?: Readonly<Record<string, number>>;
@@ -465,6 +468,11 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (Array.isArray(parsed.threadRowItemOrder)) {
     preferences.threadRowItemOrder = parsed.threadRowItemOrder.filter(
+      (id): id is string => typeof id === "string",
+    );
+  }
+  if (Array.isArray(parsed.pendingEnvironmentRemovals)) {
+    preferences.pendingEnvironmentRemovals = parsed.pendingEnvironmentRemovals.filter(
       (id): id is string => typeof id === "string",
     );
   }

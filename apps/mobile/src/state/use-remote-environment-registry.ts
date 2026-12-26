@@ -6,9 +6,12 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 
 import {
-  removeEnvironmentText,
-  type UnsentCounts,
-} from "../features/connection/environmentDataTexts";
+  confirmWithCurrentCounts,
+  type ServerDataCounts,
+  undeletedText,
+} from "@weave/client-runtime/connection";
+import { removeEnvironmentText } from "../features/connection/environmentDataTexts";
+import { countPullRequestReviewDrafts } from "../features/pull-requests/usePullRequestReviewDraft";
 import { useConnectionController } from "../features/connection/useConnectionController";
 import { useRetryEnvironment } from "../features/connection/useRetryEnvironment";
 import { environmentPresentations } from "./presentation";
@@ -44,19 +47,42 @@ export interface PairingOutcome {
   readonly error: string | null;
 }
 
-/** Counts what was never sent to an environment. Null when the drafts or the queue can't be read. */
-export async function readUnsent(environmentId: EnvironmentId): Promise<UnsentCounts | null> {
+async function readUnsent(environmentId: EnvironmentId): Promise<ServerDataCounts["unsent"]> {
   try {
     await waitForComposerDraftsLoaded();
+    if (!(await threadOutboxManager.load())) return null;
+    return {
+      drafts: countUnsentDrafts(environmentId),
+      queued: Object.values(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom))
+        .flat()
+        .filter((message) => message.environmentId === environmentId).length,
+      reviews: await countPullRequestReviewDrafts(environmentId),
+    };
   } catch {
     return null;
   }
-  if (!(await threadOutboxManager.load())) return null;
+}
+
+export interface SavedServerData extends ServerDataCounts {
+  /** Whether this device keeps anything of the server, unsent or not. */
+  readonly any: boolean;
+}
+
+/** Reads how much this device keeps of a server, as it is now. */
+export async function readSavedServerData(environmentId: EnvironmentId): Promise<SavedServerData> {
+  const [unsent, result] = await Promise.all([
+    readUnsent(environmentId),
+    runAtomCommand(appAtomRegistry, environmentCatalog.readSavedCopy, environmentId, {
+      label: "saved copy read",
+      reportFailure: false,
+    }),
+  ]);
+  // A copy that cannot be read may still be there.
+  const copy = AsyncResult.isSuccess(result) ? result.value : { threads: 0, any: true };
   return {
-    drafts: countUnsentDrafts(environmentId),
-    queued: Object.values(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom))
-      .flat()
-      .filter((message) => message.environmentId === environmentId).length,
+    threads: copy.threads,
+    unsent,
+    any: copy.any || unsent === null || unsent.drafts + unsent.queued + unsent.reviews > 0,
   };
 }
 
@@ -199,19 +225,27 @@ export function useRemoteConnections() {
     if (!environment) {
       return;
     }
-    const remove = {
-      text: "Remove",
-      style: "destructive",
-      onPress: () => {
-        void controller.removeEnvironment(environmentId);
+    const ask = (counts: ServerDataCounts, grew: boolean) =>
+      new Promise<true | null>((resolve) =>
+        Dialog.alert(
+          "Remove from this device?",
+          removeEnvironmentText(environment.environmentLabel, counts, grew),
+          [
+            { text: "Cancel", style: "cancel", onPress: () => resolve(null) },
+            { text: "Remove", style: "destructive", onPress: () => resolve(true) },
+          ],
+        ),
+      );
+    void confirmWithCurrentCounts(() => readSavedServerData(environmentId), ask).then(
+      async (confirmed) => {
+        if (confirmed === null) return;
+        const result = await controller.removeEnvironment(environmentId);
+        if (AsyncResult.isSuccess(result) && result.value.length > 0)
+          Dialog.alert(
+            "Could not delete everything",
+            `${undeletedText(result.value)} The app tries again when it next starts.`,
+          );
       },
-    } as const;
-    void readUnsent(environmentId).then((unsent) =>
-      Dialog.alert(
-        "Remove from this device?",
-        removeEnvironmentText(environment.environmentLabel, unsent),
-        [{ text: "Cancel", style: "cancel" }, remove],
-      ),
     );
   };
 
