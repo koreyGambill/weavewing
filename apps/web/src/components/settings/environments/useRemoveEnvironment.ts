@@ -42,7 +42,7 @@ export function useRemoveEnvironment() {
             usePromptStashStore.getState().entries.length === 0
               ? ""
               : " Prompts you set aside stay on this device."
-          } The threads on that server stay. Switch it off instead to keep everything here.`,
+          } The threads on that server stay. Switch it off instead to keep everything here. If Weavewing is open in another window, close that window first. Otherwise it can save this data again.`,
           {
             variant: "destructive",
             confirmLabel: lost === null ? "Remove" : `Remove and delete ${lost}`,
