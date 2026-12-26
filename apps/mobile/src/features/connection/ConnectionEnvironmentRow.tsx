@@ -171,9 +171,6 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
         </Pressable>
 
-        {sessionExpired ? (
-          <Button label="Pair again" tone="secondary" size="compact" onPress={pairAgain} />
-        ) : null}
         <ThemedSwitch
           accessibilityLabel={`Enable ${props.environment.environmentLabel}`}
           style={{ alignSelf: "center" }}
@@ -205,6 +202,12 @@ export function ConnectionEnvironmentRow(props: {
           />
         </Pressable>
       </View>
+
+      {sessionExpired ? (
+        <View className="px-4 pb-3.5">
+          <Button label="Pair again" tone="secondary" size="compact" onPress={pairAgain} />
+        </View>
+      ) : null}
 
       {props.expanded ? (
         <Animated.View
