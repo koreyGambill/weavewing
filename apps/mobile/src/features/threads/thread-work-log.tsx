@@ -487,6 +487,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       copied={props.copiedRowId === row.id}
       expanded={props.expandedRows[row.id] ?? false}
       environmentId={props.environmentId}
+      workspaceRoot={props.workspaceRoot}
       iconSubtleColor={props.iconSubtleColor}
       onCopyRow={props.onCopyRow}
       onToggleRow={props.onToggleRow}
@@ -831,23 +832,6 @@ function CommandCodeText({
   return <HighlightedCodeText code={code} lines={lines} />;
 }
 
-/** The tokens in order with where each starts in the text; a null token is a line break. */
-function withOffsets(lines: HighlightedLines) {
-  const placed: Array<{ start: number; token: HighlightedLines[number][number] | null }> = [];
-  let offset = 0;
-  for (const [index, line] of lines.entries()) {
-    if (index > 0) {
-      placed.push({ start: offset, token: null });
-      offset += 1;
-    }
-    for (const token of line) {
-      placed.push({ start: offset, token });
-      offset += token.content.length;
-    }
-  }
-  return placed;
-}
-
 function HighlightedCodeText({
   code,
   lines,
@@ -855,22 +839,26 @@ function HighlightedCodeText({
   readonly code: string;
   readonly lines: HighlightedLines | null;
 }) {
-  const highlighted =
-    lines === null
-      ? null
-      : withOffsets(lines).map(({ start, token }) =>
-          token === null ? (
-            "\n"
-          ) : (
-            // Plain RN Text inherits the mono font; AppText would reset it to sans.
-            <RNText key={start} style={token.color ? { color: token.color } : undefined}>
-              {token.content}
-            </RNText>
-          ),
-        );
+  const highlighted: ReactNode[] = [];
+  let offset = 0;
+  for (const [lineIndex, line] of (lines ?? []).entries()) {
+    if (lineIndex > 0) {
+      highlighted.push("\n");
+      offset += 1;
+    }
+    for (const token of line) {
+      // Plain RN Text inherits the mono font; AppText would reset it to sans.
+      highlighted.push(
+        <RNText key={offset} style={token.color ? { color: token.color } : undefined}>
+          {token.content}
+        </RNText>,
+      );
+      offset += token.content.length;
+    }
+  }
   return (
     <Text selectable className="font-mono text-2xs leading-normal text-foreground">
-      {highlighted ?? code}
+      {lines ? highlighted : code}
     </Text>
   );
 }
@@ -1055,14 +1043,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </Text>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry);
-  const previewText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry);
+  const previewText =
+    row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, props.workspaceRoot);
   const answerPreview = row.workEntry.questionAnswer
     ? getQuestionAnswerPreview(row.workEntry.questionAnswer)
     : null;
   const accessiblePreview = [outgoing?.accessibilityLabel ?? previewText, answerPreview]
     .filter(Boolean)
     .join(": ");
-  const displayText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded);
+  const displayText =
+    row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, props.workspaceRoot);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&

@@ -78,6 +78,7 @@ const reactTests = [
   "src/features/threads/questions/ThreadQuestionCard.test.tsx",
   "src/features/threads/questions/VisualQuestionOptions.test.tsx",
   "src/features/threads/questions/ThreadQuestionChatRows.test.tsx",
+  "src/features/threads/questions/QuestionDismissedRow.test.tsx",
   "src/features/threads/questions/ThreadQuestionQueue.test.tsx",
   "src/features/threads/questions/ThreadQuestionsSheet.test.tsx",
   "src/features/threads/questions/questionEntryPoints.test.tsx",

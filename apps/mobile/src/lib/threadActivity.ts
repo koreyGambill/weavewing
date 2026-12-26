@@ -7,6 +7,7 @@ import {
   turnItemIsReactionOnlyAssistantMessage,
   turnItemIsWorkspacePreparation,
 } from "@weave/client-runtime/state/turn-item-presentation";
+import type { QuestionDismissal } from "@weave/client-runtime/state/question-dismissals";
 import type { ThreadCheckpointSummary } from "@weave/client-runtime/state/thread-checkpoints";
 import { formatSubagentDisplayTitle } from "@weave/client-runtime/state/subagent-display";
 import {
@@ -273,6 +274,7 @@ interface ThreadFeedAnswerPassage {
 }
 
 type ThreadFeedEntryContent =
+  | (QuestionDismissal & { readonly type: "question-dismissed" })
   | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
   | {
       readonly type: "tracked-answer";
@@ -351,7 +353,19 @@ function compactWorkEntryText(value: string): string {
   return truncate(value.replace(/\s+/gu, " "), WORK_LOG_LABEL_MAX_LENGTH);
 }
 
-export function workEntryRowLabel(entry: WorkLogPresentationEntry, expanded = false): string {
+/** A file path from the project folder on, so a one-line label does not cut off the file name. */
+function projectRelativePath(path: string, workspaceRoot: string | null | undefined): string {
+  const root = workspaceRoot?.replace(/[\\/]+$/u, "");
+  return root && path.startsWith(root) && /^[\\/]/u.test(path.slice(root.length))
+    ? path.slice(root.length + 1)
+    : path;
+}
+
+export function workEntryRowLabel(
+  entry: WorkLogPresentationEntry,
+  expanded = false,
+  workspaceRoot?: string | null,
+): string {
   if (entry.itemType === "fork") return entry.label;
   if (expanded && entry.itemType === "reasoning")
     return entry.toolLifecycleStatus === "inProgress" ? "Thinking" : "Thought";
@@ -374,11 +388,14 @@ export function workEntryRowLabel(entry: WorkLogPresentationEntry, expanded = fa
   if (isToolRead) {
     const [firstPath] = entry.changedFiles ?? collectToolFilePaths(entry.toolData);
     if (firstPath) {
-      return formatReadToolLabel(firstPath, Math.max(0, (entry.changedFiles?.length ?? 1) - 1));
+      return formatReadToolLabel(
+        projectRelativePath(firstPath, workspaceRoot),
+        Math.max(0, (entry.changedFiles?.length ?? 1) - 1),
+      );
     }
     if (!expanded) return "Read file";
   }
-  const preview =
+  const text =
     entry.command ??
     (isToolRead || (!expanded && (action === "code-search" || action === "search"))
       ? null
@@ -388,6 +405,7 @@ export function workEntryRowLabel(entry: WorkLogPresentationEntry, expanded = fa
         ? entry.changedFiles[0]!
         : `${entry.changedFiles[0]!} +${entry.changedFiles.length - 1} more`
       : null);
+  const preview = text && projectRelativePath(text, workspaceRoot);
   if (expanded) return preview?.trim() ? truncate(preview, WORK_LOG_LABEL_MAX_LENGTH) : entry.label;
   return preview ? compactWorkEntryText(preview) || entry.label : entry.label;
 }

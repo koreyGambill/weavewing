@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { TimelineEntry } from "../../session-logic";
-import { questionDismissalEntries, withQuestionDismissals } from "./questionDismissals.logic";
+import { questionDismissals, withQuestionDismissals } from "./questionDismissals.ts";
 
-const entry = (id: string, createdAt: string) =>
-  ({ id, kind: "sent-message", createdAt, runId: null, text: id }) as TimelineEntry;
+const entry = (id: string, createdAt: string) => ({ id, createdAt });
 
-describe("question dismissals in the timeline", () => {
+describe("question dismissals in the conversation", () => {
   const question = (
     ref: string,
     title: string,
@@ -20,7 +18,7 @@ describe("question dismissals in the timeline", () => {
     state,
     ...(userChangedAt === undefined ? {} : { userChangedAt }),
   });
-  const dismissals = questionDismissalEntries([
+  const dismissals = questionDismissals([
     question("Q1", "Ship it?", "open", "2026-01-01T00:00:03.000Z"),
     question("Q2", "Old?", "dismissed", "2026-01-01T00:00:00.500Z"),
     { ...question("Q3", "Flag?", "dismissed", "2026-01-01T00:00:02.500Z"), ref: "Q1" },
