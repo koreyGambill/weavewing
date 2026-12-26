@@ -702,6 +702,23 @@ describe("what a row says it needs", () => {
     ).toEqual({ tone: "ask", text: "Pick a color", more: 2 });
   });
 
+  it("says what to approve in the words of the approval's card", () => {
+    const text = (kind: string, action?: string) =>
+      need(
+        { hasPendingApprovals: true, source: { pendingRuntimeRequest: { kind, action } } },
+        "approval",
+      )?.text;
+    expect(text("command", "Check the links")).toBe("Approve: Check the links");
+    expect(text("command")).toBe("Command approval");
+    expect(text("dynamic_tool_call")).toBe("Needs approval");
+    expect(
+      need(
+        { hasPendingApprovals: false, pendingSubagentRequest: "approval", source: {} },
+        "approval",
+      )?.text,
+    ).toBe("Subagent needs approval");
+  });
+
   it("puts an approval ahead of questions, and says nothing for a quiet thread", () => {
     expect(
       need(
