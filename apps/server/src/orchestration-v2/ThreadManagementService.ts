@@ -157,9 +157,12 @@ export function withCreationProvenance(
       return { ...command, ...provenance };
     case "queued-message.promote-to-steer":
     case "queued-run.edit":
-    case "thread.stop":
-    case "run.interrupt":
       return { ...command, byUser: provenance.createdBy === "user" };
+    case "thread.stop":
+    case "run.interrupt": {
+      const { byUserAt: _byUserAt, ...rest } = command;
+      return { ...rest, byUser: provenance.createdBy === "user" };
+    }
     case "delegated_task.request": {
       const { developmentEnvironment: _developmentEnvironment, ...rest } = command;
       return { ...rest, ...provenance };
@@ -678,7 +681,7 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
-    readonly byUser?: boolean | undefined;
+    readonly byUserAt?: DateTime.Utc | undefined;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -1782,6 +1785,7 @@ const make = Effect.gen(function* () {
                 providerThreadId: providerTurn.providerThreadId,
                 providerTurnId: providerTurn.id,
                 reason: FORCE_STOP_REASON,
+                ...(input.byUser ? { byUser: true } : {}),
               });
       }
       const ownProviderThreadIds = records.providerThreads.flatMap((providerThread) =>
@@ -2288,14 +2292,14 @@ const make = Effect.gen(function* () {
         threadId,
         stopDelegatedTasks: false,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
-        ...(input.byUser ? { byUser: true } : {}),
+        ...(input.byUserAt === undefined ? {} : { byUserAt: input.byUserAt }),
       }).pipe(
         Effect.andThen(
           stopDelegatedTasks({
             threadId,
             commandId: input.commandId,
             reason: input.reason,
-            byUser: input.byUser,
+            byUserAt: input.byUserAt,
           }),
         ),
         Effect.catch((error) =>

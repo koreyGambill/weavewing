@@ -2127,11 +2127,10 @@ export function threadShellFromProjection(
     (item) =>
       item.runId === latestRun?.id &&
       item.type === "run_interrupt_request" &&
-      item.byUser === true &&
-      item.startedAt !== null &&
+      item.byUserAt !== undefined &&
       (latestRun.completedAt === null ||
-        DateTime.toEpochMillis(item.startedAt) <= DateTime.toEpochMillis(latestRun.completedAt)),
-  )?.startedAt;
+        DateTime.toEpochMillis(item.byUserAt) <= DateTime.toEpochMillis(latestRun.completedAt)),
+  );
   const activityRun =
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
@@ -2271,7 +2270,9 @@ export function threadShellFromProjection(
       projection.turnItems.some(
         (item) => item.runId === latestRun.id && item.type === "run_interrupt_request",
       ),
-    ...(userStop ? { latestRunStoppedByUserAt: userStop } : {}),
+    ...(userStop?.type === "run_interrupt_request" && userStop.byUserAt
+      ? { latestRunStoppedByUserAt: userStop.byUserAt }
+      : {}),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,

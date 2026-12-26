@@ -7,6 +7,7 @@ export interface GoalMember {
   /** It is not on the goal's own computer. */
   readonly elsewhere: boolean;
   readonly joinedAt: string;
+  /** A turn of it runs, or waits in its queue. A turn that a Stop holds there does not. */
   readonly live: boolean;
   readonly endedAt: string | null;
   readonly status: string | undefined;

@@ -123,10 +123,16 @@ it("stamps authoritative provenance on commands that create threads or messages"
           commandId: CommandId.make("command:thread-management:stop"),
           threadId: ThreadId.make("thread:thread-management:create"),
           byUser: createdBy === "agent",
+          byUserAt: DateTime.makeUnsafe(0),
         },
         { createdBy, creationSource: "web" },
       ),
-    ).toHaveProperty("byUser", createdBy === "user");
+    ).toEqual({
+      type: "thread.stop",
+      commandId: "command:thread-management:stop",
+      threadId: "thread:thread-management:create",
+      byUser: createdBy === "user",
+    });
   expect(
     ThreadManagementService.withCreationProvenance(
       {

@@ -2482,8 +2482,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("run_interrupt_request"),
     message: Schema.String,
-    /** The user asked for it themselves. Absent for anyone else, and on records from before. */
-    byUser: Schema.optionalKey(Schema.Literal(true)),
+    /** When the user asked for it themselves. Absent for anyone else, and on older records. */
+    byUserAt: Schema.optionalKey(Schema.DateTimeUtc),
     /** Set when the provider did not confirm the stop in time; clients then offer Force stop. */
     unresponsiveAt: Schema.optionalKey(Schema.DateTimeUtc),
   }),
@@ -3486,8 +3486,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("run_interrupt_request"),
     message: Schema.String,
-    /** The user asked for it themselves. Absent for anyone else, and on records from before. */
-    byUser: Schema.optionalKey(Schema.Literal(true)),
+    /** When the user asked for it themselves. Absent for anyone else, and on older records. */
+    byUserAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
     unresponsiveAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
   }),
   Schema.Struct({
@@ -3961,6 +3961,8 @@ export const OrchestrationV2Command = Schema.Union([
     reason: Schema.optional(Schema.String),
     /** Set by the server for a stop from the user's client; a value sent here is replaced. */
     byUser: Schema.optional(Schema.Boolean),
+    /** When the user asked, which every helper's own stop keeps. Only the server sets it. */
+    byUserAt: Schema.optional(Schema.DateTimeUtc),
     /**
      * False when the caller stops the thread's delegated tasks itself, as the server's tree walks
      * do under their caller's dispatch limit. Otherwise Stop also stops every task under the thread.
@@ -4335,6 +4337,8 @@ export const OrchestrationV2Command = Schema.Union([
     reason: Schema.optional(Schema.String),
     /** Set by the server for a stop from the user's client; a value sent here is replaced. */
     byUser: Schema.optional(Schema.Boolean),
+    /** When the user asked, which every helper's own stop keeps. Only the server sets it. */
+    byUserAt: Schema.optional(Schema.DateTimeUtc),
     holdQueue: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
@@ -4847,6 +4851,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     providerTurnId: ProviderTurnId,
     /** Replaces the Stop's own reason on the result, as Force stop does. */
     reason: Schema.optional(Schema.String),
+    byUser: Schema.optional(Schema.Boolean),
+    byUserAt: Schema.optional(Schema.DateTimeUtc),
     subagent: Schema.optional(
       Schema.Struct({
         id: NodeId,

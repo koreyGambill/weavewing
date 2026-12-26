@@ -143,7 +143,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
-    byUser: Schema.optional(Schema.Boolean),
+    byUserAt: Schema.optional(Schema.DateTimeUtcFromString),
   }),
   Schema.Struct({
     type: Schema.Literal("delegated-tasks.settle"),

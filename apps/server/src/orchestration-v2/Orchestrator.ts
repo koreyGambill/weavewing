@@ -1026,7 +1026,7 @@ function delegatedTasksStopEffect(command: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly reason?: string | undefined;
-  readonly byUser?: boolean | undefined;
+  readonly byUserAt?: DateTime.Utc | undefined;
 }): PendingOrchestrationEffectV2 {
   return {
     id: `effect:${command.commandId}:delegated-tasks.stop`,
@@ -1035,7 +1035,7 @@ function delegatedTasksStopEffect(command: {
     request: {
       type: "delegated-tasks.stop",
       ...(command.reason === undefined ? {} : { reason: command.reason }),
-      ...(command.byUser ? { byUser: true } : {}),
+      ...(command.byUserAt === undefined ? {} : { byUserAt: command.byUserAt }),
     },
   };
 }
@@ -15415,10 +15415,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
-  const runInterruptReason = Effect.fnUntraced(function* (
+  const runInterruptRequest = Effect.fnUntraced(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "thread.background-work.settle" }
+      { readonly type: "run.interrupt" | "thread.background-work.settle" | "thread.stop" }
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     runId: RunId,
@@ -15430,14 +15430,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const pending = (yield* Ref.get(events))
       .flatMap((event) => (event.type === "turn-item.updated" ? [event.payload] : []))
       .findLast(isRequest);
-    if (pending !== undefined) return pending.message;
+    if (pending !== undefined) return pending;
     const { turnItems } = yield* projectionStore
       .getThreadRecords(command.threadId, ["turnItems"], {
         turnItemTypes: ["run_interrupt_request"],
         turnItemRunIds: [runId],
       })
       .pipe(mapDispatchError(command));
-    return turnItems.find(isRequest)?.message;
+    return turnItems.find(isRequest);
   });
 
   // A successful Stop may have no terminal event to ingest: the session or
@@ -15449,6 +15449,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >;
     readonly projection: Pick<
       OrchestrationV2ThreadProjection,
+      | "thread"
       | "runs"
       | "attempts"
       | "nodes"
@@ -15605,11 +15606,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason:
             (input.command.type === "thread.background-work.settle"
               ? input.command.reason
-              : undefined) ?? (yield* runInterruptReason(input.command, input.events, run.id)),
+              : undefined) ??
+            (yield* runInterruptRequest(input.command, input.events, run.id))?.message,
           completedAt: input.now,
         }),
       });
     }
+    if (input.command.byUserAt !== undefined)
+      yield* markStoppedRun({ ...input, thread: input.projection.thread, run });
     const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } = run;
     yield* emitEvent({
       ...base,
@@ -15648,7 +15652,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const markStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "thread.stop" }
+      { readonly type: "run.interrupt" | "thread.background-work.settle" | "thread.stop" }
     >;
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly thread: OrchestrationV2AppThread;
@@ -15660,12 +15664,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const pendingItems = (yield* Ref.get(events)).flatMap((event) =>
       event.type === "turn-item.updated" ? [event.payload] : [],
     );
-    if (
-      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request") ||
-      (yield* stopReachedRun(command, thread.id, run.id))
-    ) {
+    const recorded = yield* runInterruptRequest(command, events, run.id);
+    // The user's word is added to someone else's stop only while the turn it is about still runs.
+    if (recorded && (recorded.byUserAt || command.byUserAt === undefined || !isActiveRun(run)))
       return;
-    }
     yield* emit(
       events,
       command,
@@ -15693,7 +15695,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         type: "run_interrupt_request",
         message: command.reason ?? RunExecutionService.USER_STOP_REASON,
-        ...(command.byUser ? { byUser: true as const } : {}),
+        ...(command.byUserAt === undefined ? {} : { byUserAt: command.byUserAt }),
       },
     });
   });
@@ -16314,6 +16316,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
 
     const emitEvent = emit(events, command);
+    // An interrupt that Weavewing or an agent adds later leaves the user's own stop as it was.
+    const recorded = yield* runInterruptRequest(command, events, run.id);
+    const asked = recorded?.byUserAt
+      ? { reason: recorded.message, byUserAt: recorded.byUserAt }
+      : command;
     const interruptRequestItem: OrchestrationV2TurnItem = {
       id: idAllocator.derive.runSignalTurnItem({
         runId: run.id,
@@ -16333,8 +16340,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completedAt: now,
       updatedAt: now,
       type: "run_interrupt_request",
-      message: command.reason ?? RunExecutionService.USER_STOP_REASON,
-      ...(command.byUser ? { byUser: true as const } : {}),
+      message: asked.reason ?? RunExecutionService.USER_STOP_REASON,
+      ...(asked.byUserAt === undefined ? {} : { byUserAt: asked.byUserAt }),
     };
 
     const otherProviderInterrupts: Array<PendingOrchestrationEffectV2> = [];
@@ -17063,7 +17070,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: target.id,
             holdQueue: true,
             ...(command.reason === undefined ? {} : { reason: command.reason }),
-            ...(command.byUser ? { byUser: true } : {}),
+            ...(command.byUserAt === undefined ? {} : { byUserAt: command.byUserAt }),
           },
           interruptEvents,
           interruptEffects,
@@ -20026,8 +20033,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (
-    command: OrchestrationV2ServerCommand,
+    sent: OrchestrationV2ServerCommand,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
+    // The user's stop counts from here, however long it takes to reach each helper.
+    const command =
+      (sent.type === "thread.stop" ||
+        sent.type === "run.interrupt" ||
+        sent.type === "thread.background-work.settle") &&
+      sent.byUser === true
+        ? { ...sent, byUserAt: sent.byUserAt ?? (yield* DateTime.now) }
+        : sent;
     // Capture commits under the source thread lock.
     if (command.type === "thread.fork" || command.type === "thread.merge_back") {
       yield* awaitSourceCheckpoint(command.sourceThreadId, command.sourcePoint);

@@ -6,10 +6,9 @@ import type * as SqlClient from "effect/sql/SqlClient";
  */
 export const userStopTime = (sql: SqlClient.SqlClient, run: "presented" | "run") => sql`(
   SELECT MAX(CASE
-    WHEN json_extract(stop_request.payload_json, '$.byUser')
-      AND json_extract(stop_request.payload_json, '$.startedAt')
-        <= COALESCE(${sql.literal(run)}.completed_at, '9999')
-    THEN json_extract(stop_request.payload_json, '$.startedAt') ELSE '' END)
+    WHEN json_extract(stop_request.payload_json, '$.byUserAt')
+      <= COALESCE(${sql.literal(run)}.completed_at, '9999')
+    THEN json_extract(stop_request.payload_json, '$.byUserAt') ELSE '' END)
   FROM orchestration_v2_projection_turn_items stop_request
     INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
   WHERE stop_request.thread_id = ${sql.literal(run)}.thread_id

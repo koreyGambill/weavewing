@@ -59,7 +59,7 @@ const decodeMembers = Schema.decodeUnknownEffect(
       joinedAt: IsoDateTime,
       elsewhere: Schema.Number,
       helper: Schema.NullOr(Schema.Number),
-      runId: Schema.NullOr(RunId),
+      live: Schema.Number,
       endedAt: Schema.NullOr(IsoDateTime),
       status: Schema.NullOr(Schema.String),
       stoppedAt: Schema.NullOr(Schema.String),
@@ -129,7 +129,12 @@ export const layer = Layer.effect(
         link.thread_environment_id <> ${environmentId} AS elsewhere,
         json_extract(thread.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
           OR json_extract(thread.payload_json, '$.delegatedFrom') IS NOT NULL AS helper,
-        run.run_id AS "runId", run.completed_at AS "endedAt", run.status,
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs AS waiting
+          WHERE waiting.thread_id = thread.thread_id
+            AND waiting.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+            AND json_extract(waiting.payload_json, '$.queueHeld') IS NOT 1
+        ) AS live, run.completed_at AS "endedAt", run.status,
         ${userStopTime(sql, "run")} AS "stoppedAt"
       FROM orchestration_group_membership_projection AS link
       LEFT JOIN orchestration_v2_projection_threads AS thread
@@ -234,7 +239,7 @@ export const layer = Layer.effect(
                   ...member,
                   helper: member.helper === 1,
                   elsewhere: member.elsewhere === 1,
-                  live: member.runId !== null && member.endedAt === null,
+                  live: member.live === 1,
                   status: member.status ?? undefined,
                   stoppedAt: member.stoppedAt || null,
                 })),

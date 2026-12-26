@@ -22,7 +22,7 @@ const ARC = idOf(1);
 const OTHER_ARC = idOf(2);
 const [PARENT, CHILD, DONE, DROPPED, MOVED] = [idOf(11), idOf(12), idOf(13), idOf(14), idOf(15)];
 
-const [CUT, OVER, SHARED] = [idOf(16), idOf(17), idOf(18)];
+const [CUT, OVER, SHARED, QUEUED] = [idOf(16), idOf(17), idOf(18), idOf(19)];
 
 const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -63,7 +63,7 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
       sql`INSERT INTO orchestration_v2_projection_turn_items (turn_item_id, thread_id, run_id,
           ordinal, type, status, updated_at, payload_json)
         VALUES (${`stop:${threadId}`}, ${threadId}, ${`${threadId}:1`}, 1, 'run_interrupt_request',
-          'completed', ${startedAt}, ${json({ message: "Stopped by user", byUser: true, startedAt })})`;
+          'completed', ${startedAt}, ${json({ message: "Stopped by user", byUserAt: startedAt, startedAt })})`;
     const report = (sequence: number, arc: string, goalId: string, runId: string, kind: string) =>
       Effect.andThen(
         sql`INSERT INTO orchestration_group_events (sequence, event_id, event_type, occurred_at,
@@ -106,6 +106,7 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
     yield* group(CUT, OTHER_ARC);
     yield* group(OVER, OTHER_ARC);
     yield* group(SHARED, OTHER_ARC);
+    yield* group(QUEUED, OTHER_ARC);
     yield* thread("cut", "lead");
     yield* thread("over", "lead");
     yield* member(CUT, "cut");
@@ -114,6 +115,11 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
     yield* member(SHARED, "cut");
     yield* member(SHARED, "far", "member", at(1), EnvironmentId.make("there"));
     yield* run("cut", 1, "interrupted", at(31));
+    // Its next turn waits only for its place, so someone goes on with this one.
+    yield* thread("next", "lead");
+    yield* member(QUEUED, "cut");
+    yield* member(QUEUED, "next");
+    yield* run("next", 1, "queued", null);
     yield* run("over", 1, "completed", at(10));
     yield* stop("cut", at(30));
     yield* stop("over", at(30));
@@ -132,6 +138,7 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
         [CUT, [], [], ["lead"]],
         [OVER, [], [], ["lead"]],
         [SHARED, [], [], ["lead"]],
+        [QUEUED, [], [], ["lead"]],
       ],
     );
     assert.deepEqual(
