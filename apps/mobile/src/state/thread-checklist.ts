@@ -119,3 +119,11 @@ export function useThreadChecklist(ref: ScopedThreadRef) {
 export function useThreadChecklistRead(ref: ScopedThreadRef) {
   return useReadScopedQuery(ref.environmentId, () => checklistRead(ref));
 }
+
+/** The live states of the thread's links, for a view that shows `item`; none if it has no links. */
+export function useLiveLinkStates(ref: ScopedThreadRef, item: Pick<ListItem, "links">) {
+  const read = useReadScopedQuery(ref.environmentId, () =>
+    item.links.length > 0 ? checklistRead(ref) : null,
+  );
+  return read.data?.[0]?.items.flatMap((entry) => entry.linkStates ?? []) ?? [];
+}

@@ -602,6 +602,42 @@ it("says linked tickets could not be checked when only the saved todos load", as
     .toBeDisabled();
 });
 
+it("lists a thread's tickets in Library while the tracker is still being asked about them", async () => {
+  const thread = threadWithHistory("library-links-pending", 1);
+  const release = Deferred.makeUnsafe<void>();
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
+    Effect.succeed({
+      ...emptyWorkspace,
+      threadId: input.threadId,
+      items: linkedChecklist(thread).items,
+    } satisfies ThreadWorkspace),
+  );
+  using _list = answerRpc(WS_METHODS.threadListRead, () =>
+    Deferred.await(release).pipe(
+      Effect.as([
+        linkedChecklist(thread, [
+          {
+            type: "ticket",
+            target: "BW-1",
+            state: "closed",
+            label: "Shipped",
+            title: "Sample ticket",
+          },
+        ]),
+      ]),
+    ),
+  );
+  const { stack, screen } = await mountApp([thread], 1280);
+  await using _app = stack;
+  await act(() => useThreadContextSidebarStore.getState().show("links"));
+  const library = screen.getByRole("region", { name: "Library", exact: true });
+  await expect.element(library.getByText("BW-1", { exact: true })).toBeVisible();
+  await expect.element(library.getByText("Checking…")).toBeVisible();
+  Deferred.doneUnsafe(release, Effect.void);
+  await expect.element(library.getByText("Shipped")).toBeVisible();
+  await expect.element(library.getByText("Sample ticket")).toBeVisible();
+});
+
 const plainChecklist = (
   thread: { readonly id: ThreadId; readonly title: string },
   revision: number,

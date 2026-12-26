@@ -700,7 +700,7 @@ it.effect("keeps a revisioned brief beside legacy notes and rejects stale edits"
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("reads and saves the brief while ticket lookups hold other workspace reads", () =>
+it.effect("reads and saves other thread content while ticket lookups are held", () =>
   Effect.gen(function* () {
     const h = yield* harness();
     h.threadRuns.push(threadRun("r1", "m1", "completed", { completedAt: at }));
@@ -719,17 +719,42 @@ it.effect("reads and saves the brief while ticket lookups hold other workspace r
       },
       { by: "user" },
     );
-    const bothReading = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    let reads = 0;
-    h.hooks.beforeTicket = () =>
-      Effect.gen(function* () {
-        if (++reads === 2) yield* Deferred.succeed(bothReading, undefined);
-        yield* Deferred.await(release);
+    yield* h.service.artifactWrite({
+      threadId,
+      expectedRevision: 1,
+      id: "report",
+      title: "Report",
+      format: "markdown",
+      content: "Saved report",
+    });
+    yield* h.service.questionAsk({
+      threadId,
+      questions: [{ prompt: "Ship it?", options: [choice("yes", "Yes"), choice("no", "No")] }],
+    });
+    // What a person reads or answers in a thread, none of which may wait for the tracker.
+    const readAndDraft = Effect.gen(function* () {
+      expect(yield* h.service.get({ threadId })).toMatchObject({
+        items: [{ id: "ticket", state: "handed_off" }],
+        questions: [{ prompt: "Ship it?" }],
+        artifacts: [{ id: "report" }],
       });
-    const full = yield* h.service.get({ threadId }).pipe(Effect.forkScoped);
+      expect((yield* h.service.questionGet({ threadId, id: "Q1" }))?.prompt).toBe("Ship it?");
+      expect((yield* h.service.artifactRead({ threadId, id: "report" })).content).toBe(
+        "Saved report",
+      );
+      const drafted = yield* h.service.questionDraft({
+        threadId,
+        answers: { Q1: { chosenOptionIds: ["yes"], notes: "" } },
+      });
+      expect(drafted.questions[0]?.answer?.chosenOptionIds).toEqual(["yes"]);
+    });
+    const listing = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    h.hooks.beforeTicket = () =>
+      Deferred.succeed(listing, undefined).pipe(Effect.andThen(Deferred.await(release)));
     const listed = yield* h.service.listRead({ threadId }).pipe(Effect.forkScoped);
-    yield* Deferred.await(bothReading);
+    yield* Deferred.await(listing);
+    yield* readAndDraft;
     const unsaved = yield* h.service.get({ threadId, includeBriefSource: true, briefOnly: true });
     expect(unsaved.brief).toBeUndefined();
     expect(unsaved.briefSourceRunId).toBe(RunId.make("r1"));
@@ -745,23 +770,51 @@ it.effect("reads and saves the brief while ticket lookups hold other workspace r
       Deferred.succeed(writing, undefined).pipe(Effect.andThen(Deferred.await(release)));
     const write = yield* h.service
       .update(
-        { threadId, expectedRevision: 2, changes: [{ id: "ticket", state: "done" }] },
+        {
+          threadId,
+          expectedRevision: (yield* h.service.get({ threadId })).revision,
+          changes: [{ id: "ticket", state: "done" }],
+        },
         { by: "user" },
       )
       .pipe(Effect.forkScoped);
     yield* Deferred.await(writing);
+    yield* readAndDraft;
     expect(yield* h.service.get({ threadId, briefOnly: true })).toMatchObject({
       brief: saved,
       briefHasNewerRun: false,
     });
     yield* Deferred.succeed(release, undefined);
-    expect((yield* Fiber.join(full)).items[0]?.linkStates).toMatchObject([
-      { state: "closed", title: "Sample ticket" },
-    ]);
     expect((yield* Fiber.join(listed))[0]?.items[0]?.linkStates).toMatchObject([
       { state: "closed", title: "Sample ticket" },
     ]);
     expect((yield* Fiber.join(write)).items[0]?.state).toBe("done");
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("refuses to finish an item when the list changed while its ticket was looked up", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    const { revision } = yield* linkedList(h);
+    const asked = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    h.hooks.beforeTicket = () =>
+      Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(release)));
+    const finish = yield* h.service
+      .update(
+        { threadId, expectedRevision: revision, changes: [{ id: "waiting", state: "done" }] },
+        { by: "user" },
+      )
+      .pipe(failureOf, Effect.forkScoped);
+    yield* Deferred.await(asked);
+    yield* h.service.update(
+      { threadId, expectedRevision: revision, changes: [{ id: "open", details: "Notes" }] },
+      { by: "user" },
+    );
+    yield* Deferred.succeed(release, undefined);
+    expect((yield* Fiber.join(finish)).code).toBe("conflict");
+    const { items } = yield* h.service.get({ threadId });
+    expect(items.find((item) => item.id === "waiting")?.state).toBe("handed_off");
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
@@ -830,9 +883,10 @@ it.effect("requires handed_off while a ticket is open and reads its live state",
       { ...input, changes: [{ ...input.changes[0]!, state: "handed_off" }] },
       { by: "user" },
     );
-    expect((yield* h.service.get({ threadId })).items[0]?.linkStates?.[0]?.state).toBe("open");
+    const listed = h.service.listRead({ threadId }).pipe(Effect.map(([entry]) => entry?.items[0]));
+    expect((yield* listed)?.linkStates?.[0]?.state).toBe("open");
     h.closeTicket();
-    expect((yield* h.service.get({ threadId })).items[0]).toMatchObject({
+    expect(yield* listed).toMatchObject({
       state: "handed_off",
       linkStates: [{ state: "closed", title: "Sample ticket" }],
     });
@@ -892,7 +946,7 @@ it.effect("leaves a completed delegated lane handed_off for review", () =>
       { by: "user" },
     );
     h.finishLane();
-    expect((yield* h.service.get({ threadId })).items[0]).toMatchObject({
+    expect((yield* h.service.listRead({ threadId }))[0]?.items[0]).toMatchObject({
       state: "handed_off",
       linkStates: [{ state: "needs_review", label: "completed" }],
     });
@@ -979,7 +1033,7 @@ it.effect("checks only the items a list write completes against their live links
       { by: "user" },
     );
     expect(completed.items.find((item) => item.id === "waiting")?.state).toBe("done");
-    expect(lookups).toEqual(["BW-2", "BW-2"]);
+    expect(lookups).toEqual(["BW-2"]);
 
     lookups.length = 0;
     const rejected = yield* failureOf(
