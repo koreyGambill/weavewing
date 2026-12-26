@@ -224,7 +224,7 @@ export function useRemoteConnections() {
     updates: { readonly label: string; readonly displayUrl: string },
   ) => controller.updateEnvironment(environmentId, updates);
 
-  const onRemoveEnvironmentPress = (environmentId: EnvironmentId) => {
+  const onRemoveEnvironmentPress = (environmentId: EnvironmentId, onRemoved?: () => void) => {
     const environment = connectedEnvironments.find(
       (candidate) => candidate.environmentId === environmentId,
     );
@@ -246,7 +246,9 @@ export function useRemoteConnections() {
       async (confirmed) => {
         if (confirmed === null) return;
         const result = await controller.removeEnvironment(environmentId);
-        if (AsyncResult.isSuccess(result) && result.value.length > 0)
+        if (!AsyncResult.isSuccess(result)) return;
+        onRemoved?.();
+        if (result.value.length > 0)
           Dialog.alert(
             "Could not delete everything",
             `${undeletedText(result.value)} The app tries again when it next starts.`,
