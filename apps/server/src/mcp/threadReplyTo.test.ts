@@ -37,6 +37,35 @@ it.effect.each([
     numbers: ["asked", "also", "from-2", "steer"],
   },
   {
+    turn: "restarted twice and then steered",
+    runs: [
+      run("1", "cancelled", batch),
+      run("2", "cancelled", { restartContinuationOfRunId: "1" }),
+      run("3", "running", {
+        restartContinuationOfRunId: "2",
+        inputMessageIds: [MessageId.make("from-3"), MessageId.make("steer")],
+      }),
+    ],
+    numbers: ["asked", "also", "steer"],
+  },
+  {
+    turn: "steered, rewound and then restarted",
+    runs: [
+      run("1", "completed", batch),
+      run("2", "cancelled", {
+        contextRewindOfRunId: "1",
+        inputMessageIds: [MessageId.make("from-2"), MessageId.make("steer")],
+      }),
+      run("3", "running", { restartContinuationOfRunId: "2" }),
+    ],
+    numbers: ["asked", "also", "from-2", "steer"],
+  },
+  {
+    turn: "restarted, with its first run missing",
+    runs: [run("2", "running", { restartContinuationOfRunId: "1" })],
+    numbers: [],
+  },
+  {
     turn: "new",
     runs: [run("1", "completed", batch), run("2", "running")],
     numbers: ["from-2"],
@@ -55,7 +84,12 @@ it.effect.each([
           messages: (filter?.messageIds ?? []).map((id) => ({
             id,
             text: "Do it",
-            origin: { kind: "thread" },
+            origin: runs.some(
+              (candidate) =>
+                candidate.userMessageId === id && "restartContinuationOfRunId" in candidate,
+            )
+              ? { kind: "system", event: "restart continuation" }
+              : { kind: "thread" },
           })),
         } as unknown as OrchestrationV2ThreadProjection),
     } as unknown as ThreadManagement.ThreadManagementService["Service"];

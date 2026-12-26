@@ -83,6 +83,7 @@ it("numbers delivered origins without counting user text or native control comma
     { id: "first", text: "Done", origin: { kind: "system", event: "notice" } },
     { id: "legacy", text: "More user text" },
     { id: "compact", text: "/compact", origin: { kind: "system", event: "command" } },
+    { id: "restart", text: "Go on", origin: { kind: "system", event: "restart continuation" } },
     { id: "second", text: "Decide", origin: { kind: "wake", detail: "review" } },
   ] as const;
   expect(numberedTurnOrigins(messages).map(({ message, index }) => [message.id, index])).toEqual([

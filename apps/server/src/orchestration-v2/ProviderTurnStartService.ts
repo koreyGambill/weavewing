@@ -14,7 +14,11 @@ import {
 import * as NodeOS from "node:os";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
-import { numberedTurnOrigins, turnInputMessageIds } from "@weave/shared/messageReactions";
+import {
+  continuedRunId,
+  numberedTurnOrigins,
+  turnInputMessageIds,
+} from "@weave/shared/messageReactions";
 import { settingsForThread } from "@weave/shared/serverSettings";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import { weaveWaitingContext } from "@weave/provider-core/server/orchestrationInstructions";
@@ -3747,18 +3751,18 @@ export const layer: Layer.Layer<
         return available.questions ? withTrackedAnswerContext(text, input, tracked) : text;
       };
       const heading = inputHeading(inputMessages);
-      // After a context rewind, the messages the turn already read keep their numbers.
-      const earlierIds =
-        run.contextRewindOfRunId === undefined
-          ? []
-          : turnInputMessageIds(run, projection.runs).filter((id) => id !== run.userMessageId);
+      // Where a turn goes on in this run, the messages it already read keep their numbers.
+      const readIds =
+        continuedRunId(run) === undefined ? [] : turnInputMessageIds(run, projection.runs);
+      const earlierIds = (readIds ?? []).filter((id) => id !== run.userMessageId);
       const earlier =
         earlierIds.length === 0
           ? new Map<MessageId, OrchestrationV2ConversationMessage>()
           : yield* projectionStore
               .getMessagesById(projection.thread.id, earlierIds)
               .pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause })));
-      const originIndex = numberedTurnOrigins([...earlier.values()]).length + 1;
+      const originIndex =
+        readIds === undefined ? null : numberedTurnOrigins([...earlier.values()]).length + 1;
       const renderInput = (text: string) =>
         inputMessages.length > 1
           ? text

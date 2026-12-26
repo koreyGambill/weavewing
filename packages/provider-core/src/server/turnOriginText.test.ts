@@ -39,7 +39,7 @@ describe("renderTurnOriginText", () => {
     ],
     [
       { kind: "system", event: "restart continuation" },
-      '<weave_origin n="1" from="system" title="restart continuation">Weavewing, not the user.</weave_origin>\n\nbody',
+      '<weave_origin from="system" title="restart continuation">Weavewing, not the user.</weave_origin>\n\nbody',
     ],
     [
       { kind: "system", event: "usage-limit recovery" },

@@ -44,27 +44,44 @@ export function isReactionOnlyAssistantText(text: string, streaming = false): bo
   return text.trim().length > 0 && parsed.body.length === 0;
 }
 
+/** The run whose turn this run goes on with, after a context rewind or a restart of Weavewing. */
+export const continuedRunId = (
+  run: Pick<OrchestrationV2Run, "contextRewindOfRunId" | "restartContinuationOfRunId">,
+) => run.contextRewindOfRunId ?? run.restartContinuationOfRunId;
+
 /**
- * The messages a turn has read, in delivery order. A turn goes on in a new run after its agent
- * rewinds its context, and the messages of the runs before keep their numbers there.
+ * The messages a turn has read, in delivery order. Where a turn goes on in another run, the
+ * messages of the runs before keep their numbers. Undefined when one of those runs is missing,
+ * since a number could then name another message than the one the agent read.
  */
 export function turnInputMessageIds<
   Run extends Pick<
     OrchestrationV2Run,
-    "id" | "userMessageId" | "inputMessageIds" | "contextRewindOfRunId"
+    | "id"
+    | "userMessageId"
+    | "inputMessageIds"
+    | "contextRewindOfRunId"
+    | "restartContinuationOfRunId"
   >,
->(run: Run, runs: ReadonlyArray<Run>): ReadonlyArray<MessageId> {
+>(run: Run, runs: ReadonlyArray<Run>): ReadonlyArray<MessageId> | undefined {
   const chain = [run];
-  for (let source = run.contextRewindOfRunId; source !== undefined;) {
+  for (let source = continuedRunId(run); source !== undefined;) {
     const previous = runs.find(({ id }) => id === source);
-    if (previous === undefined || chain.includes(previous)) break;
+    if (previous === undefined || chain.includes(previous)) return undefined;
     chain.unshift(previous);
-    source = previous.contextRewindOfRunId;
+    source = continuedRunId(previous);
   }
   return chain.flatMap(({ inputMessageIds, userMessageId }) =>
     inputMessageIds?.length ? inputMessageIds : [userMessageId],
   );
 }
+
+/**
+ * The notice that a restart cut the turn. It has no number: nothing in it can be answered, and a
+ * provider that resumes the turn by itself never receives it.
+ */
+export const isRestartNotice = (origin: TurnOrigin | null | undefined) =>
+  origin?.kind === "system" && origin.event === "restart continuation";
 
 /** Assigns rendered origins their turn-local indexes in delivery order. */
 export function numberedTurnOrigins<
@@ -75,6 +92,7 @@ export function numberedTurnOrigins<
       ({ origin, text }) =>
         origin != null &&
         origin.kind !== "user" &&
+        !isRestartNotice(origin) &&
         !(
           origin.kind === "system" &&
           (origin.event === "command" || origin.event === "idle compaction") &&

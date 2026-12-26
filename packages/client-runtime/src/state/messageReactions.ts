@@ -27,6 +27,7 @@ type MessageRun = Pick<
   | "status"
   | "mergedIntoRunId"
   | "contextRewindOfRunId"
+  | "restartContinuationOfRunId"
 >;
 
 export interface MessageRow {
@@ -74,6 +75,7 @@ export function buildMessageRows(
       )
       .sort((a, b) => b.ordinal - a.ordinal)[0];
     const initialIds = turnInputMessageIds(run, runs);
+    if (initialIds === undefined) continue;
     const inputIds = [
       ...new Set([
         ...initialIds,

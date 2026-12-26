@@ -464,14 +464,15 @@ export const layer: Layer.Layer<
               .getThreadRecords(input.threadId, ["runs"], { runIds })
               .pipe(Effect.map(({ runs }) => runs)),
           );
-          const inputMessageIds = turnInputMessageIds(run, earlier);
+          const inputMessageIds = turnInputMessageIds(run, earlier) ?? [];
           const inputMessages = yield* projections.getMessagesById(input.threadId, inputMessageIds);
-          const originIndex = numberedTurnOrigins(
-            inputMessageIds.flatMap((id) => {
-              const inputMessage = inputMessages.get(id);
-              return inputMessage === undefined ? [] : [inputMessage];
-            }),
-          ).find(({ message: inputMessage }) => inputMessage.id === message.id)?.index;
+          const originIndex =
+            numberedTurnOrigins(
+              inputMessageIds.flatMap((id) => {
+                const inputMessage = inputMessages.get(id);
+                return inputMessage === undefined ? [] : [inputMessage];
+              }),
+            ).find(({ message: inputMessage }) => inputMessage.id === message.id)?.index ?? null;
           const tracked =
             message.context?.trackedAsk || message.context?.discussAnswers?.length
               ? yield* workspaces.recordTrackedMessages(input.threadId, [message], true).pipe(

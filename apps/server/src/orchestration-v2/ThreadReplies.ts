@@ -176,6 +176,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.map(({ runs }) => runs)),
     );
     const ids = turnInputMessageIds(run, earlier);
+    if (ids === undefined) return undefined;
     const { messages } = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
       messageIds: ids,
     });

@@ -28,6 +28,7 @@ export const resolveThreadReplyTo = Effect.fn("Mcp.resolveThreadReplyTo")(functi
     readRuns({ runIds }).pipe(Effect.map(({ runs }) => runs)),
   );
   const ids = turnInputMessageIds(run, earlier);
+  if (ids === undefined) return yield* unknown;
   const { messages } = yield* threads
     .getThreadRecords(threadId, ["messages"], { messageIds: ids })
     .pipe(Effect.mapError(unavailable));
