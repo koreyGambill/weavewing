@@ -20,7 +20,7 @@ export function PhoneTimingsSettings() {
         serverScoped
         settingKeys={["recordPhoneTimings"]}
         title="Record how fast the phone responds"
-        description="Saves how long threads take to open, slow taps and busy moments in the phone app in this environment's trace file, without text or titles, and never forwards them."
+        description="Saves how long threads take to open, slow taps and busy moments in the phone app in a small file on this environment, without text or titles, and never forwards them. Turning it off keeps the file."
         control={
           <ScopedSwitch
             settingKeys={["recordPhoneTimings"]}

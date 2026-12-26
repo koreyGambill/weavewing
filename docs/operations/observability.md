@@ -137,17 +137,27 @@ They are measured only while the app is in front, the thread is on screen and it
 connected. The app sends each one at once, over that connection and only to that environment, at most
 ten of a kind per minute. It keeps none, so what can't be sent is lost.
 
-The spans are in the environment's trace file, with `service.name` set to `weave-mobile`. They hold a
-kind, a time, a length and how the thread was loaded, and nothing else: no text, title, thread id, path
-or version of the app. The server refuses a message with any other field, dates it with its own clock,
-and reads the setting again right before it writes. Unlike other spans, these and the request that
-brought them are never part of a trace or metrics export.
+The spans are in `phone-timings.ndjson`, next to the environment's trace file, which rotates too soon
+to compare days. The file holds 2 MB, about 5,000 spans, and has one rotated backup
+(`phone-timings.ndjson.1`). To summarize both, name the file:
 
-The times can still be matched to a thread: the same file holds the server's own spans, and those for
-`orchestration.subscribeThread` name the thread that was opened around then. What these spans add to
-what the server already knew is when the screen was touched or the app was busy, and how fast the
-phone was. If you turn the setting off and soon on again, a delayed message measured before or in
-between can still be written.
+```bash
+WEAVE_TRACE_FILE=~/.weave/userdata/logs/phone-timings.ndjson weave trace summary
+```
+
+A span holds a kind, a time, a length and how the thread was loaded, and nothing else: no text, title,
+thread id, path or version of the app. The server refuses a message with any other field, dates it with
+its own clock, and reads the setting again right before it writes. Unlike other spans, these and the
+request that brought them are never part of a trace or metrics export.
+
+Turning the setting off stops the recording at once and keeps the file. Its newest part then stays until
+you delete it, while the cleanup of rotated logs can remove the backup.
+
+The times can still be matched to a thread: the server's own spans for `orchestration.subscribeThread`
+name the thread that was opened around then, for as long as the trace file reaches back. What these
+spans add to what the server already knew is when the screen was touched or the app was busy, and how
+fast the phone was. If you turn the setting off and soon on again, a delayed message measured before or
+in between can still be written.
 
 ### Metrics
 
