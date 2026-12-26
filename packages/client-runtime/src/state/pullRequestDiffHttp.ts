@@ -50,8 +50,7 @@ export const fetchEnvironmentPullRequestDiff = Effect.fn(
     request: ({ client, headers }) => client.diff({ payload: input.diff, headers }),
   }).pipe(
     Effect.mapError((error) =>
-      error._tag === "EnvironmentAuthInvalidError" &&
-      (error.reason === "invalid_credential" || error.reason === "expired_credential")
+      error._tag === "EnvironmentAuthInvalidError" && error.reason !== "missing_credential"
         ? new PullRequestDiffCredentialRejectedError({
             repository: input.diff.repository,
             number: input.diff.number,

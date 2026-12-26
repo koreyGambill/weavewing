@@ -162,6 +162,7 @@ export function unreachable({ entry, connection, label }: ArcComputer) {
       return `${label} is offline`;
     case "error":
     case "session-expired":
+    case "access-removed":
     case "unsupported":
       return `${label} can't be reached`;
     default:

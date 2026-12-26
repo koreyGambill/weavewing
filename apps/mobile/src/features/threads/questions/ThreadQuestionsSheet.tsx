@@ -115,7 +115,8 @@ export function ThreadQuestionsSheet(props: {
         estimatedItemSize={78}
         contentInsetAdjustmentBehavior="automatic"
         automaticallyAdjustKeyboardInsets
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
+        keyboardDismissMode="interactive"
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: 12,

@@ -48,6 +48,10 @@ export function ThreadHistoryStatusRow(props: {
             onPress={props.onLoad}
           />
         </>
+      ) : props.status === "offline" ? (
+        <Text className="shrink font-sans text-xs text-foreground-muted">
+          Earlier messages load once you're reconnected.
+        </Text>
       ) : props.status === "paused" ? (
         <Button
           label="Load earlier messages"

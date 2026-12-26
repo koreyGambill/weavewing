@@ -159,6 +159,8 @@ export class SessionTokenRevokedError extends Schema.TaggedError<SessionTokenRev
   {
     sessionId: AuthSessionId,
     revokedAt: Schema.DateTimeUtc,
+    /** Set only when someone removed a session that still worked; see `accessRemoval`. */
+    accessRemoved: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
@@ -249,6 +251,8 @@ export class WebSocketSessionRevokedError extends Schema.TaggedError<WebSocketSe
   {
     sessionId: AuthSessionId,
     revokedAt: Schema.DateTimeUtc,
+    /** Set only when someone removed a session that still worked; see `accessRemoval`. */
+    accessRemoved: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
@@ -848,6 +852,28 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * Whether a revoked session's device may be told that its access was removed. Not when the
+   * session had already expired, as when signing out other clients sweeps up old ones, nor when a
+   * new sign-in took its place. A failed lookup leaves it untold.
+   */
+  const accessRemoval = (
+    session: Pick<AuthSessions.AuthSessionRecord, "sessionId" | "method" | "expiresAt">,
+    revokedAt: DateTime.Utc,
+  ): Effect.Effect<{ readonly accessRemoved?: true }> =>
+    revokedAt.epochMilliseconds >= session.expiresAt.epochMilliseconds
+      ? Effect.succeed({})
+      : authSessions
+          .wasReplaced({ sessionId: session.sessionId, method: session.method, revokedAt })
+          .pipe(
+            Effect.map((replaced) => (replaced ? {} : { accessRemoved: true as const })),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not tell a removed session from a replaced one.", {
+                cause,
+              }).pipe(Effect.as({})),
+            ),
+          );
+
   const verify: SessionStore["Service"]["verify"] = Effect.fn("SessionStore.verify")(
     function* (token) {
       if (devAuth?.matches(token)) {
@@ -866,6 +892,7 @@ const make = Effect.gen(function* () {
           return yield* new SessionTokenRevokedError({
             sessionId: devAuth.sessionId,
             revokedAt: row.value.revokedAt,
+            ...(yield* accessRemoval(row.value, row.value.revokedAt)),
           });
         }
         const observedAt = yield* DateTime.now;
@@ -923,6 +950,7 @@ const make = Effect.gen(function* () {
         return yield* new SessionTokenRevokedError({
           sessionId: claims.sid,
           revokedAt: row.value.revokedAt,
+          ...(yield* accessRemoval(row.value, row.value.revokedAt)),
         });
       }
       // An extending session's row carries its current expiry; the signed claim keeps the issued one.
@@ -1101,6 +1129,7 @@ const make = Effect.gen(function* () {
       return yield* new WebSocketSessionRevokedError({
         sessionId: claims.sid,
         revokedAt: row.value.revokedAt,
+        ...(yield* accessRemoval(row.value, row.value.revokedAt)),
       });
     }
     if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {

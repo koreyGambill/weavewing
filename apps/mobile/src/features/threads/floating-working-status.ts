@@ -104,14 +104,14 @@ export function connectionFloatingStatus(input: {
   readonly connectionState: EnvironmentConnectionPhase;
   readonly environmentLabel: string | null;
   readonly onReconnect: () => void;
+  /** Opens pairing for this environment, the only way back once it refused the session. */
+  readonly onPairAgain: () => void;
 }): FloatingWorkingStatus | null {
   const environmentLabel = input.environmentLabel ?? "Environment";
-  const unavailable = (label: string): FloatingWorkingStatus => ({
-    kind: "connection",
-    tone: "unavailable",
-    label,
-    onPress: input.onReconnect,
-  });
+  const unavailable = (
+    label: string,
+    onPress: () => void = input.onReconnect,
+  ): FloatingWorkingStatus => ({ kind: "connection", tone: "unavailable", label, onPress });
 
   switch (input.connectionState) {
     case "connecting":
@@ -122,7 +122,7 @@ export function connectionFloatingStatus(input: {
         label:
           input.connectionError === null
             ? `Reconnecting to ${environmentLabel}...`
-            : `Failed to connect. Retrying ${environmentLabel}...`,
+            : `Can't reach ${environmentLabel}. Retrying...`,
         onPress: input.onReconnect,
       };
     case "offline":
@@ -130,7 +130,9 @@ export function connectionFloatingStatus(input: {
     case "unsupported":
       return unavailable("Client not supported");
     case "session-expired":
-      return unavailable(`Session with ${environmentLabel} expired`);
+      return unavailable("Session expired. Pair again", input.onPairAgain);
+    case "access-removed":
+      return unavailable("Access removed. Pair again", input.onPairAgain);
     case "error":
       return unavailable(
         input.connectionError

@@ -19,6 +19,7 @@ const harness = vi.hoisted(() => ({
   /** A refresh is pending, so the cached page has no settled success behind it. */
   refreshing: false,
   queryError: null as string | null,
+  connected: true,
   older: null as ThreadRecordActivityPage | null,
   acknowledged: new Set<NotificationId>(),
   legacy: false,
@@ -84,6 +85,11 @@ vi.mock("../../../state/thread-record", () => ({
   threadRecordRetire: { permissionAtom: () => null, name: "retire" },
   threadRecordRevise: { permissionAtom: () => null, name: "revise" },
   threadRecordRestore: { permissionAtom: () => null, name: "restore" },
+}));
+vi.mock("../../../state/presentation", () => ({
+  useEnvironmentPresentation: () => ({
+    presentation: { connection: { phase: harness.connected ? "connected" : "reconnecting" } },
+  }),
 }));
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: (atom: { input: { pendingOnly?: boolean; before?: number } } | null) => {
@@ -180,6 +186,7 @@ afterEach(() => {
   harness.canWrite = true;
   harness.refreshing = false;
   harness.queryError = null;
+  harness.connected = true;
   harness.older = null;
   harness.acknowledged.clear();
   harness.legacy = false;
@@ -342,6 +349,17 @@ describe("ThreadOverrideReceipts", () => {
     harness.queryError = null;
     await act(async () => button(view.container, "Newer")?.click());
     expect(view.container.textContent).toContain("24 changes by agents");
+    await view.unmount();
+  });
+
+  it("reports a failed read only while the computer is connected", async () => {
+    harness.queryError = "Unavailable";
+    harness.connected = false;
+    const view = await render();
+    expect(view.container.textContent).toBe("");
+    harness.connected = true;
+    await view.rerender();
+    expect(view.container.textContent).toContain("Could not load override changes.");
     await view.unmount();
   });
 
