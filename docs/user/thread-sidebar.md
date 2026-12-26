@@ -374,7 +374,7 @@ the headline takes you to the alert. Dismissing the headline leaves the alert
 unacknowledged. The headline returns if the number awaiting acknowledgment rises.
 
 On narrow screens, open **Waiting on you** in the thread list to see threads
-that need a reply. Snoozed threads stay out of the count until they wake.
+that need a reply, the ones that have stopped for you first. Snoozed threads stay out of the count until they wake.
 Choose **Show snoozed threads** to see them sooner.
 
 ### Throughput

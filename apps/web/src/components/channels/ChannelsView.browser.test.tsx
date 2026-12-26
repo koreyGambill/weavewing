@@ -809,6 +809,7 @@ it("leaves waiting threads to the Collaboration tool instead of a Feed rail butt
           key: `${ENVIRONMENT_ID}:feed-host`,
           ref: { environmentId: ENVIRONMENT_ID, threadId: "feed-host" as never },
           title: "Feed host",
+          request: null,
           counts: [{ kind: "question", count: 1 }],
           items: [],
           discussing: 0,

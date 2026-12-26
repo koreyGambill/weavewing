@@ -186,8 +186,14 @@ pick. To change or cancel a reminder, open **Marks** beside the chat or choose
 Below the composer, **Collaboration** stays beside **Agents**. Open it for snoozed
 questions, discussions, answers still owed, history and other threads waiting on
 you. **Goals** appears here when the thread has goals. On mobile, **Waiting on you**
-at the top of the thread list also gives you access to other threads. Snoozed
-threads leave both its count and the other-threads list until they wake; choose
+at the top of the thread list also gives you access to other threads.
+
+A thread whose agent has stopped until you approve or answer something comes first
+in every list of threads waiting on you. It adds one to the count, beside any open
+questions and tasks, and a helper's or side chat's request counts on the thread it
+works for. In Collaboration these threads sit above **Questions**.
+
+Snoozed threads leave both the count and the other-threads list until they wake; choose
 **Show snoozed threads** to list them, and the entry stays, without a number,
 while only snoozed threads hold something.
 
@@ -235,7 +241,8 @@ settling until you answer or close them; you can still settle it yourself.
 
 **Waiting-on-you cards** in **Settings → Threads** turns all of this on or off,
 and with it the agents' question tools. A machine where **Agent questions** was
-turned off in Labs keeps it off.
+turned off in Labs keeps it off. Threads that have stopped for you still show under
+**Waiting on you**.
 
 ## Agent work
 
