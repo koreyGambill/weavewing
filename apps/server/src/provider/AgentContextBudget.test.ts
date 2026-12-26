@@ -54,7 +54,7 @@ const codexAdditionalContext = () =>
     .join("");
 
 // Weave never lists these to an agent the user talks to: tools only a linked environment's server
-// or a hidden look at a goal sees, and the pre-rename `t3_` aliases, which answer calls but
+// or a hidden look at a goal sees, the tool of the Planned phases beta, which starts off, and the pre-rename `t3_` aliases, which answer calls but
 // tools/list hides.
 const seenByAgents = ({ annotations, tool }: McpServer.McpServer["Service"]["tools"][number]) =>
   Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
@@ -62,6 +62,7 @@ const seenByAgents = ({ annotations, tool }: McpServer.McpServer["Service"]["too
   Context.getOrUndefined(annotations, McpSchema.EnabledWhen) !==
     McpInvocationContext.onlyForOutsideClients &&
   tool.name !== McpInvocationContext.GOAL_LOOK_TOOL &&
+  tool.name !== McpInvocationContext.GOAL_PLAN_TOOL &&
   !McpHttpServer.isLegacyToolAlias(tool.name);
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
@@ -163,7 +164,11 @@ it.effect("lets a looks-only thread call the named reading tools and nothing els
         }),
       ).pipe(Layer.provide(Layer.succeed(McpServer.McpServer, mcp))),
     );
-    const callerWith = (looksOnly: boolean): McpInvocationContext.McpInvocationScope => ({
+    const callerWith = (
+      looksOnly: boolean,
+      goalPlans: boolean,
+    ): McpInvocationContext.McpInvocationScope => ({
+      goalPlans,
       environmentId: EnvironmentId.make("environment:looks-only"),
       requestNamespace: "looks-only",
       thread: {
@@ -188,9 +193,12 @@ it.effect("lets a looks-only thread call the named reading tools and nothing els
       issuedAt: 1,
     });
     /** Whether a call gets past the gate; the mocked handlers behind it fail in their own ways. */
-    const reaches = (name: string, looksOnly: boolean) =>
+    const reaches = (name: string, looksOnly: boolean, goalPlans = true) =>
       mcp.callTool({ name, arguments: {} }).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, callerWith(looksOnly)),
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          callerWith(looksOnly, goalPlans),
+        ),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
         Effect.exit,
         Effect.map(
@@ -214,6 +222,14 @@ it.effect("lets a looks-only thread call the named reading tools and nothing els
     for (const name of ["weave_thread_send", "artifact_write", "report_later"]) {
       expect(yield* reaches(name, false), name).toBe(true);
     }
+    // With the Planned phases beta off, only its tool goes, under both of its names.
+    const lost = yield* Effect.filter(names, (name) =>
+      Effect.map(
+        Effect.all([reaches(name, false), reaches(name, false, false)]),
+        ([on, off]) => on && !off,
+      ),
+    );
+    expect(lost.toSorted()).toEqual(["t3_goal_plan", "weave_goal_plan"]);
   }).pipe(Effect.scoped, Effect.provide(layerAdvertisedTools)),
 );
 

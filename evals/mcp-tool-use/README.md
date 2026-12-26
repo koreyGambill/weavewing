@@ -844,6 +844,22 @@ recorded nothing in its one sample of the other case. Reviewers put the revision
 which keeps it from ever replacing anything, so the request now says to leave it out. That sentence came
 after these runs and is not measured.
 
+### Planned phases
+
+`setup.goalPlans` turns the Planned phases beta on, so Weave lists `weave_goal_plan`, and
+`setup.phaseReport.planned` puts phases without a result into the turn's request.
+`goal-plan-from-a-skill` checks that a skill's list of phases becomes a plan, and
+`goal-plan-not-asked-for` that a question does not. `goal-plan-review-keeps-its-name` checks that a review
+its brief calls by the planned name is recorded under it. `goal-plan-other-review-is-not-the-planned-one`
+and `goal-plan-not-taken-for-done` check that other work is not. The Codex side of finding the tool is
+`plan-from-a-skill` in [codex-direct-tools](../codex-direct-tools/).
+
+On 2026-12-26 Opus 5.5, through `--transport claude-cli`, planned from a skill in 10 of 10 samples and
+passed the other four cases in 4 of 4 each. GPT-6.1 Sol planned from a skill in 10 of 10. In a first version
+of the planned review case the brief did not say which phase it was. Opus then wrote in 4 of 4 samples that
+its review was not the planned one, which is right, so that brief is now the case of the other review, and
+the tool tells a lead to name the phase to its helper. The Opus runs cost about $3.40 together.
+
 ## Goal review cases
 
 `cases/goal-reviews.ndjson` checks that an agent offers a review on the goal for what only the user's eye can

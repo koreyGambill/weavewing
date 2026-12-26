@@ -6,6 +6,8 @@ import type {
   GroupId,
   OrchestratorMcpGroupListResult,
   OrchestratorMcpGroupListInput,
+  OrchestratorMcpGoalPlanInput,
+  OrchestratorMcpGoalPlanResult,
   OrchestratorMcpGoalReviewInput,
   OrchestratorMcpGoalReviewResult,
   OrchestratorMcpThreadGroupUpdateInput,
@@ -24,6 +26,7 @@ import {
   GroupTrackerLinkId,
   GoalReviewOfferCommand,
   GoalReviewWithdrawCommand,
+  MAX_GOAL_PLANNED_PHASES,
   GoalFindingUpdate,
   MAX_GOAL_RESULT_FILES,
   withoutInvisibleCharacters,
@@ -375,6 +378,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpGroupListInput,
   ) => Effect.Effect<OrchestratorMcpGroupListResult, OrchestratorMcpFailure>;
+  readonly goalPlan: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpGoalPlanInput,
+  ) => Effect.Effect<OrchestratorMcpGoalPlanResult, OrchestratorMcpFailure>;
   readonly goalReview: (
     scope: McpInvocationScope,
     input: OrchestratorMcpGoalReviewInput,
@@ -4754,8 +4761,12 @@ const make = Effect.gen(function* () {
           ? yield* goalLanes.value.read.pipe(Effect.mapError(threadManagementFailure))
           : undefined;
         const stoppedAt = lanes?.goals.find(({ goalId }) => goalId === goal.id)?.stoppedAt;
+        const planned = yield* service
+          .plannedPhases(goal)
+          .pipe(Effect.mapError(threadManagementFailure));
         return {
           groups: [summarizeGroup(goal)],
+          ...(planned.length > 0 && { planned }),
           ...(goal.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
           standing:
             stoppedAt === undefined
@@ -4793,6 +4804,7 @@ const make = Effect.gen(function* () {
                       decisions: _decisions,
                       checks: _checks,
                       sourceCheckSnapshots: _snapshots,
+                      plan: _plan,
                       ...goal
                     },
                     memberships,
@@ -4806,6 +4818,52 @@ const make = Effect.gen(function* () {
       }
       const snapshot = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
       return { groups: snapshot.groups.map(summarizeGroup) };
+    }),
+    goalPlan: Effect.fn("OrchestratorMcpService.goalPlan")(function* (scope, input) {
+      const service = yield* requireGroups;
+      const { parent } = yield* loadCaller(scope, ["runs"]);
+      yield* assertNotLinked({ scope, caller: parent?.thread }, "change this environment's goals");
+      if (parent === undefined || scope.thread === undefined)
+        return yield* failure("target_required", "Run this action from a Weavewing thread.");
+      yield* assertLiveCaller(scope, parent);
+      const phases = input.phases.map((phase) => ({ ...phase, name: phase.name.trim() }));
+      if (
+        phases.length > MAX_GOAL_PLANNED_PHASES ||
+        phases.some(({ name }) => name === "" || name.length > 40)
+      )
+        return yield* failure(
+          "invalid_request",
+          `Plan at most ${MAX_GOAL_PLANNED_PHASES} phases, each with a name of at most 40 characters.`,
+        );
+      const { replacedPlan } = yield* service
+        .dispatch(
+          {
+            commandId: CommandId.make(`goal-plan:${yield* random.uuidV4()}`),
+            commands: [
+              {
+                type: "group.set-plan",
+                groupId: input.goalId,
+                phases,
+                ...(input.decidedBy === undefined ? {} : { decidedBy: input.decidedBy }),
+              },
+            ],
+          },
+          { kind: "thread", threadId: scope.thread.threadId, environmentId: scope.environmentId },
+          undefined,
+          callerRecordingRunId(scope, parent),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            failure(
+              cause.reason === "storage" ? "orchestration_error" : "invalid_request",
+              cause.message,
+            ),
+          ),
+        );
+      return {
+        planned: phases,
+        ...(replacedPlan === undefined ? {} : { replaced: replacedPlan }),
+      };
     }),
     goalReview: Effect.fn("OrchestratorMcpService.goalReview")(function* (scope, input) {
       const service = yield* requireGroups;

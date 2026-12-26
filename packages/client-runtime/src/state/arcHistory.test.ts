@@ -81,6 +81,26 @@ it.effect("loads everything when the history went back or is another one", () =>
   }),
 );
 
+it.effect("loads everything when goals now come with their plans, or no longer do", () =>
+  Effect.gen(function* () {
+    const { history, asked, page, read } = server();
+    for (let n = 1; n <= 40; n++) history.push(entry(n));
+    let plans = false;
+    const answer = (limit: number): GroupHistoryPage => ({
+      ...page(limit),
+      ...(plans ? { goalPlans: true as const } : {}),
+    });
+    const readNow = (ask: GroupHistoryInput) => Effect.map(read(ask), () => answer(ask.limit!));
+    let held = yield* readArcHistory(input, Option.none(), readNow);
+    for (plans of [true, false]) {
+      asked.length = 0;
+      held = yield* readArcHistory(input, Option.some(held), readNow);
+      expect(held).toEqual(answer(100));
+      expect(asked).toEqual([10, 100]);
+    }
+  }),
+);
+
 it("changes its version only with the arc, its goals and their threads", () => {
   const uuid = (id: number) => GroupId.make(`00000000-0000-4000-8000-00000000000${id}`);
   const group = (id: number, parent: number | null, updatedAt = "a") => ({
@@ -104,5 +124,7 @@ it("changes its version only with the arc, its goals and their threads", () => {
   expect(
     arcVersion(projection([group(1, null), group(2, 1), group(3, null)], [link]), arc),
   ).not.toBe(start);
+  const plans = { ...projection([group(1, null), group(2, 1), group(3, null)]), goalPlans: true };
+  expect(arcVersion(plans as GroupProjection, arc)).not.toBe(start);
   expect(arcVersion(null, arc)).toBe("");
 });

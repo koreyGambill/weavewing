@@ -8,6 +8,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { connectedGroupReadStatesAtom, groupProjectionQueryAtom } from "../../state/groups";
 import { environmentThreadShells } from "../../state/threads";
 import { threadWorkspaceGet } from "../../state/threadWorkspace";
+import { goalPlansOnAtom } from "../initiative/state";
 import { lanesRead, lanesVersion } from "./lanes.logic";
 
 const lanesVersionAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -17,7 +18,7 @@ const lanesVersionAtom = Atom.family((environmentId: EnvironmentId) =>
       () => null,
     );
     return projection
-      ? lanesVersion(environmentId, projection, get(environmentThreadShells.threadShellsAtom))
+      ? `${get(goalPlansOnAtom(environmentId))} ${lanesVersion(environmentId, projection, get(environmentThreadShells.threadShellsAtom))}`
       : "";
   }),
 );

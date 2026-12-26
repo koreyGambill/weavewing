@@ -159,6 +159,8 @@ const setup = Effect.fnUntraced(function* (
     }>;
     /** Saves this lead note on Other goal. */
     otherNotes?: string;
+    /** A plan stored on the first goal. */
+    plan?: Group["plan"];
     /** Gives the lead an open flag tagged with the initiative itself. */
     initiativeFlag?: boolean | "capped";
     /**
@@ -333,6 +335,7 @@ const setup = Effect.fnUntraced(function* (
         ...group(firstId, options.firstName ?? "First goal"),
         notes: "The first draft is ready.",
         notesEditedAt: timestamp,
+        ...(options.plan ? { plan: options.plan } : {}),
         ...(options.active || options.requests ? { status: "active" as const } : {}),
       },
       {
@@ -3850,6 +3853,36 @@ it.effect("stops promising phases once a goal nobody worked on is dropped", () =
         .element(page.getByText("No agent's work was recorded for this goal."))
         .toBeVisible();
       await expect.element(promise).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("follows the host's Planned phases setting while a goal and its changes are open", () =>
+  Effect.gen(function* () {
+    // Every step has its result, so the page shows no plan, and the stored one can still be cleared.
+    using fixture = yield* setup({
+      plan: { at: timestamp, phases: [{ name: "Build", kind: "implementation" }] },
+    });
+    yield* Effect.promise(async () => {
+      setFakeServerSettings({ goalPlansEnabled: true });
+      try {
+        await using _app = await openApp(fixture.goalUrl(fixture.firstId));
+        await page.getByRole("button", { name: "Every change" }).click();
+        await vi.waitFor(() => expect(fixture.loadHistory).toHaveBeenCalled());
+        const clear = page.getByRole("menuitem", { name: "Clear plan" });
+        await page.getByRole("button", { name: "Actions for First goal" }).click();
+        await expect.element(clear).toBeVisible();
+        const phases = fixture.loadPhases.mock.calls.length;
+        const changes = fixture.loadHistory.mock.calls.length;
+        await act(() => setFakeServerSettings({ goalPlansEnabled: false }));
+        await expect.element(clear).not.toBeInTheDocument();
+        await vi.waitFor(() => {
+          expect(fixture.loadPhases.mock.calls.length).toBeGreaterThan(phases);
+          expect(fixture.loadHistory.mock.calls.length).toBeGreaterThan(changes);
+        });
+      } finally {
+        setFakeServerSettings({ goalPlansEnabled: false });
+      }
     });
   }),
 );

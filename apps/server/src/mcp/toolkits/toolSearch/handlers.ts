@@ -16,9 +16,10 @@ import { ToolSearchToolkit } from "./tools.ts";
 export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
   tool_search: McpToolAccess.readsAsCaller(({ query }) =>
     Effect.gen(function* () {
-      const { thread, capabilities } = yield* McpInvocationContext.McpInvocationContext.pipe(
-        Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "tool_search")),
-      );
+      const { thread, capabilities, goalPlans } =
+        yield* McpInvocationContext.McpInvocationContext.pipe(
+          Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "tool_search")),
+        );
       const exposure = yield* McpToolExposure.McpToolExposure;
       const guideListed = yield* (yield* Guide.Guide).anyTopicOn;
       return {
@@ -33,6 +34,7 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
             ...(capabilities.has("context-rewind-turn") ? [] : CONTEXT_REWIND_TURN_TOOL_NAMES),
             ...(capabilities.has("mcp-on-request") ? [] : MCP_SERVER_REQUEST_TOOL_NAMES),
             ...(guideListed ? [] : ["guide"]),
+            ...(goalPlans === true ? [] : [McpInvocationContext.GOAL_PLAN_TOOL]),
           ]),
         ),
       };

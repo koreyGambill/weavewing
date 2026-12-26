@@ -36,8 +36,10 @@ export const readArcHistory = Effect.fn("readArcHistory")(function* <E, R>(
   const newest = yield* read({ ...input, limit: NEWEST_ENTRIES });
   const added = newest.entries.filter(({ sequence }) => sequence > latest.sequence);
   const known = newest.entries.slice(added.length);
-  // Also when the history went back or changed, as after a restored database.
+  // Not when the history went back or changed, as after a restored database, or when goals now come
+  // with or without their plans.
   const continues =
+    newest.goalPlans === before.goalPlans &&
     known.length > 0 &&
     known.every(
       ({ sequence, occurredAt }, index) =>
@@ -62,7 +64,10 @@ export function arcVersion(projection: GroupProjection | null, arcId: GroupId): 
   const groups = [arc, ...initiativeGoalTree(projection.groups, arc).map(({ goal }) => goal)];
   const ids = new Set(groups.map(({ id }) => id));
   const links = projection.memberships.filter(({ groupId }) => ids.has(groupId));
-  return [...groups, ...links].map(({ id, updatedAt }) => `${id} ${updatedAt}`).join();
+  return [
+    projection.goalPlans ? "plans" : "",
+    ...[...groups, ...links].map(({ id, updatedAt }) => `${id} ${updatedAt}`),
+  ].join();
 }
 
 /** An arc's newest changes, read again whenever the arc changes, for a timeline left open. */

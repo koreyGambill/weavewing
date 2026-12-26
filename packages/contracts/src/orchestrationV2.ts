@@ -5280,6 +5280,8 @@ const handoffGroup = Group.mapFields(
     statusReason,
     member: Schema.Boolean,
     purpose: Group.fields.purpose,
+    /** The user cleared its plan, so agents there may not plan it again on their own. */
+    planCleared: Schema.optionalKey(Schema.Literal(true)),
     sourceChecks: Group.fields.checks,
     sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
     decisions: Schema.Array(

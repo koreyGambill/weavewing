@@ -65,7 +65,12 @@ export const groupList = Stream.unwrap(
         asked = { session, build };
         return {
           changes: true as const,
-          ...(held === null ? {} : { afterSequence: held.projection.sequence }),
+          ...(held === null
+            ? {}
+            : {
+                afterSequence: held.projection.sequence,
+                ...(held.projection.goalPlans ? { goalPlans: true as const } : {}),
+              }),
         };
       }),
       { resubscribe: Stream.fromQueue(reloads) },

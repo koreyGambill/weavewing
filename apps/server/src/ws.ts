@@ -2148,8 +2148,8 @@ export const layerWsRpc = (
             identify: identifyReviewFiles(goalPictures, threadWorkspace, true),
           }),
         [WS_METHODS.groupsImport]: (input) => groups.importGroups(input),
-        [WS_METHODS.groupsSubscribe]: ({ changes, afterSequence }) =>
-          changes === true ? groups.subscribeChanges(afterSequence) : groups.subscribe(),
+        [WS_METHODS.groupsSubscribe]: ({ changes, afterSequence, goalPlans }) =>
+          changes === true ? groups.subscribeChanges(afterSequence, goalPlans) : groups.subscribe(),
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),
         [WS_METHODS.groupsOpenGoals]: ({ leadThreadId }) => groups.openGoals(leadThreadId),
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),

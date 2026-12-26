@@ -457,7 +457,8 @@ const decodePhaseResults = Schema.decodeUnknownEffect(
 /** What agents reported about their phases of a goal, oldest first. */
 export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(function* (
   sql: SqlClient.SqlClient,
-  arcId: GroupId,
+  /** Null reads what was reported in every arc the goal was in. */
+  arcId: GroupId | null,
   goalId: GroupId,
 ) {
   // Read once: looking for it again for every report took a second on a long history.
@@ -465,7 +466,7 @@ export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(functio
     WITH reopened AS MATERIALIZED (
       SELECT since.sequence
       FROM orchestration_initiative_history AS since, json_each(since.changes_json) AS change
-      WHERE since.initiative_id = ${arcId} AND instr(since.changes_json, ${goalId}) > 0
+      WHERE ${arcId === null ? sql`1` : sql`since.initiative_id = ${arcId}`} AND instr(since.changes_json, ${goalId}) > 0
         AND json_extract(change.value, '$.after.id') = ${goalId}
         AND json_extract(change.value, '$.before.status') = 'done'
         AND json_extract(change.value, '$.after.status') IS NOT 'done'
@@ -483,7 +484,8 @@ export const readPhaseResults = Effect.fn("GroupStore.readPhaseResults")(functio
     JOIN orchestration_group_events AS event ON event.sequence = history.sequence
     LEFT JOIN orchestration_v2_projection_runs AS run
       ON run.run_id = json_extract(event.payload_json, '$.recordingTurn.runId')
-    WHERE history.initiative_id = ${arcId} AND history.changes_json = '[]'
+    WHERE ${arcId === null ? sql`1` : sql`history.initiative_id = ${arcId}`}
+      AND history.changes_json = '[]'
       AND json_extract(event.payload_json, '$.evidence.goalId') = ${goalId}
     ORDER BY history.sequence
   `.pipe(NodeSqliteClient.readOnly);

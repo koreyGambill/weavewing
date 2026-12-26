@@ -8,6 +8,7 @@ import {
   type GoalReviews,
   type GoalLookAnswer,
   type GoalPendingLook,
+  type GoalPlannedPhase,
   type GroupCommand,
   type GroupCommandResult,
   type Group,
@@ -46,6 +47,7 @@ import {
   NotificationService,
   type ChannelEventInput,
 } from "../../notifications/NotificationService.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { ExternalDocumentRegistry } from "../../threadWorkspace/externalDocumentRegistry.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
@@ -91,9 +93,11 @@ import {
   validateGoalEvidence,
 } from "./GroupStore.ts";
 import { goalLookThreadId } from "./goalLookThread.ts";
+import { makePlansOn, readPlanned } from "./goalPlans.ts";
 import { renderPhaseReportContext } from "./phaseReportContext.ts";
 import {
   openFindings,
+  planKey,
   recordedStages,
   withFindingNumbers,
   withRechecks,
@@ -202,6 +206,10 @@ export class GroupService extends Context.Service<
       leadThreadId: ThreadId,
       turn: { readonly userTurn: boolean },
     ) => Effect.Effect<GoalCurationContext, GroupError>;
+    /** A goal's planned phases without a result; none while Planned phases is off. */
+    readonly plannedPhases: (
+      goal: Pick<Group, "id" | "plan">,
+    ) => Effect.Effect<ReadonlyArray<GoalPlannedPhase>, GroupError>;
     /** What asks a thread for this turn's result on the open goals it helps with. */
     readonly phaseReportContext: (threadId: ThreadId) => Effect.Effect<string, GroupError>;
     /** A goal's wanted text, status and recorded stages in words that keep the three apart. */
@@ -236,9 +244,13 @@ export class GroupService extends Context.Service<
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
     /** The full list now and again after every change, for apps that cannot apply changes. */
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
-    /** What changed since the client's sequence, or the full list, and from then on changes. */
+    /**
+     * What changed since the client's sequence, or the full list, and from then on changes.
+     * `goalPlans` says whether the client's list came with the plans of goals.
+     */
     readonly subscribeChanges: (
       afterSequence: number | undefined,
+      goalPlans?: boolean,
     ) => Stream.Stream<GroupStreamItem, GroupError>;
   }
 >()("weave/orchestration-v2/groups/GroupService") {}
@@ -352,6 +364,8 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const externalDocuments = yield* Effect.serviceOption(ExternalDocumentRegistry);
+  const settings = yield* ServerSettingsService;
+  const plansOn = yield* makePlansOn;
   const environmentId = yield* identity.getEnvironmentId;
   const scope = yield* Effect.scope;
 
@@ -366,17 +380,47 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(storageError));
   });
 
+  /**
+   * How goals leave the server: whole, or without their plans while Planned phases is off. Every
+   * answer to a client or an agent goes through it, and what changes goals reads them itself.
+   */
+  const outgoing = Effect.map(plansOn, (plans) => {
+    const group = ({ plan, ...rest }: Group): Group =>
+      plans && plan !== undefined ? { ...rest, plan } : rest;
+    return {
+      plans,
+      group,
+      projection: (projection: GroupProjection): GroupProjection => ({
+        ...projection,
+        ...(plans ? { goalPlans: true } : {}),
+        groups: projection.groups.map(group),
+      }),
+    };
+  });
+
+  /** Switching plans on or off changes what clients may hold, though no goal changed. */
+  const plansSwitched = settings.subscribeChanges.pipe(
+    Effect.map((changes) =>
+      changes.pipe(
+        Stream.map(({ goalPlansEnabled }) => goalPlansEnabled),
+        Stream.changes,
+      ),
+    ),
+  );
+
   const shareRead = makeSharedReads<GroupStreamItem, GroupError>(scope);
 
   /** What a client at `afterSequence` needs. Decides first, because either read is large. */
   const changesSince = Effect.fn("GroupService.changesSince")(function* (
     afterSequence: number | undefined,
+    heldPlans: boolean,
   ) {
+    const { plans, group, projection } = yield* outgoing;
     const { through, canContinue } = yield* readGroupCursor(sql, afterSequence ?? 0).pipe(
       Effect.mapError(storageError),
     );
-    const full = shareRead("list", through, list());
-    if (afterSequence === undefined || !canContinue) return yield* full;
+    const full = shareRead("list", through, plans, list().pipe(Effect.map(projection)));
+    if (afterSequence === undefined || !canContinue || heldPlans !== plans) return yield* full;
     if (afterSequence === through) {
       return {
         kind: "changes" as const,
@@ -391,11 +435,13 @@ const make = Effect.gen(function* () {
     return yield* shareRead(
       afterSequence,
       through,
+      plans,
       readGroupChanges(sql, afterSequence).pipe(
         Effect.mapError(storageError),
-        Effect.filterOrElse(
-          (changes) => changes !== null,
-          () => full,
+        Effect.flatMap((changes) =>
+          changes === null
+            ? full
+            : Effect.succeed({ ...changes, groups: changes.groups.map(group) }),
         ),
       ),
     );
@@ -405,6 +451,29 @@ const make = Effect.gen(function* () {
     const arc = yield* readGoalArc(sql, goalId);
     return arc === undefined ? [] : yield* readPhaseResults(sql, arc.id, goalId);
   }, Effect.mapError(storageError));
+
+  const plannedPhases = Effect.fn("GroupService.plannedPhases")(function* (
+    goal: Pick<Group, "id" | "plan">,
+  ) {
+    return (yield* plansOn) ? yield* readPlanned(sql, goal) : [];
+  }, Effect.mapError(storageError));
+
+  /**
+   * Refuses to plan again what the present plan already has a result for. A list that repeats it by
+   * mistake would show finished work as ahead.
+   */
+  const checkPlan = Effect.fn("GroupService.checkPlan")(function* (
+    { groups }: GroupProjection,
+    { groupId, phases }: Extract<GroupCommand, { type: "group.set-plan" }>,
+  ) {
+    if (!(yield* plansOn)) return yield* new GroupError({ reason: "plans-off" });
+    const goal = groups.find(({ id }) => id === groupId);
+    if (goal?.plan === undefined) return;
+    const ahead = new Set((yield* plannedPhases(goal)).map(planKey));
+    const recorded = new Set(goal.plan.phases.map(planKey).filter((key) => !ahead.has(key)));
+    if (phases.some((phase) => recorded.has(planKey(phase))))
+      return yield* new GroupError({ reason: "plan-recorded" });
+  });
 
   /** Refuses a report that its writer may not make or that does not fit the goal. */
   const checkEvidence = Effect.fn("GroupService.checkEvidence")(function* (
@@ -880,7 +949,12 @@ const make = Effect.gen(function* () {
                   ),
                 ])
               : new Map();
+          const setsPlan = commands.find((command) => command.type === "group.set-plan");
+          const replacedPlan = before.groups
+            .find(({ id }) => id === setsPlan?.groupId)
+            ?.plan?.phases.map(({ name }) => name);
           for (const command of commands) {
+            if (command.type === "group.set-plan") yield* checkPlan(before, command);
             const failure = decision.apply(command, {
               environmentId,
               actor: input.type === "dispatch" ? input.actor : userActor,
@@ -983,6 +1057,7 @@ const make = Effect.gen(function* () {
           return {
             committed: true,
             ...(checkReporting === undefined ? {} : { checkReporting }),
+            ...(replacedPlan?.length ? { replacedPlan } : {}),
             sequence,
           };
         }),
@@ -1037,13 +1112,36 @@ const make = Effect.gen(function* () {
     scopeThread: Effect.fn("GroupService.scopeThread")((threadId: ThreadId) =>
       Effect.succeed({ threadId, environmentId }),
     ),
-    list,
-    goal: Effect.fn("GroupService.goal")((goalId: GroupId) =>
-      readGoal(sql, goalId).pipe(Effect.mapError(storageError)),
-    ),
-    history: Effect.fn("GroupService.history")((input: GroupHistoryInput) =>
-      readGroupHistory(sql, input).pipe(Effect.mapError(storageError)),
-    ),
+    list: Effect.fn("GroupService.sendList")(function* (
+      threadId?: ThreadId,
+      includeAncestors?: boolean,
+    ) {
+      return (yield* outgoing).projection(yield* list(threadId, includeAncestors));
+    }),
+    goal: Effect.fn("GroupService.goal")(function* (goalId: GroupId) {
+      const goal = yield* readGoal(sql, goalId);
+      return goal && (yield* outgoing).group(goal);
+    }, Effect.mapError(storageError)),
+    history: Effect.fn("GroupService.history")(function* (input: GroupHistoryInput) {
+      const page = yield* readGroupHistory(sql, input);
+      const { plans, group } = yield* outgoing;
+      return {
+        ...page,
+        ...(plans ? { goalPlans: true as const } : {}),
+        entries: page.entries.map((entry) => ({
+          ...entry,
+          changes: entry.changes.map((change) =>
+            change.entity === "membership"
+              ? change
+              : {
+                  ...change,
+                  before: change.before && group(change.before),
+                  after: change.after && group(change.after),
+                },
+          ),
+        })),
+      };
+    }, Effect.mapError(storageError)),
     ticketStates: Effect.fn("GroupService.ticketStates")(function* (initiativeId: GroupId) {
       const { groups } = yield* list();
       const subtree = (parentId: GroupId): Group[] =>
@@ -1113,11 +1211,11 @@ const make = Effect.gen(function* () {
     validateGoalAssignment: Effect.fn("GroupService.validateGoalAssignment")((goalId: GroupId) =>
       requireOpenGoal(sql, goalId).pipe(Effect.mapError(storageError)),
     ),
-    openGoals: Effect.fn("GroupService.openGoals")((leadThreadId: ThreadId) =>
-      readOpenGoals(sql, { environmentId, threadId: leadThreadId }).pipe(
-        Effect.mapError(storageError),
-      ),
-    ),
+    openGoals: Effect.fn("GroupService.openGoals")(function* (leadThreadId: ThreadId) {
+      const goals = yield* readOpenGoals(sql, { environmentId, threadId: leadThreadId });
+      const { group } = yield* outgoing;
+      return goals.map(({ goal, memberships }) => ({ goal: group(goal), memberships }));
+    }, Effect.mapError(storageError)),
     goalCurationContext: Effect.fn("GroupService.goalCurationContext")(function* (
       leadThreadId: ThreadId,
       turn: { readonly userTurn: boolean },
@@ -1139,12 +1237,19 @@ const make = Effect.gen(function* () {
           : [];
       const { unchecked, ...known } = openFindings(results);
       const checks = unchecked.length > 0 && (yield* mayCheck(sql, threadId));
+      const goal =
+        only !== undefined && goals.length === 1 && (yield* plansOn)
+          ? yield* readGoal(sql, only.id)
+          : undefined;
+      const planned = goal === undefined ? [] : yield* plannedPhases(goal);
       return renderPhaseReportContext(goals, {
         leads: goals.some(({ leads }) => leads),
         ...known,
         ...(checks ? { unchecked } : {}),
+        planned,
       });
     }, Effect.mapError(storageError)),
+    plannedPhases,
     reviews: Effect.fn("GroupService.reviews")((goalId: GroupId) =>
       readGoalReviews(sql, goalId).pipe(
         Effect.map((reviews) => ({ reviews })),
@@ -1220,21 +1325,24 @@ const make = Effect.gen(function* () {
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),
     ),
-    subscribeChanges: (afterSequence) =>
+    subscribeChanges: (afterSequence, goalPlans = false) =>
       Stream.unwrap(
         Effect.gen(function* () {
           const subscription = yield* sink.subscribeGroupChanges;
+          const switched = yield* plansSwitched;
           let sent = afterSequence;
-          const next = Effect.suspend(() => changesSince(sent)).pipe(
+          let sentPlans = goalPlans;
+          const next = Effect.suspend(() => changesSince(sent, sentPlans)).pipe(
             Effect.tap((item) =>
               Effect.sync(() => {
                 sent = item.sequence;
+                if (item.kind !== "changes") sentPlans = item.goalPlans === true;
               }),
             ),
           );
           return Stream.concat(
             Stream.fromEffect(next),
-            Stream.fromSubscription(subscription).pipe(
+            Stream.merge(Stream.fromSubscription(subscription), switched).pipe(
               Stream.mapEffect(() => next),
               // A change can be in the first answer already.
               Stream.filter(
@@ -1248,11 +1356,23 @@ const make = Effect.gen(function* () {
       Stream.unwrap(
         Effect.gen(function* () {
           const subscription = yield* sink.subscribeGroupChanges;
-          const snapshot = yield* list();
+          const switched = yield* plansSwitched;
+          const read = Effect.gen(function* () {
+            const { plans, projection } = yield* outgoing;
+            return { plans, list: projection(yield* list()) };
+          });
           return Stream.concat(
-            Stream.make(snapshot),
-            Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => list())),
-          ).pipe(Stream.changesWith((left, right) => left.sequence === right.sequence));
+            Stream.fromEffect(read),
+            Stream.merge(Stream.fromSubscription(subscription), switched).pipe(
+              Stream.mapEffect(() => read),
+            ),
+          ).pipe(
+            Stream.changesWith(
+              (left, right) =>
+                left.list.sequence === right.list.sequence && left.plans === right.plans,
+            ),
+            Stream.map(({ list }) => list),
+          );
         }),
       ),
   });

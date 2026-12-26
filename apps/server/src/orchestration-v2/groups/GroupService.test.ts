@@ -44,6 +44,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -63,6 +64,7 @@ import * as Notifications from "../../notifications/NotificationService.ts";
 import { eligibleGroups } from "../../threadWorkspace/documentSelection.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import { storeUserMessage } from "../currentUserMessage.testkit.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as GoalPhases from "./GoalPhases.ts";
 import {
   chooseUpdates,
@@ -114,11 +116,28 @@ const orchestration = ProviderReplayHarness.layerWithRegistry(
   ProviderAdapterRegistry.layerFromAdapters([adapter]),
   { databaseLayer: database, runEffectWorker: false },
 );
+/** Test settings that also tell their subscribers of a change, as the real ones do. */
+const settingsThatTell = Layer.effect(
+  ServerSettings.ServerSettingsService,
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const changes = yield* PubSub.unbounded<Effect.Success<typeof settings.getSettings>>();
+    return ServerSettings.ServerSettingsService.of({
+      ...settings,
+      updateSettings: (patch, authorize) =>
+        settings
+          .updateSettings(patch, authorize)
+          .pipe(Effect.tap((next) => PubSub.publish(changes, next))),
+      subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
+    });
+  }),
+).pipe(Layer.provide(ServerSettings.layerTest()));
 const layer = Groups.layer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       orchestration,
       database,
+      settingsThatTell,
       NodeServices.layer,
       Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
@@ -3619,6 +3638,200 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("plans phases only while that is on, and lets only results take one out", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    for (const thread of [parentThread, memberThread]) yield* createThread(thread);
+    const groups = yield* groupsAsUser;
+    const goalPhases = yield* GoalPhases.GoalPhases;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const member = { kind: "thread", threadId: memberThread, environmentId } as const;
+    let requests = 0;
+    const dispatch = (command: GroupCommand, actor?: GroupMembershipActor) =>
+      TestClock.adjust("1 minute").pipe(
+        Effect.andThen(
+          groups.dispatch(
+            { commandId: CommandId.make(`plan-${++requests}`), commands: [command] },
+            actor,
+          ),
+        ),
+      );
+    const turnPlans = (goalPlansEnabled: boolean) => settings.updateSettings({ goalPlansEnabled });
+    const planAs = (by: { actor?: GroupMembershipActor; decidedBy?: "user" }, ...names: string[]) =>
+      dispatch(
+        {
+          type: "group.set-plan",
+          groupId: goalId,
+          phases: names.map((name) => ({
+            name,
+            kind: name === "Build" ? "implementation" : "review",
+          })),
+          ...(by.decidedBy === undefined ? {} : { decidedBy: by.decidedBy }),
+        },
+        by.actor,
+      );
+    const plan = (...names: string[]) => planAs({ actor: member }, ...names);
+    /** The newest changes of the goal's plan, as "Every change" and an agent are given them. */
+    const planChanges = groups
+      .history({ initiativeId: second, limit: 3 })
+      .pipe(
+        Effect.map(({ entries }) =>
+          entries.flatMap(({ actor, changes }) =>
+            changes.flatMap((change) =>
+              change.entity === "group"
+                ? [[actor.kind, change.before?.plan, change.after?.plan]]
+                : [],
+            ),
+          ),
+        ),
+      );
+    const report = (report: GoalEvidenceReport) =>
+      dispatch({ type: "group.add-evidence", groupId: goalId, report }, member);
+    const ahead = goalPhases
+      .read({ goalId })
+      .pipe(Effect.map(({ planned }) => planned?.map(({ name }) => name)));
+    /** All that a page, an agent's turn and an agent's read of the goal are given. */
+    const everything = Effect.gen(function* () {
+      const goal = (yield* groups.goal(goalId))!;
+      return {
+        page: yield* goalPhases.read({ goalId }),
+        turn: yield* groups.phaseReportContext(memberThread),
+        planned: yield* groups.plannedPhases(goal),
+        standing: yield* groups.goalStanding(goal),
+      };
+    });
+    for (const [id, name] of [
+      [first, "Arc"],
+      [second, "Next arc"],
+    ] as const)
+      yield* dispatch({
+        type: "group.create",
+        groupId: id,
+        kind: "initiative",
+        homeProjectId: projectId,
+        name,
+      });
+    yield* dispatch({
+      type: "group.create",
+      groupId: goalId,
+      parentId: first,
+      kind: "goal",
+      name: "Goal",
+    });
+    yield* dispatch({ type: "membership.add", groupId: goalId, threadId: memberThread });
+    assert.equal((yield* Effect.flip(plan("Build"))).reason, "plans-off");
+
+    yield* turnPlans(true);
+    assert.equal((yield* Effect.flip(plan("Build", "build"))).reason, "plan-names");
+    yield* plan("Build", "Skeptical review");
+    assert.deepEqual(yield* ahead, ["Build", "Skeptical review"]);
+    assert.include(
+      yield* groups.phaseReportContext(memberThread),
+      'Planned, no result yet: "Build" (implementation), "Skeptical review" (review)',
+    );
+    yield* report({ kind: "implementation", summary: "Built it" });
+    assert.deepEqual(yield* ahead, ["Skeptical review"]);
+    // An agent that sends its whole list again must not put finished work ahead of the goal.
+    assert.equal((yield* Effect.flip(plan("Build", "Second review"))).reason, "plan-recorded");
+    // The arc it leaves keeps its history, and the work is no less done.
+    yield* dispatch({ type: "group.move", groupId: goalId, parentId: second });
+    assert.deepEqual(yield* ahead, ["Skeptical review"]);
+
+    // The user's clearing holds against every agent until the user asks for a plan again, also
+    // when an agent emptied the plan just before.
+    yield* plan();
+    yield* planAs({});
+    assert.deepEqual(yield* ahead, undefined);
+    assert.equal((yield* Effect.flip(plan("Skeptical review"))).reason, "plan-cleared");
+    yield* plan();
+    assert.equal((yield* Effect.flip(plan("Skeptical review"))).reason, "plan-cleared");
+    const asked = yield* planAs({ actor: member, decidedBy: "user" }, "Second review");
+    assert.isUndefined(asked.replacedPlan);
+    const latest = yield* planAs({ actor: member }, "Skeptical review");
+    assert.deepEqual(latest.replacedPlan, ["Second review"]);
+    const [replaced, planned, cleared] = yield* planChanges;
+    assert.deepInclude(planned?.[2], { decidedBy: "user" });
+    assert.notProperty(replaced?.[2], "decidedBy");
+    assert.deepInclude(cleared?.[2], { phases: [], cleared: true });
+    assert.equal(cleared?.[0], "user");
+
+    // Apps hold the list, so it comes again without plans once they are off, and again with them.
+    const lists = yield* Queue.unbounded<GroupProjection>();
+    yield* groups.subscribe().pipe(
+      Stream.runForEach((item) => Queue.offer(lists, item)),
+      Effect.forkScoped,
+    );
+    const heldPlan = Queue.take(lists).pipe(
+      Effect.map((list) => list.groups.find(({ id }) => id === goalId)?.plan?.phases.length),
+    );
+    assert.equal(yield* heldPlan, 1);
+    // An app that applies changes to its list ends up with the same one.
+    const items = yield* Queue.unbounded<GroupStreamItem>();
+    yield* groups.subscribeChanges(undefined).pipe(
+      Stream.runForEach((item) => Queue.offer(items, item)),
+      Effect.forkScoped,
+    );
+    let applied: GroupProjection | null = null;
+    const follow = (kind: GroupStreamItem["kind"]) =>
+      Effect.gen(function* () {
+        const item = yield* Queue.take(items);
+        assert.equal(item.kind, kind);
+        applied = applyGroupItem(applied, item);
+        assert.deepEqual(applied, yield* groups.list());
+        return applied!;
+      });
+    const withPlans = yield* follow(undefined);
+    yield* turnPlans(false);
+    assert.isUndefined(yield* heldPlan);
+    const withoutPlans = yield* follow(undefined);
+    yield* turnPlans(true);
+    assert.equal(yield* heldPlan, 1);
+    yield* follow(undefined);
+    yield* turnPlans(false);
+    assert.isUndefined(yield* heldPlan);
+    yield* follow(undefined);
+    // One that was away while they were switched must not go on from what it holds.
+    const back = (list: GroupProjection) =>
+      groups.subscribeChanges(list.sequence, list.goalPlans).pipe(
+        Stream.runHead,
+        Effect.map((item) => applyGroupItem(list, Option.getOrThrow(item))),
+      );
+    assert.deepEqual(yield* back(withPlans), yield* groups.list());
+    assert.deepEqual(yield* back(withoutPlans), yield* groups.list());
+    assert.notProperty(yield* groups.goal(goalId), "plan");
+    assert.notInclude(JSON.stringify(yield* groups.list()), "Skeptical review");
+    assert.deepEqual(
+      (yield* planChanges).map(([actor, ...plans]) => [actor, ...plans]),
+      [
+        ["thread", undefined, undefined],
+        ["thread", undefined, undefined],
+        ["user", undefined, undefined],
+      ],
+    );
+    yield* dispatch({ type: "group.rename", groupId: goalId, name: "Renamed goal" });
+    yield* follow("changes");
+    const stored = yield* everything;
+    yield* turnPlans(true);
+    assert.deepEqual(yield* ahead, ["Skeptical review"]);
+    yield* plan();
+    yield* turnPlans(false);
+    assert.deepEqual(yield* everything, stored);
+    assert.notProperty(stored.page, "planned");
+    assert.notInclude(stored.turn, "lanned");
+  }).pipe(
+    Effect.provide(
+      GoalPhases.layer.pipe(
+        Layer.provide(
+          Layer.mock(ThreadWorkspace)({
+            readSaved: () => Effect.succeed({ brief: null, more: 0, questions: [] }),
+          }),
+        ),
+        Layer.provideMerge(layer),
+      ),
+    ),
+  ),
+);
+
 it.effect("reads a goal's phases from the turns that were for it", () =>
   Effect.gen(function* () {
     yield* createProject(projectId);
@@ -4883,6 +5096,7 @@ const arrives = {
     reportedAt: "row, with the goal under evidence",
     openReviews: "row, with the goal under review",
     keepChecking: "row, with the goal under checking",
+    plan: "row, and the full list again when plans are switched on or off",
     confirmed: "row",
     createdAt: "row",
     updatedAt: "row",
@@ -4902,6 +5116,7 @@ const arrives = {
     sequence: "every message",
     groups: "changed and removed rows",
     memberships: "changed and removed rows",
+    goalPlans: "the full list again",
   } satisfies Record<keyof GroupProjection, string>,
 };
 
@@ -4928,6 +5143,7 @@ it.effect("a client that applies changes holds the full list after any series of
     for (const thread of threads) yield* createThread(thread);
     const worker = yield* OrchestrationEffectWorkerV2;
     yield* worker.drain();
+    yield* (yield* ServerSettings.ServerSettingsService).updateSettings({ goalPlansEnabled: true });
     const service = yield* groupsAsUser;
     const next = numbers(7);
     const pick = <A>(from: ReadonlyArray<A>) => from[next(from.length)]!;
@@ -4948,7 +5164,7 @@ it.effect("a client that applies changes holds the full list after any series of
       const list = yield* service.list();
       const arcs = list.groups.filter(({ kind }) => kind === "initiative");
       const goals = list.groups.filter(({ kind }) => kind === "goal");
-      const command = (commands: ReadonlyArray<GroupCommand>, actor?: GroupMembershipActor) =>
+      const command = (commands: ReadonlyArray<TestGroupCommand>, actor?: GroupMembershipActor) =>
         service.dispatch({ commandId: CommandId.make(id()), commands }, actor);
       const newArc = (): GroupCommand => ({
         type: "group.create",
@@ -4970,7 +5186,7 @@ it.effect("a client that applies changes holds the full list after any series of
       const target = { groupId: goal.id };
       const member = pick(list.memberships.length === 0 ? [undefined] : list.memberships);
       const other = pick(goals);
-      switch (next(16)) {
+      switch (next(17)) {
         case 0:
           return yield* command([newGoal()]);
         case 1:
@@ -5047,6 +5263,14 @@ it.effect("a client that applies changes holds the full list after any series of
             { type: "group.set-lead", ...lead },
           ]);
         }
+        case 15:
+          return yield* command([
+            {
+              type: "group.set-plan",
+              ...target,
+              phases: next(4) === 0 ? [] : [{ name: `Phase ${serial}`, kind: "implementation" }],
+            },
+          ]);
         // One transaction creates a goal, fills it and deletes another one.
         default: {
           const created = newGoal();
@@ -5077,7 +5301,7 @@ it.effect("a client that applies changes holds the full list after any series of
     const full = yield* service.list();
     for (const before of away) {
       const [item] = yield* service
-        .subscribeChanges(before.sequence)
+        .subscribeChanges(before.sequence, before.goalPlans)
         .pipe(Stream.take(1), Stream.runCollect);
       assert.equal(item!.kind, "changes");
       assert.deepEqual(applyGroupItem(before, item!), full, `away since ${before.sequence}`);

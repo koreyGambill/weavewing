@@ -257,6 +257,7 @@ export function GoalPage({
   }
   const page = kept.page;
   const phases = page?.phases ?? [];
+  const planned = page?.planned ?? [];
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   const goalThreadIds = row.assignments.map((assignment) => assignment.link.thread.threadId);
   const flags = goalFlags(flagIndex, environmentId, groupId);
@@ -418,7 +419,7 @@ export function GoalPage({
           <>
             {page === null ? (
               loading
-            ) : phases.length === 0 && !next ? (
+            ) : phases.length === 0 && planned.length === 0 && !next ? (
               <Quiet>
                 {goalFinished(goal.status)
                   ? "No agent's work was recorded for this goal."
@@ -426,7 +427,7 @@ export function GoalPage({
               </Quiet>
             ) : (
               <GoalPhaseList
-                {...{ phases, next, environmentId }}
+                {...{ phases, planned, next, environmentId }}
                 goalId={groupId}
                 goalDone={goal.status === "done"}
               />

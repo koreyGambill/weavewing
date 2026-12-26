@@ -407,8 +407,13 @@ describe("deriveMessagesTimelineRows", () => {
           ? []
           : [{ callId: "call-2", input: "git status" }]),
       ];
+      const { ordinal, title, startedAt, completedAt, updatedAt } = source.item;
       const common = (id: string, callId: string) => ({
-        ...source.item,
+        ordinal,
+        title,
+        startedAt,
+        completedAt,
+        updatedAt,
         id: TurnItemId.make(id),
         threadId: fixture.threadId,
         runId: fixture.runId,

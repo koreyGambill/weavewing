@@ -93,6 +93,7 @@ function Card({
   const hue = arcHue(card.hue);
   const done = goalSettled(goal);
   const running = state?.running ?? [];
+  const planned = done ? [] : (state?.planned ?? []);
   const { lastKnown } = card;
   const mark: WorkStatus | null = MARKED.has(line.status)
     ? line.status
@@ -196,6 +197,7 @@ function Card({
       {(running.length > 0 ||
         (state?.unfixed ?? 0) > 0 ||
         goal.trackerLinks.length > 0 ||
+        planned.length > 0 ||
         covered.length > 0) && (
         <div className="flex min-w-0 flex-wrap items-center gap-1 pt-0.5">
           {running.map(({ threadId }) => {
@@ -235,6 +237,21 @@ function Card({
           })}
           {covered.length > 0 && <Chip>{covered.join(" + ")}</Chip>}
           {state !== undefined && state.unfixed > 0 && <Chip>{state.unfixed} to fix</Chip>}
+          {planned[0] && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="relative z-10 min-w-0 truncate rounded-sm border border-dashed border-input px-1.5 text-2xs leading-4 text-muted-foreground" />
+                }
+              >
+                Planned: {planned[0].name}
+                {planned.length > 1 && ` +${planned.length - 1}`}
+              </TooltipTrigger>
+              <TooltipPopup className="max-w-80 break-words">
+                Planned: {planned.map(({ name }) => name).join(", then ")}
+              </TooltipPopup>
+            </Tooltip>
+          )}
           {goal.trackerLinks.slice(0, 3).map(({ id, key, title, url }) =>
             url && /^https?:\/\//i.test(url) ? (
               <Tooltip key={id}>

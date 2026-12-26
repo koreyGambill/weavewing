@@ -20,6 +20,7 @@ export function applyGroupItem(
     ...item.memberships.map(({ id }) => id),
   ]);
   return {
+    ...held,
     sequence: item.sequence,
     groups: [...groups.values()],
     memberships: [...held.memberships.filter(({ id }) => !changed.has(id)), ...item.memberships],

@@ -190,6 +190,39 @@ it.effect("continues the saved copy in the next run, but shows it only once conf
   }),
 );
 
+it.effect(
+  "says whether the list it goes on from has the plans of goals, also in the next run",
+  () =>
+    Effect.gen(function* () {
+      const device = yield* makeDevice();
+      const first = yield* device.run();
+      const answers = yield* device.connect();
+      yield* Queue.take(device.asked);
+      yield* Queue.offer(answers, { ...list(3, goal(1)), goalPlans: true });
+      yield* Queue.take(first.shown);
+      yield* Queue.offer(answers, changes(3, { groups: [goal(2)] }));
+      expect(yield* Queue.take(first.shown)).toEqual({
+        ...list(4, goal(1), goal(2)),
+        goalPlans: true,
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* Fiber.interrupt(first.fiber);
+      yield* Queue.clear(device.asked);
+
+      const next = yield* device.run();
+      expect(yield* Queue.take(device.asked)).toEqual({
+        changes: true,
+        afterSequence: 4,
+        goalPlans: true,
+      });
+      yield* Queue.offer(yield* device.connect(), list(4, goal(1), goal(2)));
+      expect(yield* Queue.take(next.shown)).toEqual(list(4, goal(1), goal(2)));
+      yield* Queue.clear(device.asked);
+      yield* device.connect();
+      expect(yield* Queue.take(device.asked)).toEqual({ changes: true, afterSequence: 4 });
+    }),
+);
+
 it.effect("writes nothing to the device after a reconnect without any change", () =>
   Effect.gen(function* () {
     const device = yield* makeDevice();
