@@ -3888,6 +3888,8 @@ export const OrchestrationV2MessageDispatchCommand = Schema.Struct({
   senderThreadId: Schema.optional(ThreadId),
   /** Atomically records the sender's request for this message's terminal reply. */
   replyRequested: Schema.optional(Schema.Boolean),
+  /** The thread that gets the requested reply when it did not write the message itself. */
+  replyThreadId: Schema.optional(ThreadId),
   /** Skip this scheduled check-in unless the main thread is idle with at most one worker. */
   idleCheckin: Schema.optional(Schema.Boolean),
   advisoryOnly: Schema.optional(Schema.Boolean),
@@ -4938,6 +4940,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
+  askThreads: "orchestration.askThreads",
   rewindWithSummary: "orchestration.rewindWithSummary",
   setThreadToolOverrides: "orchestration.setThreadToolOverrides",
   listThreadMcpServers: "orchestration.listThreadMcpServers",
@@ -5916,6 +5919,42 @@ export class OrchestrationV2StopWorkflowError extends Schema.TaggedError<Orchest
   }
 }
 
+/** The most threads one message can go to: each idle one starts a turn. */
+export const ASK_THREADS_MAX = 20;
+
+export const OrchestrationV2AskThreadsInput = Schema.Struct({
+  /** The thread that collects the replies. */
+  threadId: ThreadId,
+  threadIds: Schema.Array(ThreadId).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(ASK_THREADS_MAX),
+  ),
+  text: TrimmedNonEmptyString,
+  /** Made once per message, so a retry sends nothing twice. */
+  requestId: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+});
+export type OrchestrationV2AskThreadsInput = typeof OrchestrationV2AskThreadsInput.Type;
+
+export const OrchestrationV2AskThreadsResult = Schema.Struct({
+  sentThreadIds: Schema.Array(ThreadId),
+  failedThreadIds: Schema.Array(ThreadId),
+});
+export type OrchestrationV2AskThreadsResult = typeof OrchestrationV2AskThreadsResult.Type;
+
+export class OrchestrationV2AskThreadsError extends Schema.TaggedError<OrchestrationV2AskThreadsError>()(
+  "OrchestrationV2AskThreadsError",
+  {
+    reason: Schema.optional(Schema.Literal("collector_closed")),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason === "collector_closed"
+      ? "The thread that should collect the replies is archived or deleted."
+      : "Could not send the message.";
+  }
+}
+
 export const OrchestrationV2ForceStopThreadInput = Schema.Struct({
   threadId: ThreadId,
   /** The run the user saw ignore Stop; Force stop refuses once a newer run has started. */
@@ -6516,6 +6555,10 @@ export const OrchestrationV2RpcSchemas = {
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,
     output: OrchestrationV2ForceStopThreadResult,
+  },
+  askThreads: {
+    input: OrchestrationV2AskThreadsInput,
+    output: OrchestrationV2AskThreadsResult,
   },
   rewindWithSummary: {
     input: OrchestrationV2RewindWithSummaryInput,

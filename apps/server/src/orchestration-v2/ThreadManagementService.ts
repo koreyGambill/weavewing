@@ -142,6 +142,7 @@ export function withCreationProvenance(
       // Reply admission comes only from the scoped server send path.
       const {
         replyRequested: _replyRequested,
+        replyThreadId: _replyThreadId,
         idleCheckin: _idleCheckin,
         advisoryOnly: _advisoryOnly,
         ...rest
@@ -217,6 +218,8 @@ export interface ThreadManagementSendInput {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly replyRequested?: boolean;
+  /** The thread that gets the reply when it is not the sender. */
+  readonly replyThreadId?: ThreadId;
   readonly idleCheckin?: boolean;
   readonly advisoryOnly?: boolean;
   readonly linkedSender?: OrchestrationV2LinkedSender;
@@ -1156,6 +1159,7 @@ const make = Effect.gen(function* () {
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.replyRequested ? { replyRequested: true } : {}),
+      ...(input.replyThreadId === undefined ? {} : { replyThreadId: input.replyThreadId }),
       ...(input.idleCheckin ? { idleCheckin: true } : {}),
       ...(input.advisoryOnly ? { advisoryOnly: true } : {}),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),

@@ -19841,11 +19841,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : {}),
         ...(command.type === "message.dispatch" &&
         command.replyRequested &&
-        command.senderThreadId !== undefined
+        (command.replyThreadId ?? command.senderThreadId) !== undefined
           ? {
               replyRequest: {
                 messageId: command.messageId,
-                senderThreadId: command.senderThreadId,
+                senderThreadId: (command.replyThreadId ?? command.senderThreadId)!,
                 targetThreadId: command.threadId,
               },
             }

@@ -335,6 +335,7 @@ const mcpClient = McpSchema.McpServerClient.of({
 const makeLaptop = Effect.fn(function* (
   origin?: Orchestrator.OrchestratorV2["Service"],
   afterDispatch: Effect.Effect<void> = Effect.void,
+  threadsHere: Partial<ThreadManagement.ThreadManagementService["Service"]> = {},
 ) {
   const baseLinking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
   const peer = Context.get(baseLinking, PeerMcpClient.PeerMcpClient);
@@ -428,6 +429,7 @@ const makeLaptop = Effect.fn(function* (
           Effect.succeed({
             thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
           } as never),
+        ...threadsHere,
       }),
     ),
     Layer.provide(
@@ -516,6 +518,100 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
+
+it.effect("one send reaches several threads here and collects their answers", () =>
+  Effect.gen(function* () {
+    const sender = "thread:laptop-full";
+    const [builder, tester, closed] = ["builder", "tester", "closed"].map((name) =>
+      ThreadId.make(`thread:laptop-${name}`),
+    ) as [ThreadId, ThreadId, ThreadId];
+    const sends: Array<ThreadManagement.ThreadManagementSendInput> = [];
+    const asked = (threadId: ThreadId) => sends.find((send) => send.threadId === threadId);
+    const a = yield* makeLaptop(undefined, undefined, {
+      sendToThread: (input) =>
+        input.threadId === closed
+          ? Effect.fail(
+              new ThreadManagement.ThreadManagementThreadArchivedError({
+                threadId: input.threadId,
+              }),
+            )
+          : Effect.sync(() => {
+              sends.push(input);
+              return {
+                run: { id: RunId.make(`run:${input.threadId}`), status: "running" },
+                delivery: "started",
+              } as never;
+            }),
+      getThreadRecords: ((threadId: ThreadId) =>
+        Effect.succeed({
+          thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
+          runs: [
+            {
+              id: RunId.make(`run:${threadId}`),
+              ordinal: 1,
+              status: "running",
+              userMessageId: asked(threadId)?.messageId,
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              rootNodeId: "node:root",
+            },
+          ],
+          messages: [
+            {
+              id: asked(threadId)?.messageId,
+              runId: RunId.make(`run:${threadId}`),
+              role: "user",
+              text: "Ready?",
+              origin: asked(threadId)?.origin,
+            },
+          ],
+        })) as never,
+      waitForThread: () => Effect.never,
+    });
+
+    const sent = yield* a.call(sender, "weave_thread_send", {
+      threadId: builder,
+      alsoTo: [tester, closed, builder, sender],
+      message: "Ready?",
+      clientRequestId: "ask",
+    });
+    expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
+    expect(sent.structuredContent).toMatchObject({
+      threadId: builder,
+      others: [
+        { threadId: tester, delivery: "started" },
+        { threadId: closed, error: expect.stringContaining("archived") },
+      ],
+    });
+    expect(sends.map(({ threadId, replyRequested }) => [threadId, replyRequested])).toEqual([
+      [builder, true],
+      [tester, true],
+    ]);
+    // What the commit of each message records.
+    for (const send of sends)
+      yield* a.sql`
+        INSERT INTO thread_reply_requests (message_id, sender_thread_id, target_thread_id, created_at)
+        VALUES (${send.messageId}, ${sender}, ${send.threadId}, '2026-12-26T00:00:00Z')`;
+
+    const answer = yield* a.call(builder, "weave_thread_send", {
+      threadId: sender,
+      message: "Ready.",
+      replyTo: 1,
+    });
+    expect(answer.isError).toBe(true);
+    expect(JSON.stringify(answer.content)).toContain("End your turn with your answer");
+    expect(sends).toHaveLength(2);
+
+    const away = yield* a.call(sender, "weave_thread_send", {
+      environmentId: box.environmentId,
+      threadId: boxThread,
+      alsoTo: [builder],
+      message: "Ready?",
+    });
+    expect(away.isError).toBe(true);
+    expect(JSON.stringify(away.content)).toContain("only threads in this environment");
+    expect(yield* Ref.get(a.peerCalls)).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(

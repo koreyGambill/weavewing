@@ -12,6 +12,7 @@ import * as ThreadInsights from "./threadInsights/ThreadInsights.ts";
 import * as DefaultContext from "./threadInsights/DefaultContext.ts";
 import * as AgentContext from "./agentContext/AgentContext.ts";
 import * as ThreadTimeline from "./threadInsights/ThreadTimeline.ts";
+import * as ThreadReplies from "./orchestration-v2/ThreadReplies.ts";
 import * as ChatReplay from "./orchestration-v2/ChatReplay.ts";
 import * as ThreadNotes from "./threadNotes/ThreadNotes.ts";
 import * as ThreadWorkspace from "./threadWorkspace/ThreadWorkspace.ts";
@@ -1002,6 +1003,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(AgentContext.AgentContext)({}),
   Layer.mock(ContextRecords.ContextRecords)({}),
   Layer.mock(ThreadTimeline.ThreadTimeline)({}),
+  Layer.mock(ThreadReplies.ThreadReplies)({}),
   Layer.mock(ChatReplay.ChatReplay)({}),
   Layer.mock(ThreadNotes.ThreadNotes)({}),
   Layer.mock(AnalyticsService.AnalyticsService)({}),
