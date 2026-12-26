@@ -4,6 +4,7 @@ import { AuthSettingsWriteScope, AuthProvidersManageScope } from "@weave/contrac
 import { authorizeSettingsUpdate } from "./auth/RpcAuthorization.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CommandId,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   type ManagedPolicyDocument,
@@ -762,6 +763,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         [projectId]: { defaultAutoPull: false, addedByNewerServer: 3 },
       });
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "keeps a Settings reset when a project command retries after its defaults were saved",
+    () =>
+      Effect.gen(function* () {
+        const settings = yield* ServerSettingsModule.ServerSettingsService;
+        const projectId = ProjectId.make("project-defaults");
+        const commandId = CommandId.make("project-defaults:update");
+        const commitFailure = { reason: "project commit failed" };
+        const failed = yield* settings
+          .withProjectDefaultsWrite(projectId, commandId, { autoPull: true }, (write) =>
+            write.pipe(Effect.andThen(Effect.fail(commitFailure))),
+          )
+          .pipe(Effect.flip);
+        assert.strictEqual(failed, commitFailure);
+        assert.isTrue(
+          (yield* settings.getSettings).projectSettingsOverrides[projectId]?.defaultAutoPull,
+        );
+
+        yield* settings.updateSettings({ projectSettingsOverrides: { [projectId]: null } });
+        yield* settings.withProjectDefaultsWrite(
+          projectId,
+          commandId,
+          { autoPull: true },
+          (write) => write,
+        );
+        const current = yield* settings.getSettings;
+        assert.isUndefined(current.projectSettingsOverrides[projectId]);
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("moves an idle compaction mode saved in the legacy switch to its own field", () =>

@@ -362,6 +362,7 @@ it.effect("runs editor, remote open target and direct endpoint discovery side by
 
 const ReplayTestLayer = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(ServerSettings.layerTest()),
 );
 
 const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>

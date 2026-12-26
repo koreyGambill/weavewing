@@ -953,32 +953,36 @@ function readClientOwners(
   );
 }
 
-const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
-  (projects: ReadonlyArray<OrchestrationProjectShell>) =>
-    Effect.flatMap(ProjectEnrichmentService.ProjectEnrichmentService, (projectEnrichment) =>
-      Effect.forEach(
-        projects,
-        (project) =>
-          projectEnrichment.getAvailable(project.workspaceRoot).pipe(
-            Effect.map((enrichment) => ({
-              project: {
-                ...project,
-                repositoryIdentity: enrichment.repositoryIdentity,
-              },
-              repositoryIdentityResolved: enrichment.repositoryIdentityResolved,
-            })),
-          ),
-        { concurrency: 16 },
-      ).pipe(
-        Effect.map((enriched) => ({
-          projects: enriched.map((entry) => entry.project),
-          resolvedRepositoryIdentityRoots: enriched
-            .filter((entry) => entry.repositoryIdentityResolved)
-            .map((entry) => entry.project.workspaceRoot),
+const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(function* (
+  projects: ReadonlyArray<OrchestrationProjectShell>,
+) {
+  const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+  const settings = yield* ServerSettings.ServerSettingsService.use(
+    (service) => service.getSettings,
+  );
+  return yield* Effect.forEach(
+    projects,
+    (project) =>
+      projectEnrichment.getAvailable(project.workspaceRoot).pipe(
+        Effect.map((enrichment) => ({
+          project: {
+            ...project,
+            ...ProjectService.resolveProjectDefaults(settings, project),
+            repositoryIdentity: enrichment.repositoryIdentity,
+          },
+          repositoryIdentityResolved: enrichment.repositoryIdentityResolved,
         })),
       ),
-    ),
-);
+    { concurrency: 16 },
+  ).pipe(
+    Effect.map((enriched) => ({
+      projects: enriched.map((entry) => entry.project),
+      resolvedRepositoryIdentityRoots: enriched
+        .filter((entry) => entry.repositoryIdentityResolved)
+        .map((entry) => entry.project.workspaceRoot),
+    })),
+  );
+});
 
 export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subscribeThread")(
   function* (input: {
@@ -1393,10 +1397,14 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             ]),
           );
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
+          const settings = yield* ServerSettings.ServerSettingsService.use(
+            (service) => service.getSettings,
+          );
           const changedProjects = (yield* projects.listShells({
             workspaceRoots: [...identities.keys()],
           })).map((project) => ({
             ...project,
+            ...ProjectService.resolveProjectDefaults(settings, project),
             repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
           }));
           return shellStreamItemFromEnrichmentRefresh({

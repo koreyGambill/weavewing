@@ -697,20 +697,27 @@ describe("resolveProjectProviderInstanceEnabled", () => {
 });
 
 describe("requiredScopesForProjectMutation", () => {
-  it("adds the settings scope only when a mutation carries scripts", () => {
+  it("adds the settings scope when a mutation sets or clears project defaults", () => {
     const projectId = "project-1" as ProjectId;
     const commandId = "command-1" as CommandId;
     expect(
       requiredScopesForProjectMutation({ type: "project.update", commandId, projectId }),
     ).toEqual(["orchestration:operate"]);
-    expect(
-      requiredScopesForProjectMutation({
-        type: "project.update",
-        commandId,
-        projectId,
-        scripts: [],
-      }),
-    ).toEqual(["orchestration:operate", "settings:write"]);
+    for (const defaults of [
+      { scripts: [] },
+      { defaultModelSelection: null },
+      { defaultThreadEnvMode: null },
+      { autoPull: false },
+    ]) {
+      expect(
+        requiredScopesForProjectMutation({
+          type: "project.update",
+          commandId,
+          projectId,
+          ...defaults,
+        }),
+      ).toEqual(["orchestration:operate", "settings:write"]);
+    }
   });
 });
 

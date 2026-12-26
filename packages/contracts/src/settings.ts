@@ -50,7 +50,12 @@ import {
   ProviderOptionSelections,
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { OutsideWorkspaceEditGrant, ProjectScript, type ProjectMutation } from "./project.ts";
+import {
+  OutsideWorkspaceEditGrant,
+  projectCreateHasDefaults,
+  ProjectScript,
+  type ProjectMutation,
+} from "./project.ts";
 import { DEFAULT_LOAD_WATCHERS, LoadWatchers } from "./agentContext.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
@@ -2798,17 +2803,21 @@ export function requiredScopesForServerSettingsPatch(
   ];
 }
 
-/** Host-executed project scripts require settings-write authority in addition to orchestration:operate. */
+/** Editing project defaults requires the same authority as editing them in Settings. */
 export function requiredScopesForProjectMutation(
   mutation: ProjectMutation,
 ): ReadonlyArray<AuthEnvironmentScope> {
-  if (mutation.type === "project.delete" || mutation.scripts === undefined) {
-    return [AuthOrchestrationOperateScope];
-  }
-  return [
-    AuthOrchestrationOperateScope,
-    ...requiredScopesForServerSettingsPatch({ defaultProjectScripts: mutation.scripts }),
-  ];
+  const changesDefaults =
+    mutation.type === "project.create"
+      ? projectCreateHasDefaults(mutation)
+      : mutation.type === "project.update" &&
+        (mutation.defaultModelSelection !== undefined ||
+          mutation.scripts !== undefined ||
+          mutation.defaultThreadEnvMode !== undefined ||
+          mutation.autoPull !== undefined);
+  return changesDefaults
+    ? [AuthOrchestrationOperateScope, AuthSettingsWriteScope]
+    : [AuthOrchestrationOperateScope];
 }
 
 export const ClientSettingsPatch = Schema.Struct({

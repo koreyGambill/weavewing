@@ -4,6 +4,7 @@ import {
   ThreadId,
   OrchestratorMcpFailure,
   ProjectId,
+  projectCreateHasDefaults,
 } from "@weave/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -378,12 +379,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
-          // Only updates record model defaults; reject defaults that creation would silently drop.
-          if (
-            input.scripts !== undefined ||
-            input.createWorkspaceRootIfMissing !== undefined ||
-            input.defaultModelSelection !== undefined
-          )
+          if (projectCreateHasDefaults(input) || input.createWorkspaceRootIfMissing !== undefined)
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
               message:
@@ -411,6 +407,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...project,
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
+        }
+        if (projectCreateHasDefaults(input)) {
+          yield* McpToolAccess.environmentWriteAccess("change project defaults");
         }
         const commandId = yield* newCommandId();
         return yield* projects

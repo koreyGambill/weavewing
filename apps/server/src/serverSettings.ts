@@ -1,4 +1,5 @@
 import {
+  type CommandId,
   DEFAULT_SERVER_SETTINGS,
   compactionConnectionGeneration,
   ModelSelection,
@@ -6,6 +7,7 @@ import {
   ProjectScript,
   keepUnknownOverrideKeys,
   ProjectSettingsOverrides,
+  type ProjectUpdatePayload,
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
   type ProviderCompactionReplacement,
@@ -282,7 +284,25 @@ function applySettingsPatchWithCompactionGenerations(
   current: ServerSettings,
   patch: ServerSettingsPatch,
 ): ServerSettings {
-  const next = applyServerSettingsPatch(current, patch);
+  const patched = applyServerSettingsPatch(current, patch);
+  const resetReceipts = Object.entries(patch.projectSettingsOverrides ?? {}).flatMap(
+    ([id, override]) => {
+      const stored = current.projectSettingsOverrides[ProjectId.make(id)];
+      return override === null && stored && "lastProjectDefaultsCommandId" in stored
+        ? [[id, { lastProjectDefaultsCommandId: stored.lastProjectDefaultsCommandId }] as const]
+        : [];
+    },
+  );
+  const next =
+    resetReceipts.length === 0
+      ? patched
+      : {
+          ...patched,
+          projectSettingsOverrides: {
+            ...patched.projectSettingsOverrides,
+            ...Object.fromEntries(resetReceipts),
+          },
+        };
   return patch.providerInstances === undefined
     ? next
     : refreshCompactionConnectionGenerations(current, next);
@@ -441,6 +461,89 @@ function setProjectMcpServer(
   };
 }
 
+type ProjectDefaults = Pick<
+  ProjectUpdatePayload,
+  "defaultModelSelection" | "defaultThreadEnvMode" | "autoPull" | "scripts"
+>;
+
+type ProjectOverrideStatus = "active" | "deleted" | "missing";
+
+function pruneProjectOverrides(
+  settings: ServerSettings,
+  status: (projectId: ProjectId) => ProjectOverrideStatus,
+): ServerSettings {
+  const current = settings.projectSettingsOverrides;
+  const projectSettingsOverrides = Object.fromEntries(
+    Object.entries(current).flatMap(([id, entry]) => {
+      const state = status(ProjectId.make(id));
+      if (state === "active") return [[id, entry] as const];
+      if (state === "deleted" && entry.worktreeCleanup !== undefined) {
+        return [[id, { worktreeCleanup: entry.worktreeCleanup, providerInstances: {} }] as const];
+      }
+      return [];
+    }),
+  );
+  return Equal.equals(current, projectSettingsOverrides)
+    ? settings
+    : { ...settings, projectSettingsOverrides };
+}
+
+function withoutProjectDefaultsReceipts(settings: ServerSettings): ServerSettings {
+  if (
+    !Object.values(settings.projectSettingsOverrides).some(
+      (entry) => "lastProjectDefaultsCommandId" in entry,
+    )
+  ) {
+    return settings;
+  }
+  return {
+    ...settings,
+    projectSettingsOverrides: Object.fromEntries(
+      Object.entries(settings.projectSettingsOverrides).flatMap(([id, entry]) => {
+        if (!("lastProjectDefaultsCommandId" in entry)) return [[id, entry]];
+        const { lastProjectDefaultsCommandId: _receipt, ...overrides } = entry;
+        return Object.keys(overrides).length === 0 ? [] : [[id, overrides]];
+      }),
+    ),
+  };
+}
+
+function prepareProjectDefaults(
+  current: ServerSettings,
+  projectId: ProjectId,
+  commandId: CommandId,
+  defaults: ProjectDefaults,
+) {
+  const stored = current.projectSettingsOverrides[projectId];
+  if (
+    stored &&
+    "lastProjectDefaultsCommandId" in stored &&
+    stored.lastProjectDefaultsCommandId === commandId
+  ) {
+    return undefined;
+  }
+  const changed: ProjectSettingsOverrides = {
+    ...(defaults.defaultModelSelection == null
+      ? {}
+      : { defaultModelSelection: defaults.defaultModelSelection }),
+    ...(defaults.defaultThreadEnvMode == null
+      ? {}
+      : { defaultThreadEnvMode: defaults.defaultThreadEnvMode }),
+    ...(defaults.autoPull === undefined ? {} : { defaultAutoPull: defaults.autoPull }),
+    ...(defaults.scripts === undefined ? {} : { defaultProjectScripts: defaults.scripts }),
+  };
+  const entry = { ...stored, ...changed, lastProjectDefaultsCommandId: commandId };
+  if (defaults.defaultModelSelection === null) delete entry.defaultModelSelection;
+  if (defaults.defaultThreadEnvMode === null) delete entry.defaultThreadEnvMode;
+  return {
+    patch: { projectSettingsOverrides: { [projectId]: changed } },
+    settings: {
+      ...current,
+      projectSettingsOverrides: { ...current.projectSettingsOverrides, [projectId]: entry },
+    },
+  };
+}
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -477,6 +580,19 @@ export class ServerSettingsService extends Context.Service<
       name: McpServerName,
       server: McpServerProjectOverride | null,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    /** Give a validated project command its settings write while holding the settings write lock. */
+    readonly withProjectDefaultsWrite: <A, E>(
+      projectId: ProjectId,
+      commandId: CommandId,
+      defaults: ProjectDefaults,
+      commit: (write: Effect.Effect<void, ServerSettingsError>) => Effect.Effect<A, E>,
+    ) => Effect.Effect<A, E | ServerSettingsError>;
+
+    /** Release overrides and pending default-write receipts for projects no longer present. */
+    readonly pruneProjectSettingsOverrides: (
+      status: (projectId: ProjectId) => ProjectOverrideStatus,
+    ) => Effect.Effect<void, ServerSettingsError>;
 
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
@@ -570,7 +686,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   });
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const writeSemaphore = yield* Semaphore.make(1);
-  const getSettings = Ref.get(currentSettingsRef);
+  const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(withoutProjectDefaultsReceipts));
 
   const updateTestSettings = <E>(
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
@@ -580,6 +696,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
         Effect.flatMap(update),
         Effect.flatMap(normalizeServerSettings),
         Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
+        Effect.map(withoutProjectDefaultsReceipts),
       ),
     );
 
@@ -611,6 +728,28 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     updateProjectMcpServer: (id, name, server) =>
       updateTestSettings((current) =>
         Effect.succeed(setProjectMcpServer(current, id, name, server)),
+      ),
+    withProjectDefaultsWrite: (id, commandId, defaults, commit) =>
+      writeSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const change = prepareProjectDefaults(
+            yield* Ref.get(currentSettingsRef),
+            id,
+            commandId,
+            defaults,
+          );
+          return yield* commit(
+            change === undefined
+              ? Effect.void
+              : normalizeServerSettings(change.settings).pipe(
+                  Effect.flatMap((next) => Ref.set(currentSettingsRef, next)),
+                ),
+          );
+        }),
+      ),
+    pruneProjectSettingsOverrides: (status) =>
+      updateTestSettings((current) => Effect.succeed(pruneProjectOverrides(current, status))).pipe(
+        Effect.asVoid,
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
@@ -975,7 +1114,7 @@ const make = Effect.gen(function* () {
   } = yield* ManagedPolicy.ManagedPolicy;
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
-    managedProviders.applyLimits(managed.applyLocks(settings));
+    managedProviders.applyLimits(managed.applyLocks(withoutProjectDefaultsReceipts(settings)));
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
@@ -1514,90 +1653,94 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const persistSettingsUpdate = <E>(
+    patch: ServerSettingsPatch,
+    update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
+    load = reloadSettings,
+  ): Effect.Effect<ServerSettings, ServerSettingsError | E> =>
+    Effect.gen(function* () {
+      const { settings: current, parseFailure } = yield* load;
+      if (Option.isSome(parseFailure)) {
+        return yield* new ServerSettingsError({
+          settingsPath,
+          operation: "read-file",
+          cause: parseFailure.value,
+        });
+      }
+      const proposed = yield* update(current);
+      if (proposed === current) return yield* getMaterializedSettings;
+      const observability = yield* Effect.try({
+        try: () =>
+          mapObservabilityUrls(proposed.observability, (url, key) =>
+            restoreCollectorUrl(current.observability[key], url),
+          ),
+        catch: (cause) => new ServerSettingsError({ settingsPath, operation: "normalize", cause }),
+      });
+      const updated = { ...proposed, observability };
+      // Vet before secrets: a variable the policy hides from clients is not one they removed.
+      const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
+      if (vetted._tag === "Locked") {
+        return yield* new ServerSettingsError({
+          settingsPath,
+          operation: "write-managed-setting",
+          managedSetting: vetted.path,
+          managedBy: managedPolicy?.organization,
+        });
+      }
+      const vettedProviders = managedProviders.vetWrite(current, vetted.settings);
+      if (vettedProviders._tag === "Locked") {
+        return yield* new ServerSettingsError({
+          settingsPath,
+          operation: "write-managed-setting",
+          managedSetting: vettedProviders.path,
+          managedBy: managedPolicy?.organization,
+        });
+      }
+      if (vettedProviders._tag === "Disallowed") {
+        return yield* new ServerSettingsError({
+          settingsPath,
+          operation: "use-disallowed-provider",
+          providerInstanceId: vettedProviders.instanceId,
+          providerLabel: vettedProviders.label,
+          managedBy: managedPolicy?.organization,
+        });
+      }
+      // After vetting, which can keep stored variables a policy hides from clients.
+      const persisted = yield* persistSettingsSecrets(
+        current,
+        yield* materializeSettingsSecrets(current),
+        withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
+      );
+      const next = yield* normalizeServerSettings(persisted.settings);
+      const materializedNext = yield* Effect.uninterruptibleMask(() =>
+        Effect.gen(function* () {
+          yield* invalidateMaterialized;
+          const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
+          const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
+          if (Exit.isFailure(materializedExit)) {
+            yield* rollbackSecretChanges;
+            return yield* Effect.failCause(materializedExit.cause);
+          }
+          const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
+          if (Exit.isFailure(writeExit)) {
+            yield* rollbackSecretChanges;
+            return yield* Effect.failCause(writeExit.cause);
+          }
+          return materializedExit.value;
+        }).pipe(Effect.ensuring(invalidateMaterialized)),
+      );
+      yield* Cache.set(settingsCache, cacheKey, { settings: next, parseFailure: Option.none() });
+      lastKnownWorktreeProvider = next.worktreeProvider;
+      const resolved = toEffective(materializedNext);
+      materialized = { source: next, value: resolved };
+      yield* emitChange(next);
+      return resolved;
+    });
+
   const updateAndPersistSettings = <E>(
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError | E>,
-  ): Effect.Effect<ServerSettings, ServerSettingsError | E> =>
-    writeSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const { settings: current, parseFailure } = yield* reloadSettings;
-        if (Option.isSome(parseFailure)) {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "read-file",
-            cause: parseFailure.value,
-          });
-        }
-        const proposed = yield* update(current);
-        const observability = yield* Effect.try({
-          try: () =>
-            mapObservabilityUrls(proposed.observability, (url, key) =>
-              restoreCollectorUrl(current.observability[key], url),
-            ),
-          catch: (cause) =>
-            new ServerSettingsError({ settingsPath, operation: "normalize", cause }),
-        });
-        const updated = { ...proposed, observability };
-        // Vet before secrets: a variable the policy hides from clients is not one they removed.
-        const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
-        if (vetted._tag === "Locked") {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "write-managed-setting",
-            managedSetting: vetted.path,
-            managedBy: managedPolicy?.organization,
-          });
-        }
-        const vettedProviders = managedProviders.vetWrite(current, vetted.settings);
-        if (vettedProviders._tag === "Locked") {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "write-managed-setting",
-            managedSetting: vettedProviders.path,
-            managedBy: managedPolicy?.organization,
-          });
-        }
-        if (vettedProviders._tag === "Disallowed") {
-          return yield* new ServerSettingsError({
-            settingsPath,
-            operation: "use-disallowed-provider",
-            providerInstanceId: vettedProviders.instanceId,
-            providerLabel: vettedProviders.label,
-            managedBy: managedPolicy?.organization,
-          });
-        }
-        // After vetting, which can keep stored variables a policy hides from clients.
-        const persisted = yield* persistSettingsSecrets(
-          current,
-          yield* materializeSettingsSecrets(current),
-          withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
-        );
-        const next = yield* normalizeServerSettings(persisted.settings);
-        const materializedNext = yield* Effect.uninterruptibleMask(() =>
-          Effect.gen(function* () {
-            yield* invalidateMaterialized;
-            const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
-            const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
-            if (Exit.isFailure(materializedExit)) {
-              yield* rollbackSecretChanges;
-              return yield* Effect.failCause(materializedExit.cause);
-            }
-            const writeExit = yield* Effect.exit(writeSettingsAtomically(next));
-            if (Exit.isFailure(writeExit)) {
-              yield* rollbackSecretChanges;
-              return yield* Effect.failCause(writeExit.cause);
-            }
-            return materializedExit.value;
-          }).pipe(Effect.ensuring(invalidateMaterialized)),
-        );
-        yield* Cache.set(settingsCache, cacheKey, { settings: next, parseFailure: Option.none() });
-        lastKnownWorktreeProvider = next.worktreeProvider;
-        const resolved = toEffective(materializedNext);
-        materialized = { source: next, value: resolved };
-        yield* emitChange(next);
-        return resolved;
-      }),
-    );
+  ) => writeSemaphore.withPermits(1)(persistSettingsUpdate(patch, update));
 
   const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
     writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
@@ -1736,6 +1879,27 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings({}, (current) =>
         Effect.succeed(setProjectMcpServer(current, id, name, server)),
       ),
+    withProjectDefaultsWrite: (id, commandId, defaults, commit) =>
+      writeSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          // Loading settings can read SQLite. Take the settings lock and read first.
+          const loaded = yield* reloadSettings;
+          const change = prepareProjectDefaults(loaded.settings, id, commandId, defaults);
+          return yield* commit(
+            change === undefined
+              ? Effect.void
+              : persistSettingsUpdate(
+                  change.patch,
+                  () => Effect.succeed(change.settings),
+                  Effect.succeed(loaded),
+                ).pipe(Effect.asVoid),
+          );
+        }),
+      ),
+    pruneProjectSettingsOverrides: (status) =>
+      updateAndPersistSettings({}, (current) =>
+        Effect.succeed(pruneProjectOverrides(current, status)),
+      ).pipe(Effect.asVoid),
     withSettingsSnapshot,
     get streamChanges() {
       return materializeChanges(Stream.fromPubSub(changesPubSub));
