@@ -2803,8 +2803,16 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
     { ending: "completed", joinsLate: true, delivers: ["first", "second"] },
     { ending: "cancelled", joinsLate: true, restart: true, delivers: ["first"] },
     { ending: "cancelled", joinsLate: true, read: true, delivers: [] },
+    // Its wake was steered into the parent's turn, which ended before the provider accepted it.
+    { ending: "cancelled", joinsLate: true, steered: true, delivers: ["first"] },
+    {
+      ending: "a Stop with no bound child run",
+      joinsLate: true,
+      steered: true,
+      delivers: ["first"],
+    },
   ] as const)(
-    "releases a held result the lead has not read when the group's last task ends: $ending, $read, $joinsLate, $restart",
+    "releases a held result the lead has not read when the group's last task ends: $ending, $read, $joinsLate, $restart, $steered",
     ({ ending, delivers, ...options }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2814,7 +2822,8 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
         const read = "read" in options;
         const joinsLate = "joinsLate" in options;
         const restart = "restart" in options;
-        const key = `group-ending-${ending.split(" ")[0]}-${read}-${joinsLate}-${restart}`;
+        const steered = "steered" in options;
+        const key = `group-ending-${ending.split(" ")[0]}-${read}-${joinsLate}-${restart}-${steered}`;
         const threadId = ThreadId.make(`thread:${key}`);
         const projectId = ProjectId.make(`project:${key}`);
         const runId = RunId.make(`run:${key}`);
@@ -2899,8 +2908,40 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
         const seeded = yield* orchestrator.getThreadProjection(threadId);
         const secondTask = seeded.subagents.find((task) => task.id === second.taskId)!;
         const secondRun = (yield* orchestrator.getThreadProjection(second.childThreadId)).runs[0]!;
+        const parentRun = seeded.runs.find((run) => run.id === runId)!;
+        const reserved = parentRun.delegatedCompletion?.delivery;
         yield* sink.write({
           events: [
+            ...(steered && reserved != null
+              ? [
+                  {
+                    id: EventId.make(`event:${key}-steered`),
+                    type: "message.updated" as const,
+                    threadId,
+                    runId,
+                    occurredAt: now,
+                    payload: {
+                      id: reserved.messageId,
+                      threadId,
+                      runId,
+                      nodeId: null,
+                      role: "user" as const,
+                      text: "The first task ended.",
+                      attachments: [],
+                      streaming: false,
+                      createdBy: "system" as const,
+                      creationSource: "server" as const,
+                      delegatedCompletion: {
+                        parentRunId: runId,
+                        generation: reserved.generation,
+                        taskIds: reserved.taskIds,
+                      },
+                      createdAt: now,
+                      updatedAt: now,
+                    },
+                  },
+                ]
+              : []),
             {
               id: EventId.make(`event:${key}-parent-ended`),
               type: "run.updated",
@@ -2908,7 +2949,7 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
               runId,
               occurredAt: now,
               payload: {
-                ...seeded.runs.find((run) => run.id === runId)!,
+                ...parentRun,
                 status: "completed",
                 completedAt: now,
               },
@@ -2939,7 +2980,10 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
           held.subagents.find((task) => task.id === first.taskId)?.completionDelivery?.state,
           joinsLate ? "claimed" : "pending",
         );
-        assert.isFalse(held.messages.some((message) => message.delegatedCompletion !== undefined));
+        assert.equal(
+          held.messages.some((message) => message.delegatedCompletion !== undefined),
+          steered,
+        );
         if (read)
           yield* orchestrator.dispatch({
             type: "delegated_task.completion-delivery.acknowledge",

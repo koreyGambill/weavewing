@@ -17496,10 +17496,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ];
     if (claimedIds.length === 0) {
       // A sibling that ended before this task joined has a reserved wake the group then held back.
+      // The offer itself skips a wake that is on its way or was sent.
       const reserved = cohort?.delivery;
       const owed =
         reserved != null &&
-        completionDeliveryMessage(input.parentProjection, reserved) === undefined &&
         group.some(
           (task) =>
             task.completionDelivery?.state === "claimed" && reserved.taskIds.includes(task.id),
