@@ -79,6 +79,7 @@ vi.mock("../../../components/ui/Notice", () => ({
 vi.mock("../../../lib/scopedEntities", () => ({ scopedThreadKey: () => "env:chat" }));
 vi.mock("../../../state/thread-checklist", () => ({
   updateThreadChecklist: { permissionAtom: () => "permission" },
+  useLinkStates: () => [],
 }));
 vi.mock("../../../state/thread-questions", () => ({
   useWaitingCardsEnabled: () => harness.cardsOn,

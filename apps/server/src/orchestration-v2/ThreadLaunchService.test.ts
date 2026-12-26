@@ -74,6 +74,7 @@ import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { readGroupProjection, recordGroupChange } from "./groups/GroupStore.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
@@ -530,6 +531,92 @@ it.effect("leaves a task delegated from a linked environment out of the top-leve
     // The role the linked environment named shows here too.
     const projection = yield* threads.getThreadProjection(delegated.threadId);
     assert.equal(projection.thread.delegateRole, "review");
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("launches every model from one draft into its arc and elects one lead", () => {
+  const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const environmentId = EnvironmentId.make("environment:replay");
+    const groupId = GroupId.make("41a5fe71-b603-40cd-b856-ec366335b7ad");
+    const now = project.createdAt;
+    yield* sql.withTransaction(
+      recordGroupChange(sql, {
+        type: "groups.dispatched",
+        before: { sequence: 0, groups: [], memberships: [] },
+        after: {
+          groups: [
+            {
+              id: groupId,
+              name: "Release preparation",
+              kind: "initiative",
+              homeProject: { environmentId, projectId },
+              parentId: null,
+              order: 0,
+              notes: "",
+              notesEditedAt: null,
+              status: "active",
+              statusChangedAt: now,
+              leadThread: null,
+              briefRef: null,
+              trackerLinks: [],
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+          memberships: [],
+        },
+        now,
+        actor: { kind: "user" },
+      }),
+    );
+
+    const draft = "Review the release checklist.";
+    const selections = [modelSelection, claudeModelSelection];
+    const started = yield* Effect.forEach(
+      selections,
+      (selection, index) =>
+        launches.launch({
+          ...launchInput({
+            command: `fanout-launch-${index}`,
+            thread: `fanout-thread-${index}`,
+            workspace: { type: "worktree", baseRef: "main", branch: `weave/fanout-${index}` },
+          }),
+          groupSource: { groupId },
+          modelSelection: selection,
+          initialMessage: {
+            origin: { kind: "user" },
+            messageId: MessageId.make(`fanout-message-${index}`),
+            text: draft,
+            attachments: [],
+          },
+        }),
+      { concurrency: selections.length },
+    );
+    assert.deepEqual(
+      started.map(({ projection }) => projection.thread.modelSelection),
+      selections,
+    );
+    assert.deepEqual(
+      started.map(({ projection }) => projection.messages[0]?.text),
+      [draft, draft],
+    );
+
+    const { groups, memberships } = yield* readGroupProjection(sql);
+    assert.sameDeepMembers(
+      memberships.map(({ groupId, thread, relation }) => ({ groupId, thread, relation })),
+      started.map(({ threadId }) => ({
+        groupId,
+        thread: { environmentId, threadId },
+        relation: "member",
+      })),
+    );
+    assert.deepEqual(
+      groups.map(({ leadThread }) => leadThread),
+      [memberships.toSorted((left, right) => left.order - right.order)[0]!.thread],
+    );
   }).pipe(Effect.provide(harness.layer));
 });
 
