@@ -147,6 +147,10 @@
       // React Native codegen discovers component specifications by filename.
       "entry": ["src/*NativeComponent.ts!"],
     },
+    // Native modules without tests of their own; the config guards a test that is run there directly.
+    "apps/mobile/modules/{weave-review-diff,weave-terminal}": {
+      "entry": ["vite.config.ts"],
+    },
     "infra/task-cache": {
       "ignore": ["vendor/**"],
       // The bootstrap and Vite+ hook are loaded by shell/package configuration.
