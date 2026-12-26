@@ -9,6 +9,10 @@ declare module "vite-plus/test/browser" {
     resetPointer: () => Promise<void>;
     /** Defined in vite.config.ts. Closes the tabs tests opened and returns their addresses. */
     closeOpenedTabs: () => Promise<string[]>;
+    /** Defined in vite.config.ts. Listens on 127.0.0.1 over TCP and UDP and returns the port. */
+    openLocalListener: () => Promise<number>;
+    /** Defined in vite.config.ts. Closes the listener and returns the request line of each connection. */
+    closeLocalListener: () => Promise<string[]>;
   }
 }
 
