@@ -14394,21 +14394,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
 
-    it.effect("refuses to rewind a turn whose message carries a numbered origin", () =>
-      Effect.gen(function* () {
-        // Replies resolve n="1" against the continuation's own messages, not this resent one.
-        const prompt = `<weave_origin n="1" from="thread" title="Parent">An agent, not the user.</weave_origin>\n\n${rewindPrompt}`;
-        const { rewind, delivered, awaitItem } = yield* runRewind({
-          scenario: "codex-context-rewind-numbered-origin",
-          prompt,
-          entries: [...preamble([{ type: "text", text: prompt }]), lookup(70_000)],
-        });
-        yield* awaitItem("lookup");
-        assert.equal(refusalOf(yield* rewind()), "message_not_rebuildable");
-        assert.isEmpty(delivered);
-      }).pipe(Effect.scoped, Effect.provide(layer)),
-    );
-
     it.effect.each([
       { target: "before-rewind", reverted: "native-c", app: "abc", native: "ca", limit: 2, to: 0 },
       { target: "rewound-turn", reverted: "native-c", app: "abc", native: "c", limit: 1, to: 1 },

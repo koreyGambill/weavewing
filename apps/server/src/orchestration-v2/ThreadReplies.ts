@@ -2,6 +2,7 @@ import {
   isReactionOnlyAssistantText,
   numberedTurnOrigins,
   parseAssistantReactions,
+  turnInputMessageIds,
 } from "@weave/shared/messageReactions";
 import { senderParent } from "./senderParent.ts";
 import {
@@ -168,7 +169,8 @@ const make = Effect.gen(function* () {
     request: ThreadReplyRequest,
     run: OrchestrationV2Run,
   ) {
-    const ids = run.inputMessageIds ?? [run.userMessageId];
+    const { runs } = yield* threads.getThreadRecords(request.targetThreadId, ["runs"]);
+    const ids = turnInputMessageIds(run, runs);
     const { messages } = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
       messageIds: ids,
     });

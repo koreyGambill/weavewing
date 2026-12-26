@@ -67,6 +67,8 @@ interface World {
   peerCall?: PeerMcpClient.PeerMcpClient["Service"]["call"];
   /** The turn's input messages from other threads, numbered in this order. */
   numbered?: readonly MessageId[];
+  /** The target thread's runs, where a reply reads them. */
+  runs?: readonly OrchestrationV2Run[];
   /** Replaces the wait for an undelivered steer. */
   awaitSteer?: Effect.Effect<void>;
 }
@@ -120,6 +122,7 @@ const threadsFor = (
                 ),
               ]
             : [],
+        runs: world.runs ?? [],
         turnItems: [],
         providerTurns: [],
       })) as never,
@@ -687,6 +690,39 @@ describe("ThreadReplies", () => {
           messageRunId: RunId.make("run:replies:steered"),
           targetDeleted: false,
           numbered: [first, request.messageId],
+          answerText: `[react ${reactions}]\n\nThe build is installed.`,
+        });
+        expect(silent).toBe(closes);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect.each([
+    { reactions: "1:ack", closes: true },
+    { reactions: "2:ack", closes: false },
+  ])(
+    "[react $reactions] after a context rewind closes the request the turn read first: $closes",
+    ({ closes, reactions }) =>
+      Effect.gen(function* () {
+        yield* admit;
+        const summary = MessageId.make("message:replies:summary");
+        const rewound = {
+          ...run("run:replies:rewound", "completed"),
+          userMessageId: request.messageId,
+        };
+        const silent = yield* closedWithoutReply({
+          waits: [
+            {
+              ends: {
+                ...run("run:replies:steered", "completed"),
+                userMessageId: summary,
+                contextRewindOfRunId: rewound.id,
+              },
+            },
+          ],
+          runs: [rewound],
+          messageRunId: rewound.id,
+          targetDeleted: false,
+          numbered: [request.messageId, summary],
           answerText: `[react ${reactions}]\n\nThe build is installed.`,
         });
         expect(silent).toBe(closes);

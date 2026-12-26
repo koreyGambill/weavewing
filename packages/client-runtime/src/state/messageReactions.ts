@@ -4,7 +4,11 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@weave/contracts";
-import { numberedTurnOrigins, parseAssistantReactions } from "@weave/shared/messageReactions";
+import {
+  numberedTurnOrigins,
+  parseAssistantReactions,
+  turnInputMessageIds,
+} from "@weave/shared/messageReactions";
 import { outgoingWeaveMessage } from "../weaveToolSummary.ts";
 
 export interface InputMessageReaction {
@@ -16,7 +20,13 @@ export interface InputMessageReaction {
 type InputMessage = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
 type MessageRun = Pick<
   OrchestrationV2Run,
-  "id" | "rootNodeId" | "inputMessageIds" | "userMessageId" | "status" | "mergedIntoRunId"
+  | "id"
+  | "rootNodeId"
+  | "inputMessageIds"
+  | "userMessageId"
+  | "status"
+  | "mergedIntoRunId"
+  | "contextRewindOfRunId"
 >;
 
 export interface MessageRow {
@@ -46,6 +56,8 @@ export function buildMessageRows(
   }
   const roots = new Map(nodes.map((node) => [node.id, node.rootNodeId]));
   const reactions = new Map<MessageId, InputMessageReaction>();
+  // A turn that goes on after a context rewind closes in its last run.
+  const rewound = new Set(runs.map((run) => run.contextRewindOfRunId));
   for (const run of runs) {
     if (run.mergedIntoRunId !== undefined) continue;
     const runItems = byRun.get(run.id) ?? [];
@@ -53,6 +65,7 @@ export function buildMessageRows(
       .filter(
         (item) =>
           run.status === "completed" &&
+          !rewound.has(run.id) &&
           item.type === "assistant_message" &&
           !item.streaming &&
           (item.nodeId === null ||
@@ -60,11 +73,7 @@ export function buildMessageRows(
             roots.get(item.nodeId) === run.rootNodeId),
       )
       .sort((a, b) => b.ordinal - a.ordinal)[0];
-    const initialIds = run.inputMessageIds?.length
-      ? run.inputMessageIds
-      : run.userMessageId
-        ? [run.userMessageId]
-        : [];
+    const initialIds = turnInputMessageIds(run, runs);
     const inputIds = [
       ...new Set([
         ...initialIds,
@@ -113,7 +122,7 @@ export function buildMessageRows(
             : hasBody
               ? "Told you"
               : null;
-      if (label)
+      if (label && reactions.get(message.messageId)?.kind !== "replied")
         reactions.set(message.messageId, {
           kind: label === "Replied" ? "replied" : label === "Handled" ? "ack" : "info",
           label,

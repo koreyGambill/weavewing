@@ -1649,10 +1649,6 @@ const CODEX_DIRECT_ONLY_WEAVE_TOOLS = [
 // Steer inputs a rewind will hold in memory to resend; a turn steered more often cannot rewind.
 const CODEX_REWIND_MAX_STEER_INPUTS = 32;
 
-// A rendered `<weave_origin n="…">` header: replies resolve its number against the continuation's
-// own messages, so a resent copy would point a reply at the wrong one.
-const NUMBERED_TURN_ORIGIN = '<weave_origin n="';
-
 // Items that are not tool calls; every other item a turn completes is one a rewind removes.
 const CODEX_NON_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
   "userMessage",
@@ -8798,9 +8794,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   if (
                     record.sentInput === undefined ||
                     record.sentInput.length === 0 ||
-                    [...record.sentInput, ...record.steerInputs].some(
-                      (item) => item.type === "text" && item.text.includes(NUMBERED_TURN_ORIGIN),
-                    ) ||
                     continuedRuns.has(turn.providerTurnId) ||
                     goalActivations.has(nativeThreadId) ||
                     goalsByNativeThread.get(nativeThreadId)?.status === "active"

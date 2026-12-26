@@ -30,6 +30,7 @@ import * as Stream from "effect/Stream";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { resolveThreadReplyTo } from "../mcp/threadReplyTo.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CodexAdapterV2 from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -257,6 +258,7 @@ const runRewindScenario = Effect.gen(function* () {
     const dispatchMessage = (input: {
       readonly id: string;
       readonly text: string;
+      readonly fromAgent?: boolean;
       readonly dispatchMode: Extract<
         OrchestrationV2Command,
         { readonly type: "message.dispatch" }
@@ -265,15 +267,22 @@ const runRewindScenario = Effect.gen(function* () {
     }) =>
       orchestrator.dispatch({
         type: "message.dispatch",
-        origin: { kind: "user" },
+        origin: input.fromAgent
+          ? {
+              kind: "thread",
+              event: "message",
+              threadId: ThreadId.make("thread:lead"),
+              title: "Lead",
+            }
+          : { kind: "user" },
         commandId: CommandId.make(input.id),
         threadId,
         messageId: MessageId.make(input.id),
         text: input.text,
         attachments: input.attachments ?? [],
         dispatchMode: input.dispatchMode,
-        createdBy: "user",
-        creationSource: "web",
+        createdBy: input.fromAgent ? "agent" : "user",
+        creationSource: input.fromAgent ? "server" : "web",
       });
 
     yield* orchestrator.dispatch({
@@ -296,6 +305,7 @@ const runRewindScenario = Effect.gen(function* () {
     yield* dispatchMessage({
       id: "first",
       text: prompt,
+      fromAgent: true,
       attachments: [attachment],
       dispatchMode: { type: "start_immediately" },
     });
@@ -372,7 +382,10 @@ const runRewindScenario = Effect.gen(function* () {
     yield* worker.drain();
     yield* Fiber.join(continuationStarted);
     const after = yield* orchestrator.getThreadProjection(threadId);
-    return { rewound, queued, after, parent, requests: codex.requests, rewoundTurn };
+    const repliesTo = yield* Effect.forEach([1, 2], (n) =>
+      resolveThreadReplyTo(threads, threadId, n),
+    );
+    return { repliesTo, rewound, queued, after, parent, requests: codex.requests, rewoundTurn };
   }).pipe(
     Effect.provide(
       ProviderReplayHarness.layerWithRegistry(
@@ -397,7 +410,8 @@ it.effect(
   "reverts the rewound Codex turn and resends its message, image and steer before the summary",
   () =>
     Effect.gen(function* () {
-      const { rewound, queued, after, parent, requests, rewoundTurn } = yield* runRewindScenario;
+      const { rewound, queued, after, parent, requests, rewoundTurn, repliesTo } =
+        yield* runRewindScenario;
       assert.equal(rewound._tag, "Success");
 
       // The late steer was declined and queued behind the continuation, each in its own run.
@@ -436,5 +450,10 @@ it.effect(
       assert.include(note, summary);
       assert.lengthOf(resent, sent.length + 2);
       assert.notInclude(JSON.stringify(resent), lateSteer);
+
+      // The resent message keeps its number, and a reply to that number still reaches it.
+      assert.match(String(resent[0]?.text), /<weave_origin n="1" from="thread"/);
+      assert.match(note, /^<weave_origin n="2" from="system"/);
+      assert.deepEqual(repliesTo, [MessageId.make("first"), continuation!.userMessageId]);
     }),
 );

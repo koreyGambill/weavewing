@@ -1,4 +1,4 @@
-import type { TurnOrigin } from "@weave/contracts";
+import type { MessageId, OrchestrationV2Run, TurnOrigin } from "@weave/contracts";
 
 export type MessageReaction = "ack";
 
@@ -42,6 +42,28 @@ export function isReactionOnlyAssistantText(text: string, streaming = false): bo
   if (streaming && /^\s*\[(?:r|re|rea|reac|react(?:[ \t]+[^\]\r\n]*)?)?$/.test(text)) return true;
   const parsed = parseAssistantReactions(text);
   return text.trim().length > 0 && parsed.body.length === 0;
+}
+
+/**
+ * The messages a turn has read, in delivery order. A turn goes on in a new run after its agent
+ * rewinds its context, and the messages of the runs before keep their numbers there.
+ */
+export function turnInputMessageIds<
+  Run extends Pick<
+    OrchestrationV2Run,
+    "id" | "userMessageId" | "inputMessageIds" | "contextRewindOfRunId"
+  >,
+>(run: Run, runs: ReadonlyArray<Run>): ReadonlyArray<MessageId> {
+  const chain = [run];
+  for (let source = run.contextRewindOfRunId; source !== undefined;) {
+    const previous = runs.find(({ id }) => id === source);
+    if (previous === undefined || chain.includes(previous)) break;
+    chain.unshift(previous);
+    source = previous.contextRewindOfRunId;
+  }
+  return chain.flatMap(({ inputMessageIds, userMessageId }) =>
+    inputMessageIds?.length ? inputMessageIds : [userMessageId],
+  );
 }
 
 /** Assigns rendered origins their turn-local indexes in delivery order. */

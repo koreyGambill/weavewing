@@ -10141,6 +10141,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         checkpointId: null,
         contextHandoffId: null,
         ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
+        ...(activeRun !== undefined &&
+        command.senderThreadId === command.threadId &&
+        isContextRewindContinuation(command.origin)
+          ? { contextRewindOfRunId: activeRun.id }
+          : {}),
         ...(command.restartContinuationOfRunId === undefined
           ? {}
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),

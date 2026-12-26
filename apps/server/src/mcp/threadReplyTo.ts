@@ -1,5 +1,5 @@
 import { OrchestratorMcpFailure, type ThreadId } from "@weave/contracts";
-import { numberedTurnOrigins } from "@weave/shared/messageReactions";
+import { numberedTurnOrigins, turnInputMessageIds } from "@weave/shared/messageReactions";
 import * as Effect from "effect/Effect";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -22,7 +22,7 @@ export const resolveThreadReplyTo = Effect.fn("Mcp.resolveThreadReplyTo")(functi
     .pipe(Effect.mapError(unavailable));
   const run = ThreadManagement.latestActiveRun(projection);
   if (run === undefined) return yield* unknown;
-  const ids = run.inputMessageIds ?? [run.userMessageId];
+  const ids = turnInputMessageIds(run, projection.runs);
   const { messages } = yield* threads
     .getThreadRecords(threadId, ["messages"], { messageIds: ids })
     .pipe(Effect.mapError(unavailable));

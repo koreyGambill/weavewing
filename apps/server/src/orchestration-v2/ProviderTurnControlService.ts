@@ -4,7 +4,7 @@ import { projectComposerContextForProvider } from "@weave/shared/composerContext
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
-import { numberedTurnOrigins } from "@weave/shared/messageReactions";
+import { numberedTurnOrigins, turnInputMessageIds } from "@weave/shared/messageReactions";
 import { waitingApprovals } from "@weave/shared/waitingApprovals";
 import {
   MessageId,
@@ -458,7 +458,11 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
-          const inputMessageIds = run.inputMessageIds ?? [run.userMessageId];
+          const runs =
+            run.contextRewindOfRunId === undefined
+              ? []
+              : (yield* projections.getThreadRecords(input.threadId, ["runs"])).runs;
+          const inputMessageIds = turnInputMessageIds(run, runs);
           const inputMessages = yield* projections.getMessagesById(input.threadId, inputMessageIds);
           const originIndex = numberedTurnOrigins(
             inputMessageIds.flatMap((id) => {

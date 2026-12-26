@@ -726,13 +726,19 @@ export function latestRun(
   return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
 
-function latestRestartContinuation(
+/** The run in which the turn of `run` goes on after a restart or a context rewind. */
+function latestContinuation(
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: OrchestrationV2Run,
 ): OrchestrationV2Run {
   let current = run;
   for (let hops = 0; hops < runs.length; hops++) {
-    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    const next = runs.find(
+      (candidate) =>
+        candidate.restartContinuationOfRunId === current.id ||
+        // Stopping the turn that rewound ends it; its continuation waits for the user to resume.
+        (candidate.contextRewindOfRunId === current.id && current.status === "completed"),
+    );
     if (next === undefined) break;
     current = next;
   }
@@ -1316,7 +1322,7 @@ const make = Effect.gen(function* () {
           threadId: input.threadId,
           runId: selectedRun.id,
         });
-      const run = latestRestartContinuation(records.runs, original);
+      const run = latestContinuation(records.runs, original);
       awaitedRunId = run.id;
       const continuationPending =
         isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
@@ -1391,6 +1397,7 @@ const make = Effect.gen(function* () {
               event.type === "thread.deleted" ||
               (event.type === "run.updated" &&
                 (event.payload.id === selectedRun.id ||
+                  event.payload.contextRewindOfRunId !== undefined ||
                   event.payload.restartContinuationOfRunId !== undefined))
             );
           const before = pending.size;

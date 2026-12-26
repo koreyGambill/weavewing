@@ -1162,6 +1162,8 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The provider finished and the turn-end checkpoint is still being captured. */
   checkpointPending: Schema.optionalKey(Schema.Literal(true)),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
+  /** The run whose agent rewound its context, which this one goes on with: the two are one turn. */
+  contextRewindOfRunId: Schema.optional(RunId),
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),

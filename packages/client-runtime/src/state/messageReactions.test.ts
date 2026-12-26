@@ -130,6 +130,37 @@ describe("inputMessageReactions", () => {
     ).toBe(0);
   });
 
+  it("answers a rewound turn's messages from the run it goes on in", () => {
+    const first = incoming("first");
+    const second = incoming("second");
+    const summary = {
+      ...incoming("summary", { kind: "system", event: "context rewind" }),
+      runId: RunId.make("continued"),
+    };
+    const runs = [
+      { ...run, inputMessageIds: [first.messageId, second.messageId] },
+      {
+        ...run,
+        id: summary.runId,
+        userMessageId: summary.messageId,
+        contextRewindOfRunId: run.id,
+      },
+    ];
+    const items = [first, second, final("Reading the logs first."), summary];
+    expect(inputMessageReactions(runs, items).size).toBe(0);
+    const closing = {
+      ...final("[react 1:ack 3:ack]\nThe build is red."),
+      id: TurnItemId.make("closing"),
+      runId: summary.runId,
+    };
+    const reactions = inputMessageReactions(runs, [...items, closing]);
+    expect([...reactions].map(([id, { label }]) => [id, label])).toEqual([
+      ["first", "Handled"],
+      ["second", "Told you"],
+      ["summary", "Handled"],
+    ]);
+  });
+
   it("derives replies only from successful explicit sends in the same run", () => {
     const message = incoming("first");
     const reply = final("");
