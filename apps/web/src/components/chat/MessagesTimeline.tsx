@@ -747,14 +747,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const endRowHoldAtEnd = useStableCallback(() => {
     const hold = rowHoldRef.current;
-    const list = listRef.current;
-    const viewport: HTMLElement | null = list?.getScrollableNode() ?? null;
-    if (hold?.thread !== listIdentityKey || !viewport) return;
-    const { scrollHeight, clientHeight, scrollTop } = viewport;
+    const state = listRef.current?.getState();
+    if (hold?.thread !== listIdentityKey || !state) return;
     // A row that opened by a few pixels must stay put, so only a closed one gets the usual leeway.
-    const atEnd = hold.closed
-      ? resolveTimelineIsAtEnd(list?.getState())
-      : scrollHeight - clientHeight - scrollTop <= 1;
+    // Asks the list, because the page is still taller for some frames after a row shrinks.
+    const atEnd = hold.closed ? resolveTimelineIsAtEnd(state) : state.distanceFromEnd <= 1;
     if (atEnd) endRowHold();
   });
   const endRowHoldCheck = () => {
