@@ -1065,6 +1065,9 @@ it.effect("shares one stream and sends a goal's closure and reopening through th
         "group.set-status",
       ]);
       expect(app.appRouter.state.location.search).toMatchObject({ focusGoal: fixture.firstId });
+      await expect.element(goalsButton()).toHaveAccessibleName("Goals: 2 goals");
+      await goalAction("First goal", "Drop");
+      await expect.element(goalsButton()).toHaveAccessibleName("Goals: 1 goal");
     });
   }),
 );
