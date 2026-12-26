@@ -316,12 +316,13 @@ export function useThreadListActions(): {
   const settleThread = async (thread: EnvironmentThreadShell) => {
     const key = scopedThreadKey(thread.environmentId, thread.id);
     const plan = ThreadUndo.planThreadUndo("settle", thread);
-    let claim: ReturnType<typeof ThreadUndo.begin> | undefined;
+    const undo: { claim?: ReturnType<typeof ThreadUndo.begin> } = {};
     const succeeded = await executeAction("settle", thread, () => {
       ThreadUndo.invalidate("pin", key);
       ThreadUndo.invalidate("snooze", key);
-      claim = ThreadUndo.begin("settle", key);
+      undo.claim = ThreadUndo.begin("settle", key);
     });
+    const { claim } = undo;
     if (claim) {
       if (succeeded) offerUndo(thread, "Settled", claim, plan);
       else claim.finish();

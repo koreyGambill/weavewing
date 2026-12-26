@@ -51,7 +51,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- presents the native file preview and dismisses it on cleanup
   useEffect(() => {
-    let canceled = false;
+    const controller = new AbortController();
     let presentation: Promise<void>;
     // Images hand over before every URL resolves; other files must download first so Quick Look can refuse them.
     if (presented.kind === "image") {
@@ -76,13 +76,13 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
     onPresent(() => NativeControls.isFilePreviewFinished(identifier));
     void presentation
       .catch((error: unknown) => {
-        if (!canceled) onOpenError(error);
+        if (!controller.signal.aborted) onOpenError(error);
       })
       .finally(() => {
-        if (!canceled) onRequestClose();
+        if (!controller.signal.aborted) onRequestClose();
       });
     return () => {
-      canceled = true;
+      controller.abort();
       void NativeControls.dismissFile(identifier).catch(() => undefined);
     };
   }, [presented, identifier]);
