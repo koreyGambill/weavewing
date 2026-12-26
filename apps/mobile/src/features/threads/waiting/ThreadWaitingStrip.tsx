@@ -423,7 +423,8 @@ function WaitingSheet(
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           automaticallyAdjustKeyboardInsets
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode="interactive"
           contentContainerStyle={{
             gap: 12,
             paddingHorizontal: 16,
@@ -717,7 +718,8 @@ function WaitingSheet(
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           automaticallyAdjustKeyboardInsets
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode="interactive"
           contentContainerStyle={{
             gap: 12,
             paddingHorizontal: 16,
