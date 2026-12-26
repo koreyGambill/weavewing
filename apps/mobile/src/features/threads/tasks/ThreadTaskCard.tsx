@@ -26,6 +26,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
 import { classifyChecklistError, isClosedChecklistItem } from "../checklist/checklist.logic";
 import { QuestionText } from "../PendingUserInputCard";
+import { claimTaskWrite, useTaskWriting } from "./taskWrites";
 import {
   addWaitingItemDiscuss,
   removeWaitingItemDiscuss,
@@ -68,6 +69,27 @@ function TaskField(props: { readonly label: string; readonly children: ReactNode
 
 const isUserTask = (item: ListItem): item is UserTask =>
   item.owner === "you" && item.ref !== undefined;
+
+function ReasonInput(props: {
+  readonly label: string;
+  readonly placeholder: string;
+  readonly value: string;
+  readonly editable: boolean;
+  readonly onChange: (value: string) => void;
+}) {
+  return (
+    <TextInput
+      accessibilityLabel={props.label}
+      placeholder={props.placeholder}
+      value={props.value}
+      maxLength={LIST_ITEM_NOTE_MAX_LENGTH}
+      multiline
+      editable={props.editable}
+      className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
+      onChangeText={props.onChange}
+    />
+  );
+}
 
 interface TaskPlaceProps {
   readonly threadRef: ScopedThreadRef;
@@ -145,10 +167,13 @@ export function ThreadTaskCard(
   const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
   const update = useAtomCommand(updateThreadChecklist, { reportFailure: false });
   const inComposer = useWaitingItemKeysInComposer(draftKey, "task").has(task.id);
-  const [busy, setBusy] = useState(false);
+  const writeKey = `${draftKey}:${task.id}`;
+  const busy = useTaskWriting(writeKey);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
+  // Asked for before the write, since a dismissed task leaves the list it was opened from.
+  const [dismissing, setDismissing] = useState<string | null>(null);
   const waiting = !isClosedChecklistItem(task);
   const usable = canAct && !busy;
   const status = taskCardStatus(task, inComposer);
@@ -164,7 +189,8 @@ export function ThreadTaskCard(
     readonly state?: "open" | "done" | "dropped";
     readonly note?: string;
   }) => {
-    setBusy(true);
+    const settled = claimTaskWrite(writeKey, props.revision);
+    if (settled === null) return false;
     setError(null);
     const result = await update({
       environmentId,
@@ -174,7 +200,7 @@ export function ThreadTaskCard(
         changes: [{ id: task.id, ...change }],
       },
     });
-    setBusy(false);
+    settled(result._tag === "Success");
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       const { kind, message } = classifyChecklistError(
@@ -191,9 +217,15 @@ export function ThreadTaskCard(
     }
     return false;
   };
-  const settle = async (state: "done" | "dropped") => {
-    // Only once the server took it: a refused write leaves the task open with its draft intact.
-    if (await write({ state })) removeWaitingItemDiscuss(draftKey, "task", task.id);
+  // Only once the server took it: a refused write leaves the task open with its draft intact.
+  const complete = async () => {
+    if (await write({ state: "done" })) removeWaitingItemDiscuss(draftKey, "task", task.id);
+  };
+  const dismiss = async () => {
+    const why = dismissing?.trim() ?? "";
+    if (!(await write({ state: "dropped", ...(why === "" ? {} : { note: why }) }))) return;
+    setDismissing(null);
+    removeWaitingItemDiscuss(draftKey, "task", task.id);
   };
   const reopen = () => {
     setExpanded(false);
@@ -308,15 +340,12 @@ export function ThreadTaskCard(
         ) : null}
         {expanded && reason !== null ? (
           <View className="gap-2">
-            <TextInput
-              accessibilityLabel={`Why ${task.ref} was dismissed`}
+            <ReasonInput
+              label={`Why ${task.ref} was dismissed`}
               placeholder="Why you dismissed it"
               value={reason}
-              maxLength={LIST_ITEM_NOTE_MAX_LENGTH}
-              multiline
               editable={!busy}
-              className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
-              onChangeText={setReason}
+              onChange={setReason}
             />
             <View className="flex-row flex-wrap justify-end gap-2">
               <Button
@@ -362,37 +391,67 @@ export function ThreadTaskCard(
         )}
       </View>
       {body}
-      <View className="flex-row flex-wrap justify-end gap-2">
-        <Button
-          label="Dismiss"
-          size="compact"
-          accessibilityLabel={`Dismiss ${task.ref}`}
-          accessibilityHint="Cancels this task. The agent hears with your next message."
-          disabled={!usable}
-          onPress={() => void settle("dropped")}
-        />
-        <Button
-          label={inComposer ? "Don't discuss" : "Discuss"}
-          size="compact"
-          accessibilityLabel={
-            inComposer ? `Remove ${task.ref} from your message` : `Discuss ${task.ref}`
-          }
-          accessibilityHint={
-            inComposer ? undefined : "Puts a reference to this task in your message."
-          }
-          disabled={!canAct || !draftsLoaded}
-          onPress={discuss}
-        />
-        <Button
-          label="Done"
-          tone="primary"
-          size="compact"
-          accessibilityLabel={`Done: ${task.ref}`}
-          accessibilityHint="You did it. The agent hears with your next message."
-          disabled={!usable}
-          onPress={() => void settle("done")}
-        />
-      </View>
+      {dismissing !== null ? (
+        <View className="gap-2">
+          <ReasonInput
+            label={`Why you are dismissing ${task.ref}`}
+            placeholder="Why? (optional)"
+            value={dismissing}
+            editable={!busy}
+            onChange={setDismissing}
+          />
+          <View className="flex-row flex-wrap justify-end gap-2">
+            <Button
+              label="Back"
+              size="compact"
+              accessibilityLabel={`Keep ${task.ref} open`}
+              disabled={busy}
+              onPress={() => setDismissing(null)}
+            />
+            <Button
+              label="Dismiss task"
+              tone="primary"
+              size="compact"
+              accessibilityLabel={`Dismiss ${task.ref} now`}
+              accessibilityHint="Cancels this task. The agent hears with your next message."
+              disabled={!usable}
+              onPress={() => void dismiss()}
+            />
+          </View>
+        </View>
+      ) : (
+        <View className="flex-row flex-wrap justify-end gap-2">
+          <Button
+            label="Dismiss"
+            size="compact"
+            accessibilityLabel={`Dismiss ${task.ref}`}
+            accessibilityHint="Asks why first; you can leave that empty."
+            disabled={!usable}
+            onPress={() => setDismissing("")}
+          />
+          <Button
+            label={inComposer ? "Don't discuss" : "Discuss"}
+            size="compact"
+            accessibilityLabel={
+              inComposer ? `Remove ${task.ref} from your message` : `Discuss ${task.ref}`
+            }
+            accessibilityHint={
+              inComposer ? undefined : "Puts a reference to this task in your message."
+            }
+            disabled={!canAct || !draftsLoaded}
+            onPress={discuss}
+          />
+          <Button
+            label="Done"
+            tone="primary"
+            size="compact"
+            accessibilityLabel={`Done: ${task.ref}`}
+            accessibilityHint="You did it. The agent hears with your next message."
+            disabled={!usable}
+            onPress={() => void complete()}
+          />
+        </View>
+      )}
       {footnotes}
     </View>
   );
