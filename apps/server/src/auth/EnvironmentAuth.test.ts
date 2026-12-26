@@ -798,6 +798,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const sessions = yield* SessionStore.SessionStore;
           const expiring = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
           const revoked = yield* serverAuth.issueSession();
+          yield* TestClock.adjust(Duration.minutes(1));
           yield* sessions.revoke(revoked.sessionId);
           yield* TestClock.adjust(Duration.minutes(10));
           const fromAddress = (token: string, remoteAddress: string) =>
@@ -834,7 +835,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         const sessions = yield* SessionStore.SessionStore;
         const expiring = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
         const revoked = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
-        yield* sessions.revoke(revoked.sessionId);
         const removed = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
         const sql = yield* SqlClient.SqlClient;
         yield* sql`DELETE FROM auth_sessions WHERE session_id = ${removed.sessionId}`;
@@ -853,12 +853,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             .pipe(Effect.map(({ token }) => token));
         const expiringTicket = yield* ticket(expiring.sessionId);
         const revokedTicket = yield* ticket(revoked.sessionId);
+        const sweptUp = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
+        const replaced = yield* serverAuth.issueSession();
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* sessions.revoke(revoked.sessionId);
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* sessions.issue({
+          method: "bearer-access-token",
+          replaceSessionId: replaced.sessionId,
+        });
         const shortTicket = (yield* sessions.issueWebSocketToken(expiring.sessionId)).token;
         // Same session id and an already-past exp, under the genuine token's signature.
         const [payload, signature] = expiring.token.split(".");
         const claims = JSON.parse(Buffer.from(payload ?? "", "base64url").toString("utf8"));
         const forged = `${Buffer.from(JSON.stringify({ ...claims, exp: 1 })).toString("base64url")}.${signature}`;
         yield* TestClock.adjust(Duration.minutes(10));
+        // Expired by now, as when the user signs out every other client.
+        yield* sessions.revoke(sweptUp.sessionId);
 
         const reason = <A, R>(
           effect: Effect.Effect<
@@ -904,6 +915,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             badSignature: yield* http(`${payload}.${"A".repeat(signature?.length ?? 43)}`),
             revoked: yield* http(revoked.token),
             removedRow: yield* http(removed.token),
+            revokedAfterExpiry: yield* http(sweptUp.token),
+            replacedBySignIn: yield* http(replaced.token),
             // The session check runs before the proof check; whether that should hold is open.
             dpopBoundWithoutProof: yield* http(dpopBound.token),
             foreignOriginCookie: yield* reason(
@@ -930,6 +943,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             badSignature: "invalid_credential",
             revoked: "revoked_credential",
             removedRow: "invalid_credential",
+            revokedAfterExpiry: "invalid_credential",
+            replacedBySignIn: "invalid_credential",
             dpopBoundWithoutProof: "expired_credential",
             foreignOriginCookie: "invalid_credential",
           },

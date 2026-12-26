@@ -336,7 +336,7 @@ export class ServerAuthInvalidCredentialError extends Schema.TaggedError<ServerA
     dpopFailureReason: Schema.optionalKey(DpopFailureReason),
     /** Set only when an authentic credential's unrevoked session has expired. */
     credentialExpired: Schema.optionalKey(Schema.Literal(true)),
-    /** Set only when an authentic credential's session was revoked. It still counts as a failure. */
+    /** Set only when someone removed an authentic credential's working session. It still counts as a failure. */
     credentialRevoked: Schema.optionalKey(Schema.Literal(true)),
     /** The session the credential named, once it verified, so a later refusal can be traced to it. */
     sessionId: Schema.optionalKey(AuthSessionId),
@@ -674,8 +674,9 @@ const mapSessionVerificationErrors = <A, R>(
             cause._tag === "WebSocketSessionExpiredError"
               ? { credentialExpired: true as const }
               : {}),
-            ...(cause._tag === "SessionTokenRevokedError" ||
-            cause._tag === "WebSocketSessionRevokedError"
+            ...((cause._tag === "SessionTokenRevokedError" ||
+              cause._tag === "WebSocketSessionRevokedError") &&
+            cause.accessRemoved === true
               ? { credentialRevoked: true as const }
               : {}),
           })
