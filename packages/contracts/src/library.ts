@@ -28,7 +28,7 @@ export const LibraryEntry = Schema.Struct({
   threadId: ThreadId,
   threadTitle: Schema.String,
   glyphSeed: Schema.optional(NonNegativeInt),
-  /** The message that names it. Absent for artifacts and pages: ask `library.place`. */
+  /** The message that names it. Absent for artifacts and pages, whose message is not recorded. */
   messageId: Schema.optional(MessageId),
   /** An artifact's id in its thread. */
   artifactId: Schema.optional(Schema.String),
@@ -41,21 +41,19 @@ export const LibraryEntry = Schema.Struct({
 export type LibraryEntry = typeof LibraryEntry.Type;
 
 export const LibrarySearchResult = Schema.Struct({
-  /** Newest first. */
+  /** Newest first. A request reads only so far back, so a page may hold few entries or none. */
   entries: Schema.Array(LibraryEntry),
+  /** Where the next page goes on; null once everything was searched. */
   nextCursor: Schema.NullOr(Schema.String),
-  /** True while older things are still being read: these entries are right, and asking again finds more. */
+  /** Every match newer than this has been returned; null with `nextCursor`. */
+  reached: Schema.NullOr(IsoDateTime),
+  /**
+   * On a first page, true until everything there is to search has been read: these entries are
+   * right, and only asking for the first page again finds the rest.
+   */
   looking: Schema.Boolean,
 });
 export type LibrarySearchResult = typeof LibrarySearchResult.Type;
-
-/** Where in its thread something made at `at` belongs. */
-export const LibraryPlaceInput = Schema.Struct({ threadId: ThreadId, at: IsoDateTime });
-export type LibraryPlaceInput = typeof LibraryPlaceInput.Type;
-
-/** The last message written by then; null when the thread holds none. */
-export const LibraryPlaceResult = Schema.Struct({ messageId: Schema.NullOr(MessageId) });
-export type LibraryPlaceResult = typeof LibraryPlaceResult.Type;
 
 export class LibraryError extends Schema.TaggedError<LibraryError>()("LibraryError", {
   reason: Schema.Literals(["invalid-cursor", "query"]),

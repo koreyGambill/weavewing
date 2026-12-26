@@ -33,7 +33,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-const PAGE = 30;
+const PAGE = 50;
 const thread = threadWithHistory("library", 1);
 const elsewhere = threadWithHistory("library-elsewhere", 1);
 
@@ -47,17 +47,19 @@ const plan = (n: number): LibraryEntry => ({
   artifactId: `plan-${n}`,
 });
 
-/** Sixty plans in two pages; any typed text answers with one entry named after it. */
+/** A hundred plans in two pages; any typed text answers with one entry named after it. */
 const answer = (input: LibrarySearchInput): LibrarySearchResult =>
   input.query !== undefined
     ? {
         entries: [{ ...plan(0), title: `Found ${input.query}` }],
         nextCursor: null,
+        reached: null,
         looking: false,
       }
     : {
         entries: Array.from({ length: PAGE }, (_, n) => plan(input.cursor ? PAGE + n : n)),
         nextCursor: input.cursor ? null : "second",
+        reached: input.cursor ? null : plan(PAGE - 1).at,
         looking: false,
       };
 
@@ -113,16 +115,19 @@ it("opens another thread's artifact over the list and comes back to the same pla
   const list = results.element();
   list.scrollTop = list.scrollHeight;
   // Nearing the end asks for the second page.
-  const later = results.getByRole("button", { name: "Plan 40", exact: true });
+  const later = results.getByRole("button", { name: "Plan 70", exact: true });
   await expect.element(later).toBeInTheDocument();
   later.element().scrollIntoView({ block: "center" });
   const place = list.scrollTop;
   expect(place).toBeGreaterThan(0);
   await vi.waitFor(() => expect(list.scrollTop).toBe(place));
   await userEvent.click(later);
-  await expect.element(panel.getByText("The body of plan 40")).toBeVisible();
+  await expect.element(panel.getByText("The body of plan 70")).toBeVisible();
 
-  await userEvent.click(panel.getByRole("button", { name: "Back to results" }));
+  const back = panel.getByRole("button", { name: "Back to results" });
+  await expect.element(back).toHaveFocus();
+  await userEvent.click(back);
+  await expect.element(later).toHaveFocus();
   await expect.element(later).toBeInViewport();
   expect(results.element().scrollTop).toBeCloseTo(place, -1);
 });
@@ -155,6 +160,7 @@ it("shows what is there at once and adds what the server finds later by itself",
     return Effect.succeed({
       entries: asked === 1 ? [plan(0)] : [plan(0), plan(1)],
       nextCursor: null,
+      reached: null,
       looking: asked === 1,
     } satisfies LibrarySearchResult);
   });
@@ -165,4 +171,38 @@ it("shows what is there at once and adds what the server finds later by itself",
     .element(panel.getByText("Still looking through older things…"))
     .not.toBeInTheDocument();
   expect(asked).toBe(2);
+});
+
+it("goes on through empty pages until it finds something, and stops when replaced or closed", async () => {
+  const asked: Array<string | undefined> = [];
+  let stopped = 0;
+  const { panel, results, field, fixtures } = await mountSearch((input) => {
+    if (input.query === undefined) return Effect.succeed(answer(input));
+    if (input.query === "endless")
+      return Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (stopped += 1))));
+    asked.push(input.cursor);
+    const n = Number(input.cursor ?? 0);
+    return Effect.succeed({
+      entries: n === 3 ? [{ ...plan(9), title: "Found rare" }] : [],
+      nextCursor: n === 3 ? null : `${n + 1}`,
+      reached: n === 3 ? null : plan(n).at,
+      looking: false,
+    } satisfies LibrarySearchResult);
+  });
+  await using _app = fixtures;
+  await userEvent.fill(field, "rare");
+  await expect.element(results.getByRole("button", { name: "Found rare" })).toBeVisible();
+  expect(asked).toEqual([undefined, "1", "2", "3"]);
+
+  await userEvent.fill(field, "endless");
+  await expect.element(results).toHaveAttribute("aria-busy", "true");
+  await userEvent.fill(field, "rare");
+  await vi.waitFor(() => expect(stopped).toBe(1));
+  // The same words again are a search of their own.
+  await expect.element(results).not.toHaveAttribute("aria-busy");
+
+  await userEvent.fill(field, "endless");
+  await expect.element(results).toHaveAttribute("aria-busy", "true");
+  await userEvent.click(panel.getByRole("tab", { name: "Links", exact: true }).first());
+  await vi.waitFor(() => expect(stopped).toBe(2));
 });

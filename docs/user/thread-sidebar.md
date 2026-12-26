@@ -754,7 +754,8 @@ links of all threads on every connected computer, newest first. Artifacts and pa
 and their thread's name; pictures, files and links by their path or address. Files and links that only
 a subagent or side chat mentioned are left out. A result opens over the list, which keeps your search
 and your place in it. A file from another thread opens the conversation that mentioned it. Use the
-speech bubble on a row to see any result in its conversation. A computer that
+speech bubble on a row to see a picture, file or link where it was mentioned, or to open the thread
+an artifact or page belongs to. A computer that
 is offline or needs an update is named above the results. The phone app does not have this search yet.
 
 ### Marks

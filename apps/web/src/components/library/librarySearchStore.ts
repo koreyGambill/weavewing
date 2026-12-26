@@ -1,7 +1,7 @@
 import {
   addLibraryPage,
   type LibraryPagesByEnvironment,
-  nextLibraryPages,
+  nextLibraryPage,
 } from "@weave/client-runtime/state/library";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import type { EnvironmentId, LibraryKind, LibrarySearchInput } from "@weave/contracts";
@@ -55,7 +55,7 @@ const EMPTY: LibrarySearchState = {
 export const useLibrarySearchStore = create<LibrarySearchState>(() => EMPTY);
 
 export const resetLibrarySearchForTests = () => {
-  search = "";
+  stopLibrarySearch();
   useLibrarySearchStore.setState(EMPTY);
 };
 
@@ -70,18 +70,28 @@ export function openLibrarySearch() {
 /** Waits before asking again while a server still reads older things; the last one repeats. */
 const ASK_AGAIN_MS = [400, 800, 1_600, 5_000];
 
-/** Whether a view shows the search. Nobody else needs it to go on. */
-let shown = false;
+/** Rows to fetch from each environment at a time. */
+export const LIBRARY_PAGE_ROWS = 50;
 
-export function showLibrarySearch() {
-  shown = true;
-  return () => {
-    shown = false;
-  };
+/** One search from its first request to the last; an answer counts only while its run is current. */
+interface Run {
+  readonly key: string;
+  readonly input: LibrarySearchInput;
+  readonly controller: AbortController;
+  /** Environments to be asked again shortly. */
+  readonly timers: Map<EnvironmentId, number>;
 }
 
-/** The search under way; an answer to an earlier one is dropped. */
-let search = "";
+let current: Run | null = null;
+
+/** Ends the requests under way, here and on the servers. What was found stays for the next visit. */
+export function stopLibrarySearch() {
+  if (current === null) return;
+  current.controller.abort();
+  for (const timer of current.timers.values()) window.clearTimeout(timer);
+  current = null;
+  useLibrarySearchStore.setState({ waiting: new Set() });
+}
 
 const searchKey = (query: string, show: LibraryShow) => `${show}\n${query}`;
 
@@ -91,64 +101,72 @@ const without = <A>(set: ReadonlySet<A>, value: A) => {
   return next;
 };
 
-/** Fetches the first page again once more of it may be known, unless the reader has gone past it. */
-function askAgain(
-  key: string,
-  environmentId: EnvironmentId,
-  input: LibrarySearchInput,
-  asked: number,
-) {
-  window.setTimeout(
-    () => {
-      const page = useLibrarySearchStore.getState().pages.get(environmentId);
-      if (shown && search === key && page?.looking === true && page.onlyFirst)
-        void request(key, environmentId, input, asked + 1);
-    },
-    ASK_AGAIN_MS[Math.min(asked, ASK_AGAIN_MS.length - 1)],
-  );
-}
-
+/** Fetches pages until `wanted` rows are here: one request may look far back and find few. */
 async function request(
-  key: string,
+  run: Run,
   environmentId: EnvironmentId,
-  input: LibrarySearchInput,
+  cursor: string | null,
+  wanted: number,
   asked = 0,
-) {
+): Promise<void> {
   useLibrarySearchStore.setState((state) => ({
     waiting: new Set(state.waiting).add(environmentId),
     failed: without(state.failed, environmentId),
   }));
   const result = await executeAtomQuery(
     appAtomRegistry,
-    orchestrationEnvironment.librarySearch({ environmentId, input }),
-    { label: "library search", reportFailure: false, reportDefect: true, refresh: true },
+    orchestrationEnvironment.librarySearch({
+      environmentId,
+      input: { ...run.input, ...(cursor === null ? {} : { cursor }) },
+    }),
+    {
+      label: "library search",
+      reportFailure: false,
+      reportDefect: true,
+      refresh: true,
+      signal: run.controller.signal,
+    },
   );
-  if (search !== key) return;
+  if (run !== current) return;
+  if (result._tag === "Failure") {
+    useLibrarySearchStore.setState((state) => ({
+      waiting: without(state.waiting, environmentId),
+      failed: new Set(state.failed).add(environmentId),
+    }));
+    return;
+  }
+  const page = result.value;
+  const missing = wanted - page.entries.length;
+  const goesOn = !page.looking && page.nextCursor !== null && missing > 0;
   useLibrarySearchStore.setState((state) => ({
-    waiting: without(state.waiting, environmentId),
-    ...(result._tag === "Failure"
-      ? { failed: new Set(state.failed).add(environmentId) }
-      : {
-          answered: key,
-          // The earlier search's rows stay until this one's first answer replaces them.
-          pages: addLibraryPage(
-            state.answered === key ? state.pages : new Map(),
-            environmentId,
-            result.value,
-            input.cursor === undefined,
-          ),
-        }),
+    ...(goesOn ? {} : { waiting: without(state.waiting, environmentId) }),
+    answered: run.key,
+    // The earlier search's rows stay until this one's first answer replaces them.
+    pages: addLibraryPage(
+      state.answered === run.key ? state.pages : new Map(),
+      environmentId,
+      page,
+      cursor === null,
+    ),
   }));
-  if (result._tag === "Success" && result.value.looking && input.cursor === undefined)
-    askAgain(key, environmentId, input, asked);
+  if (goesOn) return request(run, environmentId, page.nextCursor, missing);
+  if (page.looking)
+    run.timers.set(
+      environmentId,
+      window.setTimeout(
+        () => {
+          run.timers.delete(environmentId);
+          void request(run, environmentId, null, LIBRARY_PAGE_ROWS, asked + 1);
+        },
+        ASK_AGAIN_MS[Math.min(asked, ASK_AGAIN_MS.length - 1)],
+      ),
+    );
 }
 
-const inputOf = (query: string, show: LibraryShow): LibrarySearchInput => ({
-  ...(query === "" ? {} : { query }),
-  ...(show === "all" ? {} : { kinds: [show] }),
-});
-
-/** Searches the environments that have not answered this search yet; `again` asks all of them. */
+/**
+ * Searches the environments that have not answered this search yet, and goes on where a stopped
+ * one left off; `again` asks all of them anew.
+ */
 export function searchLibrary(
   query: string,
   show: LibraryShow,
@@ -156,27 +174,39 @@ export function searchLibrary(
   again = false,
 ) {
   const key = searchKey(query, show);
-  if (search !== key || again) {
-    search = key;
+  if (current?.key !== key || again) {
+    stopLibrarySearch();
+    current = {
+      key,
+      input: {
+        ...(query === "" ? {} : { query }),
+        ...(show === "all" ? {} : { kinds: [show] }),
+      },
+      controller: new AbortController(),
+      timers: new Map(),
+    };
     useLibrarySearchStore.setState((state) => ({
-      waiting: new Set(),
       failed: new Set(),
       ...(state.answered === key && !again ? {} : { scrollTop: 0 }),
     }));
   }
+  const run = current;
   const { answered, pages, waiting, failed } = useLibrarySearchStore.getState();
   for (const environmentId of environmentIds) {
-    const has = answered === key && pages.has(environmentId);
-    if (again || !(has || waiting.has(environmentId) || failed.has(environmentId)))
-      void request(key, environmentId, inputOf(query, show));
+    if (waiting.has(environmentId) || failed.has(environmentId) || run.timers.has(environmentId))
+      continue;
+    const found = answered === key && !again ? pages.get(environmentId) : undefined;
+    if (found === undefined || found.looking)
+      void request(run, environmentId, null, LIBRARY_PAGE_ROWS);
+    else if (found.nextCursor !== null && found.entries.length < LIBRARY_PAGE_ROWS)
+      void request(run, environmentId, found.nextCursor, LIBRARY_PAGE_ROWS - found.entries.length);
   }
 }
 
-export function loadMoreLibrary(query: string, show: LibraryShow) {
-  const key = searchKey(query, show);
+export function loadMoreLibrary() {
   const { answered, pages, waiting, failed } = useLibrarySearchStore.getState();
-  if (search !== key || answered !== key) return;
-  for (const { environmentId, cursor } of nextLibraryPages(pages))
-    if (!waiting.has(environmentId) && !failed.has(environmentId))
-      void request(key, environmentId, { ...inputOf(query, show), cursor });
+  if (current === null || answered !== current.key) return;
+  const next = nextLibraryPage(pages);
+  if (next !== null && !waiting.has(next.environmentId) && !failed.has(next.environmentId))
+    void request(current, next.environmentId, next.cursor, LIBRARY_PAGE_ROWS);
 }

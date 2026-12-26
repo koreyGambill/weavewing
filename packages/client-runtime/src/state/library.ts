@@ -8,10 +8,10 @@ export interface LibraryPages {
   readonly entries: ReadonlyArray<ScopedLibraryEntry>;
   /** Null once everything that environment holds is here. */
   readonly nextCursor: string | null;
-  /** Older things are still being read there, so asking again finds more. */
+  /** Everything newer than this is here; null with `nextCursor`. */
+  readonly reached: string | null;
+  /** The first page is unfinished there: it is asked for again before any later one. */
   readonly looking: boolean;
-  /** Whether only the first page is here, which asking again may replace. */
-  readonly onlyFirst: boolean;
 }
 
 /** What each environment has answered for one search. */
@@ -34,39 +34,59 @@ export function addLibraryPage(
         .map((entry) => ({ ...entry, environmentId })),
     ],
     nextCursor: result.nextCursor,
+    reached: result.reached,
     looking: result.looking,
-    onlyFirst: first,
   });
 }
 
-/** The oldest time an unfinished environment has reached. Below it, its next page may add rows. */
-function reachedTime(pages: LibraryPagesByEnvironment) {
-  let reached = "";
-  for (const { entries, nextCursor } of pages.values()) {
-    const last = entries.at(-1)?.at;
-    if (nextCursor !== null && last !== undefined && last > reached) reached = last;
-  }
-  return reached;
+interface Place {
+  readonly at: string;
+  readonly environmentId: EnvironmentId;
 }
+
+/**
+ * The list's one order: newest first, then by environment. Within an environment, entries of the
+ * same time keep the order it gave them.
+ */
+const inOrder = (left: Place, right: Place) =>
+  left.at !== right.at
+    ? left.at < right.at
+      ? 1
+      : -1
+    : left.environmentId < right.environmentId
+      ? -1
+      : left.environmentId > right.environmentId
+        ? 1
+        : 0;
+
+/** Where the list ends for now: past it, this environment's next page may add rows. */
+const listEnd = (pages: LibraryPagesByEnvironment) =>
+  [...pages]
+    .flatMap(([environmentId, { reached, nextCursor, looking }]) =>
+      reached === null || nextCursor === null
+        ? []
+        : [{ at: reached, environmentId, cursor: nextCursor, looking }],
+    )
+    .sort(inOrder)
+    .at(0);
 
 /** One list over every environment, newest first, that later pages only ever extend. */
 export function visibleLibraryEntries(
   pages: LibraryPagesByEnvironment,
 ): ReadonlyArray<ScopedLibraryEntry> {
-  const reached = reachedTime(pages);
+  const end = listEnd(pages);
   return [...pages.values()]
-    .flatMap(({ entries }) => entries.filter((entry) => entry.at >= reached))
-    .sort((left, right) => (left.at < right.at ? 1 : left.at > right.at ? -1 : 0));
+    .flatMap(({ entries }) => entries)
+    .filter((entry) => end === undefined || inOrder(entry, end) <= 0)
+    .sort(inOrder);
 }
 
-/** The environments whose next page the list needs before it can go on. */
-export function nextLibraryPages(
+/** The next page the list needs before it can go on, unless its environment has to finish the first. */
+export function nextLibraryPage(
   pages: LibraryPagesByEnvironment,
-): ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly cursor: string }> {
-  const reached = reachedTime(pages);
-  return [...pages].flatMap(([environmentId, { entries, nextCursor }]) =>
-    nextCursor !== null && (entries.at(-1)?.at ?? reached) >= reached
-      ? [{ environmentId, cursor: nextCursor }]
-      : [],
-  );
+): { readonly environmentId: EnvironmentId; readonly cursor: string } | null {
+  const end = listEnd(pages);
+  return end === undefined || end.looking
+    ? null
+    : { environmentId: end.environmentId, cursor: end.cursor };
 }

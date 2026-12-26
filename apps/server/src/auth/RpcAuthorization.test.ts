@@ -74,7 +74,6 @@ describe("RPC authorization scopes", () => {
       WS_METHODS.linksSearch,
       WS_METHODS.linksOccurrences,
       WS_METHODS.librarySearch,
-      WS_METHODS.libraryPlace,
     ])
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
     expect(requiredScopeForRpcMethod(WS_METHODS.threadDefaultContextItem)).toBe(

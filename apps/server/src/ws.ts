@@ -3380,7 +3380,6 @@ export const layerWsRpc = (
         [WS_METHODS.linksSearch]: (input) => linkIndex.search(input),
         [WS_METHODS.linksOccurrences]: (input) => linkIndex.occurrences(input),
         [WS_METHODS.librarySearch]: (input) => library.search(input),
-        [WS_METHODS.libraryPlace]: (input) => library.place(input),
         [WS_METHODS.threadInsightsGet]: (input) => threadInsights.get(input),
         [WS_METHODS.threadContextGet]: (input) => contextRecords.get(input),
         [WS_METHODS.threadDefaultContextGet]: (input) => defaultContext.preview(input),

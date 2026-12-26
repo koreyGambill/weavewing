@@ -3,10 +3,9 @@ import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   type ScopedLibraryEntry,
-  nextLibraryPages,
+  nextLibraryPage,
   visibleLibraryEntries,
 } from "@weave/client-runtime/state/library";
-import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import { EnvironmentId, type LibraryKind, type ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { HTML_RENDER_COLUMN_WIDTH } from "@weave/shared/htmlRender";
 import {
@@ -32,7 +31,6 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { environmentConnected, useEnvironments } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useDebouncedValue } from "../../state/queries";
-import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { useRevealFlagSource } from "../flags/threadFlags-web-state";
@@ -47,10 +45,11 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
+  LIBRARY_PAGE_ROWS,
   type LibraryShow,
   loadMoreLibrary,
   searchLibrary,
-  showLibrarySearch,
+  stopLibrarySearch,
   useLibrarySearchStore,
 } from "./librarySearchStore";
 
@@ -70,6 +69,8 @@ const KIND: Record<LibraryKind, { readonly label: string; readonly Icon: LucideI
   file: { label: "File", Icon: FileIcon },
   link: { label: "Link", Icon: LinkIcon },
 };
+
+const rowId = (entry: ScopedLibraryEntry) => `${entry.environmentId} ${entry.key}`;
 
 const threadOf = (entry: ScopedLibraryEntry) => scopeThreadRef(entry.environmentId, entry.threadId);
 
@@ -139,19 +140,26 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
   useEffect(() => {
     searchLibrary(query, show, splitIds(searchedKey));
   }, [query, show, searchedKey]);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the store asks servers again only while this view is open
-  useEffect(showLibrarySearch, []);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the servers stop searching once this view is gone
+  useEffect(() => stopLibrarySearch, []);
   const [viewed, setViewed] = useState<
     | { readonly kind: "picture"; readonly entry: ScopedLibraryEntry }
     | { readonly kind: "page"; readonly entry: ScopedLibraryEntry; readonly src: string }
     | null
   >(null);
 
+  // The row an artifact was opened from: focus moves to the way back, and then to the row again.
+  const openedFrom = useRef<string | null>(null);
+  const focusWayBack = useStableCallback((button: HTMLButtonElement | null) => {
+    if (openedFrom.current !== null) button?.focus();
+  });
+
   if (opened !== null) {
     const thread = scopeThreadRef(opened.environmentId, ThreadId.make(opened.threadId));
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto px-2.5 py-2">
         <Button
+          ref={focusWayBack}
           variant="ghost"
           size="xs"
           className="self-start"
@@ -176,7 +184,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
   const reachable = new Map([...pages].filter(([id]) => searched.includes(id)));
   const entries = visibleLibraryEntries(reachable);
   const settled = answered === `${show}\n${query}` && query === text.trim();
-  const more = settled && nextLibraryPages(reachable).length > 0;
+  const more = settled && nextLibraryPage(reachable) !== null;
   const missing = [
     ...(computers.offline.length > 0
       ? [`${listed(computers.offline)} ${computers.offline.length === 1 ? "is" : "are"} offline.`]
@@ -191,7 +199,11 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
   const failedNames = computers.searched
     .filter(({ environmentId }) => failed.has(environmentId))
     .map(({ label }) => label);
-  const looking = settled && [...reachable.values()].some((page) => page.looking);
+  // A rare word takes several requests to fill the first rows.
+  const looking =
+    settled &&
+    ([...reachable.values()].some((page) => page.looking) ||
+      (waiting.size > 0 && entries.length < LIBRARY_PAGE_ROWS));
   const selectShow = (value: unknown) => {
     const next = SHOW.find((entry) => entry.value === value);
     if (next) useLibrarySearchStore.setState({ show: next.value });
@@ -254,7 +266,13 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
             aria-busy={!settled || undefined}
             className="min-h-0 flex-1 overflow-y-auto px-1 py-1"
             ref={(list) => {
-              if (list) list.scrollTop = useLibrarySearchStore.getState().scrollTop;
+              if (!list) return;
+              list.scrollTop = useLibrarySearchStore.getState().scrollTop;
+              if (openedFrom.current === null) return;
+              list
+                .querySelector<HTMLElement>(`[data-row="${CSS.escape(openedFrom.current)}"]`)
+                ?.focus({ preventScroll: true });
+              openedFrom.current = null;
             }}
             onScroll={(event) =>
               useLibrarySearchStore.setState({ scrollTop: event.currentTarget.scrollTop })
@@ -262,7 +280,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
           >
             {entries.map((entry) => (
               <LibraryRow
-                key={`${entry.environmentId} ${entry.key}`}
+                key={rowId(entry)}
                 entry={entry}
                 threadRef={threadRef}
                 computer={
@@ -273,9 +291,19 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
                     : null
                 }
                 onView={setViewed}
+                onOpenArtifact={() => {
+                  openedFrom.current = rowId(entry);
+                  useLibrarySearchStore.setState({
+                    opened: {
+                      environmentId: entry.environmentId,
+                      threadId: entry.threadId,
+                      artifactId: entry.artifactId!,
+                    },
+                  });
+                }}
               />
             ))}
-            {more ? <MoreResults onMore={() => loadMoreLibrary(query, show)} /> : null}
+            {more ? <MoreResults onMore={loadMoreLibrary} /> : null}
           </ul>
         ) : !settled || waiting.size > 0 || looking ? (
           <SideToolEmpty icon={<SearchIcon />}>
@@ -298,7 +326,9 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
           >
             {query === ""
               ? "What agents make in any thread appears here."
-              : `Nothing matches “${query}”.`}
+              : missing.length === 0
+                ? `Nothing matches “${query}”.`
+                : `Nothing matches “${query}” on ${listed(computers.searched.map(({ label }) => label))}.`}
           </SideToolEmpty>
         )}
       </Tabs.Panel>
@@ -410,6 +440,7 @@ function LibraryRow({
   threadRef,
   computer,
   onView,
+  onOpenArtifact,
 }: {
   readonly entry: ScopedLibraryEntry;
   /** The thread the Library is open on. */
@@ -421,14 +452,11 @@ function LibraryRow({
       | { readonly kind: "picture"; readonly entry: ScopedLibraryEntry }
       | { readonly kind: "page"; readonly entry: ScopedLibraryEntry; readonly src: string },
   ) => void;
+  readonly onOpenArtifact: () => void;
 }) {
   const nowMinute = useNowMinute();
   const thread = threadOf(entry);
   const issueUrl = useAssetUrlIssuer(entry.environmentId);
-  const findPlace = useAtomQueryRunner(orchestrationEnvironment.libraryPlace, {
-    reportFailure: false,
-    refresh: true,
-  });
   const reveal = useRevealFlagSource();
   const openThread = useOpenThread();
   const unavailable = (title: string, error: unknown) =>
@@ -439,32 +467,16 @@ function LibraryRow({
         description: error instanceof Error ? error.message : "Reconnect and try again.",
       }),
     );
-  const showInConversation = async () => {
-    let messageId = entry.messageId ?? null;
-    if (messageId === null) {
-      const place = await findPlace({
-        environmentId: entry.environmentId,
-        input: { threadId: entry.threadId, at: entry.at },
-      });
-      if (place._tag === "Failure") {
-        unavailable("Could not find its place", squashAtomCommandFailure(place));
-        return;
-      }
-      messageId = place.value.messageId;
-    }
-    if (messageId === null) openThread(thread);
-    else reveal(thread, { messageId });
+  // Where a document or page came up is not recorded, and a guess could show the wrong message.
+  const threadLabel = entry.messageId === undefined ? "Open thread" : "Show in conversation";
+  const showThread = () => {
+    if (entry.messageId === undefined) openThread(thread);
+    else reveal(thread, { messageId: entry.messageId });
   };
   const open = async () => {
     switch (entry.kind) {
       case "artifact":
-        useLibrarySearchStore.setState({
-          opened: {
-            environmentId: entry.environmentId,
-            threadId: entry.threadId,
-            artifactId: entry.artifactId!,
-          },
-        });
+        onOpenArtifact();
         return;
       case "picture":
         onView({ kind: "picture", entry });
@@ -499,7 +511,7 @@ function LibraryRow({
               entry.range,
               getClientSettings().linkTileDestination,
             );
-        else await showInConversation();
+        else showThread();
     }
   };
   const elapsed = formatElapsedDurationLabel(entry.at, minuteTickMs(nowMinute));
@@ -520,6 +532,7 @@ function LibraryRow({
         ) : (
           <button
             type="button"
+            data-row={rowId(entry)}
             className="block w-full truncate text-left text-sm leading-5 outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
             onClick={() => void open()}
           >
@@ -549,15 +562,15 @@ function LibraryRow({
             <Button
               variant="ghost-muted"
               size="icon-sm"
-              aria-label={`Show in conversation: ${entry.title}`}
+              aria-label={`${threadLabel}: ${entry.title}`}
               className="relative z-[1] shrink-0"
-              onClick={() => void showInConversation()}
+              onClick={showThread}
             />
           }
         >
           <MessageSquareIcon />
         </TooltipTrigger>
-        <TooltipPopup>Show in conversation</TooltipPopup>
+        <TooltipPopup>{threadLabel}</TooltipPopup>
       </Tooltip>
     </li>
   );

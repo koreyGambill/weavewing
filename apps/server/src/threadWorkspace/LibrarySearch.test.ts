@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type LibrarySearchInput, MessageId, ThreadId } from "@weave/contracts";
+import { type LibrarySearchInput } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -58,19 +58,6 @@ const addThread = Effect.fnUntraced(function* (
       glyphSeed: options.glyphSeed,
       lineage: { relationshipToParent: options.subagent ? "subagent" : null },
     }),
-  })}`;
-});
-
-const addMessage = Effect.fnUntraced(function* (threadId: string, id: string, minute: number) {
-  const sql = yield* SqlClient.SqlClient;
-  yield* sql`INSERT INTO orchestration_v2_projection_messages ${sql.insert({
-    message_id: id,
-    thread_id: threadId,
-    role: "assistant",
-    streaming: 0,
-    created_at: iso(minute),
-    updated_at: iso(minute),
-    payload_json: JSON.stringify({ text: "" }),
   })}`;
 });
 
@@ -337,18 +324,101 @@ describe("LibrarySearch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("places something made at a time after the last message written by then", () =>
+  it.effect("says it is not finished when a later reading is still under way, then finishes", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const slow = { on: false };
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let listings = 0;
+      yield* (yield* LinkIndex.LinkIndex).catchUp;
       yield* addThread("alpha");
-      yield* addMessage("alpha", "first", 2);
-      yield* addMessage("alpha", "second", 6);
-      const place = (at: string) =>
-        Effect.flatMap(LibrarySearch.LibrarySearch, (library) =>
-          library.place({ threadId: ThreadId.make("alpha"), at }),
+      yield* addPage(`alpha-${uuid(1)}-html`, "<h1>Costs</h1>", 3);
+      const files = Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        readDirectory: (path, options) =>
+          Effect.suspend(() => {
+            listings += 1;
+            return fs.readDirectory(path, options);
+          }),
+        readFileString: (path, encoding) =>
+          (slow.on
+            ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(release)))
+            : Effect.void
+          ).pipe(Effect.andThen(fs.readFileString(path, encoding))),
+      });
+      yield* Effect.gen(function* () {
+        assert.isFalse((yield* search()).looking);
+        slow.on = true;
+        yield* addPage(`alpha-${uuid(2)}-html`, "<h1>Newer costs</h1>", 7);
+        const early = yield* Effect.forkChild(search());
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("150 millis");
+        const partial = yield* Fiber.join(early);
+        assert.deepEqual(
+          partial.entries.map(({ title }) => title),
+          ["Costs"],
         );
-      assert.deepEqual(yield* place(iso(5)), { messageId: MessageId.make("first") });
-      assert.deepEqual(yield* place(iso(6)), { messageId: MessageId.make("second") });
-      assert.deepEqual(yield* place(iso(1)), { messageId: null });
+        assert.isTrue(partial.looking);
+        yield* Deferred.succeed(release, undefined);
+        const whole = yield* search();
+        assert.deepEqual(
+          whole.entries.map(({ title }) => title),
+          ["Newer costs", "Costs"],
+        );
+        assert.isFalse(whole.looking);
+        // Asking again took the reading that had just finished, so slow disks reach an end, too.
+        const before = listings;
+        yield* search();
+        assert.equal(listings, before);
+        yield* TestClock.adjust("2 seconds");
+        yield* search();
+        assert.isAbove(listings, before);
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(LibrarySearch.layer).pipe(
+            Layer.provide(LinkIndex.layer),
+            Layer.provide(files),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("looks back a limited way per request and goes on where it stopped", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* addThread("alpha");
+      // One old match under 45,000 newer mentions, which nine queries of 5,000 walk back over.
+      yield* addMention("alpha", "file", "src/rare-old.ts", 1);
+      yield* sql`
+        WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM counter WHERE n < 45000)
+        INSERT INTO link_mentions
+          (message_id, thread_id, role, ordinal, kind, target, link_key, occurred_at)
+        SELECT 'filler:' || n, 'alpha', 'assistant', 0, 'file', 'src/' || n || '.ts',
+          'file:src/' || n || '.ts', ${iso(5)}
+        FROM counter
+      `;
+      yield* addMention("alpha", "file", "src/rare-new.ts", 9);
+      yield* addPage(`alpha-${uuid(1)}-html`, "<h1>Rare page, new</h1>", 7);
+      yield* addPage(`alpha-${uuid(2)}-html`, "<h1>Rare page, old</h1>", 3);
+      const pages: string[][] = [];
+      let cursor: string | null = null;
+      do {
+        const page: Effect.Success<ReturnType<typeof search>> = yield* search({
+          query: "rare",
+          ...(cursor === null ? {} : { cursor }),
+        });
+        pages.push(page.entries.map(({ title }) => title));
+        // Whoever merges several computers must know what this one can still add.
+        assert.equal(page.reached, page.nextCursor === null ? null : iso(5));
+        cursor = page.nextCursor;
+      } while (cursor !== null);
+      assert.deepEqual(pages, [
+        ["src/rare-new.ts", "Rare page, new"],
+        [],
+        ["Rare page, old", "src/rare-old.ts"],
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 });

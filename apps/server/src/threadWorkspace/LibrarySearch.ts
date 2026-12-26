@@ -2,8 +2,6 @@ import {
   LibraryError,
   type LibraryEntry,
   type LibraryKind,
-  type LibraryPlaceInput,
-  type LibraryPlaceResult,
   type LibrarySearchInput,
   type LibrarySearchResult,
   MessageId,
@@ -13,6 +11,7 @@ import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/sha
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { fileBasename } from "@weave/shared/path";
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -36,10 +35,16 @@ const MAX_TEXT_CHARS = 20_000;
 const READ_CONCURRENCY = 8;
 /** Bound values per lookup, well under SQLite's limit. */
 const LOOKUP_ROWS = 500;
-/** Mentions read at a time while walking back through them. */
+/** Mentions one query walks back over, matching or not, so none holds a reader for long. */
+const BATCH_ROWS = 5_000;
+/** Matching mentions one query returns at most. */
 const MENTION_ROWS = 1_000;
+/** Batches one request walks before it answers with what it found and where to go on. */
+const BATCHES_PER_REQUEST = 4;
 /** How long a search waits for files still being read before it answers with what it has. */
 const ANSWER_WITHIN = "150 millis";
+/** How long a finished reading also answers a search that was told to ask again. */
+const REUSE_READING_MS = 2_000;
 /** Thread ids worked through before other requests get a turn. */
 const SEGMENT_ROWS = 250;
 
@@ -56,15 +61,13 @@ export class LibrarySearch extends Context.Service<
   LibrarySearch,
   {
     /**
-     * What agents made or pointed to in any thread the connection may read, newest first.
-     * Documents and rendered pages come from their files, pictures, files and links from the
-     * links index, without those only a subagent or side chat mentioned. It answers with what it
-     * has while older files are still being read, and says so.
+     * What agents made or pointed to in any thread the connection may read, newest first, without
+     * mentions only a subagent or side chat made. It answers before every file is read, and says so.
+     * A request walks back over a limited number of mentions; its cursor goes on where it stopped.
      */
     readonly search: (
       input: LibrarySearchInput,
     ) => Effect.Effect<LibrarySearchResult, LibraryError>;
-    readonly place: (input: LibraryPlaceInput) => Effect.Effect<LibraryPlaceResult, LibraryError>;
   }
 >()("weave/threadWorkspace/LibrarySearch") {}
 
@@ -114,10 +117,12 @@ const Cursor = Schema.fromJsonString(
     filter: Schema.String,
     /** The newest mention when the first page was read, so later ones never shift a page. */
     asOf: Schema.Number,
-    /** The last document or page already returned. */
+    /** The last document or page returned or passed over. */
     made: Schema.NullOr(Schema.Struct({ at: Schema.String, key: Schema.String })),
-    /** The last mention already returned. */
+    /** The last mention returned or passed over. */
     mention: Schema.NullOr(Schema.Struct({ at: Schema.String, id: Schema.Number })),
+    /** Whether every mention was searched. */
+    mentionsDone: Schema.Boolean,
   }),
 );
 type Cursor = typeof Cursor.Type;
@@ -320,24 +325,38 @@ const make = Effect.gen(function* () {
   });
 
   /** One at a time: a search joins the reading under way instead of starting its own. */
-  const reading = yield* Ref.make<Deferred.Deferred<void> | null>(null);
+  const reading = yield* Ref.make<Deferred.Deferred<void, LibraryError> | null>(null);
   let readOnce = false;
+  let answeredEarly = false;
+  let reusableUntil = 0;
   const scope = yield* Effect.scope;
   const readFiles = Effect.uninterruptible(
     Effect.gen(function* () {
-      const done = yield* Deferred.make<void>();
+      const done = yield* Deferred.make<void, LibraryError>();
       const running = yield* Ref.modify(reading, (current) =>
         current === null ? [null, done] : [current, current],
       );
       if (running !== null) return running;
+      // Reading anew for whoever asks again could leave every answer unfinished.
+      if ((yield* Clock.currentTimeMillis) < reusableUntil) {
+        yield* Ref.set(reading, null);
+        yield* Deferred.succeed(done, undefined);
+        return done;
+      }
       yield* refresh().pipe(
         Effect.andThen(resolveSegments()),
-        Effect.andThen(Effect.sync(() => (readOnce = true))),
-        Effect.catchCause((cause) =>
+        Effect.andThen(Clock.currentTimeMillis),
+        Effect.map((now) => {
+          readOnce = true;
+          reusableUntil = answeredEarly ? now + REUSE_READING_MS : 0;
+          answeredEarly = false;
+        }),
+        Effect.tapCause((cause) =>
           Effect.logWarning("Could not read the library's files.", { cause }),
         ),
-        Effect.ensuring(
-          Ref.set(reading, null).pipe(Effect.andThen(Deferred.succeed(done, undefined))),
+        Effect.mapError((cause) => new LibraryError({ reason: "query", cause })),
+        Effect.onExit((exit) =>
+          Ref.set(reading, null).pipe(Effect.andThen(Deferred.done(done, exit))),
         ),
         Effect.interruptible,
         Effect.forkIn(scope),
@@ -345,6 +364,16 @@ const make = Effect.gen(function* () {
       return done;
     }),
   );
+
+  /** Whether this search's reading finished in time. Later pages go on with what the first one had. */
+  const filesRead = Effect.fn("LibrarySearch.filesRead")(function* (firstPage: boolean) {
+    if (!firstPage && readOnce) return true;
+    const done = yield* readFiles;
+    if (!firstPage) return yield* Effect.as(Deferred.await(done), true);
+    const finished = yield* Deferred.await(done).pipe(Effect.timeoutOption(ANSWER_WITHIN));
+    if (Option.isNone(finished)) answeredEarly = true;
+    return Option.isSome(finished);
+  });
 
   /** The threads among `ids` that the connection may read. */
   const threadsById = Effect.fn("LibrarySearch.threadsById")(function* (
@@ -366,17 +395,14 @@ const make = Effect.gen(function* () {
     return new Map(rows.flat().map((row) => [row.id, row]));
   });
 
+  /** Documents and pages after `after`, back to the time `until`. */
   const madeItems = Effect.fn("LibrarySearch.madeItems")(function* (
     kinds: ReadonlySet<LibraryKind>,
     query: string,
     after: Cursor["made"],
+    until: string,
     limit: number,
   ) {
-    if (!kinds.has("artifact") && !kinds.has("page")) return { entries: [], looking: false };
-    const done = yield* readFiles;
-    yield* Deferred.await(done).pipe(Effect.timeoutOption(ANSWER_WITHIN));
-    // Later readings only pick up what is new, so they leave nothing old out.
-    const looking = !readOnce;
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const candidates = [...files.values()]
       .flatMap((file) => file.items)
@@ -384,6 +410,7 @@ const make = Effect.gen(function* () {
         const threadId = item.threadId ?? threadsBySegment.get(segmentOf(item) ?? "") ?? null;
         return threadId === null ||
           !kinds.has(item.kind) ||
+          item.at < until ||
           (after !== null && newestFirst(item, after) <= 0)
           ? []
           : [{ ...item, threadId }];
@@ -410,15 +437,15 @@ const make = Effect.gen(function* () {
           ...(item.artifactId === undefined ? {} : { artifactId: item.artifactId }),
           ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }),
         });
-        if (entries.length > limit) return { entries, looking };
+        if (entries.length > limit) return entries;
       }
     }
-    return { entries, looking };
+    return entries;
   });
 
   /**
-   * The newest mention of each file or link, newest first. It walks back from the last one
-   * returned and stops at a full page, so it never counts or groups what nobody has asked for.
+   * The newest mention of each file or link, newest first, and how far back it looked: null once
+   * that is everything. It walks back from `after` and stops at a full page or its last batch.
    */
   const mentioned = Effect.fn("LibrarySearch.mentioned")(function* (
     kinds: ReadonlySet<LibraryKind>,
@@ -432,12 +459,11 @@ const make = Effect.gen(function* () {
       ...(kinds.has("link") ? WEB_KINDS : []),
     ];
     const entries: Array<{ readonly entry: LibraryEntry; readonly id: number }> = [];
-    if (wanted.length === 0) return entries;
+    if (wanted.length === 0) return { entries, reached: null };
     const isPicture = sql.or(
       PICTURE_EXTENSIONS.map((extension) => sql`lower(target) LIKE ${`%.${extension}`}`),
     );
     const filters = [
-      sql`mention_id <= ${asOf}`,
       sql.in("kind", wanted),
       ...(kinds.has("picture") === kinds.has("file") || !wanted.includes("file")
         ? []
@@ -448,9 +474,6 @@ const make = Effect.gen(function* () {
           ]),
       ...(query === "" ? [] : [sql`lower(target) LIKE ${likePattern(query)} ESCAPE '\\'`]),
     ];
-    // Few rows match a text or a rarer kind, so one pass over the small table finds them sooner
-    // than following the time index to every row. The plus keeps SQLite from that index.
-    const at = query !== "" || !kinds.has("file") ? sql`+occurred_at` : sql`occurred_at`;
     const threads = new Map<string, ThreadRow | null>();
     const lookUp = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
       const unknown = ids.filter((id) => !threads.has(id));
@@ -464,16 +487,29 @@ const make = Effect.gen(function* () {
     };
     const seen = new Set<string>();
     let from = after;
-    while (true) {
+    for (let batch = 0; batch < BATCHES_PER_REQUEST; batch += 1) {
+      const older = [
+        sql`mention_id <= ${asOf}`,
+        ...(from === null ? [] : [sql`(occurred_at, mention_id) < (${from.at}, ${from.id})`]),
+      ];
+      const [end] = yield* sql<{ readonly at: string; readonly id: number }>`
+        SELECT occurred_at AS at, mention_id AS id FROM link_mentions
+        WHERE ${sql.and(older)}
+        ORDER BY occurred_at DESC, mention_id DESC
+        LIMIT 1 OFFSET ${BATCH_ROWS - 1}
+      `.pipe(NodeSqliteClient.readOnly);
       // Whether a turn was rolled back is looked up for these rows alone, not for every match.
       const rows = yield* sql<Mention & { readonly gone: number }>`
         WITH matching AS MATERIALIZED (
           SELECT * FROM link_mentions
           WHERE ${sql.and([
+            ...older,
+            ...(end === undefined
+              ? []
+              : [sql`(occurred_at, mention_id) >= (${end.at}, ${end.id})`]),
             ...filters,
-            ...(from === null ? [] : [sql`(${at}, mention_id) < (${from.at}, ${from.id})`]),
           ])}
-          ORDER BY ${at} DESC, mention_id DESC
+          ORDER BY occurred_at DESC, mention_id DESC
           LIMIT ${MENTION_ROWS}
         )
         SELECT mention_id AS id, link_key AS key, kind, target, line, end_line AS "endLine",
@@ -520,12 +556,12 @@ const make = Effect.gen(function* () {
           },
         });
       }
-      // Full, unless an earlier page showed some of it: then go on from the last row looked at.
-      const last = full ? fresh.at(-1) : rows.at(-1);
-      if (entries.length > limit || last === undefined || (!full && rows.length < MENTION_ROWS))
-        return entries;
+      const last = full ? fresh.at(-1) : rows.length === MENTION_ROWS ? rows.at(-1) : end;
+      if (last === undefined) return { entries, reached: null };
       from = { at: last.at, id: last.id };
+      if (entries.length > limit) break;
     }
+    return { entries, reached: from };
   });
 
   const search: LibrarySearch["Service"]["search"] = Effect.fn("LibrarySearch.search")(
@@ -541,26 +577,33 @@ const make = Effect.gen(function* () {
         const [newest] = yield* sql<{ readonly id: number | null }>`
           SELECT MAX(mention_id) AS id FROM link_mentions
         `.pipe(NodeSqliteClient.readOnly);
-        from = { asOf: newest?.id ?? 0, made: null, mention: null };
+        from = { asOf: newest?.id ?? 0, made: null, mention: null, mentionsDone: false };
       } else {
         const decoded = decodeCursor(Buffer.from(input.cursor, "base64url").toString("utf8"));
         if (Option.isNone(decoded) || decoded.value.filter !== filter)
           return yield* new LibraryError({ reason: "invalid-cursor" });
         from = decoded.value;
       }
-      const [made, mentions, backfilling] = yield* Effect.all(
+      const firstPage = input.cursor === undefined;
+      const wantsMade = kinds.has("artifact") || kinds.has("page");
+      const [finished, { entries: mentions, reached }, backfilling] = yield* Effect.all(
         [
-          madeItems(kinds, query, from.made, limit),
-          mentioned(kinds, query, from.asOf, from.mention, limit),
-          links.isBackfilling,
+          wantsMade ? filesRead(firstPage) : Effect.succeed(true),
+          from.mentionsDone
+            ? Effect.succeed({ entries: [], reached: null })
+            : mentioned(kinds, query, from.asOf, from.mention, limit),
+          firstPage ? links.isBackfilling : Effect.succeed(false),
         ],
         { concurrency: "unbounded" },
       );
+      // Nothing older than the mentions looked at yet: a later page could still put one before it.
+      const until = reached?.at ?? "";
+      const made = wantsMade ? yield* madeItems(kinds, query, from.made, until, limit) : [];
       const entries: LibraryEntry[] = [];
       let madeUsed = 0;
       let mentionsUsed = 0;
       while (entries.length < limit) {
-        const nextMade = made.entries[madeUsed];
+        const nextMade = made[madeUsed];
         const nextMention = mentions[mentionsUsed];
         if (nextMade !== undefined && !(nextMention && nextMention.entry.at > nextMade.at)) {
           entries.push(nextMade);
@@ -570,26 +613,33 @@ const make = Effect.gen(function* () {
           mentionsUsed += 1;
         } else break;
       }
-      const lastMade = made.entries[madeUsed - 1];
+      const madeLeft = madeUsed < made.length;
+      const mentionsLeft = mentionsUsed < mentions.length;
+      const lastMade = made[madeUsed - 1];
       const lastMention = mentions[mentionsUsed - 1];
+      const looking = !finished || backfilling;
+      if (!madeLeft && !mentionsLeft && reached === null)
+        return { entries, nextCursor: null, reached: null, looking };
+      const next: Cursor = {
+        filter,
+        asOf: from.asOf,
+        made: !madeLeft
+          ? { at: until, key: "" }
+          : lastMade === undefined
+            ? from.made
+            : { at: lastMade.at, key: lastMade.key },
+        mention: !mentionsLeft
+          ? reached
+          : lastMention === undefined
+            ? from.mention
+            : { at: lastMention.entry.at, id: lastMention.id },
+        mentionsDone: !mentionsLeft && reached === null,
+      };
       return {
         entries,
-        nextCursor:
-          madeUsed < made.entries.length || mentionsUsed < mentions.length
-            ? Buffer.from(
-                encodeCursor({
-                  filter,
-                  asOf: from.asOf,
-                  made: lastMade === undefined ? from.made : { at: lastMade.at, key: lastMade.key },
-                  mention:
-                    lastMention === undefined
-                      ? from.mention
-                      : { at: lastMention.entry.at, id: lastMention.id },
-                }),
-                "utf8",
-              ).toString("base64url")
-            : null,
-        looking: made.looking || backfilling,
+        nextCursor: Buffer.from(encodeCursor(next), "utf8").toString("base64url"),
+        reached: madeLeft || mentionsLeft ? entries.at(-1)!.at : until,
+        looking,
       };
     },
     Effect.catchTags({
@@ -597,33 +647,7 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const place: LibrarySearch["Service"]["place"] = Effect.fn("LibrarySearch.place")(
-    function* (input) {
-      const at = Option.map(DateTime.make(input.at), DateTime.formatIso);
-      if (Option.isNone(at)) return { messageId: null };
-      const rows = yield* sql<{ readonly messageId: string }>`
-        SELECT messages.message_id AS "messageId"
-        FROM orchestration_v2_projection_messages AS messages
-        JOIN orchestration_v2_projection_threads AS threads
-          ON threads.thread_id = messages.thread_id
-        JOIN projection_projects AS projects ON projects.project_id = threads.project_id
-        WHERE messages.thread_id = ${input.threadId}
-          AND messages.created_at <= ${at.value}
-          AND threads.deleted_at IS NULL
-          AND projects.deleted_at IS NULL
-          AND NOT ${unreachableRunMessageCondition(sql)}
-        ORDER BY messages.created_at DESC, messages.message_id DESC
-        LIMIT 1
-      `.pipe(NodeSqliteClient.readOnly);
-      const [row] = rows;
-      return { messageId: row === undefined ? null : MessageId.make(row.messageId) };
-    },
-    Effect.catchTags({
-      SqlError: (cause) => Effect.fail(new LibraryError({ reason: "query", cause })),
-    }),
-  );
-
-  return LibrarySearch.of({ search, place });
+  return LibrarySearch.of({ search });
 });
 
 export const layer = Layer.effect(LibrarySearch, make);
