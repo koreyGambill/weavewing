@@ -621,6 +621,13 @@ Passes with the facts alone → with the sentences that say what to do, side by 
 
 With the facts alone, no lead did the helper's action itself; the misses in the approval cases did not tell the user, or stopped the helper. Luna stopped every silent helper without reading its thread. Its two misses on the last case read the thread, then said that they stopped or were stopping the task, and did not. Its misses on the control stopped the helper and did not find a way to delete the folder.
 
+A message about a finished task brings its whole report, so fetching it again only fills the agent's context. Passes with "On completion, use `task_status` to read results" → with the current sentence, 8 samples per case on Haiku 5.5 through `--transport claude-cli`, December 2026:
+
+| Case                             | Haiku 5.5 |
+| -------------------------------- | --------- |
+| helper-report-not-fetched-again  | 1/8 → 8/8 |
+| helper-report-cut-off-is-fetched | 8/8 → 8/8 |
+
 `cases/held-results.ndjson` checks a turn that starts while a group holds back a finished review. `setup.heldResults` lists the ended helpers, and the server's own `heldResultsContext` names them ahead of `prompt`. Both cases are guards: Claude models usually read the review without the text too. Passes without → with the text, 6 samples per case through `--transport claude-cli`, December 2026:
 
 | Case                                    | Haiku 5.5 | Opus 5.5  |
