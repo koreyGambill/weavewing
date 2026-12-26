@@ -663,6 +663,10 @@
       "types": "./src/mcpApps/host.ts",
       "default": "./src/mcpApps/host.ts"
     },
+    "./state/arc-history": {
+      "types": "./src/state/arcHistory.ts",
+      "default": "./src/state/arcHistory.ts"
+    },
     "./state/groups": {
       "types": "./src/state/groups.ts",
       "default": "./src/state/groups.ts"

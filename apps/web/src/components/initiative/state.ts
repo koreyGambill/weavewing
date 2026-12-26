@@ -1,6 +1,7 @@
 import { randomUUID } from "../../lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@weave/client-runtime/environment";
+import { createArcHistoryAtoms } from "@weave/client-runtime/state/arc-history";
 import { createEnvironmentGuardedRpcQueryAtomFamily } from "@weave/client-runtime/state/runtime";
 import {
   CommandId,
@@ -21,7 +22,7 @@ import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { archivedThreadTitles, goalArchiveEnvironments } from "@weave/client-runtime/goal-brief";
-import { initiativeGoalTree, type InitiativeGoalRow } from "@weave/client-runtime/goals";
+import type { InitiativeGoalRow } from "@weave/client-runtime/goals";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { goalRequestIndex, type GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { environmentThreadShells, threadFamilies } from "../../state/threads";
@@ -35,32 +36,8 @@ export const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectio
   idleTtlMs: 0,
 });
 
-/** Says something new when an arc, one of its goals or a thread linked to them has changed. */
-const arcVersionAtom = Atom.family((key: string) => {
-  const [environmentId, arcId] = JSON.parse(key) as [EnvironmentId, string];
-  return Atom.make((get) => {
-    const projection = AsyncResult.getOrElse(
-      get(groupProjectionQueryAtom(environmentId)),
-      () => null,
-    );
-    const arc = projection?.groups.find(({ id }) => id === arcId);
-    if (!projection || !arc) return "";
-    const groups = [arc, ...initiativeGoalTree(projection.groups, arc).map(({ goal }) => goal)];
-    const ids = new Set(groups.map(({ id }) => id));
-    const links = projection.memberships.filter(({ groupId }) => ids.has(groupId));
-    return [...groups, ...links].map(({ id, updatedAt }) => `${id} ${updatedAt}`).join();
-  });
-});
-
 /** An arc's newest changes, read again whenever the arc changes, for a timeline left open. */
-export const groupTimeline = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "groups:timeline",
-  tag: WS_METHODS.groupsHistory,
-  staleTimeMs: 0,
-  idleTtlMs: 0,
-  refreshTrigger: ({ environmentId, input }) =>
-    arcVersionAtom(JSON.stringify([environmentId, input.initiativeId])),
-});
+export const groupTimeline = createArcHistoryAtoms(connectionAtomRuntime, groupProjectionQueryAtom);
 
 /**
  * Changes when a goal, its links or its open questions do, or when a run of one of its threads or
