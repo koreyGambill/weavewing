@@ -236,6 +236,7 @@ export default defineConfig({
       "apps/mobile/uniwind-types.d.ts",
       // A sample project for agents, in its own plain style.
       "evals/long-project/{shop,solution,dana}/**",
+      "evals/library/{library,solution}/**",
     ],
     plugins: ["eslint", "oxc", "react", "unicorn", "typescript"],
     jsPlugins: ["./oxlint-plugin-weave/index.ts", "@shadcn/lint"],

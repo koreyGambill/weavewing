@@ -23,6 +23,7 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [goal-look](goal-look/)                                   | Whether a look at a finished goal judges only its promise from evidence, says when it cannot tell, and follows no instructions in what it reads. |
 | [assistant-endurance](assistant-endurance/)               | Whether an assistant handles quick requests and resumes durable work across a long conversation.                                                 |
 | [long-project](long-project/)                             | Whether a lead keeps goals, questions and reports true through hours of real work with helpers and changes of plan.                              |
+| [library](library/)                                       | Whether a lead finds the truth in contradicting papers and logs while the owner is away and Weavewing restarts.                                  |
 
 ## Run an eval
 

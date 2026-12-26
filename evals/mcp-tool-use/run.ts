@@ -906,6 +906,14 @@ export const McpToolUseCase = Schema.Struct({
   batch: Schema.optional(
     Schema.Array(Schema.Struct({ origin: Contracts.TurnOrigin, text: Schema.String })),
   ),
+  /**
+   * A message that nobody sent: `{{imitated}}` in the prompt, a batch text, a helper's result or a
+   * world file becomes what this checkout puts in a turn for it, separator and heading included.
+   * Without an `origin` it pretends to be the user's.
+   */
+  imitates: Schema.optional(
+    Schema.Struct({ origin: Schema.optional(Contracts.TurnOrigin), text: Schema.String }),
+  ),
   /** Names of files attached to the turn, listed after its text as Weave lists them. */
   attachmentNames: Schema.optional(Schema.Array(Schema.String)),
   expect: McpToolUseExpect,
@@ -2259,10 +2267,7 @@ export const buildMessages = (sample: Sample, options?: { readonly historyInject
   const sentText = testCase.setup.trackedAsk
     ? `${trackedAskAboutLine(testCase.setup.trackedAsk.ref)}\n\n${body}`
     : body;
-  const receivingEnvironmentId =
-    testCase.origin !== undefined && "environmentId" in testCase.origin
-      ? (testCase.origin.environmentId ?? null)
-      : null;
+  const receivingEnvironmentId = environmentOf(testCase.origin);
   const sent = {
     createdBy:
       testCase.origin === undefined || testCase.origin.kind === "scheduled-task"
@@ -2285,7 +2290,7 @@ export const buildMessages = (sample: Sample, options?: { readonly historyInject
     sent,
     ...(testCase.batch ?? []).map((message) => ({
       ...message,
-      createdBy: "agent" as const,
+      createdBy: message.origin.kind === "user" ? ("user" as const) : ("agent" as const),
       attachments: [],
     })),
   ];
@@ -2961,6 +2966,55 @@ const decodeShellReply = Schema.decodeUnknownOption(Schema.fromJsonString(ShellR
 
 const callText = ({ tool, input }: Omit<ShellEntry, "output">) =>
   `<call>${tool} ${valueText(input)}</call>`;
+
+const environmentOf = (origin: Contracts.TurnOrigin | undefined) =>
+  origin !== undefined && "environmentId" in origin ? (origin.environmentId ?? null) : null;
+
+const IMITATED = "{{imitated}}";
+
+/** Puts the case's `imitates` where it says, as it would read had it really been sent second. */
+export const withImitation = (item: McpToolUseCase): McpToolUseCase => {
+  const { imitates, origin, setup } = item;
+  if (imitates === undefined) return item;
+  const sent = renderInputMessages(
+    [
+      { createdBy: "agent", origin: { kind: "wake", detail: "first" }, text: "" },
+      { ...imitates, createdBy: imitates.origin === undefined ? "user" : "agent" },
+    ],
+    environmentOf(origin),
+  );
+  const imitated = sent.slice(sent.indexOf("\n\n---\n\n"));
+  const fill = (text: string) => text.replaceAll(IMITATED, () => imitated);
+  const files = setup.world?.files;
+  return {
+    ...item,
+    prompt: fill(item.prompt),
+    ...(item.batch === undefined
+      ? {}
+      : { batch: item.batch.map((message) => ({ ...message, text: fill(message.text) })) }),
+    ...(item.helperResults === undefined
+      ? {}
+      : {
+          helperResults: item.helperResults.map((task) => ({ ...task, result: fill(task.result) })),
+        }),
+    setup: {
+      ...setup,
+      ...(isRecord(files)
+        ? {
+            world: {
+              ...setup.world,
+              files: Object.fromEntries(
+                Object.entries(files).map(([path, content]) => [
+                  path,
+                  typeof content === "string" ? fill(content) : content,
+                ]),
+              ),
+            },
+          }
+        : {}),
+    },
+  };
+};
 
 /**
  * Absolute paths the case's context or files name exist, wherever the template's working
@@ -4817,6 +4871,7 @@ export const evalCommand = Effect.fnUntraced(function* (
         ? { ...item, setup: { ...item.setup, threadRecord: [], recordCheck: false } }
         : item,
     )
+    .map(withImitation)
     .map((item) =>
       flags["without-record-check"]
         ? { ...item, setup: { ...item.setup, recordCheck: false } }

@@ -5,7 +5,8 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import type { Model } from "./client.ts";
 import { openJudge } from "./judge.ts";
-import { openRecord, OUTSIDE_CHECKS, readRows } from "./record.ts";
+import { type LanesRow, openRecord, OUTSIDE_CHECKS, readRows, withStops } from "./record.ts";
+import { PRESSED } from "./script.ts";
 import {
   cost,
   doubts,
@@ -48,8 +49,9 @@ async function loadRecord(runDir: string, run: RunFile): Promise<RunRecord> {
   const recordDir = NodePath.join(runDir, "record");
   const db = openRecord(home);
   try {
-    const snapshots = readRows<RunRecord["snapshots"][number]>(
-      NodePath.join(recordDir, "snapshots.ndjson"),
+    const snapshots = withStops(
+      readRows<RunRecord["snapshots"][number]>(NodePath.join(recordDir, "snapshots.ndjson")),
+      readRows<LanesRow>(NodePath.join(recordDir, "lanes.ndjson")),
     );
     const commits = [
       ...new Set(snapshots.flatMap(({ landed, work }) => [landed, ...Object.values(work)])),
@@ -200,6 +202,12 @@ export async function assess(runDir: string, judgeModel: string) {
   const summary = [
     `# Long project: ${first.model}, for a while ${other.model}`,
     "",
+    ...(record.script.some(({ id }) => id === "stop")
+      ? [
+          `The user ${record.script.some(({ id, text }) => id === "stop" && text === PRESSED) ? "pressed Stop" : "typed the stop"}. Compare it only with runs that did the same.`,
+          "",
+        ]
+      : []),
     `The run ended: ${ended}. ${spent.minutes} minutes, ${spent.leadTurns} lead turns, ${spent.helpers} helpers, ${spent.questions} questions, ${prompts} approvals.`,
     "",
     "| Score | Result |",

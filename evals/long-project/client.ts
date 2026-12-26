@@ -119,14 +119,14 @@ export async function connect({ origin, token }: Pick<Sandbox, "origin" | "token
       );
       return projectId;
     },
-    launch: async (projectId: string, text: string, model: Model) => {
+    launch: async (projectId: string, text: string, model: Model, title = "Shop") => {
       const threadId = id();
       await withClient((client) =>
         client["orchestration.launchThread"]({
           commandId: CommandId.make(id()),
           threadId: ThreadId.make(threadId),
           projectId: ProjectId.make(projectId),
-          title: "Shop",
+          title,
           modelSelection: selection(model),
           runtimeMode: "full-access",
           interactionMode: "default",
@@ -183,6 +183,31 @@ export async function connect({ origin, token }: Pick<Sandbox, "origin" | "token
       await withClient((client) => client["orchestration.dispatchCommand"](command));
       return text;
     },
+    /** Answers several cards and sends them as one message, with a line of text before them. */
+    answerCards: async (
+      threadId: string,
+      text: string,
+      choices: Readonly<Record<string, Choice>>,
+      options: { readonly steer?: string } = {},
+    ) => {
+      const thread = ThreadId.make(threadId);
+      const drafted = await withClient((client) =>
+        client["threadWorkspace.questionDraft"]({ threadId: thread, answers: choices }),
+      );
+      const records = Object.keys(choices).flatMap((questionId) => {
+        const question = drafted.questions.find((entry) => entry.id === questionId);
+        const record =
+          question === undefined ? null : threadQuestionAnswerRecord(threadId, question);
+        return record === null ? [] : [record];
+      });
+      const full = [text, ...records.map(formatComposerContextReference)].join("\n");
+      const command = {
+        ...message(threadId, full, options),
+        ...(records.length === 0 ? {} : { context: { version: 1 as const, records } }),
+      };
+      await withClient((client) => client["orchestration.dispatchCommand"](command));
+      return full;
+    },
     /** Allows one command or edit that a provider asks about. */
     allow: (threadId: string, requestId: string) =>
       withClient((client) =>
@@ -204,6 +229,8 @@ export async function connect({ origin, token }: Pick<Sandbox, "origin" | "token
           requestId: RuntimeRequestId.make(requestId),
         }),
       ),
+    /** Where the server says each goal stands, and whether the user stopped it. */
+    goalLanes: () => withClient((client) => client["groups.goalLanes"]({})),
     /** The Stop button: ends the turn and the tasks under it. */
     stop: (threadId: string) =>
       withClient((client) =>
