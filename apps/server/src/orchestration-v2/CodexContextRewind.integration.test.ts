@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CodexSettings,
   CommandId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ThreadId,
@@ -272,6 +273,7 @@ const runRewindScenario = Effect.gen(function* () {
               kind: "thread",
               event: "message",
               threadId: ThreadId.make("thread:lead"),
+              environmentId: EnvironmentId.make("environment:lead"),
               title: "Lead",
             }
           : { kind: "user" },
