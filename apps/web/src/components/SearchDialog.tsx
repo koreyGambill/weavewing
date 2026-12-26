@@ -10,6 +10,7 @@ import {
   rankSearchItems,
   scoreThreadSearch,
 } from "@weave/shared/paletteSearch";
+import { ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -152,10 +153,28 @@ export function SearchDialog(props: {
   );
   const items = tab === "threads" ? threadItems : projectItems;
   const shownItems = items.slice(0, shown);
-  const listItems =
-    tab === "threads" && threadSearch.retrySearchItem !== null
-      ? [...shownItems, threadSearch.retrySearchItem]
-      : shownItems;
+  // Rows, so the arrow keys and Enter reach them: Tab switches tabs here.
+  const showMoreItem: CommandPaletteActionItem = {
+    kind: "action",
+    value: "search:show-more",
+    title: "Show more",
+    searchTerms: [],
+    icon: <ChevronDownIcon className="size-4 text-muted-foreground" />,
+    keepOpen: true,
+    run: async () => {
+      setShown(shown + PAGE_SIZE);
+      setHighlighted(null);
+    },
+  };
+  const listItems = [
+    ...shownItems,
+    ...(items.length > shown ? [showMoreItem] : []),
+    ...(tab === "threads" && threadSearch.retrySearchItem !== null
+      ? [threadSearch.retrySearchItem]
+      : []),
+  ];
+  // The first row is highlighted until another one is.
+  const highlightedValue = highlighted ?? listItems[0]?.value;
   // Titles match from the first letter; messages need a longer word.
   const isTooShortForMessages =
     tab === "threads" && normalizedQuery.length > 0 && messageSearchTokens(query).long.length === 0;
@@ -217,13 +236,14 @@ export function SearchDialog(props: {
           }}
           onItemHighlighted={(value) => setHighlighted(typeof value === "string" ? value : null)}
           footerActionLabel={
-            tab !== "threads"
-              ? "New thread"
-              : // The first row is highlighted until another one is.
-                threadSearch.retrySearchItem !== null &&
-                  (highlighted ?? listItems[0]?.value) === threadSearch.retrySearchItem.value
+            highlightedValue === showMoreItem.value
+              ? "Show more"
+              : highlightedValue !== undefined &&
+                  highlightedValue === threadSearch.retrySearchItem?.value
                 ? "Retry"
-                : "Open thread"
+                : tab === "threads"
+                  ? "Open thread"
+                  : "New thread"
           }
           footerTrailing={
             connected.length > 1 && preferredEnvironmentId !== null ? (
@@ -265,23 +285,6 @@ export function SearchDialog(props: {
             <p role="status" className="px-4 py-2 text-xs text-muted-foreground">
               Messages are searched from three letters on.
             </p>
-          ) : null}
-          {items.length > shown ? (
-            <div className="flex justify-end px-3 py-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={(event) => {
-                  setShown(shown + PAGE_SIZE);
-                  event.currentTarget
-                    .closest("[data-command-palette]")
-                    ?.querySelector<HTMLInputElement>('input[role="combobox"]')
-                    ?.focus();
-                }}
-              >
-                Show more ▸
-              </Button>
-            </div>
           ) : null}
         </CommandPaletteContent>
       )}

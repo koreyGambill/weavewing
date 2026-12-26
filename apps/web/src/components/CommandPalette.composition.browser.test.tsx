@@ -374,8 +374,16 @@ it("keeps the query across search tabs and restores input focus", async () => {
     .element(page.getByRole("tab", { name: "Projects", exact: true }))
     .toHaveAttribute("aria-selected", "true");
   await page.getByRole("combobox").fill("");
-  await act(() => page.getByRole("button", { name: "Show more ▸" }).element().focus());
+  // Tab switches tabs here, so the arrow keys have to reach the rest of a long list.
+  const eleventh = page.getByRole("option", { name: /Project 9/ });
+  await expect.element(page.getByRole("option", { name: /Project 8/ })).toBeVisible();
+  await expect.element(eleventh).not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowUp}");
+  await expect
+    .element(page.getByRole("option", { name: "Show more" }))
+    .toHaveAttribute("data-highlighted");
   await userEvent.keyboard("{Enter}");
+  await expect.element(eleventh).toBeVisible();
   await expect.element(page.getByRole("combobox")).toHaveFocus();
   await userEvent.keyboard("{Control>}3{/Control}");
   await expect
