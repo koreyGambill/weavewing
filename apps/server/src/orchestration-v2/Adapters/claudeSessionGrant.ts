@@ -75,31 +75,37 @@ const MODES: Readonly<Record<string, string>> = {
 
 /**
  * Says what the permission updates sent back to Claude allow. It reads the very updates that are
- * sent, and names any it cannot describe, so the card never promises less than is granted.
+ * sent, and names any it cannot describe, so the card never promises less than is granted. A mode
+ * switch comes first: it reaches further than any rule, and a long list would push it out of sight.
  */
 export function describeClaudeSessionGrant(updates: ReadonlyArray<PermissionUpdate>): string {
   const rules: Rule[] = [];
-  const sentences: string[] = [];
+  const modes: string[] = [];
+  const folders: string[] = [];
   let unknown = false;
   for (const update of updates) {
     if (update.type === "addRules" && update.behavior === "allow") {
       rules.push(...update.rules);
     } else if (update.type === "setMode") {
-      sentences.push(
+      modes.push(
         Object.hasOwn(MODES, update.mode)
           ? MODES[update.mode]!
           : `Switches Claude's permission mode to ${quoted(update.mode)}.`,
       );
     } else if (update.type === "addDirectories") {
       if (update.directories.length === 0) continue;
-      sentences.push(
+      folders.push(
         `Gives Claude access to ${update.directories.length === 1 ? "the folder" : "the folders"} ${update.directories.map(quoted).join(", ")}.`,
       );
     } else unknown = true;
   }
   const widestFirst = rules.toSorted((left, right) => ruleWidth(left) - ruleWidth(right));
   const scopes = [...new Set(widestFirst.map(ruleScope))];
-  if (scopes.length > 0) sentences.unshift(`Allows ${scopes.join("; ")}.`);
-  if (unknown) sentences.push("Makes other permission changes Claude suggests.");
+  const sentences = [
+    ...modes,
+    ...(scopes.length > 0 ? [`Allows ${scopes.join("; ")}.`] : []),
+    ...folders,
+    ...(unknown ? ["Makes other permission changes Claude suggests."] : []),
+  ];
   return sentences.join(" ") || "Allows what Claude suggests here, which it does not name.";
 }

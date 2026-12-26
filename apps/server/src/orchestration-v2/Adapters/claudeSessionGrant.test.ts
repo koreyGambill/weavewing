@@ -57,16 +57,17 @@ it.each([
   },
 );
 
-it("names every part of a suggestion, the widest rule first", () => {
+it("names every part of a suggestion, a mode switch and then the widest rule first", () => {
   expect(
     describeClaudeSessionGrant([
-      { type: "setMode", mode: "acceptEdits", destination: "session" },
+      { type: "addDirectories", directories: ["/srv/acme"], destination: "session" },
       ...["a", "b", "c", "d:*"].map((command) => allow("Bash", command)),
       allow("Edit"),
       allow("Bash"),
+      { type: "setMode", mode: "acceptEdits", destination: "session" },
     ]),
   ).toBe(
-    "Allows every shell command; every file edit; commands that start with “d”; the command “a”; the command “b”; the command “c”. Claude then edits files and runs file commands such as rm and mv in its folders without asking.",
+    "Claude then edits files and runs file commands such as rm and mv in its folders without asking. Allows every shell command; every file edit; commands that start with “d”; the command “a”; the command “b”; the command “c”. Gives Claude access to the folder “/srv/acme”.",
   );
 });
 
