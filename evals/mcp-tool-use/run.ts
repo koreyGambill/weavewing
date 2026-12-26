@@ -581,6 +581,7 @@ export const McpToolUseCase = Schema.Struct({
           Schema.Array(Schema.Struct({ number: Schema.Number, text: Schema.String })),
         ),
         subjects: Schema.optionalKey(Schema.Array(Schema.String)),
+        planned: Schema.optionalKey(Schema.Array(Contracts.GoalPlannedPhase)),
       }),
     ),
     /** Ended helpers whose results wait for their group, named ahead of `prompt`. */

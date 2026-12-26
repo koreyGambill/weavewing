@@ -1,4 +1,4 @@
-import type { GroupId } from "@weave/contracts";
+import type { GoalPlannedPhase, GroupId } from "@weave/contracts";
 
 import { quote } from "./goalCurationContext.ts";
 
@@ -6,6 +6,8 @@ const MAX_GOALS = 3;
 const MAX_FINDINGS = 8;
 const MAX_FINDING_CHARS = 100;
 const MAX_SUBJECTS = 6;
+const MAX_PLANNED = 6;
+const BY = { fresh_agent: ", by a fresh agent", other_model: ", by another model" } as const;
 
 type Findings = ReadonlyArray<{ readonly number: number; readonly text: string }>;
 
@@ -32,10 +34,12 @@ export function renderPhaseReportContext(
     readonly unchecked?: Findings;
     /** The names evidence of this goal already has, the newest first. */
     readonly subjects?: ReadonlyArray<string>;
+    /** Phases of its plan without a result, in order. */
+    readonly planned?: ReadonlyArray<GoalPlannedPhase>;
   },
 ): string {
   if (goals.length === 0) return "";
-  const { unfixed, unchecked = [], subjects = [] } = options;
+  const { unfixed, unchecked = [], subjects = [], planned = [] } = options;
   return [
     "<weave_phase>",
     ...goals.slice(0, MAX_GOALS).map(({ id, name }) => `Goal ${id} ${quote(name, 80)}`),
@@ -47,6 +51,16 @@ export function renderPhaseReportContext(
             .slice(0, MAX_SUBJECTS)
             .map((subject) => quote(subject, 60))
             .join(", ")}`,
+        ]
+      : []),
+    ...(planned.length > 0
+      ? [
+          `Planned, no result yet: ${planned
+            .slice(0, MAX_PLANNED)
+            .map(({ name, kind, by }) => `${quote(name, 40)} (${kind}${by ? BY[by] : ""})`)
+            .join(
+              ", ",
+            )}${planned.length > MAX_PLANNED ? ` and ${planned.length - MAX_PLANNED} more` : ""}`,
         ]
       : []),
     "</weave_phase>",
@@ -62,6 +76,11 @@ export function renderPhaseReportContext(
       ...(unfixed.length > 0
         ? [
             'If this turn fixed a finding above, whatever its kind, add findings: [{ number, state: "fixed" }] without text.',
+          ]
+        : []),
+      ...(planned.length > 0
+        ? [
+            'If this turn did a planned phase, report it with exactly its kind and name. If it is not needed, report result "skipped" and why.',
           ]
         : []),
       ...(options.leads ? [] : ["Report only your own work and leave the goal's notes alone."]),

@@ -25,6 +25,22 @@ it("asks a reviewer about earlier findings by number, and only then", () => {
   assert.include(reviewer, 'Evidence so far: "Phone screens"');
 });
 
+it("names planned phases as not done, and is the same as ever without a plan", () => {
+  const options = { leads: false, unfixed: [] };
+  const plain = renderPhaseReportContext(goals, options);
+  assert.equal(renderPhaseReportContext(goals, { ...options, planned: [] }), plain);
+  assert.notInclude(plain, "lanned");
+  const planned = Array.from({ length: 9 }, (_, index) => ({
+    name: `Review ${index}`,
+    kind: "review" as const,
+    ...(index === 0 ? { by: "other_model" as const } : {}),
+  }));
+  const text = renderPhaseReportContext(goals, { ...options, planned });
+  assert.include(text, 'Planned, no result yet: "Review 0" (review, by another model), "Review 1"');
+  assert.include(text, "and 3 more");
+  assert.isBelow(text.length - plain.length, 500);
+});
+
 it("stays short on a goal with many findings and says how many it left out", () => {
   const text = renderPhaseReportContext(goals, {
     leads: false,

@@ -795,12 +795,37 @@ export const GoalPhase = Schema.Struct({
 });
 export type GoalPhase = typeof GoalPhase.Type;
 
+/** What a phase is called when its agent gave it no name. */
+export const GOAL_PHASE_LABEL: Record<GoalPhaseKind, string> = {
+  implementation: "Build",
+  review: "Review",
+  test: "Test",
+  design: "Design",
+  research: "Research",
+  landing: "Land",
+  release: "Release",
+  install: "Install",
+  other: "Work",
+  you: "You",
+};
+
+/** A phase an agent intends. It holds no state: only a recorded result takes it out of the plan. */
+export const GoalPlannedPhase = Schema.Struct({
+  name: GoalPhaseName,
+  kind: GoalEvidenceReport.fields.kind,
+  /** Who is meant to do it, when that is not the agent at work. */
+  by: Schema.optionalKey(Schema.Literals(["fresh_agent", "other_model"])),
+});
+export type GoalPlannedPhase = typeof GoalPlannedPhase.Type;
+
 /**
  * The newest phases, newest first. `earlier` counts the ones a larger limit would add, and `more`
  * says that turns older still were left out of all of them.
  */
 export const GoalPhases = Schema.Struct({
   phases: Schema.Array(GoalPhase),
+  /** What is planned and has no result yet, in order. Absent without a plan or with plans off. */
+  planned: Schema.optionalKey(Schema.Array(GoalPlannedPhase)),
   earlier: NonNegativeInt,
   more: Schema.Boolean,
 });

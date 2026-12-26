@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
-import { GoalEvidenceReport, GroupId } from "./groups.ts";
+import { GoalEvidenceReport, GoalPlannedPhase, GroupId } from "./groups.ts";
 
 /** How far a goal's work is, in the order work moves. Nobody sets one: it follows from its phases. */
 export const GoalLane = Schema.Literals(["design", "build", "review", "landed", "live", "done"]);
@@ -22,6 +22,8 @@ export const GoalLaneState = Schema.Struct({
   ),
   /** Findings of its reviews and tests that nobody has fixed or left out. */
   unfixed: NonNegativeInt,
+  /** What is planned and has no result yet, in order. It never moves the goal's lane. */
+  planned: Schema.optionalKey(Schema.Array(GoalPlannedPhase)),
   /** Threads with a turn under way, and what each is there for where that is known. */
   running: Schema.Array(
     Schema.Struct({

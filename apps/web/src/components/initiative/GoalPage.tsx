@@ -253,6 +253,7 @@ export function GoalPage({
   }
   const page = kept.page;
   const phases = page?.phases ?? [];
+  const planned = page?.planned ?? [];
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   const goalThreadIds = row.assignments.map((assignment) => assignment.link.thread.threadId);
   const flags = goalFlags(flagIndex, environmentId, groupId);
@@ -412,11 +413,11 @@ export function GoalPage({
           <>
             {page === null ? (
               loading
-            ) : phases.length === 0 && !next ? (
+            ) : phases.length === 0 && planned.length === 0 && !next ? (
               <Quiet>No work yet. Phases appear here once an agent works on this goal.</Quiet>
             ) : (
               <GoalPhaseList
-                {...{ phases, next, environmentId }}
+                {...{ phases, planned, next, environmentId }}
                 goalDone={goal.status === "done"}
               />
             )}

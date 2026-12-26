@@ -6,6 +6,7 @@ import type {
   GoalPhaseContributor,
   GoalPhaseKind,
   GoalPhaseResult,
+  GoalPlannedPhase,
   GoalResultFile,
   Group,
   MessageId,
@@ -14,6 +15,7 @@ import type {
   ScopedThreadRef,
   ThreadQuestion,
 } from "@weave/contracts";
+import { GOAL_PHASE_LABEL } from "@weave/contracts";
 
 /** One turn of a thread that helps with the goal. */
 export interface PhaseRun {
@@ -101,6 +103,40 @@ export function standingResults(results: readonly PhaseResult[]) {
     results: sorted.filter(({ sequence }) => !replacedBy.has(sequence)),
     replacedBy,
   };
+}
+
+const planKey = (kind: string, name: string) => `${kind}:${sameWords(name)}`;
+
+/**
+ * What of a plan has no result yet. A phase leaves it only by a standing result of its kind and name
+ * that was first reported after the plan was made. A check that failed did take place, but any other
+ * work that failed or is partly done is still ahead. A skipped phase shows as skipped in the timeline.
+ */
+export function stillPlanned(
+  plan: { readonly at: string; readonly phases: readonly GoalPlannedPhase[] },
+  results: readonly PhaseResult[],
+) {
+  const { results: standing, replacedBy } = standingResults(results);
+  const before = new Set<number>();
+  for (const { sequence, at } of results) {
+    if (time(at) >= time(plan.at)) continue;
+    // Its correction is still about work from before the plan.
+    for (let next: number | undefined = sequence; next !== undefined; next = replacedBy.get(next))
+      before.add(next);
+  }
+  const settled = new Set(
+    standing.flatMap((result) => {
+      const { kind, name, result: outcome } = result.report;
+      const settles =
+        outcome === "skipped" ||
+        (outcome === "failed" && isChecking(kind)) ||
+        (outcome !== "partial" && succeeded(result));
+      return settles && !result.outdated && !before.has(result.sequence)
+        ? [planKey(kind, name ?? GOAL_PHASE_LABEL[kind])]
+        : [];
+    }),
+  );
+  return plan.phases.filter(({ kind, name }) => !settled.has(planKey(kind, name)));
 }
 
 interface NumberedFinding {

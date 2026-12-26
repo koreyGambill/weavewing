@@ -1,4 +1,5 @@
 import {
+  GOAL_PHASE_LABEL as PHASE_LABEL,
   MAX_GOAL_PHASES,
   type GoalFindingState,
   type GoalPhase,
@@ -7,19 +8,6 @@ import {
   type GoalResultFile,
   type ScopedThreadRef,
 } from "@weave/contracts";
-
-const PHASE_LABEL: Record<GoalPhaseKind, string> = {
-  implementation: "Build",
-  review: "Review",
-  test: "Test",
-  design: "Design",
-  research: "Research",
-  landing: "Land",
-  release: "Release",
-  install: "Install",
-  other: "Work",
-  you: "You",
-};
 
 export type PhaseTone = "running" | "waiting" | "you" | "good" | "bad" | "quiet";
 
