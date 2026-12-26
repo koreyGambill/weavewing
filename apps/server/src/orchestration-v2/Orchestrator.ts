@@ -28,6 +28,7 @@ import {
   approvalDiscussionMessageId,
   type ChatAttachment,
   CommandId,
+  type EventId,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
