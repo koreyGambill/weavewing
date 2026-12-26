@@ -748,7 +748,8 @@ A goal turns red only when a second agent, about an hour later, tries to disprov
 The goal then shows as **No longer holds**, counts as open instead of done, and no longer waits behind the
 finished ones. The channels that hear of finished goals get a post. **Start a thread to fix it** prepares a message in a new
 thread of that goal. What the agent found goes along on the goal's chip, marked as that agent's words and not
-yours. Nothing is sent until you send it.
+yours. If you continue that thread on another computer, the finding stays behind with the goal. Nothing
+is sent until you send it.
 
 If the agent is mistaken, choose **False alarm…** and say why; the next looks read your reason. After two
 false alarms the check stops until you start it again. While the goal is open again, the check waits.

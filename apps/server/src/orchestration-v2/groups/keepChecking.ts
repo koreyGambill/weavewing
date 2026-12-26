@@ -354,15 +354,16 @@ export function decideChecking(input: {
     };
   }
   const reason = sinceSeen(current, command.seen);
+  // Whoever stops this check means it, whatever has changed in it since.
+  if (command.type === "group.stop-checking" && (reason === null || reason === "checking-changed"))
+    return { step: "stopped", after: null };
   if (reason !== null || current === undefined)
     return new GroupError({ reason: reason ?? "checking-not-found" });
-  const revision = current.revision + 1;
-  if (command.type === "group.stop-checking") return { step: "stopped", after: null };
   if (command.type === "group.check-now") {
     if (goal.status !== "done") return new GroupError({ reason: "checking-goal-not-done" });
     if (current.state === "paused") return new GroupError({ reason: "checking-not-found" });
     if (current.pending !== undefined) return new GroupError({ reason: "checking-under-way" });
-    return { step: "asked", after: { ...current, revision, pending: askedLook(clock, freshId) } };
+    return { step: "asked", after: { ...current, pending: askedLook(clock, freshId) } };
   }
   if (current.state !== "wrong") return new GroupError({ reason: "checking-not-wrong" });
   if (brokenFinding(current)?.lookId !== command.finding)
@@ -373,7 +374,13 @@ export function decideChecking(input: {
   const stops = falseAlarms.length >= FALSE_ALARMS;
   return {
     step: "false-alarm",
-    after: { ...rest, revision, falseAlarms, state: stops ? "paused" : "quiet", since: clock.day },
+    after: {
+      ...rest,
+      revision: current.revision + (stops ? 1 : 0),
+      falseAlarms,
+      state: stops ? "paused" : "quiet",
+      since: clock.day,
+    },
   };
 }
 

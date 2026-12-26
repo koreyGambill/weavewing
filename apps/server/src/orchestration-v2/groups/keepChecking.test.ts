@@ -440,7 +440,8 @@ it("refuses what was decided about another check, or an earlier version of it, a
   const refusesAll = (seen: typeof old, reason: string) => {
     const before = watch.state;
     for (const command of decisions(seen))
-      assert.equal(watch.send(command, clock(1, "09:00")), reason, command.type);
+      if (reason !== "checking-changed" || command.type !== "group.stop-checking")
+        assert.equal(watch.send(command, clock(1, "09:00")), reason, command.type);
     assert.equal(watch.state, before);
   };
   // Two windows move the end date. The second one did not see the first.
@@ -459,6 +460,33 @@ it("refuses what was decided about another check, or an earlier version of it, a
   watch.tick(clock(1, "08:04"));
   watch.say("fine", clock(1, "08:05"));
   assert.equal(watch.send({ ...stops, seen: { id, revision } }, clock(1, "08:06")), undefined);
+});
+
+it("stops the check the user saw whatever changed in it, and edits it while its settings are the same", () => {
+  const watch = new Watch();
+  watch.day(1, "wrong", "wrong");
+  const seen = seenCheck(watch.state!);
+  const edit = (until: string) => ({ ...starts({ until }), seen });
+  // Another device calls a false alarm and asks for a look. Neither touches the settings.
+  watch.send(falseAlarm("The test's own file"), clock(1, "08:00"));
+  watch.send(checksNow, clock(1, "08:01"));
+  assert.equal(watch.send(edit("2027-04-01"), clock(1, "08:02")), undefined);
+  // That edit did, so the next one from the old window is refused, but its Stop is not.
+  assert.equal(watch.send(edit("2027-05-01"), clock(1, "08:03")), "checking-changed");
+  assert.equal(watch.send({ ...stops, seen }, clock(1, "08:04")), undefined);
+  assert.equal(watch.state, undefined);
+});
+
+it("an old edit does not start a check again that a second false alarm paused", () => {
+  const watch = new Watch();
+  watch.day(1, "wrong", "wrong");
+  watch.send(falseAlarm("Reason 1"), clock(1, "09:00"));
+  watch.day(2, "wrong", "wrong");
+  const seen = seenCheck(watch.state!);
+  watch.send(falseAlarm("Reason 2"), clock(2, "09:00"));
+  const edit = { ...starts({ until: "2027-04-01" }), seen };
+  assert.equal(watch.send(edit, clock(2, "09:01")), "checking-changed");
+  assert.equal(watch.state!.state, "paused");
 });
 
 it("a false alarm is about the finding the user read, not a newer one", () => {

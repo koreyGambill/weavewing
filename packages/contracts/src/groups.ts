@@ -403,7 +403,7 @@ export const MAX_GOAL_LOOK_DAYS = 14;
 export const GoalKeepChecking = Schema.Struct({
   /** New whenever the user starts it over, so nothing from before counts. */
   id: GoalLookId,
-  /** Counts what the user did to this check, not what looks found. */
+  /** Counts the changes of its settings, and its pause. Nothing else makes a user's edit stale. */
   revision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
   ...KeepCheckingFields,
   /** The goal's name when the user started this, so that a later rename changes no post about it. */
