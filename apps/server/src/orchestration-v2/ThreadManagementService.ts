@@ -1196,7 +1196,8 @@ const make = Effect.gen(function* () {
     if (
       message === undefined ||
       run === undefined ||
-      (turnItem === null && run.status !== "queued")
+      // The timeline item of a notification names no message, so none is found for it.
+      (turnItem === null && run.status !== "queued" && message.notification === undefined)
     ) {
       return yield* new ThreadManagementDurableRunProjectionError({
         threadId: input.threadId,
@@ -1215,13 +1216,19 @@ const make = Effect.gen(function* () {
       );
     const delivery: ThreadManagementSendResult["delivery"] = restartedAsNextTurn
       ? "restarted"
-      : turnItem === null || turnItem.inputIntent === "queued_turn"
-        ? "queued"
-        : turnItem.inputIntent === "turn_start"
-          ? "started"
-          : mode === "restart"
-            ? "restarted"
-            : "steered";
+      : turnItem === null
+        ? run.status === "queued"
+          ? "queued"
+          : run.userMessageId === message.id
+            ? "started"
+            : "steered"
+        : turnItem.inputIntent === "queued_turn"
+          ? "queued"
+          : turnItem.inputIntent === "turn_start"
+            ? "started"
+            : mode === "restart"
+              ? "restarted"
+              : "steered";
     return { dispatch: dispatched, projection, message, run, turnItem, delivery };
   });
 
