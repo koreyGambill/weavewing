@@ -3289,6 +3289,9 @@ it("offers the location picker's actions in the send menu's Location submenu", a
   await changeFolder.click();
   const dialog = page.getByRole("dialog", { name: /Change folder/ });
   await expect.element(dialog).toBeVisible();
+  // It can open from the sidebar for a thread that is not on screen, so it says which one it moves.
+  await expect.element(dialog).toHaveAccessibleDescription(/^The next turn of “.+” starts/);
+  await expect.element(dialog).not.toHaveAccessibleDescription(/“this thread”/);
   await userEvent.keyboard("{Escape}");
   await expect.element(dialog).not.toBeInTheDocument();
   // The picker itself stayed closed and keeps the keyboard when opened next.
