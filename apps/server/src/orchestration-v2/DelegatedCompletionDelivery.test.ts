@@ -6816,6 +6816,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     // wake to join keeps its own.
     it.effect.each([
       "same parent run",
+      "same parent run, different text",
       "disposed survivor",
       "new parent run",
       "new parent run, read early",
@@ -6896,6 +6897,55 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             taskId: taskIds[0]!,
           });
         }
+        const differs = mode === "same parent run, different text";
+        if (differs) {
+          // Only the absorbed task has an earlier answer, so its report holds more.
+          const earlier = {
+            ...absorbed,
+            id: RunId.make(`run:${name}-earlier`),
+            userMessageId: MessageId.make(`message:${name}-earlier-asked`),
+            ordinal: absorbed.ordinal + 1,
+            status: "completed" as const,
+            queuePosition: null,
+            startedAt: now,
+            completedAt: now,
+          };
+          const answerId = MessageId.make(`message:${name}-earlier-answer`);
+          yield* eventSink.write({
+            commandId: reconcileCommandId(`${name}-earlier`),
+            events: [
+              {
+                id: EventId.make(`event:${name}-earlier-run`),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: earlier.id,
+                occurredAt: now,
+                payload: earlier,
+              },
+              {
+                id: EventId.make(`event:${name}-earlier-answer`),
+                type: "message.updated",
+                threadId: childThreadId,
+                runId: earlier.id,
+                occurredAt: now,
+                payload: {
+                  id: answerId,
+                  threadId: childThreadId,
+                  runId: earlier.id,
+                  nodeId: null,
+                  role: "assistant",
+                  text: "ONLY THE SECOND",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "server",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        }
         yield* eventSink.write({
           commandId: reconcileCommandId(`${name}-finished`),
           events: [
@@ -6943,7 +6993,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               payload: {
                 ...target,
                 // Queue promotion renumbers a merged run past the runs started ahead of it.
-                ordinal: absorbed.ordinal + 1,
+                ordinal: absorbed.ordinal + (differs ? 2 : 1),
                 inputMessageIds: [target.userMessageId, absorbed.userMessageId],
                 status: "completed",
                 startedAt: now,
@@ -6958,8 +7008,10 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const tasks = taskIds.map((id) => parent.subagents.find((task) => task.id === id)!);
         for (const task of tasks) {
           assert.equal(task.status, "completed", `${task.id} stayed open`);
-          assert.equal(task.result, "BOTH");
         }
+        assert.equal(tasks[0]!.result, "BOTH");
+        if (differs) assert.include(tasks[1]!.result, "ONLY THE SECOND");
+        else assert.equal(tasks[1]!.result, "BOTH");
         assert.lengthOf(
           parent.contextTransfers.filter(
             (transfer) =>
@@ -6968,7 +7020,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           1,
         );
         const shared = mode === "same parent run" || mode.startsWith("new parent run");
-        const wakeRunId = shared ? parentRunId : absorbedParentRunId;
+        const wakeRunId = shared || differs ? parentRunId : absorbedParentRunId;
         assert.equal(tasks[1]!.completionDelivery?.state, "claimed");
         assert.equal(tasks[1]!.runId, wakeRunId);
         assert.equal(tasks[1]!.sharesReportOf, shared ? taskIds[0] : undefined);
@@ -6980,8 +7032,21 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         ) {
           wake = yield* requests.take;
         }
-        if (!shared) return;
+        if (!shared && !differs) return;
         const { generation, messageId } = wake.delegatedCompletion!;
+        const read = mode === "new parent run, read early" ? taskIds[0]! : undefined;
+        if (read !== undefined) {
+          yield* orchestrator.dispatch({
+            type: "delegated_task.completion-delivery.acknowledge",
+            commandId: CommandId.make(`command:${name}-read`),
+            parentThreadId,
+            taskId: read,
+            observedByRunId: absorbedParentRunId,
+          });
+          // The answer to that read can still be lost, so a restart must leave the report to come.
+          yield* orchestrator.recoverDelegatedTasks;
+        }
+        const waiting = taskIds.filter((id) => id !== read);
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "agent",
@@ -6999,32 +7064,22 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const text = (yield* orchestrator.getThreadProjection(parentThreadId)).messages.find(
           (message) => message.id === messageId,
         )!.text;
-        assert.lengthOf(text.match(/BOTH/gu) ?? [], 1);
-        for (const id of taskIds) assert.include(text, id);
+        assert.lengthOf(text.match(/BOTH/gu) ?? [], differs ? 2 : 1);
+        if (differs) assert.include(text, "ONLY THE SECOND");
+        for (const id of waiting) assert.include(text, id);
 
-        const read = mode === "new parent run, read early";
-        yield* orchestrator.dispatch(
-          read
-            ? {
-                type: "delegated_task.completion-delivery.acknowledge",
-                commandId: CommandId.make(`command:${name}-read`),
-                parentThreadId,
-                taskId: taskIds[1]!,
-                observedByRunId: absorbedParentRunId,
-              }
-            : {
-                type: "notification.delivery.accept",
-                commandId: CommandId.make(`command:${name}-accept`),
-                threadId: parentThreadId,
-                messageId,
-              },
-        );
+        yield* orchestrator.dispatch({
+          type: "notification.delivery.accept",
+          commandId: CommandId.make(`command:${name}-accept`),
+          threadId: parentThreadId,
+          messageId,
+        });
         // A restart finds nothing left to send.
         yield* orchestrator.recoverDelegatedTasks;
         const after = yield* orchestrator.getThreadProjection(parentThreadId);
         for (const id of taskIds) {
           const task = after.subagents.find((candidate) => candidate.id === id);
-          assert.equal(task?.completionDelivery?.state, read ? "acknowledged" : "delivered");
+          assert.equal(task?.completionDelivery?.state, id === read ? "acknowledged" : "delivered");
         }
         assert.deepEqual(
           after.runs.flatMap((run) => run.delegatedCompletion?.delivery?.taskIds ?? []),

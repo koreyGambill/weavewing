@@ -4768,30 +4768,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    // Who has read one task's report has read it for every task that shares it.
-    const alsoRead =
-      state === "disposed"
-        ? []
-        : (yield* loadProjectionForCommand(command, ["subagents"], {
-            subagentIds: delivery.taskIds,
-          })).subagents.filter(
-            (other) =>
-              other.id !== task.id &&
-              other.completionDelivery?.state === "claimed" &&
-              (other.sharesReportOf ?? other.id) === (task.sharesReportOf ?? task.id),
-          );
-    for (const other of alsoRead) {
-      yield* emitEvent({
-        type: "subagent.updated",
-        threadId: command.parentThreadId,
-        ...(other.runId === null ? {} : { runId: other.runId }),
-        nodeId: other.id,
-        driver: other.driver,
-        providerInstanceId: other.providerInstanceId,
-        occurredAt: now,
-        payload: { ...other, completionDelivery: updatedTask.completionDelivery, updatedAt: now },
-      });
-    }
     const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
       messageRoles: ["user"],
       messageIds: [delivery.messageId],
@@ -4801,8 +4777,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runIds: deliveryRunId === null ? [] : [deliveryRunId],
     });
     const deliveryProjection = { messages, runs };
-    const settledIds = new Set([task.id, ...alsoRead.map((other) => other.id)]);
-    const remainingTaskIds = delivery.taskIds.filter((taskId) => !settledIds.has(taskId));
+    const remainingTaskIds = delivery.taskIds.filter((taskId) => taskId !== task.id);
     const deliveryRun = completionDeliveryRun(deliveryProjection, delivery);
     const clearDelivery =
       remainingTaskIds.length === 0 &&
@@ -18256,17 +18231,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       const runReported = childTransfers.contextTransfers.some(reportsRun);
       if (runReported && task.result !== null) return;
-      const reporterId = childRun.delegatedTaskId ?? forkedFrom.nodeId;
-      const reporter = runReported
-        ? (yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
-            subagentIds: [reporterId],
-          })).subagents[0]
-        : undefined;
-      // The parent run already holds a wake carrying this run's report.
-      const cohortWoken =
-        reporter !== undefined &&
-        reporter.runId === task.runId &&
-        ["claimed", "delivered", "acknowledged"].includes(reporter.completionDelivery?.state ?? "");
       if (cancelled && terminalStatus === "completed") outcome = terminalStatus = "interrupted";
       const now = yield* DateTime.now;
       const result = yield* withEarlierTaskReport(
@@ -18367,12 +18331,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const updatedTask: OrchestrationV2Subagent =
         shared !== undefined
           ? { ...settledTask, runId: shared.runId, sharesReportOf: shared.taskId }
-          : cohortWoken && !cancelled
-            ? {
-                ...settledTask,
-                completionDelivery: { state: "disposed" as const, observedByRunId: null },
-              }
-            : settledTask;
+          : settledTask;
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         updatedTask,
