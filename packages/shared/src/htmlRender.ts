@@ -352,7 +352,7 @@ interface HtmlRenderImage {
 }
 
 function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | undefined {
-  if (typeof src !== "string" || !/^(?:https?:\/\/|data:image\/)/i.test(src)) return undefined;
+  if (typeof src !== "string" || !/^data:image\//i.test(src)) return undefined;
   const trimmed = typeof name === "string" ? name.trim() : "";
   // The page sends any alt text; never end the label on half an emoji.
   const last = trimmed.charCodeAt(HTML_RENDER_MAX_TITLE_LENGTH - 1);
@@ -362,7 +362,8 @@ function readHtmlRenderImage(src: unknown, name: unknown): HtmlRenderImage | und
 }
 
 /**
- * Published local images arrive as `data:image/` URLs. `images` and `index` carry the
+ * Only embedded images open: the app itself would load any other address, outside the page's
+ * sandbox and without asking. Published local images arrive as `data:image/` URLs. `images` and `index` carry the
  * page's other images; a page bootstrapped by an older server sends only `src` and `name`.
  */
 export function readHtmlRenderImageRequest(
@@ -488,6 +489,19 @@ function rootRule(theme: HtmlRenderTheme): string {
     .join("");
   return `:root{color-scheme:${theme.appearance};${declarations}}`;
 }
+
+/** Lets a feed page's body take the base styles, over those every self-contained document gets. */
+export const FEED_PAGE_BODY_CSS =
+  "body{font:inherit;color:inherit;margin:0}img{cursor:auto}[data-weave-href]{color:var(--primary);text-decoration:underline;cursor:pointer}";
+
+/** The theme and base styles as a stylesheet, for a page that runs no script to apply them. */
+export const htmlRenderStylesheet = (theme: HtmlRenderTheme) =>
+  `${rootRule({
+    ...theme,
+    variables: Object.fromEntries(
+      Object.entries(theme.variables).map(([name, value]) => [name, value.replace(/[;{}<>]/g, "")]),
+    ),
+  })}${BASE_CSS}`;
 
 // Apply overridable theme CSS before paint and strip the fragment before routing; framed navigation uses the client.
 // Forward shortcuts after page handlers; text fields retain their keys.

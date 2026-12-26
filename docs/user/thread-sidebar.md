@@ -367,7 +367,8 @@ woken by one. A post can hold up to 100, and alerts take none.
 
 Your own agents can post a [page](./html-renders.md) instead of text, such as a chart or a table.
 **Show all** opens a tall one. The post keeps a text version, which search, notifications and mobile
-show. In a post, a page's links ask before they open.
+show. A page in a post runs no script and loads nothing from the internet. Its links ask before
+they open, and parts that unfold still do. An interactive page belongs in a thread.
 
 Scheduled tasks alert after two consecutive failed runs. Each failure episode
 raises one alert. While an urgent alert awaits acknowledgment, **Open Feed** in

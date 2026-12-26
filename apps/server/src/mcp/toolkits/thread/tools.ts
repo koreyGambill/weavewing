@@ -364,12 +364,12 @@ const ChannelPostTool = Tool.make("weave_channel_post", {
     html: Schema.optionalKey(
       Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512_000)).annotate({
         description:
-          "Self-contained HTML shown in place of body, by the html_render rules. body is still required: it is the text for notifications, search and other apps. The feed shows the top 360px until the reader expands it.",
+          "Self-contained HTML and CSS shown in place of body, by the html_render rules but without scripts. body is still required: it is the text for notifications, search and other apps. The feed shows the top 360px until the reader expands it.",
       }),
     ),
     environmentId: OrchestratorMcpEnvironmentTarget,
   }),
-  success: ChannelPost,
+  success: Schema.Struct({ ...ChannelPost.fields, note: Schema.optionalKey(Schema.String) }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
@@ -409,6 +409,9 @@ const ChannelReadTool = Tool.make("weave_channel_read", {
     name: Schema.optionalKey(ChannelPostInput.fields.name),
     before: ChannelPostsInput.fields.before,
     postId: ChannelPostsInput.fields.postId,
+    answersBefore: Schema.optionalKey(
+      Schema.Int.annotate({ description: "With postId: only answers older than this answer id." }),
+    ),
     unacknowledged: ChannelPostsInput.fields.unacknowledged,
     flagged: ChannelPostsInput.fields.flagged,
     limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),

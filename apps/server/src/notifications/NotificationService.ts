@@ -152,6 +152,8 @@ export class NotificationService extends Context.Service<
         readonly page?: ChannelPostPage;
       },
     ) => Effect.Effect<ChannelPost, ChannelError>;
+    /** Whether a stored post shows this page. */
+    readonly hasPage: (attachmentId: string) => Effect.Effect<boolean, ChannelError>;
     readonly dispatchChannel: (
       input: ChannelDispatchInput,
       author: ChannelPost["author"],
@@ -1307,6 +1309,16 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const hasPage = Effect.fn("NotificationService.hasPage")(
+    function* (attachmentId: string) {
+      const rows = yield* sql`SELECT 1 FROM notifications
+        WHERE CASE WHEN json_valid(page_json)
+          THEN json_extract(page_json, '$.attachmentId') = ${attachmentId} ELSE 0 END LIMIT 1`;
+      return rows.length > 0;
+    },
+    Effect.catch(failChannelStorage("find page")),
+  );
+
   const dispatchChannel = Effect.fn("NotificationService.dispatchChannel")(
     function* (input: ChannelDispatchInput, author: ChannelPost["author"]) {
       if (input.type === "channel.create") {
@@ -1406,6 +1418,11 @@ const make = Effect.gen(function* () {
             }
             case "reply": {
               if (alerts) return yield* new ChannelError({ reason: "invalid-input" });
+              // An expired post stays stored until the next post prunes it, but nobody can read it.
+              const readable = yield* sql`SELECT 1 FROM notifications
+                WHERE id = ${row.id} AND ${retained(now)}`;
+              if (readable.length === 0)
+                return yield* new ChannelError({ reason: "post-not-found" });
               const [answered] = yield* sql<{
                 count: number;
               }>`SELECT count(*) AS count FROM channel_replies WHERE notification_id = ${row.id}`;
@@ -1608,6 +1625,7 @@ const make = Effect.gen(function* () {
     pageChannel,
     pageChannelByName,
     postChannel,
+    hasPage,
     dispatchChannel,
     postEvent,
     subscribePosts: Effect.fn("NotificationService.subscribePosts")(function* () {

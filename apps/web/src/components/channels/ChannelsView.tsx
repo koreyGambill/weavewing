@@ -19,6 +19,7 @@ import {
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { channelMarkdownPreview } from "./channelMarkdownPreview";
 import { alertReadThrough, isChannelPostSnoozed } from "./channelPostState";
+import { channelPostTime } from "./channelPostTime";
 import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
@@ -1311,8 +1312,8 @@ const PostMessage = memo(function PostMessage({
             {repeatCount > 0 ? <span>{repeatCount + 1} occurrences</span> : null}
             {repeat ? (
               <span>
-                Posted {repeat.occurrences} times, last at{" "}
-                <PostTime value={repeat.lastSeenAt} utc={utc} />
+                Posted {repeat.occurrences} times, last{" "}
+                <PostTime value={repeat.lastSeenAt} utc={utc} postedAt={post.createdAt} />
               </span>
             ) : null}
           </div>
@@ -1419,6 +1420,7 @@ const PostMessage = memo(function PostMessage({
         <ChannelPostReplies
           environmentId={environmentId}
           postTitle={post.title}
+          postedAt={post.createdAt}
           replies={post.replies ?? NO_REPLIES}
           open={answering}
           setOpen={setAnswering}
@@ -1464,15 +1466,14 @@ function EventSubject({ open, children }: { open: (() => void) | undefined; chil
   );
 }
 
-/** The clock time alone, since the day divider above already says the day. */
-function PostTime({ value, utc }: { value: string; utc: boolean }) {
+function PostTime({ value, utc, postedAt }: { value: string; utc: boolean; postedAt?: string }) {
   const full = formatSideToolTime(value, utc);
   return (
     <Tooltip>
       <TooltipTrigger
         render={<time dateTime={value} className="shrink-0 whitespace-nowrap tabular-nums" />}
       >
-        {full.split(" ").at(-1)}
+        {channelPostTime(value, utc, postedAt)}
       </TooltipTrigger>
       <TooltipPopup>{full}</TooltipPopup>
     </Tooltip>
@@ -1483,8 +1484,17 @@ function PostTime({ value, utc }: { value: string; utc: boolean }) {
 function PostOutcome({ post }: { post: ChannelPost }) {
   if (post.alert) {
     const urgent = post.alert.importance === "urgent";
+    const handled = post.acknowledgedAt !== null || post.alert.dismissedAt !== null;
     return (
-      <span className={urgent ? "text-destructive-foreground" : "text-warning-foreground"}>
+      <span
+        className={
+          urgent
+            ? "text-destructive-foreground"
+            : handled
+              ? "text-muted-foreground"
+              : "text-warning-foreground"
+        }
+      >
         {urgent ? "P0" : "P1"} ·{" "}
       </span>
     );

@@ -2000,6 +2000,25 @@ it.effect("holds event posts to each subscribed channel's own hourly limit", () 
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("refuses an answer to a post that has expired, before the next post removes it", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "local-user" } as const;
+    const { channelId, id: postId } = yield* service.postChannel(
+      { name: "Reports", title: "Old report" },
+      owner,
+    );
+    const answer = service.dispatchChannel(
+      { type: "channel.post-action", channelId, postId, action: { type: "reply", body: "Late" } },
+      owner,
+    );
+    yield* answer;
+    yield* TestClock.adjust("91 days");
+    assert.deepStrictEqual((yield* service.pageChannel({ channelId })).posts, []);
+    assert.strictEqual((yield* Effect.flip(answer)).reason, "post-not-found");
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("keeps answers under their post and tells subscribers about each", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;

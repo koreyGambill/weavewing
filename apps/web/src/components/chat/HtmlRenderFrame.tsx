@@ -26,8 +26,6 @@ export function HtmlRenderFrame(props: {
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef: ScopedThreadRef | undefined;
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
-  /** Takes the page's links in place of opening them, for a page whose links ask first. */
-  readonly onOpenLink?: ((url: string) => void) | undefined;
   /** False when the parent supplies its own expand control, such as a clickable option tile. */
   readonly showFullscreenButton?: boolean;
   /** The page's own width, wider than the frame when it draws past the frame's edge. */
@@ -95,7 +93,6 @@ export function HtmlRenderFrame(props: {
             onLoad={() => onLoadState?.("loaded")}
             onFullscreenChange={onFullscreenChange}
             onAnswer={stageAnswer}
-            onOpenLink={props.onOpenLink}
           />
           {showFullscreenButton ? (
             <>
@@ -135,7 +132,6 @@ export function HtmlRenderFrame(props: {
                     src={expandedSrc}
                     htmlRender={props.htmlRender}
                     threadRef={props.threadRef}
-                    onOpenLink={props.onOpenLink}
                     onClose={() => setExpandedSrc(null)}
                   />
                 </PageAnswerComposerInView>

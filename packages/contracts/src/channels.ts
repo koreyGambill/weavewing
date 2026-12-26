@@ -370,7 +370,7 @@ export class ChannelError extends Schema.TaggedError<ChannelError>()("ChannelErr
       case "channel-not-found":
         return "The channel no longer exists.";
       case "post-not-found":
-        return "The post does not exist in this channel.";
+        return "This post was deleted or has expired.";
       case "built-in":
         return "The built-in alerts channel cannot be deleted.";
       case "invalid-input":

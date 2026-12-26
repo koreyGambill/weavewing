@@ -6,11 +6,12 @@ import { useState } from "react";
 import { useThreadTitles } from "../../state/entities";
 import { scheduledTaskTitlesByEnvironmentAtom } from "../../state/scheduledTasks";
 import ChatMarkdown from "../ChatMarkdown";
-import { formatSideToolTime, useSideToolPreferences } from "../SideToolFrame";
+import { useSideToolPreferences } from "../SideToolFrame";
 import { ThreadSymbol } from "../ThreadTitle";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { channelPostTime } from "./channelPostTime";
 import { channelSender, channelSenderThread } from "./channelSender";
 import type { FeedDestination } from "@weave/shared/feedLinkDestination";
 
@@ -18,6 +19,7 @@ import type { FeedDestination } from "@weave/shared/feedLinkDestination";
 export function ChannelPostReplies({
   environmentId,
   postTitle,
+  postedAt,
   replies,
   open,
   setOpen,
@@ -27,6 +29,7 @@ export function ChannelPostReplies({
 }: {
   environmentId: EnvironmentId;
   postTitle: string;
+  postedAt: string;
   replies: readonly ChannelReply[];
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -49,7 +52,7 @@ export function ChannelPostReplies({
       outside: sender.kind === "Outside",
       name: sender.kind === "User" ? "You" : sender.name,
       Icon: sender.kind === "Outside" ? GlobeIcon : sender.kind === "User" ? UserIcon : BotIcon,
-      time: formatSideToolTime(reply.createdAt, utc).split(" ").at(-1),
+      time: channelPostTime(reply.createdAt, utc, postedAt),
     };
   });
   const last = rows.at(-1);
@@ -58,7 +61,10 @@ export function ChannelPostReplies({
     const body = draft.trim();
     if (!body || sending) return;
     setSending(true);
-    if (await send(body)) setDraft("");
+    // The field stays open while an answer is on its way, so what was typed since then stays.
+    if (await send(body)) {
+      setDraft((current) => (current.startsWith(draft) ? current.slice(draft.length) : current));
+    }
     setSending(false);
   };
   return (

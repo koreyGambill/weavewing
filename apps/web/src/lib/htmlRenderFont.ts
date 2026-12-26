@@ -20,3 +20,21 @@ export function loadHtmlRenderFont(): Promise<HtmlRenderFontFile | null> {
     .catch(() => null);
   return loading;
 }
+
+const base64 = (data: ArrayBuffer) => {
+  let binary = "";
+  for (const byte of new Uint8Array(data)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+};
+
+let fontFace: Promise<string> | undefined;
+
+/** The interface font as an embedded CSS rule, for a page that runs no script to receive it. */
+export function htmlRenderFontFace(): Promise<string> {
+  fontFace ??= loadHtmlRenderFont().then((font) =>
+    font === null
+      ? ""
+      : `@font-face{font-family:"${font.family}";font-weight:${font.weight};unicode-range:${font.unicodeRange};src:url(data:font/woff2;base64,${base64(font.data)}) format("woff2")}`,
+  );
+  return fontFace;
+}

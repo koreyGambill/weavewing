@@ -18,7 +18,6 @@ export function HtmlRenderDialog(props: {
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef?: ScopedThreadRef | undefined;
-  readonly onOpenLink?: ((url: string) => void) | undefined;
   readonly onClose: () => void;
 }) {
   const { title } = props.htmlRender;
@@ -70,7 +69,6 @@ export function HtmlRenderDialog(props: {
                   className="block size-full"
                   onContentHeight={setContentHeight}
                   onAnswer={stageAnswer}
-                  onOpenLink={props.onOpenLink}
                 />
               </div>
             </div>

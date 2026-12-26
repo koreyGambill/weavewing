@@ -85,5 +85,26 @@ it.effect("removes a page's file with its post, its feed or its age, and no othe
     yield* service.postChannel({ name: "Reports", title: "Next report" }, owner);
     assert.strictEqual(yield* Queue.take(removed), expired.file);
     assert.isTrue(yield* fileSystem.exists(kept.file));
+
+    // A damaged reference names no file, and must not keep its post, or later posts, from going.
+    for (const damaged of ["{", "{}", '{"attachmentId":null}', "[]"]) {
+      const { post } = yield* postPage("Reports", "5");
+      yield* sql`UPDATE notifications SET page_json = ${damaged} WHERE title = '5'`;
+      yield* service.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId: post.channelId,
+          postId: post.id,
+          action: { type: "delete" },
+        },
+        owner,
+      );
+    }
+    assert.deepStrictEqual(
+      (yield* service.pageChannel({ channelId: kept.post.channelId })).posts.map(
+        ({ title }) => title,
+      ),
+      ["Next report", "2"],
+    );
   }).pipe(Effect.provide(testLayer)),
 );

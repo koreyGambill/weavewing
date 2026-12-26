@@ -324,6 +324,7 @@ it("keeps a post's answers folded until opened and sends one with Enter", async 
   await expect.element(article.getByText("Which columns does it have?")).toBeVisible();
   await expect.element(article.getByText("Outside", { exact: true })).toBeVisible();
   const field = article.getByRole("textbox", { name: "Answer Export is ready" });
+  const sending = mounted.holdDispatches();
   await field.fill("Thank you.");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
@@ -334,7 +335,9 @@ it("keeps a post's answers folded until opened and sends one with Enter", async 
       action: { type: "reply", body: "Thank you." },
     }),
   );
-  await expect.element(field).toHaveValue("");
+  await field.fill("Thank you. One more thing");
+  sending[Symbol.dispose]();
+  await expect.element(field).toHaveValue(" One more thing");
 });
 
 it("marks a muted channel in the channel list", async () => {
@@ -372,11 +375,30 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
       repeatCount: 2,
     },
   });
-  const mounted = await mountFeed([alerts], [alert]);
+  const handled = post(6, {
+    ...alert,
+    id: 6,
+    title: "Disk cleaned",
+    acknowledgedAt: "2026-12-01T11:00:00.000Z",
+    alert: { ...alert.alert!, repeatCount: 0 },
+  });
+  const mounted = await mountFeed([alerts], [handled, alert]);
   await using _app = mounted.stack;
   await expect.element(mounted.feed.getByText("3 occurrences")).toBeVisible();
+  // Amber is left to the alert that still waits.
+  const amber = (title: string) =>
+    [
+      ...mounted.feed
+        .element()
+        .querySelectorAll(`[aria-label="${title}"] .text-warning-foreground`),
+    ].map((node) => node.textContent?.trim());
+  expect(amber("Disk almost full")).toEqual(["P1 ·", "Needs acknowledgment"]);
+  expect(amber("Disk cleaned")).toEqual([]);
   await mounted.feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
-  await mounted.feed.getByRole("button", { name: "Snooze", exact: true }).click();
+  await mounted.feed
+    .getByRole("article", { name: "Disk almost full" })
+    .getByRole("button", { name: "Snooze", exact: true })
+    .click();
   await page
     .getByRole("menuitem", { name: /^Snooze / })
     .first()

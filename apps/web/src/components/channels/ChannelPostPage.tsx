@@ -1,10 +1,12 @@
 import type { ChannelPostPage as Page, EnvironmentId } from "@weave/contracts";
 import { HTML_RENDER_COLUMN_WIDTH, htmlRenderFrameHeight } from "@weave/shared/htmlRender";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
+import { useLongLivedAssetUrl } from "../../assets/longLivedAssetUrls";
+import { observeIntersection } from "../../lib/observeIntersection";
 import { observeResize } from "../../lib/observeResize";
-import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { Button } from "../ui/button";
+import { FeedPageFrame } from "./FeedPageFrame";
 
 const COLLAPSED_HEIGHT = 360;
 
@@ -26,36 +28,71 @@ export function ChannelPostPage({
   onOpenLink: (url: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [size, setSize] = useState({ width: HTML_RENDER_COLUMN_WIDTH, height: 0 });
-  const htmlRender = { ...page, title };
-  const pageHeight = htmlRenderFrameHeight(htmlRender, size.width);
+  const [near, setNear] = useState(false);
+  const [html, setHtml] = useState<string | null>(null);
+  const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
+  const [contentHeight, setContentHeight] = useState<number>();
+  const assetUrl = useLongLivedAssetUrl(near && html === null ? environmentId : null, {
+    _tag: "attachment",
+    attachmentId: page.attachmentId,
+    mimeType: "text/html",
+    disposition: "inline",
+  });
+  const url = assetUrl._tag === "Success" ? assetUrl.url : null;
+  const missing = near && html === null && assetUrl._tag === "Failure";
+  const reportMissing = useEffectEvent(onFailed);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- fetches the page's file from the environment once the post comes near
+  useEffect(() => {
+    if (missing) reportMissing();
+    if (url === null) return;
+    const request = new AbortController();
+    void fetch(url, { signal: request.signal })
+      .then((response) => (response.ok ? response.text() : null))
+      .catch(() => null)
+      .then((text) => {
+        if (request.signal.aborted) return;
+        if (text === null) reportMissing();
+        else setHtml(text);
+      });
+    return () => request.abort();
+  }, [missing, url]);
+  const pageHeight = htmlRenderFrameHeight({ ...page, title }, width);
   const reserved = pageHeight < COLLAPSED_HEIGHT ? pageHeight : COLLAPSED_HEIGHT;
-  const cut = size.height > reserved + 24;
-  const observe = (node: HTMLDivElement) =>
-    observeResize(node, ([entry]) => {
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      setSize((current) =>
-        current.width === width && current.height === height ? current : { width, height },
-      );
+  const fullHeight = htmlRenderFrameHeight({ ...page, title }, width, contentHeight);
+  const cut = contentHeight !== undefined && fullHeight > reserved + 24;
+  const observe = (node: HTMLDivElement) => {
+    const stopResize = observeResize(node, ([entry]) => {
+      if (entry) setWidth(entry.contentRect.width);
     });
+    const stopNear = observeIntersection(
+      node,
+      (entry) => {
+        if (entry.isIntersecting) setNear(true);
+      },
+      { rootMargin: "800px" },
+    );
+    return () => {
+      stopResize();
+      stopNear();
+    };
+  };
   return (
     <div className="mt-2">
       <div
+        ref={observe}
         className="relative overflow-hidden rounded-lg border bg-background"
-        style={{ height: expanded ? undefined : reserved }}
+        style={{ height: expanded ? fullHeight : reserved }}
       >
-        <div ref={observe}>
-          <HtmlRenderFrame
-            environmentId={environmentId}
-            htmlRender={htmlRender}
-            threadRef={undefined}
-            onOpenLink={onOpenLink}
-            onLoadState={(state) => {
-              if (state === "failed") onFailed();
-            }}
-          />
-        </div>
+        {html === null ? null : (
+          <div style={{ height: fullHeight }}>
+            <FeedPageFrame
+              html={html}
+              title={title}
+              onHeight={setContentHeight}
+              onOpenLink={onOpenLink}
+            />
+          </div>
+        )}
         {cut && !expanded ? (
           // Laid over the page, since a row that appears once the page loads would move the feed.
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-linear-to-t from-background from-30% to-transparent pt-10 pb-2 *:pointer-events-auto">

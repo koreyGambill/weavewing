@@ -1,4 +1,4 @@
-import { ThreadId } from "@weave/contracts";
+import { artifactHtmlDocument, ThreadId } from "@weave/contracts";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { isNetworkPath } from "@weave/shared/path";
@@ -9,6 +9,8 @@ import {
   HTML_RENDER_MEASURE_FONTS,
   HTML_RENDER_MEASURE_WIDTHS,
   htmlRenderTheme,
+  FEED_PAGE_BODY_CSS,
+  htmlRenderStylesheet,
   htmlRenderThemeFragment,
   injectHtmlRenderBootstrap,
   type HtmlRenderReference,
@@ -18,6 +20,7 @@ import {
   WEAVE_LIGHT_THEME_COLORS,
   type ThemeAppearance,
 } from "@weave/shared/themePalettes";
+import { FEED_PAGE_OWNER } from "@weave/shared/weavewingOutbound";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -185,7 +188,10 @@ export class HtmlRender extends Context.Service<
       readonly html: string;
       readonly localImages: boolean;
     }) => Effect.Effect<string, HtmlRenderPrepareError | HtmlRenderStoreError>;
-    /** Saves a feed post's page under the feeds, so it outlives the thread that posted it. */
+    /**
+     * Saves a feed post's page under the feeds, so it outlives the thread that posted it. It is
+     * stored as written, because a feed shows it without running its scripts.
+     */
     readonly storeForFeed: (input: {
       readonly html: string;
       readonly localImages: boolean;
@@ -345,8 +351,6 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
   };
 });
 
-// Not a thread's id, so deleting a thread never takes a post's page with it.
-const FEED_PAGE_OWNER = ThreadId.make("feed_page");
 const FEED_PAGE_UNMEASURED_HEIGHT = 320;
 
 const MIN_PREVIEW_WIDTH = 240;
@@ -357,6 +361,10 @@ const MEASURE_TIMEOUT = "6 seconds";
 const MEASURE_FRAGMENT = htmlRenderThemeFragment(
   htmlRenderTheme(WEAVE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
 );
+
+const FEED_MEASURE_STYLESHEET = `${htmlRenderStylesheet(
+  htmlRenderTheme(WEAVE_DARK_THEME_COLORS, "dark", HTML_RENDER_MEASURE_FONTS),
+)}${FEED_PAGE_BODY_CSS}`;
 
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -530,9 +538,18 @@ const make = Effect.gen(function* () {
     readonly html: string;
     readonly localImages: boolean;
   }) {
-    const html = yield* prepare(input.html, input.localImages);
-    const heights = yield* measure(html);
-    const attachmentId = yield* save(FEED_PAGE_OWNER, html);
+    yield* rejectViewportHeight(input.html);
+    const { html, missing } = yield* inlineLocalImages(input.html, input.localImages).pipe(
+      Effect.provideContext(services),
+    );
+    if (missing.length > 0) return yield* new HtmlRenderImagesNotFoundError({ paths: missing });
+    // Measured under the policy the feed shows it with, and without the tags that act on their own.
+    const heights = yield* measure(
+      artifactHtmlDocument(html.replace(/<(?=(?:meta|link|base|iframe)\b)/gi, "&lt;"), "dark", {
+        stylesheet: FEED_MEASURE_STYLESHEET,
+      }),
+    );
+    const attachmentId = yield* save(ThreadId.make(FEED_PAGE_OWNER), html);
     return {
       attachmentId,
       height: FEED_PAGE_UNMEASURED_HEIGHT,
