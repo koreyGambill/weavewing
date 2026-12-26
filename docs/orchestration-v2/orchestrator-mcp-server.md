@@ -468,7 +468,8 @@ refusal is final: a send to a linked environment is not retried after one.
 A send that asks for a reply gets the final answer of the turn that read it, as soon as that turn
 ends. Nothing is sent when that turn already answered with `replyTo` or acknowledged the message. A
 turn that failed or was stopped is reported as such. The reply does not wait for work the turn
-delegated; the thread sends a later result itself.
+delegated; the thread sends a later result itself. While the thread that asked is archived, the
+reply waits until it is opened again; deleting that thread ends the request.
 
 `alsoTo` puts the same message to up to 19 more threads in this environment, and `others` in the
 result says what became of each. If the first thread cannot take the message, nobody gets it.

@@ -438,6 +438,7 @@ const makeLaptop = Effect.fn(function* (
             thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
           } as never),
         hasReceipt: () => Effect.succeed(false),
+        getThreadEventSequence: () => Effect.succeed(0),
         ...threadsHere,
       }),
     ),
@@ -524,6 +525,7 @@ const makeLaptop = Effect.fn(function* (
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadRecords: origin.getThreadRecords,
               hasReceipt: () => Effect.succeed(false),
+              getThreadEventSequence: () => Effect.succeed(0),
               dispatch: (command) =>
                 origin.dispatch(command).pipe(Effect.tap(() => afterRecovered)),
             }),

@@ -252,15 +252,32 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** Returns `false` once the thread is deleted, or if asked `true` once it is not archived. */
+  const awaitDeleted = Effect.fn("ThreadReplies.awaitDeleted")(function* (
+    threadId: ThreadId,
+    until: "deleted" | "deleted or opened" = "deleted",
+  ) {
+    while (true) {
+      const afterSequence = yield* threads.getThreadEventSequence(threadId);
+      const { thread } = yield* threads.getThreadRecords(threadId, []);
+      if (thread.deletedAt !== null) return false;
+      if (until === "deleted or opened" && thread.archivedAt === null) return true;
+      yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
+        Stream.filter(
+          ({ event }) => event.type === "thread.unarchived" || event.type === "thread.deleted",
+        ),
+        Stream.runHead,
+      );
+    }
+  });
+
   const deliver = Effect.fn("ThreadReplies.deliver")(function* (
     request: ThreadReplyRequest,
     ended: Ended,
   ) {
-    const sender = yield* threads.getThreadRecords(request.senderThreadId, []);
     // Nobody is left to tell.
-    if (sender.thread.deletedAt !== null || sender.thread.archivedAt !== null) {
+    if (!(yield* awaitDeleted(request.senderThreadId, "deleted or opened")))
       return yield* markDelivered(request);
-    }
     if (yield* answered(request, request.messageId, environmentId))
       return yield* markDelivered(request);
     const target = yield* threads.getThreadRecords(request.targetThreadId, []);
@@ -298,6 +315,7 @@ const make = Effect.gen(function* () {
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
+      onlyIfOpen: true,
       threadId: request.senderThreadId,
       messageId: replyMessageId(request.messageId),
       origin: {
@@ -522,25 +540,6 @@ const make = Effect.gen(function* () {
     return "done" as const;
   }, collecting.withPermits(1));
 
-  /** Returns once the thread is deleted, or `until` says it is open for a reply. */
-  const awaitDeleted = Effect.fn("ThreadReplies.awaitDeleted")(function* (
-    threadId: ThreadId,
-    until: "deleted" | "deleted or opened" = "deleted",
-  ) {
-    while (true) {
-      const afterSequence = yield* threads.getThreadEventSequence(threadId);
-      const { thread } = yield* threads.getThreadRecords(threadId, []);
-      if (thread.deletedAt !== null) return;
-      if (until === "deleted or opened" && thread.archivedAt === null) return;
-      yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
-        Stream.filter(
-          ({ event }) => event.type === "thread.unarchived" || event.type === "thread.deleted",
-        ),
-        Stream.runHead,
-      );
-    }
-  });
-
   /** Returns once a Stop holds the message back, so nothing reads it unless someone resumes it. */
   const awaitStopped = Effect.fn("ThreadReplies.awaitStopped")(function* (
     request: ThreadReplyRequest,
@@ -645,12 +644,12 @@ const make = Effect.gen(function* () {
     const parsed = parseAssistantReactions(answer);
     if (outcome === "completed" && isReactionOnlyAssistantText(answer))
       return yield* markDelivered(request);
-    const sender = yield* threads.getThreadRecords(request.senderThreadId, []);
-    if (sender.thread.deletedAt !== null || sender.thread.archivedAt !== null)
+    if (!(yield* awaitDeleted(request.senderThreadId, "deleted or opened")))
       return yield* markDelivered(request);
     yield* threads.dispatch({
       type: "message.dispatch",
       commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
+      onlyIfOpen: true,
       threadId: request.senderThreadId,
       messageId: replyMessageId(request.messageId),
       origin: {
