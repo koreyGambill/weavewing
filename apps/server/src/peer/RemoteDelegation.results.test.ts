@@ -22,7 +22,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
@@ -176,11 +175,11 @@ it.effect("hides linked task metadata from a forwarded tool read", () =>
           Layer.provide(
             Layer.mergeAll(
               Layer.mock(PeerMcpClient.PeerMcpClient)({
-                call: ({ success }) => Effect.sync(() => Schema.decodeUnknownSync(success)(packet)),
+                call: ({ success }) => Schema.decodeEffect(success)(packet).pipe(Effect.orDie),
               }),
               Layer.mock(PeerLinks.PeerLinks)({
                 enabled: Effect.succeed(true),
-                get: () => Effect.succeed(Option.none()),
+                get: () => Effect.succeedNone,
               }),
               Layer.mock(ThreadReplies.ThreadReplies)({}),
               Layer.mock(ThreadManagement.ThreadManagementService)({}),
