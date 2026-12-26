@@ -120,12 +120,16 @@ export function describeGoalActivity(
     record("What it is for", "Purpose updated", previousPurpose, nextPurpose);
   const previousPlan = plannedNames(before);
   const nextPlan = plannedNames(after);
-  if (previousPlan !== nextPlan)
+  const was = before?.plan;
+  const is = after?.plan;
+  const saysYouAsked = is?.decidedBy === "user" && is.at !== was?.at;
+  const isCleared = is?.cleared === true && !was?.cleared;
+  if (previousPlan !== nextPlan || saysYouAsked || isCleared)
     record(
       "Planned phases",
       !nextPlan
         ? "Plan cleared"
-        : after?.plan?.decidedBy === "user"
+        : saysYouAsked
           ? "Phases planned, as you asked, its agent says"
           : "Phases planned",
       previousPlan,

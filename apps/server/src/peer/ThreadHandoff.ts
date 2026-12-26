@@ -1223,6 +1223,8 @@ const make = Effect.gen(function* () {
         parentId: group.parentId,
         kind: group.kind,
         ...(group.purpose === undefined ? {} : { purpose: group.purpose }),
+        // The plan itself stays: the results that tell what is left of it do not travel.
+        ...(group.plan?.cleared ? { planCleared: true as const } : {}),
         notes: group.notes,
         status: group.status,
         member: members.has(id),
@@ -3280,6 +3282,9 @@ const make = Effect.gen(function* () {
           kind: group.kind,
           order: groupRecords.length,
           ...(group.purpose === undefined ? {} : { purpose: group.purpose }),
+          ...(group.kind === "goal" && group.planCleared
+            ? { plan: { at: now, phases: [], cleared: true } }
+            : {}),
           notes: group.notes,
           notesEditedAt: group.notes === "" ? null : now,
           status: group.status,

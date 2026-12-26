@@ -110,12 +110,28 @@ const orchestration = ProviderReplayHarness.layerWithRegistry(
   ProviderAdapterRegistry.layerFromAdapters([adapter]),
   { databaseLayer: database, runEffectWorker: false },
 );
+/** Test settings that also tell their subscribers of a change, as the real ones do. */
+const settingsThatTell = Layer.effect(
+  ServerSettings.ServerSettingsService,
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const changes = yield* PubSub.unbounded<Effect.Success<typeof settings.getSettings>>();
+    return ServerSettings.ServerSettingsService.of({
+      ...settings,
+      updateSettings: (patch, authorize) =>
+        settings
+          .updateSettings(patch, authorize)
+          .pipe(Effect.tap((next) => PubSub.publish(changes, next))),
+      subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
+    });
+  }),
+).pipe(Layer.provide(ServerSettings.layerTest()));
 const layer = Groups.layer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       orchestration,
       database,
-      ServerSettings.layerTest(),
+      settingsThatTell,
       NodeServices.layer,
       Notifications.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
       Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
@@ -3714,7 +3730,9 @@ it.effect("plans phases only while that is on, and lets only results take one ou
     yield* dispatch({ type: "group.move", groupId: goalId, parentId: second });
     assert.deepEqual(yield* ahead, ["Skeptical review"]);
 
-    // The user's clearing holds against every agent until the user asks for a plan again.
+    // The user's clearing holds against every agent until the user asks for a plan again, also
+    // when an agent emptied the plan just before.
+    yield* plan();
     yield* planAs({});
     assert.deepEqual(yield* ahead, undefined);
     assert.equal((yield* Effect.flip(plan("Skeptical review"))).reason, "plan-cleared");
@@ -3730,7 +3748,24 @@ it.effect("plans phases only while that is on, and lets only results take one ou
     assert.deepInclude(cleared?.[2], { phases: [], cleared: true });
     assert.equal(cleared?.[0], "user");
 
+    // Apps hold the list, so it comes again without plans once they are off, and again with them.
+    const lists = yield* Queue.unbounded<GroupProjection>();
+    yield* groups.subscribe().pipe(
+      Stream.runForEach((item) => Queue.offer(lists, item)),
+      Effect.forkScoped,
+    );
+    const heldPlan = Queue.take(lists).pipe(
+      Effect.map((list) => list.groups.find(({ id }) => id === goalId)?.plan?.phases.length),
+    );
+    assert.equal(yield* heldPlan, 1);
     yield* turnPlans(false);
+    assert.isUndefined(yield* heldPlan);
+    yield* turnPlans(true);
+    assert.equal(yield* heldPlan, 1);
+    yield* turnPlans(false);
+    assert.isUndefined(yield* heldPlan);
+    assert.notProperty(yield* groups.goal(goalId), "plan");
+    assert.notInclude(JSON.stringify(yield* groups.list()), "Skeptical review");
     assert.deepEqual(
       (yield* planChanges).map(([actor, ...plans]) => [actor, ...plans]),
       [

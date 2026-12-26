@@ -567,11 +567,13 @@ export class GroupDecision {
           if (phases.length === 0) break;
           return new GroupError({ reason: "plan-cleared" });
         }
-        if (phases.length === 0 && (previous === undefined || previous.cleared)) break;
         const by = command.decidedBy === undefined ? {} : { decidedBy: command.decidedBy };
         const plan = { at: this.now, phases, ...by };
         if (phases.length > 0) this.put(goal, { plan });
-        else this.put(goal, isUsers ? { plan: { ...plan, cleared: true } } : {});
+        // The user's word counts even when an agent emptied the plan a moment before.
+        else if (isUsers) {
+          if (!previous?.cleared) this.put(goal, { plan: { ...plan, cleared: true } });
+        } else if (previous !== undefined) this.put(goal, {});
         break;
       }
       case "group.attach-document":

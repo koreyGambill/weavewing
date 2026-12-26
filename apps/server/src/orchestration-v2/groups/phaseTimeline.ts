@@ -82,11 +82,16 @@ const sameWords = (text: string) => text.trim().replaceAll(/\s+/g, " ").toLowerC
 
 /**
  * What a turn's report is about; a second one about the same replaces the first. Without a subject
- * it is the phase it names, and the usual name of its kind says no more than no name.
+ * it is the phase it names, and the usual name of its kind says no more than no name. A subject and
+ * a name in the same words are still two things.
  */
 export const workOf = ({ kind, subject, name = "" }: GoalEvidenceReport, runId: RunId) => {
   const usual = sameWords(name) === sameWords(GOAL_PHASE_LABEL[kind]);
-  return `${kind}:${runId}:${sameWords(subject ?? (usual ? "" : name))}`;
+  const about =
+    subject === undefined
+      ? `name:${usual ? "" : sameWords(name)}`
+      : `subject:${sameWords(subject)}`;
+  return `${kind}:${runId}:${about}`;
 };
 
 /**

@@ -116,6 +116,13 @@ export const answers: Readonly<Record<string, unknown>> = {
   },
   weave_group_list: { groups: [] },
   weave_thread_group_update: { sequence: 1 },
+  weave_goal_plan: {
+    planned: [
+      { name: "Research", kind: "research" },
+      { name: "Draft", kind: "design" },
+      { name: "Skeptical review", kind: "review", by: "other_model" },
+    ],
+  },
   list_read: [
     {
       threadId: "33333333-3333-4333-8333-333333333333",

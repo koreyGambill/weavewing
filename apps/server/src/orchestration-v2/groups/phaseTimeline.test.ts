@@ -166,6 +166,12 @@ describe("stillPlanned", () => {
     } as const;
     const first = result(other, 13, { ...skeptical, result: "failed" });
     assert.deepEqual(stillPlanned(wanted, [first, calm]), []);
+    // A subject in the words of the other review's name is about something else.
+    const aside = { kind: "review", subject: "Skeptical review", result: "passed" } as const;
+    assert.deepEqual(
+      stillPlanned(wanted, [first, calm, result(other, 14, { ...aside, name: "Aside" })]),
+      [],
+    );
     // The same review again replaces what the turn said before, and the usual name is no name.
     const again = result(other, 15, { ...skeptical, name: "skeptical review", result: "partial" });
     assert.deepEqual(stillPlanned(wanted, [first, calm, again]), [wanted.phases[0]]);

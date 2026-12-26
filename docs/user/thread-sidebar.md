@@ -555,7 +555,7 @@ changing or removing the skill changes nothing on it. Turning the setting off hi
 A plan has at most eight phases. **Clear plan** in the goal's menu removes it. Agents then cannot plan the
 goal again unless you ask for it, which they report themselves. **Every change** shows who set or cleared a
 plan, what it was before, and when an agent says that you asked for it. A plan stays behind when its goal is handed off to another
-computer, and a server from before plans existed drops one when it changes the goal.
+computer, but that you cleared one goes along, and a server from before plans existed drops one when it changes the goal.
 
 A review or a test lists its findings. A finding is **Not fixed yet**, **Fixed** or **Left out on
 purpose**. You don't mark them yourself. The agent that fixes a finding names it in its own result, and

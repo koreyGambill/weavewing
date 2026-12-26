@@ -46,6 +46,7 @@ import {
   NotificationService,
   type ChannelEventInput,
 } from "../../notifications/NotificationService.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 import { ExternalDocumentRegistry } from "../../threadWorkspace/externalDocumentRegistry.ts";
 import { questionTargetIsInactive } from "../../waitingItems/waitingContext.ts";
@@ -254,8 +255,6 @@ const GroupRequest = Schema.Union([
 ]);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(GroupRequest));
 
-const withoutPlan = ({ plan: _plan, ...group }: Group): Group => group;
-
 function storageError(cause: unknown) {
   return isGroupError(cause) ? cause : new GroupError({ reason: "storage", cause });
 }
@@ -352,6 +351,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const externalDocuments = yield* Effect.serviceOption(ExternalDocumentRegistry);
+  const settings = yield* ServerSettingsService;
   const plansOn = yield* makePlansOn;
   const environmentId = yield* identity.getEnvironmentId;
   const scope = yield* Effect.scope;
@@ -365,6 +365,23 @@ const make = Effect.gen(function* () {
       threadId === undefined ? undefined : { environmentId, threadId },
       includeAncestors,
     ).pipe(Effect.mapError(storageError));
+  });
+
+  /**
+   * How goals leave the server: whole, or without their plans while Planned phases is off. Every
+   * answer to a client or an agent goes through it, and what changes goals reads them itself.
+   */
+  const outgoing = Effect.map(plansOn, (plans) => {
+    const group = ({ plan, ...rest }: Group): Group =>
+      plans && plan !== undefined ? { ...rest, plan } : rest;
+    return {
+      plans,
+      group,
+      projection: (projection: GroupProjection): GroupProjection => ({
+        ...projection,
+        groups: projection.groups.map(group),
+      }),
+    };
   });
 
   const resultsOf = Effect.fn("GroupService.resultsOf")(function* (goalId: GroupId) {
@@ -1032,13 +1049,19 @@ const make = Effect.gen(function* () {
     scopeThread: Effect.fn("GroupService.scopeThread")((threadId: ThreadId) =>
       Effect.succeed({ threadId, environmentId }),
     ),
-    list,
-    goal: Effect.fn("GroupService.goal")((goalId: GroupId) =>
-      readGoal(sql, goalId).pipe(Effect.mapError(storageError)),
-    ),
+    list: Effect.fn("GroupService.sendList")(function* (
+      threadId?: ThreadId,
+      includeAncestors?: boolean,
+    ) {
+      return (yield* outgoing).projection(yield* list(threadId, includeAncestors));
+    }),
+    goal: Effect.fn("GroupService.goal")(function* (goalId: GroupId) {
+      const goal = yield* readGoal(sql, goalId);
+      return goal && (yield* outgoing).group(goal);
+    }, Effect.mapError(storageError)),
     history: Effect.fn("GroupService.history")(function* (input: GroupHistoryInput) {
       const page = yield* readGroupHistory(sql, input);
-      if (yield* plansOn) return page;
+      const { group } = yield* outgoing;
       return {
         ...page,
         entries: page.entries.map((entry) => ({
@@ -1048,8 +1071,8 @@ const make = Effect.gen(function* () {
               ? change
               : {
                   ...change,
-                  before: change.before && withoutPlan(change.before),
-                  after: change.after && withoutPlan(change.after),
+                  before: change.before && group(change.before),
+                  after: change.after && group(change.after),
                 },
           ),
         })),
@@ -1124,11 +1147,11 @@ const make = Effect.gen(function* () {
     validateGoalAssignment: Effect.fn("GroupService.validateGoalAssignment")((goalId: GroupId) =>
       requireOpenGoal(sql, goalId).pipe(Effect.mapError(storageError)),
     ),
-    openGoals: Effect.fn("GroupService.openGoals")((leadThreadId: ThreadId) =>
-      readOpenGoals(sql, { environmentId, threadId: leadThreadId }).pipe(
-        Effect.mapError(storageError),
-      ),
-    ),
+    openGoals: Effect.fn("GroupService.openGoals")(function* (leadThreadId: ThreadId) {
+      const goals = yield* readOpenGoals(sql, { environmentId, threadId: leadThreadId });
+      const { group } = yield* outgoing;
+      return goals.map(({ goal, memberships }) => ({ goal: group(goal), memberships }));
+    }, Effect.mapError(storageError)),
     goalCurationContext: Effect.fn("GroupService.goalCurationContext")(function* (
       leadThreadId: ThreadId,
       turn: { readonly userTurn: boolean },
@@ -1242,11 +1265,27 @@ const make = Effect.gen(function* () {
       Stream.unwrap(
         Effect.gen(function* () {
           const subscription = yield* sink.subscribeGroupChanges;
-          const snapshot = yield* list();
+          // Switching plans on or off changes what clients may hold, though no goal changed.
+          const switched = (yield* settings.subscribeChanges).pipe(
+            Stream.map(({ goalPlansEnabled }) => goalPlansEnabled),
+            Stream.changes,
+          );
+          const read = Effect.gen(function* () {
+            const { plans, projection } = yield* outgoing;
+            return { plans, list: projection(yield* list()) };
+          });
           return Stream.concat(
-            Stream.make(snapshot),
-            Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => list())),
-          ).pipe(Stream.changesWith((left, right) => left.sequence === right.sequence));
+            Stream.fromEffect(read),
+            Stream.merge(Stream.fromSubscription(subscription), switched).pipe(
+              Stream.mapEffect(() => read),
+            ),
+          ).pipe(
+            Stream.changesWith(
+              (left, right) =>
+                left.list.sequence === right.list.sequence && left.plans === right.plans,
+            ),
+            Stream.map(({ list }) => list),
+          );
         }),
       ),
   });
