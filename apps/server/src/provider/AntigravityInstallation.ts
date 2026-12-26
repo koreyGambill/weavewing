@@ -272,7 +272,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     );
   });
 
-  const completedRelease = Effect.fn("AntigravityInstallation.completedRelease")(function* (
+  const incompleteRelease = () =>
+    installationError("resolve", "The managed Antigravity runtime is incomplete. Reinstall it.");
+
+  const inspectRelease = Effect.fn("AntigravityInstallation.inspectRelease")(function* (
     releaseId: string,
   ) {
     const directory = path.join(versionsDirectory, releaseId);
@@ -286,26 +289,30 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       record.executable.bytes <= 0 ||
       (record.harness !== null &&
         (!Number.isSafeInteger(record.harness.bytes) || record.harness.bytes <= 0)) ||
-      !record.version.trim() ||
-      !(yield* executableFile(
-        path.join(directory, record.executable.name),
-        record.executable.bytes,
-      )) ||
-      (record.harness !== null &&
-        !(yield* executableFile(path.join(directory, record.harness.name), record.harness.bytes)))
+      !record.version.trim()
     ) {
-      return yield* installationError(
-        "resolve",
-        "The managed Antigravity runtime is incomplete. Reinstall it.",
-      );
+      return yield* incompleteRelease();
     }
-    return {
+    const executable = {
       executablePath: path.join(directory, record.executable.name),
       harnessPath: record.harness === null ? null : path.join(directory, record.harness.name),
       source: "managed",
       version: record.version,
       managedVersionDirectory: directory,
     } satisfies AntigravityExecutable;
+    const complete =
+      (yield* executableFile(executable.executablePath, record.executable.bytes)) &&
+      (record.harness === null ||
+        (yield* executableFile(path.join(directory, record.harness.name), record.harness.bytes)));
+    return { record, executable, complete };
+  });
+
+  const completedRelease = Effect.fn("AntigravityInstallation.completedRelease")(function* (
+    releaseId: string,
+  ) {
+    const inspected = yield* inspectRelease(releaseId);
+    if (!inspected.complete) return yield* incompleteRelease();
+    return inspected.executable;
   });
 
   const fromExternal = Effect.fn("AntigravityInstallation.fromExternal")(function* (
@@ -565,19 +572,27 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       yield* fs.makeDirectory(versionsDirectory, { recursive: true });
       yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove: true }));
       const destination = path.join(versionsDirectory, releaseId);
+      const existing = (yield* fs.exists(destination))
+        ? yield* inspectRelease(releaseId)
+        : undefined;
       const activate = Effect.fn("AntigravityInstallation.activate")(
-        function* () {
+        function* (repaired: boolean) {
           yield* ensureEligible(asset.version);
-          const pointerDirectory = yield* fs.makeTempDirectoryScoped({
-            directory: managedDirectory,
-            prefix: "active.json.",
-          });
-          const pointerPath = path.join(pointerDirectory, "contents.tmp");
-          yield* fs.writeFileString(pointerPath, yield* encodeActiveRelease({ releaseId }), {
-            flag: "wx",
-            mode: 0o600,
-          });
-          yield* fs.rename(pointerPath, activePath);
+          const active = repaired
+            ? yield* readRecord(activePath, ActiveRelease).pipe(Effect.option)
+            : Option.none();
+          if (Option.isNone(active) || active.value.releaseId !== releaseId) {
+            const pointerDirectory = yield* fs.makeTempDirectoryScoped({
+              directory: managedDirectory,
+              prefix: "active.json.",
+            });
+            const pointerPath = path.join(pointerDirectory, "contents.tmp");
+            yield* fs.writeFileString(pointerPath, yield* encodeActiveRelease({ releaseId }), {
+              flag: "wx",
+              mode: 0o600,
+            });
+            yield* fs.rename(pointerPath, activePath);
+          }
           yield* SubscriptionRef.update(
             state,
             (current) =>
@@ -599,21 +614,28 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         Effect.uninterruptible,
       );
 
-      if (yield* fs.exists(destination)) {
-        const existing = yield* completedRelease(releaseId);
-        if (existing.version !== asset.version) {
+      if (existing !== undefined) {
+        if (existing.record.version !== asset.version) {
           return yield* installationError(
             "verify",
             "The existing managed release has the wrong version. Remove it before reinstalling.",
           );
         }
-        yield* report("verifying", "Checking the installed runtime.");
-        yield* validate(existing, asset.version).pipe(
-          Effect.scoped,
-          Effect.timeout(VALIDATION_TIMEOUT),
-        );
-        yield* activate();
-        return;
+        if (existing.complete) {
+          yield* report("verifying", "Checking the installed runtime.");
+          yield* validate(existing.executable, asset.version).pipe(
+            Effect.scoped,
+            Effect.timeout(VALIDATION_TIMEOUT),
+          );
+          yield* activate(false);
+          return;
+        }
+        if (!cli || existing.record.harness !== null) return yield* incompleteRelease();
+        if (leases.has(destination))
+          return yield* installationError(
+            "install",
+            "Stop Antigravity sessions and try reinstalling.",
+          );
       }
 
       const available = yield* Effect.tryPromise({
@@ -881,6 +903,44 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             ? null
             : { name: asset.harness.name, bytes: Number((yield* fs.stat(harnessPath)).size) },
       };
+      if (existing !== undefined) {
+        yield* gate.withPermit(
+          Effect.gen(function* () {
+            if (leases.has(destination))
+              return yield* installationError(
+                "install",
+                "Stop Antigravity sessions and try reinstalling.",
+              );
+            const current = yield* inspectRelease(releaseId);
+            if (
+              current.record.harness !== null ||
+              current.record.version !== asset.version ||
+              current.record.executable.bytes !== record.executable.bytes ||
+              (yield* fs.realPath(destination)) !==
+                path.join(yield* fs.realPath(versionsDirectory), releaseId)
+            ) {
+              return yield* installationError(
+                "install",
+                "Could not repair this Antigravity installation. Remove it and reinstall.",
+              );
+            }
+            yield* ensureEligible(asset.version);
+            // Keep this release's receipt and path, and leave the previous file in place on error.
+            yield* fs
+              .rename(executablePath, current.executable.executablePath)
+              .pipe(
+                Effect.mapError(
+                  wrapFailure(
+                    "install",
+                    "Could not replace the Antigravity executable. Check for locked files and try again.",
+                  ),
+                ),
+              );
+            yield* activate(true);
+          }).pipe(Effect.uninterruptible),
+        );
+        return;
+      }
       yield* fs.writeFileString(
         path.join(pairDirectory, RELEASE_RECORD),
         yield* encodeInstalledRelease(record),
@@ -912,7 +972,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           ),
         ),
       );
-      yield* activate();
+      yield* activate(false);
     },
     Effect.scoped,
     Effect.mapError(
@@ -1148,10 +1208,19 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove }));
     if (!(yield* fs.exists(activePath))) return;
     const active = yield* readRecord(activePath, ActiveRelease);
-    const installed = yield* completedRelease(active.releaseId);
+    const installed = yield* inspectRelease(active.releaseId);
+    if (!installed.complete) {
+      if (installed.record.harness !== null) return yield* incompleteRelease();
+      return yield* SubscriptionRef.update(state, (current) => ({
+        ...current,
+        phase: "failed" as const,
+        message:
+          "The managed Antigravity executable is incomplete. Retry installation in provider settings.",
+      }));
+    }
     yield* SubscriptionRef.update(state, (current) => ({
       ...current,
-      installedVersion: installed.version,
+      installedVersion: installed.record.version,
     }));
   }).pipe(
     Effect.catch(() =>
