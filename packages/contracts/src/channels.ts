@@ -206,6 +206,12 @@ const PostedThrough = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
 });
 
+/**
+ * Whether a message was written on this machine or came from outside it, through a sign-in or from
+ * a linked machine's work. Absent when that was not recorded: say nothing about it then.
+ */
+const ChannelMessageOrigin = Schema.optionalKey(Schema.Literals(["here", "outside"]));
+
 export const MAX_CHANNEL_REPLIES = 100;
 export const ChannelReplyBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
 
@@ -217,6 +223,7 @@ export const ChannelReply = Schema.Struct({
   createdAt: Timestamp,
   postedThrough: Schema.optionalKey(PostedThrough),
   refusedBy: Schema.optionalKey(ChannelThreadId),
+  origin: ChannelMessageOrigin,
 });
 export type ChannelReply = typeof ChannelReply.Type;
 
@@ -262,6 +269,7 @@ export const ChannelPost = Schema.Struct({
   postedThrough: Schema.optionalKey(PostedThrough),
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
   taken: Schema.optionalKey(ChannelPostTaken),
+  origin: ChannelMessageOrigin,
   /** The listening thread it did not wake, because that thread may do more than its author. */
   refusedBy: Schema.optionalKey(ChannelThreadId),
 });

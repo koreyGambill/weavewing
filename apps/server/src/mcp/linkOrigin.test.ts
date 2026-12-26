@@ -29,6 +29,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { makeSubagentChildThread } from "@weave/provider-core/server/subagentProjection";
+import { isOutsideThread, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
 import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -382,6 +383,106 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.deepEqual((yield* projections.getThreadShell(own))?.delegatedFrom, delegatedFrom);
       const third = yield* launch(pairedAs("environment-studio"), "Third", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(third))?.delegatedFrom, undefined);
+    }),
+  );
+
+  it.effect("marks what a sign-in from outside starts, and what that starts in turn", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const marked = (threadId: ThreadId) =>
+        projections
+          .getThreadShell(threadId)
+          .pipe(Effect.map((shell) => shell !== null && isOutsideThread(shell)));
+      const create = (id: string) =>
+        orchestrator
+          .dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${id}`),
+            threadId: ThreadId.make(id),
+            projectId,
+            title: id,
+            modelSelection: { instanceId, model: "gpt-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "agent",
+            creationSource: "mcp",
+          })
+          .pipe(Effect.as(ThreadId.make(id)));
+      const inThread = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
+        ...claudeCode,
+        thread: { threadId, providerSessionId: "session", providerInstanceId: instanceId },
+        client: undefined,
+      });
+
+      const plain = yield* launch(claudeCode, "Started by a sign-in");
+      assert.isTrue(yield* marked(plain));
+      assert.isTrue(yield* marked(yield* launch(trusted, "Started by a full-access link")));
+      const cli = {
+        ...claudeCode,
+        client: { ...claudeCode.client!, postingIdentity: "local-cli" },
+      };
+      const local = yield* launch(cli, "Started by this machine's command line");
+      assert.isFalse(yield* marked(local));
+
+      // A helper, a new thread or a task's run started by marked work is marked too.
+      const context = McpInvocationContext.McpInvocationContext;
+      assert.isTrue(
+        yield* create("by-marked").pipe(
+          Effect.provideService(context, inThread(plain)),
+          Effect.flatMap(marked),
+        ),
+      );
+      assert.isFalse(
+        yield* create("by-local").pipe(
+          Effect.provideService(context, inThread(local)),
+          Effect.flatMap(marked),
+        ),
+      );
+      assert.isTrue(
+        yield* create("by-task").pipe(
+          Effect.provideService(StartedOutside, true),
+          Effect.flatMap(marked),
+        ),
+      );
+      // The mark cannot be claimed away or claimed by a client's command.
+      assert.isFalse(yield* marked(yield* create("by-user")));
+
+      // Copies and helpers are built from the marked thread, whoever makes them.
+      const { thread } =
+        yield* (yield* ThreadManagement.ThreadManagementService).getThreadProjection(plain);
+      const child = makeSubagentChildThread({
+        parentThread: thread,
+        childThreadId: ThreadId.make("thread:marked-child"),
+        parentNodeId: NodeId.make("node:marked-child"),
+        activeProviderThreadId: null,
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "gpt-5" },
+        title: "Child",
+        now: thread.createdAt,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.isTrue(child.startedOutside);
+      const fork = yield* ThreadForkService.ThreadForkServiceV2.pipe(
+        Effect.flatMap((forks) =>
+          forks.plan({
+            sourceProjection: { thread },
+            sourceRun: { id: RunId.make("run:marked"), status: "completed" } as OrchestrationV2Run,
+            sourceProviderThread: undefined,
+            canonicalSourcePoint: { threadId: plain },
+            transferId: ContextTransferId.make("transfer:marked-fork"),
+            targetThreadId: ThreadId.make("thread:marked-fork"),
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: thread.createdAt,
+          }),
+        ),
+        Effect.provide(ThreadForkService.layer),
+      );
+      assert.isTrue(fork.targetThread.startedOutside);
     }),
   );
 

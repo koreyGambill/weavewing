@@ -1,4 +1,5 @@
 import type { Channel, ChannelPost } from "@weave/contracts";
+import { recordedSenderName } from "@weave/shared/feedSender";
 import type { feedAttention } from "./feed.logic";
 
 export function feedChannelCount(channel: Channel) {
@@ -25,11 +26,12 @@ export function feedBellLabel(
   return parts.join(", ");
 }
 
-/** Who a post is from; one made through a Post to feeds grant says it came from outside. */
-export function feedPostSender(post: Pick<ChannelPost, "author" | "postedThrough">) {
-  return post.postedThrough === undefined
-    ? post.author.id
-    : `${post.postedThrough.name} · via feed grant, from outside`;
+/** Who a post is from, and whether that is outside this machine. */
+export function feedPostSender(post: Pick<ChannelPost, "author" | "postedThrough" | "origin">) {
+  if (post.postedThrough !== undefined)
+    return `${post.postedThrough.name} · via feed grant, from outside`;
+  const name = recordedSenderName(post);
+  return post.origin === "outside" ? `${name} · from outside` : name;
 }
 
 /** How often the sender posted a folded report and when it last did, or null for a single post. */

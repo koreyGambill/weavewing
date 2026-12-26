@@ -56,7 +56,11 @@ import * as Stream from "effect/Stream";
 import { feedListenerTitle } from "@weave/shared/feedListenerPrompt";
 
 import { reviewNotificationDedupeKey } from "../monitoring/reviewNotification.ts";
-import { dropRefusedMessages, releaseKeptMessages } from "../scheduledTasks/EventTriggers.ts";
+import {
+  dropRefusedMessages,
+  forgetFeedMessages,
+  releaseKeptMessages,
+} from "../scheduledTasks/EventTriggers.ts";
 import {
   feedListeners,
   restartListenerCount,
@@ -885,6 +889,17 @@ const make = Effect.gen(function* () {
         : {}),
     }).pipe(Effect.andThen(Effect.fail(channelStorageError())));
 
+  /** Where a stored message came from, as far as it was recorded; an older one may not say. */
+  const recordedOrigin = (source: NotificationSource, byServer: boolean) => {
+    // Only the server writes the other kinds, and event posts.
+    if (source.kind !== "report" || byServer) return { origin: "here" as const };
+    if (source.origin === "outside" || source.postedThrough !== undefined)
+      return { origin: "outside" as const };
+    return source.origin !== undefined || source.authorKind === "user"
+      ? { origin: "here" as const }
+      : {};
+  };
+
   // Decoding runs per row under the span for the page or the write.
   const toPost = Effect.fnUntraced(function* (row: Row) {
     const source = yield* decodeSource(row.source_json);
@@ -914,6 +929,7 @@ const make = Effect.gen(function* () {
       ...(Option.isNone(page) ? {} : { page: page.value }),
       ...(Option.isNone(taken) ? {} : { taken: taken.value }),
       ...(row.refused_by === null ? {} : { refusedBy: row.refused_by }),
+      ...recordedOrigin(source, row.event_json !== null),
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -1052,6 +1068,7 @@ const make = Effect.gen(function* () {
       body: row.body,
       createdAt: row.created_at,
       ...(row.refused_by === null ? {} : { refusedBy: row.refused_by }),
+      ...recordedOrigin(source, false),
       ...(source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -1574,7 +1591,12 @@ const make = Effect.gen(function* () {
       switch (input.type) {
         case "channel.delete":
           if (alerts) return yield* new ChannelError({ reason: "built-in" });
-          yield* sql`DELETE FROM channels WHERE id = ${input.channelId}`;
+          yield* sql.withTransaction(
+            Effect.andThen(
+              forgetFeedMessages(input.channelId).pipe(withSql),
+              sql`DELETE FROM channels WHERE id = ${input.channelId}`,
+            ),
+          );
           break;
         case "channel.resume-listener":
           yield* PubSub.publish(taskNews, {

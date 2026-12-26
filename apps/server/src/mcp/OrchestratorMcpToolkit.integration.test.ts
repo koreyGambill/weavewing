@@ -362,6 +362,7 @@ const layerUnusedScheduledTaskStub = Layer.succeed(
   ScheduledTaskService.ScheduledTaskService,
   ScheduledTaskService.ScheduledTaskService.of({
     list: () => Effect.succeed({ tasks: [] }),
+    hasFeedListener: () => Effect.succeed(false),
     subscribeList: () => Stream.succeed({ tasks: [] }),
     subscribeSummaries: () => Stream.succeed({ tasks: [] }),
     upsert: () => Effect.die("ScheduledTaskService.upsert is unused in this test"),

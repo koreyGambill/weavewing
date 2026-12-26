@@ -93,6 +93,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { readWorktreeProvider } from "../git/worktreeProvider.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import { callerIsOutside, StartedOutside } from "../orchestration-v2/StartedOutside.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
@@ -134,6 +135,27 @@ const REACTOR_RETRY = Schedule.exponential("1 second").pipe(
   ),
 );
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
+
+const BUSY_RETRY = Duration.minutes(1);
+const isoIn = (from: DateTime.DateTime, wait: Duration.Duration) =>
+  DateTime.formatIso(DateTime.toUtc(DateTime.addDuration(from, wait)));
+
+/** A listener's run that must not go out now, because a message it took may not wake it any more. */
+class ListenerSendWithdrawn extends Schema.TaggedError<ListenerSendWithdrawn>()(
+  "ListenerSendWithdrawn",
+  {},
+) {}
+/** The tags of failures that sent nothing and only mean "not now". */
+const failedWith = (cause: Cause.Cause<unknown>, tags: ReadonlyArray<string>) =>
+  cause.reasons.some(
+    (reason) =>
+      reason._tag === "Fail" &&
+      typeof reason.error === "object" &&
+      reason.error !== null &&
+      "_tag" in reason.error &&
+      typeof reason.error._tag === "string" &&
+      tags.includes(reason.error._tag),
+  );
 
 const isFeedListener = (task: Pick<ScheduledTask, "schedule"> | null) =>
   task?.schedule.type === "event" && task.schedule.listen !== undefined;
@@ -388,6 +410,8 @@ export class ScheduledTaskService extends Context.Service<
       input: ScheduledTaskDeleteInput,
       options?: { readonly byAgent?: boolean },
     ) => Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError>;
+    /** Whether a thread in this project listens to a feed. */
+    readonly hasFeedListener: (projectId: ProjectId) => Effect.Effect<boolean, ScheduledTaskError>;
     /** Deletes only tasks that still target this thread, including their webhook deliveries. */
     readonly deleteForThread: (threadId: ThreadId) => Effect.Effect<void, ScheduledTaskError>;
     /**
@@ -1101,6 +1125,7 @@ export const layer = Layer.effect(
         readonly secretChanged: boolean;
       },
       detachFromThread: boolean,
+      fromOutside: boolean,
     ) =>
       sql<{ task_id: string }>`
         INSERT INTO scheduled_tasks (
@@ -1130,7 +1155,8 @@ export const layer = Layer.effect(
           wake,
           message_json,
           webhook_token,
-          webhook_secret
+          webhook_secret,
+          from_outside
         )
         SELECT
           ${task.id},
@@ -1159,7 +1185,8 @@ export const layer = Layer.effect(
           ${task.wake === true ? 1 : 0},
           ${task.message === undefined ? null : encodeMessageJson(task.message)},
           ${webhook.token},
-          ${webhook.secret}
+          ${webhook.secret},
+          ${fromOutside ? 1 : 0}
         WHERE ${requireExisting ? 0 : 1} = 1
            OR EXISTS (SELECT 1 FROM scheduled_tasks WHERE task_id = ${task.id})
         ON CONFLICT (task_id)
@@ -1191,6 +1218,8 @@ export const layer = Layer.effect(
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
           grant_json = excluded.grant_json,
+          -- Stays once set: a later edit here does not show what else came from outside.
+          from_outside = MAX(scheduled_tasks.from_outside, excluded.from_outside),
           created_by = excluded.created_by,
           creation_source = excluded.creation_source,
           updated_at = excluded.updated_at,
@@ -1545,6 +1574,32 @@ export const layer = Layer.effect(
 
         const eventSchedule =
           active.schedule.type === "event" && trigger === "scheduled" ? active.schedule : null;
+        // A listening thread's messages wait in the feed until it can take them, so everything
+        // that stops them there, such as the owner's switch, stops them for good.
+        const listensTo = eventSchedule?.listen === undefined ? undefined : eventSchedule.channelId;
+        if (listensTo !== undefined && active.threadId !== null) {
+          const working = yield* sql`SELECT 1 FROM orchestration_v2_projection_runs
+            WHERE thread_id = ${active.threadId}
+              AND status IN ('queued', 'preparing', 'starting', 'running', 'waiting') LIMIT 1`.pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not read the listening thread.", { taskId: active.id, cause }),
+            ),
+          );
+          if (working.length > 0) {
+            // The end of its turn makes the task due again; this is for an end that was missed.
+            yield* sql`UPDATE scheduled_tasks SET next_run_at = ${isoIn(startedAt, BUSY_RETRY)}
+              WHERE task_id = ${active.id} AND next_run_at IS ${active.nextRunAt}`.pipe(
+              Effect.mapError((cause) =>
+                taskError("Could not postpone the listening thread's run.", {
+                  taskId: active.id,
+                  cause,
+                }),
+              ),
+            );
+            yield* notifyChanged;
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+        }
         const peeked =
           eventSchedule === null
             ? null
@@ -1553,7 +1608,7 @@ export const layer = Layer.effect(
                 scheduledTaskMaxRunsPerHour(active) ?? DEFAULT_EVENT_MAX_RUNS_PER_HOUR,
                 startedAtIso,
                 active.disabledThreadIds ?? [],
-                eventSchedule.listen === undefined ? undefined : eventSchedule.channelId,
+                listensTo,
               ).pipe(
                 withSql,
                 Effect.mapError((cause) =>
@@ -1950,6 +2005,7 @@ export const layer = Layer.effect(
                       : { context: scheduledMessage.context }),
                   }),
               mode: "queue",
+              ...(listensTo === undefined ? {} : { onlyWhenIdle: true }),
               ...(runModel === undefined ? {} : { modelSelection: runModel }),
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
               createdBy: idleCheckin ? "system" : active.createdBy,
@@ -1978,6 +2034,10 @@ export const layer = Layer.effect(
             : ThreadId.make(eventFire.subject);
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
+        const [origin] = yield* sql<{ from_outside: number }>`
+          SELECT from_outside FROM scheduled_tasks WHERE task_id = ${active.id}`.pipe(
+          Effect.orElseSucceed(() => [{ from_outside: 1 }]),
+        );
         const reviewRun: { outcome: MonitoringRunner.ReviewRunOutcome | null } = { outcome: null };
         const result =
           active.agent?.type === "review"
@@ -2041,6 +2101,7 @@ export const layer = Layer.effect(
                         creationSource: active.creationSource,
                       })
                       .pipe(
+                        Effect.provideService(StartedOutside, origin?.from_outside === 1),
                         Effect.catchTags({
                           ThreadLaunchWorktreeProviderError: (cause) =>
                             Effect.fail(
@@ -2072,26 +2133,34 @@ export const layer = Layer.effect(
                 : yield* Effect.exit(
                     // The stored selection only seeds fresh threads. A bound run
                     // follows the thread's current provider, so it passes none.
-                    sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
+                    (listensTo === undefined || eventFire === null
+                      ? Effect.succeed(true)
+                      : EventTriggers.mayStillSend(listensTo, eventFire).pipe(withSql)
+                    ).pipe(
+                      Effect.filterOrFail(
+                        (may) => may,
+                        () => new ListenerSendWithdrawn(),
+                      ),
+                      Effect.andThen(
+                        sendBound(ThreadId.make(active.threadId), active.projectId, 2),
+                      ),
                       Effect.as(ThreadId.make(active.threadId)),
                     ),
                   );
 
-        if (
-          idleCheckin &&
+        const postponed =
+          listensTo !== undefined &&
           result._tag === "Failure" &&
-          result.cause.reasons.some(
-            (reason) =>
-              reason._tag === "Fail" &&
-              typeof reason.error === "object" &&
-              reason.error !== null &&
-              "_tag" in reason.error &&
-              reason.error._tag === "OrchestratorIdleCheckinSkippedError",
-          )
+          failedWith(result.cause, ["OrchestratorThreadBusyError", "ListenerSendWithdrawn"]);
+        if (
+          postponed ||
+          (idleCheckin &&
+            result._tag === "Failure" &&
+            failedWith(result.cause, ["OrchestratorIdleCheckinSkippedError"]))
         ) {
           if (historyId !== null) {
             yield* recordHistory(RunHistory.deleteRun(historyId));
-            yield* recordSkip(active.id, startedAtIso, runTrigger);
+            if (!postponed) yield* recordSkip(active.id, startedAtIso, runTrigger);
           }
           const skippedAt = yield* localNow;
           const skipped = yield* sql
@@ -2100,7 +2169,14 @@ export const layer = Layer.effect(
                 const [row] = yield* getRows(active.id);
                 if (row === undefined) return active;
                 const current = yield* decodeRow(row);
-                const next = nextRunAt(current, skippedAt);
+                if (postponed && peeked !== null && peeked.reservation !== null) {
+                  yield* EventTriggers.releaseEventReservation(peeked.reservation).pipe(withSql);
+                }
+                const next = !postponed
+                  ? nextRunAt(current, skippedAt)
+                  : result._tag === "Failure" && failedWith(result.cause, ["ListenerSendWithdrawn"])
+                    ? iso(skippedAt)
+                    : isoIn(skippedAt, BUSY_RETRY);
                 yield* sql`UPDATE scheduled_tasks SET next_run_at = ${next},
               last_run_status = ${active.lastRunStatus}, last_run_at = ${active.lastRunAt},
               last_run_error = ${active.lastRunError}
@@ -2116,7 +2192,7 @@ export const layer = Layer.effect(
             )
             .pipe(
               Effect.mapError((cause) =>
-                taskError("Could not skip idle check-in.", { taskId: active.id, cause }),
+                taskError("Could not postpone the run.", { taskId: active.id, cause }),
               ),
             );
           yield* notifyChanged;
@@ -2124,6 +2200,15 @@ export const layer = Layer.effect(
         }
 
         const runSucceeded = result._tag === "Success";
+        // Only a send that certainly failed gets a new key; one that may have arrived keeps its own.
+        if (!runSucceeded && listensTo !== undefined && eventFire !== null) {
+          const arrived = yield* threadManagement
+            .commandAccepted(commandId)
+            .pipe(Effect.orElseSucceed(() => true));
+          if (!arrived) {
+            yield* EventTriggers.renewSending(active.id, eventFire).pipe(withSql, Effect.ignore);
+          }
+        }
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
         const completedAt = yield* localNow;
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
@@ -3114,6 +3199,11 @@ export const layer = Layer.effect(
         scheduleUnchanged ? existingTask.schedule : null,
         webhook,
         detachFromThread,
+        yield* callerIsOutside(threadManagement.getThreadShell).pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not read who saves the task.", { taskId: id, cause }),
+          ),
+        ),
       );
       // A new wake, or a replay that re-arms a spent one, takes a place under the cap.
       if (
@@ -3375,6 +3465,18 @@ export const layer = Layer.effect(
         id: input.id,
         ...(message === undefined || Option.isNone(message) ? {} : { message: message.value }),
       };
+    });
+
+    const hasFeedListener: ScheduledTaskService["Service"]["hasFeedListener"] = Effect.fn(
+      "ScheduledTaskService.hasFeedListener",
+    )(function* (projectId) {
+      const rows = yield* sql`SELECT 1 FROM scheduled_tasks s
+        LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id = s.thread_id
+        WHERE json_extract(s.schedule_json, '$.listen') IS NOT NULL
+          AND ${projectId} IN (s.project_id, t.project_id) LIMIT 1`.pipe(
+        Effect.mapError((cause) => taskError("Could not read the feeds' listeners.", { cause })),
+      );
+      return rows.length > 0;
     });
 
     const deleteForThread = Effect.fn("ScheduledTaskService.deleteForThread")(function* (
@@ -4290,6 +4392,7 @@ export const layer = Layer.effect(
       setThreadEnabled,
       delete: deleteTask,
       deleteForThread,
+      hasFeedListener,
       runNow,
       rotateWebhookToken,
       listRuns,

@@ -202,6 +202,7 @@ import {
 } from "../comments/commentDecisions.ts";
 import { messageSender } from "@weave/provider-core/server/turnOriginText";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { callerIsOutside, isOutsideThread } from "./StartedOutside.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   DispatchModeLimit,
@@ -379,6 +380,16 @@ export class OrchestratorAdvisorySkippedError extends Schema.TaggedError<Orchest
   "OrchestratorAdvisorySkippedError",
   { threadId: ThreadId, reason: Schema.Literals(["idle", "unsupported", "unavailable"]) },
 ) {}
+
+/** An `onlyWhenIdle` message found a turn running or queued, and changed nothing. */
+export class OrchestratorThreadBusyError extends Schema.TaggedError<OrchestratorThreadBusyError>()(
+  "OrchestratorThreadBusyError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return "The thread has a turn running or queued.";
+  }
+}
 
 export class OrchestratorIdleCheckinSkippedError extends Schema.TaggedError<OrchestratorIdleCheckinSkippedError>()(
   "OrchestratorIdleCheckinSkippedError",
@@ -565,6 +576,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorGoalLookClosedError,
   OrchestratorIdleCheckinSkippedError,
   OrchestratorAdvisorySkippedError,
+  OrchestratorThreadBusyError,
   OrchestratorThreadAboveModeLimitError,
   OrchestratorApprovalWaitingError,
   OrchestratorProviderSelectionBusyError,
@@ -18820,6 +18832,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* skip("unsupported");
   });
 
+  const assertThreadIdle = Effect.fn("Orchestrator.assertThreadIdle")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  ) {
+    const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+      runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
+    });
+    if (runs.some((run) => run.status === "queued" || isActiveRun(run)))
+      return yield* new OrchestratorThreadBusyError({ threadId: command.threadId });
+  });
+
+  /** Marks a thread that work from outside starts, or that comes from a marked one. */
+  const markStartedOutside = Effect.fn("Orchestrator.markStartedOutside")(function* (
+    events: ReadonlyArray<OrchestrationV2DomainEvent>,
+  ) {
+    const getShell = (threadId: ThreadId) =>
+      projectionStore
+        .getThreadShell(threadId)
+        .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    return yield* Effect.forEach(events, (event) =>
+      Effect.gen(function* () {
+        if (event.type !== "thread.created" || event.payload.startedOutside === true) return event;
+        const parentId = event.payload.lineage.parentThreadId;
+        const outside =
+          (yield* callerIsOutside(getShell)) ||
+          (parentId !== null && isOutsideThread(yield* getShell(parentId)));
+        return outside
+          ? { ...event, payload: { ...event.payload, startedOutside: true as const } }
+          : event;
+      }),
+    );
+  });
+
   const assertIdleCheckin = Effect.fn("Orchestrator.assertIdleCheckin")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
   ) {
@@ -19328,6 +19372,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "message.dispatch": {
         if (command.advisoryOnly) yield* assertAdvisory(command);
         if (command.idleCheckin) yield* assertIdleCheckin(command);
+        if (command.onlyWhenIdle) yield* assertThreadIdle(command);
         yield* refuseNativeSubagentMessage(command);
         const dispatched = yield* applyRuntimeModeToMessage(command, events, effects);
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
@@ -19717,7 +19762,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.
     // A restart continuation resumes the ended run, so it must not be overtaken by the queue.
-    // Idle check-ins and advisory sends refuse a busy thread and must change nothing when they do.
+    // Idle check-ins, advisory sends and sends that must start now refuse a busy thread and must change nothing when they do.
     if (
       command.type === "message.dispatch" &&
       command.restartContinuationOfRunId === undefined &&
@@ -19725,6 +19770,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.usageLimitContinuationOfRunId === undefined &&
       command.idleCheckin !== true &&
       command.advisoryOnly !== true &&
+      command.onlyWhenIdle !== true &&
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active" ||
         command.dispatchMode.type === "defer_start")
@@ -19789,7 +19835,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause._tag === "OrchestratorApprovalWaitingError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorIdleCheckinSkippedError" ||
-            cause._tag === "OrchestratorAdvisorySkippedError"
+            cause._tag === "OrchestratorAdvisorySkippedError" ||
+            cause._tag === "OrchestratorThreadBusyError"
           ) {
             return yield* cause;
           }
@@ -19842,6 +19889,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       ),
     );
+
+    // The one place every new thread passes, whichever tool, task or parent starts it.
+    if (plan.events.some((event) => event.type === "thread.created")) {
+      plan = { ...plan, events: yield* markStartedOutside(plan.events) };
+    }
 
     if (approvedSwitch !== undefined) {
       const run = plan.events.find((event) => event.type === "run.created");

@@ -146,6 +146,7 @@ export function withCreationProvenance(
       const {
         replyRequested: _replyRequested,
         idleCheckin: _idleCheckin,
+        onlyWhenIdle: _onlyWhenIdle,
         advisoryOnly: _advisoryOnly,
         ...rest
       } = command;
@@ -227,6 +228,8 @@ export interface ThreadManagementSendInput {
   readonly senderThreadId?: ThreadId;
   readonly replyRequested?: boolean;
   readonly idleCheckin?: boolean;
+  /** Start a turn now, or fail with `OrchestratorThreadBusyError` and change nothing. */
+  readonly onlyWhenIdle?: boolean;
   readonly advisoryOnly?: boolean;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly notification?: OrchestrationV2Notification;
@@ -1173,6 +1176,7 @@ const make = Effect.gen(function* () {
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.replyRequested ? { replyRequested: true } : {}),
       ...(input.idleCheckin ? { idleCheckin: true } : {}),
+      ...(input.onlyWhenIdle ? { onlyWhenIdle: true } : {}),
       ...(input.advisoryOnly ? { advisoryOnly: true } : {}),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
       ...(input.notification === undefined ? {} : { notification: input.notification }),

@@ -1,3 +1,4 @@
+import { channelReportJson } from "./channelReportFrame.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
@@ -466,6 +467,17 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       },
       { title: "Linked machine's thread", origin: "outside" },
     ]);
+    const origins = Effect.gen(function* () {
+      const read = yield* channelCall("weave_channel_read", { name: "origins" });
+      const page = JSON.parse(
+        channelReportJson((read.structuredContent as { reports: string }).reports)!,
+      ) as { posts: ReadonlyArray<{ title: string; origin?: string }> };
+      return page.posts.toReversed().map(({ origin }) => origin);
+    });
+    expect(yield* origins).toEqual(["outside", "outside", "here", "here", "outside"]);
+    // What was stored before origins were kept makes no claim about them.
+    yield* sql`UPDATE notifications SET source_json = json_remove(source_json, '$.origin')`;
+    expect(yield* origins).toEqual([undefined, undefined, undefined, undefined, undefined]);
 
     const answersIn = (result: { readonly structuredContent?: unknown }) => {
       const text = JSON.stringify(result.structuredContent);

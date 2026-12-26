@@ -57,6 +57,11 @@ it("marks a post made through a Post to feeds grant as from outside", () => {
   expect(
     feedPostSender({ author, postedThrough: { kind: "feed-grant", name: "Sam's agents" } }),
   ).toBe("Sam's agents · via feed grant, from outside");
+  const weave = { kind: "system", id: "weave" } as const;
+  expect(feedPostSender({ author: weave, origin: "outside" })).toBe("weave · from outside");
+  expect(feedPostSender({ author: weave, origin: "here" })).toBe("weave");
+  // Stored before origins were kept: it neither passes for Weavewing nor counts as outside.
+  expect(feedPostSender({ author: weave })).toBe("Unknown sender");
 });
 
 it("labels a folded report with its count and last time, adding the date once it is another day", () => {

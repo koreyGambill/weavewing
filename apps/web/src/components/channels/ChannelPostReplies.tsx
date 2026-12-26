@@ -71,11 +71,11 @@ export function ChannelPostReplies({
   );
   const tasks = useAtomValue(scheduledTaskTitlesByEnvironmentAtom);
   const rows = replies.map((reply) => {
-    const sender = channelSender(reply.author, environmentId, titles, tasks, reply.postedThrough);
+    const sender = channelSender(reply.author, environmentId, titles, tasks, reply);
     return {
       reply,
       thread: sender.kind === "Agent" ? channelSenderThread(reply.author, environmentId) : null,
-      outside: sender.kind === "Outside",
+      outside: sender.outside,
       name: sender.kind === "User" ? "You" : sender.name,
       Icon: sender.kind === "Outside" ? GlobeIcon : sender.kind === "User" ? UserIcon : BotIcon,
       time: channelPostTime(reply.createdAt, utc, postedAt),

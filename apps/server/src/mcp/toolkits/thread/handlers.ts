@@ -47,6 +47,7 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { ThreadToolkit } from "./tools.ts";
 import { htmlRenderFailure } from "../html/handlers.ts";
+import { isOutsideThread } from "../../../orchestration-v2/StartedOutside.ts";
 import { frameChannelReports } from "./channelReportFrame.ts";
 import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
 import { assertNotLinked, callerLinkOrigin } from "../../linkOrigin.ts";
@@ -237,7 +238,8 @@ const storePostPage = Effect.fn("ThreadHandlers.storePostPage")(function* (
 /** Posts as the caller; a Post-to-feeds client's post stays within its grant. */
 /**
  * Where the caller writes a feed message from. Any sign-in but the machine's own command line is
- * outside, as is a thread that a linked machine started, whatever access either has. An agent here
+ * outside, as is a thread that such a sign-in, its tasks or a linked machine started, whatever
+ * access they have. An agent here
  * carries what it may do, because it may wake only a thread it could message directly.
  */
 const feedMessageOrigin = Effect.fn("ThreadHandlers.feedMessageOrigin")(function* () {
@@ -248,7 +250,9 @@ const feedMessageOrigin = Effect.fn("ThreadHandlers.feedMessageOrigin")(function
       : ("outside" as const);
   }
   const context = yield* readCaller();
-  if (callerLinkOrigin(context) !== undefined) return "outside" as const;
+  if (callerLinkOrigin(context) !== undefined || isOutsideThread(context.caller ?? null)) {
+    return "outside" as const;
+  }
   const automations = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
   const limited =
     Option.isSome(automations) &&

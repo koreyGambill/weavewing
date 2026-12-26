@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
   type FeedMessageOrigin,
+  ProjectId,
   EventId,
   MessageId,
   ProviderInstanceId,
@@ -32,6 +33,9 @@ import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { postToChannel } from "../mcp/toolkits/thread/handlers.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
+import { OrchestratorThreadBusyError } from "../orchestration-v2/Orchestrator.ts";
+import { StartedOutside } from "../orchestration-v2/StartedOutside.ts";
+import * as EventTriggers from "./EventTriggers.ts";
 import * as AutomationLimits from "./AutomationLimits.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -62,6 +66,8 @@ interface FixtureOptions {
     send: ThreadManagementService.ThreadManagementSendInput,
     publish: (event: OrchestrationV2DomainEvent) => Effect.Effect<boolean>,
   ) => Effect.Effect<void, SqlError>;
+  /** Whether a send that failed had arrived after all. */
+  readonly arrived?: boolean;
   /** The first this many launches fail. */
   readonly failLaunches?: number;
   /** The owner's name in feeds. */
@@ -84,6 +90,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
     const attempts = yield* Ref.make(0);
     const tick = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+    const outsideLaunches = yield* Ref.make<ReadonlyArray<boolean>>([]);
     const reviews = yield* Ref.make<ReadonlyArray<string | null>>([]);
     const scheduler: Scheduler.Scheduler["Service"] = {
       register: <E, R>(name: string, run: Effect.Effect<void, E, R>) =>
@@ -101,7 +108,9 @@ const makeFixture = (options: FixtureOptions = {}) =>
       Layer.succeed(Scheduler.Scheduler, scheduler),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         launch: (request) =>
-          Ref.getAndUpdate(attempts, (n) => n + 1).pipe(
+          StartedOutside.pipe(
+            Effect.flatMap((outside) => Ref.update(outsideLaunches, (all) => [...all, outside])),
+            Effect.andThen(Ref.getAndUpdate(attempts, (n) => n + 1)),
             Effect.flatMap((attempt) =>
               attempt < (options.failLaunches ?? 0)
                 ? Effect.die("launch failed")
@@ -125,15 +134,21 @@ const makeFixture = (options: FixtureOptions = {}) =>
           ),
         latestDomainEventSequence: Ref.get(sequence),
         getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
-        getThreadShell: () =>
+        getThreadShell: (id) =>
           Effect.succeed({
             projectId: "project:test",
             archivedAt: null,
             deletedAt: null,
+            ...(id === "thread:marked" ? { startedOutside: true } : {}),
           } as never),
+        commandAccepted: () => Effect.succeed(options.arrived ?? false),
         sendToThread: (send) =>
           Ref.update(sends, (all) => [...all, send]).pipe(
-            Effect.andThen((options.onSend?.(send, publish) ?? Effect.void).pipe(Effect.orDie)),
+            Effect.andThen(
+              (options.onSend?.(send, publish) ?? Effect.void).pipe(
+                Effect.catchTags({ SqlError: (cause) => Effect.die(cause) }),
+              ),
+            ),
             Effect.as({} as never),
           ),
       }),
@@ -162,6 +177,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
       publish,
       tick: Ref.get(tick).pipe(Effect.flatten),
       launches,
+      outsideLaunches,
       reviews,
       sends,
       layer,
@@ -2410,6 +2426,7 @@ const postAs = (
               ...FULL_ACCESS,
               ...(id === "thread:narrow" ? { runtimeMode: "auto" } : {}),
               ...(id === "thread:plan" ? { interactionMode: "plan" } : {}),
+              ...(id === "thread:marked" ? { startedOutside: true } : {}),
               ...(id === "thread:linked"
                 ? { linkOrigin: { sessionId: "peer", label: "Laptop", access: "full-access" } }
                 : {}),
@@ -2444,6 +2461,7 @@ it.effect("no sign-in, grant or linked machine wakes a listener, or passes for t
         const fromOutside = Effect.gen(function* () {
           yield* postAs("@sam sign-in", { client: signIn });
           yield* postAs("@sam linked", { thread: "thread:linked" });
+          yield* postAs("@sam marked", { thread: "thread:marked" });
           return yield* postAs("@sam grant", { client: grant });
         });
         const granted = yield* fromOutside;
@@ -2486,6 +2504,7 @@ it.effect("no sign-in, grant or linked machine wakes a listener, or passes for t
         expect(listedIn((yield* Ref.get(f.sends)).at(-1)!).map(({ sender }) => sender)).toEqual([
           "outside:Weavewing",
           "outside:thread:linked",
+          "outside:thread:marked",
           "feed-grant:Alex's agents",
         ]);
       }),
@@ -2684,6 +2703,255 @@ it.effect("messages from outside never push out what was written here", () =>
         );
         yield* later(f);
         expect(titlesIn((yield* Ref.get(f.sends))[0]!)[0]).toBe("@sam from here");
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+/** Has the thread work on something, or end it, as its orchestrator would. */
+const setWorking = (f: Fixture, threadId: string, working: boolean) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const run = `run:own:${threadId}`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES (${run}, ${threadId}, 1, 'codex', ${working ? "running" : "completed"},
+        '1970-01-01T00:00:00.000Z', '{}')
+      ON CONFLICT (run_id) DO UPDATE SET status = excluded.status`;
+    if (!working) yield* f.publish(yield* runEnded(run, threadId));
+  });
+
+it.effect(
+  "messages wait in the feed while the listening thread works, so the switch stops them",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* makeFixture({ feedName: "sam" });
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertThread("thread:desk");
+      yield* withService(f, (service, queued) =>
+        Effect.gen(function* () {
+          const notifications = yield* NotificationService.NotificationService;
+          const reports = yield* createChannel("reports");
+          const { task } = yield* service.upsert(yield* listenerTask(reports));
+          const allow = (threadId: string | null) =>
+            notifications.dispatchChannel(
+              {
+                type: "channel.set-listener-outside",
+                channelId: reports as never,
+                threadId: threadId as never,
+              },
+              person,
+            );
+          yield* allow("thread:desk");
+          yield* setWorking(f, "thread:desk", true);
+          for (let n = 1; n <= 3; n++) {
+            yield* queued(
+              `channel:${reports}`,
+              yield* postAs(`@sam outside ${n}`, { client: grant }),
+            );
+            yield* later(f);
+          }
+          yield* queued(`channel:${reports}`, yield* postTo("reports", "@sam inside", alex));
+          yield* later(f);
+          expect(yield* Ref.get(f.sends)).toEqual([]);
+
+          yield* allow(null);
+          // The end of the thread's turn makes the task due at once, without waiting for a retry.
+          const due = yield* service.subscribeList().pipe(
+            Stream.mapEffect(
+              () => sql<{ due: number }>`SELECT next_run_at <= '1970-01-01T00:08:00.000Z' AS due
+              FROM scheduled_tasks WHERE task_id = ${task.id}`,
+            ),
+            Stream.filter(([row]) => row?.due === 1),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* setWorking(f, "thread:desk", false);
+          yield* Fiber.join(due);
+          yield* f.tick;
+          const sends = yield* Ref.get(f.sends);
+          expect(sends.map(titlesIn)).toEqual([["@sam inside"]]);
+          expect(sends[0]?.onlyWhenIdle).toBe(true);
+          for (let n = 0; n < 3; n++) yield* later(f);
+          expect(yield* Ref.get(f.sends)).toHaveLength(1);
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a thread that starts working just before the send gets the message later, once", () =>
+  Effect.gen(function* () {
+    const busy = yield* Ref.make(true);
+    const f = yield* makeFixture({
+      feedName: "sam",
+      onSend: () =>
+        Ref.getAndSet(busy, false).pipe(
+          Effect.flatMap((was) =>
+            was
+              ? Effect.fail(
+                  new OrchestratorThreadBusyError({ threadId: ThreadId.make("thread:desk") }),
+                )
+              : Effect.void,
+          ),
+        ) as never,
+    });
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertThread("thread:desk");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const reports = yield* createChannel("reports");
+        const { task } = yield* service.upsert(yield* listenerTask(reports));
+        yield* queued(`channel:${reports}`, yield* postTo("reports", "@sam hello", alex));
+        yield* later(f);
+        const state = sql<{ last_run_status: string; fires: number }>`
+          SELECT last_run_status, (SELECT COUNT(*) FROM scheduled_task_event_fires) AS fires
+          FROM scheduled_tasks WHERE task_id = ${task.id}`;
+        // Nothing ran, so nothing shows as failed or uses up the hourly limit.
+        expect(yield* state).toEqual([{ last_run_status: "never", fires: 0 }]);
+        for (let n = 0; n < 3; n++) yield* later(f);
+        const sends = yield* Ref.get(f.sends);
+        expect(sends.map(titlesIn)).toEqual([["@sam hello"], ["@sam hello"]]);
+        expect(new Set(sends.map(({ commandId }) => commandId)).size).toBe(1);
+        expect(yield* state).toMatchObject([{ last_run_status: "succeeded" }]);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  { arrived: true, name: "arrived is repeated as the same message, also after a restart" },
+  { arrived: false, name: "did not arrive is sent again as a new one" },
+])("a listener's send that failed but $name", ({ arrived }) =>
+  Effect.gen(function* () {
+    const failing = yield* Ref.make(true);
+    const f = yield* makeFixture({
+      feedName: "sam",
+      arrived,
+      onSend: () =>
+        Ref.get(failing).pipe(
+          Effect.flatMap((fails) => (fails ? Effect.die("the server stopped") : Effect.void)),
+        ),
+    });
+    yield* insertThread("thread:desk");
+    const reports = yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const channelId = yield* createChannel("reports");
+        yield* service.upsert(yield* listenerTask(channelId));
+        yield* queued(`channel:${channelId}`, yield* postTo("reports", "@sam first", alex));
+        yield* later(f);
+        return channelId;
+      }),
+    );
+    yield* Ref.set(failing, false);
+    yield* withService(f, (_, queued) =>
+      Effect.gen(function* () {
+        yield* queued(`channel:${reports}`, yield* postTo("reports", "@sam second", alex));
+        for (let n = 0; n < 3; n++) yield* later(f);
+      }),
+    );
+    const sends = yield* Ref.get(f.sends);
+    // What came since goes in a run of its own, never along with a message that may have arrived.
+    expect(sends.map(titlesIn)).toEqual([["@sam first"], ["@sam first"], ["@sam second"]]);
+    expect(sends[1]!.commandId === sends[0]!.commandId).toBe(arrived);
+    expect(sends[2]!.commandId).not.toBe(sends[1]!.commandId);
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a run checks again right before it sends what it took", () =>
+  Effect.gen(function* () {
+    const f = yield* makeFixture({ feedName: "sam" });
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertThread("thread:desk");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const reports = yield* createChannel("reports");
+        const { task } = yield* service.upsert(yield* listenerTask(reports));
+        yield* sql`UPDATE channels SET listener_outside_thread_id = 'thread:desk'`;
+        yield* queued(`channel:${reports}`, yield* postAs("@sam outside", { client: grant }));
+        yield* TestClock.adjust("2 minutes");
+        const { fire } = yield* EventTriggers.peekDueEvent(
+          task.id,
+          10,
+          "1970-01-01T01:00:00.000Z",
+          [],
+          reports,
+        );
+        expect(yield* EventTriggers.mayStillSend(reports, fire!)).toBe(true);
+        yield* sql`UPDATE channels SET listener_outside_thread_id = NULL`;
+        expect(yield* EventTriggers.mayStillSend(reports, fire!)).toBe(false);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a deleted feed's waiting messages go with it", () =>
+  Effect.gen(function* () {
+    const f = yield* makeFixture({ feedName: "sam" });
+    yield* insertThread("thread:desk");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const notifications = yield* NotificationService.NotificationService;
+        const reports = yield* createChannel("reports");
+        yield* service.upsert(yield* listenerTask(reports));
+        yield* service.upsert(yield* channelPostTask(reports));
+        yield* queued(`channel:${reports}`, yield* postTo("reports", "@sam hello", alex));
+        yield* notifications.dispatchChannel(
+          { type: "channel.delete", channelId: reports as never },
+          person,
+        );
+        const sql = yield* SqlClient.SqlClient;
+        expect(yield* sql`SELECT subject FROM scheduled_task_event_subjects`).toEqual([]);
+        yield* later(f);
+        expect(yield* Ref.get(f.sends)).toEqual([]);
+        expect(yield* Ref.get(f.launches)).toEqual([]);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a task that outside work wrote or changed runs as outside work", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const base = yield* channelPostTask(yield* createChannel("reports"));
+        const as = (caller: { readonly thread?: string; readonly client?: unknown }) =>
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            thread: caller.thread === undefined ? undefined : { threadId: caller.thread },
+            client: caller.client,
+          } as never);
+        const runs = (task: ScheduledTaskUpsertInput, caller?: Parameters<typeof as>[0]) =>
+          service.upsert(task).pipe(
+            caller === undefined ? (effect) => effect : as(caller),
+            Effect.tap(({ task: { id } }) => service.runNow({ id })),
+          );
+        const { task: mine } = yield* runs(base);
+        yield* runs(base, { thread: "thread:alex" });
+        yield* runs(base, { client: signIn });
+        yield* runs(base, { thread: "thread:marked" });
+        // Changing the owner's task leaves the mark, and the owner's next save keeps it.
+        yield* runs({ ...base, id: mine.id }, { client: signIn });
+        yield* runs({ ...base, id: mine.id });
+        expect(yield* Ref.get(f.outsideLaunches)).toEqual([false, false, true, true, true, true]);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a project whose thread listens to a feed is known by it", () =>
+  Effect.gen(function* () {
+    const f = yield* makeFixture({ feedName: "sam" });
+    yield* insertThread("thread:desk", "project:moved");
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const reports = yield* createChannel("reports");
+        yield* service.upsert(yield* channelPostTask(reports));
+        const has = (id: string) => service.hasFeedListener(ProjectId.make(id));
+        expect(yield* has("project:test")).toBe(false);
+        yield* service.upsert(yield* listenerTask(reports));
+        expect(yield* has("project:test")).toBe(true);
+        expect(yield* has("project:moved")).toBe(true);
+        expect(yield* has("project:other")).toBe(false);
       }),
     );
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),

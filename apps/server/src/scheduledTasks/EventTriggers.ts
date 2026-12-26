@@ -105,6 +105,13 @@ const StoredEvent = Schema.Struct({
   occurredAt: Schema.String,
   /** Channel posts since the task last ran there, oldest first, at most MAX_LISTED_POSTS. */
   posts: Schema.optional(Schema.Array(ListedPost)),
+  /**
+   * The messages a listening thread's run took, under the key it sends them with. Kept until the
+   * send is settled, so a run repeated after a restart sends the same ones as the same message.
+   */
+  sending: Schema.optional(
+    Schema.Struct({ key: Schema.String, keys: Schema.Array(Schema.String) }),
+  ),
 });
 const encodeStoredEvent = Schema.encodeSync(Schema.fromJsonString(StoredEvent));
 const decodeStoredEvent = Schema.decodeUnknownOption(Schema.fromJsonString(StoredEvent));
@@ -661,6 +668,9 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
           detail,
           occurredAt: fact.occurredAt,
           ...(kept === undefined || posts === undefined ? {} : { posts: kept }),
+          ...(pending?._tag === "Some" && pending.value.sending !== undefined
+            ? { sending: pending.value.sending }
+            : {}),
         });
         yield* sql`INSERT INTO scheduled_task_event_subjects
             (task_id, subject, due_at, event_key, event_json, event_count)
@@ -709,11 +719,19 @@ export const dueWakesForEvent = Effect.fnUntraced(function* (
     event.payload.checkpointPending !== true &&
     TERMINAL_RUN.has(event.payload.status)
   ) {
-    return yield* sql`UPDATE scheduled_tasks SET next_run_at = ${due}
+    // A listening thread that was busy gets the messages that waited in its feeds now.
+    const listeners = yield* sql`UPDATE scheduled_tasks SET next_run_at = ${nowIso}
+        WHERE enabled = 1 AND thread_id = ${event.payload.threadId}
+          AND json_extract(schedule_json, '$.listen') IS NOT NULL AND next_run_at > ${nowIso}
+          AND EXISTS (SELECT 1 FROM scheduled_task_event_subjects s
+            WHERE s.task_id = scheduled_tasks.task_id AND s.due_at <= ${nowIso})
+        RETURNING task_id`;
+    const finished = yield* sql`UPDATE scheduled_tasks SET next_run_at = ${due}
         WHERE ${armable}
           AND json_extract(schedule_json, '$.wakeWhen.type') = 'thread_finished'
           AND json_extract(schedule_json, '$.wakeWhen.threadId') = ${event.payload.threadId}
         RETURNING task_id`;
+    return [...listeners, ...finished];
   }
   if (event.type === "subagent.updated" && TERMINAL_SUBAGENT.has(event.payload.status)) {
     return yield* sql`UPDATE scheduled_tasks SET next_run_at = ${due}
@@ -754,6 +772,10 @@ export const peekDueEvent = Effect.fn("ScheduledTaskEventTriggers.peekDueEvent")
   return yield* sql.withTransaction(
     Effect.gen(function* () {
       if (listensTo !== undefined) yield* dropRefusedMessages(listensTo);
+      if (listensTo !== undefined && (yield* readFeedListener(listensTo)) === null) {
+        // Its feed was deleted, so nothing can be sent for it any more.
+        yield* clearPendingEvents(taskId);
+      }
       // An event queued just before its thread was switched off must not run there.
       if (disabledThreadIds.length > 0) {
         yield* sql`UPDATE scheduled_task_event_subjects
@@ -786,15 +808,28 @@ export const peekDueEvent = Effect.fn("ScheduledTaskEventTriggers.peekDueEvent")
       if (listensTo !== undefined && posts !== undefined) {
         const [channel] = yield* sql<{ name: string }>`
           SELECT name FROM channels WHERE id = ${listensTo}`;
-        const listed = fittingMessages(
-          posts.map((post) => (channel === undefined ? post : { ...post, channel: channel.name })),
+        const named = posts.map((post) =>
+          channel === undefined ? post : { ...post, channel: channel.name },
         );
+        const taken = event._tag === "Some" ? event.value.sending : undefined;
+        const repeated = named.filter((post) => taken?.keys.includes(post.key));
+        const listed = repeated.length > 0 ? repeated : fittingMessages(named);
+        // The run for the rest gets another key, so it is not taken for this one again.
+        const key =
+          repeated.length > 0 && taken !== undefined
+            ? taken.key
+            : (listed.at(-1)?.key ?? row.event_key);
+        const keys = listed.map((post) => post.key);
+        if (event._tag === "Some") {
+          yield* sql`UPDATE scheduled_task_event_subjects
+            SET event_json = ${encodeStoredEvent({ ...event.value, sending: { key, keys } })}
+            WHERE task_id = ${taskId} AND subject = ${row.subject}`;
+        }
         const fire: EventFire = {
           subject: row.subject,
-          // The last message it lists, so the run for the rest is not taken for this one again.
-          key: listed.at(-1)?.key ?? row.event_key,
+          key,
           prompt: listenerPromptSuffix(listed, posts.length - listed.length),
-          posts: { keys: listed.map((post) => post.key), count: listed.length, keepsRest: true },
+          posts: { keys, count: listed.length, keepsRest: true },
         };
         return { fire, cappedUntil: null, reservation: reserved?.rowid ?? null };
       }
@@ -927,7 +962,8 @@ export const settleEventFire = Effect.fn("ScheduledTaskEventTriggers.settleEvent
     if (event?._tag === "Some") {
       const listed = new Set(fire.posts.keys);
       const rest = (event.value.posts ?? []).filter((post) => !listed.has(post.key));
-      yield* keepMessages(taskId, fire.subject, event.value, rest);
+      const { sending: _sending, ...settled } = event.value;
+      yield* keepMessages(taskId, fire.subject, settled, rest);
     }
     yield* sql`UPDATE scheduled_task_event_subjects
       SET due_at = MAX(due_at, ${cooledAt}), last_event_key = ${fire.key}, last_fired_at = ${nowIso}
@@ -983,7 +1019,13 @@ export const releaseKeptMessages = Effect.fn("ScheduledTaskEventTriggers.release
       yield* sql`INSERT INTO scheduled_task_event_subjects
           (task_id, subject, due_at, event_key, event_json, event_count)
         VALUES (${kept.task_id}, ${subject}, ${nowIso}, ${kept.event_key},
-          ${encodeStoredEvent({ ...event.value, posts })}, ${posts.length})
+          ${encodeStoredEvent({
+            ...event.value,
+            posts,
+            ...(waiting?._tag === "Some" && waiting.value.sending !== undefined
+              ? { sending: waiting.value.sending }
+              : {}),
+          })}, ${posts.length})
         ON CONFLICT (task_id, subject) DO UPDATE SET
           due_at = COALESCE(due_at, excluded.due_at), event_key = excluded.event_key,
           event_json = excluded.event_json, event_count = excluded.event_count`;
@@ -1034,6 +1076,56 @@ export const recordChannelWake = Effect.fn("ScheduledTaskEventTriggers.recordCha
         return { moved: moved.length > 0, feedChanged: refused };
       }),
     );
+  },
+);
+
+/** Whether every message a run took may still reach the feed's listening thread. */
+export const mayStillSend = Effect.fn("ScheduledTaskEventTriggers.mayStillSend")(function* (
+  channelId: string,
+  fire: EventFire,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const listener = yield* readFeedListener(channelId);
+  if (listener === null) return false;
+  const [row] = yield* sql<{ event_json: string | null }>`
+    SELECT event_json FROM scheduled_task_event_subjects
+    WHERE task_id = ${listener.taskId} AND subject = ${fire.subject}`;
+  const event = row?.event_json == null ? undefined : decodeStoredEvent(row.event_json);
+  const posts = event?._tag === "Some" ? (event.value.posts ?? []) : [];
+  return (fire.posts?.keys ?? []).every((key) => {
+    const post = posts.find((waiting) => waiting.key === key);
+    return post !== undefined && wakeRefusal(post.source ?? {}, listener) === null;
+  });
+});
+
+/** Sends a listener's messages under a new key next time, after a send that certainly failed. */
+export const renewSending = Effect.fn("ScheduledTaskEventTriggers.renewSending")(function* (
+  taskId: ScheduledTaskId,
+  fire: EventFire,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ event_json: string | null }>`
+    SELECT event_json FROM scheduled_task_event_subjects
+    WHERE task_id = ${taskId} AND subject = ${fire.subject}`;
+  const event = row?.event_json == null ? undefined : decodeStoredEvent(row.event_json);
+  if (event?._tag !== "Some" || event.value.sending?.key !== fire.key) return;
+  const { sending } = event.value;
+  const [key = fire.key, attempt = "1"] = sending.key.split("#");
+  yield* sql`UPDATE scheduled_task_event_subjects
+    SET event_json = ${encodeStoredEvent({
+      ...event.value,
+      sending: { ...sending, key: `${key}#${Number(attempt) + 1}` },
+    })}
+    WHERE task_id = ${taskId} AND subject = ${fire.subject}`;
+});
+
+/** Forgets what waits from a feed that was deleted. */
+export const forgetFeedMessages = Effect.fn("ScheduledTaskEventTriggers.forgetFeedMessages")(
+  function* (channelId: string) {
+    const sql = yield* SqlClient.SqlClient;
+    const subject = `channel:${channelId}`;
+    yield* sql`DELETE FROM scheduled_task_event_subjects
+      WHERE subject IN (${subject}, ${heldSubject(subject)})`;
   },
 );
 

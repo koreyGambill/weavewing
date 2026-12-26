@@ -49,6 +49,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../../../vcs/VcsProcess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -963,6 +964,9 @@ it.effect("deleting a project through MCP also discards its clone record", () =>
         Layer.mock(Project.ProjectService)({
           delete: (input) => Effect.succeed(deletedProject(input.projectId)),
         }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          hasFeedListener: () => Effect.succeed(false),
+        }),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({
           discard: (projectId) => Effect.sync(() => void discarded.push(projectId)),
         }),
@@ -1000,6 +1004,9 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
               return deletedProject(input.projectId);
             }),
         }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          hasFeedListener: () => Effect.succeed(false),
+        }),
         Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ discard: () => Effect.void }),
       ),
     );
@@ -1018,6 +1025,51 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
       code: "invalid_request",
       message: expect.stringMatching(/scratch|no project/i),
     });
+  }),
+);
+
+it.effect("an agent cannot delete a project whose thread listens to a feed, even with force", () =>
+  Effect.gen(function* () {
+    const deleted: Array<ProjectId> = [];
+    const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
+    const other = ProjectId.make("project:without-listener");
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mergeAll(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          hasFeedListener: (projectId) => Effect.succeed(projectId === harness.projectId),
+        }),
+        Layer.mock(Project.ProjectService)({
+          delete: (input) =>
+            Effect.sync(() => {
+              deleted.push(input.projectId);
+              return deletedProject(input.projectId);
+            }),
+        }),
+        Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ discard: () => Effect.void }),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const remove = (projectId: ProjectId) =>
+      toolkit
+        .handle("weave_project_delete", { projectId, force: true })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    const refused = yield* remove(harness.projectId);
+    expect(refused.at(-1)?.result).toMatchObject({
+      code: "capability_denied",
+      message: expect.stringContaining("listens to a feed"),
+    });
+    yield* remove(other);
+    expect(deleted).toEqual([other]);
   }),
 );
 

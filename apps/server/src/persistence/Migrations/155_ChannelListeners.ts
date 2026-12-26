@@ -19,6 +19,8 @@ export default Effect.gen(function* () {
     BEGIN
       DELETE FROM channel_wakes WHERE channel_id = OLD.id;
     END`;
+  // Work from outside this machine wrote or changed the task, so its runs count as outside too.
+  yield* sql`ALTER TABLE scheduled_tasks ADD COLUMN from_outside INTEGER NOT NULL DEFAULT 0`;
   // The listening thread a post reached, and the thread it was passed to.
   yield* sql`ALTER TABLE notifications ADD COLUMN taken_json TEXT`;
   // The listening thread a message did not wake, because that thread may do more than its author.

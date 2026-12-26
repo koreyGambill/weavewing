@@ -807,6 +807,11 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Carry choice from a machine move waiting for the first turn on this thread. */
   pendingContextCarry: Schema.optionalKey(OrchestrationV2ContextCarry),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
+  /**
+   * Work from outside this machine started it: a sign-in other than its own command line, or a
+   * thread or task that such work started. Only the server sets it, and copies and helpers keep it.
+   */
+  startedOutside: Schema.optionalKey(Schema.Literal(true)),
   continuedFrom: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   continuedOn: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
@@ -2991,6 +2996,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
+  startedOutside: OrchestrationV2AppThread.fields.startedOutside,
   continuedFrom: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   continuedOn: Schema.optionalKey(OrchestrationV2ThreadContinuation),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
@@ -3981,6 +3987,8 @@ export const OrchestrationV2MessageDispatchCommand = Schema.Struct({
   replyRequested: Schema.optional(Schema.Boolean),
   /** Skip this scheduled check-in unless the main thread is idle with at most one worker. */
   idleCheckin: Schema.optional(Schema.Boolean),
+  /** Start a turn now or change nothing: refused while the thread has a turn running or queued. */
+  onlyWhenIdle: Schema.optional(Schema.Boolean),
   advisoryOnly: Schema.optional(Schema.Boolean),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),

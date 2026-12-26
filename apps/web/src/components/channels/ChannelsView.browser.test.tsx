@@ -269,10 +269,21 @@ it("names Feed agents and scheduled tasks from their environment and copies the 
   const mounted = await mountFeed(
     [feed],
     [
-      post(1, { title: "Archive completed", author: { kind: "system", id: `task:${taskId}` } }),
+      post(1, {
+        title: "Archive completed",
+        author: { kind: "system", id: `task:${taskId}` },
+        origin: "here",
+      }),
       post(2, { title: "Release verified", author: { kind: "agent", id: threadId } }),
       post(3, { title: "Old report", author: { kind: "agent", id: "thread:deleted" } }),
       post(4, { title: "Backup approved", author: { kind: "user", id: "Ada Rivera" } }),
+      // A program that signed in under a task's name does not pass for the task.
+      post(5, {
+        title: "Archive skipped",
+        author: { kind: "system", id: `task:${taskId}` },
+        origin: "outside",
+      }),
+      post(6, { title: "Archive from before", author: { kind: "system", id: "weave" } }),
     ],
     { ...threadWithHistory(threadId, 1), title: "Release engineer" },
   );
@@ -289,6 +300,11 @@ it("names Feed agents and scheduled tasks from their environment and copies the 
   await expect.element(mounted.feed.getByText("Unknown agent")).toBeVisible();
   await expect.element(mounted.feed.getByText("Ada Rivera")).toBeVisible();
   expect(task.element().textContent).not.toContain(taskId);
+  const program = mounted.feed.getByRole("article").filter({ hasText: "Archive skipped" });
+  await expect.element(program.getByText("Outside", { exact: true })).toBeVisible();
+  expect(program.element().textContent).not.toContain("Nightly archive");
+  const unrecorded = mounted.feed.getByRole("article").filter({ hasText: "Archive from before" });
+  await expect.element(unrecorded.getByText("Unknown sender", { exact: true })).toBeVisible();
   using clipboard = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await task.getByRole("button", { name: "Actions for Archive completed" }).click();
   await page.getByRole("menuitem", { name: "Copy sender ID" }).click();
