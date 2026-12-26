@@ -118,10 +118,11 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
   isChildThread,
+  isProviderNativeSubagentThread,
 } from "@weave/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@weave/shared/model";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
+import { latestExecutedRun, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@weave/shared/threadPullRequests";
@@ -1826,12 +1827,28 @@ const make = Effect.gen(function* () {
       source = yield* loadSource;
     }
     const run = runForSourcePoint(source, point);
-    if (run === null || !isForkableSourceRunStatus(run.status)) {
+    if (run === null) {
+      const continueHint =
+        selector.threadId !== undefined &&
+        point.type === "latest_stable" &&
+        latestExecutedRun(source.runs)?.status === "interrupted" &&
+        isChildThread(
+          { environmentId: scope.environmentId, threadId: scope.thread.threadId },
+          undefined,
+          source.thread,
+        ) &&
+        !isProviderNativeSubagentThread(source.thread)
+          ? " Its last turn was stopped. To continue it with its context, send it a message with `weave_thread_send`."
+          : "";
       return yield* failure(
         "run_not_found",
-        run === null
-          ? `Thread ${threadId} has no finished turn at that context point.`
-          : `Run ${run.id} is ${run.status}; context can only start from a finished turn.`,
+        `Thread ${threadId} has no finished turn at that context point.${continueHint}`,
+      );
+    }
+    if (!isForkableSourceRunStatus(run.status)) {
+      return yield* failure(
+        "run_not_found",
+        `Run ${run.id} is ${run.status}; context can only start from a finished turn.`,
       );
     }
     const checkpoint = source.checkpoints.find((candidate) => candidate.id === run.checkpointId);

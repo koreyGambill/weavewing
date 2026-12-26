@@ -2351,6 +2351,8 @@ describe("OrchestratorMcpService provider resolution", () => {
       Effect.gen(function* () {
         const scoutThreadId = ThreadId.make("thread:mcp-context-scout");
         const privateThreadId = ThreadId.make("thread:mcp-context-private");
+        const stoppedHelperId = ThreadId.make("thread:mcp-context-stopped-helper");
+        const stoppedOtherId = ThreadId.make("thread:mcp-context-stopped-other");
         const scoutRunId = RunId.make("run:mcp-context-scout-1");
         const busyRunId = RunId.make("run:mcp-context-scout-2");
         const checkpointId = CheckpointId.make("checkpoint:mcp-context-scout-1");
@@ -2409,12 +2411,29 @@ describe("OrchestratorMcpService provider resolution", () => {
                     ],
                     checkpoints: [{ id: checkpointId, ref: CheckpointRef.make("refs/weave/gone") }],
                   } as never)
-                : Effect.fail(
-                    new ThreadManagementService.ThreadManagementThreadNotFoundError({
-                      projectId,
-                      threadId,
-                    }),
-                  ),
+                : threadId === stoppedHelperId || threadId === stoppedOtherId
+                  ? Effect.succeed({
+                      thread: {
+                        id: threadId,
+                        projectId,
+                        creationSource: "mcp",
+                        lineage: {
+                          parentThreadId:
+                            threadId === stoppedHelperId ? parentThreadId : privateThreadId,
+                          relationshipToParent: "subagent",
+                        },
+                      },
+                      runs: [
+                        { id: scoutRunId, ordinal: 1, status: "interrupted", checkpointId: null },
+                      ],
+                      checkpoints: [],
+                    } as never)
+                  : Effect.fail(
+                      new ThreadManagementService.ThreadManagementThreadNotFoundError({
+                        projectId,
+                        threadId,
+                      }),
+                    ),
             isProviderInstanceEnabledForProject: () => Effect.succeed(true),
             assertProviderInstanceEnabled: () => Effect.void,
             dispatch: (command) =>
@@ -2498,6 +2517,23 @@ describe("OrchestratorMcpService provider resolution", () => {
               ),
           );
           assert.deepStrictEqual(refusals, [true, true, true, true]);
+          const stoppedHelper = yield* delegate(
+            { threadId: stoppedHelperId },
+            "context-stopped-helper",
+          ).pipe(Effect.flip);
+          assert.equal(stoppedHelper.code, "run_not_found");
+          assert.equal(
+            stoppedHelper.message,
+            `Thread ${stoppedHelperId} has no finished turn at that context point. Its last turn was stopped. To continue it with its context, send it a message with \`weave_thread_send\`.`,
+          );
+          const stoppedOther = yield* delegate(
+            { threadId: stoppedOtherId },
+            "context-stopped-other",
+          ).pipe(Effect.flip);
+          assert.equal(
+            stoppedOther.message,
+            `Thread ${stoppedOtherId} has no finished turn at that context point.`,
+          );
           const remote = yield* service
             .delegateTask(scope, {
               task: "Implement part one.",
