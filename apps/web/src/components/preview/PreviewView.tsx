@@ -794,8 +794,7 @@ export function PreviewView({
     // Capture app focus before main moves it into guest webContents.
     const previouslyFocused =
       typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
-    const pickRequest = { cancelled: false };
-    let submitted = false;
+    const pickRequest = { cancelled: false, submitted: false };
     pickActiveRef.current = pickRequest;
     setPickActive(true);
     // The guest learns only the dictation chords, never the whole keybinding config.
@@ -814,7 +813,7 @@ export function PreviewView({
         setAnnotationVoice(null);
       }
       if (
-        (isCurrentPick || submitted) &&
+        (isCurrentPick || pickRequest.submitted) &&
         previouslyFocused &&
         previouslyFocused.isConnected &&
         typeof previouslyFocused.focus === "function"
@@ -842,7 +841,7 @@ export function PreviewView({
         pickActiveRef.current = null;
         setPickActive(false);
         setAnnotationVoice(null);
-        submitted = true;
+        pickRequest.submitted = true;
       }
       const { annotation: picked, submission, screenshotFailed = false } = result;
       // Send annotations even if the optional crop fails or stalls; drop failed screenshots so prompts cannot
