@@ -4513,6 +4513,27 @@ it.effect("records the user's Got it, dismissal and restore without a turn or me
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("withdraws a tracked question that steered a run once that run is rolled back", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* Effect.forkScoped(h.service.followQuestionDeliveries);
+    const steer = trackedMessage("steer");
+    yield* h.service.recordTrackedMessages(threadId, [steer], true);
+    yield* Queue.clear(h.changed);
+    yield* Queue.offer(h.domainEvents, {
+      type: "run.updated",
+      threadId,
+      payload: threadRun("r1", "u1", "rolled_back", {
+        inputMessageIds: [MessageId.make("u1"), steer.id],
+      }),
+    } as unknown as OrchestrationV2DomainEvent);
+    yield* Queue.take(h.changed);
+    expect((yield* h.service.get({ threadId })).asks).toMatchObject([
+      { id: "A1", state: "withdrawn", withdrawnBecause: "rollback" },
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("removes a rolled-back run's flags and keeps a cancelled run's", () =>
   Effect.gen(function* () {
     const h = yield* harness();
