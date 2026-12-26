@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -8,6 +9,7 @@ import {
   ThreadId,
   type ApplicationProjectEvent,
   type ApplicationStoredEvent,
+  type ChatImageAttachment,
   type LinksSearchInput,
   type OrchestrationV2DomainEvent,
 } from "@weave/contracts";
@@ -111,6 +113,7 @@ const message = (
   day: number,
   options: {
     readonly role?: "user" | "assistant";
+    readonly attachments?: ReadonlyArray<ChatImageAttachment>;
     readonly runId?: RunId;
     readonly streaming?: boolean;
     readonly createdBy?: "user" | "agent";
@@ -130,7 +133,7 @@ const message = (
     nodeId: null,
     role: options.role ?? "assistant",
     text,
-    attachments: [],
+    attachments: options.attachments ?? [],
     streaming: options.streaming ?? false,
     createdAt: at(day),
     updatedAt: at(day),
@@ -279,6 +282,73 @@ const startWorker = (
   });
 
 describe("LinkIndex", () => {
+  it.effect("keeps the current owned image attachments for Library only", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const image = {
+        type: "image",
+        id: ChatAttachmentId.make("thread-a-00000000-0000-4000-8000-000000000001-png"),
+        name: "Uploaded reference.png",
+        mimeType: "image/png",
+        sizeBytes: 128,
+      } satisfies ChatImageAttachment;
+      const foreign = {
+        ...image,
+        id: ChatAttachmentId.make("thread-b-00000000-0000-4000-8000-000000000002-png"),
+      };
+      const attached = message(threadA, "uploaded", "See the reference", 6, {
+        role: "user",
+        attachments: [image, foreign],
+      });
+      yield* apply([attached]);
+      const index = yield* LinkIndex.LinkIndex;
+      const sql = yield* SqlClient.SqlClient;
+      const indexed = sql`SELECT target, label FROM link_mentions WHERE message_id = 'uploaded'`;
+      yield* index.catchUp;
+      assert.deepEqual(yield* indexed, [{ target: image.id, label: image.name }]);
+      assert.deepEqual(yield* targets({ query: "Uploaded reference" }), []);
+
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET payload_json = json_set(payload_json, '$.attachments', json('[]'))
+        WHERE message_id = 'uploaded'`;
+      yield* index.catchUp;
+      assert.deepEqual(yield* indexed, []);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "resumes indexing named pictures after the saved cursor and keeps completed entries",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const index = yield* LinkIndex.LinkIndex;
+        yield* seed;
+        yield* index.catchUp;
+        yield* apply([
+          message(threadA, "z-picture", "![Menu capture](shots/menu.png)", 6),
+          message(threadA, "z-link", "[Build guide](https://example.com/build)", 6),
+        ]);
+        yield* sql`DELETE FROM link_index_pending`;
+        yield* sql`UPDATE link_index_state SET backfill_after = 'b1'`;
+        assert.isTrue((yield* search()).indexing);
+        yield* index.catchUp;
+        const pictures = yield* search({ query: "menu capture" });
+        assert.isFalse(pictures.indexing);
+        assert.deepEqual(
+          pictures.entries.map(({ target, label }) => [target, label]),
+          [["shots/menu.png", "Menu capture"]],
+        );
+        assert.deepEqual(yield* targets({ query: "build guide" }), ["https://example.com/build"]);
+        const indexed =
+          yield* sql`SELECT mention_id, message_id FROM link_mentions ORDER BY mention_id`;
+        yield* index.catchUp;
+        assert.deepEqual(
+          yield* sql`SELECT mention_id, message_id FROM link_mentions ORDER BY mention_id`,
+          indexed,
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("backfills history into deduped links with counts, ranges and the latest source", () =>
     Effect.gen(function* () {
       yield* seed;

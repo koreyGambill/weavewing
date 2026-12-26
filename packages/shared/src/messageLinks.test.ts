@@ -6,6 +6,29 @@ const reply = (text: string, cwd = "/repo") =>
   messageLinkMentions(text, { cwd, userMessage: false });
 
 describe("messageLinkMentions", () => {
+  it("indexes local pictures and distinct labels without retaining picture credentials", () => {
+    const mentions = reply(
+      [
+        "![Menu in dark mode](screens/menu.png)",
+        "![plain.png][plain]",
+        "",
+        "[plain]: screens/plain.png",
+        "",
+        "[Build guide](https://example.com/docs)",
+        "![Signed picture](https://images.example.com/red.png?signature=fixture-secret)",
+        "![Signed local asset](/api/assets/fixture-key/hidden.png)",
+        "![Private picture](https://images.example.com/opaque-fixture-key)",
+        '<img src="https://images.example.com/raw.png?key=fixture-html-key" />',
+      ].join("\n"),
+    );
+    expect(mentions.map(({ target, label }) => [target, label])).toEqual([
+      ["https://example.com/docs", "Build guide"],
+      ["screens/menu.png", "Menu in dark mode"],
+      ["screens/plain.png", undefined],
+    ]);
+    expect(JSON.stringify(mentions)).not.toContain("fixture-key");
+  });
+
   it("lists web links by service and file links by workspace path with their ranges", () => {
     expect(
       reply(

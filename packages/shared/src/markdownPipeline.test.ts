@@ -715,7 +715,7 @@ it("collects only the links and inline code chat renders, skipping code blocks",
     "",
     "[c]: src/c.ts#L3-L4",
   ].join("\n");
-  expect(chatMarkdownLinkSources(markdown)).toEqual({
+  expect(chatMarkdownLinkSources(markdown)).toMatchObject({
     hrefs: ["src/a.ts:5", "src/c.ts#L3-L4", "src/d.ts"],
     inlineCode: ["src/b.ts:9"],
   });

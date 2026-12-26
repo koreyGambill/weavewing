@@ -4,9 +4,10 @@ import {
   normalizeMarkdownLinkHrefKey,
   resolveMarkdownFileLink,
 } from "./markdownLinks.ts";
-import { chatMarkdownLinkSources } from "./markdownPipeline.ts";
+import { chatMarkdownImageSources, chatMarkdownLinkSources } from "./markdownPipeline.ts";
 import {
   isHostPath,
+  fileBasename,
   isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
   stripSlashPrefixedWindowsDrive,
@@ -32,6 +33,35 @@ export interface MessageLinkMention {
   readonly workspaceRelative: boolean;
   readonly line?: number;
   readonly endLine?: number;
+  readonly label?: string;
+}
+
+export const PICTURE_LINK_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"];
+
+export const isPictureLinkPath = (target: string) =>
+  PICTURE_LINK_EXTENSIONS.some((extension) => target.toLowerCase().endsWith(`.${extension}`));
+
+export function indexedLinkTitle(kind: string, target: string): string {
+  if (kind !== "file") return target.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "");
+  return isPictureLinkPath(target)
+    ? fileBasename(target)
+    : target.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
+}
+
+const credentialPath = /(?:^|\/)api\/(?:assets|attachments\/upload|handoff-blobs|hooks)\//i;
+
+function indexableWebUrl(raw: string): string | null {
+  const url = URL.parse(raw);
+  if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) return null;
+  if (url.username || url.password || credentialPath.test(url.pathname)) return null;
+  if (isPictureLinkPath(url.pathname) && (url.search || url.hash)) return null;
+  if (
+    [...url.searchParams.keys()].some((key) =>
+      /token|secret|signature|credential|^key$|^sig$|^dpop$|^wsTicket$|^auth$/i.test(key),
+    )
+  )
+    return null;
+  return url.href;
 }
 
 const SERVICE_KINDS: Record<WebLinkService, MessageLinkKind> = {
@@ -85,29 +115,67 @@ export function messageLinkMentions(
 ): ReadonlyArray<MessageLinkMention> {
   const mentions: MessageLinkMention[] = [];
   const seen = new Set<string>();
-  const add = (mention: MessageLinkMention | null) => {
+  const add = (mention: MessageLinkMention | null, name?: string) => {
     if (mention === null) return;
     const key = `${mention.kind}\u0000${mention.identity}\u0000${mention.line ?? ""}-${mention.endLine ?? ""}`;
     if (seen.has(key)) return;
     seen.add(key);
-    mentions.push(mention);
+    const label = name?.replace(/\s+/g, " ").trim().slice(0, 200);
+    mentions.push(
+      label &&
+        label !== mention.target &&
+        label !== indexedLinkTitle(mention.kind, mention.target) &&
+        !(mention.kind === "file" && label === fileBasename(mention.target)) &&
+        !/https?:\/\//i.test(label)
+        ? { ...mention, label }
+        : mention,
+    );
   };
+  const { inlineCode, references } = chatMarkdownLinkSources(text, {
+    userMessage: options.userMessage,
+  });
+  const remoteImageUrls = new Set(
+    [
+      ...references.filter((reference) => reference.image).map((reference) => reference.href),
+      ...(/<img\b/i.test(text) ? chatMarkdownImageSources(text) : []),
+    ].flatMap((href) => {
+      const url = URL.parse(href);
+      return url && /^https?:$/u.test(url.protocol) ? [url.href] : [];
+    }),
+  );
+  const names = new Map(
+    references
+      .filter(({ image }) => !image)
+      .flatMap(({ href, label }) => {
+        const url = indexableWebUrl(href);
+        return url && label ? [[url, label] as const] : [];
+      }),
+  );
   for (const { url, service } of messageWebLinks(text)) {
-    add({ kind: SERVICE_KINDS[service], target: url, identity: url, workspaceRelative: false });
+    if (remoteImageUrls.has(url) || indexableWebUrl(url) === null) continue;
+    add(
+      { kind: SERVICE_KINDS[service], target: url, identity: url, workspaceRelative: false },
+      names.get(url),
+    );
   }
-  const { hrefs, inlineCode } = chatMarkdownLinkSources(text, { userMessage: options.userMessage });
-  for (const href of hrefs) {
-    if (parseComposerContextHref(href)) continue;
+  for (const { href, image, label } of references) {
+    if (
+      parseComposerContextHref(href) ||
+      credentialPath.test(href) ||
+      (image && /^(?:https?:)?\/\/|[?#]/i.test(href))
+    )
+      continue;
     add(
       fileMention(
         resolveMarkdownFileLink(normalizeMarkdownLinkHrefKey(href), options.cwd),
         options.cwd,
       ),
+      label,
     );
   }
   for (const span of inlineCode) {
     const candidate = inlineCodeFilePathCandidate(span);
-    if (candidate !== null)
+    if (candidate !== null && !credentialPath.test(candidate))
       add(fileMention(resolveMarkdownFileLink(candidate, options.cwd), options.cwd));
   }
   for (const key of messageTicketKeys(text)) {

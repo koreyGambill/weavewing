@@ -35,7 +35,7 @@ import { useDebouncedValue } from "../../state/queries";
 import { formatElapsedDurationLabel } from "../../timestampFormat";
 import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
 import { useRevealFlagSource } from "../flags/threadFlags-web-state";
-import { PictureViewer } from "../initiative/GoalPictureGallery";
+import { pictureResource, PictureViewer } from "../initiative/GoalPictureGallery";
 import { ArtifactsPanel } from "../reviews/ThreadWorkspacePanel";
 import { SideToolEmpty, SideToolTabs } from "../SideToolFrame";
 import { ThreadGlyph } from "../ThreadGlyph";
@@ -75,6 +75,13 @@ const KIND: Record<LibraryKind, { readonly label: string; readonly Icon: LucideI
 };
 
 const threadOf = (entry: ScopedLibraryEntry) => scopeThreadRef(entry.environmentId, entry.threadId);
+
+const pictureOf = (entry: ScopedLibraryEntry) => ({
+  name: entry.title,
+  thread: threadOf(entry),
+  ...(entry.target === undefined ? {} : { path: entry.target }),
+  ...(entry.attachmentId === undefined ? {} : { attachmentId: entry.attachmentId }),
+});
 
 /** Which saved computers can be searched now, and why the others are missing. */
 function useLibraryComputers() {
@@ -349,13 +356,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
       </Tabs.Panel>
       {viewed?.kind === "picture" ? (
         <PictureViewer
-          files={[
-            {
-              name: viewed.entry.title,
-              path: viewed.entry.target!,
-              thread: threadOf(viewed.entry),
-            },
-          ]}
+          files={[pictureOf(viewed.entry)]}
           index={0}
           environmentId={viewed.entry.environmentId}
           onClose={() => setViewed(null)}
@@ -403,11 +404,7 @@ function MoreResults({ onMore }: { readonly onMore: () => void }) {
 }
 
 function PictureThumbnail({ entry }: { readonly entry: ScopedLibraryEntry }) {
-  const url = useAssetUrlState(entry.environmentId, {
-    _tag: "media-file",
-    threadId: entry.threadId,
-    path: entry.target!,
-  });
+  const url = useAssetUrlState(entry.environmentId, pictureResource(pictureOf(entry)));
   const [broken, setBroken] = useState(false);
   return url._tag === "Success" && !broken ? (
     <img
