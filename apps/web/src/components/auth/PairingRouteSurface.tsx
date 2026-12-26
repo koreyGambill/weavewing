@@ -269,7 +269,7 @@ export function HostedPairingRouteSurface() {
     }
 
     setStatus("pairing");
-    setMessage("Connecting to this backend.");
+    setMessage("Connecting to this computer.");
     setCanRetry(false);
     tokenSubmittedRef.current = true;
 
@@ -301,10 +301,10 @@ export function HostedPairingRouteSurface() {
           status === "confirm"
             ? `Connect this window to ${request?.host}?`
             : status === "paired"
-              ? "Backend paired"
+              ? "Computer paired"
               : status === "error"
                 ? "Pairing failed"
-                : "Pairing backend"
+                : "Pairing"
         }
         description={status === "error" ? "Nothing was connected." : message}
       />
@@ -384,5 +384,5 @@ function describeSupportedMethods(bootstrapMethods: ReadonlyArray<string>): stri
     return "This environment is desktop-managed. Open it from the desktop app or paste a bootstrap credential if one was issued explicitly.";
   }
 
-  return "Each link works once, for a few minutes. Opening it in this browser also brings you here.";
+  return "Each link works once, for a few minutes.";
 }
