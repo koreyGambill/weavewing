@@ -603,13 +603,17 @@ export const McpToolUseCase = Schema.Struct({
         planned: Schema.optionalKey(Schema.Array(Contracts.GoalPlannedPhase)),
       }),
     ),
-    /** Ended helpers whose results wait for their group, named ahead of `prompt`. */
+    /**
+     * Ended helpers whose results wait for their group, or whose report was lost with a turn that
+     * never started, named ahead of `prompt`.
+     */
     heldResults: Schema.optional(
       Schema.Array(
         Schema.Struct({
           id: Contracts.NodeId,
           title: Schema.String,
           status: Schema.Literals(["completed", "failed"]),
+          startFailed: Schema.optionalKey(Schema.Literal(true)),
         }),
       ),
     ),
@@ -2327,7 +2331,16 @@ export const buildMessages = (sample: Sample, options?: { readonly historyInject
       ? ""
       : renderPhaseReportContext(testCase.setup.phaseReport.goals, testCase.setup.phaseReport),
     heldResultsContext(
-      (testCase.setup.heldResults ?? []).map((task) => ({ ...task, prompt: "", result: null })),
+      (testCase.setup.heldResults ?? []).map(({ startFailed, ...task }) => ({
+        ...task,
+        prompt: "",
+        result: null,
+        completionDelivery: {
+          state: "pending",
+          observedByRunId: null,
+          ...(startFailed === undefined ? {} : { startFailed }),
+        },
+      })),
     ),
     testCase.setup.briefUpkeep === undefined
       ? ""

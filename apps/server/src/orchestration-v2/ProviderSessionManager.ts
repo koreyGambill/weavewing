@@ -72,6 +72,7 @@ import { makeProviderFailure } from "@weave/provider-core/server/failure";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
+  subagentReportOnItsWay,
 } from "@weave/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -2249,7 +2250,7 @@ export const layerWithOptions = (
             return undefined;
           }
           const delivery = task.completionDelivery?.state;
-          if (delivery === "pending" || delivery === "claimed") return "awaiting_delivery";
+          if (subagentReportOnItsWay(task)) return "awaiting_delivery";
           return delivery === "delivered" || delivery === "acknowledged" ? "ready" : undefined;
         },
         (effect) => effect.pipe(Effect.orElseSucceed(() => undefined)),

@@ -164,6 +164,7 @@ import {
   SUBAGENT_NO_RESULT,
   deliveredResultText,
   subagentEndedWithoutResult,
+  subagentReportOnItsWay,
   subagentResultForRun,
   taskResultText,
   delegatedTaskProgress,
@@ -2809,11 +2810,7 @@ const make = Effect.gen(function* () {
       ),
     );
     for (const child of childControls.subagents) {
-      if (
-        isOrchestrationV2WorkActive(child.status) ||
-        child.completionDelivery?.state === "pending" ||
-        child.completionDelivery?.state === "claimed"
-      ) {
+      if (isOrchestrationV2WorkActive(child.status) || subagentReportOnItsWay(child)) {
         pendingWork.add(child.nativeTaskRef?.nativeId ?? child.id);
       }
     }
@@ -5566,11 +5563,7 @@ const make = Effect.gen(function* () {
           (shell.pendingBackgroundTasks ?? []).map((task) => task.taskId),
         );
         for (const child of children.subagents) {
-          if (
-            isOrchestrationV2WorkActive(child.status) ||
-            child.completionDelivery?.state === "pending" ||
-            child.completionDelivery?.state === "claimed"
-          ) {
+          if (isOrchestrationV2WorkActive(child.status) || subagentReportOnItsWay(child)) {
             pendingWork.add(child.nativeTaskRef?.nativeId ?? child.id);
           }
         }

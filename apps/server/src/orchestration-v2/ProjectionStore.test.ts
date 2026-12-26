@@ -8893,6 +8893,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         completedAt: null,
         checkpointId: null,
         contextHandoffId: null,
+        inputMessageIds: [
+          MessageId.make("message:projection-delegated-completion"),
+          MessageId.make("message:projection-steer"),
+        ],
         delegatedCompletion: {
           disposition: "stopped" as const,
           nextGeneration: 2,
@@ -8955,7 +8959,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         payload: task,
       });
 
-      const { delegatedCompletion: _delegatedCompletion, ...staleRun } = run;
+      const {
+        delegatedCompletion: _delegatedCompletion,
+        inputMessageIds: _inputMessageIds,
+        ...staleRun
+      } = run;
       const { completionDelivery: _completionDelivery, ...staleTask } = task;
       yield* projectionStore.apply({
         id: EventId.make("event:projection-delegated-completion:stale-run"),
@@ -8986,6 +8994,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const projection = yield* projectionStore.getThreadProjection(threadId);
       assert.deepEqual(projection.runs[0]?.delegatedCompletion, run.delegatedCompletion);
+      assert.deepEqual(projection.runs[0]?.inputMessageIds, run.inputMessageIds);
       assert.deepEqual(projection.subagents[0]?.completionDelivery, task.completionDelivery);
       assert.deepEqual(
         (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {

@@ -1,6 +1,7 @@
 import { replaceCurrentReviewGuide } from "../persistence/PullRequestReviewGuides.ts";
 import {
   CommandId,
+  EventId,
   type GroupCommandResult,
   GroupError,
   MessageId,
@@ -677,6 +678,55 @@ const layerBase: Layer.Layer<
       );
     });
 
+    /**
+     * A steer its provider declined moves to the run that starts with it. Taking it off the list of
+     * the run it leaves here, in the transaction that moves it, keeps an end of that run which
+     * commits at the same time.
+     */
+    const leaveFormerRuns = Effect.fnUntraced(function* (
+      commandId: CommandId,
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      const former = new Map<
+        RunId,
+        OrchestrationV2DomainEvent & { readonly type: "run.updated" }
+      >();
+      for (const event of events) {
+        if (event.type !== "message.updated" || event.payload.role !== "user") continue;
+        const { id: messageId, runId } = event.payload;
+        const [stored] = yield* sql<{ readonly run_id: string | null }>`
+          SELECT run_id FROM orchestration_v2_projection_messages
+          WHERE message_id = ${messageId} AND thread_id = ${event.threadId}
+        `;
+        if (runId === null || stored?.run_id == null || stored.run_id === runId) continue;
+        const formerId = RunId.make(stored.run_id);
+        const run =
+          former.get(formerId)?.payload ??
+          (yield* projectionStore.getThreadRecords(event.threadId, ["runs"], {
+            runIds: [formerId],
+          })).runs[0];
+        if (
+          run === undefined ||
+          run.userMessageId === messageId ||
+          !run.inputMessageIds?.includes(messageId)
+        )
+          continue;
+        former.set(formerId, {
+          id: EventId.make(`event:${commandId}:left-run:${messageId}`),
+          type: "run.updated",
+          threadId: event.threadId,
+          runId: formerId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: event.occurredAt,
+          payload: {
+            ...run,
+            inputMessageIds: run.inputMessageIds.filter((id) => id !== messageId),
+          },
+        });
+      }
+      return former.size === 0 ? events : [...former.values(), ...events];
+    });
+
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] & {
         readonly preserveLegacyThreadIds?: boolean;
@@ -1107,10 +1157,11 @@ const layerBase: Layer.Layer<
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
+          const planned = yield* leaveFormerRuns(input.commandId, input.events);
           const normalized = yield* normalizeEvents(
             runId === undefined
-              ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+              ? planned
+              : yield* updateDelegatedCompletionOnly(planned, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

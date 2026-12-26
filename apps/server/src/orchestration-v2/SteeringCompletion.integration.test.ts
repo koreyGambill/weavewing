@@ -2487,6 +2487,10 @@ it.effect.each(declinedSteerTimings)(
         }
         assert.equal(queued?.status, "queued");
         assert.equal(queued?.userMessageId, messageId);
+        // The running turn never read the steers that moved on.
+        assert.deepEqual(pending.runs.find((run) => run.id === first.runId)?.inputMessageIds, [
+          first.message.messageId,
+        ]);
         if (timing === "queued-model") {
           assert.deepEqual(queued?.modelSelection, steerSelection);
           assert.deepEqual(

@@ -28,7 +28,10 @@ function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
 }
 
 function currentDelegatedCompletionDelivery(
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs" | "providerTurns">,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "messages" | "runs" | "providerTurns" | "turnItems"
+  >,
   completion: NonNullable<
     ProviderContinuationRequests.ProviderContinuationRequest["delegatedCompletion"]
   >,
@@ -134,6 +137,20 @@ export const layer = Layer.effectDiscard(
       },
     );
 
+    /** The items of the run that holds this report, which say whether it was steered in. */
+    const reportItems = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      messages: OrchestrationV2ThreadProjection["messages"],
+      messageId: MessageId,
+    ) {
+      const runId = messages.find((message) => message.id === messageId)?.runId;
+      if (runId == null) return { turnItems: [] };
+      return yield* threads.getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunId: runId,
+        turnItemTypes: ["user_message"],
+      });
+    });
+
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
         const projection = yield* threads.getThreadRecords(
@@ -165,8 +182,13 @@ export const layer = Layer.effectDiscard(
         }
         if (request.delegatedCompletion !== undefined) {
           const retryKey = delegatedCompletionRetryKey(request, request.delegatedCompletion);
+          const { turnItems } = yield* reportItems(
+            request.threadId,
+            projection.messages,
+            request.delegatedCompletion.messageId,
+          );
           const delivery = currentDelegatedCompletionDelivery(
-            projection,
+            { ...projection, turnItems },
             request.delegatedCompletion,
           );
           if (delivery === undefined) {
@@ -335,7 +357,15 @@ export const layer = Layer.effectDiscard(
                           : [request.delegatedCompletion.messageId],
                     },
                   );
-                  if (currentDelegatedCompletionDelivery(projection, completion) !== undefined) {
+                  const { turnItems } = yield* reportItems(
+                    request.threadId,
+                    projection.messages,
+                    completion.messageId,
+                  );
+                  if (
+                    currentDelegatedCompletionDelivery({ ...projection, turnItems }, completion) !==
+                    undefined
+                  ) {
                     yield* requests.offer(request);
                   } else {
                     yield* clearRetryAttempt(retryKey);

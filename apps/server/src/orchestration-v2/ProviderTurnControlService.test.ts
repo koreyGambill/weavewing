@@ -265,6 +265,7 @@ it.effect(
             Effect.die("unused listDelegatedCompletionDeliveryRunIds"),
           getSubagentCount: () => Effect.die("unused subagent count"),
           hasToolUse: () => Effect.die("unused tool use"),
+          hasAgentOutput: () => Effect.die("unused tool use"),
           listAppOwnedChildThreadIds: () => Effect.die("unused listAppOwnedChildThreadIds"),
           getParentThreadIds: () => Effect.die("unused getParentThreadIds"),
           getAppOwnedChildThreadIds: () => Effect.die("unused getAppOwnedChildThreadIds"),

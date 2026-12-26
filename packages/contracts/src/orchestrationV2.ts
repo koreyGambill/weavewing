@@ -540,6 +540,9 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   activeSteeringDuringCompaction: Schema.optional(Schema.Boolean),
   supportsSteeringByInterruptRestart: Schema.Boolean,
   supportsQueuedMessages: Schema.Boolean,
+  // A new turn can first show output of work that ran before its prompt, so output does not prove
+  // that the agent read the prompt.
+  replaysEarlierOutput: Schema.optional(Schema.Boolean),
   terminalStatusQuality: Schema.Literals(["strong", "weak", "none"]),
 });
 export type OrchestrationV2TurnCapabilities = typeof OrchestrationV2TurnCapabilities.Type;
@@ -1058,6 +1061,11 @@ export type OrchestrationV2DelegatedCompletionTaskDeliveryState =
 export const OrchestrationV2DelegatedCompletionTaskDelivery = Schema.Struct({
   state: OrchestrationV2DelegatedCompletionTaskDeliveryState,
   observedByRunId: Schema.NullOr(RunId),
+  /**
+   * With `pending`: the run that was to bring the report failed or was stopped before its agent did
+   * anything. The report stays open, but no wake is on its way, so nothing may wait for one.
+   */
+  startFailed: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2DelegatedCompletionTaskDelivery =
   typeof OrchestrationV2DelegatedCompletionTaskDelivery.Type;
@@ -1170,6 +1178,8 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The provider finished and the turn-end checkpoint is still being captured. */
   checkpointPending: Schema.optionalKey(Schema.Literal(true)),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
+  /** The run whose agent rewound its context, which this one goes on with: the two are one turn. */
+  contextRewindOfRunId: Schema.optional(RunId),
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),

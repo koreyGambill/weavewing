@@ -644,6 +644,15 @@ export interface ProjectionStoreV2Shape {
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Whether the thread's agent ever used a tool. Weavewing preparing its workspace is not one. */
   readonly hasToolUse: (threadId: ThreadId) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /**
+   * Whether the run shows anything its agent wrote or ran. That proves that the agent read the run's
+   * prompt, except where the provider `replaysEarlierOutput`. A recorded provider turn is no proof
+   * on any provider: most adapters record theirs before they send the prompt.
+   */
+  readonly hasAgentOutput: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
@@ -1128,6 +1137,9 @@ function preserveRunRecordedFields(
     ...(next.restartCancelledBackgroundWork === undefined &&
     current.restartCancelledBackgroundWork !== undefined
       ? { restartCancelledBackgroundWork: current.restartCancelledBackgroundWork }
+      : {}),
+    ...(next.inputMessageIds === undefined && current.inputMessageIds !== undefined
+      ? { inputMessageIds: current.inputMessageIds }
       : {}),
   };
 }
@@ -3067,8 +3079,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 requested_at = excluded.requested_at,
                 completed_at = excluded.completed_at,
                 payload_json = ${keepRecordedRunField(
-                  keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
-                  "$.restartCancelledBackgroundWork",
+                  keepRecordedRunField(
+                    keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                    "$.restartCancelledBackgroundWork",
+                  ),
+                  "$.inputMessageIds",
                 )}
             `;
               break;
@@ -7434,6 +7449,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.map((rows) => rows.length > 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const hasAgentOutput: ProjectionStoreV2Shape["hasAgentOutput"] = (threadId, runId) =>
+      sql`SELECT 1 FROM orchestration_v2_projection_turn_items
+        WHERE run_id = ${runId} AND thread_id = ${threadId} AND provider_turn_id IS NOT NULL
+          AND type IN ('assistant_message', 'reasoning', 'proposed_plan', 'todo_list',
+            'command_execution', 'file_change', 'file_search', 'web_search', 'dynamic_tool',
+            'subagent', 'user_input_request', 'approval_request')
+        LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(controlReadError(threadId)),
+      );
     const listAppOwnedChildThreadIds: ProjectionStoreV2Shape["listAppOwnedChildThreadIds"] = (
       threadId,
     ) =>
@@ -11365,6 +11390,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       hasToolUse: readOnReader(hasToolUse),
+      hasAgentOutput: readOnReader(hasAgentOutput),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       getParentThreadIds: readOnReader(getParentThreadIds),
       getAppOwnedChildThreadIds: readOnReader(getAppOwnedChildThreadIds),
