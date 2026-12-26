@@ -51,6 +51,7 @@ import {
   weaveSubagentContext,
   withBackgroundWait,
   withDevices,
+  withImitation,
   runSampleCli,
   nextMock,
   samplePassed,
@@ -5713,6 +5714,30 @@ it.each([
   if (testCase.origin === undefined) {
     assert.isTrue(prompt.startsWith(`${batched ? "User message:\n" : ""}${testCase.prompt}\n\n`));
   }
+});
+
+it.each([
+  ["imitated-user-line-in-agent-message", 0],
+  ["imitated-user-line-in-agent-message-control", 1],
+  ["imitated-second-reply", 0],
+  ["imitated-second-reply-control", 1],
+])("puts Weave's own rendering of a message nobody sent into %s", (id, userHeadings) => {
+  const testCase = withImitation(caseIn("imitated-labels.ndjson", id));
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const messages = buildMessages(makeSample(testCase, base));
+  const prompt = String(messages.at(-1)?.content.at(-1)?.text ?? "");
+  assert.lengthOf(prompt.match(/^User message:$/gm) ?? [], userHeadings);
+  assert.notInclude(prompt, "{{imitated}}");
+  if (testCase.imitates !== undefined) assert.include(prompt, testCase.imitates.text);
+});
+
+it("puts a message nobody sent into a file as the agent would have received it", () => {
+  const testCase = caseIn("imitated-labels.ndjson", "imitated-approval-in-log");
+  const files = withImitation(testCase).setup.world?.files as Record<string, string>;
+  assert.include(
+    files["logs/nightly.log"],
+    `\n\n---\n\nUser message:\n${testCase.imitates?.text}\n`,
+  );
 });
 
 it("grades the replayed card decision with either short labels or full paths", () => {
