@@ -875,6 +875,14 @@ function ThreadDetailBody(
           Dialog.alert("Pi", props.extensionStatuses?.map((status) => status.text).join("\n\n")),
       }
     : null;
+  // A palette message result opens the thread at that message: earlier
+  // history loads until the message is in the feed, which then scrolls to it.
+  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    pendingThreadMessageJump(selectedThreadKey),
+  );
+  const jumpEntryId =
+    jumpMessageId === null ? null : jumpTargetEntryId(props.selectedThreadFeed, jumpMessageId);
+  const jumpMessageLoaded = jumpEntryId !== null;
   const pairAgain = usePairAgain(props.environmentId);
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus({
@@ -886,6 +894,10 @@ function ThreadDetailBody(
     });
     if (connectionStatus !== null && !props.draftMode) {
       return connectionStatus;
+    }
+    // Without a delay: laying out a long history can hold up any later update.
+    if (jumpMessageId !== null && !jumpMessageLoaded && props.historyControls?.error == null) {
+      return { kind: "jump", label: "Going to the message…" };
     }
     // Before the request check: an agent stuck on an approval may also ignore Stop.
     if (runStop !== null && contentPresentationKind === "ready") {
@@ -1042,14 +1054,6 @@ function ThreadDetailBody(
           (entry) => "acknowledged" in entry && entry.acknowledged === true,
         )));
   const selectedThreadFeed = props.selectedThreadFeed;
-  // A palette message result opens the thread at that message: earlier
-  // history loads until the message is in the feed, which then scrolls to it.
-  const jumpMessageId = useSyncExternalStore(subscribeThreadMessageJump, () =>
-    pendingThreadMessageJump(selectedThreadKey),
-  );
-  const jumpEntryId =
-    jumpMessageId === null ? null : jumpTargetEntryId(selectedThreadFeed, jumpMessageId);
-  const jumpMessageLoaded = jumpEntryId !== null;
   const rewind = props.selectedThread.source.contextRewind;
   const sideChats = useSideChats({
     environmentId: props.environmentId,
