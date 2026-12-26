@@ -949,13 +949,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
         GoalDecisionSource.mapFields((source) => ({
           ...source,
           environmentId: Schema.optionalKey(EnvironmentId),
-          threadId: Schema.optionalKey(ThreadId).annotate({ description: "Default: this thread." }),
-          messageId: source.messageId.annotate({
-            description: "A message the user wrote, as weave_thread_read lists it.",
-          }),
-          questionRef: source.questionRef.annotate({
-            description: "A question whose card the user answered, such as Q3.",
-          }),
+          threadId: Schema.optionalKey(ThreadId),
         })),
       ),
     })),
