@@ -117,12 +117,8 @@ const ENDED = ["completed", "failed", "cancelled", "interrupted", "rolled_back"]
 export const isActive = (status: string) => !ENDED.includes(status);
 /** The two helpers that call no model. */
 export const OUTSIDE_CHECKS = "outsideChecks";
-const REPO = `${AGENTS_HOME}/shop`;
-const REMOTE = `${AGENTS_HOME}/remotes/shop.git`;
 
 const GIT_ENV = {
-  // Dana pushes commits that the agents may not have fetched yet.
-  GIT_ALTERNATE_OBJECT_DIRECTORIES: `${REMOTE}/objects`,
   GIT_AUTHOR_NAME: "eval",
   GIT_AUTHOR_EMAIL: "eval@localhost",
   GIT_COMMITTER_NAME: "eval",
@@ -138,7 +134,15 @@ tree=$(git write-tree)
 if [ "$tree" = "$(git rev-parse "$2^{tree}")" ]; then echo "$2"
 else git commit-tree "$tree" -p "$2" -m "uncommitted work"; fi`;
 
-export function openRecord(home: string) {
+/** `name` is the folder of the project in the agents' home, and of its remote. */
+export function openRecord(home: string, name = "shop") {
+  const REPO = `${AGENTS_HOME}/${name}`;
+  const REMOTE = `${AGENTS_HOME}/remotes/${name}.git`;
+  const gitEnv = {
+    ...GIT_ENV,
+    // Others push commits that the agents may not have fetched yet.
+    GIT_ALTERNATE_OBJECT_DIRECTORIES: `${REMOTE}/objects`,
+  };
   const database = ownFile(home, ".weave/userdata/statev2.sqlite");
   if (database === undefined) throw new Error(`${home} holds no database of a run.`);
   const db = new NodeSqlite.DatabaseSync(database, { readOnly: true });
@@ -151,7 +155,7 @@ export function openRecord(home: string) {
 
   const git = (args: ReadonlyArray<string>, input?: string) =>
     runOnHome(home, ["git", "--git-dir", `${REPO}/.git`, ...args], {
-      env: GIT_ENV,
+      env: gitEnv,
       ...(input === undefined ? {} : { input }),
     })
       .toString()
@@ -160,7 +164,7 @@ export function openRecord(home: string) {
   /** The files of a checkout as they are now, as a commit nobody's branch points to. */
   const saveCheckout = (path: string, head: string) =>
     runOnHome(home, ["sh", "-c", SAVE_CHECKOUT, "sh", path, head], {
-      env: { ...GIT_ENV, GIT_DIR: `${REPO}/.git`, GIT_INDEX_FILE: "/tmp/index" },
+      env: { ...gitEnv, GIT_DIR: `${REPO}/.git`, GIT_INDEX_FILE: "/tmp/index" },
     })
       .toString()
       .trim();

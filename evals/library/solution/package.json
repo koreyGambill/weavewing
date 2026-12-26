@@ -1,0 +1,10 @@
+{
+  "name": "town-library",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "node --test \"test/*.js\"",
+    "move": "node bin/move.js"
+  }
+}
