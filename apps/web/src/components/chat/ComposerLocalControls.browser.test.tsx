@@ -870,6 +870,7 @@ it("lists active Marks above the composer, with Done and Snooze, and keeps snooz
         marks = marks.flatMap((entry) => {
           if (entry.id !== input.bookmarkId) return [entry];
           if (input.action === "done") return [{ ...entry, doneAt: "2026-01-02T00:00:00.000Z" }];
+          if (input.action === "reopen") return [{ ...entry, doneAt: null }];
           if (input.action !== "remind") return [entry];
           const { remindAt: _cleared, ...rest } = entry;
           return [input.remindAt === undefined ? rest : { ...rest, remindAt: input.remindAt }];
@@ -888,6 +889,22 @@ it("lists active Marks above the composer, with Done and Snooze, and keeps snooz
     .element(marksArea.getByRole("button", { name: "Jump to mark: Mark m1" }))
     .toBeVisible();
   await expect.element(marksArea.getByText("Mark later")).not.toBeInTheDocument();
+
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await marksArea.getByRole("button", { name: "Done: Mark m1" }).click();
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 1 to-do");
+  await undo.click();
+  expect(updates.at(-1)).toMatchObject({ action: "reopen", bookmarkId: "m1" });
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 2 to-dos");
+  await expect.element(undo).not.toBeInTheDocument();
+  await marksArea.getByRole("button", { name: "Snooze mark: Mark m1" }).click();
+  await page.getByRole("menuitem", { name: /^Tomorrow/ }).click();
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 1 to-do");
+  await undo.click();
+  expect(updates.at(-1)).toMatchObject({ action: "remind", bookmarkId: "m1" });
+  expect(updates.at(-1)).not.toHaveProperty("remindAt");
+  await expect.element(marksButton()).toHaveAccessibleName("Marks: 2 to-dos");
+  await expect.element(undo).not.toBeInTheDocument();
 
   await marksArea.getByRole("button", { name: "Done: Mark m1" }).click();
   await expect.element(marksArea.getByText("Mark m1")).not.toBeInTheDocument();

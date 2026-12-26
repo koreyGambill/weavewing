@@ -62,6 +62,7 @@ import {
   bookmarkNavigation,
   bookmarkText,
   bookmarkUpdate,
+  undoMarkUpdate,
   isBookmarkTodo,
   isOpenBookmarkTodo,
   isSnoozedBookmark,
@@ -160,7 +161,7 @@ function useUndoableMarkUpdate(environmentId: EnvironmentId) {
           children: "Undo",
           onClick: () => {
             toastManager.close(toastId);
-            void update(environmentId, bookmarkUpdate(item, done ? "reopen" : "remind"));
+            void update(environmentId, undoMarkUpdate(item, done ? "done" : "snooze", Date.now()));
           },
         },
       }),
