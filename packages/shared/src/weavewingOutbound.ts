@@ -27,6 +27,23 @@ export const OFFLINE_HTML_CSP =
 /** No popups or top navigation; links go through the html_render link bridge. */
 export const AGENT_HTML_SANDBOX = "allow-scripts allow-forms allow-downloads";
 
+/** The thread segment of a feed page's attachment id. No thread has it. */
+export const FEED_PAGE_OWNER = "feed_page";
+
+/** Whether an attachment file is a feed post's page, which runs no script anywhere. */
+export const isFeedPageFile = (path: string) =>
+  (path.split(/[\\/]/).at(-1) ?? "").startsWith(`${FEED_PAGE_OWNER}-`);
+
+/** What a feed page may use: inline style and embedded pictures and fonts, no script or address. */
+export const FEED_PAGE_CSP =
+  "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'";
+
+/**
+ * A feed page's frame. The app reads the page's height and its links itself, which needs the app's
+ * origin, so this must never gain `allow-scripts`: a script there could act as the user.
+ */
+export const FEED_PAGE_SANDBOX = "allow-same-origin";
+
 const ASSET_ROUTE = "/api/assets/";
 
 /** Whether an asset-route page (agent HTML) may not navigate its frame to `target`; desktop enforces it. */

@@ -870,6 +870,19 @@ describe("assetResponseHeaders", () => {
     });
   });
 
+  it("serves a feed page without scripts, however it is opened", () => {
+    const page = "/attachments/feed_page-10000000-0000-4000-8000-000000000000-html.html";
+    for (const headers of [
+      assetResponseHeaders(page),
+      assetResponseHeaders(page, { mimeType: "text/html" }),
+    ]) {
+      const policy = headers["Content-Security-Policy"];
+      expect(policy).toMatch(/^default-src 'none';/);
+      expect(policy).toMatch(/; sandbox$/);
+      expect(policy).not.toContain("script");
+    }
+  });
+
   it("downloads uploaded documents without executing their content", () => {
     expect(assetResponseHeaders("/attachments/upload.html", { download: true })).toMatchObject({
       "Content-Disposition": "attachment",

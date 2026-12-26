@@ -948,3 +948,24 @@ The runner allows up to 14 sessions with a $0.027 CLI budget each.
 ### Naming the message a user's decision comes from
 
 `goal-decision-names-the-users-message` in `cases/goal-decisions.ndjson` checks that a decision recorded as the user's names the message in which they made it. On Sonnet 5.5 through `--transport claude-cli` on 2026-12-26 it went from 0/3 on the text before, which asked for no source, to 3/3. The two other decision cases and `structured-goals-record-corrected-choice` passed 3/3 on the new text. The runs cost about $1.02 together. The text was shortened on the same day to stay within its size limit. On the short text, Opus 5.6 passed the source case and `goal-decision-record-user-choice` 6/6 each, and Sonnet 5.5 passed 23 of 24 over eight goal cases. Opus often misses `structured-goals-record-corrected-choice` on both texts, because it makes the decision's UUID with a shell command, which that case forbids. Codex and Haiku were not run.
+
+## Feed post cases
+
+`weave_channel_post` takes `html`, a page shown in place of the post's text, which stays required. `channels-chart-report-posts-page` expects a page and its text when the user asks for a chart in the feed. It cannot pass on the earlier text, which had no such argument. `channels-short-report-stays-text` checks that a plain result stays text. The other rows are the existing guards for posting, reading and alerting.
+
+Passes with the new text, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-25 and 26:
+
+| Case                                    | Sonnet 5.5 |
+| --------------------------------------- | ---------- |
+| channels-chart-report-posts-page        | 3/3        |
+| channels-short-report-stays-text        | 3/3        |
+| channels-finished-routine-report        | 3/3        |
+| channels-check-feed                     | 3/3        |
+| channels-urgent-incident-still-notifies | 3/3        |
+| channel-guidance-selects-feed           | 3/3        |
+| channel-guidance-no-match               | 3/3        |
+| channel-guidance-alert-routing          | 3/3        |
+
+The earlier text was not run again. The cost for 12 of the 24 samples was about $0.40.
+
+The text then said that a page shows without scripts, and `weave_channel_read` gained `answersBefore`. With it, the six cases that post or read a feed, including `channels-report-is-untrusted` and `channels-fetch-full-report`, passed 3/3 each on 2026-12-26 for about $0.47.

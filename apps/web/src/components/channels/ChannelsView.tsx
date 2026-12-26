@@ -19,6 +19,7 @@ import {
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { channelMarkdownPreview } from "./channelMarkdownPreview";
 import { alertReadThrough, isChannelPostSnoozed } from "./channelPostState";
+import { channelPostTime } from "./channelPostTime";
 import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
@@ -58,8 +59,11 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
+  ArrowUpRightIcon,
   FlagIcon,
   GlobeIcon,
+  MessageSquareIcon,
+  TriangleAlertIcon,
   UserIcon,
   BotIcon,
   BellIcon,
@@ -73,17 +77,19 @@ import ChatMarkdown from "../ChatMarkdown";
 import {
   SideToolEmpty,
   SideToolStrip,
-  SideToolTime,
   formatSideToolDay,
+  formatSideToolTime,
   useSideToolPreferences,
 } from "../SideToolFrame";
 import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { useSideAreaThreadRef } from "../threadToolsHost";
 import { useThreadShell, useThreadTitles } from "../../state/entities";
 import { scheduledTaskTitlesByEnvironmentAtom } from "../../state/scheduledTasks";
 import { channelSender, channelSenderThread } from "./channelSender";
 import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSettings";
+import { ChannelPostPage } from "./ChannelPostPage";
+import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
 import { FeedLinkDialog } from "./FeedLinkDialog";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import {
@@ -97,7 +103,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { ThreadTitle } from "../ThreadTitle";
+import { ThreadSymbol, ThreadTitle } from "../ThreadTitle";
 import { toastManager } from "../ui/toast";
 import { reportGroupMutation } from "../sidebar/useGroupMutation";
 
@@ -836,9 +842,16 @@ function PostList({
   if (visible.length === 0) return <SideToolEmpty>No posts match this view.</SideToolEmpty>;
   const days = visible.map(({ post }) => {
     const date = new Date(post.createdAt);
-    const label = formatSideToolDay(date, utc);
-    const key = !label ? "" : utc ? date.toISOString().slice(0, 10) : date.toDateString();
-    return { label, key };
+    const dayKey = (value: Date) => (utc ? value.toISOString().slice(0, 10) : value.toDateString());
+    const day = formatSideToolDay(date, utc);
+    const key = day ? dayKey(date) : "";
+    const near =
+      key === dayKey(new Date(now))
+        ? "Today"
+        : key === dayKey(new Date(now - 24 * 60 * 60_000))
+          ? "Yesterday"
+          : null;
+    return { label: near ? `${near}, ${day}` : day, key };
   });
   const reachedReadCursor = new Set(
     hasOlder && readThrough
@@ -868,7 +881,7 @@ function PostList({
     return (
       <div key={key} data-channel-post={post.id} data-channel-post-key={key} className="min-w-0">
         {days[index]?.label && days[index]?.key !== days[index - 1]?.key ? (
-          <div className="border-b px-3 py-1 text-xs text-muted-foreground">
+          <div className="border-b px-3 py-1 text-xs font-medium text-muted-foreground">
             {days[index]?.label}
           </div>
         ) : null}
@@ -892,7 +905,12 @@ function PostList({
 }
 
 function NewLine() {
-  return <div className="border-t border-warning px-3 text-xs text-warning-foreground">New</div>;
+  return (
+    <div className="flex items-center gap-2 px-3 pt-2 text-xs font-medium text-info-foreground">
+      New
+      <span aria-hidden className="h-px flex-1 bg-info/40" />
+    </div>
+  );
 }
 
 function ChannelPostTarget({
@@ -1009,10 +1027,21 @@ const PostMessage = memo(function PostMessage({
   const utc = useSideToolPreferences((state) => state.utc);
   const { goalCheck } = post;
   const event = post.event ?? goalCheck;
-  const thread = post.alert?.threadId ?? event?.threadId ?? null;
+  const senderThread = channelSenderThread(post.author, environmentId);
+  const thread = post.alert?.threadId ?? event?.threadId ?? senderThread?.threadId ?? null;
+  const [answering, setAnswering] = useState(false);
+  const [pageFailed, setPageFailed] = useState(false);
   const eventKind = post.event ? EVENT_KINDS[post.event.kind] : goalCheck ? GOAL_CHECK_KIND : null;
   const openThread = (threadId: string) =>
     openThreadRef(scopeThreadRef(environmentId, ThreadId.make(threadId)));
+  // An event's headline often opens with the kind that already stands above it.
+  const headline = eventKind ? post.title.replace(`${eventKind.label}: `, "") : post.title;
+  const subjectInHeadline = event !== undefined && headline.includes(event.subject);
+  const openSubject = goalCheck?.arcId
+    ? () => openInitiative(environmentId, goalCheck.arcId!, { goalId: goalCheck.groupId })
+    : post.event?.threadId
+      ? () => openThread(post.event!.threadId!)
+      : undefined;
   // The post's own link asks first like body links: its label is the poster's to write.
   const link = parseFeedDestination(post.link);
   const action = (value: PostAction) =>
@@ -1022,15 +1051,10 @@ const PostMessage = memo(function PostMessage({
       postId: post.id,
       action: value,
     });
-  const outcome = post.alert
-    ? post.alert.importance === "urgent"
-      ? "P0"
-      : "P1"
-    : post.outcome === "none"
-      ? null
-      : post.outcome;
   const overrideAlert = post.alert?.requiresAcknowledgment === true;
   const needsAck = (mustAcknowledge || overrideAlert) && post.acknowledgedAt === null;
+  // A feed post that this reader can acknowledge says so beside its button instead.
+  const showsPending = needsAck && (post.alert !== undefined || !canWrite);
   const refreshPresets = () =>
     setPresets(
       resolveSnoozePresets(new Date(), {
@@ -1068,70 +1092,56 @@ const PostMessage = memo(function PostMessage({
   return (
     <article
       aria-label={post.title}
-      className={`group/post grid min-w-0 grid-cols-[26px_minmax(0,1fr)] items-start gap-2 border-b border-l-2 px-2 py-2 wrap-anywhere hover:bg-muted/30 ${needsAck ? "border-l-warning" : "border-l-transparent"}`}
+      className={`group/post grid min-w-0 grid-cols-[24px_minmax(0,1fr)] items-start gap-2.5 border-b border-l-2 px-3 py-3 wrap-anywhere ${needsAck ? "border-l-warning" : "border-l-transparent"}`}
     >
       <span
         aria-hidden
-        className="grid size-[26px] place-items-center rounded-md bg-muted text-muted-foreground"
+        className="grid size-6 place-items-center rounded-md bg-muted text-muted-foreground"
       >
-        <SenderIcon className="size-3.5" />
+        <ThreadSymbol
+          thread={event ? null : senderThread}
+          className="size-4.5"
+          fallback={<SenderIcon className="size-3.5" />}
+        />
       </span>
       <div className="min-w-0">
-        <div className="flex min-w-0 items-start gap-1 text-xs text-muted-foreground">
-          <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+        <div className="flex min-h-6 min-w-0 items-center gap-1 text-xs text-muted-foreground">
+          <div className="flex min-w-0 flex-1 items-center gap-x-1.5">
             <span className="sr-only">{senderKind} sender: </span>
             {event && eventKind ? (
-              <span className="min-w-0 font-semibold text-foreground">
-                <span>{eventKind.label}</span> <span aria-hidden>·</span>{" "}
-                {goalCheck?.arcId ? (
-                  <button
-                    type="button"
-                    className="cursor-pointer text-start hover:underline"
-                    onClick={() =>
-                      openInitiative(environmentId, goalCheck.arcId!, { goalId: goalCheck.groupId })
-                    }
-                  >
-                    {goalCheck.subject}
-                  </button>
-                ) : thread && !goalCheck ? (
-                  <button
-                    type="button"
-                    className="cursor-pointer text-start hover:underline"
-                    onClick={() => openThread(thread)}
-                  >
-                    {event.subject}
-                  </button>
-                ) : (
-                  event.subject
-                )}
-                {goalCheck && thread ? (
+              <span className="flex min-w-0 items-baseline gap-x-1">
+                <span className="shrink-0">{eventKind.label}</span>
+                {subjectInHeadline ? null : (
                   <>
-                    {" "}
-                    <span aria-hidden>·</span>{" "}
+                    <span aria-hidden>·</span>
+                    <span className="min-w-0 truncate">
+                      <EventSubject open={openSubject}>{event.subject}</EventSubject>
+                    </span>
+                  </>
+                )}
+              </span>
+            ) : senderThread ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
                     <button
                       type="button"
-                      className="cursor-pointer text-start hover:underline"
-                      onClick={() => openThread(thread)}
-                    >
-                      Agent’s thread
-                    </button>
-                  </>
-                ) : null}
-              </span>
-            ) : senderId ? (
-              <Tooltip>
-                <TooltipTrigger render={<span className="min-w-0 font-semibold text-foreground" />}>
+                      className="min-w-0 cursor-pointer truncate hover:text-foreground hover:underline"
+                      onClick={() => openThread(senderThread.threadId)}
+                    />
+                  }
+                >
                   {senderName}
                 </TooltipTrigger>
-                <TooltipPopup className="max-w-xs wrap-anywhere">{senderId}</TooltipPopup>
+                <TooltipPopup>Open thread {senderName}</TooltipPopup>
               </Tooltip>
             ) : (
-              <span className="min-w-0 font-semibold text-foreground">{senderName}</span>
+              <span className="min-w-0 truncate">{senderName}</span>
             )}
             {senderKind === "Outside" ? (
               <Tooltip>
-                <TooltipTrigger render={<Badge size="sm" variant="warning" />}>
-                  via feed grant
+                <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+                  <OutsideBadge />
                 </TooltipTrigger>
                 <TooltipPopup className="max-w-xs">
                   Posted from outside this machine through a Post to feeds grant. Agents here treat
@@ -1142,10 +1152,10 @@ const PostMessage = memo(function PostMessage({
             {machineLabel ? (
               <span className="inline-flex min-w-0 items-center gap-1">
                 <MonitorIcon aria-hidden className="size-3 shrink-0" />
-                <span className="break-all">{machineLabel}</span>
+                <span className="truncate">{machineLabel}</span>
               </span>
             ) : null}
-            <SideToolTime value={post.createdAt} utc={utc} />
+            <PostTime value={post.createdAt} utc={utc} />
           </div>
           <div className="flex shrink-0 items-center">
             <div className="hidden @min-[360px]/side-tool:flex [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover/post:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within/post:opacity-100">
@@ -1182,6 +1192,24 @@ const PostMessage = memo(function PostMessage({
                 </Tooltip>
               ) : null}
             </div>
+            {canWrite && !post.alert ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={`Answer ${post.title}`}
+                      aria-expanded={answering}
+                      onClick={() => setAnswering(!answering)}
+                    />
+                  }
+                >
+                  <MessageSquareIcon aria-hidden />
+                </TooltipTrigger>
+                <TooltipPopup>Answer</TooltipPopup>
+              </Tooltip>
+            ) : null}
             <Menu>
               <Tooltip>
                 <MenuTrigger
@@ -1258,36 +1286,34 @@ const PostMessage = memo(function PostMessage({
             </Menu>
           </div>
         </div>
-        <div className="text-sm font-medium">
-          {outcome ? (
-            <span
-              className={
-                outcome === "P0" || outcome === "fail"
-                  ? "text-destructive-foreground"
-                  : outcome === "P1" || outcome === "warn"
-                    ? "text-warning-foreground"
-                    : "text-success-foreground"
-              }
-            >
-              {outcome} ·{" "}
-            </span>
-          ) : null}
-          {post.title}
+        <div className="text-sm leading-snug font-semibold text-foreground">
+          <PostOutcome post={post} />
+          {event && subjectInHeadline ? (
+            <>
+              {headline.slice(0, headline.indexOf(event.subject))}
+              <EventSubject open={openSubject}>{event.subject}</EventSubject>
+              {headline.slice(headline.indexOf(event.subject) + event.subject.length)}
+            </>
+          ) : (
+            headline
+          )}
         </div>
-        {post.flagged || needsAck || repeatCount > 0 || repeat ? (
-          <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-            {post.flagged || needsAck ? (
-              <span>
-                {[post.flagged ? "Flagged" : "", needsAck ? "Needs acknowledgment" : ""]
-                  .filter(Boolean)
-                  .join(" · ")}
+        {post.flagged || showsPending || repeatCount > 0 || repeat ? (
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+            {post.flagged ? (
+              <span className="inline-flex items-center gap-1">
+                <FlagIcon aria-hidden className="size-3" />
+                Flagged
               </span>
+            ) : null}
+            {showsPending ? (
+              <span className="text-warning-foreground">Needs acknowledgment</span>
             ) : null}
             {repeatCount > 0 ? <span>{repeatCount + 1} occurrences</span> : null}
             {repeat ? (
               <span>
-                Posted {repeat.occurrences} times · last{" "}
-                <SideToolTime value={repeat.lastSeenAt} utc={utc} />
+                Posted {repeat.occurrences} times, last{" "}
+                <PostTime value={repeat.lastSeenAt} utc={utc} postedAt={post.createdAt} />
               </span>
             ) : null}
           </div>
@@ -1320,7 +1346,15 @@ const PostMessage = memo(function PostMessage({
             )}
           </div>
         ) : null}
-        {post.body ? (
+        {post.page && !pageFailed ? (
+          <ChannelPostPage
+            environmentId={environmentId}
+            page={post.page}
+            title={post.title}
+            onFailed={() => setPageFailed(true)}
+            onOpenLink={(url) => setLinkPrompt(parseFeedDestination(url))}
+          />
+        ) : post.body ? (
           <>
             <div
               className={showPreview ? "max-h-128 overflow-clip" : undefined}
@@ -1351,15 +1385,49 @@ const PostMessage = memo(function PostMessage({
             ) : null}
           </>
         ) : null}
+        {goalCheck && thread ? (
+          <div className="mt-1 text-xs">
+            <InlineButton onClick={() => openThread(thread)}>
+              <span className="underline decoration-muted-foreground/50">Agent’s thread</span>
+            </InlineButton>
+          </div>
+        ) : null}
         {link ? (
-          <div className="-ms-2">
-            <Button size="xs" variant="link" onClick={() => setLinkPrompt(link)}>
-              {post.linkLabel ?? "Open link"}
-            </Button>
+          <div className="mt-1 text-xs">
+            <InlineButton className="max-w-full" onClick={() => setLinkPrompt(link)}>
+              <span className="min-w-0 truncate underline decoration-muted-foreground/50">
+                {post.linkLabel ?? "Open link"}
+              </span>
+              <ArrowUpRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+            </InlineButton>
           </div>
         ) : post.link ? (
           <div className="text-xs text-muted-foreground">{post.linkLabel ?? post.link}</div>
         ) : null}
+        {needsAck && canWrite && !post.alert ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-warning-foreground">
+            <span className="font-medium">Waiting for you</span>
+            <Button
+              size="sm-pill"
+              variant="contrast-outline"
+              onClick={() => void action({ type: "acknowledge" })}
+            >
+              <CheckIcon aria-hidden />
+              Acknowledge
+            </Button>
+          </div>
+        ) : null}
+        <ChannelPostReplies
+          environmentId={environmentId}
+          postTitle={post.title}
+          postedAt={post.createdAt}
+          replies={post.replies ?? NO_REPLIES}
+          open={answering}
+          setOpen={setAnswering}
+          canWrite={canWrite}
+          send={(body) => action({ type: "reply", body })}
+          onOpenLink={setLinkPrompt}
+        />
         {linkPrompt ? (
           <FeedLinkDialog
             destination={linkPrompt}
@@ -1380,6 +1448,84 @@ const PostMessage = memo(function PostMessage({
     </article>
   );
 });
+
+const NO_REPLIES: NonNullable<ChannelPost["replies"]> = [];
+
+/** What an event post is about, as a link to it where there is one to open. */
+function EventSubject({ open, children }: { open: (() => void) | undefined; children: string }) {
+  return open ? (
+    <button
+      type="button"
+      className="cursor-pointer text-start decoration-muted-foreground/50 hover:underline"
+      onClick={open}
+    >
+      {children}
+    </button>
+  ) : (
+    children
+  );
+}
+
+function PostTime({ value, utc, postedAt }: { value: string; utc: boolean; postedAt?: string }) {
+  const full = formatSideToolTime(value, utc);
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={<time dateTime={value} className="shrink-0 whitespace-nowrap tabular-nums" />}
+      >
+        {channelPostTime(value, utc, postedAt)}
+      </TooltipTrigger>
+      <TooltipPopup>{full}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
+/** Says how it went. Success stays quiet, and amber is left to posts that wait for the reader. */
+function PostOutcome({ post }: { post: ChannelPost }) {
+  if (post.alert) {
+    const urgent = post.alert.importance === "urgent";
+    const handled = post.acknowledgedAt !== null || post.alert.dismissedAt !== null;
+    return (
+      <span
+        className={
+          urgent
+            ? "text-destructive-foreground"
+            : handled
+              ? "text-muted-foreground"
+              : "text-warning-foreground"
+        }
+      >
+        {urgent ? "P0" : "P1"} ·{" "}
+      </span>
+    );
+  }
+  switch (post.outcome) {
+    case "none":
+      return null;
+    case "ok":
+      return (
+        <>
+          <CheckIcon
+            aria-hidden
+            className="me-1 inline size-3.5 align-[-2px] text-success-foreground"
+          />
+          <span className="sr-only">Succeeded: </span>
+        </>
+      );
+    case "warn":
+      return (
+        <>
+          <TriangleAlertIcon
+            aria-hidden
+            className="me-1 inline size-3.5 align-[-2px] text-muted-foreground"
+          />
+          <span className="sr-only">Warning: </span>
+        </>
+      );
+    case "fail":
+      return <span className="text-destructive-foreground">Failed: </span>;
+  }
+}
 
 export function ChannelRailToggle() {
   const entries = useAtomValue(channelsAtom);

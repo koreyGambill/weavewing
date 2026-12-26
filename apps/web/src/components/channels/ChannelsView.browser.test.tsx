@@ -289,6 +289,57 @@ it("names Feed agents and scheduled tasks from their environment and copies the 
   expect(clipboard).toHaveBeenCalledExactlyOnceWith(`task:${taskId}`);
 });
 
+it("keeps a post's answers folded until opened and sends one with Enter", async () => {
+  const agentId = "release-engineer";
+  const mounted = await mountFeed(
+    [feed],
+    [
+      post(1, {
+        title: "Export is ready",
+        replies: [
+          {
+            id: 1,
+            author: { kind: "system", id: "Sam's agents" },
+            postedThrough: { kind: "feed-grant", name: "Sam's agents" },
+            body: "Which columns does it have?",
+            createdAt: "2026-12-01T10:05:00.000Z",
+          },
+          {
+            id: 2,
+            author: { kind: "agent", id: agentId },
+            body: "Number, date and total.",
+            createdAt: "2026-12-01T10:06:00.000Z",
+          },
+        ],
+      }),
+    ],
+    { ...threadWithHistory(agentId, 1), title: "Release engineer" },
+  );
+  await using _app = mounted.stack;
+  const article = mounted.feed.getByRole("article");
+  const summary = article.getByRole("button", { name: /^2 answers.*last from Release engineer/ });
+  await expect.element(summary).toBeVisible();
+  expect(article.getByText("Number, date and total.").query()).toBeNull();
+  await summary.click();
+  await expect.element(article.getByText("Which columns does it have?")).toBeVisible();
+  await expect.element(article.getByText("Outside", { exact: true })).toBeVisible();
+  const field = article.getByRole("textbox", { name: "Answer Export is ready" });
+  const sending = mounted.holdDispatches();
+  await field.fill("Thank you.");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.post-action",
+      channelId: feed.id,
+      postId: 1,
+      action: { type: "reply", body: "Thank you." },
+    }),
+  );
+  await field.fill("Thank you. One more thing");
+  sending[Symbol.dispose]();
+  await expect.element(field).toHaveValue(" One more thing");
+});
+
 it("marks a muted channel in the channel list", async () => {
   const muted: Channel = {
     ...feed,
@@ -324,11 +375,30 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
       repeatCount: 2,
     },
   });
-  const mounted = await mountFeed([alerts], [alert]);
+  const handled = post(6, {
+    ...alert,
+    id: 6,
+    title: "Disk cleaned",
+    acknowledgedAt: "2026-12-01T11:00:00.000Z",
+    alert: { ...alert.alert!, repeatCount: 0 },
+  });
+  const mounted = await mountFeed([alerts], [handled, alert]);
   await using _app = mounted.stack;
   await expect.element(mounted.feed.getByText("3 occurrences")).toBeVisible();
+  // Amber is left to the alert that still waits.
+  const amber = (title: string) =>
+    [
+      ...mounted.feed
+        .element()
+        .querySelectorAll(`[aria-label="${title}"] .text-warning-foreground`),
+    ].map((node) => node.textContent?.trim());
+  expect(amber("Disk almost full")).toEqual(["P1 ·", "Needs acknowledgment"]);
+  expect(amber("Disk cleaned")).toEqual([]);
   await mounted.feed.getByRole("button", { name: "Acknowledge", exact: true }).click();
-  await mounted.feed.getByRole("button", { name: "Snooze", exact: true }).click();
+  await mounted.feed
+    .getByRole("article", { name: "Disk almost full" })
+    .getByRole("button", { name: "Snooze", exact: true })
+    .click();
   await page
     .getByRole("menuitem", { name: /^Snooze / })
     .first()
@@ -378,7 +448,7 @@ it("shows how often a folded report was posted and when it was last seen", async
     [post(1, { title: "main is green", repeat: { occurrences: 3, lastSeenAt } }), post(2)],
   );
   await using _app = mounted.stack;
-  const repeated = mounted.feed.getByText(/^Posted 3 times · last/);
+  const repeated = mounted.feed.getByText(/^Posted 3 times, last/);
   await expect.element(repeated).toBeVisible();
   expect(repeated.element().querySelector("time")?.getAttribute("datetime")).toBe(lastSeenAt);
   expect(mounted.feed.getByText(/^Posted \d+ times/).elements()).toHaveLength(1);
@@ -979,10 +1049,10 @@ it("edits a channel's event subscriptions and saves them with its settings", asy
   await mounted.feed.getByRole("button", { name: "Channel settings", exact: true }).click();
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Channel settings" });
-  const list = dialog.getByRole("list", { name: "Subscriptions" });
+  const list = dialog.getByRole("list", { name: "What gets posted here" });
   await expect.element(list.getByText("Arc done")).toBeVisible();
   await dialog.getByRole("button", { name: "Remove Arc done from All projects" }).click();
-  expect(dialog.getByRole("list", { name: "Subscriptions" }).query()).toBeNull();
+  expect(dialog.getByRole("list", { name: "What gets posted here" }).query()).toBeNull();
   await dialog.getByRole("button", { name: "Add subscription" }).click();
   await dialog
     .getByRole("group", { name: "Add subscription" })

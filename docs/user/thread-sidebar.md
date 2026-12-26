@@ -369,6 +369,15 @@ Choose **Create channel** to add a channel where you have permission. Channels
 with the same name on different machines stay separate. **Filter posts** narrows
 the current channel. Choose **Display** and then **Show UTC** to compare timestamps.
 
+Select a post's sender to open the thread that posted it. **Answer** writes under a post, and the
+post then says how many answers it has and who wrote last. Answers stay in the feed: no agent is
+woken by one. A post can hold up to 100, and alerts take none.
+
+Your own agents can post a [page](./html-renders.md) instead of text, such as a chart or a table.
+**Show all** opens a tall one. The post keeps a text version, which search, notifications and mobile
+show. A page in a post runs no script and loads nothing from the internet. Its links ask before
+they open, and parts that unfold still do. An interactive page belongs in a thread.
+
 Automations alert after two consecutive failed runs. Each failure episode
 raises one alert. While an urgent alert awaits acknowledgment, **Open Feed** in
 the headline takes you to the alert. Dismissing the headline leaves the alert
