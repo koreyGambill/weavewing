@@ -168,6 +168,7 @@ import { matchAdoptedHandoffs } from "./ApprovedSwitchAdoption.ts";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import {
   delegatedCompletionNotification,
+  sharesReportIn,
   notificationTurnItem,
 } from "@weave/provider-core/server/notification";
 import {
@@ -1326,16 +1327,30 @@ const heldReportWaitsForTurn = (
 export function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "id" | "title" | "status" | "completedAt" | "result">
+    Pick<
+      OrchestrationV2Subagent,
+      "id" | "title" | "status" | "completedAt" | "result" | "sharesReportOf"
+    >
   >,
 ): string {
   let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
   const finishedAt = (task: (typeof tasks)[number] | undefined) =>
     task?.completedAt == null ? 0 : DateTime.toEpochMillis(task.completedAt);
-  return taskIds
-    .map((taskId) => ({ taskId, task: tasks.find((candidate) => candidate.id === taskId) }))
+  const entries = taskIds.map((taskId) => ({
+    taskId,
+    task: tasks.find((candidate) => candidate.id === taskId),
+  }));
+  const reportOf = ({ taskId, task }: (typeof entries)[number]) => task?.sharesReportOf ?? taskId;
+  return entries
+    .filter(
+      (entry, index) => entries.findIndex((other) => reportOf(other) === reportOf(entry)) === index,
+    )
     .toSorted((left, right) => finishedAt(right.task) - finishedAt(left.task))
-    .map(({ taskId, task }) => {
+    .map((entry) => {
+      const { taskId, task } = entry;
+      const answered = entries
+        .filter((other) => reportOf(other) === reportOf(entry))
+        .map((other) => other.taskId);
       const threadLabel = oneLine(task?.title?.trim() || "Untitled");
       const withoutResult =
         task !== undefined && subagentEndedWithoutResult(task.status, task.result);
@@ -1344,7 +1359,7 @@ export function delegatedCompletionWakeDetail(
       // Always present: how long this message will wait in the parent's queue is unknown here.
       const finished =
         task?.completedAt == null ? "" : `, finished ${DateTime.formatIso(task.completedAt)}`;
-      const label = `${threadLabel} (${taskId})${status}${finished}`;
+      const label = `${threadLabel} (${answered.join(", ")})${status}${finished}`;
       if (task?.result != null) {
         const report = subagentReportText(task.result, task.status);
         const detail = `${label}:\n${taskIds.length > 1 ? blockQuote(report) : report}`;
@@ -9851,7 +9866,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const completionSenders = delegatedCompletion?.taskIds.flatMap((id) => {
       const task = projection.subagents.find((candidate) => candidate.id === id);
-      return task?.childThreadId == null ? [] : [task.childThreadId];
+      return task?.childThreadId == null || sharesReportIn(delegatedCompletion.taskIds, task)
+        ? []
+        : [task.childThreadId];
     });
     if (command.senderThreadId === undefined && completionSenders?.length === 1) {
       command = { ...command, senderThreadId: completionSenders[0]! };
@@ -9880,7 +9897,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         origin: {
           kind: "subagent",
           event: tasks.some((task) => task.status === "failed") ? "failed" : "completed",
-          title: tasks.map((task) => task.title || "Untitled").join(", "),
+          title: tasks
+            .filter((task) => !sharesReportIn(delegatedCompletion.taskIds, task))
+            .map((task) => task.title || "Untitled")
+            .join(", "),
           threadId: tasks[0]?.remoteChild?.threadId ?? tasks[0]?.childThreadId ?? command.threadId,
           environmentId:
             tasks[0]?.remoteChild?.environmentId ?? (yield* environmentIdentity.getEnvironmentId),
@@ -18004,6 +18024,53 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   /**
+   * The task that already brings the report `settled` ended with, while its wake can still name
+   * more tasks. Only the same run and the same text are certain to be one report.
+   */
+  const unsentWakeOfSameReport = Effect.fn("Orchestrator.unsentWakeOfSameReport")(function* (
+    child: Parameters<typeof delegatedTaskRuns>[0],
+    reportRun: OrchestrationV2Run,
+    settled: OrchestrationV2Subagent,
+  ) {
+    const wakeSettled = settled.completionDelivery !== undefined && !awaitsWake(settled);
+    if (settled.completionGroup !== undefined || wakeSettled) return undefined;
+    const { subagents } = yield* projectionStore.getThreadRecords(settled.threadId, ["subagents"], {
+      subagentChildThreadIds: settled.childThreadId === null ? [] : [settled.childThreadId],
+    });
+    for (const other of subagents) {
+      if (
+        other.id === settled.id ||
+        other.origin !== "app_owned" ||
+        other.runId === null ||
+        other.completionGroup !== undefined ||
+        other.completionWake !== settled.completionWake ||
+        other.completionDelivery?.state !== "claimed" ||
+        other.status !== settled.status ||
+        other.result !== settled.result ||
+        delegatedTaskResultRun(delegatedTaskRuns(child, other.id))?.id !== reportRun.id
+      )
+        continue;
+      const { parentRun, ...records } = yield* readDelegatedCompletionPlanRecords(
+        settled.threadId,
+        other,
+      );
+      const cohort = parentRun?.delegatedCompletion;
+      const wakeRun = completionDeliveryRun(records, cohort?.delivery);
+      if (
+        parentRun !== undefined &&
+        // A wake waits for its parent run, which must not delay the report of a run that has ended.
+        (parentRun.id === settled.runId ||
+          delegatedTaskTerminalStatus(parentRun.status) !== null) &&
+        cohort?.disposition === "open" &&
+        cohort.delivery?.taskIds.includes(other.id) === true &&
+        (records.messages.length === 0 || wakeRun?.status === "queued")
+      )
+        return { taskId: other.sharesReportOf ?? other.id, runId: other.runId };
+    }
+    return undefined;
+  });
+
+  /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
    */
@@ -18181,17 +18248,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ]);
       const runReported = childTransfers.contextTransfers.some(reportsRun);
       if (runReported && task.result !== null) return;
-      const reporterId = childRun.delegatedTaskId ?? forkedFrom.nodeId;
-      const reporter = runReported
-        ? (yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
-            subagentIds: [reporterId],
-          })).subagents[0]
-        : undefined;
-      // The parent run already holds a wake carrying this run's report.
-      const cohortWoken =
-        reporter !== undefined &&
-        reporter.runId === task.runId &&
-        ["claimed", "delivered", "acknowledged"].includes(reporter.completionDelivery?.state ?? "");
       if (cancelled && terminalStatus === "completed") outcome = terminalStatus = "interrupted";
       const now = yield* DateTime.now;
       const result = yield* withEarlierTaskReport(
@@ -18261,16 +18317,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (message) =>
             message.notification !== undefined || message.delegatedCompletion !== undefined,
         );
-      const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
-        parentThreadId,
-        task,
-      );
       const parentNode = parentTask.nodes.find((candidate) => candidate.id === task.id);
       const parentTurnItem = parentTask.turnItems.find(
         (candidate): candidate is Extract<OrchestrationV2TurnItem, { type: "subagent" }> =>
           candidate.type === "subagent" && candidate.subagentId === task.id,
       );
-      const updatedTask: OrchestrationV2Subagent = {
+      const settledTask: OrchestrationV2Subagent = {
         ...task,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
@@ -18286,10 +18338,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cancelledRunId: childRun.id,
               completionDelivery: { state: "disposed" as const, observedByRunId: null },
             }
-          : cohortWoken || emptyWake
+          : emptyWake
             ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
             : {}),
       };
+      const shared = runReported
+        ? yield* unsentWakeOfSameReport(childControls, childRun, settledTask)
+        : undefined;
+      const updatedTask: OrchestrationV2Subagent =
+        shared !== undefined
+          ? { ...settledTask, runId: shared.runId, sharesReportOf: shared.taskId }
+          : settledTask;
+      const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
+        parentThreadId,
+        updatedTask,
+      );
       const completionPlan = yield* planDelegatedCompletionDelivery({
         parentProjection,
         parentRun,
@@ -18330,7 +18393,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         {
           type: "subagent.updated",
           threadId: parentThreadId,
-          ...(task.runId === null ? {} : { runId: task.runId }),
+          ...(updatedTask.runId === null ? {} : { runId: updatedTask.runId }),
           nodeId: task.id,
           driver: task.driver,
           occurredAt: now,
@@ -18395,10 +18458,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id);
 
-      if (completionPlan.offer && completionPlan.parentRun !== undefined) {
-        yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
-      }
-      return runReported ? undefined : resultTransfer;
+      return {
+        resultTransfer: runReported ? undefined : resultTransfer,
+        offerRunId: completionPlan.offer ? completionPlan.parentRun?.id : undefined,
+      };
     },
   );
 
@@ -18444,13 +18507,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runs: originalTaskRuns(childControls, originalTaskId),
     };
     const originalResultRun = delegatedTaskProgress(originalControls).resultRun;
-    for (const task of parent.subagents) {
+    // Offered once every task is settled, so tasks with one report share the message that brings it.
+    const offerRunIds = new Set<RunId>();
+    const settleTask = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
       // A cancelled task does not wait for the work its cancel is stopping.
       const cancelled = task.cancelledRunId !== undefined;
       if (
         task.origin !== "app_owned" ||
         task.childThreadId !== childThreadId ||
-        (task.id === childControls.thread.forkedFrom.nodeId &&
+        (task.id === originalTaskId &&
           (cancelled ? progress.state === "working" : progress.state !== "result_available")) ||
         (task.result !== null &&
           contextTransfers.some(
@@ -18460,9 +18525,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               transfer.targetThreadId === parentThreadId,
           ))
       )
-        continue;
+        return;
       const taskControls = task.id === originalTaskId ? originalControls : childControls;
-      const resultTransfer = yield* finalizeAppOwnedSubagentTask(taskControls, {
+      const settled = yield* finalizeAppOwnedSubagentTask(taskControls, {
         ...options,
         task,
         resultTransfers,
@@ -18470,8 +18535,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childRuns: childControls.runs,
         ...(originalResultRun === undefined ? {} : { resultRun: originalResultRun }),
       });
-      if (resultTransfer !== undefined) resultTransfers.push(resultTransfer);
-    }
+      if (settled?.resultTransfer !== undefined) resultTransfers.push(settled.resultTransfer);
+      if (settled?.offerRunId !== undefined) offerRunIds.add(settled.offerRunId);
+    });
+    // One task that cannot settle holds back no report of the others.
+    const settledAll = yield* Effect.exit(
+      Effect.forEach(parent.subagents, settleTask, { discard: true }),
+    );
+    for (const runId of offerRunIds) yield* offerDelegatedCompletionDelivery(parentThreadId, runId);
+    yield* settledAll;
 
     // Only the run a cancelled task settled from ends with it. The row read above has no
     // such run yet when this call settled the task, from the same result run.

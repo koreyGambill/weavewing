@@ -48,6 +48,7 @@ const run = (
 ) =>
   ({
     id: RunId.make(id),
+    rootNodeId: NodeId.make(id.replace("run-", "node-")),
     status,
     ordinal: overrides.ordinal ?? Number(id.slice("run-".length)),
     startedAt: overrides.started === false ? null : at("2026-06-20T00:00:00.000Z"),
@@ -96,6 +97,22 @@ describe("deriveThreadTurnSubagents", () => {
     expect(turn?.runId).toBe("run-1");
     expect(turn?.subagents.map((entry) => entry.id)).toEqual(["a", "b"]);
     expect(turn?.turnActive).toBe(true);
+  });
+
+  it("keeps a finished agent in the turn that sent it when another turn brings its report", () => {
+    const joined = subagent({
+      id: "agent-joined",
+      parentNodeId: NodeId.make("node-2"),
+      sharesReportOf: NodeId.make("agent-first"),
+      status: "completed",
+    });
+    const first = subagent({ id: "agent-first", status: "completed" });
+    const roster = (runs: ReadonlyArray<never>) =>
+      deriveThreadTurnSubagents({ runs, subagents: [first, joined] })?.subagents.map(
+        ({ id }) => id,
+      );
+    expect(roster([finishedRun, run("run-2", "running")])).toEqual(["agent-joined"]);
+    expect(roster([finishedRun, run("run-2", "rolled_back")])).toEqual(["agent-first"]);
   });
 
   it("falls back to the most recently updated agent's run once the turn settles", () => {

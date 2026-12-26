@@ -5662,6 +5662,20 @@ effectIt.effect("names results that a working group holds back, each once", () =
     expect(named).toContain("failed or was stopped");
     expect(named).not.toContain("their group");
     expect(after).toBe("What's done?");
+    // Tasks that share a report are all named, with one to read; the unread ones do not come up again.
+    const joined = ["cart", "receipt"].map((name) =>
+      task(name, "completed", {
+        completionDelivery: { state: "pending", observedByRunId: null, startFailed: true },
+        sharesReportOf: lost.id,
+      }),
+    );
+    const readOne = { ...lost, completionDelivery: read.completionDelivery };
+    const [shared, later] = yield* prompts([lost, ...joined], [readOne, ...joined]);
+    expect(shared).toContain(
+      '- "review" completed (taskId task:review; the same report also answers task:cart, task:receipt, so read only this one)',
+    );
+    expect(shared!.match(/completed \(/gu)).toHaveLength(1);
+    expect(later).toBe("What's done?");
   }),
 );
 
