@@ -6,7 +6,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { readThreadShell } from "../../state/entities";
 import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
-import { revealQuestionInChat } from "./questionReveal";
+import { requestQuestionReveal, revealQuestionInChat } from "./questionReveal";
 import type { WaitingRowTab } from "./waitingTool.logic";
 import { focusWaitingThread } from "./waitingToolState";
 
@@ -58,26 +58,19 @@ function showWaitingTile(ref: ScopedThreadRef, target: Parameters<typeof focusWa
 }
 
 /**
- * Goes to a question's card: in the thread's chat where it is loaded, or else, for one that still
- * waits, in Questions at once. A closed question has no other card, so the chat loads turns to it.
+ * Goes to one question's card: in the thread's chat where it is loaded, or else in Questions at
+ * once, which also shows one that no longer waits. Pass `arriving` when also opening the thread, so
+ * its chat is asked once it is there.
  */
-export function openQuestionCard(ref: ScopedThreadRef, questionId: string) {
+export function openQuestionCard(ref: ScopedThreadRef, question: string, arriving = false) {
   const threadKey = scopedThreadKey(ref);
   const item = readThreadShell(ref)?.waiting?.find(
-    ({ kind, state, sent, key, ref }) =>
-      kind === "question" &&
-      state === "open" &&
-      !sent &&
-      (key === questionId || ref === questionId),
+    (item) => item.kind === "question" && (item.key === question || item.ref === question),
   );
-  revealQuestionInChat(
-    threadKey,
-    questionId,
-    () =>
-      showWaitingTile(ref, {
-        tab: "questions",
-        ...(item && { key: waitingRowKey(threadKey, "questions", item), questionId: item.key }),
-      }),
-    item === undefined,
-  );
+  const questionId = item?.key ?? question;
+  const waits = item?.state === "open" && !item.sent;
+  const key = waitingRowKey(threadKey, "questions", waits ? item : { key: questionId });
+  const openCard = () => showWaitingTile(ref, { tab: "questions", key, questionId });
+  if (arriving) requestQuestionReveal(threadKey, question, openCard, false);
+  else revealQuestionInChat(threadKey, question, openCard, false);
 }
