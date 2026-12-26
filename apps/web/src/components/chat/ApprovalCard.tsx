@@ -26,7 +26,13 @@ import { useRef, useState } from "react";
 
 import { type PendingApproval } from "../../session-logic";
 import { CardStatusBadge, type CardBadgeVariant } from "../questions/QuestionStatusBadge";
-import { CardReasonForm, HelpButton, ThreadCard } from "../questions/ThreadCardShell";
+import {
+  anchorDownTo,
+  CardReasonForm,
+  HelpButton,
+  HINT_BELOW,
+  ThreadCard,
+} from "../questions/ThreadCardShell";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -101,6 +107,7 @@ export function ApprovalCard({
   // Remounting the form after a refused Discuss puts focus back in the note, which autofocuses.
   const [discussAttempt, setDiscussAttempt] = useState(0);
   const buttonsRef = useRef<HTMLDivElement>(null);
+  const whyRef = useRef<HTMLButtonElement>(null);
   // The form replaces the buttons, so closing it hands focus back to Discuss once it remounts.
   const refocusDiscuss = useRef(false);
   const discussButton = (node: HTMLButtonElement | null) => {
@@ -180,13 +187,14 @@ export function ApprovalCard({
       ) : null}
       {approval.fullAccessOverride ? (
         <Popover>
-          <PopoverTrigger openOnHover render={<InlineButton tone="muted" />}>
+          <PopoverTrigger ref={whyRef} openOnHover render={<InlineButton tone="muted" />}>
             {FULL_ACCESS_OVERRIDE_QUESTION}
           </PopoverTrigger>
           <PopoverPopup
             aria-label={FULL_ACCESS_OVERRIDE_QUESTION}
             tooltipStyle
-            side="top"
+            {...HINT_BELOW}
+            anchor={() => anchorDownTo(whyRef.current, buttonsRef.current)}
             className="max-w-[min(22rem,calc(100vw-2rem))] whitespace-normal"
           >
             {fullAccessOverrideExplanation(approval.fullAccessOverride)}
