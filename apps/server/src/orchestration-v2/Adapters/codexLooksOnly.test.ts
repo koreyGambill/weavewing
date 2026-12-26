@@ -275,7 +275,8 @@ describe("Codex threads that may only look", () => {
       // AGENTS.md would instruct the look. What else the thread may read is held to the same rules.
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-      yield* fs.makeDirectory(`${root}/project`);
+      // A repository of its own, so one above the temporary folder adds no project.
+      yield* fs.makeDirectory(`${root}/project/.git`, { recursive: true });
       yield* fs.symlink(`${root}/project`, `${root}/link`);
       yield* sessions.set({
         ...grant,

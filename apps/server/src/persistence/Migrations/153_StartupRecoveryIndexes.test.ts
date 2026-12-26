@@ -129,7 +129,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("153_StartupRecoveryI
 
       // A database that has the indexes without the record keeps them as they are.
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 153`;
-      yield* runMigrations();
+      yield* runMigrations({ toMigrationInclusive: 153 });
       assert.deepEqual(yield* indexedRows, changed);
       yield* StartupRecoveryIndexes;
       assert.lengthOf(
