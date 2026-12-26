@@ -14,15 +14,16 @@ describe("messageLinkMentions", () => {
         "",
         "[plain]: screens/plain.png",
         "",
-        "[Build guide](https://example.com/docs)",
-        "![Signed picture](https://images.example.com/red.png?signature=fixture-secret)",
+        "[Build guide](https://example.com/docs?key=fixture-doc-key)",
+        "![Signed picture](https://images.example.com/red.png?token=fixture-image-token)",
         "![Signed local asset](/api/assets/fixture-key/hidden.png)",
+        "[Signed asset](https://example.com/api/assets/fixture-key/hidden.png)",
         "![Private picture](https://images.example.com/opaque-fixture-key)",
         '<img src="https://images.example.com/raw.png?key=fixture-html-key" />',
       ].join("\n"),
     );
     expect(mentions.map(({ target, label }) => [target, label])).toEqual([
-      ["https://example.com/docs", "Build guide"],
+      ["https://example.com/docs?key=fixture-doc-key", "Build guide"],
       ["screens/menu.png", "Menu in dark mode"],
       ["screens/plain.png", undefined],
     ]);

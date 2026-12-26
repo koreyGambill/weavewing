@@ -9,6 +9,7 @@ import {
 } from "@weave/client-runtime/state/library";
 import { EnvironmentId, type LibraryKind, type ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { HTML_RENDER_COLUMN_WIDTH } from "@weave/shared/htmlRender";
+import { indexedLinkTitle } from "@weave/shared/messageLinks";
 import {
   ChevronLeftIcon,
   FileIcon,
@@ -527,6 +528,8 @@ function LibraryRow({
     }
   };
   const elapsed = formatElapsedDurationLabel(entry.at, minuteTickMs(nowMinute));
+  const bareAddress =
+    entry.kind === "link" && entry.title === indexedLinkTitle("web", entry.target!);
   return (
     <li className="group/row relative flex h-13 min-w-0 items-center gap-2.5 rounded-md px-2 [contain-intrinsic-size:auto_52px] [content-visibility:auto] hover:bg-muted/50">
       <Thumbnail entry={entry} />
@@ -534,11 +537,17 @@ function LibraryRow({
         {entry.kind === "link" ? (
           <div className="min-w-0 truncate text-sm leading-5">
             {linkOpensInWorkspace(entry.target!) ? (
-              <PullRequestToolLink href={entry.target!} threadRef={threadRef}>
+              <PullRequestToolLink
+                href={entry.target!}
+                threadRef={threadRef}
+                monospace={bareAddress}
+              >
                 {entry.title}
               </PullRequestToolLink>
             ) : (
-              <ExternalToolLink href={entry.target!}>{entry.title}</ExternalToolLink>
+              <ExternalToolLink href={entry.target!} monospace={bareAddress}>
+                {entry.title}
+              </ExternalToolLink>
             )}
           </div>
         ) : (

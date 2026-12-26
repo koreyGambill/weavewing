@@ -53,13 +53,8 @@ const credentialPath = /(?:^|\/)api\/(?:assets|attachments\/upload|handoff-blobs
 function indexableWebUrl(raw: string): string | null {
   const url = URL.parse(raw);
   if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) return null;
-  if (url.username || url.password || credentialPath.test(url.pathname)) return null;
-  if (isPictureLinkPath(url.pathname) && (url.search || url.hash)) return null;
-  if (
-    [...url.searchParams.keys()].some((key) =>
-      /token|secret|signature|credential|^key$|^sig$|^dpop$|^wsTicket$|^auth$/i.test(key),
-    )
-  )
+  if (credentialPath.test(url.pathname)) return null;
+  if (isPictureLinkPath(url.pathname) && (url.username || url.password || url.search || url.hash))
     return null;
   return url.href;
 }

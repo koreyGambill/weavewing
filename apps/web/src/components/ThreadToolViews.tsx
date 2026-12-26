@@ -36,6 +36,7 @@ import { threadEnvironment, useEnvironmentThread } from "../state/threads";
 import { workMapSnapshot } from "../state/workMap";
 import { useAtomCommand } from "../state/use-atom-command";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { cn } from "../lib/utils";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { formatElapsedDurationLabel } from "../timestampFormat";
 import {
@@ -1156,9 +1157,23 @@ export function LinkTableRow({
   );
 }
 
-export function ExternalToolLink({ href, children }: { href: string; children: string }) {
+export function ExternalToolLink({
+  href,
+  children,
+  monospace = true,
+}: {
+  href: string;
+  children: string;
+  monospace?: boolean;
+}) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" className={linkClass} aria-label={children}>
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={cn(linkClass, !monospace && "font-sans")}
+      aria-label={children}
+    >
       <MiddleTruncate value={children} />
     </a>
   );
@@ -1169,10 +1184,12 @@ export function PullRequestToolLink({
   href,
   threadRef,
   children,
+  monospace = true,
 }: {
   href: string;
   threadRef: ScopedThreadRef;
   children: string;
+  monospace?: boolean;
 }) {
   const openPrLink = useOpenPrLink(threadRef);
   return (
@@ -1180,7 +1197,7 @@ export function PullRequestToolLink({
       href={href}
       target="_blank"
       rel="noreferrer"
-      className={linkClass}
+      className={cn(linkClass, !monospace && "font-sans")}
       aria-label={children}
       onClick={(event) => openPrLink(event, href)}
     >
