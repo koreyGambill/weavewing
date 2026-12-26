@@ -155,8 +155,11 @@ it("draws the user's message beside an agent's record, or says that none backs i
   await expect.element(screen.getByRole("blockquote")).toHaveTextContent("Ship on Friday");
   expect(screen.getByRole("blockquote").element().textContent).not.toContain("Do not ship");
   await expect.element(screen.getByText("Do not ship")).toBeVisible();
-  await expect.element(screen.getByText("<blockquote>Now</blockquote>")).toBeVisible();
-  await expect.element(screen.getByText(/^Your message/)).toBeVisible();
+  await expect
+    .element(screen.getByRole("figure"))
+    .toHaveTextContent(
+      "Your message · Go to the message Ship on Friday Do not ship <blockquote>Now</blockquote>",
+    );
   await expect.element(screen.getByText(record.choice)).toBeVisible();
   const { hash } = messageRevealNavigation(environmentId, sourceThread, messageId);
   await expect
@@ -178,7 +181,7 @@ it("draws the user's message beside an agent's record, or says that none backs i
   sources.basis.mockReturnValue({ ...basis, state: "not_yours", message: null });
   await screen.rerender(<GoalDecisionRecord record={record} threads={threads} goal={goal} />);
   await expect
-    .element(screen.getByText("The source named for this decision isn't from you."))
+    .element(screen.getByText(/^The source named for this decision isn't from you\./))
     .toBeVisible();
   expect(screen.getByRole("blockquote").query()).toBeNull();
   sources.basis.mockReset();
