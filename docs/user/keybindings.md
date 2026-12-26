@@ -5,6 +5,9 @@ also lists the command IDs and defaults available in your version. You can make
 the same edits from **Shortcut reference** in the sidebar. Changes apply to every
 connected environment.
 
+The list leaves out defaults that only work on another kind of computer, such as Mac shortcuts on
+Linux. Search for a command to see all of its shortcuts.
+
 To drop a default shortcut, first give its command another shortcut. To turn a
 command's only shortcut off, set its When condition to `false`.
 
