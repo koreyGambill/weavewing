@@ -375,7 +375,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       withAuthenticatedBodyLimit,
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
-      admitted.client === undefined || awaitInvalidation === undefined
+      // A linked environment's calls are left to finish. Forgetting or renewing a link ends its
+      // session there while tasks, handoffs and waits are open on it, and they recover on their
+      // next call; cut off here they would fail for good.
+      admitted.client === undefined ||
+        admitted.client.linked === true ||
+        awaitInvalidation === undefined
         ? (effect) => effect
         : cutOffWhen(
             awaitInvalidation(admitted.client.sessionId),
