@@ -133,8 +133,12 @@ const refusedCode = () =>
 it("keeps a second link that arrives while the first code is refused", async () => {
   vi.clearAllMocks();
   using _page = openedAt("/pair#token=FIRST1");
-  const first = Promise.withResolvers<undefined>();
-  calls.submit.mockReturnValueOnce(first.promise);
+  let refuseFirst: (reason: unknown) => void = () => undefined;
+  calls.submit.mockReturnValueOnce(
+    new Promise<undefined>((_resolve, reject) => {
+      refuseFirst = reject;
+    }),
+  );
   await using screen = await render(
     <PairingRouteSurface auth={null} onAuthenticated={() => undefined} />,
     { router: false },
@@ -143,7 +147,7 @@ it("keeps a second link that arrives while the first code is refused", async () 
 
   window.location.hash = "token=SECOND";
   await vi.waitFor(() => expect(window.location.href).not.toContain("SECOND"));
-  first.reject(refusedCode());
+  refuseFirst(refusedCode());
 
   const connect = screen.getByRole("button", { name: "Connect" });
   await expect.element(connect).toBeEnabled();
@@ -197,14 +201,18 @@ it("never sends a link it cannot read", async () => {
 it("takes a second link on the hosted page, also while the first is refused", async () => {
   vi.clearAllMocks();
   using _page = openedAt("/pair?host=https%3A%2F%2Fpc.example.com#token=FIRST1");
-  const first = Promise.withResolvers<{ _tag: string }>();
-  calls.connect.mockReturnValueOnce(first.promise);
+  let answerFirst: (result: { _tag: string }) => void = () => undefined;
+  calls.connect.mockReturnValueOnce(
+    new Promise<{ _tag: string }>((resolve) => {
+      answerFirst = resolve;
+    }),
+  );
   await using screen = await render(<HostedPairingRouteSurface />, { router: false });
   await userEvent.click(screen.getByRole("button", { name: "Connect" }));
 
   window.location.hash = "token=SECOND";
   await vi.waitFor(() => expect(window.location.href).not.toContain("SECOND"));
-  first.resolve(AsyncResult.fail(new Error("This code did not work.")));
+  answerFirst(AsyncResult.fail(new Error("This code did not work.")));
 
   const connect = screen.getByRole("button", { name: "Connect" });
   await expect.element(connect).toBeEnabled();
