@@ -2,10 +2,9 @@ import { Alert, AlertDescription } from "../ui/alert";
 import type { AuthSessionState } from "@weave/contracts";
 import { ConnectionTransientError } from "@weave/client-runtime/connection";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
-import { getPairingTokenFromUrl, resolveRemotePairingTarget } from "@weave/shared/remote";
-import { parseUrl } from "@weave/shared/url";
+import { readPairingAppLink, resolveRemotePairingTarget } from "@weave/shared/remote";
 import * as Schema from "effect/Schema";
-import React, { startTransition, useEffect, useRef, useState } from "react";
+import React, { startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { describeThisWindow } from "../../connection/clientMetadata";
 import { connectPairing } from "../../connection/onboarding";
@@ -40,14 +39,17 @@ export function PairingPendingSurface() {
 function ConnectionSummary({
   computer,
   address,
+  linkAddress,
 }: {
   readonly computer?: string | null;
   readonly address: string;
+  readonly linkAddress?: string | null;
 }) {
   const rows = [
     ["This window", describeThisWindow()],
     ...(computer ? [["Computer", computer]] : []),
-    ["Address", address],
+    [linkAddress ? "This page" : "Address", address],
+    ...(linkAddress ? [["The link", linkAddress]] : []),
   ];
   return (
     <dl className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-sm">
@@ -65,6 +67,18 @@ const INCOMPLETE_LINK = "This pairing link has no code, or its address is missin
 const LINK_CODE_EXPLANATION =
   "The link's code works once, and it is used only when you press Connect. If this is the wrong window, close it and open the link in the right one.";
 
+/** A code waiting for the person's answer. */
+interface OfferedCode {
+  readonly code: string;
+  /** Where a pasted link points, when that is not this page's address. */
+  readonly linkAddress: string | null;
+}
+
+function readOfferedCodeFromUrl(): OfferedCode | null {
+  const code = peekPairingTokenFromUrl();
+  return code === null ? null : { code, linkAddress: null };
+}
+
 export function PairingRouteSurface({
   auth,
   initialErrorMessage,
@@ -74,13 +88,20 @@ export function PairingRouteSurface({
   initialErrorMessage?: string;
   onAuthenticated: () => void;
 }) {
-  const [linkCode, setLinkCode] = useState(peekPairingTokenFromUrl);
+  const [offered, setOffered] = useState(readOfferedCodeFromUrl);
+  const offeredRef = useRef(offered);
   const [computer, setComputer] = useState<string | null>(null);
   const [credential, setCredential] = useState("");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const offer = (next: OfferedCode | null) => {
+    offeredRef.current = next;
+    setOffered(next);
+  };
+
   const submitCredential = async (nextCredential: string) => {
+    const submittedOffer = offeredRef.current;
     setIsSubmitting(true);
     setErrorMessage("");
 
@@ -92,6 +113,8 @@ export function PairingRouteSurface({
     setIsSubmitting(false);
 
     if (submitError) {
+      // Another link arrived meanwhile; this answer is not about its code.
+      if (offeredRef.current !== submittedOffer) return;
       setErrorMessage(
         isTransientBootstrapError(submitError.error)
           ? `Could not reach ${window.location.origin}. Check that the server is running, then try again.`
@@ -99,7 +122,7 @@ export function PairingRouteSurface({
       );
       // A refused code cannot work later, so ask for another one.
       if (isPairingCredentialRejected(submitError.error)) {
-        setLinkCode(null);
+        offer(null);
       }
       return;
     }
@@ -111,22 +134,23 @@ export function PairingRouteSurface({
 
   const handleSubmit = async (event?: React.SubmitEvent<HTMLFormElement>) => {
     event?.preventDefault();
-    await submitCredential(pairingCodeFromInput(credential));
+    const pasted = readPairingInput(credential);
+    if (pasted === null) {
+      setErrorMessage(INCOMPLETE_LINK);
+      return;
+    }
+    if (pasted.linkAddress !== null) {
+      setErrorMessage("");
+      offer(pasted);
+      return;
+    }
+    await submitCredential(pasted.code);
   };
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes the one-time code out of the address bar and browser history, also when a link is pasted there while this page is open, which only changes the hash
-  useEffect(() => {
-    const takeLinkCode = () => {
-      const code = peekPairingTokenFromUrl();
-      if (code === null) return;
-      stripPairingTokenFromUrl();
-      setLinkCode(code);
-      setErrorMessage("");
-    };
-    stripPairingTokenFromUrl();
-    window.addEventListener("hashchange", takeLinkCode);
-    return () => window.removeEventListener("hashchange", takeLinkCode);
-  }, []);
+  useLinksFromAddressBar(() => {
+    offer(readOfferedCodeFromUrl());
+    setErrorMessage("");
+  });
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reads the computer's name from its server
   useEffect(() => {
@@ -139,28 +163,46 @@ export function PairingRouteSurface({
     };
   }, []);
 
-  if (linkCode !== null) {
+  if (offered !== null) {
     return (
       <StandalonePage>
         <StandalonePageHeader
-          title={`Connect this window to ${computer ?? window.location.host}?`}
-          description={LINK_CODE_EXPLANATION}
+          title={
+            offered.linkAddress === null
+              ? `Connect this window to ${computer ?? window.location.host}?`
+              : "Is this link for this computer?"
+          }
+          description={
+            offered.linkAddress === null
+              ? LINK_CODE_EXPLANATION
+              : "The link names another address than this page. One computer can have several addresses. If they are different computers, cancel and open the link itself. Connect sends its code to this page."
+          }
         />
-        <ConnectionSummary computer={computer} address={window.location.origin} />
+        <ConnectionSummary
+          computer={computer}
+          address={window.location.origin}
+          linkAddress={offered.linkAddress}
+        />
         {errorMessage ? (
           <Alert variant="error" className="mt-5">
             <AlertDescription>{errorMessage}</AlertDescription>
           </Alert>
         ) : null}
         <div className="mt-6 flex flex-wrap gap-2">
-          <Button disabled={isSubmitting} size="sm" onClick={() => void submitCredential(linkCode)}>
+          <Button
+            disabled={isSubmitting}
+            size="sm"
+            onClick={() => void submitCredential(offered.code)}
+          >
             {isSubmitting ? "Connecting..." : "Connect"}
           </Button>
           <Button
             disabled={isSubmitting}
             size="sm"
             variant="outline"
-            onClick={() => window.location.assign("/")}
+            onClick={() =>
+              offered.linkAddress === null ? window.location.assign("/") : offer(null)
+            }
           >
             Cancel
           </Button>
@@ -245,13 +287,15 @@ export function HostedPairingRouteSurface() {
   const connectPairingEnvironment = useAtomCommand(connectPairing, {
     reportFailure: false,
   });
-  const [request] = useState(readHostedPairingTarget);
+  const [request, setRequest] = useState(readHostedPairingTarget);
+  const requestRef = useRef(request);
   const [status, setStatus] = useState<"confirm" | "pairing" | "paired" | "error">(
     request ? "confirm" : "error",
   );
   const [message, setMessage] = useState(request ? LINK_CODE_EXPLANATION : INCOMPLETE_LINK);
   const [canRetry, setCanRetry] = useState(false);
-  const tokenSubmittedRef = useRef(false);
+  const sendingRef = useRef(false);
+  const [isSending, setIsSending] = useState(false);
 
   const submitHostedPairingRequest = async () => {
     if (!request) {
@@ -261,38 +305,43 @@ export function HostedPairingRouteSurface() {
       return;
     }
 
-    if (tokenSubmittedRef.current) {
-      setStatus("error");
-      setMessage("This one-time pairing token was already submitted. Request a new pairing link.");
-      setCanRetry(false);
-      return;
-    }
+    if (sendingRef.current) return;
 
     setStatus("pairing");
     setMessage("Connecting to this computer.");
     setCanRetry(false);
-    tokenSubmittedRef.current = true;
+    sendingRef.current = true;
+    setIsSending(true);
 
     const result = await connectPairingEnvironment({
       host: request.host,
       pairingCode: request.token,
     });
+    sendingRef.current = false;
+    setIsSending(false);
     if (result._tag === "Success") {
       setStatus("paired");
       setMessage(`${request.label || "The environment"} is saved in this browser.`);
       return;
     }
 
+    // Another link arrived meanwhile; this answer is not about its code.
+    if (requestRef.current !== request) return;
     const error = squashAtomCommandFailure(result);
-    tokenSubmittedRef.current = false;
     setStatus("error");
     // A blocked attempt fails the same way again; it needs another code or address.
     setCanRetry(isConnectionTransientError(error));
     setMessage(errorMessageFromUnknown(error));
   };
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes the one-time code out of the address bar and browser history
-  useEffect(() => stripPairingTokenFromUrl(), []);
+  useLinksFromAddressBar(() => {
+    const next = readHostedPairingTarget();
+    requestRef.current = next;
+    setRequest(next);
+    setStatus(next ? "confirm" : "error");
+    setMessage(next ? LINK_CODE_EXPLANATION : INCOMPLETE_LINK);
+    setCanRetry(false);
+  });
 
   return (
     <StandalonePage>
@@ -320,7 +369,11 @@ export function HostedPairingRouteSurface() {
       <div className="mt-6 flex flex-wrap gap-2">
         {status === "confirm" ? (
           <>
-            <Button size="sm" onClick={() => void submitHostedPairingRequest()}>
+            <Button
+              size="sm"
+              disabled={isSending}
+              onClick={() => void submitHostedPairingRequest()}
+            >
               Connect
             </Button>
             <Button size="sm" variant="outline" onClick={() => window.location.assign("/")}>
@@ -346,10 +399,40 @@ export function HostedPairingRouteSurface() {
   );
 }
 
-/** The code in a pasted pairing link, or the text itself when it is not one. */
-function pairingCodeFromInput(input: string): string {
-  const url = parseUrl(input.trim());
-  return (url && getPairingTokenFromUrl(url)) ?? input;
+/**
+ * Takes a link's one-time code out of the address bar and browser history. A link pasted there
+ * while the page is open changes only the hash, so `onLink` runs then, before the code is removed.
+ */
+function useLinksFromAddressBar(onLink: () => void) {
+  const takeLink = useEffectEvent(() => {
+    if (peekPairingTokenFromUrl() === null) return;
+    onLink();
+    stripPairingTokenFromUrl();
+  });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- listens to the address bar and takes the code out of it
+  useEffect(() => {
+    stripPairingTokenFromUrl();
+    const listener = () => takeLink();
+    window.addEventListener("hashchange", listener);
+    return () => window.removeEventListener("hashchange", listener);
+  }, []);
+}
+
+/** What was pasted: a bare code, or a link's code with its address. Null for a link without either. */
+function readPairingInput(input: string): OfferedCode | null {
+  const text = readPairingAppLink(input.trim()) ?? input.trim();
+  // Text that looks like a link is never sent whole, because it can hold another server's code.
+  if (!text.includes("://") && !/[#?&]token=/.test(text)) return { code: text, linkAddress: null };
+  try {
+    const target = resolveRemotePairingTarget({ pairingUrl: text });
+    const linkAddress = new URL(target.httpBaseUrl).origin;
+    return {
+      code: target.credential,
+      linkAddress: linkAddress === window.location.origin ? null : linkAddress,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function errorMessageFromUnknown(error: unknown): string {

@@ -1,8 +1,10 @@
 import { createBrowserHistory, RouterProvider } from "@tanstack/react-router";
+import { AsyncResult } from "effect/reactivity";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
+import { PrimaryEnvironmentPairingCredentialRejectedError } from "../../environments/primary/auth";
 import { __setPrimaryHttpRunnerForTests } from "../../lib/runtime";
 import { getRouter } from "../../router";
 import { HostedPairingRouteSurface, PairingRouteSurface } from "./PairingRouteSurface";
@@ -118,25 +120,119 @@ it("takes a link pasted into the address bar while the pairing page is open", as
   }
 });
 
-it.each(["ABC123", "https://pc.example.com/pair#token=ABC123"])(
-  "accepts %s in the pairing field",
-  async (pasted) => {
-    vi.clearAllMocks();
-    const opened = window.location.href;
-    window.history.replaceState(null, "", "/pair");
-    try {
-      await using screen = await render(
-        <PairingRouteSurface auth={null} onAuthenticated={() => undefined} />,
-        { router: false },
-      );
-      await userEvent.fill(screen.getByLabelText("Pairing link or code"), pasted);
-      await userEvent.click(screen.getByRole("button", { name: "Continue" }));
-      expect(calls.submit).toHaveBeenCalledExactlyOnceWith("ABC123");
-    } finally {
-      window.history.replaceState(null, "", opened);
-    }
-  },
-);
+/** Puts the test's page at `path` until the returned value is disposed. */
+function openedAt(path: string) {
+  const opened = window.location.href;
+  window.history.replaceState(null, "", path);
+  return { [Symbol.dispose]: () => window.history.replaceState(null, "", opened) };
+}
+
+const refusedCode = () =>
+  new PrimaryEnvironmentPairingCredentialRejectedError({ providedLength: 6, cause: "refused" });
+
+it("keeps a second link that arrives while the first code is refused", async () => {
+  vi.clearAllMocks();
+  using _page = openedAt("/pair#token=FIRST1");
+  const first = Promise.withResolvers<undefined>();
+  calls.submit.mockReturnValueOnce(first.promise);
+  await using screen = await render(
+    <PairingRouteSurface auth={null} onAuthenticated={() => undefined} />,
+    { router: false },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+  window.location.hash = "token=SECOND";
+  await vi.waitFor(() => expect(window.location.href).not.toContain("SECOND"));
+  first.reject(refusedCode());
+
+  const connect = screen.getByRole("button", { name: "Connect" });
+  await expect.element(connect).toBeEnabled();
+  expect(document.body.textContent).not.toContain("This code did not work");
+  await userEvent.click(connect);
+  expect(calls.submit).toHaveBeenLastCalledWith("SECOND");
+});
+
+it("asks before it sends a code whose link names another address", async () => {
+  vi.clearAllMocks();
+  using _page = openedAt("/pair");
+  await using screen = await render(
+    <PairingRouteSurface auth={null} onAuthenticated={() => undefined} />,
+    { router: false },
+  );
+  const field = screen.getByLabelText("Pairing link or code");
+  await userEvent.fill(field, "https://alex:secret@ex\u0430mple.com/pair#token=ABC123");
+  await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+  await expect
+    .element(screen.getByRole("heading", { name: "Is this link for this computer?" }))
+    .toBeVisible();
+  await expect.element(screen.getByText("https://xn--exmple-4nf.com")).toBeVisible();
+  await expect.element(screen.getByText(window.location.origin)).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/secret|ABC123/);
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await expect.element(field).toBeVisible();
+  expect(calls.submit).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(calls.submit).toHaveBeenCalledExactlyOnceWith("ABC123");
+});
+
+it("never sends a link it cannot read", async () => {
+  vi.clearAllMocks();
+  using _page = openedAt("/pair");
+  await using screen = await render(
+    <PairingRouteSurface auth={null} onAuthenticated={() => undefined} />,
+    { router: false },
+  );
+  await userEvent.fill(
+    screen.getByLabelText("Pairing link or code"),
+    "pc.example.com/pair#token=ABC123",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await expect.element(screen.getByText(/its address is missing or invalid/)).toBeVisible();
+  expect(calls.submit).not.toHaveBeenCalled();
+});
+
+it("takes a second link on the hosted page, also while the first is refused", async () => {
+  vi.clearAllMocks();
+  using _page = openedAt("/pair?host=https%3A%2F%2Fpc.example.com#token=FIRST1");
+  const first = Promise.withResolvers<{ _tag: string }>();
+  calls.connect.mockReturnValueOnce(first.promise);
+  await using screen = await render(<HostedPairingRouteSurface />, { router: false });
+  await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+  window.location.hash = "token=SECOND";
+  await vi.waitFor(() => expect(window.location.href).not.toContain("SECOND"));
+  first.resolve(AsyncResult.fail(new Error("This code did not work.")));
+
+  const connect = screen.getByRole("button", { name: "Connect" });
+  await expect.element(connect).toBeEnabled();
+  expect(document.body.textContent).not.toContain("This code did not work.");
+  await userEvent.click(connect);
+  expect(calls.connect).toHaveBeenLastCalledWith({
+    host: "https://pc.example.com",
+    pairingCode: "SECOND",
+  });
+});
+
+it.each(["a code", "this page's link"])("accepts %s in the pairing field", async (kind) => {
+  const pasted = kind === "a code" ? "ABC123" : `${window.location.origin}/pair#token=ABC123`;
+  vi.clearAllMocks();
+  const opened = window.location.href;
+  window.history.replaceState(null, "", "/pair");
+  try {
+    await using screen = await render(
+      <PairingRouteSurface auth={null} onAuthenticated={() => undefined} />,
+      { router: false },
+    );
+    await userEvent.fill(screen.getByLabelText("Pairing link or code"), pasted);
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(calls.submit).toHaveBeenCalledExactlyOnceWith("ABC123");
+  } finally {
+    window.history.replaceState(null, "", opened);
+  }
+});
 
 it.each(["/#token=ABC123", "/?token=ABC123"])(
   "brings a signed-in window from %s to the pairing page, with the code unused",
