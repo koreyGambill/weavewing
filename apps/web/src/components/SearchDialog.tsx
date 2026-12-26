@@ -29,13 +29,15 @@ import {
   searchTabForKey,
   type SearchTab,
   type CommandPaletteActionItem,
+  type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
-import { CommandPaletteResults } from "./CommandPaletteResults";
+import { CommandPaletteEmptyState, CommandPaletteResults } from "./CommandPaletteResults";
 import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
 import { ProjectFilePicker } from "./files/ProjectFilePicker";
+import { buildLookInCommandsItem } from "./lookInCommandsItem";
 import { Button } from "./ui/button";
 
 const PAGE_SIZE = 10;
@@ -158,9 +160,20 @@ export function SearchDialog(props: {
       : shownItems;
   // Titles match from the first letter; messages need a longer word.
   const isTooShortForMessages =
-    tab === "threads" &&
-    normalizedQuery.length > 0 &&
-    messageSearchTokens(query).long.length === 0;
+    tab === "threads" && normalizedQuery.length > 0 && messageSearchTokens(query).long.length === 0;
+  const lookInCommandsItem =
+    items.length === 0 && !threadSearch.isSearchPending ? buildLookInCommandsItem(query) : null;
+  const rows = lookInCommandsItem ? [...listItems, lookInCommandsItem] : listItems;
+  const executeItem = (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => {
+    if (item.kind !== "action") return;
+    if (!item.keepOpen) props.setOpen(false);
+    void item.run();
+  };
+  const tooShortHint = isTooShortForMessages ? (
+    <p role="status" className="px-4 py-2 text-xs text-muted-foreground">
+      Messages are searched from three letters on.
+    </p>
+  ) : null;
   const changeQuery = (value: string) => {
     setQuery(value);
     setShown(PAGE_SIZE);
@@ -202,7 +215,12 @@ export function SearchDialog(props: {
         <span className="ml-auto text-xs text-muted-foreground">Tab ⇥ switch</span>
       </div>
       {tab === "files" ? (
-        <ProjectFilePicker query={query} onQueryChange={changeQuery} setOpen={props.setOpen} />
+        <ProjectFilePicker
+          query={query}
+          onQueryChange={changeQuery}
+          setOpen={props.setOpen}
+          offerCommands
+        />
       ) : (
         <CommandPaletteContent
           key={tab}
@@ -218,7 +236,13 @@ export function SearchDialog(props: {
                 : "Search projects by name or path…",
           }}
           onItemHighlighted={(value) => setHighlighted(typeof value === "string" ? value : null)}
-          footerActionLabel={tab === "threads" ? "Open thread" : "New thread"}
+          footerActionLabel={
+            lookInCommandsItem && rows.length === 1
+              ? "Look in commands"
+              : tab === "threads"
+                ? "Open thread"
+                : "New thread"
+          }
           footerTrailing={
             connected.length > 1 && preferredEnvironmentId !== null ? (
               <Button
@@ -236,30 +260,30 @@ export function SearchDialog(props: {
           }
         >
           <CommandPaletteThreadQueryContext value={threadSearchQuery}>
-            <CommandPaletteResults
-              groups={listItems.length ? [{ value: tab, label: "", items: listItems }] : []}
-              highlightedItemValue={highlighted}
-              isActionsOnly={false}
-              keybindings={keybindings}
-              onExecuteItem={(item) => {
-                if (item.kind !== "action") return;
-                if (!item.keepOpen) props.setOpen(false);
-                void item.run();
-              }}
-              emptyStateMessage={
-                tab === "threads" && threadSearch.isSearchPending
-                  ? "Searching thread messages…"
-                  : isTooShortForMessages
-                    ? "No matching titles."
-                    : "No matches."
-              }
-            />
+            {listItems.length === 0 ? (
+              <CommandPaletteEmptyState
+                isActionsOnly={false}
+                emptyStateMessage={
+                  tab === "threads" && threadSearch.isSearchPending
+                    ? "Searching thread messages…"
+                    : isTooShortForMessages
+                      ? "No matching titles."
+                      : "No matches."
+                }
+              />
+            ) : null}
+            {items.length === 0 ? tooShortHint : null}
+            {rows.length > 0 ? (
+              <CommandPaletteResults
+                groups={[{ value: tab, label: "", items: rows }]}
+                highlightedItemValue={highlighted}
+                isActionsOnly={false}
+                keybindings={keybindings}
+                onExecuteItem={executeItem}
+              />
+            ) : null}
           </CommandPaletteThreadQueryContext>
-          {isTooShortForMessages ? (
-            <p role="status" className="px-4 py-2 text-xs text-muted-foreground">
-              Messages are searched from three letters on.
-            </p>
-          ) : null}
+          {items.length > 0 ? tooShortHint : null}
           {items.length > shown ? (
             <div className="flex justify-end px-3 py-2">
               <Button

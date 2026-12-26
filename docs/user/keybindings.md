@@ -63,6 +63,9 @@ current machine when it is connected. Use the machine control to include all
 connected machines. When there is no current connection, search includes all
 connected machines automatically.
 
+When a search finds nothing, choose **Look for "…" in commands** to open the command palette with the
+same words.
+
 Press `mod+p` for commands and actions, including new threads, themes and adding
 projects. Files is available in Search instead of on `mod+p`.
 

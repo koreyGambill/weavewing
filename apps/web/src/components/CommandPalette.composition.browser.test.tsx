@@ -24,6 +24,7 @@ const scopes = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   faviconUrl: {},
   searchFailed: false,
+  searchPending: false,
   retrySearch: vi.fn(),
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown) => {
@@ -32,6 +33,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown) => {
   scopes.composerFocus = undefined;
   scopes.projects = [];
   scopes.searchFailed = false;
+  scopes.searchPending = false;
   scopes.retrySearch.mockReset();
 };
 const githubAvailable = {
@@ -153,7 +155,7 @@ vi.mock("../state/queries", async (original) => ({
   useThreadSearch: (_environmentIds: unknown, query: string) => ({
     matches: [],
     query,
-    isPending: false,
+    isPending: scopes.searchPending,
     failed: scopes.searchFailed,
     retry: scopes.retrySearch,
   }),
@@ -338,6 +340,53 @@ it("says that messages need three letters while titles match from the first", as
   await page.getByRole("combobox").fill("zzq");
   await expect.element(hint).not.toBeInTheDocument();
   await expect.element(page.getByText("No matches.")).toBeVisible();
+});
+
+it.each(["Threads", "Projects"])(
+  "takes the words of an empty %s search to the commands with Enter",
+  async (tab) => {
+    setup();
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "search" }));
+    await page.getByRole("tab", { name: tab, exact: true }).click();
+    const line = page.getByRole("option", { name: /^Look for/ });
+    await expect.element(page.getByText("No matches.")).toBeVisible();
+    await expect.element(line).not.toBeInTheDocument();
+
+    await page.getByRole("combobox").fill("add project");
+    await expect.element(line).toHaveTextContent('Look for "add project" in commands');
+    await expect.element(page.getByText("No matches.")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(page.getByRole("dialog", { name: "Command palette", exact: true }))
+      .toBeVisible();
+    await expect.element(page.getByRole("combobox")).toHaveValue("add project");
+    await expect.element(page.getByRole("combobox")).toHaveFocus();
+    await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
+  },
+);
+
+it("offers the commands below the other messages, and not while a search runs", async () => {
+  setup();
+  scopes.searchPending = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "search" }));
+  const input = page.getByRole("combobox");
+  const line = page.getByRole("option", { name: /^Look for/ });
+  await input.fill("zzqx");
+  await expect.element(page.getByText("Searching thread messages…")).toBeVisible();
+  await expect.element(line).not.toBeInTheDocument();
+
+  scopes.searchPending = false;
+  await input.fill("zz");
+  await expect.element(line).toBeVisible();
+  const hint = page.getByText("Messages are searched from three letters on.").element();
+  expect(hint.compareDocumentPosition(line.element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+  scopes.searchFailed = true;
+  await input.fill("zzqxx");
+  await expect.element(page.getByRole("option").first()).toHaveTextContent(/Retry$/);
+  await expect.element(page.getByRole("option").nth(1)).toHaveTextContent(/^Look for "zzqxx"/);
 });
 
 it("keeps the query across search tabs and restores input focus", async () => {
