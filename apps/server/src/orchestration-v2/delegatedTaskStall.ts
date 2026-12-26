@@ -28,10 +28,6 @@ export const HELD_REPORT_LIMIT_MS = 15 * 60_000;
 export const interimReportMessageId = (runId: RunId) =>
   MessageId.make(`message:delegated-task-interim:${runId}`);
 
-/** Opens a final report that says what the lead read as an interim one. A wake sends only this. */
-export const INTERIM_REPORT_IS_FINAL =
-  "The interim report you got earlier is final. The helper added nothing.";
-
 export const isRunningRun = (run: Pick<OrchestrationV2Run, "status">) =>
   run.status === "preparing" || run.status === "starting" || run.status === "running";
 

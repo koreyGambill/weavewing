@@ -181,12 +181,7 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
-import {
-  isStallCurrent,
-  HELD_REPORT_LIMIT_MS,
-  INTERIM_REPORT_IS_FINAL,
-  interimReportMessageId,
-} from "./delegatedTaskStall.ts";
+import { isStallCurrent, HELD_REPORT_LIMIT_MS } from "./delegatedTaskStall.ts";
 import { completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResults.ts";
 import {
   isBufferedProviderNotification,
@@ -1293,9 +1288,7 @@ export function delegatedCompletionWakeDetail(
         task?.completedAt == null ? "" : `, finished ${DateTime.formatIso(task.completedAt)}`;
       const label = `${threadLabel} (${taskId})${status}${finished}`;
       if (task?.result != null) {
-        const report = task.result.startsWith(INTERIM_REPORT_IS_FINAL)
-          ? INTERIM_REPORT_IS_FINAL
-          : subagentReportText(task.result, task.status);
+        const report = subagentReportText(task.result, task.status);
         const detail = `${label}:\n${taskIds.length > 1 ? blockQuote(report) : report}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
@@ -18056,14 +18049,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childControls,
         taskRuns.length === 0 ? childControls.runs : taskRuns,
       );
-      // Something Weavewing adds must reach the lead, so only an unchanged report is cut short.
-      const interimIsFinal =
-        terminalStatus === "completed" &&
-        failures === "" &&
-        result.reportedRunIds.length === 1 &&
-        (yield* projectionStore.getMessagesById(parentThreadId, [
-          interimReportMessageId(result.reportRun.id),
-        ])).size > 0;
       const withoutText = subagentEndedWithoutResult(terminalStatus, resultText);
       const settledText = cancelled
         ? resultText
@@ -18096,7 +18081,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: terminalStatus,
         result:
           terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
-            ? `${interimIsFinal ? `${INTERIM_REPORT_IS_FINAL}\n\n` : ""}${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
+            ? `${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
             : settledText,
         completedAt: now,
         updatedAt: now,

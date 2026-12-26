@@ -74,7 +74,7 @@ import * as ProviderContinuationRequests from "@weave/provider-core/server/Provi
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as DelegatedTaskStallReactor from "./DelegatedTaskStallReactor.ts";
-import { INTERIM_REPORT_IS_FINAL, interimReportMessageId } from "./delegatedTaskStall.ts";
+import { interimReportMessageId } from "./delegatedTaskStall.ts";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import { contextRewindContinuationCommand } from "./contextRewind.ts";
 
@@ -6203,17 +6203,15 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }
         const settled = yield* task;
         const wake = Orchestrator.delegatedCompletionWakeDetail([settled.id], [settled]);
-        if (mode === "the helper adds nothing") {
-          assert.include(settled.result, "INTERIM");
-          assert.include(wake, INTERIM_REPORT_IS_FINAL);
-          assert.notInclude(wake, "go ahead");
-        } else {
-          assert.notInclude(wake, INTERIM_REPORT_IS_FINAL);
-          assert.include(
-            wake,
-            mode === "the helper adds a result" ? "FINAL" : "The helper said nothing about it.",
-          );
-        }
+        // A stored interim report may never have been read, so the final one is always whole.
+        assert.include(
+          wake,
+          {
+            "the helper adds nothing": `Report written at ${writtenAt}.\n\nINTERIM\nUser: go ahead`,
+            "the helper adds a result": "FINAL",
+            "a failed job goes unmentioned": "The helper said nothing about it.",
+          }[mode],
+        );
         yield* TestClock.adjust("30 minutes");
         assert.lengthOf(yield* interims, 1);
       }).pipe(Effect.scoped),
