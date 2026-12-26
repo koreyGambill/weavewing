@@ -153,13 +153,13 @@ it("shows the user's own words beside an agent's record, or says that none back 
   await expect
     .element(screen.getByRole("link", { name: "Go to the message" }))
     .toHaveAttribute("href", `/${environmentId}/${sourceThread}#${hash}`);
-  expect(screen.getByRole("link", { name: "Source message" }).query()).toBeNull();
+  expect(screen.getByText(/Decision source/).query()).toBeNull();
 
   sources.basis.mockReturnValue({ ...basis, state: "not_yours", words: null });
   await screen.rerender(<GoalDecisionRecord record={record} threads={threads} goal={goal} />);
-  await expect
-    .element(screen.getByText("The source named for this decision isn't from you."))
-    .toBeVisible();
+  await expect.element(screen.getByText(/isn't from you/)).toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Go to the message" })).toBeVisible();
+  expect(screen.getByText(/Decision source/).query()).toBeNull();
   expect(screen.getByRole("blockquote").query()).toBeNull();
   sources.basis.mockReset();
 });

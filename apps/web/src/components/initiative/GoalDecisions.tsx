@@ -101,10 +101,7 @@ function QuestionSourceLink({
 function DecisionSource({
   source,
   threads,
-  messageShown,
 }: {
-  /** The words above already link to the message. */
-  messageShown: boolean;
   source: NonNullable<GoalDecision["source"]>;
   threads: ThreadNames;
 }) {
@@ -123,7 +120,7 @@ function DecisionSource({
           <span aria-hidden>·</span>{" "}
         </>
       )}
-      {messageId && !messageShown && (
+      {messageId && (
         <>
           <MessageRevealLink
             thread={thread}
@@ -141,31 +138,50 @@ function DecisionSource({
 }
 
 /** The user's own words behind a decision that an agent recorded as theirs, or that none are known. */
-function DecisionBasis({ basis }: { basis: GoalDecisionBasis }) {
-  if (basis.state !== "yours") return <p>{DECISION_WITHOUT_WORDS[basis.state]}</p>;
-  if (basis.words === null) return null;
-  const { question, text, thread, messageId } = basis.words;
+function DecisionBasis({
+  basis: { state, words },
+  source,
+}: {
+  basis: GoalDecisionBasis;
+  source: GoalDecision["source"];
+}) {
+  // A source that isn't the user's still opens, so that they can see what the agent named.
+  const named = words ?? (state === "not_yours" ? source : undefined);
+  const questionRef = words?.messageId ? undefined : source?.questionRef;
+  const link = named && (named.messageId || questionRef) && (
+    <>
+      {" "}
+      {words && <span aria-hidden>· </span>}
+      <span className={goalLinkClass}>
+        {named.messageId ? (
+          <MessageRevealLink
+            thread={words?.thread ?? source!}
+            messageId={named.messageId}
+            tooltip="Shows the message in its thread"
+          >
+            Go to the message
+          </MessageRevealLink>
+        ) : (
+          <QuestionSourceLink thread={words?.thread ?? source!} questionRef={questionRef!} />
+        )}
+      </span>
+    </>
+  );
+  if (state !== "yours")
+    return (
+      <p>
+        {DECISION_WITHOUT_WORDS[state]}
+        {link}
+      </p>
+    );
+  if (words === null) return null;
   return (
     <figure className="space-y-1">
-      <figcaption className="text-muted-foreground">
-        Your words
-        {messageId && (
-          <>
-            {" · "}
-            <span className={goalLinkClass}>
-              <MessageRevealLink
-                thread={thread}
-                messageId={messageId}
-                tooltip="Shows the message in its thread"
-              >
-                Go to the message
-              </MessageRevealLink>
-            </span>
-          </>
-        )}
-      </figcaption>
-      {question && <p className="text-muted-foreground">{question}</p>}
-      <blockquote className="border-s-3 border-border ps-3 whitespace-pre-line">{text}</blockquote>
+      <figcaption className="text-muted-foreground">Your words{link}</figcaption>
+      {words.question && <p className="text-muted-foreground">{words.question}</p>}
+      <blockquote className="border-s-3 border-border ps-3 whitespace-pre-line">
+        {words.text}
+      </blockquote>
     </figure>
   );
 }
@@ -210,7 +226,7 @@ export function GoalDecisionRecord({
         </Tooltip>
       </p>
       <p className="font-medium whitespace-pre-wrap">{record.choice}</p>
-      {basis && <DecisionBasis basis={basis} />}
+      {basis && <DecisionBasis basis={basis} source={record.source} />}
       <dl className="space-y-1">
         {fields.map(
           ([key, label]) =>
@@ -222,16 +238,14 @@ export function GoalDecisionRecord({
             ),
         )}
         <div className="text-muted-foreground">
-          <dt className="inline">Decided by · </dt>
+          <dt className="inline">Decided by </dt>
           <dd className="inline">
             {attribution[record.decidedBy]}
             {record.decidedBy === "user" && record.recordedBy.kind === "thread"
               ? " (reported by agent)"
               : null}
-          </dd>
-        </div>
-        <div className="text-muted-foreground">
-          <dt className="inline">Recorded by · </dt>
+          </dd>{" "}
+          <span aria-hidden>·</span> <dt className="inline">Recorded by </dt>
           <dd className="inline">
             {record.recordedBy.kind === "user" ? (
               "A user"
@@ -242,15 +256,11 @@ export function GoalDecisionRecord({
             )}
           </dd>
         </div>
-        {record.source && (
+        {record.source && !basis && (
           <div className="text-muted-foreground">
             <dt className="inline">Decision source · </dt>
             <dd className="inline">
-              <DecisionSource
-                source={record.source}
-                threads={threads}
-                messageShown={basis?.words?.messageId === record.source.messageId}
-              />
+              <DecisionSource source={record.source} threads={threads} />
             </dd>
           </div>
         )}

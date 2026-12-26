@@ -646,7 +646,7 @@ function GoalNote(props: {
                     : decision.recordedBy.kind === "thread"
                       ? "Recorded by an agent"
                       : "Transferred record"}
-                  {decision.source?.questionRef && ` · ${decision.source.questionRef}`}
+                  {!basis && decision.source?.questionRef && ` · ${decision.source.questionRef}`}
                 </Text>
               </View>
             );
