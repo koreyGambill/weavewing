@@ -42,6 +42,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -5550,5 +5551,29 @@ it.effect("finds goals by reported evidence, as plain text and without what was 
     assert.equal(many.length, 50);
     assert.equal(many[0]?.[0], 2);
     assert.isAtMost(String(many[0]?.[1]).length, 240);
+
+    // A report that no longer decodes costs only its own hit, and is logged by the first search.
+    const broken = yield* report(4, { kind: "implementation", summary: "Not 100% readable" });
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      UPDATE orchestration_group_events
+      SET payload_json = json_set(payload_json, '$.evidence.report.kind', 'unknown')
+      WHERE sequence = ${broken.sequence}
+    `;
+    const logged: unknown[] = [];
+    const logger = Logger.make<unknown, void>(({ message }) => void logged.push(message));
+    const found = yield* Effect.all([lines("100%"), lines("100%")]).pipe(
+      Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+    );
+    assert.deepEqual(found, [
+      [[2, "Evidence: Still 100% done"]],
+      [[2, "Evidence: Still 100% done"]],
+    ]);
+    assert.deepEqual(logged, [
+      [
+        "Search skips an unreadable evidence report",
+        { goalId: goalId(4), sequence: broken.sequence },
+      ],
+    ]);
   }).pipe(Effect.provide(layer)),
 );

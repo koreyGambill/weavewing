@@ -360,6 +360,7 @@ function finishedEvents(
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const loggedUnreadable = new Set<number>();
   const notifications = yield* NotificationService;
   const sink = yield* EventSinkV2;
   const digest = yield* Digest.Digest;
@@ -1148,7 +1149,7 @@ const make = Effect.gen(function* () {
       };
     }, Effect.mapError(storageError)),
     search: Effect.fn("GroupService.search")(function* (input: GroupSearchInput) {
-      return { hits: yield* searchGoalEvidence(sql, input) };
+      return { hits: yield* searchGoalEvidence(sql, input, loggedUnreadable) };
     }, Effect.mapError(storageError)),
     ticketStates: Effect.fn("GroupService.ticketStates")(function* (initiativeId: GroupId) {
       const { groups } = yield* list();

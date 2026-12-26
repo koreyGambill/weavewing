@@ -335,10 +335,16 @@ const decodeFoundReport = Schema.decodeUnknownEffect(Schema.fromJsonString(GoalE
 export const searchGoalEvidence = Effect.fn("GroupStore.searchGoalEvidence")(function* (
   sql: SqlClient.SqlClient,
   { query }: GroupSearchInput,
+  /** Reports already logged as unreadable; a search runs too often to repeat them. */
+  loggedUnreadable: Set<number>,
 ) {
   const text = query.toLowerCase();
   const pattern = `%${text.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
-  const rows = yield* sql<{ readonly goalId: string; readonly report: string }>`
+  const rows = yield* sql<{
+    readonly goalId: string;
+    readonly report: string;
+    readonly newest: number;
+  }>`
     WITH evidence AS MATERIALIZED (
       SELECT sequence, json_extract(payload_json, '$.evidence.goalId') AS goal_id,
         json_extract(payload_json, '$.evidence.report') AS report
@@ -356,11 +362,20 @@ export const searchGoalEvidence = Effect.fn("GroupStore.searchGoalEvidence")(fun
       AND goal_id IN (SELECT group_id FROM orchestration_group_projection WHERE kind = 'goal')
     GROUP BY goal_id ORDER BY newest DESC LIMIT ${MAX_GROUP_SEARCH_HITS}
   `.pipe(NodeSqliteClient.readOnly);
-  return yield* Effect.forEach(rows, ({ goalId, report }) =>
+  const hits = yield* Effect.forEach(rows, ({ goalId, report, newest }) =>
     decodeFoundReport(report).pipe(
-      Effect.map((found) => ({ goalId: GroupId.make(goalId), line: evidenceLine(found, text) })),
+      Effect.map((found) => [{ goalId: GroupId.make(goalId), line: evidenceLine(found, text) }]),
+      Effect.catch(() => {
+        if (loggedUnreadable.has(newest)) return Effect.succeed([]);
+        loggedUnreadable.add(newest);
+        return Effect.logWarning("Search skips an unreadable evidence report", {
+          goalId,
+          sequence: newest,
+        }).pipe(Effect.as([]));
+      }),
     ),
   );
+  return hits.flat();
 });
 
 /** What was found, first the part that holds the text, so a cut end still shows it. */
