@@ -148,6 +148,18 @@ export interface PreparedConnection {
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }
 
+/**
+ * Whether the open thread may be asked for before the configuration: the server named this
+ * environment over HTTP, at the address the socket goes to. This decides timing, not trust.
+ */
+export function mayAskBeforeConfig(prepared: PreparedConnection): boolean {
+  return (
+    prepared.descriptor?.environmentId === prepared.target.environmentId &&
+    new URL(prepared.socketUrl.replace(/^ws/, "http")).origin ===
+      new URL(prepared.httpBaseUrl).origin
+  );
+}
+
 export type SupervisorConnectionPhase =
   | "available"
   | "offline"

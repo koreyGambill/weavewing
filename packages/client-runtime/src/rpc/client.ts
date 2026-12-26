@@ -279,7 +279,17 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   ) => Effect.Effect<void, never, never>;
   readonly retryExpectedFailureAfter?: Duration.Input;
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
+  /** Says whether to ask on `threadSession`, before the configuration. For the open thread only. */
+  readonly beforeConfig?: Effect.Effect<boolean>;
 }
+
+/** Asks at once, and holds back every answer and failure until `confirmed` ends. */
+const holdUntil = <A, E, R>(stream: Stream.Stream<A, E, R>, confirmed: Effect.Effect<unknown>) =>
+  Stream.transformPull(stream, (pull) =>
+    Effect.map(Effect.cached(confirmed), (once) =>
+      Effect.exit(pull).pipe(Effect.tap(once), Effect.flatten),
+    ),
+  );
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
   tag: TTag,
@@ -298,15 +308,22 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
     Effect.gen(function* () {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const observer = yield* EnvironmentRpcSubscriptionObserver;
-      const sessionChanges = SubscriptionRef.changes(supervisor.session);
+      const source =
+        (options?.beforeConfig ? supervisor.threadSession : undefined) ?? supervisor.session;
+      // Published once its configuration named the right environment. A session that fails before
+      // that leaves `source`, which ends whoever waits here.
+      const published = (session: RpcSession) =>
+        SubscriptionRef.changes(supervisor.session).pipe(
+          Stream.filter((current) => Option.getOrNull(current) === session),
+          Stream.runHead,
+        );
+      const sessionChanges = SubscriptionRef.changes(source);
       const sessions =
         options?.resubscribe === undefined
           ? sessionChanges
           : Stream.merge(
               sessionChanges,
-              options.resubscribe.pipe(
-                Stream.mapEffect(() => SubscriptionRef.get(supervisor.session)),
-              ),
+              options.resubscribe.pipe(Stream.mapEffect(() => SubscriptionRef.get(source))),
             );
       return sessions.pipe(
         Stream.switchMap(
@@ -330,15 +347,19 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                 Stream.suspend(() =>
                   Stream.unwrap(
                     Effect.gen(function* () {
+                      if (options?.beforeConfig && !(yield* options.beforeConfig)) {
+                        yield* published(session);
+                      }
                       const input = yield* makeInput(session);
                       const completeObservation = yield* observer.observe({
                         environmentId: supervisor.target.environmentId,
                         method: tag,
                         input,
                       });
+                      const asked = Stream.suspend(() => method(input));
                       const stream = mapStream(
                         session,
-                        Stream.suspend(() => method(input)),
+                        options?.beforeConfig ? holdUntil(asked, published(session)) : asked,
                       ).pipe(
                         Stream.onFirst(() =>
                           Effect.sync(() => {
