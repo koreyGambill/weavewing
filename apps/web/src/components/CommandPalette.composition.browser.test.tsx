@@ -342,29 +342,33 @@ it("says that messages need three letters while titles match from the first", as
   await expect.element(page.getByText("No matches.")).toBeVisible();
 });
 
-it.each(["Threads", "Projects"])(
-  "takes the words of an empty %s search to the commands with Enter",
-  async (tab) => {
-    setup();
-    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-    await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "search" }));
-    await page.getByRole("tab", { name: tab, exact: true }).click();
-    const line = page.getByRole("option", { name: /^Look for/ });
-    await expect.element(page.getByText("No matches.")).toBeVisible();
-    await expect.element(line).not.toBeInTheDocument();
+it.each([
+  { tab: "Threads", key: "1" },
+  { tab: "Projects", key: "2" },
+])("takes the words of an empty $tab search to the commands with Enter", async ({ tab, key }) => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "search" }));
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
+  await userEvent.keyboard(`{Control>}${key}{/Control}`);
+  await expect
+    .element(page.getByRole("tab", { name: tab, exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  const line = page.getByRole("option", { name: /^Look for/ });
+  await expect.element(page.getByText("No matches.")).toBeVisible();
+  await expect.element(line).not.toBeInTheDocument();
 
-    await page.getByRole("combobox").fill("add project");
-    await expect.element(line).toHaveTextContent('Look for "add project" in commands');
-    await expect.element(page.getByText("No matches.")).toBeVisible();
-    await userEvent.keyboard("{Enter}");
-    await expect
-      .element(page.getByRole("dialog", { name: "Command palette", exact: true }))
-      .toBeVisible();
-    await expect.element(page.getByRole("combobox")).toHaveValue("add project");
-    await expect.element(page.getByRole("combobox")).toHaveFocus();
-    await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
-  },
-);
+  await page.getByRole("combobox").fill("add project");
+  await expect.element(line).toHaveTextContent('Look for "add project" in commands');
+  await expect.element(page.getByText("No matches.")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByRole("dialog", { name: "Command palette", exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByRole("combobox")).toHaveValue("add project");
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
+  await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
+});
 
 it("offers the commands below the other messages, and not while a search runs", async () => {
   setup();
@@ -385,8 +389,12 @@ it("offers the commands below the other messages, and not while a search runs", 
 
   scopes.searchFailed = true;
   await input.fill("zzqxx");
-  await expect.element(page.getByRole("option").first()).toHaveTextContent(/Retry$/);
-  await expect.element(page.getByRole("option").nth(1)).toHaveTextContent(/^Look for "zzqxx"/);
+  await expect
+    .element(page.getByRole("option").first())
+    .toHaveTextContent("Could not search all messages. Retry");
+  await expect
+    .element(page.getByRole("option").nth(1))
+    .toHaveTextContent('Look for "zzqxx" in commands');
 });
 
 it("keeps the query across search tabs and restores input focus", async () => {
