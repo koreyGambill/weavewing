@@ -14381,6 +14381,33 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
 
+    it.effect("refuses to rewind a turn that a numbered message steered", () =>
+      Effect.gen(function* () {
+        const text = `<weave_origin n="2" from="thread" title="Lead">An agent, not the user.</weave_origin>\n\n${steered}`;
+        const { rewind, steer, delivered, awaitItem } = yield* runRewind({
+          scenario: "codex-context-rewind-numbered-steer",
+          entries: [
+            ...preamble(),
+            lookup(70_000),
+            ...exchange(
+              4,
+              "turn/steer",
+              {
+                threadId: rewindThread,
+                expectedTurnId: rewindTurn,
+                input: [{ type: "text", text }],
+              },
+              { turnId: rewindTurn },
+            ),
+          ],
+        });
+        yield* awaitItem("lookup");
+        assert.isTrue(Result.isSuccess(yield* steer(text)));
+        assert.equal(refusalOf(yield* rewind()), "numbered_steer");
+        assert.isEmpty(delivered);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+    );
+
     it.effect("refuses to rewind a turn that did not start from a message of its own", () =>
       Effect.gen(function* () {
         const { rewind, delivered, awaitItem } = yield* runRewind({

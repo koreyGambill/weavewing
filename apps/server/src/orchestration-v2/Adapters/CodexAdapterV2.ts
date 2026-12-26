@@ -1649,6 +1649,9 @@ const CODEX_DIRECT_ONLY_WEAVE_TOOLS = [
 // Steer inputs a rewind will hold in memory to resend; a turn steered more often cannot rewind.
 const CODEX_REWIND_MAX_STEER_INPUTS = 32;
 
+// The header of a message that replies name by its number.
+const NUMBERED_TURN_ORIGIN = '<weave_origin n="';
+
 // Items that are not tool calls; every other item a turn completes is one a rewind removes.
 const CODEX_NON_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
   "userMessage",
@@ -8799,6 +8802,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     goalsByNativeThread.get(nativeThreadId)?.status === "active"
                   ) {
                     return yield* refuse("message_not_rebuildable");
+                  }
+                  // A finished run no longer lists its steers, so the next run would reuse the number.
+                  if (
+                    record.steerInputs.some(
+                      (item) => item.type === "text" && item.text.startsWith(NUMBERED_TURN_ORIGIN),
+                    )
+                  ) {
+                    return yield* refuse("numbered_steer");
                   }
                   if (record.toolCalls === 0) return yield* refuse("nothing_to_remove");
                   if (record.toolOutputChars < CONTEXT_REWIND_MIN_REMOVED_CHARS) {
