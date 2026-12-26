@@ -1058,6 +1058,11 @@ export type OrchestrationV2DelegatedCompletionTaskDeliveryState =
 export const OrchestrationV2DelegatedCompletionTaskDelivery = Schema.Struct({
   state: OrchestrationV2DelegatedCompletionTaskDeliveryState,
   observedByRunId: Schema.NullOr(RunId),
+  /**
+   * With `pending`: the run that carried the report never reached the provider. The report stays
+   * open, but no wake is on its way, so nothing may wait for one.
+   */
+  startFailed: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2DelegatedCompletionTaskDelivery =
   typeof OrchestrationV2DelegatedCompletionTaskDelivery.Type;

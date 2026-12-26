@@ -110,7 +110,7 @@ import {
   conversationTurns,
   makeBriefUpkeepDeliveries,
 } from "./briefUpkeep.ts";
-import { heldResults, heldResultsContext } from "./heldResults.ts";
+import { heldResultKey, heldResults, heldResultsContext } from "./heldResults.ts";
 import {
   handoffSizing,
   type HandoffSizing,
@@ -630,7 +630,7 @@ export const layer: Layer.Layer<
     const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
     const upkeepDeliveries = makeBriefUpkeepDeliveries();
     /** Tasks whose held results a lead was told of. After a restart it may hear of one again. */
-    const toldHeldResults = new Set<NodeId>();
+    const toldHeldResults = new Set<string>();
     /** Drops claimed tasks whose wake message exists: that message brings the lead their result. */
     const withoutSentResults = Effect.fnUntraced(function* (
       threadId: ThreadId,
@@ -3492,7 +3492,7 @@ export const layer: Layer.Layer<
                     ),
                   );
             const noteHeld = Effect.sync(() => {
-              for (const { id } of deliveredHeld) toldHeldResults.add(id);
+              for (const task of deliveredHeld) toldHeldResults.add(heldResultKey(task));
             });
             const onPromptRead =
               deliveredHeld.length === 0

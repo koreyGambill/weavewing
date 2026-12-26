@@ -183,6 +183,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
 import { HELD_REPORT_LIMIT_MS, isStallCurrent, waitsForUser } from "./delegatedTaskStall.ts";
+import { runsWithProviderTurn } from "../threadWorkspace/questionDelivery.ts";
 import { completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResults.ts";
 import {
   isBufferedProviderNotification,
@@ -18497,6 +18498,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
+    // A run that failed before its provider turn began has shown its reports to nobody.
+    let accepted = deliveryRun.status === "completed";
+    if (!accepted) {
+      const { attempts } = yield* projectionStore.getThreadRecords(threadId, ["attempts"], {
+        attemptRunIds: [runId],
+      });
+      const { providerTurns } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["providerTurns"],
+        { providerTurnAttemptIds: attempts.map((attempt) => attempt.id) },
+      );
+      accepted = runsWithProviderTurn(attempts, providerTurns).has(runId);
+    }
+    const settledDelivery =
+      deliveryRun.status === "cancelled"
+        ? { state: "pending" as const, observedByRunId: null }
+        : accepted
+          ? { state: "delivered" as const, observedByRunId: null }
+          : { state: "pending" as const, observedByRunId: null, startFailed: true as const };
     const now = yield* DateTime.now;
     const nextTaskStates = new Map<
       OrchestrationV2Subagent["id"],
@@ -18511,26 +18531,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
-      nextTaskStates.set(task.id, {
-        state: deliveryRun.status === "cancelled" ? "pending" : "delivered",
-        observedByRunId: null,
-      });
+      nextTaskStates.set(task.id, settledDelivery);
     }
-    const pendingTaskIds = projection.subagents
-      .filter(
+    const pendingTasks = projection.subagents.filter(
+      (task) =>
+        task.origin === "app_owned" &&
+        task.runId === parentRun.id &&
+        isTerminalDelegatedTaskStatus(task.status) &&
+        !completionGroupHeld(task, projection.subagents) &&
+        (nextTaskStates.get(task.id) ?? task.completionDelivery)?.state === "pending",
+    );
+    const pendingTaskIds = pendingTasks.map((task) => task.id);
+    // While starts keep failing, only a report no failed start carried earns another wake, so the
+    // wakes end. The lead's next turn names the others.
+    const wakeAgain =
+      accepted ||
+      pendingTasks.some(
         (task) =>
-          task.origin === "app_owned" &&
-          task.runId === parentRun.id &&
-          isTerminalDelegatedTaskStatus(task.status) &&
-          !completionGroupHeld(task, projection.subagents) &&
-          (task.completionDelivery?.state === "pending" ||
-            nextTaskStates.get(task.id)?.state === "pending"),
-      )
-      .map((task) => task.id);
+          (nextTaskStates.get(task.id) ?? task.completionDelivery)?.startFailed === undefined,
+      );
     const canReserveFollowUp =
       cohort.disposition === "open" &&
       projection.thread.archivedAt === null &&
       projection.thread.deletedAt === null &&
+      wakeAgain &&
       pendingTaskIds.length > 0;
     const nextDelivery = canReserveFollowUp
       ? {

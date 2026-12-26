@@ -54,7 +54,10 @@ import {
   type TurnItemId,
 } from "@weave/contracts";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
-import { delegatedTaskProgress } from "@weave/provider-core/server/subagentProjection";
+import {
+  delegatedTaskProgress,
+  subagentReportOnItsWay,
+} from "@weave/provider-core/server/subagentProjection";
 import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@weave/shared/threadTranscript";
 import {
@@ -1305,12 +1308,7 @@ const make = Effect.gen(function* () {
       );
     const trackTask = (task: OrchestrationV2ThreadProjection["subagents"][number]) => {
       track(`task:${task.id}`, isOrchestrationV2WorkActive(task.status));
-      track(
-        `delivery:${task.id}`,
-        task.status !== "idle" &&
-          (task.completionDelivery?.state === "pending" ||
-            task.completionDelivery?.state === "claimed"),
-      );
+      track(`delivery:${task.id}`, task.status !== "idle" && subagentReportOnItsWay(task));
     };
     const trackBackground = (thread: OrchestrationV2ThreadProjection["providerThreads"][number]) =>
       track(
