@@ -101,6 +101,8 @@ it("runs nothing in a page and lets it reach no address, not even by a click", a
     <details><summary>More</summary><p>Unfolded</p></details>
     <a href="${at}/link" ping="${at}/ping" target="_blank">Web link</a>
     <a href="javascript:${call("href")}">Script link</a>
+    <span data-weave-href="javascript:${call("own")}">Own address</span>
+    <audio src="${at}/audio"></audio>
     <img src="${at}/image" onerror="${call("image")}"><img src="data:image/png,x" onerror="${call("data")}">
     <form action="${at}/form"><button onclick="${call("button")}">Send</button></form>
     <svg width="200" height="40" onload="${call("svg")}"><script>${call("svg-script")}</script>
@@ -117,9 +119,18 @@ it("runs nothing in a page and lets it reach no address, not even by a click", a
   await frame.getByText("Web link").click();
   await frame.getByText("Web link").click({ button: "middle" });
   await frame.getByText("Script link").click();
+  await frame.getByText("Own address").click();
   await frame.getByText("Send").click();
   await frame.getByText("Drawn link").click();
   expect(onOpenLink.mock.calls).toEqual([[`${at}/link`], [`${at}/svg-link`]]);
+
+  // The policy would block outside media as well; it must not even get that far.
+  const shown = (title.element() as HTMLIFrameElement).contentDocument!;
+  expect(
+    [...shown.querySelectorAll("img, image, video, audio, iframe, object, link")].map((node) =>
+      node.getAttribute("src"),
+    ),
+  ).toEqual(["data:image/png,x"]);
 
   // With the app's origin, a script in this frame could act as the user.
   expect(title.element().getAttribute("sandbox")).toBe("allow-same-origin");

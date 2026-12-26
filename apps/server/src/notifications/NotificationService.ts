@@ -854,13 +854,18 @@ const make = Effect.gen(function* () {
             id: sourceKey(source).slice(0, 256),
           };
     const event = row.event_json === null ? undefined : yield* decodeEvent(row.event_json);
+    // A post keeps its text when the reference to its page is damaged.
+    const page =
+      row.page_json === null
+        ? Option.none<ChannelPostPage>()
+        : yield* decodePage(row.page_json).pipe(Effect.option);
     return yield* decodePost({
       ...(event === undefined
         ? {}
         : event.kind === "goal-check"
           ? { goalCheck: event }
           : { event }),
-      ...(row.page_json === null ? {} : { page: yield* decodePage(row.page_json) }),
+      ...(Option.isNone(page) ? {} : { page: page.value }),
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),

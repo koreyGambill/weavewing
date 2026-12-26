@@ -22,6 +22,8 @@ function feedPageMarkup(source: string): string {
   const markup = DOMPurify.sanitize(source, {
     ...documentMarkupPolicy,
     FORBID_TAGS: documentMarkupPolicy.FORBID_TAGS.filter((tag) => tag !== "a"),
+    // Only the loop below may say where a link goes.
+    FORBID_ATTR: [LINK_ATTRIBUTE],
   });
   // A parsed document is inert. In the app's own document, media in the markup would load.
   const { body } = new DOMParser().parseFromString(`<body>${markup}`, "text/html");

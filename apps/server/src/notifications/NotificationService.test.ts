@@ -2048,7 +2048,9 @@ it.effect("keeps answers under their post and tells subscribers about each", () 
     // An answer that no longer decodes is skipped and leaves the rest of the page readable.
     yield* sql`INSERT INTO channel_replies (notification_id, source_json, body, created_at)
       SELECT notification_id, '{}', 'Unreadable', created_at FROM channel_replies LIMIT 1`;
+    yield* sql`UPDATE notifications SET page_json = '{' WHERE title = 'Second'`;
     const { posts } = yield* service.pageChannel({ channelId });
+    assert.notProperty(posts[0], "page");
     assert.deepStrictEqual(
       posts.map(({ title, replies }) => [
         title,
