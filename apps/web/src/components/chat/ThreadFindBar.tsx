@@ -124,6 +124,14 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           </Button>
         </InputGroupAddon>
       </InputGroup>
+      {noResults ? (
+        <p
+          role="status"
+          className="mt-1 rounded-lg border bg-popover px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
+        >
+          Searches messages, not tool output
+        </p>
+      ) : null}
     </div>
   );
 }

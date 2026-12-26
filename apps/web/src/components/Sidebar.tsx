@@ -79,7 +79,7 @@ import {
   type OlderSettledScope,
 } from "@weave/client-runtime/state/threads";
 
-import { ChevronDownIcon, PlusIcon, SettingsIcon, TargetIcon } from "lucide-react";
+import { ChevronDownIcon, PlusIcon, RotateCwIcon, SettingsIcon, TargetIcon } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -5269,9 +5269,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 role="status"
                 className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
               >
-                {threadSearch.isPending ? "Searching thread messages…" : "No threads found"}
+                {threadSearch.isPending
+                  ? "Searching thread messages…"
+                  : threadSearch.failed
+                    ? "No matching titles"
+                    : "No threads found"}
               </p>
             )
+          ) : null}
+          {isSearchingThreads && threadSearch.failed ? (
+            <button
+              type="button"
+              onClick={threadSearch.retry}
+              className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+            >
+              <RotateCwIcon aria-hidden className="size-4 shrink-0" />
+              Could not search all messages. Retry
+            </button>
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {!isSearchingThreads &&
