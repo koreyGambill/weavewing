@@ -2,6 +2,8 @@ import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
 } from "@weave/client-runtime/state/thread-requests";
+import type { ThreadRunSummary } from "@weave/client-runtime/state/models";
+import { cutShortRunLabel } from "@weave/client-runtime/state/thread-execution";
 import { linkRequestTargetName } from "@weave/client-runtime/link-request";
 import {
   turnItemIsReactionOnlyAssistantMessage,
@@ -344,6 +346,7 @@ export interface ThreadFeedLatestRun {
   readonly startedAt: string | null;
   readonly completedAt: string | null;
   readonly turnEnded?: boolean;
+  readonly cutShortBy?: ThreadRunSummary["cutShortBy"];
   readonly providerStartingLabel?: string;
 }
 
@@ -1550,17 +1553,13 @@ function deriveThreadFeedRunFolds(
             ) ?? lastEntryEnd,
           );
     const duration = elapsedMs === null ? null : formatDuration(elapsedMs);
-    const interrupted =
-      latestRunMatches && (latestRun.status === "interrupted" || latestRun.status === "cancelled");
-    const label = interrupted
-      ? duration
-        ? `You stopped after ${duration}`
-        : "You stopped this response"
-      : duration
+    const label =
+      cutShortRunLabel(latestRunMatches ? latestRun : null, elapsedMs) ??
+      (duration
         ? group.entries.some(feedEntryWaitsForUser)
           ? `Worked, ${duration} in total`
           : `Worked for ${duration}`
-        : "Worked";
+        : "Worked");
     // The top row keeps the whole turn's time. Work after a steer folds under
     // its own row below that steer, keyed apart so each segment opens alone.
     const segments = [
@@ -1690,6 +1689,7 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
       left.startedAt === right.startedAt &&
       left.completedAt === right.completedAt &&
       left.turnEnded === right.turnEnded &&
+      left.cutShortBy === right.cutShortBy &&
       left.providerStartingLabel === right.providerStartingLabel)
   );
 }

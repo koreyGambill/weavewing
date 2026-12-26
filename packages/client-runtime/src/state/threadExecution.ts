@@ -45,6 +45,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   threadRuntimeIsActive,
+  type RunCutShortBy,
   type ThreadRunSummary,
   type ThreadRuntimeSummary,
   type ThreadStructure,
@@ -124,6 +125,34 @@ function providerStartingLabel(
   return name === undefined ? "Starting" : `Starting ${name}`;
 }
 
+// The server derives this notice's id from the run it ended.
+const RESTART_NOTICE_ID_SUFFIX = ":signal:server-recovery";
+
+function runCutShortBy(
+  projection: Pick<ThreadStructure, "turnItems">,
+  run: Pick<OrchestrationV2Run, "id" | "status">,
+): RunCutShortBy | undefined {
+  if (run.status !== "interrupted" && run.status !== "cancelled") return undefined;
+  let restarted = false;
+  for (const item of projection.turnItems) {
+    if (item.runId !== run.id) continue;
+    if (item.type === "run_interrupt_request" && item.byUserAt !== undefined) return "user";
+    restarted ||= item.type === "system_notice" && item.id.endsWith(RESTART_NOTICE_ID_SUFFIX);
+  }
+  return restarted ? "restart" : "other";
+}
+
+/** How a turn that was cut short reads in the chat; null for one that was not. */
+export function cutShortRunLabel(
+  run: Pick<ThreadRunSummary, "status" | "cutShortBy"> | null,
+  durationMs: number | null,
+): string | null {
+  if (run?.status !== "interrupted" && run?.status !== "cancelled") return null;
+  const after = durationMs === null ? "" : ` after ${formatDuration(durationMs)}`;
+  if (run.cutShortBy === "user") return after ? `You stopped${after}` : "You stopped this response";
+  return run.cutShortBy === "restart" ? `Cut off by a restart${after}` : `Stopped${after}`;
+}
+
 function summarizeThreadRun(
   projection: ThreadStructure,
   run: OrchestrationV2ClientThreadProjection["runs"][number],
@@ -131,6 +160,7 @@ function summarizeThreadRun(
   const turnStatus = ACTIVITY_RUN_STATUSES.has(run.status)
     ? latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status
     : undefined;
+  const cutShortBy = runCutShortBy(projection, run);
   return {
     runId: run.id,
     status: run.status,
@@ -150,6 +180,7 @@ function summarizeThreadRun(
       : turnStatus === "pending" || turnStatus === "running"
         ? {}
         : { turnEnded: true }),
+    ...(cutShortBy === undefined ? {} : { cutShortBy }),
     ...(run.sourcePlanRef === undefined ? {} : { sourcePlanRef: run.sourcePlanRef }),
   };
 }
