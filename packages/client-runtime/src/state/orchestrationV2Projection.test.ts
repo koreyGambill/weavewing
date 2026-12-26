@@ -264,6 +264,23 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.visibleTurnItems[0]).toBe(visibleTurnItems[0]);
   });
 
+  it("keeps the messages a run read when its end leaves them out", () => {
+    const inputMessageIds = [run.userMessageId, MessageId.make("message-steer")];
+    const event = {
+      id: "event-run-end",
+      type: "run.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: { ...run, status: "completed" },
+    } as OrchestrationV2DomainEvent;
+    const next = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [{ ...run, inputMessageIds }] },
+      event,
+    );
+    expect(next?.runs[0]).toMatchObject({ status: "completed", inputMessageIds });
+  });
+
   it("replaces only the updated visible item and retains its deferred work cursor", () => {
     const deferredWork = { cursor: "remaining-work", itemCount: 100, lastOrdinal: 101 };
     const first = { ...commandItem("item-first", "first"), deferredWork };
