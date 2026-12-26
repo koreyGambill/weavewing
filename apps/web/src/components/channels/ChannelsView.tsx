@@ -1033,6 +1033,14 @@ const PostMessage = memo(function PostMessage({
   const eventKind = post.event ? EVENT_KINDS[post.event.kind] : goalCheck ? GOAL_CHECK_KIND : null;
   const openThread = (threadId: string) =>
     openThreadRef(scopeThreadRef(environmentId, ThreadId.make(threadId)));
+  // An event's headline often opens with the kind that already stands above it.
+  const headline = eventKind ? post.title.replace(`${eventKind.label}: `, "") : post.title;
+  const subjectInHeadline = event !== undefined && headline.includes(event.subject);
+  const openSubject = goalCheck?.arcId
+    ? () => openInitiative(environmentId, goalCheck.arcId!, { goalId: goalCheck.groupId })
+    : post.event?.threadId
+      ? () => openThread(post.event!.threadId!)
+      : undefined;
   // The post's own link asks first like body links: its label is the poster's to write.
   const link = parseFeedDestination(post.link);
   const action = (value: PostAction) =>
@@ -1044,6 +1052,8 @@ const PostMessage = memo(function PostMessage({
     });
   const overrideAlert = post.alert?.requiresAcknowledgment === true;
   const needsAck = (mustAcknowledge || overrideAlert) && post.acknowledgedAt === null;
+  // A feed post that this reader can acknowledge says so beside its button instead.
+  const showsPending = needsAck && (post.alert !== undefined || !canWrite);
   const refreshPresets = () =>
     setPresets(
       resolveSnoozePresets(new Date(), {
@@ -1098,7 +1108,17 @@ const PostMessage = memo(function PostMessage({
           <div className="flex min-w-0 flex-1 items-center gap-x-1.5">
             <span className="sr-only">{senderKind} sender: </span>
             {event && eventKind ? (
-              <span className="min-w-0 truncate">{eventKind.label}</span>
+              <span className="flex min-w-0 items-baseline gap-x-1">
+                <span className="shrink-0">{eventKind.label}</span>
+                {subjectInHeadline ? null : (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span className="min-w-0 truncate">
+                      <EventSubject open={openSubject}>{event.subject}</EventSubject>
+                    </span>
+                  </>
+                )}
+              </span>
             ) : senderThread ? (
               <Tooltip>
                 <TooltipTrigger
@@ -1267,29 +1287,26 @@ const PostMessage = memo(function PostMessage({
         </div>
         <div className="text-sm leading-snug font-semibold text-foreground">
           <PostOutcome post={post} />
-          {goalCheck?.arcId ? (
-            <InlineButton
-              tone="inherit"
-              className="text-start [--inline-button-white-space:normal]"
-              onClick={() =>
-                openInitiative(environmentId, goalCheck.arcId!, { goalId: goalCheck.groupId })
-              }
-            >
-              {goalCheck.subject}
-            </InlineButton>
-          ) : post.event ? (
-            post.event.subject
+          {event && subjectInHeadline ? (
+            <>
+              {headline.slice(0, headline.indexOf(event.subject))}
+              <EventSubject open={openSubject}>{event.subject}</EventSubject>
+              {headline.slice(headline.indexOf(event.subject) + event.subject.length)}
+            </>
           ) : (
-            post.title
+            headline
           )}
         </div>
-        {post.flagged || repeatCount > 0 || repeat ? (
+        {post.flagged || showsPending || repeatCount > 0 || repeat ? (
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
             {post.flagged ? (
               <span className="inline-flex items-center gap-1">
                 <FlagIcon aria-hidden className="size-3" />
                 Flagged
               </span>
+            ) : null}
+            {showsPending ? (
+              <span className="text-warning-foreground">Needs acknowledgment</span>
             ) : null}
             {repeatCount > 0 ? <span>{repeatCount + 1} occurrences</span> : null}
             {repeat ? (
@@ -1367,6 +1384,13 @@ const PostMessage = memo(function PostMessage({
             ) : null}
           </>
         ) : null}
+        {goalCheck && thread ? (
+          <div className="mt-1 text-xs">
+            <InlineButton onClick={() => openThread(thread)}>
+              <span className="underline decoration-muted-foreground/50">Agent’s thread</span>
+            </InlineButton>
+          </div>
+        ) : null}
         {link ? (
           <div className="mt-1 text-xs">
             <InlineButton className="max-w-full" onClick={() => setLinkPrompt(link)}>
@@ -1424,6 +1448,21 @@ const PostMessage = memo(function PostMessage({
 });
 
 const NO_REPLIES: NonNullable<ChannelPost["replies"]> = [];
+
+/** What an event post is about, as a link to it where there is one to open. */
+function EventSubject({ open, children }: { open: (() => void) | undefined; children: string }) {
+  return open ? (
+    <button
+      type="button"
+      className="cursor-pointer text-start decoration-muted-foreground/50 hover:underline"
+      onClick={open}
+    >
+      {children}
+    </button>
+  ) : (
+    children
+  );
+}
 
 /** The clock time alone, since the day divider above already says the day. */
 function PostTime({ value, utc }: { value: string; utc: boolean }) {

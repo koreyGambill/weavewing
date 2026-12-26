@@ -289,6 +289,54 @@ it("names Feed agents and scheduled tasks from their environment and copies the 
   expect(clipboard).toHaveBeenCalledExactlyOnceWith(`task:${taskId}`);
 });
 
+it("keeps a post's answers folded until opened and sends one with Enter", async () => {
+  const agentId = "release-engineer";
+  const mounted = await mountFeed(
+    [feed],
+    [
+      post(1, {
+        title: "Export is ready",
+        replies: [
+          {
+            id: 1,
+            author: { kind: "system", id: "Sam's agents" },
+            postedThrough: { kind: "feed-grant", name: "Sam's agents" },
+            body: "Which columns does it have?",
+            createdAt: "2026-12-01T10:05:00.000Z",
+          },
+          {
+            id: 2,
+            author: { kind: "agent", id: agentId },
+            body: "Number, date and total.",
+            createdAt: "2026-12-01T10:06:00.000Z",
+          },
+        ],
+      }),
+    ],
+    { ...threadWithHistory(agentId, 1), title: "Release engineer" },
+  );
+  await using _app = mounted.stack;
+  const article = mounted.feed.getByRole("article");
+  const summary = article.getByRole("button", { name: /^2 answers.*last from Release engineer/ });
+  await expect.element(summary).toBeVisible();
+  expect(article.getByText("Number, date and total.").query()).toBeNull();
+  await summary.click();
+  await expect.element(article.getByText("Which columns does it have?")).toBeVisible();
+  await expect.element(article.getByText("Outside", { exact: true })).toBeVisible();
+  const field = article.getByRole("textbox", { name: "Answer Export is ready" });
+  await field.fill("Thank you.");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.post-action",
+      channelId: feed.id,
+      postId: 1,
+      action: { type: "reply", body: "Thank you." },
+    }),
+  );
+  await expect.element(field).toHaveValue("");
+});
+
 it("marks a muted channel in the channel list", async () => {
   const muted: Channel = {
     ...feed,
@@ -378,7 +426,7 @@ it("shows how often a folded report was posted and when it was last seen", async
     [post(1, { title: "main is green", repeat: { occurrences: 3, lastSeenAt } }), post(2)],
   );
   await using _app = mounted.stack;
-  const repeated = mounted.feed.getByText(/^Posted 3 times · last/);
+  const repeated = mounted.feed.getByText(/^Posted 3 times, last/);
   await expect.element(repeated).toBeVisible();
   expect(repeated.element().querySelector("time")?.getAttribute("datetime")).toBe(lastSeenAt);
   expect(mounted.feed.getByText(/^Posted \d+ times/).elements()).toHaveLength(1);

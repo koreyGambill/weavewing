@@ -846,3 +846,22 @@ actions beyond note edits, confirmations and status changes. Separate
 those refused attempts from changes that actually persisted.
 The detailed results report per-session CLI cost and actual tool exchanges.
 The runner allows up to 14 sessions with a $0.027 CLI budget each.
+
+## Feed post cases
+
+`weave_channel_post` takes `html`, a page shown in place of the post's text, which stays required. `channels-chart-report-posts-page` expects a page and its text when the user asks for a chart in the feed. It cannot pass on the earlier text, which had no such argument. `channels-short-report-stays-text` checks that a plain result stays text. The other rows are the existing guards for posting, reading and alerting.
+
+Passes with the new text, 3 samples per case on Sonnet 5.5 through `--transport claude-cli` on 2026-12-25 and 26:
+
+| Case                                    | Sonnet 5.5 |
+| --------------------------------------- | ---------- |
+| channels-chart-report-posts-page        | 3/3        |
+| channels-short-report-stays-text        | 3/3        |
+| channels-finished-routine-report        | 3/3        |
+| channels-check-feed                     | 3/3        |
+| channels-urgent-incident-still-notifies | 3/3        |
+| channel-guidance-selects-feed           | 3/3        |
+| channel-guidance-no-match               | 3/3        |
+| channel-guidance-alert-routing          | 3/3        |
+
+The earlier text was not run again. The cost for 12 of the 24 samples was about $0.40.

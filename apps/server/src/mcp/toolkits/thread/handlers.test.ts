@@ -6,9 +6,11 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@weave/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
@@ -147,6 +149,26 @@ it.effect("defaults to compact context pages and lets callers request full tool 
   ),
 );
 
+/** The pages stored for feed posts and not discarded again. */
+class StoredPages extends Context.Service<StoredPages, Ref.Ref<ReadonlyArray<string>>>()(
+  "weave/mcp/toolkits/thread/handlers.test/StoredPages",
+) {}
+const layerStoredPages = Layer.unwrap(
+  Effect.gen(function* () {
+    const pages = yield* Ref.make<ReadonlyArray<string>>([]);
+    return Layer.merge(
+      Layer.succeed(StoredPages, pages),
+      Layer.mock(HtmlRender.HtmlRender)({
+        storeForFeed: () =>
+          Ref.update(pages, (ids) => [...ids, "page-html"]).pipe(
+            Effect.as({ attachmentId: "page-html", height: 200 }),
+          ),
+        discard: (ids) => Ref.update(pages, (stored) => stored.filter((id) => !ids.includes(id))),
+      }),
+    );
+  }),
+);
+
 it.effect("weave_notify raises from the calling thread and links the thread it names", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -241,6 +263,35 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       const refused = yield* attempt.pipe(Effect.flip);
       expect(refused.message).toContain('Unknown argument "guidance"');
     }
+    const pages = yield* StoredPages;
+    const page = { name: "reports", title: "Chart", html: "<p>Chart</p>" };
+    const withoutText = yield* channelCall("weave_channel_post", page);
+    expect(JSON.stringify(withoutText.content)).toContain("Pass body too");
+    const fromOutside = yield* outsideCall("full-access", "weave_channel_post", {
+      ...page,
+      body: "Chart as text",
+    });
+    expect(JSON.stringify(fromOutside.content)).toContain("Only agents in this environment");
+    expect(yield* Ref.get(pages)).toEqual([]);
+    // Alerts takes no ordinary report, so the page stored for it goes again.
+    const refusedPost = yield* channelCall("weave_channel_post", {
+      ...page,
+      name: "alerts",
+      body: "Chart as text",
+    });
+    expect(refusedPost.isError).toBe(true);
+    expect(yield* Ref.get(pages)).toEqual([]);
+    const withPage = yield* channelCall("weave_channel_post", {
+      ...page,
+      name: "charts",
+      body: "Chart as text",
+    });
+    expect(withPage.structuredContent).toMatchObject({
+      body: "Chart as text",
+      page: { attachmentId: "page-html", height: 200 },
+    });
+    expect(yield* Ref.get(pages)).toEqual(["page-html"]);
+
     const body = "Report ".repeat(200);
     const posted = yield* channelCall("weave_channel_post", {
       name: "reports",
@@ -266,8 +317,27 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     });
     expect(JSON.stringify(recent.structuredContent)).toContain("[Body truncated.");
     expect(JSON.stringify(recent.structuredContent)).not.toContain(body);
+    const { channelId } = (yield* notifications.pageChannelByName("reports", {})).posts[0]!;
+    for (const answer of ["one", "two", "three", "four", "five"]) {
+      yield* notifications.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId,
+          postId: 1,
+          action: { type: "reply", body: `Answer ${answer}` },
+        },
+        { kind: "user", id: "local-user" },
+      );
+    }
+    const answered = JSON.stringify(
+      (yield* channelCall("weave_channel_read", { name: "reports" })).structuredContent,
+    );
+    expect(answered).toContain("[2 earlier answers left out.");
+    expect(answered).toContain("Answer five");
+    expect(answered).not.toContain("Answer two");
     const full = yield* channelCall("weave_channel_read", { name: "reports", postId: 1 });
     expect(JSON.stringify(full.structuredContent)).toContain(body);
+    expect(JSON.stringify(full.structuredContent)).toContain("Answer one");
 
     const first = yield* notify({ title: "Lands ran from bash", importance: "important" });
     expect(first.isError).not.toBe(true);
@@ -362,7 +432,7 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
-        Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
+        Layer.provideMerge(layerStoredPages),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(NotificationService.layer),
         Layer.provide(

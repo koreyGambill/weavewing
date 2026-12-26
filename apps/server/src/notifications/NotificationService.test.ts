@@ -2000,6 +2000,61 @@ it.effect("holds event posts to each subscribed channel's own hourly limit", () 
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("keeps answers under their post and tells subscribers about each", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const sql = yield* SqlClient.SqlClient;
+    const owner = { kind: "user", id: "local-user" } as const;
+    const first = yield* service.postChannel({ name: "Reports", title: "First" }, owner);
+    const second = yield* service.postChannel({ name: "Reports", title: "Second" }, owner);
+    const { channelId } = first;
+    const revision = service
+      .listChannels()
+      .pipe(
+        Effect.map((channels) => channels.find(({ id }) => id === channelId)?.postsRevision ?? 0),
+      );
+    const before = yield* revision;
+    for (const body of ["Which file?", "The second one."]) {
+      yield* service.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId,
+          postId: first.id,
+          action: { type: "reply", body },
+        },
+        owner,
+      );
+    }
+    assert.isAbove(yield* revision, before);
+    // An answer that no longer decodes is skipped and leaves the rest of the page readable.
+    yield* sql`INSERT INTO channel_replies (notification_id, source_json, body, created_at)
+      SELECT notification_id, '{}', 'Unreadable', created_at FROM channel_replies LIMIT 1`;
+    const { posts } = yield* service.pageChannel({ channelId });
+    assert.deepStrictEqual(
+      posts.map(({ title, replies }) => [
+        title,
+        replies?.map(({ author, body }) => [author, body]),
+      ]),
+      [
+        ["Second", undefined],
+        [
+          "First",
+          [
+            [owner, "Which file?"],
+            [owner, "The second one."],
+          ],
+        ],
+      ],
+    );
+    yield* service.dispatchChannel(
+      { type: "channel.post-action", channelId, postId: first.id, action: { type: "delete" } },
+      owner,
+    );
+    assert.deepStrictEqual(yield* sql`SELECT id FROM channel_replies`, []);
+    assert.strictEqual((yield* service.pageChannel({ channelId })).posts[0]?.id, second.id);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks its posts", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
@@ -2048,6 +2103,14 @@ it.effect("keeps a Post-to-feeds grant to its feeds and hourly rate and marks it
       { feedGrant: grant },
     );
     assert.deepStrictEqual(posted.postedThrough, { kind: "feed-grant", name: "Sam's agents" });
+    const page = { attachmentId: "page-html", height: 200 };
+    const withPage = yield* service
+      .postChannel({ name: "Shared Work", title: "Chart", body: "Chart as text" }, sam, {
+        feedGrant: grant,
+        page,
+      })
+      .pipe(Effect.flip);
+    assert.strictEqual(withPage.reason, "invalid-input");
     // The channel a grant creates takes its slug as its name, not the poster's wording.
     assert.strictEqual(
       (yield* service.listChannels()).find((channel) => channel.slug === "shared-work")?.name,

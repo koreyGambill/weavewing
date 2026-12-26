@@ -192,6 +192,14 @@ export class NotificationService extends Context.Service<
   }
 >()("weave/notifications/NotificationService") {}
 
+interface ReplyRow {
+  readonly id: number;
+  readonly notification_id: string;
+  readonly source_json: string;
+  readonly body: string;
+  readonly created_at: string;
+}
+
 interface Row {
   readonly outcome: string;
   readonly flagged: number;
@@ -969,31 +977,41 @@ const make = Effect.gen(function* () {
     Effect.catch(failChannelStorage("list")),
   );
 
+  // Decoding runs per row under the span for the page.
+  const toReply = Effect.fnUntraced(function* (row: ReplyRow) {
+    const source = yield* decodeSource(row.source_json);
+    if (source.kind !== "report") return null;
+    return yield* decodeReply({
+      id: row.id,
+      author: { kind: source.authorKind, id: source.authorId },
+      body: row.body,
+      createdAt: row.created_at,
+      ...(source.postedThrough === "feed-grant"
+        ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
+        : {}),
+    });
+  });
+
   const repliesFor = Effect.fn("NotificationService.repliesFor")(function* (
     postIds: ReadonlyArray<string>,
   ) {
     const replies = new Map<string, Array<ChannelReply>>();
     if (postIds.length === 0) return replies;
-    const rows = yield* sql<{
-      id: number;
-      notification_id: string;
-      source_json: string;
-      body: string;
-      created_at: string;
-    }>`SELECT * FROM channel_replies WHERE ${sql.in("notification_id", postIds)} ORDER BY id`;
+    const rows =
+      yield* sql<ReplyRow>`SELECT * FROM channel_replies WHERE ${sql.in("notification_id", postIds)} ORDER BY id`;
     for (const row of rows) {
-      const source = yield* decodeSource(row.source_json);
-      if (source.kind !== "report") continue;
-      const reply = yield* decodeReply({
-        id: row.id,
-        author: { kind: source.authorKind, id: source.authorId },
-        body: row.body,
-        createdAt: row.created_at,
-        ...(source.postedThrough === "feed-grant"
-          ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
-          : {}),
-      });
-      replies.set(row.notification_id, [...(replies.get(row.notification_id) ?? []), reply]);
+      const reply = yield* toReply(row).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Skipping a channel answer that does not decode", {
+            id: row.id,
+            errorTag: error._tag,
+          }).pipe(Effect.as(null)),
+        ),
+      );
+      if (reply === null) continue;
+      const answers = replies.get(row.notification_id);
+      if (answers === undefined) replies.set(row.notification_id, [reply]);
+      else answers.push(reply);
     }
     return replies;
   });

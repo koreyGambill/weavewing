@@ -6,6 +6,7 @@ import {
   INDEFINITE_THREAD_SNOOZE_UNTIL,
   type ChannelError,
   ChannelList,
+  type ChannelPost,
   type ChannelPostInput,
   ChannelPostsPage,
   type CommandId,
@@ -272,6 +273,27 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
     );
 });
 
+const LISTED_BODY_CHARS = 1000;
+const LISTED_ANSWERS = 3;
+
+/** A post as a list shows it: the start of a long body and the last answers, saying what is left out. */
+const excerpt = (post: ChannelPost): ChannelPost => {
+  const characters = Array.from(post.body);
+  const answers = post.replies ?? [];
+  const body =
+    characters.length <= LISTED_BODY_CHARS
+      ? post.body
+      : `${characters.slice(0, LISTED_BODY_CHARS).join("")}\n[Body truncated. Read this post by ID for the full report.]`;
+  const omitted = answers.length - LISTED_ANSWERS;
+  return omitted <= 0
+    ? { ...post, body }
+    : {
+        ...post,
+        body: `${body}\n[${omitted} earlier answers left out. Read this post by ID for all of them.]`,
+        replies: answers.slice(-LISTED_ANSWERS),
+      };
+};
+
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   weave_context_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
@@ -353,18 +375,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(channelFailure));
       const json = yield* encodeChannelPage({
         ...page,
-        posts: page.posts.map((post) => {
-          if (input.postId !== undefined || post.body.length <= 1000) return post;
-          const characters = Array.from(post.body);
-          return characters.length <= 1000
-            ? post
-            : {
-                ...post,
-                body:
-                  characters.slice(0, 1000).join("") +
-                  "\n[Body truncated. Read this post by ID for the full report.]",
-              };
-        }),
+        posts: page.posts.map((post) => (input.postId === undefined ? excerpt(post) : post)),
       }).pipe(Effect.mapError(unavailable));
       return { reports: frameChannelReports(json, yield* random.uuidV4()) };
     }),
