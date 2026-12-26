@@ -128,6 +128,14 @@ it("counts what waits in an arc by question, on finished goals and in a closed a
   }
 });
 
+it("says what a goal marked as needing you needs", () => {
+  const asking = group(2, 1, { status: "needs_you", statusReason: "Pick a provider" });
+  expect(viewsOf([group(1, null), asking])[0]!.lines[0]).toMatchObject({
+    note: { kind: "ask", asks: [], need: "Pick a provider" },
+    statusText: "Needs you: Pick a provider",
+  });
+});
+
 it("leads to every question that still waits, also deep under finished goals, and to no other", () => {
   const groups = [
     group(1, null),

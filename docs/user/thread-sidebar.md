@@ -501,8 +501,8 @@ needs no arc.
 **Work → Arc** lists every arc under the same heading as in the sidebar. Choose one to unfold its
 unfinished goals and read how it is going. Choose it again to fold it. Goals keep their recorded order
 when their status changes, and the finished ones wait behind a line that counts them. A goal that needs
-you shows its question under its name, with a count of any others. A blocked or paused goal shows why,
-and one with a failed check names the check in red.
+you shows its question under its name, with a count of any others, or what its agent says it needs. A
+blocked or paused goal shows why, and one with a failed check names the check in red.
 
 A question stays in the list until it is answered, also on a finished goal and in a closed arc. A plus
 sign after an arc's number means that there may be more, because a thread there cannot be read.

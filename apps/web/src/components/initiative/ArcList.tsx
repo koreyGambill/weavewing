@@ -109,7 +109,7 @@ export const ArcBranch = memo(function ArcBranch({
         onPress={() => onArc(section)}
         note={
           open && own.length > 0 ? (
-            <NoteLine note={{ kind: "ask", asks: own }} detailed={detailed} />
+            <NoteLine note={{ kind: "ask", asks: own, need: null }} detailed={detailed} />
           ) : (
             stop && <NoteLine note={{ kind: "halted", text: stop.text }} detailed={detailed} />
           )
@@ -324,7 +324,7 @@ function GoalLine({
 
 /** What sets a goal or an arc apart, as a thread's row in the sidebar says it. */
 function NoteLine({ note, detailed }: { note: GoalNote; detailed: boolean }) {
-  if (note.kind === "ask") return <AskNote asks={note.asks} detailed={detailed} />;
+  if (note.kind === "ask") return <AskNote {...note} detailed={detailed} />;
   if (note.kind === "failed")
     return (
       <ToldLine text={`Check failed: ${note.text}`}>
@@ -342,9 +342,11 @@ function NoteLine({ note, detailed }: { note: GoalNote; detailed: boolean }) {
 
 function AskNote({
   asks: [ask, ...rest],
+  need,
   detailed,
 }: {
   asks: readonly GoalAsk[];
+  need: string | null;
   detailed: boolean;
 }) {
   const open = useOpenAsk();
@@ -353,7 +355,7 @@ function AskNote({
   const { workspace } = useThreadQuestionsWorkspace(question ? ask.thread : null, question);
   const text = ask
     ? goalAskDetail(ask, workspace?.questions).text
-    : "Marked as needing you, without saying why";
+    : (need ?? "Marked as needing you, without saying why");
   return (
     <ToldLine text={text}>
       <SidebarNeedLine

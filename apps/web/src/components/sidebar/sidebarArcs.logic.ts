@@ -926,8 +926,8 @@ export function sidebarArcDetails(input: {
     ...input.needs.map(
       ({ title, need }) => `${title}: ${need.text}${need.more > 0 ? ` (+${need.more})` : ""}`,
     ),
-    ...input.goals.flatMap(({ name, status }) =>
-      status === "needs_you" ? [`${name}: needs you`] : [],
+    ...input.goals.flatMap((goal) =>
+      goal.status === "needs_you" ? [`${goal.name}: ${goal.statusReason ?? "needs you"}`] : [],
     ),
     ...input.goals.flatMap((goal) =>
       goal.status === "blocked" ? [`${goal.name}: ${goal.statusReason ?? "blocked"}`] : [],

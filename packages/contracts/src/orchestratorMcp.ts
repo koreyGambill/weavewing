@@ -1021,7 +1021,7 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     reason: Schema.optionalKey(
       GoalStatusReason.annotate({
         description:
-          "Required for a paused or blocked goal: what it waits on or why it stopped. Omit for other statuses and for arcs.",
+          "Required for a paused or blocked goal: what it waits on or why it stopped. With needs_you: what you need from the user. With dropped: why. Omit otherwise and for arcs.",
       }),
     ),
     waitsForGoalId: Schema.optionalKey(

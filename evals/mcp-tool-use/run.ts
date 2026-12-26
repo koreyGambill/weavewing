@@ -3384,8 +3384,12 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
           state.notes = args.notes;
           break;
         case "set_status":
-          if ((args.status === "paused" || args.status === "blocked") && args.reason === undefined)
-            return failed("A paused or blocked goal needs a reason.");
+          if (
+            args.reason === undefined
+              ? Contracts.goalStatusNeedsReason(args.status)
+              : !Contracts.goalStatusTakesReason(args.status)
+          )
+            return failed(new Contracts.GroupError({ reason: "invalid-status-reason" }).message);
           state.status = args.status;
           state.statusReason = args.reason;
           break;

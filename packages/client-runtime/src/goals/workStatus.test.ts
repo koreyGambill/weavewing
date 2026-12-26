@@ -29,6 +29,7 @@ describe("a goal's status", () => {
   const standing = (
     status: "active" | "blocked" | "paused" | "needs_you" | "done" | "dropped" | null,
     states: readonly AssignmentState[] = [],
+    statusReason?: string,
   ) => {
     const assignments = states.map((state, index) => ({
       relation: "member" as const,
@@ -39,11 +40,7 @@ describe("a goal's status", () => {
       live: {},
     }));
     const row = {
-      goal: {
-        status,
-        statusReason: status === "blocked" ? "Waits for the app store" : undefined,
-        homeProject: { environmentId },
-      },
+      goal: { status, statusReason, homeProject: { environmentId } },
       status: { kind: status === "needs_you" ? "marked" : "open", count: 0 },
       requests: [],
       assignments,
@@ -61,13 +58,18 @@ describe("a goal's status", () => {
     [null, ["running"], "working", "Working: 1 running"],
     ["active", ["needs input"], "needs you", "Needs you: a thread waits for your answer"],
     ["needs_you", [], "needs you", "Needs you, without saying why"],
-    ["blocked", ["running"], "blocked", "Blocked: Waits for the app store"],
+    ["needs_you", [], "needs you", "Needs you: Pick a provider", "Pick a provider"],
+    ["blocked", ["running"], "blocked", "Blocked: Waits for the store", "Waits for the store"],
     ["paused", [], "paused", "Paused"],
     ["done", ["running"], "done", "Done"],
     ["dropped", [], "dropped", "Dropped"],
-  ] as const)("recorded %s with threads %j reads %s", (recorded, states, mark, text) => {
-    expect(standing(recorded, states)).toEqual([mark, text]);
-  });
+    ["dropped", [], "dropped", "Dropped: Nobody uses it", "Nobody uses it"],
+  ] as const)(
+    "recorded %s with threads %j reads %s",
+    (recorded, states, mark, text, reason?: string) => {
+      expect(standing(recorded, states, reason)).toEqual([mark, text]);
+    },
+  );
 });
 
 describe("a thread's status", () => {

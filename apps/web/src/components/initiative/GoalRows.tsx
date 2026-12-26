@@ -37,6 +37,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import {
   goalCheckedAt,
+  goalNeed,
   goalReason,
   goalStale,
   goalStatusLabel,
@@ -641,7 +642,11 @@ export function GoalRow({
                       No longer holds
                     </Badge>
                   )}
-                  <GoalRequestSummary {...{ status, asks, doubts }} onOpen={openAsk} />
+                  <GoalRequestSummary
+                    {...{ status, asks, doubts }}
+                    need={goalNeed(goal)}
+                    onOpen={openAsk}
+                  />
                   {!hideSummary && (
                     <Tooltip>
                       <TooltipTrigger

@@ -80,6 +80,16 @@ export function goalReason(goal: Pick<Group, "status" | "statusReason">) {
     : null;
 }
 
+/** That a goal was dropped, and why when it says so. */
+export function goalDropText(goal: Pick<Group, "statusReason">) {
+  return goal.statusReason ? `Dropped: ${goal.statusReason}` : "Dropped";
+}
+
+/** What a goal marked as needing the user says it needs from them; null when it says nothing. */
+export function goalNeed(goal: Pick<Group, "status" | "statusReason">) {
+  return goal.status === "needs_you" ? (goal.statusReason ?? null) : null;
+}
+
 /** A goal's recorded status in words; null when it has none. */
 export function goalStatusLabel(status: string | null) {
   return status === null ? null : status.replaceAll("_", " ");

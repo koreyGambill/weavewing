@@ -1,4 +1,5 @@
 import {
+  goalStatusTakesReason,
   THREAD_QUESTION_LIST_LIMIT,
   GroupMembershipRelation,
   ListLink,
@@ -224,12 +225,11 @@ export const briefContextMap = (
     .filter(({ id }) => listable(id))
     .toSorted((a, b) => a.id.localeCompare(b.id))
     .map(({ id, name, status, statusReason, notes, trackerLinks, kind, lead, relation }) => {
-      const detail =
-        status === "paused" || status === "blocked"
-          ? statusReason
-          : status === "done"
-            ? notes.trim()
-            : undefined;
+      const detail = goalStatusTakesReason(status)
+        ? statusReason
+        : status === "done"
+          ? notes.trim()
+          : undefined;
       return {
         id,
         name: clip(name),
