@@ -100,6 +100,7 @@ export function ApprovalCard({
   const [discussNote, setDiscussNote] = useState<string | null>(null);
   // Remounting the form after a refused Discuss puts focus back in the note, which autofocuses.
   const [discussAttempt, setDiscussAttempt] = useState(0);
+  const buttonsRef = useRef<HTMLDivElement>(null);
   // The form replaces the buttons, so closing it hands focus back to Discuss once it remounts.
   const refocusDiscuss = useRef(false);
   const discussButton = (node: HTMLButtonElement | null) => {
@@ -121,6 +122,7 @@ export function ApprovalCard({
   const optionButton = (option: ProviderApprovalOption, primary = false) => (
     <HelpButton
       key={option.decision}
+      hintBelow={buttonsRef}
       help={approvalAnswerHelp(option) ?? option.label}
       aria-description={option.warning || option.allows ? approvalAnswerHelp(option) : undefined}
       size="sm-multiline"
@@ -216,11 +218,12 @@ export function ApprovalCard({
           }}
         />
       ) : answerable ? (
-        <div className="flex flex-wrap items-center gap-1">
+        <div ref={buttonsRef} className="flex flex-wrap items-center gap-1">
           {approve ? optionButton(approve, true) : null}
           {approval.supportsDiscuss ? (
             <HelpButton
               help={APPROVAL_DISCUSS_HELP}
+              hintBelow={buttonsRef}
               size="sm-multiline"
               ref={discussButton}
               disabled={blocked}

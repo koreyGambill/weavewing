@@ -6,7 +6,7 @@ import {
 } from "@weave/client-runtime/state/waiting-item-references";
 import { userTurnAgeLabel, type MessageId } from "@weave/contracts";
 import { CornerDownRightIcon } from "lucide-react";
-import { use, useId, useState, type ReactNode, type Ref } from "react";
+import { use, useId, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
@@ -20,15 +20,21 @@ import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { CardIdLabel, type CardIdFacts } from "./CardIdLabel";
 
-/** A card button with its hint on hover and focus; the hint stays reachable while disabled. */
+/**
+ * A card button with its hint on hover and focus; the hint stays reachable while disabled. With
+ * `hintBelow` the hint opens under that element and never above the button, where it would cover
+ * what the button is about.
+ */
 export function HelpButton({
   help,
   children,
   variant = "contrast-outline",
   size = "xs",
+  hintBelow,
   ...props
 }: {
   readonly help: string;
+  readonly hintBelow?: RefObject<HTMLElement | null>;
   readonly children: ReactNode;
 } & Pick<
   Parameters<typeof Button>[0],
@@ -41,15 +47,39 @@ export function HelpButton({
   | "aria-description"
   | "ref"
 >) {
+  const triggerRef = useRef<HTMLSpanElement>(null);
+  const underButtons = () => {
+    const button = triggerRef.current;
+    if (!button) return null;
+    return {
+      contextElement: button,
+      getBoundingClientRect: () => {
+        const { x, y, width } = button.getBoundingClientRect();
+        const bottom = hintBelow?.current?.getBoundingClientRect().bottom ?? y;
+        return new DOMRect(x, y, width, bottom - y);
+      },
+    };
+  };
   return (
     <Tooltip>
       {/* A span keeps the hint reachable while the button is disabled. */}
-      <TooltipTrigger render={<span className="inline-flex max-w-full [&>button]:max-w-full" />}>
+      <TooltipTrigger
+        render={<span ref={triggerRef} className="inline-flex max-w-full [&>button]:max-w-full" />}
+      >
         <Button size={size} variant={variant} {...props}>
           {children}
         </Button>
       </TooltipTrigger>
-      <TooltipPopup side="top" className="max-w-72">
+      <TooltipPopup
+        className="max-w-72"
+        {...(hintBelow
+          ? {
+              side: "bottom",
+              anchor: underButtons,
+              collisionAvoidance: { side: "none", align: "shift", fallbackAxisSide: "none" },
+            }
+          : {})}
+      >
         {help}
       </TooltipPopup>
     </Tooltip>

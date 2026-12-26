@@ -6,7 +6,7 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import type { PendingApproval } from "../../session-logic";
 import { ApprovalCard, ApprovalStatusBadge } from "./ApprovalCard";
 
@@ -93,4 +93,42 @@ it("claims nothing about always allowing where the provider does not say", async
     .element(screen.getByRole("button", { name: "Always allow this session" }))
     .toBeVisible();
   expect(document.body.textContent).not.toContain("Lasts until");
+});
+
+it.each([
+  { place: "in a wide window", width: 1440, style: { top: 300 } },
+  { place: "on a phone, where the buttons wrap", width: 390, style: { top: 300 } },
+  { place: "without room below", width: 390, style: { bottom: 0 } },
+])("keeps the command readable $place while a button's hint is open", async ({ width, style }) => {
+  await page.viewport(width, 700);
+  await using screen = await render(
+    <div className="absolute inset-x-0" style={style}>
+      <ApprovalCard approval={approval} status="waiting" onRespond={async () => undefined} />
+    </div>,
+  );
+  const command = screen.getByLabelText("Command", { exact: true }).element();
+  const buttons = screen.getByRole("button").elements() as HTMLElement[];
+  const hints = [
+    "Let the agent do this once",
+    "Ask the agent",
+    "Refuse it",
+    "Always allow",
+    "Cancel",
+  ];
+  expect(buttons).toHaveLength(hints.length);
+  const lowest = Math.max(...buttons.map((button) => button.getBoundingClientRect().bottom));
+  expect(command.getBoundingClientRect().bottom).toBeLessThan(lowest);
+  await act(() => (command as HTMLElement).focus());
+  for (const [index, button] of buttons.entries()) {
+    await userEvent.keyboard("{Tab}");
+    await expect.element(page.elementLocator(button)).toHaveFocus();
+    await expect
+      .poll(() => {
+        const popup = [...document.querySelectorAll("[data-slot=tooltip-popup]")].find((element) =>
+          element.textContent?.startsWith(hints[index]!),
+        );
+        return popup?.getBoundingClientRect().top ?? -1;
+      })
+      .toBeGreaterThanOrEqual(lowest);
+  }
 });
