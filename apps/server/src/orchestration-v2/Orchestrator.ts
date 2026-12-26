@@ -815,23 +815,50 @@ function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs"
 }
 
 /**
+ * Whether a notification brings news of other threads, goals or pull requests. The thread may have
+ * been done for hours by then, unlike one that waits for its own background work or helpers.
+ */
+function isNewsFromOutside(
+  message: Pick<OrchestrationV2ConversationMessage, "notification" | "origin">,
+): boolean {
+  switch (message.notification?.source.kind) {
+    case undefined:
+    case "delegated_task":
+    case "subagent":
+    case "command":
+    case "background_task":
+    case "system":
+      return false;
+    case "monitor":
+      // A provider's own monitor wakes the thread as its other background work does.
+      return !(
+        message.origin?.kind === "system" && message.origin.event === "background task continuation"
+      );
+    default:
+      return true;
+  }
+}
+
+/**
  * Stamp at wake start; queued prompts lack start times and delegated results jump the queue.
- * Auto-drained agent messages continue active work; explicit queue starts reset it.
+ * Auto-drained agent messages and outside news continue active work; explicit queue starts reset it.
  */
 function wakeWorkStartedAt(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents">,
   trigger: Pick<
     OrchestrationV2ConversationMessage,
-    "createdBy" | "creationSource" | "senderThreadId"
+    "createdBy" | "creationSource" | "senderThreadId" | "notification" | "origin"
   > & {
-    readonly notification?: unknown;
     readonly delegatedCompletion?: unknown;
     readonly restartContinuationOfRunId?: RunId | undefined;
   },
   delivery: "immediate" | "automatic-queue" | "explicit-queue" = "immediate",
 ): Pick<OrchestrationV2Run, "workStartedAt"> {
+  const continuesByItself =
+    trigger.notification !== undefined &&
+    (delivery === "automatic-queue" || !isNewsFromOutside(trigger));
   if (
-    trigger.notification === undefined &&
+    !continuesByItself &&
     trigger.delegatedCompletion === undefined &&
     trigger.restartContinuationOfRunId === undefined &&
     !(
@@ -3960,6 +3987,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             creationSource: queuedMessage.creationSource,
             senderThreadId: queuedMessage.senderThreadId,
             notification: queuedMessage.notification,
+            origin: queuedMessage.origin,
             delegatedCompletion: queuedMessage.delegatedCompletion,
             restartContinuationOfRunId: queuedRun.restartContinuationOfRunId,
           },
