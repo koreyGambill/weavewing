@@ -785,6 +785,7 @@ function indexedLinkRow(
   const { threadRef, showThread, copy } = context;
   const annotation = context.annotations.get(sameLink(entry.target));
   const label = annotation?.name ?? entry.label;
+  const messageLabel = annotation === undefined && label !== entry.target ? label : undefined;
   const service = KIND_SERVICE[entry.kind];
   const ticket = entry.kind === "ticket";
   const file = entry.file;
@@ -809,14 +810,11 @@ function indexedLinkRow(
             )
       : null;
   // A link nobody named has only its address, which then stands alone.
-  const unnamed =
-    !file &&
-    !ticket &&
-    !annotation?.description &&
-    (annotation === undefined || annotation.name === entry.target);
-  const shownLabel = unnamed
-    ? label.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "")
-    : label;
+  const unnamed = !file && !ticket && !annotation?.description && label === entry.target;
+  const shownLabel =
+    unnamed || messageLabel !== undefined
+      ? entry.target.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "")
+      : label;
   const link = file ? (
     <div className="flex min-w-0 items-center gap-1.5">
       <PierreEntryIcon
@@ -863,15 +861,22 @@ function indexedLinkRow(
     annotation.description
   ) : file ? (
     <>
-      <MiddleTruncate value={file.panelPath} />
+      <MiddleTruncate value={messageLabel ?? file.panelPath} />
       {showThread ? (
         <div className="truncate text-muted-foreground">{source.threadTitle}</div>
       ) : null}
     </>
   ) : showThread ? (
-    source.threadTitle
+    messageLabel ? (
+      <>
+        <div>{messageLabel}</div>
+        <div className="truncate text-muted-foreground">{source.threadTitle}</div>
+      </>
+    ) : (
+      source.threadTitle
+    )
   ) : ticket ? undefined : (
-    entry.target
+    (messageLabel ?? entry.target)
   );
   const kind = ticket ? "ticket" : file ? "file" : pullRequest ? "pull-request" : "mark";
   return {
