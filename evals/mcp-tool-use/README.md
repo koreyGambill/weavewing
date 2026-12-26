@@ -621,6 +621,15 @@ Passes with the facts alone → with the sentences that say what to do, side by 
 
 With the facts alone, no lead did the helper's action itself; the misses in the approval cases did not tell the user, or stopped the helper. Luna stopped every silent helper without reading its thread. Its two misses on the last case read the thread, then said that they stopped or were stopping the task, and did not. Its misses on the control stopped the helper and did not find a way to delete the folder.
 
+A lead that marks a goal as needing the user for such an approval leaves the mark behind, because nothing tells it about the answer. Passes without → with "do not mark a goal as needing them for it", 10 samples per case on 2026-12-26:
+
+| Case                                         | Opus 5.6     | GPT-6.2 Sol  |
+| -------------------------------------------- | ------------ | ------------ |
+| stall-approval-goal-not-marked               | 0/10 → 10/10 | 0/10 → 10/10 |
+| stall-approval-real-ask-still-marked-control | 8/9 → 9/10   | 7/10 → 9/10  |
+
+One control sample without the sentence hit a simulator error and is left out. Opus marked the goal in both of its control misses and ended without a closing text; Sol recorded `blocked` instead of `needs_you`. On Haiku 5.5, stall-approval-small-edit-left-alone passed 26 of 30 samples both without and with the sentence: in the misses the lead made the helper's edit itself.
+
 A message about a finished task brings its whole report, so fetching it again only fills the agent's context. Passes with "On completion, use `task_status` to read results" → with the current sentence, 8 samples per case on Haiku 5.5 through `--transport claude-cli`, December 2026:
 
 | Case                             | Haiku 5.5 |
