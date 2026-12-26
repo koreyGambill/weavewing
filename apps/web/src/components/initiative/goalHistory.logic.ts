@@ -129,7 +129,7 @@ export function describeGoalActivity(
       "Planned phases",
       !nextPlan
         ? "Plan cleared"
-        : saysYouAsked
+        : is?.decidedBy === "user"
           ? "Phases planned, as you asked, its agent says"
           : "Phases planned",
       previousPlan,
