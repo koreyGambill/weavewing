@@ -2891,6 +2891,13 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   blocking: Schema.optional(Schema.Boolean),
   /** Secret and link cards: only the user can answer them, never a coordinating agent. */
   userOnly: Schema.optional(Schema.Boolean),
+  /**
+   * What it asks, in one short line: an approval's purpose, or else its command, or the first
+   * question. Absent for secret and link cards, when nothing was given and from older servers.
+   */
+  action: Schema.optional(Schema.String),
+  /** The questions it asks beyond the first; absent when there are none. */
+  moreQuestions: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;

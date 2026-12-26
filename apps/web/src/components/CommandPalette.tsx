@@ -236,6 +236,7 @@ import { openChannels } from "./channels/channelNavigation";
 import { openWaitingView } from "./waiting/threadList/WaitingOnYouRow";
 import { openThreadInstructions } from "./decisions/decisionReveal";
 import { openWaitingTile } from "./questions/openThreadQuestions";
+import { goToNextWaiting } from "./waiting/threadList/nextWaitingCommand";
 import { openWaitingList } from "./waiting/threadList/waitingListCommand";
 import { waitingThreadsAtom } from "./waiting/threadList/waitingOnYou";
 import {
@@ -2469,6 +2470,18 @@ function OpenCommandPaletteDialog(props: {
     run: async () => {
       openConnectWizard();
       await navigate({ to: "/settings/connections" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:next-waiting",
+    title: "Go to next thread that needs you",
+    searchTerms: ["next", "waiting", "needs you", "approval", "question", "task", "inbox"],
+    icon: <HourglassIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "waiting.next",
+    run: async () => {
+      if (!goToNextWaiting()) openWaitingView();
     },
   });
 

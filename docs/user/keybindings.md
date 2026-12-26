@@ -151,6 +151,12 @@ composer as a thread chip.
 the sidebar's View menu to keep each thread in the same place. `mod+arrowup` and `mod+arrowdown`
 leave terminal input alone.
 
+`F8` opens the next thread that needs you: one with an approval, a question, a task or an unseen
+failure. It follows the sidebar's order, starts over at the end, and looks into closed groups, but
+skips what you snoozed or settled. When nothing needs you, it says so. On a Mac whose top row
+controls the brightness and sound, press `Fn+F8`. Change it under **Next Thread That Needs You** in
+Keybindings, or choose **Go to next thread that needs you** in the command palette.
+
 ## Find in a diff
 
 Click into a diff in the Diff panel or a pull request's Code tab, then press
