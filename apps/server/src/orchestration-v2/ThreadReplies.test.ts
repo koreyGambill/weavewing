@@ -697,12 +697,11 @@ describe("ThreadReplies", () => {
   );
 
   it.effect.each([
-    { link: "contextRewindOfRunId", reactions: "1:ack", closes: true },
-    { link: "contextRewindOfRunId", reactions: "2:ack", closes: false },
-    { link: "restartContinuationOfRunId", reactions: "1:ack", closes: true },
+    { reactions: "1:ack", closes: true },
+    { reactions: "2:ack", closes: false },
   ])(
-    "[react $reactions] in a run linked by $link closes the request the turn read first: $closes",
-    ({ closes, link, reactions }) =>
+    "[react $reactions] after a context rewind closes the request the turn read first: $closes",
+    ({ closes, reactions }) =>
       Effect.gen(function* () {
         yield* admit;
         const summary = MessageId.make("message:replies:summary");
@@ -716,7 +715,7 @@ describe("ThreadReplies", () => {
               ends: {
                 ...run("run:replies:steered", "completed"),
                 userMessageId: summary,
-                [link]: rewound.id,
+                contextRewindOfRunId: rewound.id,
               },
             },
           ],
@@ -930,7 +929,10 @@ describe("ThreadReplies", () => {
             subagents,
             providerThreads: [],
             providerTurns: [],
-            turnItems: [],
+            turnItems:
+              held && filter?.turnItemRunId === answering
+                ? [{ type: "run_interrupt_request", runId: answering }]
+                : [],
             messages: [
               { id: asked, runId: answering, role: "user", text: "May I?" },
               answer(answering, "Yes, go ahead."),

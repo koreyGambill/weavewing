@@ -451,7 +451,14 @@ export class ThreadManagementContextRewindError extends Schema.TaggedError<Threa
   {
     threadId: ThreadId,
     reason: Schema.Union([
-      Schema.Literals(["unsupported", "unavailable", "failed", "queued", "delegated_work"]),
+      Schema.Literals([
+        "unsupported",
+        "unavailable",
+        "failed",
+        "queued",
+        "delegated_work",
+        "restarted",
+      ]),
       ProviderAdapterContextRewindRefusal,
     ]),
     cause: Schema.optional(Schema.Defect()),
@@ -467,6 +474,8 @@ export class ThreadManagementContextRewindError extends Schema.TaggedError<Threa
         return "The rewind failed. Nothing was removed; carry on with the task.";
       case "delegated_work":
         return "Tasks you delegated are still running, and a rewind would drop your record of them. Nothing was removed; carry on, and rewind once they have reported back.";
+      case "restarted":
+        return "This turn goes on after a restart, and a rewind could give a message's number to another one. Nothing was removed; carry on with the task.";
       case "queued":
         return "A message is already queued to run after this turn, so a rewind could not continue straight from your summary. Nothing was removed; carry on with the task.";
       default:
@@ -1323,13 +1332,22 @@ const make = Effect.gen(function* () {
           runId: selectedRun.id,
         });
       const latest = latestContinuation(records.runs, original);
-      // Stop between a context rewind and its continuation holds the continuation, so the turn
-      // stopped there, even if the user resumes the queue later.
+      // Stop between a context rewind and its continuation holds the continuation and records the
+      // stop on the run that rewound, so the turn ended there. Held for another reason, it waits.
+      const rewoundRunId = latest.contextRewindOfRunId;
       const stopped =
         latest.id !== original.id &&
-        latest.contextRewindOfRunId !== undefined &&
+        rewoundRunId !== undefined &&
         latest.status === "queued" &&
-        latest.queueHeld === true;
+        latest.queueHeld === true &&
+        (yield* orchestrator
+          .getThreadRecords(input.threadId, ["turnItems"], {
+            turnItemRunId: rewoundRunId,
+            turnItemTypes: ["run_interrupt_request"],
+          })
+          .pipe(Effect.mapError(loadError))).turnItems.some(
+          (item) => item.runId === rewoundRunId && item.type === "run_interrupt_request",
+        );
       const run = stopped ? { ...latest, status: "interrupted" as const } : latest;
       awaitedRunId = stopped ? original.id : run.id;
       const continuationPending =
@@ -2064,6 +2082,13 @@ const make = Effect.gen(function* () {
     if (runtime.value.rewindContext === undefined) return yield* fail("unsupported");
     // The continuation queues behind these, and a run that starts first moves past the cut.
     if (records.runs.some((run) => run.status === "queued")) return yield* fail("queued");
+    // The conversation still holds the numbers from before the restart, which the run does not know.
+    if (
+      input.wholeTurn === true &&
+      latestActiveRun(records)?.restartContinuationOfRunId !== undefined
+    ) {
+      return yield* fail("restarted");
+    }
     // A whole-turn rewind drops the agent's record of tasks it delegated that are still working.
     // A partial one keeps the turn, and its tool tells the agent to name them in the summary.
     if (

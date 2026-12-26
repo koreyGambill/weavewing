@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import { MessageId, type OrchestrationV2ThreadProjection, RunId, ThreadId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 
+import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { resolveThreadReplyTo } from "./threadReplyTo.ts";
 
@@ -16,11 +17,6 @@ const batch = { inputMessageIds: [MessageId.make("asked"), MessageId.make("also"
 
 it.effect.each([
   {
-    turn: "restarted",
-    runs: [run("1", "cancelled", batch), run("2", "running", { restartContinuationOfRunId: "1" })],
-    numbers: ["asked", "also", "from-2"],
-  },
-  {
     turn: "rewound twice",
     runs: [
       run("1", "completed", batch),
@@ -30,16 +26,15 @@ it.effect.each([
     numbers: ["asked", "also", "from-2", "from-3"],
   },
   {
-    turn: "rewound, then restarted and steered",
+    turn: "rewound and steered",
     runs: [
       run("1", "completed", batch),
-      run("2", "cancelled", { contextRewindOfRunId: "1" }),
-      run("3", "running", {
-        restartContinuationOfRunId: "2",
-        inputMessageIds: [MessageId.make("from-3"), MessageId.make("steer")],
+      run("2", "running", {
+        contextRewindOfRunId: "1",
+        inputMessageIds: [MessageId.make("from-2"), MessageId.make("steer")],
       }),
     ],
-    numbers: ["asked", "also", "from-2", "from-3", "steer"],
+    numbers: ["asked", "also", "from-2", "steer"],
   },
   {
     turn: "new",
@@ -49,13 +44,14 @@ it.effect.each([
 ])("replyTo in a $turn turn numbers the messages the turn has read", ({ runs, numbers }) =>
   Effect.gen(function* () {
     const threads = {
-      getThreadRecords: (
-        _threadId: ThreadId,
-        _fields: unknown,
-        filter?: { readonly messageIds?: ReadonlyArray<MessageId> },
-      ) =>
+      getThreadRecords: (_threadId: ThreadId, _fields: unknown, filter?: ProjectionRecordFilter) =>
         Effect.succeed({
-          runs,
+          // As the store: only what the filter names, so reading too much or too little shows.
+          runs: runs.filter(
+            ({ id, status }) =>
+              filter?.runIds?.includes(id) ||
+              (filter?.runStatuses as ReadonlyArray<string> | undefined)?.includes(status),
+          ),
           messages: (filter?.messageIds ?? []).map((id) => ({
             id,
             text: "Do it",

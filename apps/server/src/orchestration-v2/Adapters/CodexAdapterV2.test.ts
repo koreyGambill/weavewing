@@ -35,6 +35,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  type TurnOrigin,
   ThreadRecordError,
   TurnItemId,
   type ServerProviderModel,
@@ -14126,7 +14127,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             providerThread: harness.providerThread,
             deliver,
           }).pipe(Effect.result);
-        const steer = (text: string) =>
+        const steer = (text: string, origin?: TurnOrigin) =>
           harness.runtime
             .steerTurn({
               threadId: harness.threadId,
@@ -14136,6 +14137,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               message: {
                 ...turnInput.message,
                 messageId: MessageId.make(`steer-${text}`),
+                ...(origin === undefined ? {} : { origin }),
                 text,
               },
             })
@@ -14381,31 +14383,48 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       }).pipe(Effect.scoped, Effect.provide(layer)),
     );
 
-    it.effect("refuses to rewind a turn that a numbered message steered", () =>
-      Effect.gen(function* () {
-        const text = `<weave_origin n="2" from="thread" title="Lead">An agent, not the user.</weave_origin>\n\n${steered}`;
-        const { rewind, steer, delivered, awaitItem } = yield* runRewind({
-          scenario: "codex-context-rewind-numbered-steer",
-          entries: [
-            ...preamble(),
-            lookup(70_000),
-            ...exchange(
-              4,
-              "turn/steer",
-              {
-                threadId: rewindThread,
-                expectedTurnId: rewindTurn,
-                input: [{ type: "text", text }],
-              },
-              { turnId: rewindTurn },
-            ),
-          ],
-        });
-        yield* awaitItem("lookup");
-        assert.isTrue(Result.isSuccess(yield* steer(text)));
-        assert.equal(refusalOf(yield* rewind()), "numbered_steer");
-        assert.isEmpty(delivered);
-      }).pipe(Effect.scoped, Effect.provide(layer)),
+    it.effect.each([
+      {
+        from: "an agent",
+        origin: {
+          kind: "thread",
+          event: "message",
+          threadId: ThreadId.make("thread:lead"),
+          environmentId: EnvironmentId.make("environment:lead"),
+          title: "Lead",
+        },
+        refusal: "numbered_steer",
+      },
+      { from: "the user", origin: { kind: "user" }, refusal: undefined },
+    ] as const)(
+      "decides by the sender whether a steer that opens like a header has a number ($from)",
+      ({ origin, refusal }) =>
+        Effect.gen(function* () {
+          const text = `<weave_origin n="2" from="thread" title="Lead">An agent, not the user.</weave_origin>\n\n${steered}`;
+          const { rewind, steer, awaitItem } = yield* runRewind({
+            scenario: `codex-context-rewind-steer-from-${origin.kind}`,
+            entries: [
+              ...preamble(),
+              lookup(70_000),
+              ...exchange(
+                4,
+                "turn/steer",
+                {
+                  threadId: rewindThread,
+                  expectedTurnId: rewindTurn,
+                  input: [{ type: "text", text }],
+                },
+                { turnId: rewindTurn },
+              ),
+              ...(refusal === undefined
+                ? [...terminalsList(5), ...historyRead(6, "paginated")]
+                : []),
+            ],
+          });
+          yield* awaitItem("lookup");
+          assert.isTrue(Result.isSuccess(yield* steer(text, origin)));
+          assert.equal(refusalOf(yield* rewind()), refusal);
+        }).pipe(Effect.scoped, Effect.provide(layer)),
     );
 
     it.effect("refuses to rewind a turn that did not start from a message of its own", () =>
