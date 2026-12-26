@@ -8059,6 +8059,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly modelSelection: ModelSelection;
     readonly targetRunId: OrchestrationV2Run["id"];
     readonly messageId: OrchestrationV2ConversationMessage["id"];
+    readonly writtenAt?: DateTime.Utc;
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly context?: import("@weave/contracts").OrchestrationMessageContext | undefined;
@@ -8225,7 +8226,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
           streaming: false,
-          createdAt: now,
+          createdAt: input.writtenAt ?? now,
           updatedAt: now,
         };
         const turnItem: OrchestrationV2TurnItem = {
@@ -14593,6 +14594,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modelSelection,
       targetRunId: command.targetRunId,
       messageId: queuedMessage.id,
+      writtenAt: queuedMessage.createdAt,
       text: queuedMessage.text,
       attachments: queuedMessage.attachments,
       ...(queuedMessage.context ? { context: queuedMessage.context } : {}),

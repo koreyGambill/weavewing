@@ -4457,6 +4457,7 @@ describe("question cards of a turn", () => {
       answeredBy: "agent",
       answer: submitted("Use it for all checks"),
       settledFromMessageId: MessageId.make("agent-source"),
+      correctionSourceHasAttachments: true,
     };
     const reopened: ThreadQuestion = { ...askedQuestion, id: "Q3" };
     const resubmitted: ThreadQuestion = {
@@ -4530,7 +4531,8 @@ describe("question cards of a turn", () => {
       .getByRole("paragraph")
       .filter({ hasText: /^Use it for all checks$/ });
     await expect.element(currentAnswer).toBeVisible();
-    await card.getByRole("button", { name: "Show your correction" }).click();
+    await expect.element(card.getByText("Source includes attachments or context")).toBeVisible();
+    await card.getByRole("button", { name: "Show source message" }).click();
     await vi.waitFor(() =>
       expect(
         screen.container.querySelector("[data-reference-marked]")?.closest("[data-message-id]"),

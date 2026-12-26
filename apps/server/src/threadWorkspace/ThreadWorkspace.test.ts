@@ -221,6 +221,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
             id: message.id,
             text: message.text,
             createdAt: DateTime.formatIso(message.createdAt),
+            attached: message.attachments.length > 0 || (message.context?.records.length ?? 0) > 0,
           };
         }),
       getThreadRecords: (id) =>
@@ -3023,6 +3024,101 @@ it.effect.each([
         { id: "Q4", replacedBy: "Q5", sentInMessageId: "resubmit" },
         { id: "Q5", settledFromMessageId: afterResubmit.id },
       ]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["context link", "reused source", "task card"] as const)(
+  "refuses a correction from a %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(at) + 60_000);
+      const h = yield* harness();
+      yield* h.service.questionAsk({
+        threadId,
+        questions: [
+          { prompt: "Who can export?", options: [choice("everyone", "Everyone")] },
+          { prompt: "Who can print?", options: [choice("everyone", "Everyone")] },
+          { prompt: "Review the report", kind: "task" },
+        ],
+      });
+      const drafted = yield* h.service.questionDraft({
+        threadId,
+        answers: {
+          Q1: { chosenOptionIds: ["everyone"], notes: "" },
+          Q2: { chosenOptionIds: ["everyone"], notes: "" },
+          Q3: { chosenOptionIds: ["wont-do"], notes: "" },
+        },
+      });
+      const records = drafted.questions.map((card, index) =>
+        answerRecord(
+          card.id,
+          card.answer!.draftRevision!,
+          index === 2 ? "Won't do" : "Everyone",
+          "",
+        ),
+      );
+      h.messages.push(userMessage("original-answers", records));
+      h.threadRuns.push(threadRun("original-answers-run", "original-answers", "running"));
+      h.acceptTurn("original-answers-run");
+      for (const id of ["Q1", "Q2", "Q3"]) {
+        expect(yield* h.service.questionGet({ threadId, id })).toMatchObject({
+          state: "answered",
+          answeredBy: "user",
+        });
+      }
+
+      const artifact = { ...records[0]!, label: "Only administrators can export" };
+      const source = {
+        ...userMessage("source", scenario === "context link" ? [artifact] : []),
+        createdAt: DateTime.add(at, { milliseconds: 1 }),
+        ...(scenario === "context link"
+          ? {}
+          : {
+              text:
+                scenario === "task card"
+                  ? "The report review is complete."
+                  : "Only administrators should be able to export or print.",
+            }),
+      };
+      h.messages.push(source);
+      h.turnMessage.current = source.id;
+      const correct = (id: string, text = source.text) =>
+        h.service.questionUpdate(
+          {
+            threadId,
+            id,
+            state: "answered",
+            correctionText: text,
+            answer: {
+              notes:
+                scenario === "task card"
+                  ? "The review is complete."
+                  : "Restrict access to administrators.",
+              ...(scenario === "task card" ? { chosenOptionIds: ["done"] } : {}),
+            },
+          },
+          "agent",
+        );
+      if (scenario === "context link") {
+        expect((yield* correct("Q1").pipe(Effect.flip)).message).toContain("no changed answer");
+        const text = `Limit export to administrators. ${source.text}`;
+        h.messages[1] = { ...source, text };
+        const corrected = yield* correct("Q1", text);
+        expect(corrected.questions.at(-1)).toMatchObject({
+          settledFromMessageId: source.id,
+          correctionSourceHasAttachments: true,
+        });
+        expect(corrected.correction).toMatchObject({ sourceHasAttachments: true });
+      } else if (scenario === "reused source") {
+        yield* correct("Q1");
+        expect((yield* correct("Q2").pipe(Effect.flip)).message).toContain(
+          "already recorded on another card",
+        );
+      } else {
+        expect((yield* correct("Q3").pipe(Effect.flip)).message).toContain(
+          "change or reopen the task on its card",
+        );
+      }
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

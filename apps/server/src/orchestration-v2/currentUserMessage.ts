@@ -25,6 +25,7 @@ export type CorrectionPrompt =
       readonly id: MessageId;
       readonly text: string;
       readonly createdAt: string;
+      readonly attached: boolean;
     }
   | { readonly kind: "missing" }
   | { readonly kind: "multiple" }
@@ -40,6 +41,14 @@ const userAuthored = (sql: SqlClient.SqlClient) => sql`m.role = 'user'
     AND json_extract(m.payload_json, '$.delegatedCompletion') IS NULL
     -- Stored messages from retired guest links are not the user's own.
     AND json_extract(m.payload_json, '$.context.guest') IS NULL`;
+
+const carriesContext = (sql: SqlClient.SqlClient) => sql`(
+  coalesce(json_array_length(m.payload_json, '$.attachments'), 0) > 0
+  OR coalesce(json_array_length(m.payload_json, '$.context.records'), 0) > 0
+  OR json_extract(m.payload_json, '$.context.trackedAsk') IS NOT NULL
+  OR json_extract(m.payload_json, '$.context.discussAnswers') IS NOT NULL
+  OR json_extract(m.payload_json, '$.context.sideChatRefresh') IS NOT NULL
+)`;
 
 /** A message the user wrote in a client, as `deliveredUserMessage` reads it. */
 export interface DeliveredUserMessage {
@@ -59,12 +68,7 @@ export const deliveredUserMessage = Effect.fnUntraced(function* (
 ) {
   const sql = yield* SqlClient.SqlClient;
   const [row] = yield* sql<{ readonly text: string | null; readonly attached: number }>`
-    SELECT json_extract(m.payload_json, '$.text') AS text,
-      (coalesce(json_array_length(m.payload_json, '$.attachments'), 0) > 0
-        OR coalesce(json_array_length(m.payload_json, '$.context.records'), 0) > 0
-        OR json_extract(m.payload_json, '$.context.trackedAsk') IS NOT NULL
-        OR json_extract(m.payload_json, '$.context.discussAnswers') IS NOT NULL
-        OR json_extract(m.payload_json, '$.context.sideChatRefresh') IS NOT NULL) AS attached
+    SELECT json_extract(m.payload_json, '$.text') AS text, ${carriesContext(sql)} AS attached
     FROM orchestration_v2_projection_messages m
     JOIN orchestration_v2_projection_runs own
       ON own.run_id = m.run_id AND own.thread_id = m.thread_id
@@ -103,6 +107,7 @@ const readCurrentUserMessage = Effect.fnUntraced(function* (
     readonly current_id: string | null;
     readonly current_text: string | null;
     readonly current_created_at: string | null;
+    readonly current_attached: number | null;
     readonly input_count: number;
     readonly since_count: number;
     readonly newest_since: string | null;
@@ -114,9 +119,11 @@ const readCurrentUserMessage = Effect.fnUntraced(function* (
         SELECT json_extract(payload_json, '$.userMessageId') FROM run
         UNION SELECT i.value FROM run, json_each(run.payload_json, '$.inputMessageIds') i),
       current AS (
-        SELECT m.message_id, m.created_at, json_extract(m.payload_json, '$.text') AS text
-        FROM orchestration_v2_projection_messages m
-        WHERE m.thread_id = ${threadId} AND m.message_id IN (SELECT message_id FROM input)
+        SELECT m.message_id, m.created_at, json_extract(m.payload_json, '$.text') AS text,
+          CASE WHEN ${strictCurrentPrompt} THEN ${carriesContext(sql)} ELSE 0 END AS attached
+        FROM input
+        CROSS JOIN orchestration_v2_projection_messages m ON m.message_id = input.message_id
+        WHERE m.thread_id = ${threadId}
           AND ${qualifying}
           AND (NOT ${strictCurrentPrompt} OR (
             json_extract((SELECT payload_json FROM run), '$.startedAt') IS NOT NULL
@@ -126,7 +133,10 @@ const readCurrentUserMessage = Effect.fnUntraced(function* (
       since AS (
         SELECT m.message_id FROM orchestration_v2_projection_messages m
         -- A correction needs the newest qualifying prompt, even if a newer one is still queued.
-        WHERE m.thread_id = ${threadId} AND m.created_at >= ${strictCurrentPrompt ? "" : (since ?? "9999")}
+        WHERE m.thread_id = ${threadId}
+          AND m.created_at >= CASE WHEN ${strictCurrentPrompt}
+            THEN coalesce((SELECT created_at FROM current LIMIT 1), '9999')
+            ELSE ${since ?? "9999"} END
           AND ${qualifying}
           AND (NOT ${strictCurrentPrompt} OR (${clientPrompt}))
         ORDER BY m.created_at DESC, m.message_id = (SELECT message_id FROM current LIMIT 1)
@@ -134,6 +144,7 @@ const readCurrentUserMessage = Effect.fnUntraced(function* (
       SELECT (SELECT message_id FROM current LIMIT 1) AS current_id,
         (SELECT text FROM current LIMIT 1) AS current_text,
         (SELECT created_at FROM current LIMIT 1) AS current_created_at,
+        (SELECT attached FROM current LIMIT 1) AS current_attached,
         (SELECT count(*) FROM current) AS input_count,
         (SELECT count(*) FROM since) AS since_count,
         (SELECT message_id FROM since LIMIT 1) AS newest_since`;
@@ -170,5 +181,6 @@ export const currentCorrectionPrompt = Effect.fnUntraced(function* (threadId: Th
     id: row.current_id as MessageId,
     text: row.current_text,
     createdAt: row.current_created_at,
+    attached: row.current_attached === 1,
   } satisfies CorrectionPrompt;
 });

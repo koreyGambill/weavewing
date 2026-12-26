@@ -98,7 +98,7 @@ const call = (args: Record<string, unknown>, invocation = scope, name = "questio
                   questions: [question(input.id, {})],
                   ...(input.correctionText === undefined
                     ? {}
-                    : { correction: { id: "Q3", replaced: "Q2" } }),
+                    : { correction: { id: "Q3", replaced: "Q2", sourceHasAttachments: true } }),
                 } as never;
               }),
             questionList: (input) =>
@@ -291,7 +291,14 @@ it.effect("reports the correction successor and immediate predecessor", () =>
       expect(workspaceWrites).toHaveLength(writeCount);
     }
     const result = yield* call(args, scope, "question_update");
-    expect(result.structuredContent).toMatchObject({ id: "Q3", state: "answered", replaced: "Q2" });
+    expect(result.structuredContent).toMatchObject({
+      id: "Q3",
+      state: "answered",
+      replaced: "Q2",
+      note: expect.stringContaining(
+        "The source message also includes attachments or chat context.",
+      ),
+    });
     expect(workspaceWrites.at(-1)).toEqual({ ...args, threadId });
   }),
 );

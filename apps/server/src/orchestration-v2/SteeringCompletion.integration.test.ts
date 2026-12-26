@@ -1576,6 +1576,10 @@ it.effect.each([
           orchestrator
             .getThreadProjection(threadId)
             .pipe(Effect.map(({ runs }) => runs.find((row) => row.userMessageId === messageId)!));
+        const writtenAt = (yield* orchestrator.getThreadProjection(threadId)).messages.find(
+          ({ id }) => id === messageId,
+        )!.createdAt;
+        yield* TestClock.adjust("1 millis");
         const queued = yield* waiting();
         const runIs = (id: string, payload: Partial<typeof run>, status: "pending" | "running") =>
           sink.write({
@@ -1634,6 +1638,8 @@ it.effect.each([
         yield* worker.drain();
         assert.lengthOf(steered, steers ? 1 : 0);
         assert.equal((yield* waiting()).status === "queued", !steers);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(after.messages.find(({ id }) => id === messageId)?.createdAt, writtenAt);
       }).pipe(Effect.provide(layer));
     }),
 );

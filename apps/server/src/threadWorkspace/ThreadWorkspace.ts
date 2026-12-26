@@ -104,6 +104,7 @@ import { LegacyWorkspace, migrateWorkspace, cleanMigratedDetails } from "./works
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import {
   formatComposerContextHref,
+  replaceComposerContextReferences,
   sanitizeComposerContextLabel,
   trackedAskContextForMessage,
 } from "@weave/shared/composerContextReferences";
@@ -306,7 +307,13 @@ export class ThreadWorkspace extends Context.Service<
       input: ThreadQuestionUpdateInput & { readonly correctionText?: string },
       by: "user" | "agent",
     ) => Effect.Effect<
-      Workspace & { readonly correction?: { readonly id: string; readonly replaced: string } },
+      Workspace & {
+        readonly correction?: {
+          readonly id: string;
+          readonly replaced: string;
+          readonly sourceHasAttachments?: true;
+        };
+      },
       ThreadWorkspaceError
     >;
     readonly questionDraft: (
@@ -2499,13 +2506,18 @@ const make = Effect.gen(function* () {
       };
       const correctionText = input.correctionText?.trim();
       if (correctionText !== undefined) {
-        const references = correctionText.match(/\bQ[0-9]+\b/gi) ?? [];
+        if (question.kind === "task")
+          return yield* invalid(
+            "This task answer cannot be corrected in chat. Ask the user to change or reopen the task on its card.",
+          );
+        const prose = replaceComposerContextReferences(correctionText, () => " ");
+        const references = prose.match(/\bQ[0-9]+\b/gi) ?? [];
         if (references.length > 1)
           return yield* invalid(
             "The message names more than one question. Ask the user to correct one card at a time.",
           );
         const explicitTarget = references[0]?.toUpperCase();
-        const wording = correctionText
+        const wording = prose
           .replace(/\bQ[0-9]+\b/i, "")
           .match(/[\p{L}\p{N}]+/gu)
           ?.filter((word) => !/^(for|to)$/i.test(word))
@@ -2550,9 +2562,7 @@ const make = Effect.gen(function* () {
         }
         const root = chain[0]!;
         if (root.answeredBy !== "user")
-          return yield* invalid(
-            "Only a submitted card answer can be corrected. Use the ID of the card the user answered.",
-          );
+          return yield* invalid("This card has no submitted answer to correct. Leave it as it is.");
 
         const useRoot = question === root && explicitTarget === root.id;
         const supplied = question;
@@ -2647,6 +2657,17 @@ const make = Effect.gen(function* () {
           return yield* invalid(
             "The quote differs from the user's current message. Pass that message word for word in correctionText.",
           );
+        if (
+          current.questions.some(
+            (card) =>
+              card.id !== retry?.id &&
+              (card.sentInMessageId === source || card.settledFromMessageId === source),
+          )
+        ) {
+          return yield* invalid(
+            "The source message is already recorded on another card. Leave this card as it is.",
+          );
+        }
 
         const chosenOptionIds = input.answer?.chosenOptionIds ?? [];
         const notes = input.answer?.notes ?? "";
@@ -2654,6 +2675,7 @@ const make = Effect.gen(function* () {
           return yield* invalid(
             "Record your interpretation in notes and use only options from the card.",
           );
+        const sourceDetails = prompt.attached ? { sourceHasAttachments: true as const } : {};
         if (retry !== undefined) {
           if (retry.settledFromMessageId !== source)
             return yield* invalid("Use the latest answered card to record another correction.");
@@ -2663,11 +2685,15 @@ const make = Effect.gen(function* () {
             !chosenOptionIds.every((id) => retry.answer?.chosenOptionIds.includes(id))
           )
             return yield* invalid("A correction retry must keep the recorded notes and options.");
-          return { ...current, correction: { id: retry.id, replaced: question.id } };
+          return {
+            ...current,
+            correction: { id: retry.id, replaced: question.id, ...sourceDetails },
+          };
         }
         const {
           sentInMessageId: _sent,
           settledFromMessageId: _settled,
+          correctionSourceHasAttachments: _sourceAttachments,
           userChangedAt: _changed,
           discussedInMessageId: _discussed,
           wokenAt: _woken,
@@ -2682,10 +2708,11 @@ const make = Effect.gen(function* () {
           answeredBy: "agent",
           replacedBy: null,
           settledFromMessageId: source,
+          ...(prompt.attached ? { correctionSourceHasAttachments: true as const } : {}),
           answer: { chosenOptionIds, notes, submittedAt: now },
         };
         const updated = yield* replaceAnswer(next);
-        return { ...updated, correction: { id: next.id, replaced: question.id } };
+        return { ...updated, correction: { id: next.id, replaced: question.id, ...sourceDetails } };
       }
       const now = DateTime.formatIso(yield* DateTime.now);
       const hasAnsweredPredecessor = current.questions.some(
@@ -2697,6 +2724,7 @@ const make = Effect.gen(function* () {
       const {
         sentInMessageId: _sent,
         settledFromMessageId: _settled,
+        correctionSourceHasAttachments: _sourceAttachments,
         userChangedAt: _changed,
         discussedInMessageId: _discussed,
         wokenAt: _woken,
@@ -2732,7 +2760,12 @@ const make = Effect.gen(function* () {
             next = { ...question, state: "open" };
             break;
           }
-          const { sentInMessageId: _sent, settledFromMessageId: _settled, ...rest } = question;
+          const {
+            sentInMessageId: _sent,
+            settledFromMessageId: _settled,
+            correctionSourceHasAttachments: _sourceAttachments,
+            ...rest
+          } = question;
           next = {
             ...rest,
             state: "open",
