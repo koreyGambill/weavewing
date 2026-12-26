@@ -6,8 +6,10 @@ import {
   eventPathContainsSelector,
   TYPE_TO_FOCUS_EDITABLE_SELECTOR,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
+  TYPE_TO_FOCUS_INTERACTIVE_SELECTOR,
 } from "./composerFocusRedirect";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
+import type { PageScrollKey } from "./pageScrollController";
 import { createUpwardScrollDetector, isTimelineScrollTarget } from "./timelineScrollTarget";
 
 /**
@@ -43,7 +45,13 @@ export type TimelineNavigation =
   | { readonly source: "wheel"; readonly direction: TimelineScrollDirection }
   | { readonly source: "touch" }
   | { readonly source: "pointer"; readonly onScrollbar: boolean }
-  | { readonly source: "key"; readonly key: string; readonly direction: TimelineScrollDirection }
+  | {
+      readonly source: "key";
+      readonly key: string;
+      readonly direction: TimelineScrollDirection;
+      /** The browser's own page step ignores the composer over the last rows; a listener can take it. */
+      readonly pageStep?: { readonly key: PageScrollKey; readonly take: () => void };
+    }
   | { readonly source: "scroll" }
   | { readonly source: "command"; readonly releasesFollow: boolean };
 
@@ -66,6 +74,8 @@ export interface TimelineViewport {
 
 const UP_KEYS = new Set(["PageUp", "Home", "ArrowUp"]);
 const DOWN_KEYS = new Set(["PageDown", "End", "ArrowDown", " "]);
+// Space presses a focused control instead of scrolling.
+const SPACE_CONTROL_SELECTOR = `${TYPE_TO_FOCUS_INTERACTIVE_SELECTOR},audio,video`;
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
 const SCROLLBAR_IDLE_MS = 160;
@@ -157,7 +167,13 @@ export function attachTimelineViewport(
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
   // Body keys belong to the main timeline; a side chat's hears only its own.
   const handleKeyDown = (event: KeyboardEvent, consumed: boolean) => {
-    const direction = UP_KEYS.has(event.key) ? "up" : DOWN_KEYS.has(event.key) ? "down" : null;
+    const isSpace = event.key === " ";
+    const direction =
+      UP_KEYS.has(event.key) || (isSpace && event.shiftKey)
+        ? "up"
+        : DOWN_KEYS.has(event.key)
+          ? "down"
+          : null;
     if (
       direction === null ||
       consumed ||
@@ -169,15 +185,30 @@ export function attachTimelineViewport(
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
-      event.shiftKey ||
+      (event.shiftKey && !isSpace) ||
       eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR) ||
+      (isSpace && eventPathContainsSelector(event, SPACE_CONTROL_SELECTOR)) ||
       document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
       (scrollNode.contains(event.target) &&
         !isTimelineScrollTarget(event.target, scrollNode, direction === "up" ? -1 : 1))
     ) {
       return;
     }
-    emit({ source: "key", key: event.key, direction });
+    // With focus on the body, the browser pages whichever area was clicked last.
+    const steps =
+      scrollNode.contains(event.target) &&
+      (isSpace || event.key === "PageUp" || event.key === "PageDown");
+    emit({
+      source: "key",
+      key: event.key,
+      direction,
+      ...(steps && {
+        pageStep: {
+          key: direction === "up" ? "PageUp" : "PageDown",
+          take: () => event.preventDefault(),
+        },
+      }),
+    });
     trackDirection(direction);
   };
   // Only a frame's input reaches the timeline unseen. Any other unexplained upward move is not
