@@ -578,7 +578,10 @@ const handlers: Record<string, (input: never) => unknown> = {
     ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
     const thread = threads.find((candidate) => candidate.id === input.threadId);
-    if (!thread) return Stream.never;
+    if (!thread) {
+      unknownThreadReads.add(input.threadId);
+      return Stream.never;
+    }
     return subscribe<OrchestrationV2ThreadStreamItem>(
       [
         { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
@@ -677,6 +680,7 @@ export const fakeDriver = {
 export type FakeDriver = typeof fakeDriver;
 
 const realFetch = globalThis.fetch;
+const unknownThreadReads = new Set<ThreadId>();
 const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
   Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
 );
@@ -909,6 +913,11 @@ export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): 
 }
 
 /** Whether the app holds a live subscription to the thread, so events reach it. */
+/** Whether the client asked for a thread the environment does not have, such as a draft's. */
+export function wasUnknownThreadRead(threadId: ThreadId): boolean {
+  return unknownThreadReads.has(threadId);
+}
+
 export function isThreadSubscribed(threadId: ThreadId): boolean {
   return threadSubscribers.has(threadId);
 }

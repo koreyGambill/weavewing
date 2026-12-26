@@ -93,6 +93,7 @@ import {
   userItem,
   type FakeDriver,
   type FakeThread,
+  wasUnknownThreadRead,
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
 
@@ -683,7 +684,6 @@ it("leaves the old thread's folder dialog behind for a draft, and asks nothing a
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
       threadId: ThreadId.make("thread-not-created"),
     });
-  using requests = vi.spyOn(globalThis, "fetch");
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -698,11 +698,7 @@ it("leaves the old thread's folder dialog behind for a draft, and asks nothing a
   await expect.element(dialog).not.toBeInTheDocument();
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
-  const urls = requests.mock.calls.map(([input]) =>
-    input instanceof Request ? input.url : String(input),
-  );
-  expect(urls.filter((url) => url.includes("thread-not-created"))).toEqual([]);
-  expect(urls.some((url) => url.includes("/api/"))).toBe(true);
+  expect(wasUnknownThreadRead(ThreadId.make("thread-not-created"))).toBe(false);
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
