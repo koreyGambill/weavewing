@@ -23,7 +23,11 @@ import { groupEnvironment, groupProjectionQueryAtom } from "../../state/groups";
 import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { archivedThreadTitles, goalArchiveEnvironments } from "@weave/client-runtime/goal-brief";
-import { initiativeGoalTree, type InitiativeGoalRow } from "@weave/client-runtime/goals";
+import {
+  decisionSourcesVersion,
+  initiativeGoalTree,
+  type InitiativeGoalRow,
+} from "@weave/client-runtime/goals";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { goalRequestIndex, type GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { environmentThreadShells, threadFamilies } from "../../state/threads";
@@ -36,6 +40,8 @@ export const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectio
   staleTimeMs: 0,
   idleTtlMs: 0,
 });
+
+const { threadShellAtom } = environmentThreadShells;
 
 /** Says something new when an arc, one of its goals or a thread linked to them has changed. */
 const arcVersionAtom = Atom.family((key: string) => {
@@ -105,6 +111,7 @@ const goalPhasesVersionAtom = Atom.family((key: string) => {
       links.map(({ id, updatedAt }) => [id, updatedAt]),
       runs,
       asked?.map(({ id }) => id).toSorted() ?? [],
+      decisionSourcesVersion(goal, (ref) => get(threadShellAtom(ref))),
     ]);
   });
 });
@@ -126,8 +133,8 @@ const goalDecisionsVersionAtom = Atom.family((key: string) => {
       get(groupProjectionQueryAtom(environmentId)),
       () => null,
     );
-    const decisions = projection?.groups.find(({ id }) => id === goalId)?.decisions ?? [];
-    return JSON.stringify(decisions.map(({ id, version }) => [id, version]));
+    const goal = projection?.groups.find(({ id }) => id === goalId);
+    return goal ? decisionSourcesVersion(goal, (ref) => get(threadShellAtom(ref))) : "";
   });
 });
 

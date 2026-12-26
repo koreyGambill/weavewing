@@ -58,6 +58,7 @@ import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import * as Notifications from "../../notifications/NotificationService.ts";
 import { eligibleGroups } from "../../threadWorkspace/documentSelection.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
+import { storeUserMessage } from "../currentUserMessage.testkit.ts";
 import * as GoalPhases from "./GoalPhases.ts";
 import {
   chooseUpdates,
@@ -3990,6 +3991,8 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
         ),
       );
     yield* dispatch("goal-open", [{ type: "group.set-status", groupId: goalId, status: "active" }]);
+    const saidMessage = MessageId.make("said-in-chat");
+    yield* storeUserMessage(parentThread, saidMessage, "Yes");
     yield* dispatch(
       "cited-decision",
       [
@@ -4003,7 +4006,7 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
             choice: "Ship it",
             rationale: "The user chose it",
             decidedBy: "user",
-            source: { environmentId, threadId: parentThread, questionRef: "Q1" },
+            source: { environmentId, threadId: parentThread, messageId: saidMessage },
           },
         },
       ],

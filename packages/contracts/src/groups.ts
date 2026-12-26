@@ -738,12 +738,14 @@ export type GoalPhaseContributor = typeof GoalPhaseContributor.Type;
 
 /**
  * What stands behind a decision that an agent recorded as the user's: the user's own words, no
- * named source, a source someone else wrote, or one that is gone or was never sent.
+ * named source, a source someone else wrote, a message of theirs without words of their own, or a
+ * source that is gone, was never sent or came later.
  */
 export const GoalDecisionSourceState = Schema.Literals([
   "yours",
   "unnamed",
   "not_yours",
+  "only_quote",
   "unavailable",
 ]);
 export type GoalDecisionSourceState = typeof GoalDecisionSourceState.Type;

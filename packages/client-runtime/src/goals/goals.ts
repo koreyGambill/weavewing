@@ -705,5 +705,22 @@ export function openGoalsByThread(
 export const DECISION_WITHOUT_WORDS: Record<Exclude<GoalDecisionSourceState, "yours">, string> = {
   unnamed: "No message from you is named for this decision.",
   not_yours: "The source named for this decision isn't from you.",
+  only_quote: "Your message contains only a quote or an attachment.",
   unavailable: "The source named for this decision can't be checked.",
 };
+
+/** Changes when a goal's decisions do, or a thread they name is changed, rewound or deleted. */
+export function decisionSourcesVersion(
+  { decisions = [] }: Pick<Group, "decisions">,
+  shellOf: (thread: ScopedThreadRef) => Pick<GoalThread, "latestRun" | "updatedAt"> | null,
+) {
+  return JSON.stringify(
+    decisions.map(({ id, version, source }) => {
+      const shell = source ? shellOf(source) : null;
+      const run = shell?.latestRun;
+      // A working thread changes all the time, and its messages not at all.
+      const at = run && run.completedAt === null ? null : shell?.updatedAt;
+      return [id, version, shell !== null, run?.runId, run?.status, at];
+    }),
+  );
+}

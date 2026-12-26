@@ -17,6 +17,7 @@ import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models"
 import { goalFlagIndex, goalFlags, type GoalFlag } from "@weave/client-runtime/state/thread-flags";
 import type {
   EnvironmentId,
+  GoalDecision,
   GoalDecisionBasis,
   Group,
   GroupId,
@@ -551,13 +552,32 @@ function AssignmentRow(props: {
 /** The user's own words behind a decision that an agent recorded as theirs, or that none are known. */
 function DecisionBasis(props: {
   readonly basis: GoalDecisionBasis;
+  readonly source: GoalDecision["source"];
   readonly openThread: OpenThread;
 }) {
   const { state, words } = props.basis;
+  const named = words ?? (state === "unavailable" ? undefined : props.source);
+  const messageId = named?.messageId;
+  const link = messageId ? (
+    <ThreadLinkRow
+      label="Go to the message"
+      onPress={() => {
+        const { environmentId, threadId } = words?.thread ?? props.source!;
+        const thread = { environmentId, threadId };
+        requestThreadMessageJump(scopedThreadKey(thread), messageId);
+        props.openThread(thread);
+      }}
+    />
+  ) : null;
   if (state !== "yours")
-    return <Text className="text-sm text-foreground">{DECISION_WITHOUT_WORDS[state]}</Text>;
+    return (
+      <View className="gap-1">
+        <Text className="text-sm text-foreground">{DECISION_WITHOUT_WORDS[state]}</Text>
+        {link}
+      </View>
+    );
   if (words === null) return null;
-  const { question, text, thread, messageId } = words;
+  const { question, text } = words;
   return (
     <View className="gap-1">
       <Text className="text-xs text-foreground-muted">Your words</Text>
@@ -567,15 +587,7 @@ function DecisionBasis(props: {
           {text}
         </Text>
       </View>
-      {messageId && (
-        <ThreadLinkRow
-          label="Go to the message"
-          onPress={() => {
-            requestThreadMessageJump(scopedThreadKey(thread), messageId);
-            props.openThread(thread);
-          }}
-        />
-      )}
+      {link}
     </View>
   );
 }
@@ -625,7 +637,13 @@ function GoalNote(props: {
                 <Text selectable className="font-weave-medium text-sm text-foreground">
                   {decision.choice}
                 </Text>
-                {basis && <DecisionBasis basis={basis} openThread={props.openThread} />}
+                {basis && (
+                  <DecisionBasis
+                    basis={basis}
+                    source={decision.source}
+                    openThread={props.openThread}
+                  />
+                )}
                 <Text selectable className="text-sm text-foreground-secondary">
                   {decision.rationale}
                 </Text>

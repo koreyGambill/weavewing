@@ -146,7 +146,7 @@ function DecisionBasis({
   source: GoalDecision["source"];
 }) {
   // A source that isn't the user's still opens, so that they can see what the agent named.
-  const named = words ?? (state === "not_yours" ? source : undefined);
+  const named = words ?? (state === "unavailable" ? undefined : source);
   const questionRef = words?.messageId ? undefined : source?.questionRef;
   const link = named && (named.messageId || questionRef) && (
     <>

@@ -422,6 +422,7 @@ function userStretches(
       },
     ];
   });
+  const basisOf = new Map(bases.map((basis) => [basis.decisionId, basis]));
   const answered = new Set(said.map(({ id }) => id));
   const messages = new Set<MessageId>(said.flatMap(({ answer }) => answer?.messageId ?? []));
   const decided = (goal.decisions ?? []).flatMap((decision): Stretch[] => {
@@ -430,7 +431,7 @@ function userStretches(
     if (source?.questionRef && answered.has(`answer:${threadKey(source)}:${source.questionRef}`))
       return [];
     if (source?.messageId && messages.has(source.messageId)) return [];
-    const basis = bases.find(({ decisionId }) => decisionId === id);
+    const basis = basisOf.get(id);
     const words = basis?.words ?? null;
     return [
       {
