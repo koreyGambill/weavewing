@@ -3221,6 +3221,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           );
         yield* harness.firstTerminal;
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
+        assert.include(CodexAdapterV2.CODEX_RESUME_PROMPT, "the user pressed Resume");
       }).pipe(
         Effect.scoped,
         Effect.provide(
