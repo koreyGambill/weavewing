@@ -5,14 +5,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
-import { currentUserMessage } from "./currentUserMessage.ts";
+import { currentCorrectionPrompt } from "./currentUserMessage.ts";
 import { storeUserMessage } from "./currentUserMessage.testkit.ts";
 
 it.effect("binds a correction to the sole current prompt typed in its thread", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("correction");
     const message = MessageId.make("correction-message");
-    const options = { soleSince: "1970-01-01T00:00:00.000Z", strictCurrentPrompt: true };
     yield* TestClock.adjust("1 second");
     yield* storeUserMessage(
       threadId,
@@ -23,18 +22,25 @@ it.effect("binds a correction to the sole current prompt typed in its thread", (
         started: false,
       },
     );
-    expect(yield* currentUserMessage(threadId, options)).toBeNull();
+    expect(yield* currentCorrectionPrompt(threadId)).toEqual({ kind: "missing" });
 
     const currentThread = ThreadId.make("current-correction");
-    yield* storeUserMessage(
-      currentThread,
-      MessageId.make("older-prompt"),
-      "Summarize the release.",
-      { runStatus: "completed" },
-    );
+    for (let prompt = 0; prompt < 13; prompt++) {
+      yield* TestClock.adjust("1 second");
+      yield* storeUserMessage(
+        currentThread,
+        MessageId.make(`older-prompt-${prompt}`),
+        "Summarize the release.",
+        { runStatus: "completed" },
+      );
+    }
     yield* TestClock.adjust("1 second");
     yield* storeUserMessage(currentThread, message, "Actually, only admins can export.");
-    expect(yield* currentUserMessage(currentThread, options)).toBe(message);
+    expect(yield* currentCorrectionPrompt(currentThread)).toMatchObject({
+      kind: "current",
+      id: message,
+      text: "Actually, only admins can export.",
+    });
     yield* TestClock.adjust("1 second");
     yield* storeUserMessage(
       currentThread,
@@ -42,18 +48,17 @@ it.effect("binds a correction to the sole current prompt typed in its thread", (
       "Wait, include auditors too.",
       { runStatus: "queued", started: false },
     );
-    expect(yield* currentUserMessage(currentThread, options)).toBeNull();
+    expect(yield* currentCorrectionPrompt(currentThread)).toEqual({ kind: "superseded" });
     const automated = ThreadId.make("automated-correction");
     yield* storeUserMessage(automated, MessageId.make("automated-message"), "Only admins.", {
       payload: { senderThreadId: "other-thread" },
     });
-    expect(yield* currentUserMessage(automated, options)).toBeNull();
+    expect(yield* currentCorrectionPrompt(automated)).toEqual({ kind: "missing" });
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
 it.effect("requires one client prompt and excludes idle compaction", () =>
   Effect.gen(function* () {
-    const options = { strictCurrentPrompt: true };
     const sql = yield* SqlClient.SqlClient;
     for (const creationSource of ["web", "mobile", "server"]) {
       const threadId = ThreadId.make(`correction-${creationSource}`);
@@ -61,8 +66,8 @@ it.effect("requires one client prompt and excludes idle compaction", () =>
       yield* storeUserMessage(threadId, message, "Only administrators can export.", {
         payload: { creationSource },
       });
-      expect(yield* currentUserMessage(threadId, options)).toBe(
-        creationSource === "server" ? null : message,
+      expect(yield* currentCorrectionPrompt(threadId)).toMatchObject(
+        creationSource === "server" ? { kind: "missing" } : { kind: "current", id: message },
       );
     }
 
@@ -76,7 +81,7 @@ it.effect("requires one client prompt and excludes idle compaction", () =>
       SET payload_json = json_set(payload_json, '$.inputMessageIds', json_array(${primary}, ${companion}))
       WHERE thread_id = ${mergedThread} AND run_id = ${`run-${primary}`}
     `;
-    expect(yield* currentUserMessage(mergedThread, options)).toBeNull();
+    expect(yield* currentCorrectionPrompt(mergedThread)).toEqual({ kind: "multiple" });
 
     const reportThread = ThreadId.make("correction-with-report");
     const prompt = MessageId.make("prompt-with-report");
@@ -92,13 +97,16 @@ it.effect("requires one client prompt and excludes idle compaction", () =>
       SET payload_json = json_set(payload_json, '$.inputMessageIds', json_array(${prompt}, ${report}))
       WHERE thread_id = ${reportThread} AND run_id = ${`run-${prompt}`}
     `;
-    expect(yield* currentUserMessage(reportThread, options)).toBe(prompt);
+    expect(yield* currentCorrectionPrompt(reportThread)).toMatchObject({
+      kind: "current",
+      id: prompt,
+    });
 
     const compactionThread = ThreadId.make("compaction-correction");
     const compaction = MessageId.make("compaction-prompt");
     yield* storeUserMessage(compactionThread, compaction, IDLE_COMPACTION_TEXT, {
       payload: { idleCompaction: "onReturn" },
     });
-    expect(yield* currentUserMessage(compactionThread, options)).toBeNull();
+    expect(yield* currentCorrectionPrompt(compactionThread)).toEqual({ kind: "missing" });
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

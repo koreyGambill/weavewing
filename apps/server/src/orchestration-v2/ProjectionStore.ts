@@ -122,7 +122,12 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { currentUserMessage, type CurrentUserMessageOptions } from "./currentUserMessage.ts";
+import {
+  currentCorrectionPrompt,
+  currentUserMessage,
+  type CorrectionPrompt,
+  type CurrentUserMessageOptions,
+} from "./currentUserMessage.ts";
 import type * as Statement from "effect/sql/Statement";
 import {
   isIdleCompactionMessage as isIdleCompactionMessageSql,
@@ -618,6 +623,9 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     options?: CurrentUserMessageOptions,
   ) => Effect.Effect<MessageId | null, ProjectionStoreV2Error>;
+  readonly getCurrentCorrectionPrompt: (
+    threadId: ThreadId,
+  ) => Effect.Effect<CorrectionPrompt, ProjectionStoreV2Error>;
   /**
    * For each ISO time in `after`, how many prompts the user typed in the thread later, counting
    * no further than `USER_TURN_AGE_LIMIT + 1`. Agent, system, resume, compaction and scheduled
@@ -7299,6 +7307,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.provideService(SqlClient.SqlClient, sql),
         Effect.mapError(controlReadError(threadId)),
       );
+    const getCurrentCorrectionPrompt: ProjectionStoreV2Shape["getCurrentCorrectionPrompt"] = (
+      threadId,
+    ) =>
+      currentCorrectionPrompt(threadId).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.mapError(controlReadError(threadId)),
+      );
     // Reads only the newest prompts after the earliest time, through the thread's creation index,
     // so a long history costs no more than a short one.
     const countUserPromptsAfter: ProjectionStoreV2Shape["countUserPromptsAfter"] = (
@@ -11305,6 +11320,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
       getCurrentUserMessageId: readOnReader(getCurrentUserMessageId),
+      getCurrentCorrectionPrompt: readOnReader(getCurrentCorrectionPrompt),
       countUserPromptsAfter: readOnReader(countUserPromptsAfter),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),

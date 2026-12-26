@@ -84,6 +84,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
   const turnMessage = {
     current: null as MessageId | null,
     sole: true,
+    correctionRefusal: null as "multiple" | "superseded" | null,
     anchors: [] as Array<string>,
   };
   const fs = yield* FileSystem.FileSystem;
@@ -207,7 +208,20 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
         Effect.sync(() => {
           if (options?.soleSince === undefined) return turnMessage.current;
           turnMessage.anchors.push(options.soleSince);
-          return turnMessage.sole || options.allowEarlierPrompts ? turnMessage.current : null;
+          return turnMessage.sole ? turnMessage.current : null;
+        }),
+      getCurrentCorrectionPrompt: () =>
+        Effect.sync(() => {
+          if (turnMessage.correctionRefusal !== null)
+            return { kind: turnMessage.correctionRefusal };
+          const message = messages.find(({ id }) => id === turnMessage.current);
+          if (message === undefined) return { kind: "missing" as const };
+          return {
+            kind: "current" as const,
+            id: message.id,
+            text: message.text,
+            createdAt: DateTime.formatIso(message.createdAt),
+          };
         }),
       getThreadRecords: (id) =>
         hooks.beforeRead(id).pipe(
@@ -2779,6 +2793,7 @@ it.effect.each([
   ["Q1", "Actually, q1 should be administrators only."],
   ["Q2", "Sorry, I meant administrators only for Q1."],
   ["Q1", "Correction to Q1: Include auditors too."],
+  ["Q2", "Actually, allow administrators and auditors."],
 ] as const)(
   "preserves a submitted answer when recording a sourced correction through %j",
   ([id, laterText]) =>
@@ -2809,15 +2824,20 @@ it.effect.each([
       h.acceptTurn("original-run");
       const original = yield* h.service.questionGet({ threadId, id: "Q1" });
       expect(original).toMatchObject({ state: "answered", answeredBy: "user" });
-      const source = { ...userMessage("correction", []), text: input.correctionText };
+      const source = {
+        ...userMessage("correction", []),
+        text: input.correctionText,
+        createdAt: DateTime.add(at, { milliseconds: 1 }),
+      };
       h.messages.push(source);
       h.turnMessage.current = source.id;
 
-      h.turnMessage.sole = false;
+      h.turnMessage.correctionRefusal = "multiple";
       expect(yield* h.service.questionUpdate(input, "agent").pipe(Effect.result)).toMatchObject({
         _tag: "Failure",
+        failure: { message: expect.stringContaining("more than one user message") },
       });
-      h.turnMessage.sole = true;
+      h.turnMessage.correctionRefusal = null;
       expect(
         yield* h.service
           .questionUpdate({ ...input, correctionText: "An older message" }, "agent")
@@ -2856,11 +2876,11 @@ it.effect.each([
             .pipe(Effect.result),
         ).toMatchObject({ _tag: "Failure" });
       }
-      h.turnMessage.sole = false;
       h.messages.push(userMessage("intervening", []));
       const later = {
         ...userMessage("later-correction", []),
         text: laterText,
+        createdAt: DateTime.add(at, { milliseconds: 2 }),
       };
       h.messages.push(later);
       h.turnMessage.current = later.id;
@@ -2892,14 +2912,16 @@ it.effect.each([
           _tag: "Failure",
           failure: {
             code: "invalid",
-            message: "The submitted answer's source is unavailable or out of order.",
+            message: expect.stringContaining(
+              "The submitted answer's source is unavailable or out of order.",
+            ),
           },
         });
       }
       h.messages[historyIndex] = source;
       const latest = yield* h.service.questionUpdate({ ...latestInput, id }, "agent");
       expect(latest.correction).toEqual({ id: "Q3", replaced: "Q2" });
-      for (const id of ["Q1", "Q2", "Q3"]) {
+      for (const id of /\bQ1\b/i.test(laterText) ? ["Q1", "Q2", "Q3"] : ["Q2", "Q3"]) {
         const retry = yield* h.service.questionUpdate({ ...latestInput, id }, "agent");
         expect(retry.revision).toBe(latest.revision);
         expect(retry.correction).toEqual(latest.correction);
@@ -2970,7 +2992,10 @@ it.effect.each([
         answers: { Q4: { chosenOptionIds: ["everyone"], notes: "" } },
       });
       const newRevision = redrafted.questions[3]!.answer!.draftRevision!;
-      h.messages.push(userMessage("resubmit", [answerRecord("Q4", newRevision, "Everyone", "")]));
+      h.messages.push({
+        ...userMessage("resubmit", [answerRecord("Q4", newRevision, "Everyone", "")]),
+        createdAt: DateTime.add(at, { milliseconds: 3 }),
+      });
       h.threadRuns.push(threadRun("resubmit-run", "resubmit", "running"));
       h.acceptTurn("resubmit-run");
       expect(yield* h.service.questionGet({ threadId, id: "Q4" })).toMatchObject({
@@ -2978,7 +3003,11 @@ it.effect.each([
         answeredBy: "user",
         sentInMessageId: "resubmit",
       });
-      const afterResubmit = { ...userMessage("after-resubmit", []), text: laterText };
+      const afterResubmit = {
+        ...userMessage("after-resubmit", []),
+        text: laterText,
+        createdAt: DateTime.add(at, { milliseconds: 4 }),
+      };
       h.messages.push(afterResubmit);
       h.turnMessage.current = afterResubmit.id;
       expect(

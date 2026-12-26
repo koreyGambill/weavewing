@@ -4526,8 +4526,26 @@ describe("question cards of a turn", () => {
     await screen.rerender(ui(corrected));
     await assertOriginalCard();
     await expect.element(card.getByRole("button", { name: "Reopen", exact: true })).toBeVisible();
+    const currentAnswer = card
+      .getByRole("paragraph")
+      .filter({ hasText: /^Use it for all checks$/ });
+    await expect.element(currentAnswer).toBeVisible();
+    await card.getByRole("button", { name: "Show your correction" }).click();
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelector("[data-reference-marked]")?.closest("[data-message-id]"),
+      ).toHaveAttribute("data-message-id", "agent-source"),
+    );
     await card.getByText("Answer history").click();
     await expect.element(card.getByText(/Original answer · Answered by you/)).toBeVisible();
+    const originalAnswer = card
+      .getByRole("listitem")
+      .filter({ hasText: /Original answer · Answered by you/ })
+      .getByText(/Only for unit tests/);
+    await expect.element(originalAnswer).toBeVisible();
+    expect(currentAnswer.element().getBoundingClientRect().top).toBeLessThan(
+      originalAnswer.element().getBoundingClientRect().top,
+    );
 
     await publish([replace(original, "Q2"), replace(recorded, "Q3"), reopened]);
     await screen.rerender(ui(open));

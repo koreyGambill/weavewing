@@ -2485,7 +2485,9 @@ const make = Effect.gen(function* () {
     }, lock.withPermit),
     questionUpdate: Effect.fn("ThreadWorkspace.questionUpdate")(function* (input, by) {
       if (input.correctionText !== undefined && (by !== "agent" || input.state !== "answered"))
-        return yield* invalid("A correction requires an agent to record an answered question.");
+        return yield* invalid(
+          "An agent records a correction with question_update and state answered.",
+        );
       if (input.state === undefined) return yield* retarget(input);
       // A full scan, so an answer already queued is marked sent before a revision can change.
       const current = yield* read(input.threadId, "drafts");
@@ -2498,7 +2500,10 @@ const make = Effect.gen(function* () {
       const correctionText = input.correctionText?.trim();
       if (correctionText !== undefined) {
         const references = correctionText.match(/\bQ[0-9]+\b/gi) ?? [];
-        if (references.length > 1) return yield* invalid("Name only one question to correct.");
+        if (references.length > 1)
+          return yield* invalid(
+            "The message names more than one question. Ask the user to correct one card at a time.",
+          );
         const explicitTarget = references[0]?.toUpperCase();
         const wording = correctionText
           .replace(/\bQ[0-9]+\b/i, "")
@@ -2506,7 +2511,9 @@ const make = Effect.gen(function* () {
           ?.filter((word) => !/^(for|to)$/i.test(word))
           .join(" ");
         if (!wording || /^(yes|no|ok(?:ay)?|sure|thanks|ack(?:nowledged)?)$/i.test(wording))
-          return yield* invalid("Include the change the user requested.");
+          return yield* invalid(
+            "The message gives no changed answer. Ask the user what should change before updating the card.",
+          );
 
         const correctionSource = (card: ThreadQuestion) =>
           card.answeredBy === "agent" &&
@@ -2534,14 +2541,18 @@ const make = Effect.gen(function* () {
           if (prior === -1) break;
           const card = current.questions[prior]!;
           if (prior >= start || card.state !== "replaced" || !sameCard(card, next))
-            return yield* invalid("The recorded answer history is out of order.");
+            return yield* invalid(
+              "The recorded answer history is out of order. Leave the card as it is.",
+            );
           chain.unshift(card);
           start = prior;
           next = card;
         }
         const root = chain[0]!;
         if (root.answeredBy !== "user")
-          return yield* invalid("Only a submitted card answer can be corrected.");
+          return yield* invalid(
+            "Only a submitted card answer can be corrected. Use the ID of the card the user answered.",
+          );
 
         const useRoot = question === root && explicitTarget === root.id;
         const supplied = question;
@@ -2550,7 +2561,9 @@ const make = Effect.gen(function* () {
           const nextIndex = current.questions.findIndex((card) => card.id === question.replacedBy);
           const next = current.questions[nextIndex];
           if (next === undefined || nextIndex <= end || !sameCard(question, next))
-            return yield* invalid("The recorded answer history is out of order.");
+            return yield* invalid(
+              "The recorded answer history is out of order. Leave the card as it is.",
+            );
           chain.push(next);
           end = nextIndex;
           question = next;
@@ -2564,7 +2577,9 @@ const make = Effect.gen(function* () {
           explicitTarget !== supplied.id &&
           explicitTarget !== question.id
         )
-          return yield* invalid("The correction names a different question.");
+          return yield* invalid(
+            "The correction names a different question. Use the ID the user named.",
+          );
 
         const historicalMessages = yield* orchestrator
           .getMessagesById(
@@ -2590,42 +2605,48 @@ const make = Effect.gen(function* () {
             (previousTime !== undefined && time < previousTime) ||
             (card.answeredBy === "agent" && time >= card.createdAt)
           )
-            return yield* invalid("The submitted answer's source is unavailable or out of order.");
+            return yield* invalid(
+              "The submitted answer's source is unavailable or out of order. Leave the card as it is.",
+            );
           seen.add(id);
           previousTime = time;
         }
 
-        let retry: ThreadQuestion | undefined;
-        const recordedSource = correctionSource(question);
-        if (recordedSource !== undefined) {
-          const currentSource = yield* orchestrator
-            .getCurrentUserMessageId(input.threadId, { strictCurrentPrompt: true })
-            .pipe(Effect.mapError(storage));
-          if (currentSource === recordedSource) {
-            retry = question;
-            question = chain[chain.length - 2]!;
-          }
+        const prompt = yield* orchestrator
+          .getCurrentCorrectionPrompt(input.threadId)
+          .pipe(Effect.mapError(storage));
+        switch (prompt.kind) {
+          case "multiple":
+            return yield* invalid(
+              "This turn contains more than one user message. Follow the user's request and leave the card as it is. If the work has a goal, note the change there.",
+            );
+          case "superseded":
+            return yield* invalid(
+              "There is a newer user message. Wait for its turn before updating the card.",
+            );
+          case "missing":
+            return yield* invalid(
+              "This turn has no correction from the user. Wait for a correction they type in chat before updating the card.",
+            );
         }
+        const source = prompt.id;
+        const recordedSource = correctionSource(question);
+        const retry = source === recordedSource ? question : undefined;
+        if (retry !== undefined) question = chain[chain.length - 2]!;
         if (supplied.state === "replaced" && !useRoot && retry === undefined)
           return yield* invalid("Use the latest answered card to record another correction.");
 
         index = end;
         const originalSource = sourceOf(question)!;
         const original = historicalMessages.get(originalSource)!;
-        const source = yield* orchestrator
-          .getCurrentUserMessageId(input.threadId, {
-            soleSince: DateTime.formatIso(original.createdAt),
-            strictCurrentPrompt: true,
-            allowEarlierPrompts: explicitTarget !== undefined,
-          })
-          .pipe(Effect.mapError(storage));
-        if (source === null || source === originalSource)
-          return yield* invalid("The correction needs one current user prompt after the answer.");
-        const messages = yield* orchestrator
-          .getMessagesById(input.threadId, [source])
-          .pipe(Effect.mapError(storage));
-        if (messages.get(source)?.text.trim() !== correctionText)
-          return yield* invalid("Pass the user's current correction verbatim.");
+        if (source === originalSource || prompt.createdAt <= DateTime.formatIso(original.createdAt))
+          return yield* invalid(
+            "The current message was sent at or before the recorded answer. Wait for a later correction before updating the card.",
+          );
+        if (prompt.text.trim() !== correctionText)
+          return yield* invalid(
+            "The quote differs from the user's current message. Pass that message word for word in correctionText.",
+          );
 
         const chosenOptionIds = input.answer?.chosenOptionIds ?? [];
         const notes = input.answer?.notes ?? "";

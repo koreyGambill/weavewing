@@ -153,7 +153,7 @@ import {
 } from "./CommandPolicy.ts";
 import { incomingCardSummarySource, messageSummarySourceHash } from "./incomingCardSummary.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
-import type { CurrentUserMessageOptions } from "./currentUserMessage.ts";
+import type { CorrectionPrompt, CurrentUserMessageOptions } from "./currentUserMessage.ts";
 import {
   ContextHandoffServiceV2,
   handoffItemCarry,
@@ -682,6 +682,9 @@ export interface OrchestratorV2Shape {
     threadId: ThreadId,
     options?: CurrentUserMessageOptions,
   ) => Effect.Effect<MessageId | null, OrchestratorV2Error>;
+  readonly getCurrentCorrectionPrompt: (
+    threadId: ThreadId,
+  ) => Effect.Effect<CorrectionPrompt, OrchestratorV2Error>;
   /** How many prompts the user typed in the thread after each ISO time in `after`, capped. */
   readonly countUserPromptsAfter: (
     threadId: ThreadId,
@@ -20902,6 +20905,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       function (threadId, options) {
         return projectionStore
           .getCurrentUserMessageId(threadId, options)
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      },
+    ),
+    getCurrentCorrectionPrompt: Effect.fn("OrchestratorV2.getCurrentCorrectionPrompt")(
+      function (threadId) {
+        return projectionStore
+          .getCurrentCorrectionPrompt(threadId)
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),

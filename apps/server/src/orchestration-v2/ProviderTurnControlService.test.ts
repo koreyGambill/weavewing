@@ -258,6 +258,7 @@ it.effect(
           getMessageCount: () => Effect.die("unused message count"),
           countUserPromptsAfter: () => Effect.die("unused countUserPromptsAfter"),
           getCurrentUserMessageId: () => Effect.die("unused current user message"),
+          getCurrentCorrectionPrompt: () => Effect.die("unused correction prompt"),
           getTranscriptByteFloor: () => Effect.die("unused transcript byte floor"),
           hasPendingDelegatedCompletion: () => Effect.die("unused hasPendingDelegatedCompletion"),
           listDelegatedCompletionDeliveryRunIds: () =>
