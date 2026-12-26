@@ -818,9 +818,41 @@ it("shows This thread with a way to every thread when nothing waits in it", asyn
   await expect
     .element(screen.getByRole("button", { name: "Show threads: This thread" }))
     .toBeVisible();
-  await expect.element(screen.getByText("No questions are waiting on you")).toBeVisible();
+  // The badge counts the other threads' questions, so the panel must not say that none wait.
+  await expect.element(screen.getByText("No questions in this thread")).toBeVisible();
+  await expect.element(screen.getByText("3 other threads are waiting on you.")).toBeVisible();
   await screen.getByRole("button", { name: "Show all threads" }).click();
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+});
+
+it("names the one other thread that has stopped, and claims nothing once it moves on", async () => {
+  setup();
+  requestRows.set([
+    {
+      key: "env-1:thread-b:request",
+      thread: elsewhere,
+      threadKey: "env-1:thread-b",
+      threadTitle: "Webhook backoff",
+      projectId: "project-1" as ProjectId,
+      snoozedUntil: null,
+      request: { kind: "approval", text: "Approve: npm publish", more: 0 },
+    },
+  ]);
+  const later = "2999-01-01T00:00:00.000Z";
+  snoozes.set({ [here.threadId]: later, [designing.threadId]: later });
+  await using screen = await render(registryTool(quiet), { router: "/env-1/thread-d" });
+  await expect.element(screen.getByText("1 other thread is waiting on you.")).toBeVisible();
+
+  act(() => {
+    requestRows.set([]);
+    snoozes.set({
+      [here.threadId]: later,
+      [designing.threadId]: later,
+      [elsewhere.threadId]: later,
+    });
+  });
+  await expect.element(screen.getByText("No questions are waiting on you")).toBeVisible();
+  await expect.element(screen.getByText(/other thread/)).not.toBeInTheDocument();
 });
 
 it("offers no Decisions tab, and opens Questions for a Decisions tab an older build stored", async () => {

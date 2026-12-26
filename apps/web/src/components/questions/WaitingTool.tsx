@@ -97,6 +97,7 @@ import {
   cappedFlagThreads,
   earlierFlagRows,
   filterWaitingLists,
+  otherWaitingThreads,
   WAITING_TABS,
   waitingTabCount,
   waitingFilterThreads,
@@ -113,24 +114,43 @@ const TAB_LABELS: Record<WaitingTab, string> = {
   flags: "Flagged",
 };
 
-const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
+/**
+ * `here` and `elsewhere` replace the title while one thread is shown and only others have rows, so
+ * the panel does not deny what its badge counts.
+ */
+const EMPTY: Record<
+  WaitingTab,
+  { title: string; hint: string; here: string; elsewhere: (threads: number) => string }
+> = {
   questions: {
     title: "No questions are waiting on you",
+    here: "No questions in this thread",
+    elsewhere: (threads) => `${otherThreads(threads, "is", "are")} waiting on you.`,
     hint: "Questions agents ask in any thread appear here.",
   },
   answers: {
     title: "No answers to read",
+    here: "No answers in this thread",
+    elsewhere: (threads) => `${otherThreads(threads, "has", "have")} answers to read.`,
     hint: "When an agent answers a message you tracked, its answer appears here.",
   },
   tasks: {
     title: "No tasks are waiting on you",
+    here: "No tasks in this thread",
+    elsewhere: (threads) => `${otherThreads(threads, "has", "have")} tasks for you.`,
     hint: "Work an agent asks only you to do appears here.",
   },
   flags: {
     title: "Nothing is flagged for you",
+    here: "Nothing is flagged in this thread",
+    elsewhere: (threads) => `${otherThreads(threads, "has", "have")} something flagged for you.`,
     hint: "Passages an agent flags for you to act on later, such as a reply to forward, appear here.",
   },
 };
+
+function otherThreads(count: number, one: string, many: string) {
+  return count === 1 ? `1 other thread ${one}` : `${count} other threads ${many}`;
+}
 
 // Menu values that cannot collide with a thread key, which always holds a colon.
 const THIS_VALUE = "this";
@@ -199,6 +219,7 @@ export function WaitingTool({
   const hiddenSnoozed = threadKey === null && !showSnoozed ? waitingTabCount(snoozed, tab) : 0;
   const rows = shown[tab];
   const stopped = tab === "questions" ? shown.requests : [];
+  const others = threadKey === null ? 0 : otherWaitingThreads(everyThread, tab, threadKey);
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   // Threads whose shell is full may hold older flags, read only when the user asks.
   const capped =
@@ -407,10 +428,13 @@ export function WaitingTool({
           {rows.length === 0 ? (
             stopped.length > 0 ? null : (
               <SideToolEmpty>
-                <span className="block font-medium text-foreground">{EMPTY[tab].title}</span>
+                <span className="block font-medium text-foreground">
+                  {others > 0 ? EMPTY[tab].here : EMPTY[tab].title}
+                </span>
+                {others > 0 ? <span className="block">{EMPTY[tab].elsewhere(others)}</span> : null}
                 {hiddenSnoozed > 0 ? (
                   <ShowSnoozedButton count={hiddenSnoozed} />
-                ) : questionsOff ? (
+                ) : questionsOff && others === 0 ? (
                   "Turn on agent questions for an environment in Settings to see questions, answers and tasks here."
                 ) : threadKey === null ? (
                   EMPTY[tab].hint

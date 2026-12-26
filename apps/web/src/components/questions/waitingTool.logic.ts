@@ -327,6 +327,16 @@ export function waitingTabCount(lists: WaitingToolLists, tab: WaitingTab): numbe
   return lists[tab].length + (tab === "questions" ? lists.requests.length : 0);
 }
 
+/** How many threads besides `threadKey` have something in the tab. */
+export function otherWaitingThreads(
+  lists: WaitingToolLists,
+  tab: WaitingTab,
+  threadKey: string,
+): number {
+  const rows = [...lists[tab], ...(tab === "questions" ? lists.requests : [])];
+  return new Set(rows.map((row) => row.threadKey).filter((key) => key !== threadKey)).size;
+}
+
 /** The threads the filter offers: each thread with a row, in list order. */
 export function waitingFilterThreads(
   lists: WaitingToolLists,

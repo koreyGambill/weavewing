@@ -98,7 +98,7 @@ since the item appeared. **This turn** means you have not sent
 another message since then. The count stops at **99+ turns ago**. Questions whose thread has
 stopped come first and read **Blocks thread**, and questions you set aside fold
 under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
-and switches to **All threads** or to another thread. Expand a question to read and answer it in place. Choose **Show Q4 in chat**
+and switches to **All threads** or to another thread. An empty list says how many other threads have something for you. Expand a question to read and answer it in place. Choose **Show Q4 in chat**
 for a question numbered Q4 to find the original exchange. A link to a question opens its
 card in Collaboration at once when that part of the chat isn't loaded. When the question no longer waits, it
 says so and shows your answer or what became of it. Answering in
