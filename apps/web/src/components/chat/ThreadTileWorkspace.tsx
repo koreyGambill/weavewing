@@ -121,13 +121,8 @@ import {
   getThemeColorVariable,
   type ThemeColorRole,
 } from "../../themePalette";
-import {
-  resolveThreadDetailRef,
-  useQuietThreadShell,
-  useThreadRelationshipShells,
-  useThreadTitles,
-} from "../../state/entities";
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { useThreadRelationshipShells, useThreadTitles } from "../../state/entities";
+import { useStartedThreadRef } from "../../state/startedThread";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { observeResize } from "../../lib/observeResize";
 import { SurfaceIcon, surfaceTitle, type TileSurfaceActions } from "../SurfaceTabContent";
@@ -1037,13 +1032,7 @@ export function ThreadTileWorkspace(props: {
     return keys ? `${label} · ${keys}` : label;
   };
   // Side chats are usually this thread's children, so its relationship shells name their tabs.
-  const shellExists = useQuietThreadShell(props.threadRef) !== null;
-  const isDraft = useComposerDraftStore(
-    (store) => store.getDraftThreadByRef(props.threadRef) !== null,
-  );
-  const relationshipShells = useThreadRelationshipShells(
-    resolveThreadDetailRef(props.threadRef, { shellExists, waitForShell: isDraft }),
-  );
+  const relationshipShells = useThreadRelationshipShells(useStartedThreadRef(props.threadRef));
   const sideChatRef = (threadId: ThreadId) =>
     scopeThreadRef(props.threadRef.environmentId, threadId);
   const surfaceThreadTitles = useThreadTitles(

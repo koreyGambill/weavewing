@@ -912,12 +912,12 @@ export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): 
   await Effect.runPromise(Queue.offer(terminalMetadataSubscriber, event));
 }
 
-/** Whether the app holds a live subscription to the thread, so events reach it. */
 /** Whether the client asked for a thread the environment does not have, such as a draft's. */
 export function wasUnknownThreadRead(threadId: ThreadId): boolean {
   return unknownThreadReads.has(threadId);
 }
 
+/** Whether the app holds a live subscription to the thread, so events reach it. */
 export function isThreadSubscribed(threadId: ThreadId): boolean {
   return threadSubscribers.has(threadId);
 }
