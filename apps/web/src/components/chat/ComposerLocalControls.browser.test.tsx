@@ -1327,6 +1327,12 @@ it("offers the picks that are not in the message yet, right above the message bo
       useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers,
     ).toHaveLength(1),
   );
+  await expect.element(add).not.toBeInTheDocument();
+
+  // Sending empties the message box before the workspace knows that the answer went out.
+  act(() => useComposerDraftStore.getState().setArtifactAnswers(threadRef, []));
+  await expect.element(questions()).toBeVisible();
+  expect(add.elements()).toHaveLength(0);
 });
 
 it("keeps a pinned quick look through leaving the thread and coming back", async () => {

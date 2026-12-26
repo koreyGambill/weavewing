@@ -6,6 +6,7 @@ import {
   AuthOrchestrationReadScope,
   type MessageFollowUp,
   type ScopedThreadRef,
+  type ThreadQuestion,
 } from "@weave/contracts";
 import {
   CalendarClockIcon,
@@ -231,7 +232,7 @@ function LocalControls({
               stepAside ||
               shown?.kind === "questions" ||
               shown?.kind === "collaboration" ? null : (
-                <AnswerDraftedButton waiting={waiting} variant="glass" />
+                <AnswerDraftedButton waiting={waiting} byComposer />
               )}
               {tabs.map((tab) => (
                 <Button
@@ -666,24 +667,48 @@ function TasksList({ waiting }: { readonly waiting: ThreadWaiting }) {
   );
 }
 
+/** What a drafted answer says, so a changed one can be told from the one already added. */
+const draftedAnswerText = ({ answer }: Pick<ThreadQuestion, "answer">) =>
+  JSON.stringify([answer?.chosenOptionIds, answer?.notes]);
+
 /** Adds every drafted answer not yet in the composer to it. */
 function AnswerDraftedButton({
   waiting,
-  variant = "outline",
+  byComposer = false,
 }: {
   readonly waiting: ThreadWaiting;
-  /** Glass where the chat scrolls behind the button. */
-  readonly variant?: "outline" | "glass";
+  /** Stands right above the message box, over the chat that scrolls behind it. */
+  readonly byComposer?: boolean;
 }) {
   const { threadRef, workspace } = waiting;
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
   const [adding, setAdding] = useState(false);
-  const toAdd =
-    workspace?.questions.filter(
-      (question) => threadQuestionHasDraft(question) && !inComposer.has(question.id),
-    ).length ?? 0;
-  if (toAdd === 0) return null;
+  // An answer leaves the composer when it is sent, seconds before the workspace says so, or when
+  // the user takes it out. Either way it is not offered again until it changes.
+  const [added, setAdded] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const drafted = workspace?.questions.filter(threadQuestionHasDraft) ?? [];
+  const unrecorded = drafted.filter(
+    (question) =>
+      inComposer.has(question.id) && added.get(question.id) !== draftedAnswerText(question),
+  );
+  if (unrecorded.length > 0)
+    setAdded(
+      new Map([
+        ...added,
+        ...unrecorded.map((question) => [question.id, draftedAnswerText(question)] as const),
+      ]),
+    );
+  const toAdd = drafted.filter(
+    (question) =>
+      !inComposer.has(question.id) && added.get(question.id) !== draftedAnswerText(question),
+  );
+  // A message that left without these answers makes the button stand out until they change.
+  const sentAt = useQuietThreadShell(threadRef)?.latestUserAuthoredMessageAt ?? null;
+  const [sent, setSent] = useState({ at: sentAt, without: 0 });
+  if (sent.at !== sentAt) setSent({ at: sentAt, without: sent.at === null ? 0 : toAdd.length });
+  if (toAdd.length === 0) return null;
+  const leftBehind = byComposer && sent.without === toAdd.length;
   const addDrafted = async () => {
     setAdding(true);
     await addDraftedAnswersToComposer({
@@ -691,12 +716,18 @@ function AnswerDraftedButton({
       workspace,
       writer: questionDraftWriter(scopedThreadKey(threadRef)),
       saveDraft,
+      only: new Set(toAdd.map(({ id }) => id)),
     });
     setAdding(false);
   };
   return (
-    <Button size="xs" variant={variant} disabled={adding} onClick={() => void addDrafted()}>
-      {toAdd === 1 ? "Add 1 answer to message" : `Add ${toAdd} answers to message`}
+    <Button
+      size="xs"
+      variant={leftBehind ? "default" : byComposer ? "glass" : "outline"}
+      disabled={adding}
+      onClick={() => void addDrafted()}
+    >
+      {toAdd.length === 1 ? "Add 1 answer to message" : `Add ${toAdd.length} answers to message`}
     </Button>
   );
 }
