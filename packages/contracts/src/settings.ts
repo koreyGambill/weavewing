@@ -2798,17 +2798,19 @@ export function requiredScopesForServerSettingsPatch(
   ];
 }
 
-/** Host-executed project scripts require settings-write authority in addition to orchestration:operate. */
+/** Editing project defaults requires the same authority as editing them in Settings. */
 export function requiredScopesForProjectMutation(
   mutation: ProjectMutation,
 ): ReadonlyArray<AuthEnvironmentScope> {
-  if (mutation.type === "project.delete" || mutation.scripts === undefined) {
-    return [AuthOrchestrationOperateScope];
-  }
-  return [
-    AuthOrchestrationOperateScope,
-    ...requiredScopesForServerSettingsPatch({ defaultProjectScripts: mutation.scripts }),
-  ];
+  const changesDefaults =
+    mutation.type !== "project.delete" &&
+    (mutation.defaultModelSelection !== undefined ||
+      mutation.scripts !== undefined ||
+      (mutation.type === "project.update" &&
+        (mutation.defaultThreadEnvMode !== undefined || mutation.autoPull !== undefined)));
+  return changesDefaults
+    ? [AuthOrchestrationOperateScope, AuthSettingsWriteScope]
+    : [AuthOrchestrationOperateScope];
 }
 
 export const ClientSettingsPatch = Schema.Struct({
