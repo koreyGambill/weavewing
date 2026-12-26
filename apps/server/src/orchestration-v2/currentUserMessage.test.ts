@@ -33,10 +33,8 @@ it.effect("binds a correction to the sole current prompt typed in its thread", (
       { runStatus: "completed" },
     );
     yield* TestClock.adjust("1 second");
-    yield* storeUserMessage(currentThread, message, "Correction to Q1: Only admins can export.");
-    expect(yield* currentUserMessage(currentThread, options)).toBeNull();
-    const explicit = { ...options, allowEarlierPrompts: true };
-    expect(yield* currentUserMessage(currentThread, explicit)).toBe(message);
+    yield* storeUserMessage(currentThread, message, "Actually, only admins can export.");
+    expect(yield* currentUserMessage(currentThread, options)).toBe(message);
     yield* TestClock.adjust("1 second");
     yield* storeUserMessage(
       currentThread,
@@ -44,12 +42,12 @@ it.effect("binds a correction to the sole current prompt typed in its thread", (
       "Wait, include auditors too.",
       { runStatus: "queued", started: false },
     );
-    expect(yield* currentUserMessage(currentThread, explicit)).toBeNull();
+    expect(yield* currentUserMessage(currentThread, options)).toBeNull();
     const automated = ThreadId.make("automated-correction");
     yield* storeUserMessage(automated, MessageId.make("automated-message"), "Only admins.", {
       payload: { senderThreadId: "other-thread" },
     });
-    expect(yield* currentUserMessage(automated, explicit)).toBeNull();
+    expect(yield* currentUserMessage(automated, options)).toBeNull();
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
@@ -79,6 +77,22 @@ it.effect("requires one client prompt and excludes idle compaction", () =>
       WHERE thread_id = ${mergedThread} AND run_id = ${`run-${primary}`}
     `;
     expect(yield* currentUserMessage(mergedThread, options)).toBeNull();
+
+    const reportThread = ThreadId.make("correction-with-report");
+    const prompt = MessageId.make("prompt-with-report");
+    const report = MessageId.make("helper-report");
+    yield* storeUserMessage(reportThread, prompt, "Actually, only admins can export.");
+    yield* TestClock.adjust("1 second");
+    yield* storeUserMessage(reportThread, report, "The export tests pass.", {
+      runStatus: "queued",
+      payload: { senderThreadId: "helper-thread" },
+    });
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.inputMessageIds', json_array(${prompt}, ${report}))
+      WHERE thread_id = ${reportThread} AND run_id = ${`run-${prompt}`}
+    `;
+    expect(yield* currentUserMessage(reportThread, options)).toBe(prompt);
 
     const compactionThread = ThreadId.make("compaction-correction");
     const compaction = MessageId.make("compaction-prompt");
