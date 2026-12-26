@@ -1,4 +1,6 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+import { shouldHandleComposerAttachmentPaste } from "./composerAttachmentFiles";
+import { splitTransferredFiles } from "./workspaceFileDrop";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
@@ -115,9 +117,20 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   return true;
 }
 
+/** Files and folders of a stray paste that the composer attaches, as when pasted into it. */
+export function pasteFilesToFocusComposer(
+  event: ClipboardEvent,
+): { readonly files: File[]; readonly folders: File[] } | null {
+  if (!event.clipboardData || !shouldRedirectInputToComposer(event)) return null;
+  const { files, folders } = splitTransferredFiles(event.clipboardData);
+  const plainText = event.clipboardData.getData("text/plain");
+  return folders.length > 0 || shouldHandleComposerAttachmentPaste({ files, plainText })
+    ? { files, folders }
+    : null;
+}
+
 export function pasteTextToFocusComposer(event: ClipboardEvent): string | null {
-  if (!event.clipboardData || event.clipboardData.files.length > 0) return null;
-  if (!shouldRedirectInputToComposer(event)) return null;
+  if (!event.clipboardData || !shouldRedirectInputToComposer(event)) return null;
   const text = event.clipboardData.getData("text/plain");
   return text.length > 0 ? text : null;
 }
