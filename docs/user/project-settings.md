@@ -276,7 +276,8 @@ next run. Posts from the task's own runs, and from their subagents, never trigge
 task runs in a new thread or its own thread, never a triggering thread. The **Route channel posts** template fills in a
 prompt that sends the news to the thread leading the work, or starts one; a small model is
 enough to run it. A new channel trigger, and the template, start with a 60-second **Cooldown**,
-so a burst of posts becomes one run. Agents' scheduling tool and mobile don't offer this trigger; saving from
+so a burst of posts becomes one run. An answer under a post runs no such task; for that, choose a
+[thread that listens to the feed](./thread-sidebar.md#feed). Agents' scheduling tool and mobile don't offer this trigger; saving from
 mobile keeps the channel and its repeat setting.
 
 A feed folds a report that repeats: when the same sender posts to the same channel with the same

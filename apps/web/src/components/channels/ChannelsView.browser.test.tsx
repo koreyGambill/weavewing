@@ -340,6 +340,32 @@ it("keeps a post's answers folded until opened and sends one with Enter", async 
   await expect.element(field).toHaveValue(" One more thing");
 });
 
+it("says who took a post, and lets a paused listener go on", async () => {
+  const mounted = await mountFeed(
+    [{ ...feed, listenerPausedAfter: 10 }],
+    [
+      post(1, {
+        title: "Which columns does it have?",
+        taken: { threadId: "feed-host", passedTo: "export-lead" },
+      }),
+    ],
+    { ...threadWithHistory("feed-host", 1), title: "Front desk" },
+    [{ ...threadWithHistory("export-lead", 1), title: "Invoice export" }],
+  );
+  await using _app = mounted.stack;
+  await expect
+    .element(mounted.feed.getByText("Front desk took this and passed it to Invoice export."))
+    .toBeVisible();
+  await expect.element(mounted.feed.getByText(/paused after 10 messages/)).toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Let it go on" }).click();
+  await vi.waitFor(() =>
+    expect(mounted.dispatched).toContainEqual({
+      type: "channel.resume-listener",
+      channelId: feed.id,
+    }),
+  );
+});
+
 it("marks a muted channel in the channel list", async () => {
   const muted: Channel = {
     ...feed,

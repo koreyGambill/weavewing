@@ -1939,6 +1939,12 @@ export const DEFAULT_TEXT_GENERATION_MODEL_SELECTION = {
   options: [{ id: "reasoningEffort", value: DEFAULT_TEXT_GENERATION_REASONING_EFFORT }],
 };
 
+const FeedName = Schema.String.check(
+  Schema.isPattern(/^(?:[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?)?$/, {
+    expected: "up to 32 small letters, digits and hyphens",
+  }),
+);
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1952,6 +1958,8 @@ export const ServerSettings = Schema.Struct({
 
   worktreeProvider: WorktreeProvider.pipe(Schema.withDecodingDefault(Effect.succeed("weave"))),
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** The owner's name in this machine's feeds: `@name` in a message addresses them. Empty: none. */
+  feedName: FeedName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Set only through the grant RPCs, which resolve real paths and refuse protected files. */
@@ -2538,6 +2546,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   worktreeProvider: Schema.optionalKey(WorktreeProvider),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
+  feedName: Schema.optionalKey(FeedName),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),

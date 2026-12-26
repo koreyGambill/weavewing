@@ -655,6 +655,14 @@
       "types": "./src/queuedRunOrder.ts",
       "import": "./src/queuedRunOrder.ts"
     },
+    "./feedAddress": {
+      "types": "./src/feedAddress.ts",
+      "import": "./src/feedAddress.ts"
+    },
+    "./feedListenerPrompt": {
+      "types": "./src/feedListenerPrompt.ts",
+      "import": "./src/feedListenerPrompt.ts"
+    },
     "./feedLinkDestination": {
       "types": "./src/feedLinkDestination.ts",
       "import": "./src/feedLinkDestination.ts"

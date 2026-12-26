@@ -15,6 +15,7 @@ import {
   channelPostsPromptSuffix,
   factFromChannelPost,
 } from "../../apps/server/src/scheduledTasks/EventTriggers.ts";
+import { feedListenerPrompt } from "@weave/shared/feedListenerPrompt";
 import { ScheduledTaskId, ThreadQuestionSnoozeWake } from "@weave/contracts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -246,28 +247,29 @@ type Model = keyof typeof MODELS;
 /** GPT models replay a Codex capture through CLIProxyAPI, the rest a Claude Code capture. */
 /** What a channel-triggered run's prompt ends with, as the scheduled task service builds it. */
 function channelPostsEventText(event: NonNullable<McpToolUseCase["channelPosts"]>) {
-  const listed = event.posts.map(
-    (post, index) =>
-      factFromChannelPost(
-        {
-          id: index + 1,
-          channelId: "00000000-0000-4000-8000-0000000000c1" as Contracts.ChannelId,
-          title: post.title,
-          body: post.body ?? "",
-          outcome: "none",
-          author: post.author,
-          createdAt: "2026-12-14T09:00:00.000Z",
-          flagged: false,
-          acknowledgedAt: null,
-          acknowledgedBy: null,
-          ...(post.postedThrough === undefined
-            ? {}
-            : { postedThrough: { kind: "feed-grant" as const, name: post.postedThrough } }),
-        },
-        event.channel,
-      ).post!,
-  );
-  return channelPostsPromptSuffix(listed, listed.length);
+  const listed = event.posts.map((post, index) => {
+    const fact = factFromChannelPost(
+      {
+        id: index + 1,
+        channelId: "00000000-0000-4000-8000-0000000000c1" as Contracts.ChannelId,
+        title: post.title,
+        body: post.body ?? "",
+        outcome: "none",
+        author: post.author,
+        createdAt: "2026-12-14T09:00:00.000Z",
+        flagged: false,
+        acknowledgedAt: null,
+        acknowledgedBy: null,
+        ...(post.postedThrough === undefined
+          ? {}
+          : { postedThrough: { kind: "feed-grant" as const, name: post.postedThrough } }),
+      },
+      event.channel,
+    );
+    return event.listener === true ? { ...fact.post!, postId: index + 1 } : fact.post!;
+  });
+  const instructions = event.listener === true ? feedListenerPrompt(event.channel) : "";
+  return instructions + channelPostsPromptSuffix(listed, listed.length);
 }
 
 const isCodex = (model: Model): model is Extract<Model, `gpt-${string}`> =>
@@ -807,11 +809,13 @@ export const McpToolUseCase = Schema.Struct({
   ),
   /**
    * The run was triggered by posts in a channel: Weave's listing of them, rendered by this checkout,
-   * follows `prompt`. `postedThrough` names a Post-to-feeds grant the post came through.
+   * follows `prompt`. `postedThrough` names a Post-to-feeds grant the post came through. `listener`
+   * adds what a feed's listening thread is told, and the number it answers each post by.
    */
   channelPosts: Schema.optional(
     Schema.Struct({
       channel: Schema.String,
+      listener: Schema.optional(Schema.Boolean),
       posts: Schema.Array(
         Schema.Struct({
           title: Schema.String,

@@ -15,6 +15,7 @@ import {
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -58,6 +59,8 @@ interface FixtureOptions {
   ) => Effect.Effect<void, SqlError>;
   /** The first this many launches fail. */
   readonly failLaunches?: number;
+  /** The owner's name in feeds. */
+  readonly feedName?: string;
   /** The brief every thread reads. */
   readonly brief?: ThreadBrief;
 }
@@ -91,7 +94,7 @@ const makeFixture = (options: FixtureOptions = {}) =>
         Layer.mergeAll(
           NodeCrypto.layer,
           ManagedPolicy.layerTest(),
-          ServerSettings.layerTest(),
+          ServerSettings.layerTest({ feedName: options.feedName ?? "" }),
           Layer.succeed(Scheduler.Scheduler, scheduler),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             launch: (request) =>
@@ -1893,6 +1896,206 @@ it.effect("a channel task's own posts never retrigger it", () =>
         expect(launches).toHaveLength(2);
         expect(launches[1]).toContain("1 post arrived");
         expect(launches[1]).toContain("Next change");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+const listenerTask = (channelId: string, extra: Record<string, unknown> = {}) =>
+  decode({
+    ...input,
+    threadId: "thread:desk",
+    threadMode: "continue",
+    schedule: { type: "event", event: "channel_post", channelId, listen: "addressed", ...extra },
+  });
+
+/** Writes under the post of that key and returns the answer's own key prefix. */
+const answerTo = (
+  key: string,
+  body: string,
+  author: { readonly kind: "user" | "agent" | "system"; readonly id: string },
+) =>
+  Effect.gen(function* () {
+    const notifications = yield* NotificationService.NotificationService;
+    const [, channelId, postId] = key.split(":");
+    yield* notifications.dispatchChannel(
+      {
+        type: "channel.post-action",
+        channelId: channelId as never,
+        postId: Number(postId),
+        action: { type: "reply", body },
+      },
+      author,
+    );
+    return `answer:${channelId}:${postId}`;
+  });
+
+const listedIn = (send: ThreadManagementService.ThreadManagementSendInput) =>
+  send
+    .text!.split("<channel_posts>\n")[1]!
+    .split("\n</channel_posts>")[0]!
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+const alex = { kind: "agent", id: "thread:alex" } as const;
+
+it.effect(
+  "a listening thread hears its owner's name and the sender's follow-up, nothing else",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* makeFixture({ feedName: "sam" });
+      yield* insertThread("thread:desk");
+      yield* insertThread("thread:alex");
+      yield* withService(f, (service, queued) =>
+        Effect.gen(function* () {
+          const notifications = yield* NotificationService.NotificationService;
+          const reports = yield* createChannel("reports");
+          yield* service.upsert(yield* listenerTask(reports));
+          const subject = `channel:${reports}`;
+
+          const other = yield* postTo("reports", "Nightly passed", alex);
+          yield* answerTo(other, "Nothing skipped", alex);
+          yield* postTo("reports", "Quoted", alex, { body: "> @sam said so" });
+          const question = yield* postTo("reports", "@sam which columns?", alex);
+          yield* queued(subject, question);
+          yield* f.tick;
+          // Its own answer, and one by a third thread, wake nobody.
+          yield* answerTo(question, "@sam wants number and total.", {
+            kind: "agent",
+            id: "thread:desk",
+          });
+          yield* answerTo(question, "I would like to know, too.", {
+            kind: "agent",
+            id: "thread:c",
+          });
+          yield* queued(subject, yield* answerTo(question, "And the date?", alex));
+          yield* f.tick;
+
+          const sends = yield* Ref.get(f.sends);
+          expect(sends.map((send) => send.threadId)).toEqual(["thread:desk", "thread:desk"]);
+          const postId = Number(question.split(":")[2]);
+          expect(sends.map(listedIn)).toEqual([
+            [expect.objectContaining({ postId, title: "@sam which columns?" })],
+            [expect.objectContaining({ postId, answer: true, body: "And the date?" })],
+          ]);
+          const { posts } = yield* notifications.pageChannel({ channelId: reports, postId });
+          expect(posts[0]?.taken).toEqual({ threadId: "thread:desk" });
+        }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a listener that hears every post still leaves other people's answers alone", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* insertThread("thread:desk");
+    yield* insertThread("thread:alex");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const reports = yield* createChannel("reports");
+        yield* service.upsert(yield* listenerTask(reports, { listen: "every" }));
+        const post = yield* postTo("reports", "Nightly passed", alex);
+        yield* queued(`channel:${reports}`, post);
+        yield* answerTo(post, "Good", { kind: "agent", id: "thread:c" });
+        yield* queued(`channel:${reports}`, yield* postTo("reports", "Index rebuilt", alex));
+        yield* f.tick;
+        const [send] = yield* Ref.get(f.sends);
+        expect(listedIn(send!).map(({ title }) => title)).toEqual([
+          "Nightly passed",
+          "Index rebuilt",
+        ]);
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a listener pauses after ten messages without a person and loses none", () =>
+  Effect.gen(function* () {
+    const f = yield* makeFixture({ feedName: "sam" });
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertThread("thread:desk");
+    yield* insertThread("thread:alex");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const notifications = yield* NotificationService.NotificationService;
+        const person = { kind: "user", id: "local-user" } as const;
+        const reports = yield* createChannel("reports");
+        const subject = `channel:${reports}`;
+        const { task } = yield* service.upsert(yield* listenerTask(reports));
+        const pausedAfter = notifications
+          .listChannels()
+          .pipe(
+            Effect.map((all) => all.find(({ id }) => id === reports)?.listenerPausedAfter ?? null),
+          );
+        /** Waits until the stream handled the message, which is when it was counted. */
+        const counted = (messages: number) =>
+          notifications.subscribeChannels().pipe(
+            Stream.mapEffect(
+              () => sql<{ listener_messages: number }>`
+                SELECT listener_messages FROM channels WHERE id = ${reports}`,
+            ),
+            Stream.filter(([row]) => row?.listener_messages === messages),
+            Stream.runHead,
+          );
+        for (let n = 1; n <= 10; n++) {
+          yield* queued(subject, yield* postTo("reports", `@sam question ${n}`, alex));
+        }
+        yield* counted(10);
+        expect(yield* pausedAfter).toBe(10);
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(1);
+
+        yield* queued(subject, yield* postTo("reports", "@sam question 11", alex));
+        yield* f.tick;
+        expect(yield* Ref.get(f.sends)).toHaveLength(1);
+
+        const next = yield* service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks.some((t) => t.id === task.id && t.nextRunAt !== null)),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* notifications.dispatchChannel(
+          { type: "channel.resume-listener", channelId: reports },
+          person,
+        );
+        yield* Fiber.join(next);
+        expect(yield* pausedAfter).toBeNull();
+        yield* f.tick;
+        const sends = yield* Ref.get(f.sends);
+        expect(sends).toHaveLength(2);
+        expect(listedIn(sends[1]!).map(({ title }) => title)).toEqual(["@sam question 11"]);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a feed has one listening thread, which needs a thread and the owner's name", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* withService(f, (service) =>
+      Effect.gen(function* () {
+        const reports = yield* createChannel("reports");
+        const refused = (task: ScheduledTaskUpsertInput) =>
+          service.upsert(task).pipe(
+            Effect.flip,
+            Effect.map((error) => error.message),
+          );
+        expect(yield* refused(yield* listenerTask(reports))).toBe("Set your name in feeds first.");
+        const every = yield* listenerTask(reports, { listen: "every" });
+        expect(yield* refused({ ...every, threadId: null, threadMode: "new_thread" })).toBe(
+          "Choose the thread that listens to this feed.",
+        );
+        const { task } = yield* service.upsert(every);
+        expect(yield* refused(every)).toBe("Another thread already listens to this feed.");
+        // A client that does not know the setting saves without it.
+        const kept = yield* service.upsert({
+          ...every,
+          id: task.id,
+          schedule: { type: "event", event: "channel_post", channelId: reports },
+        });
+        expect(kept.task.schedule).toMatchObject({ listen: "every" });
+        yield* service.delete({ id: task.id });
+        yield* service.upsert(every);
       }),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

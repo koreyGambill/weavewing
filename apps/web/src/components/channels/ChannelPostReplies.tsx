@@ -1,4 +1,10 @@
-import type { ChannelReply, EnvironmentId } from "@weave/contracts";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
+import {
+  ThreadId,
+  type ChannelPostTaken,
+  type ChannelReply,
+  type EnvironmentId,
+} from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { ArrowUpIcon, BotIcon, ChevronDownIcon, GlobeIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
@@ -21,6 +27,7 @@ export function ChannelPostReplies({
   postTitle,
   postedAt,
   replies,
+  taken,
   open,
   setOpen,
   canWrite,
@@ -31,6 +38,7 @@ export function ChannelPostReplies({
   postTitle: string;
   postedAt: string;
   replies: readonly ChannelReply[];
+  taken: ChannelPostTaken | undefined;
   open: boolean;
   setOpen: (open: boolean) => void;
   canWrite: boolean;
@@ -40,8 +48,15 @@ export function ChannelPostReplies({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const utc = useSideToolPreferences((state) => state.utc);
-  const titles = useThreadTitles(
-    replies.flatMap(({ author }) => channelSenderThread(author, environmentId) ?? []),
+  const takers = [taken?.threadId, taken?.passedTo].flatMap((id) =>
+    id === undefined ? [] : [{ environmentId, threadId: ThreadId.make(id) }],
+  );
+  const titles = useThreadTitles([
+    ...replies.flatMap(({ author }) => channelSenderThread(author, environmentId) ?? []),
+    ...takers,
+  ]);
+  const [taker, receiver] = takers.map(
+    (thread) => titles.get(scopedThreadKey(thread)) ?? "A deleted thread",
   );
   const tasks = useAtomValue(scheduledTaskTitlesByEnvironmentAtom);
   const rows = replies.map((reply) => {
@@ -56,7 +71,7 @@ export function ChannelPostReplies({
     };
   });
   const last = rows.at(-1);
-  if (!last && !open) return null;
+  if (!last && !open && taker === undefined) return null;
   const submit = async () => {
     const body = draft.trim();
     if (!body || sending) return;
@@ -69,6 +84,11 @@ export function ChannelPostReplies({
   };
   return (
     <div className="mt-2">
+      {taker === undefined ? null : (
+        <p className="mb-1 text-xs text-muted-foreground">
+          {taker} took this{receiver === undefined ? "" : ` and passed it to ${receiver}`}.
+        </p>
+      )}
       {last ? (
         <button
           type="button"

@@ -133,6 +133,8 @@ export const Channel = Schema.Struct({
   unreadCount: NonNegativeInt,
   unacknowledgedCount: NonNegativeInt,
   unacknowledgedAttentionCount: Schema.optionalKey(NonNegativeInt),
+  /** The listening thread waits for a person: this many messages reached it without one. */
+  listenerPausedAfter: Schema.optionalKey(NonNegativeInt),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
   postsRevision: Schema.optionalKey(NonNegativeInt),
   latestPostAt: Schema.NullOr(Timestamp),
@@ -185,13 +187,23 @@ const postFields = {
   linkLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 };
 
+/** The listening thread a post reached, and the thread it says it passed the post to. */
+export const ChannelPostTaken = Schema.Struct({
+  threadId: ChannelThreadId,
+  passedTo: Schema.optionalKey(ChannelThreadId),
+});
+export type ChannelPostTaken = typeof ChannelPostTaken.Type;
+
+/** Messages in a row that reach a feed's listening thread without a person, before it pauses. */
+export const MAX_LISTENER_MESSAGES = 10;
+
 const PostedThrough = Schema.Struct({
   kind: Schema.Literal("feed-grant"),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
 });
 
 export const MAX_CHANNEL_REPLIES = 100;
-const ChannelReplyBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
+export const ChannelReplyBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
 
 /** An answer under a post, oldest first. */
 export const ChannelReply = Schema.Struct({
@@ -244,6 +256,7 @@ export const ChannelPost = Schema.Struct({
    */
   postedThrough: Schema.optionalKey(PostedThrough),
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
+  taken: Schema.optionalKey(ChannelPostTaken),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 
@@ -325,6 +338,7 @@ export const ChannelDispatchInput = Schema.Union([
     name: ChannelName,
   }),
   Schema.Struct({ type: Schema.Literal("channel.delete"), channelId: ChannelId }),
+  Schema.Struct({ type: Schema.Literal("channel.resume-listener"), channelId: ChannelId }),
 ]);
 export type ChannelDispatchInput = typeof ChannelDispatchInput.Type;
 

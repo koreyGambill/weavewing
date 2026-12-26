@@ -91,6 +91,8 @@ import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSet
 import { ChannelPostPage } from "./ChannelPostPage";
 import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
 import { FeedLinkDialog } from "./FeedLinkDialog";
+import { feedNameAtom } from "./feedListener";
+import { addressesFeedName } from "@weave/shared/feedAddress";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import {
   Menu,
@@ -634,6 +636,31 @@ function ChannelFeed({
             {guidance}
           </p>
         ) : null}
+        {soleEntry?.channel.listenerPausedAfter === undefined ? null : (
+          <div
+            role="status"
+            className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs text-warning-foreground"
+          >
+            <span className="min-w-40 flex-1">
+              The listening thread paused after {soleEntry.channel.listenerPausedAfter} messages
+              without you. New ones wait for it.
+            </span>
+            {access.get(soleEntry.environmentId)?.write ? (
+              <Button
+                size="sm-pill"
+                variant="contrast-outline"
+                onClick={() =>
+                  void mutate(soleEntry.environmentId, {
+                    type: "channel.resume-listener",
+                    channelId: soleEntry.channel.id,
+                  })
+                }
+              >
+                Let it go on
+              </Button>
+            ) : null}
+          </div>
+        )}
         {targetEntry ? (
           <ChannelPostTarget
             entry={targetEntry}
@@ -1034,8 +1061,15 @@ const PostMessage = memo(function PostMessage({
   const eventKind = post.event ? EVENT_KINDS[post.event.kind] : goalCheck ? GOAL_CHECK_KIND : null;
   const openThread = (threadId: string) =>
     openThreadRef(scopeThreadRef(environmentId, ThreadId.make(threadId)));
+  const feedName = useAtomValue(feedNameAtom(environmentId));
+  const addressed =
+    !post.alert && addressesFeedName(`${post.title}\n\n${post.body ?? ""}`, feedName);
   // An event's headline often opens with the kind that already stands above it.
-  const headline = eventKind ? post.title.replace(`${eventKind.label}: `, "") : post.title;
+  const headline = eventKind
+    ? post.title.replace(`${eventKind.label}: `, "")
+    : addressed && post.title.toLowerCase().startsWith(`@${feedName} `)
+      ? post.title.slice(feedName.length + 2)
+      : post.title;
   const subjectInHeadline = event !== undefined && headline.includes(event.subject);
   const openSubject = goalCheck?.arcId
     ? () => openInitiative(environmentId, goalCheck.arcId!, { goalId: goalCheck.groupId })
@@ -1288,6 +1322,13 @@ const PostMessage = memo(function PostMessage({
         </div>
         <div className="text-sm leading-snug font-semibold text-foreground">
           <PostOutcome post={post} />
+          {addressed ? (
+            <span className="me-1.5 inline-flex align-[1px]">
+              <Badge size="sm" variant="info">
+                @{feedName}
+              </Badge>
+            </span>
+          ) : null}
           {event && subjectInHeadline ? (
             <>
               {headline.slice(0, headline.indexOf(event.subject))}
@@ -1422,6 +1463,7 @@ const PostMessage = memo(function PostMessage({
           postTitle={post.title}
           postedAt={post.createdAt}
           replies={post.replies ?? NO_REPLIES}
+          taken={post.taken}
           open={answering}
           setOpen={setAnswering}
           canWrite={canWrite}

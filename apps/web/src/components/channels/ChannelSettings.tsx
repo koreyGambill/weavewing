@@ -8,6 +8,7 @@ import {
 import { Textarea } from "../ui/textarea";
 import type { Channel, ChannelDispatchInput, EnvironmentId } from "@weave/contracts";
 import { ChannelSubscriptions } from "./ChannelSubscriptions";
+import { useChannelListener } from "./useChannelListener";
 import { useId, useState } from "react";
 import { Button } from "../ui/button";
 import {
@@ -120,6 +121,7 @@ export function ChannelSettings({
   const guidance = settings.guidance ?? "";
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const listener = useChannelListener(environmentId, channel);
   if (deleting)
     return (
       <ConfirmDelete
@@ -162,6 +164,7 @@ export function ChannelSettings({
                 limit > MAX_POSTS_PER_HOUR
               )
                 return;
+              if (!listener.ready()) return;
               setSaving(true);
               if (
                 channel.kind === "feed" &&
@@ -187,11 +190,12 @@ export function ChannelSettings({
                   : {}),
               };
               if (
-                await mutate({
+                (await mutate({
                   type: "channel.set-settings",
                   channelId: channel.id,
                   settings: next,
-                })
+                })) &&
+                (await listener.save())
               )
                 close();
               else setSaving(false);
@@ -207,6 +211,7 @@ export function ChannelSettings({
                 onChange={(event) => setName(event.currentTarget.value)}
               />
             </label>
+            {listener.field(saving)}
             <div className="grid gap-1">
               <label htmlFor={`${guidanceHelpId}-input`}>Guidance for agents</label>
               <Input

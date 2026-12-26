@@ -3,12 +3,14 @@ import {
   eventCooldownSeconds,
   isListedThreadLineage,
   type ChannelPost,
+  type ChannelReply,
   type OrchestrationV2DomainEvent,
   type ScheduledTaskEventKind,
   type ScheduledTaskEventSchedule,
   type ScheduledTaskId,
   type ThreadId,
 } from "@weave/contracts";
+import { addressesFeedName } from "@weave/shared/feedAddress";
 import { quotedJson, quotedText } from "@weave/provider-core/server/quotedText";
 import { resolveWeaveMcpToolId } from "@weave/shared/weaveMcpToolPresentation";
 import * as DateTime from "effect/DateTime";
@@ -42,6 +44,10 @@ const ListedPost = Schema.Struct({
   postedAt: Schema.String,
   body: Schema.String,
   bodyTruncated: Schema.optional(Schema.Boolean),
+  /** Set for a listening thread, which answers a post by its number. */
+  postId: Schema.optional(Schema.Number),
+  /** Set when `body` is an answer under the post of this title. */
+  answer: Schema.optional(Schema.Boolean),
   /** Set on a repeat: how many times the sender has posted this report so far. */
   occurrences: Schema.optional(Schema.Number),
 });
@@ -60,6 +66,16 @@ export interface EventFact {
   /** Set on a channel post fact: the channel it went to and the post as the prompt lists it. */
   readonly channelId?: string;
   readonly post?: ListedPost;
+  /** Set on a channel post fact: what decides whether the channel's listening thread hears it. */
+  readonly message?: {
+    readonly postId: number;
+    readonly answer: boolean;
+    /** Its own words address the owner's feed name. */
+    readonly addressed: boolean;
+    /** An answer by the sender of a post that addressed the owner, or of any post. */
+    readonly followsUp: "addressed" | "any" | null;
+    readonly byPerson: boolean;
+  };
   /** A channel post fact for a repeat folded into an earlier post; only opted-in tasks see it. */
   readonly repeat?: true;
   readonly detail: string;
@@ -133,22 +149,45 @@ export function factFromDomainEvent(event: OrchestrationV2DomainEvent): EventFac
 export function factFromChannelPost(
   post: ChannelPost,
   channelName: string,
-  repeat?: true,
+  options: {
+    readonly repeat?: true | undefined;
+    readonly answer?: ChannelReply | undefined;
+    /** The owner's name in feeds; empty when they set none. */
+    readonly feedName?: string;
+  } = {},
 ): EventFact {
-  const body = post.body ?? "";
+  const { repeat, answer, feedName = "" } = options;
+  const author = answer?.author ?? post.author;
+  const postedThrough = answer === undefined ? post.postedThrough : answer.postedThrough;
+  const body = answer?.body ?? post.body ?? "";
+  const postAddressed = addressesFeedName(`${post.title}\n\n${post.body ?? ""}`, feedName);
+  const sameSender =
+    answer !== undefined &&
+    author.kind === post.author.kind &&
+    author.id === post.author.id &&
+    postedThrough?.name === post.postedThrough?.name;
   const truncated = body.length > MAX_POST_BODY_CHARS;
   const occurrence = repeat === true ? post.repeat : undefined;
   const key =
-    occurrence === undefined
-      ? `post:${post.channelId}:${post.id}`
-      : `post:${post.channelId}:${post.id}:${occurrence.occurrences}`;
-  const postedAt = occurrence?.lastSeenAt ?? post.createdAt;
+    answer !== undefined
+      ? `answer:${post.channelId}:${post.id}:${answer.id}`
+      : occurrence === undefined
+        ? `post:${post.channelId}:${post.id}`
+        : `post:${post.channelId}:${post.id}:${occurrence.occurrences}`;
+  const postedAt = answer?.createdAt ?? occurrence?.lastSeenAt ?? post.createdAt;
   return {
     kind: "channel_post",
     subject: `channel:${post.channelId}`,
     key,
-    threadId: post.author.kind === "agent" ? (post.author.id as ThreadId) : null,
+    threadId: author.kind === "agent" ? (author.id as ThreadId) : null,
     channelId: post.channelId,
+    message: {
+      postId: post.id,
+      answer: answer !== undefined,
+      addressed: answer === undefined ? postAddressed : addressesFeedName(body, feedName),
+      followsUp: !sameSender ? null : postAddressed ? "addressed" : "any",
+      byPerson: author.kind === "user",
+    },
     post: {
       key,
       channel: channelName,
@@ -156,17 +195,18 @@ export function factFromChannelPost(
       outcome: post.outcome,
       link: post.link ?? null,
       sender:
-        post.postedThrough === undefined
-          ? `${post.author.kind}:${post.author.id}`
-          : `${FEED_GRANT_SENDER_PREFIX}${post.postedThrough.name}`,
+        postedThrough === undefined
+          ? `${author.kind}:${author.id}`
+          : `${FEED_GRANT_SENDER_PREFIX}${postedThrough.name}`,
       postedAt,
       body: truncated ? body.slice(0, MAX_POST_BODY_CHARS).toWellFormed() : body,
       ...(truncated ? { bodyTruncated: true } : {}),
+      ...(answer === undefined ? {} : { answer: true }),
       ...(occurrence === undefined ? {} : { occurrences: occurrence.occurrences }),
     },
     detail:
       occurrence === undefined
-        ? `A post arrived in channel "${channelName}".`
+        ? `${answer === undefined ? "A post" : "An answer"} arrived in channel "${channelName}".`
         : `A post was repeated in channel "${channelName}".`,
     occurredAt: postedAt,
     ...(occurrence === undefined ? {} : { repeat: true as const }),
@@ -181,10 +221,14 @@ function matchesEventSchedule(
 ): boolean {
   if (schedule.event !== fact.kind) return false;
   if (fact.kind === "channel_post") {
-    return (
-      schedule.channelId === fact.channelId &&
-      (fact.repeat !== true || schedule.wakeOnRepeats === true)
-    );
+    if (schedule.channelId !== fact.channelId) return false;
+    if (fact.repeat === true && schedule.wakeOnRepeats !== true) return false;
+    const answer = fact.message?.answer === true;
+    if (schedule.listen === undefined) return !answer;
+    if (fact.message?.addressed === true) return true;
+    return schedule.listen === "every"
+      ? !answer || fact.message?.followsUp != null
+      : fact.message?.followsUp === "addressed";
   }
   if (thread === null) return false;
   if (!scheduledTaskEventMatchesProject(schedule, thread.projectId)) return false;
@@ -349,7 +393,7 @@ const pruneSubjects = Effect.fnUntraced(function* (task: CandidateTask, nowIso: 
   const sql = yield* SqlClient.SqlClient;
   const retention = Math.max(SUBJECT_RETENTION_MS, eventCooldownSeconds(task.schedule) * 1_000);
   yield* sql`DELETE FROM scheduled_task_event_subjects
-    WHERE task_id = ${task.id} AND owned = 0 AND due_at IS NULL
+    WHERE task_id = ${task.id} AND owned = 0 AND due_at IS NULL AND event_json IS NULL
       AND MAX(COALESCE(last_fired_at, ''), COALESCE(last_event_at, ''))
         < ${isoAfter(nowIso, -retention)}`;
 });
@@ -358,6 +402,8 @@ export interface CandidateTask {
   readonly id: ScheduledTaskId;
   readonly schedule: ScheduledTaskEventSchedule;
   readonly disabledThreadIds: ReadonlyArray<ThreadId>;
+  /** The thread it runs in, when it keeps one. */
+  readonly threadId?: ThreadId | null;
   /** A review sends findings to the thread; the turn that answers one must not start another review. */
   readonly reviewsThreads?: boolean;
 }
@@ -371,6 +417,8 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
   fact: EventFact,
   candidates: ReadonlyArray<CandidateTask>,
   now: DateTime.DateTime,
+  /** A paused listener keeps its messages without a due time until a person writes or resumes it. */
+  listenerPaused = false,
 ) {
   const sql = yield* SqlClient.SqlClient;
   if (candidates.length === 0) return [];
@@ -418,6 +466,10 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
     // A task's own turns and the threads it started never retrigger it.
     if (origin?.task_id === task.id || (task.reviewsThreads === true && origin?.advisory === 1))
       continue;
+    const listens = task.schedule.listen !== undefined;
+    // A listening thread never hears itself, whoever started the turn it wrote in.
+    if (listens && fact.threadId !== null && fact.threadId === task.threadId) continue;
+    const holds = listens && listenerPaused;
     let detail = fact.detail;
     const threshold = task.schedule.contextPercent;
     if (threshold !== undefined) {
@@ -492,15 +544,20 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
         const dueAt = row?.due_at ?? (coalesceDue > cooldownDue ? coalesceDue : cooldownDue);
         // Posts accumulate until the run, so none that arrive during the cooldown are lost.
         const pending =
-          fact.post === undefined || row?.due_at == null || row.event_json === null
+          fact.post === undefined || row?.event_json == null
             ? undefined
             : decodeStoredEvent(row.event_json);
+        const listed =
+          fact.post === undefined || !listens || fact.message === undefined
+            ? fact.post
+            : { ...fact.post, postId: fact.message.postId };
         const posts =
-          fact.post === undefined
+          listed === undefined
             ? undefined
-            : [...(pending?._tag === "Some" ? (pending.value.posts ?? []) : []), fact.post].slice(
+            : [...(pending?._tag === "Some" ? (pending.value.posts ?? []) : []), listed].slice(
                 -MAX_LISTED_POSTS,
               );
+        const due = holds && row?.due_at == null ? null : dueAt;
         const event = encodeStoredEvent({
           detail,
           occurredAt: fact.occurredAt,
@@ -508,14 +565,16 @@ export const recordEventFact = Effect.fn("ScheduledTaskEventTriggers.recordEvent
         });
         yield* sql`INSERT INTO scheduled_task_event_subjects
             (task_id, subject, due_at, event_key, event_json, event_count)
-          VALUES (${task.id}, ${fact.subject}, ${dueAt}, ${fact.key}, ${event}, 1)
+          VALUES (${task.id}, ${fact.subject}, ${due}, ${fact.key}, ${event}, 1)
           ON CONFLICT (task_id, subject) DO UPDATE SET
             due_at = excluded.due_at, event_key = excluded.event_key,
             event_json = excluded.event_json, event_count = event_count + 1,
             last_event_at = NULL`;
-        yield* sql`UPDATE scheduled_tasks SET next_run_at = ${dueAt}
-          WHERE task_id = ${task.id} AND enabled = 1
-            AND (next_run_at IS NULL OR next_run_at > ${dueAt})`;
+        if (due !== null) {
+          yield* sql`UPDATE scheduled_tasks SET next_run_at = ${dueAt}
+            WHERE task_id = ${task.id} AND enabled = 1
+              AND (next_run_at IS NULL OR next_run_at > ${dueAt})`;
+        }
         yield* pruneSubjects(task, nowIso);
         return true;
       }),
@@ -701,6 +760,34 @@ export const pendingEventRunAt = Effect.fn("ScheduledTaskEventTriggers.pendingEv
   },
 );
 
+/** Lets the messages a paused listener kept for this channel run now. Returns whether any did. */
+export const releaseKeptMessages = Effect.fn("ScheduledTaskEventTriggers.releaseKeptMessages")(
+  function* (channelId: string, now: DateTime.DateTime) {
+    const sql = yield* SqlClient.SqlClient;
+    const nowIso = iso(now);
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const released = yield* sql<{ task_id: string }>`UPDATE scheduled_task_event_subjects
+          SET due_at = ${nowIso}
+          WHERE subject = ${`channel:${channelId}`} AND due_at IS NULL AND event_json IS NOT NULL
+          RETURNING task_id`;
+        if (released.length === 0) return false;
+        yield* sql`UPDATE scheduled_tasks SET next_run_at = ${nowIso}
+          WHERE enabled = 1 AND ${sql.in(
+            "task_id",
+            released.map((row) => row.task_id),
+          )}`;
+        return true;
+      }),
+    );
+  },
+);
+
+/** The posts behind the keys a fire listed, as their numbers in the channel. */
+export const firedPostIds = (keys: ReadonlyArray<string>) => [
+  ...new Set(keys.map((key) => Number(key.split(":")[2])).filter(Number.isSafeInteger)),
+];
+
 /** Events in a thread this task launched, or its descendants, never trigger it again. */
 export const markOwnedThread = Effect.fn("ScheduledTaskEventTriggers.markOwnedThread")(function* (
   taskId: ScheduledTaskId,
@@ -728,7 +815,7 @@ export const clearPendingEvents = Effect.fn("ScheduledTaskEventTriggers.clearPen
     const sql = yield* SqlClient.SqlClient;
     yield* sql`UPDATE scheduled_task_event_subjects
       SET due_at = NULL, event_key = NULL, event_json = NULL, event_count = 0
-      WHERE task_id = ${taskId} AND due_at IS NOT NULL`;
+      WHERE task_id = ${taskId} AND (due_at IS NOT NULL OR event_json IS NOT NULL)`;
   },
 );
 

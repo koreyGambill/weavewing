@@ -49,7 +49,7 @@ import { ThreadToolkit } from "./tools.ts";
 import { htmlRenderFailure } from "../html/handlers.ts";
 import { frameChannelReports } from "./channelReportFrame.ts";
 import * as ThreadHandoff from "../../../peer/ThreadHandoff.ts";
-import { callerLinkOrigin } from "../../linkOrigin.ts";
+import { assertNotLinked, callerLinkOrigin } from "../../linkOrigin.ts";
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -382,6 +382,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
   ),
   weave_channel_post: McpToolAccess.postsToFeeds(postToChannel),
+  // Only this environment's own threads answer, never an outside client or a linked one's work.
+  weave_channel_answer: McpToolAccess.actsAsCaller(({ name, postId, body, passedTo }) =>
+    Effect.gen(function* () {
+      const context = yield* readCaller();
+      yield* assertNotLinked(context, "answer in this environment's feeds");
+      const { thread } = yield* McpInvocationContext.requireThreadScope(context.scope, "This tool");
+      if (body === undefined && passedTo === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Pass body, passedTo or both.",
+        });
+      }
+      if (passedTo !== undefined) yield* readThread(passedTo, []);
+      const notifications = yield* NotificationService.NotificationService;
+      return yield* notifications
+        .answerPost({ name, postId, body, passedTo }, thread.threadId)
+        .pipe(Effect.mapError(channelFailure));
+    }),
+  ),
   weave_channel_alert: McpToolAccess.writes((post) =>
     Effect.gen(function* () {
       const caller = yield* McpInvocationContext.McpInvocationContext;

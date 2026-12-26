@@ -314,6 +314,12 @@ export const ScheduledTaskEventSchedule = Schema.Struct({
    * an earlier post. Omitted on save keeps the stored setting; false turns it off.
    */
   wakeOnRepeats: Schema.optional(Schema.Boolean),
+  /**
+   * channel_post only: makes this the thread that listens to its channel, of which a channel has
+   * one. It hears every post, or only messages addressed to the owner's feed name, and a sender's
+   * follow-up answers. Omitted on save keeps the stored setting.
+   */
+  listen: Schema.optional(Schema.Literals(["addressed", "every"])),
   everyTurns: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_EVENT_EVERY_TURNS })),
   ).annotate({

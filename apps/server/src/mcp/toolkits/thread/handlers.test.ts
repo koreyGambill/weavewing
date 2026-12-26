@@ -397,6 +397,43 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         { kind: "user", id: "local-user" },
       );
     }
+    // An agent answers by an explicit call; only the thread a post reached says where it went.
+    const answer = (args: Record<string, unknown>) =>
+      channelCall("weave_channel_answer", { name: "charts", postId: 1, ...args });
+    const answeredPost = yield* answer({ body: "The chart covers one week." });
+    expect(answeredPost.isError).not.toBe(true);
+    const passedTo = "notify-target";
+    expect((yield* answer({ passedTo })).isError).toBe(true);
+    const charts = (yield* notifications.pageChannelByName("charts", { postId: 1 })).posts[0]!;
+    yield* notifications.markTaken(charts.channelId, [1], callerId);
+    expect((yield* answer({ passedTo })).isError).not.toBe(true);
+    const [passed] = (yield* notifications.pageChannelByName("charts", { postId: 1 })).posts;
+    expect(passed?.taken).toEqual({ threadId: callerId, passedTo });
+    expect(passed?.replies).toMatchObject([
+      { author: { kind: "agent", id: callerId }, body: "The chart covers one week." },
+    ]);
+    expect(JSON.stringify((yield* answer({})).content)).toContain("Pass body, passedTo or both.");
+    const fromElsewhere = { name: "charts", postId: 1, body: "From elsewhere" };
+    for (const access of ["read-only", "full-access"] as const) {
+      const outside = yield* Effect.flip(
+        outsideCall(access, "weave_channel_answer", fromElsewhere),
+      );
+      expect(outside.message).toContain("not found");
+    }
+    const linked = yield* server
+      .callTool({ name: "weave_channel_answer", arguments: fromElsewhere })
+      .pipe(
+        Effect.provideService(
+          Invocation.McpInvocationContext,
+          scope(true, ThreadId.make("linked-work")),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(JSON.stringify(linked.content)).toContain("answer in this environment's feeds");
+    expect((yield* notifications.pageChannelByName("charts", { postId: 1 })).posts).toEqual([
+      passed,
+    ]);
+
     const answersIn = (result: { readonly structuredContent?: unknown }) => {
       const text = JSON.stringify(result.structuredContent);
       return ["a", "b", "c", "d", "e"].filter((letter) => text.includes(letter.repeat(4000)));
@@ -538,7 +575,19 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: (id) => Effect.succeed(id === "missing" ? null : liveThreadShell(id)),
+            getThreadShell: (id) =>
+              Effect.succeed(
+                id === "missing"
+                  ? null
+                  : id === "linked-work"
+                    ? {
+                        ...liveThreadShell(id),
+                        linkOrigin: { sessionId: "peer-session", label: "Laptop", access: "auto" },
+                      }
+                    : liveThreadShell(id),
+              ),
+            getProjectThreadRecords: ({ threadId }) =>
+              Effect.succeed(idleThreadProjection(liveThreadShell(threadId))),
           }),
         ),
         Layer.provideMerge(Sqlite.layerMemory),

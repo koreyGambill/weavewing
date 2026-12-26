@@ -8,6 +8,7 @@ import {
   ChannelPostEvent,
   ChannelPostInput,
   ChannelPostPage,
+  ChannelPostTaken,
   ChannelPostsInput,
   ChannelReply,
   ChannelSubscription,
@@ -16,6 +17,7 @@ import {
   type ChannelList,
   type ChannelPostsPage,
   MAX_CHANNEL_REPLIES,
+  MAX_LISTENER_MESSAGES,
   Notification,
   OVERRIDE_NOTIFICATION_PREFIX,
   NotificationError,
@@ -109,10 +111,17 @@ export type ChannelEventInput = {
     }
 );
 
+/** A person let a channel's paused listening thread go on. */
+export interface ResumedChannelListener {
+  readonly resumedChannelId: string;
+}
+
 /** A post committed to a channel, with the channel's name when it was posted. */
 export interface CommittedChannelPost {
   readonly post: ChannelPost;
   readonly channelName: string;
+  /** Set when an answer under `post` was committed, not the post itself. */
+  readonly answer?: ChannelReply;
   /** The post is an earlier one that a sender's identical linked report was folded into. */
   readonly repeat?: true;
 }
@@ -152,6 +161,28 @@ export class NotificationService extends Context.Service<
         readonly page?: ChannelPostPage;
       },
     ) => Effect.Effect<ChannelPost, ChannelError>;
+    /** An agent's answer under a post, or where the listening thread passed the post to. */
+    readonly answerPost: (
+      input: {
+        readonly name: string;
+        readonly postId: number;
+        readonly body?: string | undefined;
+        readonly passedTo?: ThreadId | undefined;
+      },
+      threadId: ThreadId,
+    ) => Effect.Effect<ChannelPost, ChannelError>;
+    /** Whether the channel's listening thread waits for a person before it hears more. */
+    readonly listenerPaused: (channelId: string) => Effect.Effect<boolean, ChannelError>;
+    /** Counts a message without a person that reached the listening thread. */
+    readonly countListenerMessage: (channelId: string) => Effect.Effect<void, ChannelError>;
+    /** Starts the count over, for a listener that was added, changed or removed. */
+    readonly resetListener: (channelId: string) => Effect.Effect<void, ChannelError>;
+    /** Records on each post the listening thread that its message reached. */
+    readonly markTaken: (
+      channelId: string,
+      postIds: ReadonlyArray<number>,
+      threadId: ThreadId,
+    ) => Effect.Effect<void, ChannelError>;
     /** Whether a stored post shows this page. */
     readonly hasPage: (attachmentId: string) => Effect.Effect<boolean, ChannelError>;
     readonly dispatchChannel: (
@@ -161,11 +192,11 @@ export class NotificationService extends Context.Service<
     /** Posts an event to its subscribed channels, creating Progress for the first finished goal. */
     readonly postEvent: (input: ChannelEventInput) => Effect.Effect<void, ChannelError>;
     /**
-     * New posts that `postChannel` commits from now on. The subscription starts when this runs,
+     * New posts and answers committed from now on, and listeners a person let go on. The subscription starts when this runs,
      * so a caller that subscribes before posting misses none.
      */
     readonly subscribePosts: () => Effect.Effect<
-      Stream.Stream<CommittedChannelPost>,
+      Stream.Stream<CommittedChannelPost | ResumedChannelListener>,
       never,
       Scope.Scope
     >;
@@ -227,6 +258,7 @@ interface Row {
   readonly repeat_count: number;
   readonly event_json: string | null;
   readonly page_json: string | null;
+  readonly taken_json: string | null;
 }
 
 const decodeChannel = Schema.decodeUnknownEffect(Channel);
@@ -235,6 +267,9 @@ const decodeChannelAuthor = Schema.decodeUnknownEffect(channelAuthorJson);
 const encodeChannelAuthor = Schema.encodeEffect(channelAuthorJson);
 const decodePost = Schema.decodeUnknownEffect(ChannelPost);
 const decodeReply = Schema.decodeUnknownEffect(ChannelReply);
+const takenJson = Schema.fromJsonString(ChannelPostTaken);
+const decodeTaken = Schema.decodeUnknownEffect(takenJson);
+const encodeTaken = Schema.encodeEffect(takenJson);
 const pageJson = Schema.fromJsonString(ChannelPostPage);
 const decodePage = Schema.decodeUnknownEffect(pageJson);
 const encodePage = Schema.encodeEffect(pageJson);
@@ -319,7 +354,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const changes = yield* PubSub.unbounded<NotificationStreamEvent>();
   const channelChanges = yield* PubSub.sliding<ChannelList>(1);
-  const committedPosts = yield* PubSub.unbounded<CommittedChannelPost>();
+  const committedPosts = yield* PubSub.unbounded<CommittedChannelPost | ResumedChannelListener>();
   const mutations = yield* Semaphore.make(1);
   // Post times per channel. A restart forgets them, which only loosens the limit once.
   const postTimes = new Map<string, Array<number>>();
@@ -859,6 +894,10 @@ const make = Effect.gen(function* () {
       row.page_json === null
         ? Option.none<ChannelPostPage>()
         : yield* decodePage(row.page_json).pipe(Effect.option);
+    const taken =
+      row.taken_json === null
+        ? Option.none<ChannelPostTaken>()
+        : yield* decodeTaken(row.taken_json).pipe(Effect.option);
     return yield* decodePost({
       ...(event === undefined
         ? {}
@@ -866,6 +905,7 @@ const make = Effect.gen(function* () {
           ? { goalCheck: event }
           : { event }),
       ...(Option.isNone(page) ? {} : { page: page.value }),
+      ...(Option.isNone(taken) ? {} : { taken: taken.value }),
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
@@ -929,7 +969,7 @@ const make = Effect.gen(function* () {
       const rows = yield* sql`SELECT c.id, c.slug, c.name,
       CASE WHEN c.slug = 'alerts' THEN 'alerts' ELSE 'feed' END AS kind,
       c.unread_dot, c.notify, c.history_days, c.raise_bell, c.must_acknowledge, c.posts_per_hour, c.guidance,
-      c.subscriptions_json,
+      c.subscriptions_json, c.listener_messages,
       nullif(c.read_through, 0) AS readThroughPostId, c.posts_revision AS postsRevision,
       max(n.updated_at) AS latestPostAt,
       count(CASE WHEN n.read_at IS NULL AND ${isOverrideAlert(sql`n.id`)} THEN n.id END) AS pendingOverrideCount,
@@ -971,6 +1011,9 @@ const make = Effect.gen(function* () {
               ...(row.guidance === null ? {} : { guidance: row.guidance }),
             },
             unreadHasIssues: Number(row.unreadIssues) > 0,
+            ...(Number(row.listener_messages) >= MAX_LISTENER_MESSAGES
+              ? { listenerPausedAfter: MAX_LISTENER_MESSAGES }
+              : {}),
             ...(row.kind === "alerts"
               ? {
                   ...(pendingOverrideCount > 0 ? { pendingOverrideCount } : {}),
@@ -1283,6 +1326,7 @@ const make = Effect.gen(function* () {
         }),
       );
       const { post, displaced } = posted;
+      if (author.kind === "user") yield* resumeListener(post.channelId);
       if (posted.created || posted.folded) {
         yield* PubSub.publish(committedPosts, {
           post,
@@ -1312,6 +1356,148 @@ const make = Effect.gen(function* () {
           SchemaError: failChannelStorage("post"),
         }),
       ),
+  );
+
+  /** Starts the listening thread's count over, and says so when it had paused. */
+  const resumeListener = Effect.fnUntraced(function* (channelId: string) {
+    const [channel] = yield* sql<{ listener_messages: number }>`
+      SELECT listener_messages FROM channels WHERE id = ${channelId}`;
+    if (channel === undefined || channel.listener_messages === 0) return;
+    yield* sql`UPDATE channels SET listener_messages = 0 WHERE id = ${channelId}`;
+    if (channel.listener_messages >= MAX_LISTENER_MESSAGES) {
+      yield* PubSub.publish(committedPosts, { resumedChannelId: channelId });
+    }
+  });
+
+  const addReply = Effect.fnUntraced(function* (
+    channelId: string,
+    postId: string,
+    author: ChannelPost["author"],
+    body: string,
+    now: string,
+  ) {
+    if (channelId === ALERTS_ID) return yield* new ChannelError({ reason: "invalid-input" });
+    // An expired post stays stored until the next post prunes it, but nobody can read it.
+    const [row] = yield* sql<Row & { readonly channel_name: string }>`
+      SELECT notifications.*, (SELECT name FROM channels WHERE id = channel_id) AS channel_name
+      FROM notifications WHERE id = ${postId} AND ${retained(now)}`;
+    if (row === undefined) return yield* new ChannelError({ reason: "post-not-found" });
+    const [answered] = yield* sql<{
+      count: number;
+    }>`SELECT count(*) AS count FROM channel_replies WHERE notification_id = ${postId}`;
+    if ((answered?.count ?? 0) >= MAX_CHANNEL_REPLIES) {
+      return yield* new ChannelError({ reason: "invalid-input" });
+    }
+    const source = yield* encodeSource({
+      kind: "report",
+      authorKind: author.kind,
+      authorId: author.id,
+    });
+    const [added] = yield* sql<ReplyRow>`
+      INSERT INTO channel_replies (notification_id, source_json, body, created_at)
+      VALUES (${postId}, ${source}, ${body}, ${now}) RETURNING *`;
+    if (author.kind === "user") yield* resumeListener(channelId);
+    const answer = added === undefined ? null : yield* toReply(added);
+    if (answer === null) return yield* channelStorageError();
+    yield* PubSub.publish(committedPosts, {
+      post: yield* toPost(row),
+      channelName: row.channel_name,
+      answer,
+    });
+  });
+
+  const answerPost = Effect.fn("NotificationService.answerPost")(
+    function* (
+      input: {
+        readonly name: string;
+        readonly postId: number;
+        readonly body?: string | undefined;
+        readonly passedTo?: ThreadId | undefined;
+      },
+      threadId: ThreadId,
+    ) {
+      const channel = yield* findChannelByName(input.name);
+      if (channel === undefined) return yield* new ChannelError({ reason: "channel-not-found" });
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const [row] = yield* sql<Row>`SELECT * FROM notifications
+        WHERE channel_id = ${channel.id} AND channel_sequence = ${input.postId}
+          AND ${delivered} AND ${retained(now)}`;
+      if (row === undefined) return yield* new ChannelError({ reason: "post-not-found" });
+      if (input.passedTo !== undefined) {
+        const { taken } = yield* toPost(row);
+        // Only the thread the post reached can say where it went.
+        if (taken?.threadId !== threadId) {
+          return yield* new ChannelError({ reason: "invalid-input" });
+        }
+        const passed = yield* encodeTaken({ threadId, passedTo: input.passedTo });
+        yield* sql`UPDATE notifications SET taken_json = ${passed} WHERE id = ${row.id}`;
+      }
+      if (input.body !== undefined) {
+        yield* reservePost(channel.id, channel.posts_per_hour).pipe(
+          Effect.mapError(
+            () =>
+              new ChannelError({
+                reason: "rate-limited",
+                channel: channel.name,
+                postsPerHour: channel.posts_per_hour,
+              }),
+          ),
+        );
+        yield* addReply(channel.id, row.id, { kind: "agent", id: threadId }, input.body, now);
+      }
+      yield* publishChannelSnapshot();
+      const [stored] = yield* sql<Row>`SELECT * FROM notifications WHERE id = ${row.id}`;
+      if (stored === undefined) return yield* channelStorageError();
+      return yield* toPost(stored);
+    },
+    (effect) =>
+      serialized(Effect.uninterruptible(effect)).pipe(
+        Effect.catchTags({
+          SqlError: failChannelStorage("answer"),
+          SchemaError: failChannelStorage("answer"),
+        }),
+      ),
+  );
+
+  const listenerPaused = Effect.fn("NotificationService.listenerPaused")(
+    function* (channelId: string) {
+      const rows = yield* sql`SELECT 1 FROM channels
+        WHERE id = ${channelId} AND listener_messages >= ${MAX_LISTENER_MESSAGES}`;
+      return rows.length > 0;
+    },
+    Effect.catch(failChannelStorage("read listener")),
+  );
+
+  const countListenerMessage = Effect.fn("NotificationService.countListenerMessage")(
+    function* (channelId: string) {
+      const [channel] = yield* sql<{ listener_messages: number }>`
+        UPDATE channels SET listener_messages = listener_messages + 1
+        WHERE id = ${channelId} RETURNING listener_messages`;
+      if (channel?.listener_messages === MAX_LISTENER_MESSAGES) yield* publishChannelSnapshot();
+    },
+    (effect) => serialized(effect).pipe(Effect.catch(failChannelStorage("count listener message"))),
+  );
+
+  const resetListener = Effect.fn("NotificationService.resetListener")(
+    function* (channelId: string) {
+      yield* sql`UPDATE channels SET listener_messages = 0 WHERE id = ${channelId}`;
+      yield* publishChannelSnapshot();
+    },
+    (effect) => serialized(effect).pipe(Effect.catch(failChannelStorage("reset listener"))),
+  );
+
+  const markTaken = Effect.fn("NotificationService.markTaken")(
+    function* (channelId: string, postIds: ReadonlyArray<number>, threadId: ThreadId) {
+      if (postIds.length === 0) return;
+      const taken = yield* encodeTaken({ threadId });
+      // A follow-up reaches the thread again, which keeps where it passed the post before.
+      yield* sql`UPDATE notifications SET taken_json = ${taken}
+        WHERE channel_id = ${channelId} AND ${sql.in("channel_sequence", postIds)}
+          AND CASE WHEN json_valid(taken_json)
+            THEN json_extract(taken_json, '$.threadId') IS NOT ${threadId} ELSE 1 END`;
+      yield* publishChannelSnapshot();
+    },
+    (effect) => serialized(effect).pipe(Effect.catch(failChannelStorage("mark taken"))),
   );
 
   const hasPage = Effect.fn("NotificationService.hasPage")(
@@ -1359,6 +1545,9 @@ const make = Effect.gen(function* () {
         case "channel.delete":
           if (alerts) return yield* new ChannelError({ reason: "built-in" });
           yield* sql`DELETE FROM channels WHERE id = ${input.channelId}`;
+          break;
+        case "channel.resume-listener":
+          yield* resumeListener(input.channelId);
           break;
         case "channel.rename": {
           if (alerts || slugForChannelName(input.name) === "alerts") {
@@ -1421,28 +1610,9 @@ const make = Effect.gen(function* () {
               acknowledged_by = coalesce(acknowledged_by, ${encodedAuthor}) WHERE id = ${row.id}`;
               break;
             }
-            case "reply": {
-              if (alerts) return yield* new ChannelError({ reason: "invalid-input" });
-              // An expired post stays stored until the next post prunes it, but nobody can read it.
-              const readable = yield* sql`SELECT 1 FROM notifications
-                WHERE id = ${row.id} AND ${retained(now)}`;
-              if (readable.length === 0)
-                return yield* new ChannelError({ reason: "post-not-found" });
-              const [answered] = yield* sql<{
-                count: number;
-              }>`SELECT count(*) AS count FROM channel_replies WHERE notification_id = ${row.id}`;
-              if ((answered?.count ?? 0) >= MAX_CHANNEL_REPLIES) {
-                return yield* new ChannelError({ reason: "invalid-input" });
-              }
-              const source = yield* encodeSource({
-                kind: "report",
-                authorKind: author.kind,
-                authorId: author.id,
-              }).pipe(Effect.mapError(() => new ChannelError({ reason: "invalid-input" })));
-              yield* sql`INSERT INTO channel_replies (notification_id, source_json, body, created_at)
-                VALUES (${row.id}, ${source}, ${action.body}, ${now})`;
+            case "reply":
+              yield* addReply(input.channelId, row.id, author, action.body, now);
               break;
-            }
             case "unacknowledge":
               yield* sql`UPDATE notifications SET read_at = NULL, acknowledged_by = NULL WHERE id = ${row.id}`;
               break;
@@ -1485,7 +1655,10 @@ const make = Effect.gen(function* () {
     },
     (effect) =>
       serialized(Effect.uninterruptible(effect)).pipe(
-        Effect.catchTags({ SqlError: failChannelStorage("dispatch") }),
+        Effect.catchTags({
+          SqlError: failChannelStorage("dispatch"),
+          SchemaError: failChannelStorage("dispatch"),
+        }),
       ),
   );
 
@@ -1630,6 +1803,11 @@ const make = Effect.gen(function* () {
     pageChannel,
     pageChannelByName,
     postChannel,
+    answerPost,
+    listenerPaused,
+    countListenerMessage,
+    resetListener,
+    markTaken,
     hasPage,
     dispatchChannel,
     postEvent,

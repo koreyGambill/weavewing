@@ -295,7 +295,7 @@ interface WebhookDeliveryRow {
 }
 
 /**
- * A save that omits `everyTurns`, `contextPercent`, `unlessToolUsed` or `wakeOnRepeats` keeps the
+ * A save that omits `everyTurns`, `contextPercent`, `unlessToolUsed`, `wakeOnRepeats` or `listen` keeps the
  * stored setting, so clients that predate them don't clear it; 1 turn, 0 percent, an empty tool
  * name and false mean off, which is stored as no setting at all.
  */
@@ -308,6 +308,7 @@ function eventScheduleWithTurns(
     contextPercent: requestedPercent,
     unlessToolUsed: requestedTool,
     wakeOnRepeats: requestedRepeats,
+    listen: requestedListen,
     ...rest
   } = schedule;
   const stored = existing?.type === "event" && existing.event === schedule.event ? existing : null;
@@ -315,12 +316,15 @@ function eventScheduleWithTurns(
   const contextPercent = requestedPercent ?? stored?.contextPercent;
   const unlessToolUsed = requestedTool ?? stored?.unlessToolUsed;
   const wakeOnRepeats = requestedRepeats ?? stored?.wakeOnRepeats;
+  const listen =
+    requestedListen ?? (stored?.channelId === schedule.channelId ? stored?.listen : undefined);
   return {
     ...rest,
     ...(everyTurns === undefined || everyTurns <= 1 ? {} : { everyTurns }),
     ...(contextPercent === undefined || contextPercent <= 0 ? {} : { contextPercent }),
     ...(unlessToolUsed === undefined || unlessToolUsed === "" ? {} : { unlessToolUsed }),
     ...(wakeOnRepeats === true ? { wakeOnRepeats } : {}),
+    ...(listen === undefined ? {} : { listen }),
   };
 }
 
@@ -832,6 +836,7 @@ export const layer = Layer.effect(
             id: decoded.success.id,
             schedule: decoded.success.schedule,
             disabledThreadIds: decoded.success.disabledThreadIds ?? [],
+            threadId: decoded.success.threadId,
             reviewsThreads: decoded.success.agent?.type === "review",
           });
         }
@@ -843,10 +848,21 @@ export const layer = Layer.effect(
       fact: EventTriggers.EventFact,
     ) {
       const candidates = yield* eventCandidates(fact.kind);
-      const moved = yield* EventTriggers.recordEventFact(fact, candidates, yield* localNow).pipe(
-        withSql,
-      );
+      const { channelId } = fact;
+      const paused = channelId !== undefined && (yield* notifications.listenerPaused(channelId));
+      const moved = yield* EventTriggers.recordEventFact(
+        fact,
+        candidates,
+        yield* localNow,
+        paused,
+      ).pipe(withSql);
       if (moved.length > 0) yield* notifyChanged;
+      const heard = candidates.some(
+        (task) => task.schedule.listen !== undefined && moved.includes(task.id),
+      );
+      if (channelId !== undefined && heard && !paused && fact.message?.byPerson === false) {
+        yield* notifications.countListenerMessage(channelId);
+      }
     });
 
     // Untraced: runs for every reactor event; a matched fact gets its own span in handleEventFact.
@@ -907,8 +923,26 @@ export const layer = Layer.effect(
     // Subscribed now, so posts committed before the fork starts still queue their runs.
     const channelPosts = yield* notifications.subscribePosts();
     yield* forkParked(
-      Stream.runForEach(channelPosts, ({ post, channelName, repeat }) =>
-        handleEventFact(EventTriggers.factFromChannelPost(post, channelName, repeat)).pipe(
+      Stream.runForEach(channelPosts, (news) =>
+        ("resumedChannelId" in news
+          ? localNow.pipe(
+              Effect.flatMap((now) =>
+                EventTriggers.releaseKeptMessages(news.resumedChannelId, now).pipe(withSql),
+              ),
+              Effect.flatMap((released) => (released ? notifyChanged : Effect.void)),
+            )
+          : serverSettings.getSettings.pipe(
+              Effect.flatMap(({ feedName }) =>
+                handleEventFact(
+                  EventTriggers.factFromChannelPost(news.post, news.channelName, {
+                    repeat: news.repeat,
+                    answer: news.answer,
+                    feedName,
+                  }),
+                ),
+              ),
+            )
+        ).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not record a channel post for automations", { cause }),
           ),
@@ -2100,6 +2134,15 @@ export const layer = Layer.effect(
           yield* recordHistory(RunHistory.prune(active.id));
         }
         if (!runSucceeded) yield* notifications.taskRunFinished(active.id);
+        else if (eventSchedule?.listen !== undefined && active.threadId !== null) {
+          yield* notifications
+            .markTaken(
+              eventSchedule.channelId ?? "",
+              EventTriggers.firedPostIds(eventFire?.posts?.keys ?? []),
+              ThreadId.make(active.threadId),
+            )
+            .pipe(Effect.ignore);
+        }
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it.
         const settleFire =
@@ -2842,6 +2885,37 @@ export const layer = Layer.effect(
           taskId: id,
         });
       }
+      if (schedule.type === "event" && schedule.listen !== undefined) {
+        const { channelId, listen } = schedule;
+        if (schedule.event !== "channel_post" || channelId === undefined) {
+          return yield* taskError("Only a channel post trigger can listen to a feed.", {
+            taskId: id,
+          });
+        }
+        if (threadMode !== "continue" || threadId === null) {
+          return yield* taskError("Choose the thread that listens to this feed.", { taskId: id });
+        }
+        const others = yield* sql`SELECT 1 FROM scheduled_tasks
+          WHERE task_id <> ${id} AND json_extract(schedule_json, '$.listen') IS NOT NULL
+            AND json_extract(schedule_json, '$.channelId') = ${channelId}`.pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not read the feed's listener.", { taskId: id, cause }),
+          ),
+        );
+        if (others.length > 0) {
+          return yield* taskError("Another thread already listens to this feed.", { taskId: id });
+        }
+        if (listen === "addressed") {
+          const { feedName } = yield* serverSettings.getSettings.pipe(
+            Effect.mapError((cause) =>
+              taskError("Could not read your name in feeds.", { taskId: id, cause }),
+            ),
+          );
+          if (feedName === "") {
+            return yield* taskError("Set your name in feeds first.", { taskId: id });
+          }
+        }
+      }
       if (schedule.type === "interval" && schedule.wakeWhen !== undefined) {
         if (
           threadId === null ||
@@ -3039,6 +3113,7 @@ export const layer = Layer.effect(
           ),
         );
       }
+      if (!scheduleUnchanged) yield* resetListeners([existingTask?.schedule, schedule]);
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
@@ -3193,9 +3268,24 @@ export const layer = Layer.effect(
         { discard: true },
       );
 
+    /** A listener that was added, changed or removed starts its feed's message count over. */
+    const resetListeners = (schedules: ReadonlyArray<ScheduledTask["schedule"] | undefined>) =>
+      Effect.forEach(
+        new Set(
+          schedules.flatMap((schedule) =>
+            schedule?.type === "event" && schedule.listen !== undefined && schedule.channelId
+              ? [schedule.channelId]
+              : [],
+          ),
+        ),
+        (channelId) => notifications.resetListener(channelId).pipe(Effect.ignore),
+        { discard: true },
+      );
+
     const deleteTask: ScheduledTaskService["Service"]["delete"] = Effect.fn(
       "ScheduledTaskService.delete",
     )(function* (input) {
+      const removed = yield* findTask(input.id);
       // Read and delete together, so a message that starts sending is not also handed back.
       const deleted = yield* sql
         .withTransaction(
@@ -3220,6 +3310,7 @@ export const layer = Layer.effect(
           ),
         );
       yield* forgetWebhookTask(input.id);
+      yield* resetListeners([removed?.schedule]);
       yield* notifyChanged;
       const message =
         deleted.messageJson === null
