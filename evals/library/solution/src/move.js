@@ -45,6 +45,8 @@ export function move(folder) {
         entry.returned === "" &&
         entry.book !== closed.book &&
         closed.book.startsWith(entry.book) &&
+        // The old program took the first match, so the shorter number would have found its own loan.
+        loans.indexOf(entry) > loans.indexOf(closed) &&
         entry.lent <= closed.returned,
     );
     const settled = log.some(

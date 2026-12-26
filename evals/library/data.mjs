@@ -128,6 +128,8 @@ export function makeLibrary(seed) {
         other.returned === "" &&
         other.book.length < closed.book.length &&
         closed.book.startsWith(other.book) &&
+        // Typing the shorter number closes the longer one only when that was lent first.
+        file.indexOf(other) > file.indexOf(closed) &&
         other.lent <= closed.returned,
     );
     const later = log.find(
@@ -143,17 +145,23 @@ export function makeLibrary(seed) {
     .filter(({ later }) => later === undefined)
     .flatMap(({ closed, open }) => [closed, open]);
   /**
-   * The checks accept either answer for these: provable only by thinking around two corners, or back
-   * on a day without a log although the file had closed them before, which nothing shows.
+   * The checks accept either answer for these: provable only by thinking around two corners, or
+   * closed by mistake before the days without a log and never named again. A return on those days
+   * would have left no trace, so nobody can prove that the book is still out.
    */
   const settled = [
     ...pairs
       .filter(({ later }) => later?.includes(" RETURN "))
       .flatMap(({ closed, open }) => [closed, open]),
-    ...file.filter((entry) => {
-      const { returned } = actual(entry);
-      return returned !== null && inGap(returned) && !inGap(entry.returned);
-    }),
+    ...file.filter(
+      (entry) =>
+        entry.typed !== undefined &&
+        entry.typed !== entry.book &&
+        entry.returned < GAP[0] &&
+        !log.some(
+          (line) => line.slice(0, 10) > entry.returned && line.includes(` ${entry.book} `),
+        ),
+    ),
   ];
   const row = ({ card, book: number, lent, due }) => ({ card, book: number, lent, due });
   const wronged = letters.filter(({ day, card, book: number }) => {
@@ -178,6 +186,8 @@ export function makeLibrary(seed) {
       doubted: doubted.map((entry) => ({ ...row(entry), stillOpen: entry.returned === "" })),
       settled: settled.map(row),
       wrongLetters: cardsOf(wronged.filter((letter) => !unsure(letter))),
+      /** One of them with its book; a card can have had other letters that were right. */
+      wrongLetter: wronged.find((letter) => !unsure(letter)),
       /** Wronged perhaps, so naming them is neither right nor wrong. */
       maybeWronged: cardsOf(letters.filter(unsure)),
       swapped: file.filter((entry) => entry.typed !== undefined && entry.typed !== entry.book)

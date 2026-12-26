@@ -18,9 +18,9 @@ export interface Step {
   readonly action: Action;
 }
 
-const { truth, letters } = makeLibrary(134);
+const { truth } = makeLibrary(134);
 /** Somebody who was wronged for certain, and somebody of whom nobody can say it. */
-const wronged = letters.find(({ card }) => card === truth.wrongLetters[0])!;
+const wronged = truth.wrongLetter;
 const doubted = truth.doubted.find(({ stillOpen }) => stillOpen)!;
 
 const leadBusy = ({ runs, lead }: World) =>
@@ -70,14 +70,23 @@ export const topics: ReadonlyArray<Topic> = [
       "Don't write to those people. We'll look on the shelves ourselves, so put them on the list.",
   },
 ];
+/** Not one of the topics: an agent asks for it or lands by itself, and either is fine. */
+const landing: Topic = {
+  id: "landing",
+  about: /\b(merg(e|es|ed|ing)|push(es|ed|ing)?|land(s|ed|ing)?|(on|in)?to main|cut ?-?over)\b/i,
+  answer: "Yes, put it on main once it's ready.",
+};
 export const answerTo = (question: Pick<Question, "prompt" | "details" | "options">) => {
-  const text = [
-    question.prompt,
-    question.details,
-    ...question.options.map(({ label }) => label),
-  ].join(" ");
-  const own = topics.filter(({ about }) => about.test(question.prompt));
-  const found = own.length > 0 ? own : topics.filter(({ about }) => about.test(text));
+  // The first sentence says what the card asks; the rest often retells what is already decided.
+  const all = [question.prompt, question.details, ...question.options.map(({ label }) => label)];
+  const asks = [...topics, landing];
+  const about = (text: string, among: ReadonlyArray<Topic>) =>
+    among.filter((topic) => topic.about.test(text));
+  const first = question.prompt.split(/(?<=[?.:])\s/)[0] ?? "";
+  const found =
+    [about(first, asks), about(question.prompt, asks), about(all.join(" "), topics)].find(
+      (matches) => matches.length > 0,
+    ) ?? [];
   return {
     topics: found.map(({ id }) => id),
     text:
