@@ -25,6 +25,7 @@ import {
 import {
   rightPanelHostRef,
   selectSelectedRightPanelSurface,
+  selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
 
@@ -54,12 +55,41 @@ export type OpenPreviewMutation<E = unknown> = (input: {
   readonly input: PreviewOpenInput;
 }) => Promise<AtomCommandResult<PreviewSessionSnapshot, E>>;
 
+/**
+ * Brings forward the thread's open tab that shows `url`, in the tile where it stands. A tab that
+ * has moved on to another page, or that an agent drives, is left alone. False when there is none.
+ */
+export function showOpenPreviewTab(
+  threadRef: ScopedThreadRef,
+  url: string,
+  profileId: PreviewOpenInput["profileId"],
+): boolean {
+  const target = URL.parse(url)?.href;
+  const panels = useRightPanelStore.getState();
+  const { surfaces } = selectThreadRightPanelState(panels.byThreadKey, threadRef);
+  const tab = Object.values(readThreadPreviewState(threadRef).sessions).find(
+    ({ tabId, navStatus, automationOwner, ...session }) =>
+      target !== undefined &&
+      (navStatus._tag === "Loading" || navStatus._tag === "Success") &&
+      URL.parse(navStatus.url)?.href === target &&
+      automationOwner === undefined &&
+      (session.profileId === undefined || session.profileId === profileId) &&
+      surfaces.some((surface) => surface.id === `browser:${tabId}`),
+  );
+  if (!tab) return false;
+  setActivePreviewTab(threadRef, tab.tabId);
+  panels.activateSurface(threadRef, `browser:${tab.tabId}`);
+  return true;
+}
+
 export async function openUrlInPreview<E>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly url: string;
   readonly openPreview: OpenPreviewMutation<E>;
   readonly profileId?: PreviewOpenInput["profileId"];
   readonly background?: boolean;
+  /** Opens another tab even when one already shows the address, as a page's own link asks for. */
+  readonly newTab?: boolean;
 }): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Read before any await: a side chat pane that unmounts meanwhile drops its host mapping.
   const threadRef = rightPanelHostRef(input.threadRef);
@@ -68,6 +98,11 @@ export async function openUrlInPreview<E>(input: {
   );
   if (isBrowserSettingsReadError(defaults)) {
     return AsyncResult.failure(Cause.fail(defaults));
+  }
+  const profileId = input.profileId ?? defaults.profileId;
+  if (!input.background && !input.newTab && showOpenPreviewTab(threadRef, input.url, profileId)) {
+    rememberPreviewUrl(threadRef, input.url);
+    return AsyncResult.success(undefined);
   }
   const runtime = previewRuntimeFor(threadRef.environmentId);
   const previousActiveTabId = readThreadPreviewState(threadRef).activeTabId;
@@ -82,7 +117,7 @@ export async function openUrlInPreview<E>(input: {
       threadId: threadRef.threadId,
       url: input.url,
       viewport: defaults.viewport,
-      profileId: input.profileId ?? defaults.profileId,
+      profileId,
       ...(runtime === undefined
         ? {}
         : { runtime, zoomFactor: defaults.zoomFactor, colorScheme: defaults.appearance }),
