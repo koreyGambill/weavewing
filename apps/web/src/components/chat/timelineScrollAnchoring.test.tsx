@@ -1,6 +1,45 @@
 import { MessageId, RunId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { observeTimelineRun, resolveDisclosureRevealScrollDelta } from "./timelineScrollAnchoring";
+import {
+  observeTimelineRun,
+  readStoredTimelinePositions,
+  resolveDisclosureRevealScrollDelta,
+  writeStoredTimelinePositions,
+  type RememberedTimelinePosition,
+} from "./timelineScrollAnchoring";
+
+describe("stored timeline positions", () => {
+  it("keeps the places above the end, with what was open there", () => {
+    const reading: RememberedTimelinePosition = {
+      rowId: "message-7",
+      rowCreatedAt: "2026-12-26T10:00:00.000Z",
+      offsetWithinRow: 41.5,
+      scrollOffset: 900,
+      atEnd: false,
+      disclosures: {
+        runs: new Set([RunId.make("run-1")]),
+        workGroups: new Set(["group-1"]),
+        attempts: new Set(),
+        workGroupState: { scrollPositions: new Map(), expandedEntries: new Set(["entry-1"]) },
+      },
+    };
+    const stored = writeStoredTimelinePositions(
+      new Map([
+        ["environment:reading", reading],
+        ["environment:at-end", { ...reading, atEnd: true }],
+      ]),
+    );
+    expect(readStoredTimelinePositions(stored)).toEqual(
+      new Map([["environment:reading", reading]]),
+    );
+  });
+
+  it("opens threads at their end when nothing readable is stored", () => {
+    expect(readStoredTimelinePositions(null).size).toBe(0);
+    expect(readStoredTimelinePositions("[{").size).toBe(0);
+    expect(readStoredTimelinePositions('[{"threadKey":"a"}]').size).toBe(0);
+  });
+});
 
 describe("observeTimelineRun", () => {
   const existing = {

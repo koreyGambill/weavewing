@@ -204,6 +204,7 @@ import {
 } from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
 import { startTimelinePositionRestore } from "./useTimelinePositionRestore";
+import { useRememberedRowHistory } from "./useRememberedRowHistory";
 import {
   attachTimelineViewport,
   nextListOpening,
@@ -1271,7 +1272,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
         scrollQuestionReferenceIntoRow(listRef.current, target, TIMELINE_MINIMAP_TARGET_OFFSET),
     });
   });
-  const restoreReady = restoringThreadPosition && rows.length > 0;
+  const loadingRememberedRow = useRememberedRowHistory({
+    identity: listIdentityKey,
+    position:
+      restoringThreadPosition && rememberedPosition?.atEnd === false && citationRequest === null
+        ? rememberedPosition
+        : undefined,
+    rows,
+    history: inFlow ? undefined : historyControls,
+    viewportRef,
+    onAbandoned: setPositionedThreadKey,
+  });
+  const restoreReady = restoringThreadPosition && rows.length > 0 && !loadingRememberedRow;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
   // must land before paint, after LegendList's own layout effects applied the
@@ -1484,6 +1496,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       if (row && element) {
         const measured = {
           ...position,
+          rowCreatedAt: rows[index!]?.createdAt ?? undefined,
           offsetWithinRow: element.getBoundingClientRect().top - row.getBoundingClientRect().top,
           scrollOffset: element.scrollTop,
           atEnd: isAtEnd,
