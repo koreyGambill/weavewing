@@ -1,10 +1,9 @@
-import { type EnvironmentId, resolveBrowserProfiles } from "@weave/contracts";
+import type { EnvironmentId } from "@weave/contracts";
 
 import { useBrowserFaviconStore } from "../browserFaviconStore";
 import { useBrowserHistoryStore } from "../browserHistoryStore";
 import { useClosedViewStore } from "../closedViewStore";
 import { forgetExpandedDirectories } from "../components/files/fileTreeExpansion";
-import { previewBridge } from "../components/preview/previewBridge";
 import { forgetPullRequestDetailSnapshots } from "../components/pullRequest/pullRequestDetail.logic";
 import {
   readPullRequestListPreferences,
@@ -15,7 +14,6 @@ import { useDiffPanelStore } from "../diffPanelStore";
 import { useDropdownTerminalStore } from "../dropdownTerminalStore";
 import { LAST_USED_PROJECT_STORAGE_KEY, readLastUsedProjectKey } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
-import { getClientSettings } from "../hooks/useSettings";
 import { useRightPanelStore } from "../rightPanelStore";
 import { forgetPullRequestListAnswers } from "../state/pullRequests";
 import { useTerminalThemeMatches } from "../terminalThemeRules";
@@ -39,6 +37,15 @@ const USE_STORAGE_KEYS = [
   LAST_USED_PROJECT_STORAGE_KEY,
 ];
 
+/** What the user wrote or chose for a server. It stays while the server stays listed. */
+const USER_MADE_KEY_PREFIXES = [
+  "weave:workmap-checklist-starters:",
+  "weave:tab-names:",
+  "weave:tab-themes:",
+  "weave:tile-themes:",
+];
+const isUserMade = (key: string) => USER_MADE_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+
 /** Such as a thread's tab names or a project's checklist starters. */
 function isKeyOfEnvironment(key: string, environmentId: EnvironmentId): boolean {
   // Pull request trust belongs to the pairing, and removing the server ends it.
@@ -50,11 +57,11 @@ function isKeyOfEnvironment(key: string, environmentId: EnvironmentId): boolean 
   );
 }
 
-/** Whether `forgetEnvironmentUse` would find something to delete. */
+/** Whether `forgetEnvironmentUse` would find something to delete while the server stays listed. */
 export function remembersEnvironmentUse(environmentId: EnvironmentId): boolean {
   return Object.keys(localStorage).some(
     (key) =>
-      isKeyOfEnvironment(key, environmentId) ||
+      (isKeyOfEnvironment(key, environmentId) && !isUserMade(key)) ||
       ((USE_STORAGE_KEYS.includes(key) || key.startsWith("weave.pullRequests.listScope:")) &&
         (localStorage.getItem(key) ?? "").includes(environmentId)),
   );
@@ -62,11 +69,14 @@ export function remembersEnvironmentUse(environmentId: EnvironmentId): boolean {
 
 /**
  * Deletes what this window remembers of using a server: recent threads and their titles, closed
- * views, the built-in browser's history, panel layouts, terminal tabs, tab names, and the pull
- * requests and checklist starters it kept. Prompts the user set aside name no server and were
- * never sent, so they stay.
+ * views, the built-in browser's history, panel layouts, terminal tabs and the pull requests it
+ * kept. Tab names, tile themes and checklist starters are the user's own, so they go only when the
+ * server is removed. Prompts the user set aside name no server and were never sent, so they stay.
  */
-export function forgetEnvironmentUse(environmentId: EnvironmentId): void {
+export function forgetEnvironmentUse(
+  environmentId: EnvironmentId,
+  { removed }: { readonly removed: boolean },
+): void {
   const prefix = `${environmentId}:`;
   const others = <T>(record: Readonly<Record<string, T>>): Record<string, T> =>
     Object.fromEntries(Object.entries(record).filter(([key]) => !key.startsWith(prefix)));
@@ -140,19 +150,8 @@ export function forgetEnvironmentUse(environmentId: EnvironmentId): void {
   forgetPullRequestDetailSnapshots(localStorage, environmentId);
   forgetPullRequestListAnswers(localStorage, environmentId);
   for (const key of Object.keys(localStorage))
-    if (isKeyOfEnvironment(key, environmentId)) removeLocalStorageItem(key);
+    if (isKeyOfEnvironment(key, environmentId) && (removed || !isUserMade(key)))
+      removeLocalStorageItem(key);
   if (readLastUsedProjectKey()?.startsWith(prefix))
     removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);
-}
-
-/** Deletes the desktop browser's sign-ins and files for a server. Each server has its own. */
-export async function forgetEnvironmentBrowserData(environmentId: EnvironmentId): Promise<void> {
-  const bridge = previewBridge;
-  if (!bridge) return;
-  await Promise.all(
-    resolveBrowserProfiles(getClientSettings().browserProfiles).flatMap(({ id }) => [
-      bridge.clearCookies(environmentId, id),
-      bridge.clearCache(environmentId, id),
-    ]),
-  );
 }

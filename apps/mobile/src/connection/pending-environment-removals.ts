@@ -1,9 +1,10 @@
 import { Persistence } from "@weave/client-runtime/platform";
-import { EnvironmentId } from "@weave/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as MobilePreferences from "../persistence/mobile-preferences";
+
+type Notes = ReadonlyArray<Persistence.PendingEnvironmentRemoval>;
 
 /** The servers whose removal has begun, in the preferences so that a closed app does not lose them. */
 export const layer = Layer.effect(
@@ -11,19 +12,15 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const store = yield* MobilePreferences.MobilePreferencesStore;
     const list = store.load.pipe(
-      Effect.map((preferences) =>
-        (preferences.pendingEnvironmentRemovals ?? []).map((id) => EnvironmentId.make(id)),
-      ),
+      Effect.map((preferences): Notes => preferences.pendingEnvironmentRemovals ?? []),
     );
-    const change = (next: (ids: ReadonlyArray<EnvironmentId>) => ReadonlyArray<EnvironmentId>) =>
+    const change = (next: (notes: Notes) => Notes) =>
       list.pipe(
-        Effect.flatMap((ids) =>
-          next(ids).length === ids.length
+        Effect.flatMap((notes) =>
+          next(notes) === notes
             ? Effect.void
             : store.update(({ pendingEnvironmentRemovals = [] }) => ({
-                pendingEnvironmentRemovals: next(
-                  pendingEnvironmentRemovals.map((id) => EnvironmentId.make(id)),
-                ),
+                pendingEnvironmentRemovals: next(pendingEnvironmentRemovals),
               })),
         ),
         Effect.catch((error) =>
@@ -31,19 +28,23 @@ export const layer = Layer.effect(
         ),
         Effect.asVoid,
       );
+    const { add, markDelisted, done } = Persistence.pendingRemovalChanges;
     return Persistence.PendingEnvironmentRemovals.of({
       list: list.pipe(
         Effect.catch((error) =>
           Effect.logWarning("Could not read unfinished server removals.", { error }).pipe(
-            Effect.as<ReadonlyArray<EnvironmentId>>([]),
+            Effect.as<Notes>([]),
           ),
         ),
       ),
       add: Effect.fn("Persistence.PendingEnvironmentRemovals.add")((environmentId) =>
-        change((ids) => (ids.includes(environmentId) ? ids : [...ids, environmentId])),
+        change((notes) => add(notes, environmentId)),
+      ),
+      markDelisted: Effect.fn("Persistence.PendingEnvironmentRemovals.markDelisted")(
+        (environmentId) => change((notes) => markDelisted(notes, environmentId)),
       ),
       done: Effect.fn("Persistence.PendingEnvironmentRemovals.done")((environmentId) =>
-        change((ids) => ids.filter((id) => id !== environmentId)),
+        change((notes) => done(notes, environmentId)),
       ),
     });
   }),

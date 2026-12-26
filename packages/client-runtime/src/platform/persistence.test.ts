@@ -55,6 +55,23 @@ describe("makeSaveGate", () => {
     }),
   );
 
+  it.effect("waits for the write of an interrupted save, which the storage still finishes", () =>
+    Effect.gen(function* () {
+      const { copy, save, forget } = makeCopy();
+      const written = yield* Deferred.make<void>();
+      const interrupted = yield* save("interrupted", Deferred.await(written)).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Fiber.interrupt(interrupted);
+      const forgetting = yield* forget.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("1 second");
+      expect(forgetting.pollUnsafe()).toBeUndefined();
+      yield* Deferred.succeed(written, undefined);
+      yield* Fiber.join(forgetting);
+      expect([...copy]).toEqual([]);
+    }),
+  );
+
   it.effect("a save that never ends holds up no later one", () =>
     Effect.gen(function* () {
       const { gate, copy, save, forget } = makeCopy();

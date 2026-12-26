@@ -46,17 +46,25 @@ it.effect("keeps an unfinished server removal across loads until it is done", ()
   Effect.gen(function* () {
     const [office, home] = [EnvironmentId.make("office"), EnvironmentId.make("home")];
     const notes = yield* Persistence.PendingEnvironmentRemovals;
-    expect(yield* notes.list).toEqual([office]);
+    expect(yield* notes.list).toEqual([{ environmentId: office, delisted: true }]);
     yield* notes.add(home);
     yield* notes.add(home);
     // Every read decodes the stored preferences again, as the next start does.
-    expect(yield* notes.list).toEqual([office, home]);
+    expect(yield* notes.list).toEqual([
+      { environmentId: office, delisted: true },
+      { environmentId: home, delisted: false },
+    ]);
+    yield* notes.markDelisted(home);
     yield* notes.done(office);
-    expect(yield* notes.list).toEqual([home]);
+    expect(yield* notes.list).toEqual([{ environmentId: home, delisted: true }]);
   }).pipe(
     Effect.provide(
       PendingEnvironmentRemovals.layer.pipe(
-        Layer.provide(preferencesLayer({ pendingEnvironmentRemovals: ["office"] })),
+        Layer.provide(
+          preferencesLayer({
+            pendingEnvironmentRemovals: [{ environmentId: "office", delisted: true }, "damaged"],
+          }),
+        ),
       ),
     ),
   ),

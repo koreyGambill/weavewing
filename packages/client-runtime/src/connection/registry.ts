@@ -239,7 +239,7 @@ export const make = Effect.gen(function* () {
   const { persistedTargets, disabledIds, savedListRead } = yield* Effect.all({
     persistedTargets: storage.list,
     disabledIds: storage.listDisabled,
-    savedListRead: Effect.succeed(true),
+    savedListRead: storage.isComplete,
   }).pipe(
     Effect.catch((error) =>
       Effect.logWarning("Could not read saved connections; starting without them.", {
@@ -393,7 +393,13 @@ export const make = Effect.gen(function* () {
         Effect.logWarning("Could not clear cached environment data.", {
           environmentId,
           error,
-        }).pipe(Effect.as(["saved threads" as const])),
+        }).pipe(
+          Effect.as([
+            error.operation === "clear-project-icons"
+              ? ("project icons" as const)
+              : ("saved threads" as const),
+          ]),
+        ),
       ),
     );
   });
@@ -414,11 +420,13 @@ export const make = Effect.gen(function* () {
     if (!savedListRead) return;
     yield* Effect.forEach(
       yield* pendingRemovals.list,
-      (environmentId) =>
+      ({ environmentId, delisted }) =>
         withLeaseLock(
           environmentId,
           Effect.gen(function* () {
             const listed = (yield* SubscriptionRef.get(entries)).has(environmentId);
+            // Nothing shows that the user's removal got as far as the saved list.
+            if (!listed && !delisted) return;
             const left = listed ? [] : yield* deleteData(environmentId);
             if (left.length === 0) yield* pendingRemovals.done(environmentId);
           }),
@@ -930,6 +938,7 @@ export const make = Effect.gen(function* () {
     yield* registrations
       .remove(environmentId)
       .pipe(Effect.tapError(() => pendingRemovals.done(environmentId)));
+    yield* pendingRemovals.markDelisted(environmentId);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);

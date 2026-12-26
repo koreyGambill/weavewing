@@ -21,6 +21,7 @@ import { appAtomRegistry } from "./atom-registry";
 import type { ConnectedEnvironmentSummary, EnvironmentRuntimeState } from "./remote-runtime-types";
 import { environmentSession } from "./session";
 import { threadOutboxManager } from "./thread-outbox";
+import { hasUndeletedAttachmentFiles } from "./undeleted-attachment-files";
 import { countUnsentDrafts, waitForComposerDraftsLoaded } from "./use-composer-drafts";
 import { environmentCatalog } from "../connection/catalog";
 import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-projections";
@@ -70,8 +71,9 @@ export interface SavedServerData extends ServerDataCounts {
 
 /** Reads how much this device keeps of a server, as it is now. */
 export async function readSavedServerData(environmentId: EnvironmentId): Promise<SavedServerData> {
-  const [unsent, result] = await Promise.all([
+  const [unsent, filesLeft, result] = await Promise.all([
     readUnsent(environmentId),
+    hasUndeletedAttachmentFiles(environmentId).catch(() => true),
     runAtomCommand(appAtomRegistry, environmentCatalog.readSavedCopy, environmentId, {
       label: "saved copy read",
       reportFailure: false,
@@ -82,7 +84,11 @@ export async function readSavedServerData(environmentId: EnvironmentId): Promise
   return {
     threads: copy.threads,
     unsent,
-    any: copy.any || unsent === null || unsent.drafts + unsent.queued + unsent.reviews > 0,
+    any:
+      copy.any ||
+      filesLeft ||
+      unsent === null ||
+      unsent.drafts + unsent.queued + unsent.reviews > 0,
   };
 }
 

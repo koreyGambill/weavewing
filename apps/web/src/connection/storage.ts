@@ -118,7 +118,8 @@ function persistenceError(
     | "save-vcs-refs"
     | "remove-vcs-refs"
     | "clear-vcs-refs"
-    | "clear-environment",
+    | "clear-environment"
+    | "clear-project-icons",
   cause: unknown,
 ) {
   return new Persistence.ConnectionPersistenceError({
@@ -255,13 +256,23 @@ function readDatabaseValueOnConnection(database: IDBDatabase, storeName: string,
   }).pipe(Effect.withSpan("web.connectionStorage.readDatabaseValue"));
 }
 
+/**
+ * Asks `isCurrent` in the same step that opens the transaction. The browser runs overlapping
+ * transactions in the order they were opened, so a value that was current then cannot win over a
+ * newer one, however long either write takes.
+ */
 function writeDatabaseValueOnConnection(
   database: IDBDatabase,
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  isCurrent: () => boolean = () => true,
 ) {
   return Effect.callback<void, ConnectionTransientError>((resume) => {
+    if (!isCurrent()) {
+      resume(Effect.void);
+      return;
+    }
     try {
       const transaction = database.transaction(storeName, "readwrite");
       // Commit failures can fire abort without error; every failed write fires abort.
@@ -425,9 +436,10 @@ function writeDatabaseValue(
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  isCurrent?: () => boolean,
 ) {
   return withDatabase(database, (opened) =>
-    writeDatabaseValueOnConnection(opened, storeName, key, value),
+    writeDatabaseValueOnConnection(opened, storeName, key, value, isCurrent),
   );
 }
 
@@ -504,6 +516,8 @@ export interface CatalogBackend {
   readonly read: Effect.Effect<string | null, ConnectionTransientError>;
   readonly write: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
   readonly quarantine?: (raw: string) => Effect.Effect<void, ConnectionTransientError>;
+  /** Whether `read` answered null for a catalog that exists, such as behind a locked keychain. */
+  readonly wasUnreadable?: Effect.Effect<boolean>;
 }
 
 export function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
@@ -514,6 +528,9 @@ export function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
         try: () => bridge.getConnectionCatalog(),
         catch: (cause) => catalogError("load", cause),
       }),
+      wasUnreadable: Effect.promise(
+        async () => (await bridge.isConnectionCatalogUnreadable?.()) ?? false,
+      ).pipe(Effect.catchCause(() => Effect.succeed(true))),
       write: (raw) =>
         Effect.tryPromise({
           try: () => bridge.setConnectionCatalog(raw),
@@ -545,6 +562,8 @@ export function makeCatalogBackend(database: DatabaseHandle): CatalogBackend {
 
 interface CatalogStore {
   readonly read: Effect.Effect<ConnectionCatalogDocumentType, ConnectionTransientError>;
+  /** False once an unreadable catalog was replaced by an empty one. */
+  readonly isComplete: Effect.Effect<boolean>;
   readonly update: (
     transform: (catalog: ConnectionCatalogDocumentType) => ConnectionCatalogDocumentType,
   ) => Effect.Effect<void, ConnectionTransientError>;
@@ -554,6 +573,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
   backend: CatalogBackend,
 ) {
   const state = yield* Ref.make<Option.Option<ConnectionCatalogDocumentType>>(Option.none());
+  const complete = yield* Ref.make(true);
   const lock = yield* Semaphore.make(1);
 
   const loadUnlocked = Effect.fn("web.connectionStorage.loadCatalog")(function* () {
@@ -562,11 +582,14 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
       return cached.value;
     }
     const raw = yield* backend.read;
+    if (raw === null && backend.wasUnreadable !== undefined && (yield* backend.wasUnreadable))
+      yield* Ref.set(complete, false);
     let catalog = EMPTY_CONNECTION_CATALOG_DOCUMENT;
     if (raw !== null && raw.trim() !== "") {
       catalog = yield* decodeCatalog(raw).pipe(
         Effect.catch((error) =>
           Effect.gen(function* () {
+            yield* Ref.set(complete, false);
             yield* Effect.logWarning("Discarding a corrupt web connection catalog.", {
               error: error.message,
             });
@@ -609,7 +632,7 @@ export const makeCatalogStore = Effect.fn("web.connectionStorage.makeCatalogStor
     },
   );
 
-  return { read, update } satisfies CatalogStore;
+  return { read, update, isComplete: Ref.get(complete) } satisfies CatalogStore;
 });
 
 // The stored names predate the rename and stay, so a tab still on an older version and an
@@ -760,6 +783,7 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.disabledEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-disabled-targets", cause)),
       ),
+      isComplete: catalog.isComplete,
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
@@ -976,7 +1000,7 @@ export const layer = Layer.effectContext(
             onSome: (payload) =>
               saveGate.save(
                 environmentId,
-                writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+                writeDatabaseValue(database, THREAD_STORE_NAME, key, payload, isLatest),
               ),
           });
         },
@@ -1068,9 +1092,12 @@ export const layer = Layer.effectContext(
       ),
       clear: Effect.fn("Persistence.EnvironmentCacheStore.clear")(function (environmentId) {
         threadWriteOrder.clearEnvironment(environmentId);
+        const icons = Effect.tryPromise({
+          try: () => projectFaviconCache.clearEnvironment(environmentId),
+          catch: (cause) => persistenceError("clear-project-icons", cause),
+        });
         return Effect.all(
           [
-            Effect.promise(() => projectFaviconCache.clearEnvironment(environmentId)),
             removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
             removeDatabaseValuesInRange(
               database,
@@ -1090,7 +1117,12 @@ export const layer = Layer.effectContext(
             ),
           ],
           { concurrency: "unbounded", discard: true },
-        ).pipe(Effect.mapError((cause) => persistenceError("clear-environment", cause)));
+        ).pipe(
+          Effect.mapError((cause) => persistenceError("clear-environment", cause)),
+          // Both run to their end, and a failure of the saved copy is the one to report.
+          (copy) => Effect.all([Effect.exit(copy), Effect.exit(icons)], { concurrency: 2 }),
+          Effect.flatMap(([copy, icons]) => Effect.andThen(copy, icons)),
+        );
       }),
     });
 

@@ -40,10 +40,28 @@ describe("ConnectionStorage.makeCatalogStore", () => {
         quarantine: (raw) => Effect.sync(() => quarantined.push(raw)),
       });
 
+      expect(yield* store.isComplete).toBe(true);
       expect(yield* store.read).toEqual(emptyCatalog);
+      expect(yield* store.isComplete).toBe(false);
       expect(quarantined).toEqual(["{not-json"]);
       expect(writes).toHaveLength(1);
       expect(decodeCatalog(writes[0]!)).toEqual(emptyCatalog);
+    }),
+  );
+
+  it.effect.each([true, false])("says that a locked catalog is not an empty one: %s", (locked) =>
+    Effect.gen(function* () {
+      vi.stubGlobal("window", {
+        desktopBridge: {
+          getConnectionCatalog: async () => null,
+          isConnectionCatalogUnreadable: async () => locked,
+        },
+      });
+      const store = yield* ConnectionStorage.makeCatalogStore(
+        ConnectionStorage.makeCatalogBackend(fixedHandle({} as IDBDatabase)),
+      );
+      expect(yield* store.read).toEqual(emptyCatalog);
+      expect(yield* store.isComplete).toBe(!locked);
     }),
   );
 

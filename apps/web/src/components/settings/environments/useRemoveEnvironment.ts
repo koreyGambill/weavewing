@@ -36,7 +36,7 @@ export function useRemoveEnvironment() {
             threads === 0
               ? ""
               : `saved copies of ${threads} ${threads === 1 ? "thread" : "threads"}, `
-          }saved settings and what you opened there${
+          }saved settings, what you opened there and your tab names, tile themes and checklists for it${
             previewBridge ? ", including sign-ins in the built-in browser" : ""
           }.${
             usePromptStashStore.getState().entries.length === 0

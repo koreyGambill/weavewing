@@ -1006,13 +1006,17 @@ function isComposerAttachmentUploadReferenced(
   );
 }
 
+export const attachmentFileUris = (attachments: ReadonlyArray<DraftComposerAttachment>) =>
+  attachments.flatMap(({ fileUri }) => (fileUri === undefined ? [] : [fileUri]));
+
+/** Returns the files that could not be deleted. A file something still uses is not one of them. */
 export async function releaseUnusedComposerAttachmentFiles(
-  attachments: ReadonlyArray<DraftComposerAttachment>,
-): Promise<void> {
+  attachments: ReadonlyArray<
+    Pick<DraftComposerAttachment, "fileUri" | "uploadEnvironmentId" | "uploadedAttachmentId">
+  >,
+): Promise<ReadonlyArray<string>> {
   const candidates = new Set(
-    attachments.flatMap((attachment) =>
-      attachment.fileUri !== undefined ? [attachment.fileUri] : [],
-    ),
+    attachments.flatMap(({ fileUri }) => (fileUri === undefined ? [] : [fileUri])),
   );
   const uploadCandidates = new Map<EnvironmentId, Set<string>>();
   for (const attachment of attachments) {
@@ -1027,7 +1031,7 @@ export async function releaseUnusedComposerAttachmentFiles(
     uploadCandidates.set(attachment.uploadEnvironmentId, ids);
   }
   if (candidates.size === 0 && uploadCandidates.size === 0) {
-    return;
+    return [];
   }
 
   // Hydrate before scanning references; cold-start atoms would otherwise mark owned files unused.
@@ -1035,7 +1039,7 @@ export async function releaseUnusedComposerAttachmentFiles(
   await flushComposerDrafts();
   if (!(await threadOutboxManager.load())) {
     // Unreadable outbox stores may still own files; do not treat them as empty.
-    return;
+    return [...candidates];
   }
   await flushThreadOutbox();
 
@@ -1046,7 +1050,7 @@ export async function releaseUnusedComposerAttachmentFiles(
     ),
   );
   if (allFilesReferenced && allUploadsReferenced) {
-    return;
+    return [];
   }
 
   let incomingShareFileUris: ReadonlySet<string>;
@@ -1064,10 +1068,11 @@ export async function releaseUnusedComposerAttachmentFiles(
     );
   } catch (error) {
     console.warn("[composer-attachments] could not verify incoming share ownership", error);
-    return;
+    return [...candidates];
   }
 
   const { removePersistedComposerAttachmentFile } = await import("../lib/composerImages");
+  const left: string[] = [];
   for (const fileUri of candidates) {
     // Re-check immediately before deletion; restores or edits can acquire ownership after scanning.
     if (
@@ -1076,7 +1081,7 @@ export async function releaseUnusedComposerAttachmentFiles(
     ) {
       continue;
     }
-    await removePersistedComposerAttachmentFile(fileUri);
+    if (!(await removePersistedComposerAttachmentFile(fileUri))) left.push(fileUri);
   }
 
   if (uploadCandidates.size > 0) {
@@ -1099,6 +1104,7 @@ export async function releaseUnusedComposerAttachmentFiles(
       }
     }
   }
+  return left;
 }
 
 export function scheduleUnusedComposerAttachmentCleanup(
@@ -2192,7 +2198,10 @@ export function countUnsentDrafts(environmentId: EnvironmentId): number {
   ).length;
 }
 
-export async function clearComposerDraftsEnvironment(environmentId: EnvironmentId): Promise<void> {
+/** Returns the attachment files that could not be deleted. */
+export async function clearComposerDraftsEnvironment(
+  environmentId: EnvironmentId,
+): Promise<ReadonlyArray<string>> {
   ensureComposerDraftsLoaded();
   if (loadPromise !== null) {
     await loadPromise;
@@ -2219,7 +2228,7 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
   await persistenceQueue.run(() =>
     writePersistedComposerState(next, appAtomRegistry.get(stickyComposerModelSelectionAtom)),
   );
-  await releaseUnusedComposerAttachmentFiles(removedAttachments);
+  return releaseUnusedComposerAttachmentFiles(removedAttachments);
 }
 
 const composerDraftAtom = Atom.family((draftKey: string) =>

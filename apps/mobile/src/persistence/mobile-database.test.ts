@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Persistence } from "@weave/client-runtime/platform";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { vi } from "vite-plus/test";
 
@@ -36,8 +37,43 @@ describe("offline pull request cache", () => {
       },
     };
     openDatabaseAsync.mockResolvedValueOnce(database);
-    return sqlite;
+    return Object.assign(sqlite, { connection: database });
   }
+
+  it.effect("keeps the newer copy when an older save or deletion finishes after it", () =>
+    Effect.gen(function* () {
+      const { connection } = yield* Effect.promise(sqliteDatabase);
+      const database = yield* MobileDatabase.make;
+      const run = connection.runAsync;
+      // The native queue is concurrent, so the first call can finish last.
+      const finishAfter = Effect.fn("finishAfter")(function* (
+        older: Effect.Effect<void, MobileDatabase.MobileDatabaseError>,
+      ) {
+        const finish = Promise.withResolvers<void>();
+        connection.runAsync = async (...args: Parameters<typeof run>) => {
+          connection.runAsync = run;
+          await finish.promise;
+          return run(...args);
+        };
+        const fiber = yield* older.pipe(Effect.forkChild({ startImmediately: true }));
+        yield* database.saveCache(environmentId, "thread", "thread", 1, "newer");
+        finish.resolve();
+        yield* Fiber.join(fiber);
+        expect(yield* database.loadCache(environmentId, "thread", "thread")).toEqual(
+          Option.some("newer"),
+        );
+      });
+      yield* finishAfter(database.saveCache(environmentId, "thread", "thread", 1, "older"));
+      yield* finishAfter(database.removeCache(environmentId, "thread", "thread"));
+
+      yield* database.saveCache(environmentId, "thread", "thread", 1, "stale", () => false);
+      expect(yield* database.loadCache(environmentId, "thread", "thread")).toEqual(
+        Option.some("newer"),
+      );
+      yield* database.removeCache(environmentId, "thread", "thread");
+      expect((yield* database.loadCache(environmentId, "thread", "thread"))._tag).toBe("None");
+    }).pipe(Effect.scoped),
+  );
 
   it.effect("restores saved records and clears them with the environment", () =>
     Effect.gen(function* () {

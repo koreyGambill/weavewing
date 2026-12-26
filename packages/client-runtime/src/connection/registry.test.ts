@@ -176,7 +176,8 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     readonly listError?: Persistence.ConnectionPersistenceError;
     readonly cacheClearError?: Persistence.ConnectionPersistenceError;
     readonly undeleted?: ReadonlyArray<Persistence.UndeletedEnvironmentData>;
-    readonly pendingRemovals?: ReadonlyArray<EnvironmentId>;
+    readonly pendingRemovals?: ReadonlyArray<Persistence.PendingEnvironmentRemoval>;
+    readonly listIncomplete?: true;
     readonly beforeOwnedDataClear?: Effect.Effect<void>;
   },
 ) {
@@ -207,6 +208,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
       listError === undefined
         ? Ref.get(storedDisabled).pipe(Effect.map((ids) => [...ids]))
         : Effect.fail(listError),
+    isComplete: Effect.succeed(options?.listIncomplete !== true),
   });
   const registrationStore = Persistence.ConnectionRegistrationStore.of({
     register: (registration, routes) =>
@@ -315,14 +317,20 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         Effect.as(options?.undeleted ?? []),
       ),
   });
-  const pending = yield* SubscriptionRef.make<ReadonlyArray<EnvironmentId>>(
+  const pending = yield* SubscriptionRef.make<ReadonlyArray<Persistence.PendingEnvironmentRemoval>>(
     options?.pendingRemovals ?? [],
   );
+  const { pendingRemovalChanges } = Persistence;
   const pendingRemovals = Persistence.PendingEnvironmentRemovals.of({
     list: SubscriptionRef.get(pending),
-    add: (environmentId) => SubscriptionRef.update(pending, (ids) => [...ids, environmentId]),
+    add: (environmentId) =>
+      SubscriptionRef.update(pending, (notes) => pendingRemovalChanges.add(notes, environmentId)),
+    markDelisted: (environmentId) =>
+      SubscriptionRef.update(pending, (notes) =>
+        pendingRemovalChanges.markDelisted(notes, environmentId),
+      ),
     done: (environmentId) =>
-      SubscriptionRef.update(pending, (ids) => ids.filter((id) => id !== environmentId)),
+      SubscriptionRef.update(pending, (notes) => pendingRemovalChanges.done(notes, environmentId)),
   });
   const networkStatus = yield* SubscriptionRef.make<"unknown" | "offline" | "online">("online");
   const connectivity = Connectivity.Connectivity.of({
@@ -809,7 +817,9 @@ describe("EnvironmentRegistry", () => {
         expect((yield* SubscriptionRef.get(registry.entries)).has(environmentId)).toBe(true);
         expect(yield* registry.remove(environmentId)).toEqual(["saved threads", "unsent drafts"]);
         // Noted, so the next start tries again.
-        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([environmentId]);
+        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([
+          { environmentId, delisted: true },
+        ]);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -828,7 +838,9 @@ describe("EnvironmentRegistry", () => {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
         const removal = yield* Effect.forkChild(registry.remove(environmentId));
         yield* Deferred.await(clearing);
-        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([environmentId]);
+        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([
+          { environmentId, delisted: true },
+        ]);
         yield* Deferred.succeed(finish, undefined);
         yield* Fiber.join(removal);
         expect(yield* SubscriptionRef.get(harness.pending)).toEqual([]);
@@ -842,7 +854,10 @@ describe("EnvironmentRegistry", () => {
       Effect.gen(function* () {
         const gone = EnvironmentId.make("removed-before-the-app-closed");
         const harness = yield* makeHarness([REMOTE_TARGET], [remoteProfile(REMOTE_TARGET)], [], {
-          pendingRemovals: [gone, REMOTE_TARGET.environmentId],
+          pendingRemovals: [
+            { environmentId: gone, delisted: true },
+            { environmentId: REMOTE_TARGET.environmentId, delisted: true },
+          ],
         });
         yield* Effect.gen(function* () {
           const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -858,16 +873,23 @@ describe("EnvironmentRegistry", () => {
       }),
   );
 
-  it.effect("deletes nothing at start when the saved servers could not be read", () =>
-    Effect.gen(function* () {
-      const environmentId = REMOTE_TARGET.environmentId;
-      const harness = yield* makeHarness([], [], [], {
-        pendingRemovals: [environmentId],
+  it.effect.each([
+    [
+      "the saved servers could not be read",
+      true,
+      {
         listError: new Persistence.ConnectionPersistenceError({
           operation: "list-targets",
           message: "Unreadable.",
         }),
-      });
+      },
+    ],
+    ["an empty list replaced an unreadable one", true, { listIncomplete: true }],
+    ["the removal may not have reached the saved list", false, {}],
+  ] as const)("deletes nothing at start when %s", ([_reason, delisted, options]) =>
+    Effect.gen(function* () {
+      const note = { environmentId: REMOTE_TARGET.environmentId, delisted };
+      const harness = yield* makeHarness([], [], [], { ...options, pendingRemovals: [note] });
       yield* Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
         yield* registry.start;
@@ -875,7 +897,7 @@ describe("EnvironmentRegistry", () => {
         yield* TestClock.adjust("1 minute");
         expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
         expect(yield* Ref.get(harness.cacheClears)).toEqual([]);
-        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([environmentId]);
+        expect(yield* SubscriptionRef.get(harness.pending)).toEqual([note]);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

@@ -231,9 +231,13 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
       return removed;
     });
 
+  /** `left` holds the messages that could not be deleted. They stay queued and stored. */
   const clearEnvironment = (
     environmentId: EnvironmentId,
-  ): Promise<ReadonlyArray<QueuedThreadMessage>> => {
+  ): Promise<{
+    readonly removed: ReadonlyArray<QueuedThreadMessage>;
+    readonly left: ReadonlyArray<QueuedThreadMessage>;
+  }> => {
     // Capture revisions now but read messages after prior mutations; later changes must escape this clear request.
     const revisionsAtRequest = new Map(revisions);
     return serialize(async () => {
@@ -335,7 +339,10 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
       }
       setMessages(reconciledMessages);
       // Report the actual removed messages so caller-owned attachment cleanup includes records loaded here.
-      return removed;
+      return {
+        removed,
+        left: candidates.filter((message) => !removedFromStorage.has(message.messageId)),
+      };
     });
   };
 

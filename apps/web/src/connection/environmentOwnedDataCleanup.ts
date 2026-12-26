@@ -22,15 +22,18 @@ export const layerEnvironmentOwnedDataCleanup = Layer.succeed(
             ),
           );
         // Loaded on use: these stores read connections, which this module sets up.
-        const forget = () => import("../environments/forgetEnvironment");
         if (!kept?.unsent)
           yield* step("unsent drafts", async () => clearComposerDraftsEnvironment(environmentId));
         yield* step("what you opened there", async () =>
-          (await forget()).forgetEnvironmentUse(environmentId),
+          (await import("../environments/forgetEnvironment")).forgetEnvironmentUse(environmentId, {
+            removed: kept === undefined,
+          }),
         );
         if (!kept?.browserSignIns)
           yield* step("sign-ins in the built-in browser", async () =>
-            (await forget()).forgetEnvironmentBrowserData(environmentId),
+            (
+              await import("../environments/forgetEnvironmentBrowserData")
+            ).forgetEnvironmentBrowserData(environmentId),
           );
         return left;
       },

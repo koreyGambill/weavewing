@@ -307,6 +307,7 @@ describe("DesktopConnectionCatalogStore", () => {
         yield* Effect.gen(function* () {
           assert.deepStrictEqual(yield* store.get, Option.none());
           assert.deepStrictEqual(yield* store.get, Option.none());
+          assert.isTrue(yield* store.isUnreadable);
         }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
 
         assert.lengthOf(warnings, 1);
@@ -317,6 +318,7 @@ describe("DesktopConnectionCatalogStore", () => {
 
         yield* Ref.set(failDecrypt, false);
         assert.deepStrictEqual(yield* store.get, Option.some('{"schemaVersion":1,"targets":[]}'));
+        assert.isFalse(yield* store.isUnreadable);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 

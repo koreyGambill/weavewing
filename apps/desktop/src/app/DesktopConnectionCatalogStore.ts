@@ -162,6 +162,8 @@ export class DesktopConnectionCatalogStore extends Context.Service<
       | DesktopConnectionCatalogStoreMigrationError
       | DesktopConnectionCatalogStoreProtectionError
     >;
+    /** Whether the last `get` returned none for a catalog that exists. */
+    readonly isUnreadable: Effect.Effect<boolean>;
     readonly set: (
       catalog: string,
     ) => Effect.Effect<
@@ -555,6 +557,7 @@ export const make = Effect.gen(function* () {
         }),
       );
     }).pipe(Effect.withSpan("desktop.connectionCatalogStore.get")),
+    isUnreadable: Ref.get(skippedExistingCatalogOnRead),
     set: Effect.fn("desktop.connectionCatalogStore.set")(function* (catalog) {
       if (!(yield* encryptionAvailable)) {
         return false;

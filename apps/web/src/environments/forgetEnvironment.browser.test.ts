@@ -20,7 +20,7 @@ import { forgetEnvironmentUse, remembersEnvironmentUse } from "./forgetEnvironme
 const LIST_SCOPE = 'weave.pullRequests.listScope:{"state":"open"}';
 const stored = () => JSON.stringify(Object.entries(localStorage));
 
-function use(server: "gone" | "kept") {
+function use(server: "gone" | "kept" | "listed") {
   const environmentId = EnvironmentId.make(server);
   const threadId = ThreadId.make("thread");
   const ref = { environmentId, threadId };
@@ -88,6 +88,28 @@ function use(server: "gone" | "kept") {
   });
 }
 
+it("keeps what the user made for a server that stays listed", async () => {
+  use("listed");
+  await vi.waitFor(() =>
+    expect(localStorage.getItem("weave:ui-state:v1") ?? "").toContain("listed:thread"),
+  );
+  const listed = EnvironmentId.make("listed");
+
+  forgetEnvironmentUse(listed, { removed: false });
+
+  await vi.waitFor(() =>
+    expect(localStorage.getItem("weave:ui-state:v1") ?? "").not.toContain("listed"),
+  );
+  expect(stored()).toContain("listed tab");
+  expect(stored()).toContain("listed check");
+  for (const text of ["listed title", "listed row", "listed pull request"])
+    expect(stored()).not.toContain(text);
+  // Nothing is left that the button would delete.
+  expect(remembersEnvironmentUse(listed)).toBe(false);
+  forgetEnvironmentUse(listed, { removed: true });
+  expect(stored()).not.toContain("listed");
+});
+
 it("leaves nothing of a removed server in this window's storage, and all of the others", async () => {
   use("kept");
   use("gone");
@@ -97,7 +119,7 @@ it("leaves nothing of a removed server in this window's storage, and all of the 
   );
 
   expect(remembersEnvironmentUse(EnvironmentId.make("gone"))).toBe(true);
-  forgetEnvironmentUse(EnvironmentId.make("gone"));
+  forgetEnvironmentUse(EnvironmentId.make("gone"), { removed: true });
 
   await vi.waitFor(() => expect(stored()).not.toContain("gone"));
   expect(remembersEnvironmentUse(EnvironmentId.make("gone"))).toBe(false);

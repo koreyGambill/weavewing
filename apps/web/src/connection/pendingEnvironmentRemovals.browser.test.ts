@@ -16,9 +16,13 @@ it("keeps an unfinished removal for the next window, and reads damaged notes as 
   await run(notes.add(home));
   await run(notes.add(office));
   const afterRestart = makePendingEnvironmentRemovals();
-  expect(await run(afterRestart.list)).toEqual([office, home]);
+  await run(afterRestart.markDelisted(home));
+  expect(await run(notes.list)).toEqual([
+    { environmentId: office, delisted: false },
+    { environmentId: home, delisted: true },
+  ]);
   await run(afterRestart.done(office));
-  expect(await run(notes.list)).toEqual([home]);
+  expect(await run(notes.list)).toEqual([{ environmentId: home, delisted: true }]);
 
   localStorage.setItem(PENDING_REMOVALS_STORAGE_KEY, "{");
   expect(await run(notes.list)).toEqual([]);

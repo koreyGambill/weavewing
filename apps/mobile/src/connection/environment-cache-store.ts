@@ -176,6 +176,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
             threadId,
             COMPACT_THREAD_CACHE_SCHEMA_VERSION,
             encoded,
+            isLatest,
           ),
       }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
     }),
@@ -254,7 +255,10 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
-      return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
+      // Its icons are rows of the same table, so the second step deletes any this one could not.
+      return Effect.promise(() =>
+        projectFaviconDatabaseCache.clearEnvironment(environmentId).catch(() => undefined),
+      ).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),
       );

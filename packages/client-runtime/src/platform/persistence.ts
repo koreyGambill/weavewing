@@ -1,5 +1,5 @@
 import {
-  type EnvironmentId,
+  EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
   type ServerConfig,
@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -46,6 +47,7 @@ export class ConnectionPersistenceError extends Schema.TaggedError<ConnectionPer
       "remove-vcs-refs",
       "clear-vcs-refs",
       "clear-environment",
+      "clear-project-icons",
     ]),
     message: Schema.String,
   },
@@ -56,6 +58,11 @@ export class ConnectionTargetStore extends Context.Service<
   {
     readonly list: Effect.Effect<ReadonlyArray<ConnectionTarget>, ConnectionPersistenceError>;
     readonly listDisabled: Effect.Effect<ReadonlyArray<EnvironmentId>, ConnectionPersistenceError>;
+    /**
+     * False once a list that could not be read was replaced by an empty one, so a server missing
+     * from `list` may still be saved.
+     */
+    readonly isComplete: Effect.Effect<boolean>;
   }
 >()("@weave/client-runtime/platform/persistence/ConnectionTargetStore") {}
 
@@ -182,12 +189,17 @@ export function makeSaveGate(): SaveGate {
         begun.set(environmentId, running);
         const ended = Deferred.makeUnsafe<void>();
         running.add(ended);
-        return write.pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              running.delete(ended);
-              Deferred.doneUnsafe(ended, Exit.void);
-            }),
+        // The storage finishes a write whose caller was interrupted, so the write runs on its own.
+        return Effect.uninterruptibleMask((restore) =>
+          restore(write).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                running.delete(ended);
+                Deferred.doneUnsafe(ended, Exit.void);
+              }),
+            ),
+            Effect.forkDetach({ startImmediately: true }),
+            Effect.flatMap((fiber) => restore(Fiber.join(fiber))),
           ),
         );
       }),
@@ -233,6 +245,9 @@ export interface KeptEnvironmentData {
 /** Something of a server that could not be deleted, in the words the user reads. */
 export type UndeletedEnvironmentData =
   | "saved threads"
+  | "project icons"
+  | "saved settings"
+  | "attachment files"
   | "unsent drafts"
   | "queued messages"
   | "review comments"
@@ -279,18 +294,44 @@ export class SavedEnvironmentCopy extends Context.Reference<{
   defaultValue: () => ({ read: () => Effect.succeed({ threads: 0, any: false }) }),
 }) {}
 
+export const PendingEnvironmentRemoval = Schema.Struct({
+  environmentId: EnvironmentId,
+  delisted: Schema.Boolean,
+});
+export type PendingEnvironmentRemoval = typeof PendingEnvironmentRemoval.Type;
+
+/** Changes the notes; shared by the clients, which only differ in where they keep them. */
+export const pendingRemovalChanges = {
+  add: (notes: ReadonlyArray<PendingEnvironmentRemoval>, environmentId: EnvironmentId) =>
+    notes.some((note) => note.environmentId === environmentId)
+      ? notes
+      : [...notes, { environmentId, delisted: false }],
+  markDelisted: (notes: ReadonlyArray<PendingEnvironmentRemoval>, environmentId: EnvironmentId) =>
+    notes.map((note) =>
+      note.environmentId === environmentId ? { ...note, delisted: true } : note,
+    ),
+  done: (notes: ReadonlyArray<PendingEnvironmentRemoval>, environmentId: EnvironmentId) =>
+    notes.some((note) => note.environmentId === environmentId)
+      ? notes.filter((note) => note.environmentId !== environmentId)
+      : notes,
+};
+
 /**
  * Servers the user removed whose data may not all be deleted yet, for example because the app was
  * closed in between. The registry finishes them at the next start.
  */
 export class PendingEnvironmentRemovals extends Context.Reference<{
-  readonly list: Effect.Effect<ReadonlyArray<EnvironmentId>>;
+  readonly list: Effect.Effect<ReadonlyArray<PendingEnvironmentRemoval>>;
+  /** Notes a removal before it begins. */
   readonly add: (environmentId: EnvironmentId) => Effect.Effect<void>;
+  /** Marks that the server has left the saved list. Only then may a later start delete its data. */
+  readonly markDelisted: (environmentId: EnvironmentId) => Effect.Effect<void>;
   readonly done: (environmentId: EnvironmentId) => Effect.Effect<void>;
 }>("@weave/client-runtime/platform/persistence/PendingEnvironmentRemovals", {
   defaultValue: () => ({
     list: Effect.succeed([]),
     add: () => Effect.void,
+    markDelisted: () => Effect.void,
     done: () => Effect.void,
   }),
 }) {}
