@@ -1493,6 +1493,8 @@ function ThreadRouteContent(
           onResumeQueue={composer.canResume ? handleResumeQueue : null}
           onFreshSession={composer.onFreshSession}
           onSendMessage={composer.onSendMessage}
+          omittedAnswerCount={composer.omittedAnswerCount}
+          onAddOmittedAnswers={composer.addOmittedAnswers}
           offersSideChat={composer.sideChatUnavailableReason === null}
           onReconnectEnvironment={handleReconnectEnvironment}
           canSwitchThreadProvider={composer.canSwitchThreadProvider}

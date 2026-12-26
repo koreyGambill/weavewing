@@ -219,6 +219,7 @@ import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
+import { LeftOutAnswersNotice } from "./questions/LeftOutAnswersNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
@@ -357,6 +358,8 @@ export interface ThreadDetailScreenProps {
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
   readonly composerDraftKey: string | null;
+  readonly omittedAnswerCount?: number;
+  readonly onAddOmittedAnswers?: () => Promise<void>;
   readonly followUpBehavior: ProviderFollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
   /** Replaces the prompt when a send would wait for the run to switch providers. */
@@ -2237,6 +2240,17 @@ function ThreadDetailBody(
                     ))}
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
+                    ) : null}
+                    {props.canOperateThread &&
+                    props.queuedRunEdit === null &&
+                    props.onAddOmittedAnswers &&
+                    props.omittedAnswerCount !== undefined &&
+                    props.omittedAnswerCount > 0 ? (
+                      <LeftOutAnswersNotice
+                        key={selectedThreadKey}
+                        count={props.omittedAnswerCount}
+                        onAdd={props.onAddOmittedAnswers}
+                      />
                     ) : null}
                     {props.canOperateThread ? (
                       <ManagedRuntimeModeNotice
