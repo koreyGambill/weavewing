@@ -485,6 +485,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       copied={props.copiedRowId === row.id}
       expanded={props.expandedRows[row.id] ?? false}
       environmentId={props.environmentId}
+      workspaceRoot={props.workspaceRoot}
       iconSubtleColor={props.iconSubtleColor}
       onCopyRow={props.onCopyRow}
       onToggleRow={props.onToggleRow}
@@ -836,27 +837,26 @@ function HighlightedCodeText({
   readonly code: string;
   readonly lines: HighlightedLines | null;
 }) {
+  const highlighted: ReactNode[] = [];
   let offset = 0;
-  const highlighted = lines?.flatMap((line, lineIndex) => {
-    const separator = lineIndex > 0 ? "\n" : "";
-    offset += separator.length;
-    return [
-      separator,
-      ...line.map((token) => {
-        const start = offset;
-        offset += token.content.length;
-        // Plain RN Text inherits the mono font; AppText would reset it to sans.
-        return (
-          <RNText key={start} style={token.color ? { color: token.color } : undefined}>
-            {token.content}
-          </RNText>
-        );
-      }),
-    ];
-  });
+  for (const [lineIndex, line] of (lines ?? []).entries()) {
+    if (lineIndex > 0) {
+      highlighted.push("\n");
+      offset += 1;
+    }
+    for (const token of line) {
+      // Plain RN Text inherits the mono font; AppText would reset it to sans.
+      highlighted.push(
+        <RNText key={offset} style={token.color ? { color: token.color } : undefined}>
+          {token.content}
+        </RNText>,
+      );
+      offset += token.content.length;
+    }
+  }
   return (
     <Text selectable className="font-mono text-2xs leading-normal text-foreground">
-      {highlighted ?? code}
+      {lines ? highlighted : code}
     </Text>
   );
 }
@@ -1027,14 +1027,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </Text>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry);
-  const previewText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry);
+  const previewText =
+    row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, props.workspaceRoot);
   const answerPreview = row.workEntry.questionAnswer
     ? getQuestionAnswerPreview(row.workEntry.questionAnswer)
     : null;
   const accessiblePreview = [outgoing?.accessibilityLabel ?? previewText, answerPreview]
     .filter(Boolean)
     .join(": ");
-  const displayText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded);
+  const displayText =
+    row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, props.workspaceRoot);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&

@@ -1107,6 +1107,20 @@ describe("buildThreadFeed", () => {
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
   });
 
+  it("names an edited file from the project folder on", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("absolute-file-change", "2026-06-20T00:00:04.000Z", 3),
+      type: "file_change",
+      fileName: "/home/alex/projects/app/src/math.ts",
+    };
+    const { workEntry } = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]!;
+    expect(workEntryRowLabel(workEntry, false, "/home/alex/projects/app/")).toBe("src/math.ts");
+    expect(workEntryRowLabel(workEntry, false, "/home/alex/projects/ap")).toBe(item.fileName);
+    expect(workEntryRowLabel(workEntry)).toBe(item.fileName);
+  });
+
   it("anchors feedback before later committed turns", () => {
     const laterUser = {
       ...userMessage("2026-08-29T00:00:05.000Z"),
