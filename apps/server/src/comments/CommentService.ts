@@ -1,4 +1,5 @@
 import { toJsonSchemaObject } from "@weave/provider-core/server/textGenerationUtils";
+import type { SentMessage } from "@weave/provider-core/server/turnOriginText";
 import { CommentRebuildOutput } from "./commentRebuildOutput.ts";
 import {
   CommandId,
@@ -398,11 +399,13 @@ const make = Effect.gen(function* () {
   const conversationUpdate = (
     session: AnswerSession,
     owner: OrchestrationV2AppThread,
-    conversation: ReadonlyArray<{
-      readonly id: string;
-      readonly role: "user" | "assistant";
-      readonly text: string;
-    }>,
+    conversation: ReadonlyArray<
+      SentMessage & {
+        readonly id: string;
+        readonly role: "user" | "assistant";
+        readonly text: string;
+      }
+    >,
   ) => {
     const unseen = conversation.filter((message) => !session.seenMessages.has(message.id));
     if (unseen.length === 0) return null;

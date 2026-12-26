@@ -141,6 +141,7 @@ import {
   UNKNOWN_SENDER_EVENT,
 } from "@weave/provider-core/server/turnOriginText";
 import { peerText } from "./peerText.ts";
+import { withoutUsersChoice, withUnconfirmedUser } from "./unconfirmedRecords.ts";
 import { listMatchingLinkedProjects, requireForkAwarePeer } from "./linkedProjects.ts";
 import * as NativeSessionTransfer from "./NativeSessionTransfer.ts";
 import * as WorkspaceTransfer from "./WorkspaceTransfer.ts";
@@ -453,6 +454,16 @@ function ownOrigin(
   }
 }
 
+/**
+ * Whether what a link brings may name the user as its author. A full-access link's agents already
+ * run as the user here; no other computer may say what the user wrote, answered or decided.
+ */
+const mayNameUser = (
+  origin: OrchestrationV2LinkOrigin,
+  source: EnvironmentId,
+  paired: EnvironmentId | undefined,
+) => paired === source && !linkOriginIsFenced(origin);
+
 /** Whether a message counts as words of the user's. */
 const claimsUser = (origin: TurnOrigin | undefined) =>
   origin?.kind === "user" || bringsUsersAnswer(origin);
@@ -525,7 +536,9 @@ function withoutMessageRefs(
 /** Records as the destination checked them, with the sha256 of the JSON they arrived as. */
 interface IncomingRecords {
   readonly source: { readonly environmentId: EnvironmentId; readonly label: string };
+  /** Without the user's name on anything, unless `namesUser`. */
   readonly records: ThreadHandoffRecords;
+  readonly namesUser: boolean;
   readonly sha256: string;
 }
 
@@ -3005,6 +3018,7 @@ const make = Effect.gen(function* () {
     origin: OrchestrationV2LinkOrigin,
     sourceEnvironmentId: EnvironmentId,
     threadId: ThreadId,
+    pairedEnvironment: EnvironmentId | undefined,
     externalSender: EnvironmentId | undefined,
   ) {
     if (!("recordsBlob" in input) || input.recordsBlob === undefined) return null;
@@ -3083,13 +3097,13 @@ const make = Effect.gen(function* () {
         `The thread's records are not well formed, so nothing was imported: ${peerText(problem)}`,
       );
     }
+    const label = origin.label.trim() || sourceEnvironmentId;
+    const namesUser = mayNameUser(origin, sourceEnvironmentId, pairedEnvironment);
     return {
-      records,
+      records: namesUser ? records : withUnconfirmedUser(records, label),
+      namesUser,
       sha256,
-      source: {
-        environmentId: sourceEnvironmentId,
-        label: origin.label.trim() || sourceEnvironmentId,
-      },
+      source: { environmentId: sourceEnvironmentId, label },
     } satisfies IncomingRecords;
   });
 
@@ -3231,7 +3245,7 @@ const make = Effect.gen(function* () {
           return { missing };
         }
         const link = {
-          ...metadata,
+          ...(incoming.namesUser ? metadata : withoutUsersChoice(metadata)),
           id: entry.linkId,
           revision: entry.revision,
           source: rebound,
@@ -4320,9 +4334,8 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     // The source names itself; only the environment it paired as may say who wrote what.
     const namesSenders = input.pairedEnvironment === input.source.environmentId;
-    // A full-access link's agents already run as the user here. No other computer may say that the
-    // user wrote something, or that one of the threads here did.
-    const speaksForUser = namesSenders && !linkOriginIsFenced(origin);
+    // Only such a link may also say that one of the threads here wrote something.
+    const speaksForUser = mayNameUser(origin, input.source.environmentId, input.pairedEnvironment);
     const here = yield* environment.getEnvironmentId;
     const threadsHere = new Set(
       yield* Effect.filter(
@@ -4984,6 +4997,7 @@ const make = Effect.gen(function* () {
             origin,
             source.environmentId,
             threadId,
+            pairedEnvironment,
             externalSender,
           );
           const latest = sink.latestSequence({ threadId }).pipe(Effect.mapError(unavailable));
