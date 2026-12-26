@@ -543,6 +543,38 @@ export const GroupProjection = Schema.Struct({
 });
 export type GroupProjection = typeof GroupProjection.Type;
 
+/** An older server ignores both fields, and an older app sends neither; either way the list is full. */
+export const GroupSubscribeInput = Schema.Struct({
+  /** The client can apply changes to the list it holds. */
+  changes: Schema.optionalKey(Schema.Literal(true)),
+  /** The sequence of the list it holds from before. Only with `changes`. */
+  afterSequence: Schema.optionalKey(NonNegativeInt),
+});
+export type GroupSubscribeInput = typeof GroupSubscribeInput.Type;
+
+/** What changed since `afterSequence`: new and changed rows as they are now, and the ids of gone ones. */
+export const GroupChanges = Schema.Struct({
+  kind: Schema.Literal("changes"),
+  afterSequence: NonNegativeInt,
+  sequence: NonNegativeInt,
+  groups: Schema.Array(Group),
+  memberships: Schema.Array(GroupMembership),
+  removedGroupIds: Schema.Array(GroupId),
+  removedMembershipIds: Schema.Array(GroupMembershipId),
+});
+export type GroupChanges = typeof GroupChanges.Type;
+
+/**
+ * Whatever has a `kind` is no full list. Changes that miss a field would otherwise pass for one, and
+ * the client would replace its list with the few rows in them.
+ */
+const FullGroupList = Schema.Struct({
+  ...GroupProjection.fields,
+  kind: Schema.optionalKey(Schema.Never),
+});
+export const GroupStreamItem = Schema.Union([GroupChanges, FullGroupList]);
+export type GroupStreamItem = typeof GroupStreamItem.Type;
+
 /**
  * Start a new thread in the group. With `parentThreadId` it also joins that thread's plain groups
  * and, when the group is a plain one, the only open initiative that thread is a member of.

@@ -186,6 +186,7 @@ import {
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
+import { isCursorKnown } from "./orchestration-v2/resumeCursor.ts";
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
 import {
   coalesceLiveUpdatedEvents,
@@ -1138,7 +1139,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       );
       // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
       if (
-        input.afterSequence > highWater ||
+        !isCursorKnown(input.afterSequence, highWater) ||
         (input.afterSequence < highWater && input.afterSequence < prunedThrough)
       ) {
         return yield* snapshotThenLive();
@@ -2147,7 +2148,8 @@ export const layerWsRpc = (
             identify: identifyReviewFiles(goalPictures, threadWorkspace, true),
           }),
         [WS_METHODS.groupsImport]: (input) => groups.importGroups(input),
-        [WS_METHODS.groupsSubscribe]: () => groups.subscribe(),
+        [WS_METHODS.groupsSubscribe]: ({ changes, afterSequence }) =>
+          changes === true ? groups.subscribeChanges(afterSequence) : groups.subscribe(),
         [WS_METHODS.groupsHistory]: (input) => groups.history(input),
         [WS_METHODS.groupsOpenGoals]: ({ leadThreadId }) => groups.openGoals(leadThreadId),
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),

@@ -17,6 +17,7 @@ import {
   type GroupHistoryPage,
   type GroupOpenGoals,
   type GroupProjection,
+  type GroupStreamItem,
   type GroupTicketStates,
   type ProjectId,
   type RunId,
@@ -74,6 +75,8 @@ import {
   readGoalInventory,
   readGoal,
   readGoalArc,
+  readGroupChanges,
+  readGroupCursor,
   readGroupProjection,
   mayCheck,
   readHelpedGoals,
@@ -102,6 +105,7 @@ import {
   type GoalCurationContext,
 } from "./goalCurationContext.ts";
 import { isBitwingTicket, renderTicketReminder, ticketsToSettle } from "./ticketReminder.ts";
+import { makeSharedReads } from "./sharedReads.ts";
 
 const TICKET_WAIT = "3 seconds";
 
@@ -230,7 +234,12 @@ export class GroupService extends Context.Service<
       groupId: GroupId,
     ) => Effect.Effect<ReadonlyArray<typeof GroupDocumentLinkId.Type>, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
+    /** The full list now and again after every change, for apps that cannot apply changes. */
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
+    /** What changed since the client's sequence, or the full list, and from then on changes. */
+    readonly subscribeChanges: (
+      afterSequence: number | undefined,
+    ) => Stream.Stream<GroupStreamItem, GroupError>;
   }
 >()("weave/orchestration-v2/groups/GroupService") {}
 
@@ -355,6 +364,41 @@ const make = Effect.gen(function* () {
       threadId === undefined ? undefined : { environmentId, threadId },
       includeAncestors,
     ).pipe(Effect.mapError(storageError));
+  });
+
+  const shareRead = makeSharedReads<GroupStreamItem, GroupError>(scope);
+
+  /** What a client at `afterSequence` needs. Decides first, because either read is large. */
+  const changesSince = Effect.fn("GroupService.changesSince")(function* (
+    afterSequence: number | undefined,
+  ) {
+    const { through, canContinue } = yield* readGroupCursor(sql, afterSequence ?? 0).pipe(
+      Effect.mapError(storageError),
+    );
+    const full = shareRead("list", through, list());
+    if (afterSequence === undefined || !canContinue) return yield* full;
+    if (afterSequence === through) {
+      return {
+        kind: "changes" as const,
+        afterSequence,
+        sequence: through,
+        groups: [],
+        memberships: [],
+        removedGroupIds: [],
+        removedMembershipIds: [],
+      } satisfies GroupStreamItem;
+    }
+    return yield* shareRead(
+      afterSequence,
+      through,
+      readGroupChanges(sql, afterSequence).pipe(
+        Effect.mapError(storageError),
+        Effect.filterOrElse(
+          (changes) => changes !== null,
+          () => full,
+        ),
+      ),
+    );
   });
 
   const resultsOf = Effect.fn("GroupService.resultsOf")(function* (goalId: GroupId) {
@@ -1176,6 +1220,30 @@ const make = Effect.gen(function* () {
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),
     ),
+    subscribeChanges: (afterSequence) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const subscription = yield* sink.subscribeGroupChanges;
+          let sent = afterSequence;
+          const next = Effect.suspend(() => changesSince(sent)).pipe(
+            Effect.tap((item) =>
+              Effect.sync(() => {
+                sent = item.sequence;
+              }),
+            ),
+          );
+          return Stream.concat(
+            Stream.fromEffect(next),
+            Stream.fromSubscription(subscription).pipe(
+              Stream.mapEffect(() => next),
+              // A change can be in the first answer already.
+              Stream.filter(
+                (item) => item.kind !== "changes" || item.sequence > item.afterSequence,
+              ),
+            ),
+          );
+        }),
+      ),
     subscribe: () =>
       Stream.unwrap(
         Effect.gen(function* () {
