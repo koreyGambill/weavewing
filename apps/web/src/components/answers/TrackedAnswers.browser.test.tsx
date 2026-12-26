@@ -265,7 +265,9 @@ it("lets the chat quote a saved reply and go back to it from the quote", async (
     null,
   );
   await userEvent.click(screen.getByRole("link", { name: /^Go to quoted response: A1 · / }));
-  await vi.waitFor(() => expect(reveal).toHaveBeenCalledWith("answer:A1:1", expect.any(Function)));
+  await vi.waitFor(() =>
+    expect(reveal).toHaveBeenCalledWith("answer:A1:1", expect.any(Function), true),
+  );
 });
 
 it("queues an answer quote reveal for an unmounted thread and handles a missing answer safely", async () => {
@@ -315,10 +317,10 @@ it("queues an answer quote reveal for an unmounted thread and handles a missing 
   await userEvent.click(screen.getByRole("link", { name: /^Go to quoted response: A2 · / }));
   const lateReveal = vi.fn(() => true);
   expect(servePendingQuestionReveal(scopedThreadKey(otherRef), lateReveal)).toBe(true);
-  expect(lateReveal).toHaveBeenCalledWith("answer:A2:1", expect.any(Function));
+  expect(lateReveal).toHaveBeenCalledWith("answer:A2:1", expect.any(Function), true);
 
   await userEvent.click(screen.getByRole("link", { name: /^Go to quoted response: A9 · / }));
-  expect(missingReveal).toHaveBeenCalledWith("answer:A9:1", expect.any(Function));
+  expect(missingReveal).toHaveBeenCalledWith("answer:A9:1", expect.any(Function), true);
   expect(toastSpy).toHaveBeenCalledWith(
     expect.objectContaining({
       type: "info",
