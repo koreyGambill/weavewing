@@ -833,10 +833,9 @@ export const make = Effect.gen(function* () {
               ),
             );
           }
-          yield* Effect.all([dropSavedCopy(environmentId), ownedDataCleanup.clear(environmentId)], {
-            concurrency: "unbounded",
-            discard: true,
-          });
+          // A backend also leaves the list while it restarts or fails a check, so what the user made
+          // or signed in to stays. Only the copy that the server sends again is dropped.
+          yield* dropSavedCopy(environmentId);
           return true;
         }),
       );

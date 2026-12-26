@@ -1401,6 +1401,40 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
+  it.effect.each([
+    ["the app's own server", new PrimaryConnectionRegistration({ target: TARGET })],
+    [
+      "a local backend",
+      new BearerConnectionRegistration({
+        target: BEARER_TARGET,
+        profile: BEARER_PROFILE,
+        credential: BEARER_CREDENTIAL,
+      }),
+    ],
+  ] as const)(
+    "keeps what the user made while %s is off the list for a moment",
+    ([, registration]) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness([]);
+        const { environmentId } = registration.target;
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const connected = awaitConnectionState(
+            registry,
+            environmentId,
+            (state) => state.phase === "connected",
+          );
+          yield* registry.reconcilePlatform([registration]);
+          yield* connected;
+          yield* registry.reconcilePlatform([]);
+          expect((yield* SubscriptionRef.get(registry.entries)).has(environmentId)).toBe(false);
+          yield* registry.reconcilePlatform([registration]);
+          yield* connected;
+          expect(yield* Ref.get(harness.ownedDataClears)).toEqual([]);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
   it.effect("starts platform environments when saved connections cannot be read", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness([TARGET], [], [], {
