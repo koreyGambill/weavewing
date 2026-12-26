@@ -151,6 +151,17 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       >
         {approval.detail || kind.label}
       </Text>
+      {answerable
+        ? approvalGrantNotes(approval).map(({ label, text }) => (
+            <Text
+              key={label}
+              selectable
+              className="font-sans text-xs leading-normal text-foreground-muted"
+            >
+              <Text className="font-weave-medium">{label}:</Text> {text}
+            </Text>
+          ))
+        : null}
       {approval.appName ? (
         <Text className="font-sans text-xs text-foreground-muted">{approval.appName}</Text>
       ) : null}
@@ -264,17 +275,6 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           ) : null}
         </View>
       ) : null}
-      {answerable && discussNote === null
-        ? approvalGrantNotes(approval).map(({ label, text }) => (
-            <Text
-              key={label}
-              selectable
-              className="font-sans text-xs leading-normal text-foreground-muted"
-            >
-              <Text className="font-weave-medium">{label}:</Text> {text}
-            </Text>
-          ))
-        : null}
       {waiting && !props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">
           This connection cannot respond to approvals.

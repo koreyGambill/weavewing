@@ -143,8 +143,8 @@ it("keeps the Discuss question when the answer is refused", async () => {
   expect(screen.note()).toBe("Is it tracked?");
 });
 
-it("shows what always allowing covers without opening the menu it sits in", () => {
-  const card = setup(false, "waiting", undefined, [
+it("shows what always allowing covers between the command and the buttons", async () => {
+  using card = setup(true, "waiting", undefined, [
     { decision: "accept", label: "Approve" },
     {
       decision: "acceptForSession",
@@ -153,7 +153,10 @@ it("shows what always allowing covers without opening the menu it sits in", () =
       lasts: "Lasts until the agent's process ends.",
     },
   ]);
-  expect(card.text()).toContain(
-    "Always allow this session: Allows every file edit. Lasts until the agent's process ends.",
-  );
+  const commandAndNote =
+    "rm -rf buildAlways allow this session: Allows every file edit. Lasts until the agent's process ends.";
+  expect(card.text()).toContain(`${commandAndNote}Approve`);
+
+  await card.press("Discuss");
+  expect(card.text()).toContain(commandAndNote);
 });
