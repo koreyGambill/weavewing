@@ -87,9 +87,11 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 
 vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
-  trackRpcRequestSent: (_id, method) => void sentRequests.push(method),
+  trackRpcRequestSent: (_id, method) => {
+    if (method !== WS_METHODS.serverReportClientActivity) sentRequests.push(method);
+  },
 }));
-/** Every request the app has sent to the host, by method. */
+/** The requests the app has sent to the host, by method, but not the activity report of every 25 s. */
 const sentRequests: string[] = [];
 
 // Each arc in the list works out which goals it lists, once per time it is drawn anew.
