@@ -107,7 +107,9 @@ export function SenderCard(props: {
         >
           <WorkLogIconSlot>
             <SymbolView
-              name={sender ? "bubble.left" : "gearshape"}
+              name={
+                sender ? "bubble.left" : props.origin.kind === "wake" ? "hourglass" : "gearshape"
+              }
               size={14}
               weight="medium"
               tintColor={props.iconSubtleColor}

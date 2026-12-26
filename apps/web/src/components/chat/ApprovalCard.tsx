@@ -1,5 +1,7 @@
 import {
-  APPROVAL_ANSWER_HELP,
+  approvalAnswerHelp,
+  approvalGrantNotes,
+  approvalStatusHelp,
   APPROVAL_DISCUSS_HELP,
   APPROVAL_KIND_COPY,
   APPROVAL_STATUS_COPY,
@@ -40,6 +42,7 @@ const APPROVAL_ICONS = {
 const STATUS_VARIANTS = {
   waiting: "warning-outline",
   approved: "success-outline",
+  "always-allowed": "success-outline",
   "discussion-queued": "info-outline",
   discussing: "info-outline",
   discussed: "outline",
@@ -48,8 +51,21 @@ const STATUS_VARIANTS = {
 } satisfies Record<ThreadApprovalStatus, CardBadgeVariant>;
 
 /** An approval's status chip, with what it means on hover; the same hue everywhere it shows. */
-export function ApprovalStatusBadge({ status }: { readonly status: ThreadApprovalStatus }) {
-  return <CardStatusBadge {...APPROVAL_STATUS_COPY[status]} variant={STATUS_VARIANTS[status]} />;
+export function ApprovalStatusBadge({
+  status,
+  options,
+}: {
+  readonly status: ThreadApprovalStatus;
+  /** The answers the card offered, which say what a standing one allowed. */
+  readonly options?: ReadonlyArray<ProviderApprovalOption> | undefined;
+}) {
+  return (
+    <CardStatusBadge
+      label={APPROVAL_STATUS_COPY[status].label}
+      help={approvalStatusHelp(status, options)}
+      variant={STATUS_VARIANTS[status]}
+    />
+  );
 }
 
 /**
@@ -105,8 +121,8 @@ export function ApprovalCard({
   const optionButton = (option: ProviderApprovalOption, primary = false) => (
     <HelpButton
       key={option.decision}
-      help={option.warning ?? APPROVAL_ANSWER_HELP[option.decision] ?? option.label}
-      aria-description={option.warning}
+      help={approvalAnswerHelp(option) ?? option.label}
+      aria-description={option.warning || option.allows ? approvalAnswerHelp(option) : undefined}
       size="sm-multiline"
       variant={primary && !blocked ? "default" : "contrast-outline"}
       disabled={blocked}
@@ -217,6 +233,16 @@ export function ApprovalCard({
           {[...prominent, ...menuOptions].map((option) => optionButton(option))}
         </div>
       ) : null}
+      {answerable && discussNote === null
+        ? approvalGrantNotes(approval).map(({ label, text }) => (
+            <p
+              key={label}
+              className="max-h-38 overflow-auto text-xs text-muted-foreground select-text wrap-anywhere [scrollbar-width:thin]"
+            >
+              <span className="font-medium">{label}:</span> {text}
+            </p>
+          ))
+        : null}
     </ThreadCard>
   );
 }

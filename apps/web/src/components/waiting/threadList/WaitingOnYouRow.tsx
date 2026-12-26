@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { HourglassIcon } from "lucide-react";
+import { HourglassIcon, MessageCircleIcon, ShieldQuestionIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useMediaQuery } from "../../../hooks/useMediaQuery";
@@ -129,8 +129,8 @@ export function openWaitingView() {
 }
 
 /**
- * Threads with questions or tasks waiting on you, each naming what it
- * waits for, then the ones waiting on their agent. Opening a question lands on Questions.
+ * Threads waiting on you, each naming what it waits for: the ones that have stopped, those with
+ * questions or tasks, then the ones waiting on their agent. Opening a question lands on Questions.
  * Snoozed threads stay out of the counted sections and list apart only on request.
  */
 export function WaitingThreadsList({
@@ -227,6 +227,8 @@ function useOpenWaitingThread(onDone?: () => void) {
             : waits("task")
               ? "task"
               : null;
+    // The thread itself shows the request it has stopped on, right above its composer.
+    if (item === undefined && thread.request !== null) return;
     if (target === "question") openThreadQuestions(thread.ref, true);
     else if (target !== null)
       openThreadQuestions(thread.ref, true, { tab: target === "answer" ? "answers" : "tasks" });
@@ -293,7 +295,9 @@ function ThreadEntry({
   quiet?: boolean;
   onOpen: (thread: WaitingThread, item?: WaitingThreadItem) => void;
 }) {
+  const RequestIcon = thread.request?.kind === "approval" ? ShieldQuestionIcon : MessageCircleIcon;
   const spoken = [
+    ...(thread.request === null ? [] : [thread.request.text]),
     ...thread.counts.map(
       ({ kind, count }) =>
         `${count} ${count === 1 ? WAITING_KIND_LABEL[kind].one : WAITING_KIND_LABEL[kind].many}`,
@@ -351,11 +355,27 @@ function ThreadEntry({
       ) : null}
     </button>
   );
-  if (quiet || thread.items.length === 0) return <li>{header}</li>;
+  if (quiet || (thread.items.length === 0 && thread.request === null)) return <li>{header}</li>;
   return (
     <li className="rounded-lg border border-border bg-card">
       {header}
       <ul className="pb-1">
+        {thread.request === null ? null : (
+          <li>
+            <button
+              type="button"
+              data-waiting-list-item=""
+              className="flex w-full min-w-0 items-baseline gap-1.5 rounded-md px-2 py-1 text-left outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              onClick={() => onOpen(thread)}
+            >
+              <RequestIcon
+                aria-hidden
+                className="size-3.5 shrink-0 self-center text-warning-foreground"
+              />
+              <span className="min-w-0 flex-1 truncate">{thread.request.text}</span>
+            </button>
+          </li>
+        )}
         {thread.items.map((item) => {
           const Icon = WAITING_KIND_ICON[item.kind];
           return (

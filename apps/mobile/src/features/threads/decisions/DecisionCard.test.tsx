@@ -36,6 +36,7 @@ vi.mock("react-native", () => ({
     <div onClick={props.onPress}>{props.children}</div>
   ),
 }));
+vi.mock("../chatFormField", () => ({ useChatFormField: () => ({}) }));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (permission: string) => harness.allowed.has(permission),
 }));

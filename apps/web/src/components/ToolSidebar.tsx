@@ -783,14 +783,14 @@ function SideArea({
       className={cn(
         "workspace-tools-panel absolute flex min-h-0 min-w-0 flex-col",
         floating
-          ? "top-[calc(var(--workspace-topbar-height)+0.5rem)] right-[calc(var(--side-area-strip-width)+0.75rem)] z-40 h-[min(70dvh,40rem)] max-w-[calc(100%-4rem)] border border-border"
+          ? "top-[calc(var(--workspace-topbar-height)+var(--urgent-alert-row)+0.5rem)] right-[calc(var(--side-area-strip-width)+0.75rem)] z-40 h-[min(70dvh,40rem)] max-w-[calc(100%-4rem)] border border-border"
           : // Above a tile's browser page, which paints at z-30 from the app root.
             "right-0 bottom-0 z-[31]",
         !floating && wide && motion.active && "workspace-tools-slide",
         !floating &&
           (wide
-            ? "top-0 wco:top-[var(--workspace-topbar-height)]"
-            : "top-[var(--workspace-topbar-height)]"),
+            ? "top-0 wco:top-[calc(var(--workspace-topbar-height)+var(--urgent-alert-row))]"
+            : "top-[calc(var(--workspace-topbar-height)+var(--urgent-alert-row))]"),
         wide && !maximized && "popover-elevation",
         !floating && besideStrip && "right-[var(--side-area-strip-width)]",
         // The tiles under the panel take a view dragged from its grip.

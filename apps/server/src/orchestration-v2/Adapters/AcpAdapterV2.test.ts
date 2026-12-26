@@ -6115,6 +6115,16 @@ describe("AcpAdapterV2", () => {
         { optionId: "reject-once", name: "Reject", kind: "reject_once" },
       ],
       optionId: "allow-always",
+      answers: ["Approve", "Decline", "Always allow", "Cancel"],
+    },
+    {
+      label: "offers no Approve when the agent offers only an allow-always option",
+      options: [
+        { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
+        { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+      ],
+      optionId: "allow-always",
+      answers: ["Decline", "Always allow", "Cancel"],
     },
     {
       label: "answers Always allow with allow-once when the agent offers no allow-always option",
@@ -6123,6 +6133,7 @@ describe("AcpAdapterV2", () => {
         { optionId: "reject-once", name: "Reject", kind: "reject_once" },
       ],
       optionId: "allow-once",
+      answers: ["Approve", "Decline", "Cancel"],
     },
     {
       label: "answers Always allow with the agent's option id unchanged when it has spaces",
@@ -6131,6 +6142,7 @@ describe("AcpAdapterV2", () => {
         { optionId: "reject-once", name: "Reject", kind: "reject_once" },
       ],
       optionId: " opaque-choice ",
+      answers: ["Approve", "Decline", "Cancel"],
     },
     {
       label: "answers Always allow with a whitespace-only option id instead of cancelling",
@@ -6139,8 +6151,9 @@ describe("AcpAdapterV2", () => {
         { optionId: "reject-once", name: "Reject", kind: "reject_once" },
       ],
       optionId: " ",
+      answers: ["Approve", "Decline", "Cancel"],
     },
-  ] as const)("$label", ({ options, optionId }) =>
+  ] as const)("$label", ({ options, optionId, answers }) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -6246,6 +6259,22 @@ describe("AcpAdapterV2", () => {
           ? card.turnItem.purpose
           : undefined,
         "Check the change before merging",
+      );
+      const offered =
+        card.type === "turn_item.updated" && card.turnItem.type === "approval_request"
+          ? (card.turnItem.options ?? [])
+          : [];
+      assert.deepEqual(
+        offered.map((option) => option.label),
+        [...answers],
+      );
+      assert.deepEqual(
+        offered.flatMap((option) => option.allows ?? []),
+        options.some((option) => option.kind === "allow_always")
+          ? [
+              "The agent decides what this covers and how long it lasts, possibly beyond this session. Until this session closes, it can also run any command in Weavewing's terminals without asking.",
+            ]
+          : [],
       );
       const responseFiber = yield* runtime
         .respondToRuntimeRequest({

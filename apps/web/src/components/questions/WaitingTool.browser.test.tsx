@@ -48,6 +48,9 @@ const cards = vi.hoisted(() => ({
 // Snoozes threads, by thread id, in the lists the app registry holds; empty wakes every thread.
 const snoozes = vi.hoisted(() => ({ set: (_until: Readonly<Record<string, string>>) => {} }));
 // Sets the flag rows the lists hold, before `snoozes.set` applies; empty in `setup`.
+const requestRows = vi.hoisted(() => ({
+  set: (_requests: WaitingToolLists["requests"]) => {},
+}));
 const flagRows = vi.hoisted(() => ({
   set: (_flags: ReadonlyArray<WaitingToolRow>, _settled: ReadonlyArray<WaitingToolRow>) => {},
 }));
@@ -216,6 +219,7 @@ vi.mock(import("./waitingToolState"), async (original) => {
     snoozedUntil: null,
   });
   let lists: WaitingToolLists = {
+    requests: [],
     questions: [
       { ...row(designing, "G1", "Settings page layout"), itemKey: "Q6", group: "G1" },
       { ...row(here, "Q1", "Keep the retry cap?"), since: "2026-12-09T10:00:00.000Z" },
@@ -231,6 +235,9 @@ vi.mock(import("./waitingToolState"), async (original) => {
   };
   const { appAtomRegistry } = await import("../../rpc/atomRegistry");
   const listsAtom = Atom.make(lists).pipe(Atom.keepAlive);
+  requestRows.set = (requests) => {
+    lists = { ...lists, requests };
+  };
   flagRows.set = (flags, settledFlags) => {
     lists = { ...lists, flags, settledFlags };
   };
@@ -239,6 +246,7 @@ vi.mock(import("./waitingToolState"), async (original) => {
       rows: ReadonlyArray<Row>,
     ) => rows.map((entry) => ({ ...entry, snoozedUntil: until[entry.thread.threadId] ?? null }));
     appAtomRegistry.set(listsAtom, {
+      requests: lists.requests,
       questions: snooze(lists.questions),
       deferred: snooze(lists.deferred),
       answers: snooze(lists.answers),
@@ -259,6 +267,7 @@ function setup() {
   useWaitingToolStore.setState(useWaitingToolStore.getInitialState());
   usePanelThreadScopes.setState(usePanelThreadScopes.getInitialState());
   cards.set([ENV]);
+  requestRows.set([]);
   flagRows.set([], []);
   cappedShells.set([]);
   workspaceReads.mockClear();
@@ -668,6 +677,30 @@ it("opens on the attached thread and widens to every thread from its filter", as
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
 });
 
+it("puts a stopped thread above the questions and opens it", async () => {
+  setup();
+  requestRows.set([
+    {
+      key: "env-1:thread-b:request",
+      thread: elsewhere,
+      threadKey: "env-1:thread-b",
+      threadTitle: "Webhook backoff",
+      projectId: "project-1" as ProjectId,
+      snoozedUntil: null,
+      request: { kind: "approval", text: "Approve: npm publish", more: 0 },
+    },
+  ]);
+  snoozes.set({});
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(registryTool(here), { router: "/env-1/thread-a" });
+  const stopped = screen.getByRole("button", { name: /^Approve: npm publish/ });
+  await expect.element(stopped).toBeVisible();
+  const rows = [...document.querySelectorAll("[data-waiting-row]")];
+  expect(rows.indexOf(stopped.element())).toBe(0);
+  await stopped.click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/env-1/thread-b"));
+});
+
 it("leads each thread in its filter and rows with the thread's symbol when it is loaded", async () => {
   setup();
   await using screen = await render(tool(here), { router: "/env-1/thread-a" });
@@ -785,9 +818,41 @@ it("shows This thread with a way to every thread when nothing waits in it", asyn
   await expect
     .element(screen.getByRole("button", { name: "Show threads: This thread" }))
     .toBeVisible();
-  await expect.element(screen.getByText("No questions are waiting on you")).toBeVisible();
+  // The badge counts the other threads' questions, so the panel must not say that none wait.
+  await expect.element(screen.getByText("No questions in this thread")).toBeVisible();
+  await expect.element(screen.getByText("3 other threads are waiting on you.")).toBeVisible();
   await screen.getByRole("button", { name: "Show all threads" }).click();
   await expect.element(screen.getByRole("button", { name: /^Q3 Back off/ })).toBeVisible();
+});
+
+it("names the one other thread that has stopped, and claims nothing once it moves on", async () => {
+  setup();
+  requestRows.set([
+    {
+      key: "env-1:thread-b:request",
+      thread: elsewhere,
+      threadKey: "env-1:thread-b",
+      threadTitle: "Webhook backoff",
+      projectId: "project-1" as ProjectId,
+      snoozedUntil: null,
+      request: { kind: "approval", text: "Approve: npm publish", more: 0 },
+    },
+  ]);
+  const later = "2999-01-01T00:00:00.000Z";
+  snoozes.set({ [here.threadId]: later, [designing.threadId]: later });
+  await using screen = await render(registryTool(quiet), { router: "/env-1/thread-d" });
+  await expect.element(screen.getByText("1 other thread is waiting on you.")).toBeVisible();
+
+  act(() => {
+    requestRows.set([]);
+    snoozes.set({
+      [here.threadId]: later,
+      [designing.threadId]: later,
+      [elsewhere.threadId]: later,
+    });
+  });
+  await expect.element(screen.getByText("No questions are waiting on you")).toBeVisible();
+  await expect.element(screen.getByText(/other thread/)).not.toBeInTheDocument();
 });
 
 it("offers no Decisions tab, and opens Questions for a Decisions tab an older build stored", async () => {

@@ -71,7 +71,7 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 import { toastManager } from "../ui/toast";
 import type { CitedHistory } from "./citationProcedure";
 import type { TimelineNavigation } from "./timelineViewport";
-import { rememberTimelinePosition } from "./timelineScrollAnchoring";
+import { readStoredTimelinePositions, rememberTimelinePosition } from "./timelineScrollAnchoring";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -1156,6 +1156,56 @@ describe("MessagesTimeline messages", () => {
     expect(onLoadEarlier).toHaveBeenCalledTimes(1);
 
     await act(() => historyWheelUp(viewport));
+    expect(onLoadEarlier).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads back to the row the reader left before showing the thread there", async () => {
+    const { props, entries, timeline, onLoadEarlier } = historyScrollFixture();
+    const threadKey = `${props.routeThreadKey}-left-in-older-history`;
+    rememberTimelinePosition(
+      threadKey,
+      { rowId: "entry-previous-20", offsetWithinRow: 24, scrollOffset: 0, atEnd: false },
+      false,
+    );
+    window.dispatchEvent(new Event("pagehide"));
+    expect(
+      readStoredTimelinePositions(sessionStorage.getItem("weave:timeline-positions:v1")).get(
+        threadKey,
+      ),
+    ).toMatchObject({ rowId: "entry-previous-20", offsetWithinRow: 24 });
+
+    const older = (from: number) =>
+      Array.from({ length: 15 }, (_, index) =>
+        message(`Earlier ${from + index} ${"history ".repeat(80)}`, {}, `previous-${from + index}`),
+      );
+    const pages = [pendingHistoryLoad(), pendingHistoryLoad()];
+    onLoadEarlier.mockReturnValueOnce(pages[0]!.promise).mockReturnValueOnce(pages[1]!.promise);
+    await using screen = await renderElement(timeline({ threadKey }));
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+
+    const nearer = [...older(30), ...entries];
+    await screen.rerender(
+      timeline({ threadKey, items: nearer, history: { historyCursor: "second" } }),
+    );
+    await act(() => pages[0]!.finish());
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(2));
+
+    await screen.rerender(
+      timeline({
+        threadKey,
+        items: [...older(15), ...nearer],
+        history: { hasMoreHistory: true, historyCursor: "third" },
+      }),
+    );
+    await act(() => pages[1]!.finish());
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      const row = screen.container.querySelector('[data-timeline-row-id="entry-previous-20"]');
+      expect(
+        viewport.getBoundingClientRect().top - (row?.getBoundingClientRect().top ?? Infinity),
+      ).toBeCloseTo(24, -0.5);
+    });
+    // The row is there, so older pages stay unloaded.
     expect(onLoadEarlier).toHaveBeenCalledTimes(2);
   });
 
@@ -4181,6 +4231,13 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
             requestId: approval.requestId,
             requestKind: approval.requestKind,
             prompt: approval.detail,
+            options: [
+              {
+                decision: "acceptForSession" as const,
+                label: "Always allow this session",
+                allows: "Allows every use of the “tabs” tool.",
+              },
+            ],
           },
         })),
       ],
@@ -4326,6 +4383,23 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText("Discussed", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Declined", { exact: true })).toBeVisible();
+
+  await screen.rerender(
+    ui({
+      pendingApprovals: [],
+      timelineEntries: entries(true),
+      isWorking: false,
+      approvalStatuses: new Map([
+        [commandRequest, "approved"],
+        [appRequest, "always-allowed"],
+      ]),
+    }),
+  );
+  await screen.getByRole("button", { name: approvals[0]!.detail!, exact: true }).click();
+  await screen.getByRole("button", { name: "Open the current tab", exact: true }).click();
+  await expect
+    .element(screen.getByText("Allows every use of the “tabs” tool.", { exact: true }))
+    .toBeVisible();
 });
 
 describe("question cards of a turn", () => {

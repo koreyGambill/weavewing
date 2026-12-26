@@ -14,6 +14,14 @@ vi.mock(import("~/state/session"), async (importOriginal) => ({
   usePreparedConnection: (() => Option.none()) as never,
 }));
 
+const removal = vi.hoisted(() => ({ server: vi.fn(), confirm: vi.fn(async () => false) }));
+vi.mock("./environments/useRemoveEnvironment", () => ({
+  useRemoveEnvironment: () => ({ removingId: null, requestRemove: removal.server }),
+}));
+vi.mock(import("~/confirmDialog"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  requestConfirmDialog: removal.confirm,
+}));
 vi.mock(import("~/state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
@@ -25,7 +33,7 @@ import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 
-function direct(id: string, httpBaseUrl: string): ConnectionRoute {
+function direct(id: string, httpBaseUrl: string, learned?: true): ConnectionRoute {
   return {
     target: new BearerConnectionTarget({
       environmentId: ENVIRONMENT_ID,
@@ -39,6 +47,7 @@ function direct(id: string, httpBaseUrl: string): ConnectionRoute {
         label: "Desk",
         httpBaseUrl,
         wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+        ...(learned ? { learned } : {}),
       }),
     ),
   };
@@ -88,4 +97,18 @@ it("shows a route added after a reorder was saved, once another route is removed
   await expect
     .element(screen.getByRole("button", { name: "Remove desk.example.com route" }))
     .toBeVisible();
+});
+
+it("asks to remove the whole server for the only paired address, not just the address", async () => {
+  // It borrows the paired address's credential, so it goes with it.
+  const learned = direct("learned:lan@public", "http://192.168.1.10:3773/", true);
+  await using screen = await render(routesList([PUBLIC, learned]));
+  await userEvent.click(screen.getByRole("button", { name: "Remove desk.example.com route" }));
+  expect(removal.server).toHaveBeenCalledExactlyOnceWith(ENVIRONMENT_ID, "Desk");
+  expect(removal.confirm).not.toHaveBeenCalled();
+
+  await screen.rerender(routesList([PUBLIC, TAILNET]));
+  await userEvent.click(screen.getByRole("button", { name: "Remove desk.example.com route" }));
+  expect(removal.confirm).toHaveBeenCalledOnce();
+  expect(removal.server).toHaveBeenCalledOnce();
 });

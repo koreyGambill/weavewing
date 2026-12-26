@@ -12,6 +12,7 @@ import {
   connectionRoutes,
   isLearned,
   pendingRouteOrder,
+  routesAfterRemoving,
 } from "@weave/client-runtime/connection";
 import { type EnvironmentId, sessionGrantsScope } from "@weave/contracts";
 import {
@@ -53,10 +54,12 @@ export function EnvironmentRoutesSection({
   environmentId,
   connected,
   onAddRoute,
+  onRemoveEnvironment,
 }: {
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;
   readonly onAddRoute: () => void;
+  readonly onRemoveEnvironment: (environmentId: EnvironmentId) => void;
 }) {
   const entry = useAtomValue(environmentCatalog.catalogValueAtom).entries.get(environmentId);
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
@@ -111,7 +114,12 @@ export function EnvironmentRoutesSection({
     }
     return to;
   };
-  const confirmRemove = (route: ConnectionRoute) =>
+  const confirmRemove = (route: ConnectionRoute) => {
+    if (routesAfterRemoving(saved, connectionRouteId(route.target)).length === 0) {
+      // Without it the whole server goes, and that dialog says what is deleted.
+      onRemoveEnvironment(environmentId);
+      return;
+    }
     Dialog.alert(
       `Remove ${connectionRouteLabel(route)}?`,
       connectionRouteAddress(route) ?? undefined,
@@ -125,6 +133,7 @@ export function EnvironmentRoutesSection({
         },
       ],
     );
+  };
 
   const dragFrom = drag === null ? -1 : order.indexOf(drag.id);
   const dragTo = drag === null ? -1 : dropIndex(dragFrom, drag.translation);

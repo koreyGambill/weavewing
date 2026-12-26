@@ -8,9 +8,11 @@ import {
   goalWorkStatus,
   goalWorkStatusText,
 } from "@weave/client-runtime/goal-brief";
+import { arcStop, type ArcStop } from "@weave/client-runtime/thread-activity";
 import { assignmentWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import {
   DECISION_WITHOUT_WORDS,
+  goalNeed,
   goalReason,
   initiativeGoals,
   subgoalProgress,
@@ -145,6 +147,7 @@ function HelpingGoal(props: {
   const { goal, initiative, lead } = props.goals;
   const leadShell = useThreadShell(lead);
   const reason = goalReason(goal);
+  const need = goalNeed(goal);
   return (
     <View className="gap-2">
       <Text className="font-weave-medium text-xs text-foreground-muted">{initiative.name}</Text>
@@ -154,6 +157,7 @@ function HelpingGoal(props: {
           {reason.label}: {reason.reason}
         </Text>
       ) : null}
+      {need ? <Text className="text-sm text-warning-foreground">Needs you: {need}</Text> : null}
       <GoalNote
         goal={goal}
         environmentId={props.goals.environmentId}
@@ -184,6 +188,7 @@ function LeadGoals(props: {
   const sections = initiatives.map((initiative) => ({
     initiative,
     rows: initiativeGoals(projection, environmentId, initiative, threads, scope),
+    stop: arcStop(projection, environmentId, initiative, threads, scope.live),
   }));
   const summary = goalSummaryParts(
     sections.flatMap(({ rows }) => rows),
@@ -206,12 +211,13 @@ function LeadGoals(props: {
           </Text>
         ))}
       </Text>
-      {sections.map(({ initiative, rows }) => (
+      {sections.map(({ initiative, rows, stop }) => (
         <InitiativeSection
           key={initiative.id}
           environmentId={environmentId}
           initiative={initiative}
           rows={rows}
+          stop={stop}
           threads={threads}
           flagsFor={flagsFor}
           openThread={props.openThread}
@@ -225,6 +231,7 @@ function InitiativeSection(props: {
   readonly environmentId: EnvironmentId;
   readonly initiative: Group;
   readonly rows: readonly InitiativeGoalRow[];
+  readonly stop: ArcStop | null;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly flagsFor: FlagsFor;
   readonly openThread: OpenThread;
@@ -239,6 +246,12 @@ function InitiativeSection(props: {
       <Text className="px-1 font-weave-bold text-xs text-foreground-muted" numberOfLines={2}>
         {props.initiative.name}
       </Text>
+      {props.stop ? (
+        <View className="flex-row items-center gap-1.5 px-1">
+          <WorkStatusMark status="paused" size={13} />
+          <Text className="text-xs text-foreground-muted">{props.stop.text}</Text>
+        </View>
+      ) : null}
       {initiativeFlags.length > 0 ? (
         <View className="rounded-xl bg-card px-3 py-2">
           <GoalFlagLinks flags={initiativeFlags} openThread={props.openThread} />

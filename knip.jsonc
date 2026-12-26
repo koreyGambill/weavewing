@@ -50,8 +50,12 @@
     },
     "evals": {
       // Files the long project hands to agents, and the scripts it runs inside a sandbox by path.
-      "entry": ["long-project/{bots,inside,hidden/checks}.mjs"],
-      "ignore": ["long-project/{shop,solution,dana}/**"],
+      "entry": [
+        "long-project/{bots,inside,hidden/checks}.mjs",
+        "library/{apologies,hidden/check}.mjs",
+        "library/data.d.mts",
+      ],
+      "ignore": ["long-project/{shop,solution,dana}/**", "library/{library,solution}/**"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
@@ -142,6 +146,10 @@
     "apps/mobile/modules/weave-source-text": {
       // React Native codegen discovers component specifications by filename.
       "entry": ["src/*NativeComponent.ts!"],
+    },
+    // Native modules without tests of their own; the config guards a test that is run there directly.
+    "apps/mobile/modules/{weave-review-diff,weave-terminal}": {
+      "entry": ["vite.config.ts"],
     },
     "infra/task-cache": {
       "ignore": ["vendor/**"],

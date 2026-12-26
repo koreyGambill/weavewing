@@ -422,7 +422,7 @@ the headline takes you to the alert. Dismissing the headline leaves the alert
 unacknowledged. The headline returns if the number awaiting acknowledgment rises.
 
 On narrow screens, open **Waiting on you** in the thread list to see threads
-that need a reply. Snoozed threads stay out of the count until they wake.
+that need a reply, the ones that have stopped for you first. Snoozed threads stay out of the count until they wake.
 Choose **Show snoozed threads** to see them sooner.
 
 ### Throughput
@@ -539,8 +539,8 @@ needs no arc.
 **Work → Arc** lists every arc under the same heading as in the sidebar. Choose one to unfold its
 unfinished goals and read how it is going. Choose it again to fold it. Goals keep their recorded order
 when their status changes, and the finished ones wait behind a line that counts them. A goal that needs
-you shows its question under its name, with a count of any others. A blocked or paused goal shows why,
-and one with a failed check names the check in red.
+you shows its question under its name, with a count of any others, or what its agent says it needs. A
+blocked or paused goal shows why, and one with a failed check names the check in red.
 
 A question stays in the list until it is answered, also on a finished goal and in a closed arc. A plus
 sign after an arc's number means that there may be more, because a thread there cannot be read.
@@ -994,6 +994,17 @@ their default order until the server is updated.
 To generate a fresh title from the conversation, open a thread's menu and choose
 **Regenerate title**. The action is unavailable while title generation is in progress
 or when the connected environment needs a server update.
+
+To ask several threads the same thing, open the thread that should get the replies. Select the
+others with Ctrl-click (Cmd-click on Mac) or Shift-click, right-click one, and choose **Message**.
+The dialog shows which threads will wake up, because each of those uses a turn. You can also choose
+**Message several threads** in the command palette. With nothing selected, it lists the threads
+that are working or waiting for you.
+
+The replies arrive together. After five minutes, Weavewing passes on the ones it has and names the
+threads it still waits for. A few short replies are open right away. Otherwise you see the first line
+of each, and a click on the row opens them. A message can go to up to 20
+threads on the same computer. The phone app cannot start one, but it shows the replies.
 
 To change how titles are written, add **Thread title instructions** in **Settings → Threads →
 Text generation**, such as a length limit or an identifier to put first. On web and desktop, open

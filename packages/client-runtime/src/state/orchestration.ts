@@ -200,6 +200,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       label: "environment-data:orchestration:force-stop-thread",
       tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,
     }),
+    askThreads: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:ask-threads",
+      tag: ORCHESTRATION_V2_WS_METHODS.askThreads,
+    }),
     rewindWithSummary: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:rewind-with-summary",
       tag: ORCHESTRATION_V2_WS_METHODS.rewindWithSummary,

@@ -3343,9 +3343,10 @@ it.effect("a send that must start now changes nothing in a busy thread and repla
     assert.deepEqual(yield* runs, started);
     assert.equal(yield* orchestrator.getThreadEventSequence(threadId), sequence);
 
-    // A thread still without its worktree queues what it gets, so this send is refused there too.
+    // A thread still without its worktree queues what it gets, and one whose queue is held adds to
+    // it, so this send is refused there too.
     const [run] = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
-    for (const status of ["failed", "interrupted"] as const) {
+    for (const status of ["failed", "interrupted", "queued"] as const) {
       const now = yield* DateTime.now;
       yield* projections.apply({
         id: EventId.make(`worktree-setup:${status}`),
@@ -3358,11 +3359,65 @@ it.effect("a send that must start now changes nothing in a busy thread and repla
           status,
           completedAt: now,
           workspacePreparation: { type: "worktree", baseRef: "main" },
+          ...(status === "queued" ? { queueHeld: true } : {}),
         },
       });
       assert.equal((yield* Effect.flip(send(status)))._tag, "OrchestratorThreadBusyError");
       assert.deepEqual(yield* runs, [status]);
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("records a message for an open thread only while the thread is open", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:only-if-open");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:only-if-open"),
+      threadId,
+      projectId: ProjectId.make("project:only-if-open"),
+      title: "Only if open",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const change = (type: "thread.archive" | "thread.unarchive" | "thread.delete") =>
+      orchestrator.dispatch({ type, commandId: CommandId.make(`${type}:only-if-open`), threadId });
+    const send = (attempt: string) =>
+      orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          origin: { kind: "system", event: "collected replies" },
+          commandId: CommandId.make(`send:${attempt}`),
+          threadId,
+          messageId: MessageId.make("message:only-if-open"),
+          text: "Replies",
+          attachments: [],
+          onlyIfOpen: true,
+          dispatchMode: { type: "defer_start" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(Effect.result, Effect.map(Result.isSuccess));
+    const messages = projections
+      .getThreadRecords(threadId, ["messages"])
+      .pipe(Effect.map((records) => records.messages.length));
+
+    yield* change("thread.archive");
+    assert.isFalse(yield* send("archived"));
+    assert.equal(yield* messages, 0);
+    yield* change("thread.unarchive");
+    assert.isFalse(yield* send("archived"), "a refusal is kept with its command");
+    assert.isTrue(yield* send("open"));
+    assert.equal(yield* messages, 1);
+    yield* change("thread.delete");
+    assert.isFalse(yield* send("deleted"));
   }).pipe(Effect.provide(layerTest)),
 );
 

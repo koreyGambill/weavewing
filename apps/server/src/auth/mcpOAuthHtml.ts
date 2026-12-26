@@ -17,7 +17,8 @@ const STYLES = `
   }
 `;
 
-const shell = (title: string, body: string) => `<!doctype html>
+/** A page the server draws without the web app. `body` is HTML. */
+export const renderPage = (title: string, body: string) => `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -32,7 +33,7 @@ const shell = (title: string, body: string) => `<!doctype html>
 </html>`;
 
 export function renderErrorPage(description: string): string {
-  return shell(
+  return renderPage(
     "Sign-in failed",
     `<h1>This sign-in cannot continue</h1>
     <p>${escapeHtml(description)}</p>

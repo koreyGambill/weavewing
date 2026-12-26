@@ -45,6 +45,9 @@ const MAX_WAIT_TIMEOUT_MS = 45_000;
 
 type Scope = McpInvocationContext.McpInvocationScope;
 const decodeThreadSend = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendInput);
+const agentThreadWaitResult = OrchestratorMcpThreadWaitResult.mapFields(
+  Struct.omit(["acknowledgedReplyMessageIds"]),
+);
 const agentThreadReadResult = OrchestratorMcpThreadReadResult.mapFields((fields) => ({
   ...fields,
   recentRuns: Schema.Array(
@@ -271,6 +274,13 @@ const make = Effect.gen(function* () {
         ...(parent === undefined ? {} : { parent }),
       };
     }
+    // An older environment would drop the other threads without a word.
+    if (toolName === "weave_thread_send" && args.alsoTo !== undefined)
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "alsoTo reaches only threads in this environment. Send to a linked one's threads one by one.",
+      });
     if (toolName === "weave_thread_send" && scope.thread !== undefined && args.reply !== false) {
       if (typeof args.clientRequestId !== "string") {
         args.clientRequestId = yield* scopedRequestId(
@@ -334,7 +344,7 @@ const make = Effect.gen(function* () {
       scope,
       "weave_thread_wait",
       OrchestratorMcpThreadWaitInput,
-      OrchestratorMcpThreadWaitResult,
+      agentThreadWaitResult,
       environmentId,
       {
         ...input,

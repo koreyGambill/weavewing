@@ -262,6 +262,7 @@ import { ThreadContextArchivesRow, ThreadSideChatsRow } from "./ThreadSideChatsR
 import { collectInlineSideChatSourceMessages, placeInlineSideChats } from "./inlineSideChat.logic";
 import { CollaborationShortcuts } from "./waiting/CollaborationShortcuts";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
+import { ChatFormsProvider } from "./chatFormField";
 import { ThreadOverrideReceipts } from "./instructions/OverrideReceipts";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { usePairAgain } from "../connection/usePairAgain";
@@ -407,6 +408,8 @@ export interface ThreadDetailScreenProps {
   readonly showContent?: boolean;
 }
 
+/** Farther than any screen is wide. */
+const OFFSCREEN = 10_000;
 // iOS questions overlay the controls; Android questions stack with child approvals.
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
 
@@ -634,6 +637,8 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
+  // A form on a card in the chat has the keyboard, so the message box makes way for its buttons.
+  const [chatFormFocused, setChatFormFocused] = useState(false);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
   // Aborted when this thread's body unmounts, so async work started for it
   // stops touching a list or composer that now shows another thread.
@@ -1890,69 +1895,71 @@ function ThreadDetailBody(
           >
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
-                <ThreadFeed
-                  toolCallVisibility={toolCallVisibility}
-                  environmentId={props.environmentId}
-                  threadId={props.selectedThread.id}
-                  detailRef={props.selectedThreadDetailRef}
-                  workspaceRoot={props.threadCwd}
-                  feed={displayedThreadFeed}
-                  inlineSideChats={sideChatPlacement.byMessageId}
-                  pendingHandoff={props.pendingHandoff}
-                  worktreeSetup={props.worktreeSetup}
-                  setupWorkingStartedAt={props.setupWorkingStartedAt}
-                  preparingWorktree={
-                    props.creationState?.kind === "preparing" &&
-                    props.creationState.preparingWorktree &&
-                    !props.worktreeSetup
-                  }
-                  queuedMessages={props.queuedMessages}
-                  dispatchingMessageId={props.dispatchingMessageId}
-                  // A native subagent has no composer to edit a pending message in;
-                  // Cancel on the edit banner would discard it.
-                  onEditPendingMessage={
-                    isProviderSubagent || pendingMessageEditBlocked
-                      ? null
-                      : handleEditPendingMessage
-                  }
-                  contentPresentation={props.contentPresentation}
-                  threadTitle={props.selectedThread.title}
-                  latestRun={props.activityRun}
-                  activeWorkStartedAt={props.activeWorkStartedAt}
-                  runlessWorkActive={props.runlessWorkActive ?? false}
-                  listRef={listRef}
-                  freeze={freeze}
-                  anchorMessageId={anchorMessageId}
-                  jumpToEntryId={jumpEntryId}
-                  onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
-                  contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
-                  keyboardOffset={composerKeyboardOffset}
-                  sendingWithKeyboard={sendingWithKeyboard}
-                  onScrollBeginDrag={handleFeedScrollBeginDrag}
-                  fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
-                  contentBottomInset={
-                    questionInFlow
-                      ? 0
-                      : estimatedOverlayHeight +
-                        (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0)
-                  }
-                  contentMaxWidth={contentMaxWidth}
-                  historyControls={historyWithJumpRetry}
-                  suspendHistoryPrefetch={jumpMessageId !== null || previousPrompt.searching}
-                  contentSideInsets={deriveContentSideInsets(nativeMetrics)}
-                  layoutVariant={layoutVariant}
-                  usesAutomaticContentInsets={props.usesAutomaticContentInsets}
-                  onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
-                  onIsAtEndChange={(atEnd) => {
-                    setIsAtEnd(atEnd);
-                    updatePromptViewport(atEnd);
-                  }}
-                  skills={selectedProviderSkills}
-                  onUseArtifactTemplate={handleUseArtifactTemplate}
-                  {...(props.onOpenQuestion === undefined
-                    ? {}
-                    : { onOpenQuestion: props.onOpenQuestion })}
-                />
+                <ChatFormsProvider listRef={listRef} onFocusChange={setChatFormFocused}>
+                  <ThreadFeed
+                    toolCallVisibility={toolCallVisibility}
+                    environmentId={props.environmentId}
+                    threadId={props.selectedThread.id}
+                    detailRef={props.selectedThreadDetailRef}
+                    workspaceRoot={props.threadCwd}
+                    feed={displayedThreadFeed}
+                    inlineSideChats={sideChatPlacement.byMessageId}
+                    pendingHandoff={props.pendingHandoff}
+                    worktreeSetup={props.worktreeSetup}
+                    setupWorkingStartedAt={props.setupWorkingStartedAt}
+                    preparingWorktree={
+                      props.creationState?.kind === "preparing" &&
+                      props.creationState.preparingWorktree &&
+                      !props.worktreeSetup
+                    }
+                    queuedMessages={props.queuedMessages}
+                    dispatchingMessageId={props.dispatchingMessageId}
+                    // A native subagent has no composer to edit a pending message in;
+                    // Cancel on the edit banner would discard it.
+                    onEditPendingMessage={
+                      isProviderSubagent || pendingMessageEditBlocked
+                        ? null
+                        : handleEditPendingMessage
+                    }
+                    contentPresentation={props.contentPresentation}
+                    threadTitle={props.selectedThread.title}
+                    latestRun={props.activityRun}
+                    activeWorkStartedAt={props.activeWorkStartedAt}
+                    runlessWorkActive={props.runlessWorkActive ?? false}
+                    listRef={listRef}
+                    freeze={freeze}
+                    anchorMessageId={anchorMessageId}
+                    jumpToEntryId={jumpEntryId}
+                    onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                    contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
+                    keyboardOffset={composerKeyboardOffset}
+                    sendingWithKeyboard={sendingWithKeyboard}
+                    onScrollBeginDrag={handleFeedScrollBeginDrag}
+                    fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
+                    contentBottomInset={
+                      questionInFlow
+                        ? 0
+                        : estimatedOverlayHeight +
+                          (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0)
+                    }
+                    contentMaxWidth={contentMaxWidth}
+                    historyControls={historyWithJumpRetry}
+                    suspendHistoryPrefetch={jumpMessageId !== null || previousPrompt.searching}
+                    contentSideInsets={deriveContentSideInsets(nativeMetrics)}
+                    layoutVariant={layoutVariant}
+                    usesAutomaticContentInsets={props.usesAutomaticContentInsets}
+                    onHeaderMaterialVisibilityChange={props.onHeaderMaterialVisibilityChange}
+                    onIsAtEndChange={(atEnd) => {
+                      setIsAtEnd(atEnd);
+                      updatePromptViewport(atEnd);
+                    }}
+                    skills={selectedProviderSkills}
+                    onUseArtifactTemplate={handleUseArtifactTemplate}
+                    {...(props.onOpenQuestion === undefined
+                      ? {}
+                      : { onOpenQuestion: props.onOpenQuestion })}
+                  />
+                </ChatFormsProvider>
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
           </RenderErrorBoundary>
@@ -1984,7 +1991,14 @@ function ThreadDetailBody(
                   marginRight: controlInsets.right,
                   marginBottom: controlInsets.bottom,
                 }
-              : { position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }
+              : chatFormFocused
+                ? // Moved aside, not hidden: the chat keeps the room it leaves for the message box.
+                  { position: "absolute", bottom: 0, left: OFFSCREEN, right: -OFFSCREEN, top: 0 }
+                : { position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }
+          }
+          accessibilityElementsHidden={chatFormFocused && !questionInFlow}
+          importantForAccessibility={
+            chatFormFocused && !questionInFlow ? "no-hide-descendants" : "auto"
           }
           offset={{ closed: 0, opened: composerKeyboardOffset }}
         >

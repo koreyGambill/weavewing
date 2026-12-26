@@ -101,14 +101,14 @@ export function helperReportsText(
   return `${lead}\n\n${reports}`;
 }
 
-/** Bounds a parent title, which another agent chose, so it cannot crowd the message it labels. */
-const PARENT_TITLE_MAX_LENGTH = 120;
+const NAMED_TITLE_MAX_LENGTH = 120;
 
-function boundedTitle(title: string): string {
+/** Bounds a title another agent chose, so it cannot crowd the message it labels. */
+export function boundedTitle(title: string): string {
   const characters = Array.from(title);
-  return characters.length <= PARENT_TITLE_MAX_LENGTH
+  return characters.length <= NAMED_TITLE_MAX_LENGTH
     ? title
-    : `${characters.slice(0, PARENT_TITLE_MAX_LENGTH - 1).join("")}…`;
+    : `${characters.slice(0, NAMED_TITLE_MAX_LENGTH - 1).join("")}…`;
 }
 
 export function renderTurnOriginText(
@@ -147,7 +147,7 @@ export function renderTurnOriginText(
     from: origin.kind,
     event,
     title,
-    thread: sender?.threadId,
+    thread: origin.kind === "wake" ? origin.awaitedThreadId : sender?.threadId,
     environment:
       sender?.environmentId === receivingEnvironmentId ? undefined : sender?.environmentId,
     reply: origin.kind === "thread" ? origin.reply : undefined,

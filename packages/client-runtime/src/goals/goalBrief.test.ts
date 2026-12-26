@@ -309,6 +309,8 @@ describe("goalBrief", () => {
       assignments: [thread("Deploy", "failed", ago(9))],
     });
     expect(closed.now).toEqual({ text: "Dropped", at: ago(5), quiet: false });
+    const explained = noted(600, { status: "dropped", statusReason: "Nobody uses it" });
+    expect(brief({ goal: explained }).now?.text).toBe("Dropped: Nobody uses it");
     expect(closed.ran).toBeNull();
     expect(closed.note).toMatchObject({ at: ago(600), last: true });
     const fresh = brief({ goal: noted(6, { status: "done", statusChangedAt: ago(5) }) });
@@ -503,8 +505,14 @@ describe("goalBrief", () => {
       status: "needs you",
       unexplained: true,
       asks: [],
+      need: null,
       blank: false,
     });
+    const said = goal({ status: "needs_you", statusReason: "Pick a provider" });
+    expect(brief({ goal: said })).toMatchObject({ need: "Pick a provider", unexplained: false });
+    expect(
+      goalTimeline({ goal: { ...said, statusChangedAt: ago(5) }, subgoals: [] })[0]!.text,
+    ).toBe("Needs you: Pick a provider");
     expect(brief({ unreadable: "offline" })).toMatchObject({ unsure: true, blank: false });
     expect(brief({ assignments: [thread("Gone", "unknown")] }).now).toEqual({
       text: "Can't tell whether a thread is running",

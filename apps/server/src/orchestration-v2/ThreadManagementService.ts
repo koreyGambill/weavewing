@@ -121,6 +121,25 @@ export interface ThreadManagementProvenance {
 export const clientOrigin = (origin: TurnOrigin): TurnOrigin =>
   bringsUsersAnswer(origin) ? { kind: "user" } : origin;
 
+/** What a message from outside the server says about its author. */
+const messageAuthor = (origin: TurnOrigin, provenance: ThreadManagementProvenance) => ({
+  origin: clientOrigin(origin),
+  ...provenance,
+});
+
+/** Who a message sent from a client's app counts as: the user, whichever client it is. */
+export const clientMessageAuthor = (
+  origin: TurnOrigin,
+  creationSource: OrchestrationV2CreationSource,
+) => messageAuthor(origin, { createdBy: "user", creationSource });
+
+/** A client's command as the server accepts it. */
+export const asClientCommand = (command: OrchestrationV2Command) =>
+  withCreationProvenance(command, {
+    createdBy: "user",
+    creationSource: "creationSource" in command ? command.creationSource : "web",
+  });
+
 export function withCreationProvenance(
   command: OrchestrationV2Command,
   provenance: ThreadManagementProvenance,
@@ -145,12 +164,14 @@ export function withCreationProvenance(
       // Reply admission comes only from the scoped server send path.
       const {
         replyRequested: _replyRequested,
+        replyThreadId: _replyThreadId,
         idleCheckin: _idleCheckin,
         onlyWhenIdle: _onlyWhenIdle,
         advisoryOnly: _advisoryOnly,
+        onlyIfOpen: _onlyIfOpen,
         ...rest
       } = command;
-      return { ...rest, origin: clientOrigin(command.origin), ...provenance };
+      return { ...rest, ...messageAuthor(command.origin, provenance) };
     }
     case "thread.fork": {
       // Only the server's rewind with a summary attaches one, after the agent wrote it.
@@ -227,6 +248,8 @@ export interface ThreadManagementSendInput {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly replyRequested?: boolean;
+  /** The thread that gets the reply when it is not the sender. */
+  readonly replyThreadId?: ThreadId;
   readonly idleCheckin?: boolean;
   /** Start a turn now, or fail with `OrchestratorThreadBusyError` and change nothing. */
   readonly onlyWhenIdle?: boolean;
@@ -1175,6 +1198,7 @@ const make = Effect.gen(function* () {
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.replyRequested ? { replyRequested: true } : {}),
+      ...(input.replyThreadId === undefined ? {} : { replyThreadId: input.replyThreadId }),
       ...(input.idleCheckin ? { idleCheckin: true } : {}),
       ...(input.onlyWhenIdle ? { onlyWhenIdle: true } : {}),
       ...(input.advisoryOnly ? { advisoryOnly: true } : {}),

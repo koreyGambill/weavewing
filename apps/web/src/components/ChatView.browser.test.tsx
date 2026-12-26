@@ -48,6 +48,7 @@ import type { AuthEnvironmentScope, ReviewDiffPreviewInput } from "@weave/contra
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import { openChangeThreadFolder } from "~/components/chat/changeThreadFolderDialogState";
 import { AppRoot } from "~/AppRoot";
 import appCss from "~/index.css?inline";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
@@ -92,6 +93,7 @@ import {
   userItem,
   type FakeDriver,
   type FakeThread,
+  wasUnknownThreadRead,
 } from "../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../test/render";
 
@@ -667,6 +669,36 @@ it("a stored-title lookup answering after the user leaves the thread opens nothi
 
   expect(relatedThreadSurfaces(leadRef)).toEqual([]);
   expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${other.id}`);
+});
+
+it("leaves the old thread's folder dialog behind for a draft, and asks nothing about the draft", async () => {
+  const thread = threadWithHistory("thread-before-draft", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-after-thread");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-not-created"),
+    });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("Answer 0 for thread-before-draft.")).toBeVisible();
+  await act(() => openChangeThreadFolder(scopeThreadRef(ENVIRONMENT_ID, thread.id)));
+  const dialog = page.getByRole("dialog", { name: "Change folder" });
+  await expect.element(dialog).toBeVisible();
+
+  await act(() => router.navigate({ to: `/draft/${draftId}` }));
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  expect(wasUnknownThreadRead(ThreadId.make("thread-not-created"))).toBe(false);
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
@@ -2188,6 +2220,10 @@ it("an unfolded message that shrinks again leaves the reader following the next 
   await using _app = await openTimelineAtEnd([thread]);
   await page.getByRole("button", { name: "Show full message" }).click();
   await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(1_000));
+  // A busy browser keeps the page tall for some frames after the list has laid out less.
+  const leftover = document.createElement("div");
+  leftover.style.height = `${timelineScroller().scrollHeight}px`;
+  timelineScroller().append(leftover);
   const long = thread.items.find((item) => item.id === "shrinking-fold-user-5")!;
   await act(() =>
     emitThreadEvent(thread.id, {
@@ -2196,6 +2232,12 @@ it("an unfolded message that shrinks again leaves the reader following the next 
     }),
   );
   await expect.element(page.getByText("Shorter now", { exact: true })).toBeVisible();
+  let laidOut = 0;
+  await vi.waitFor(() => {
+    laidOut += 1;
+    expect(laidOut).toBeGreaterThan(5);
+  });
+  leftover.remove();
   await expectSettledAtEnd();
   const grow = await startAnswer(thread.id);
   await grow(20, 40, 60);

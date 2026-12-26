@@ -94,6 +94,8 @@ import {
   workEntryViewedImagePath,
 } from "@weave/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@weave/client-runtime/state/thread-execution";
+import { approvalGrantedText } from "@weave/client-runtime/state/thread-requests";
+import type { ProviderApprovalOption } from "@weave/contracts";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -485,6 +487,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       copied={props.copiedRowId === row.id}
       expanded={props.expandedRows[row.id] ?? false}
       environmentId={props.environmentId}
+      workspaceRoot={props.workspaceRoot}
       iconSubtleColor={props.iconSubtleColor}
       onCopyRow={props.onCopyRow}
       onToggleRow={props.onToggleRow}
@@ -836,27 +839,26 @@ function HighlightedCodeText({
   readonly code: string;
   readonly lines: HighlightedLines | null;
 }) {
+  const highlighted: ReactNode[] = [];
   let offset = 0;
-  const highlighted = lines?.flatMap((line, lineIndex) => {
-    const separator = lineIndex > 0 ? "\n" : "";
-    offset += separator.length;
-    return [
-      separator,
-      ...line.map((token) => {
-        const start = offset;
-        offset += token.content.length;
-        // Plain RN Text inherits the mono font; AppText would reset it to sans.
-        return (
-          <RNText key={start} style={token.color ? { color: token.color } : undefined}>
-            {token.content}
-          </RNText>
-        );
-      }),
-    ];
-  });
+  for (const [lineIndex, line] of (lines ?? []).entries()) {
+    if (lineIndex > 0) {
+      highlighted.push("\n");
+      offset += 1;
+    }
+    for (const token of line) {
+      // Plain RN Text inherits the mono font; AppText would reset it to sans.
+      highlighted.push(
+        <RNText key={offset} style={token.color ? { color: token.color } : undefined}>
+          {token.content}
+        </RNText>,
+      );
+      offset += token.content.length;
+    }
+  }
   return (
     <Text selectable className="font-mono text-2xs leading-normal text-foreground">
-      {highlighted ?? code}
+      {lines ? highlighted : code}
     </Text>
   );
 }
@@ -865,11 +867,25 @@ function ApprovalRowStatus(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly requestId: RuntimeRequestId;
+  readonly options: ReadonlyArray<ProviderApprovalOption> | undefined;
 }) {
   const status = useAtomValue(
     environmentThreadDetails.approvalCardsAtom(scopeThreadRef(props.environmentId, props.threadId)),
   ).statuses.get(props.requestId);
-  return status ? <ApprovalStatusChip status={status} /> : null;
+  return status ? <ApprovalStatusChip status={status} options={props.options} /> : null;
+}
+
+/** What an always-allowed request covers, in its unfolded row: a phone has no tooltip to say it. */
+function ApprovalRowGrant(props: Parameters<typeof ApprovalRowStatus>[0]) {
+  const status = useAtomValue(
+    environmentThreadDetails.approvalCardsAtom(scopeThreadRef(props.environmentId, props.threadId)),
+  ).statuses.get(props.requestId);
+  const granted = approvalGrantedText(status, props.options);
+  return granted ? (
+    <Text selectable className="pb-1 text-xs text-foreground-secondary">
+      {granted}
+    </Text>
+  ) : null;
 }
 
 const ThreadWorkLogRow = function ThreadWorkLogRow(
@@ -1027,14 +1043,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </Text>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(row.workEntry);
-  const previewText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry);
+  const previewText =
+    row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, props.workspaceRoot);
   const answerPreview = row.workEntry.questionAnswer
     ? getQuestionAnswerPreview(row.workEntry.questionAnswer)
     : null;
   const accessiblePreview = [outgoing?.accessibilityLabel ?? previewText, answerPreview]
     .filter(Boolean)
     .join(": ");
-  const displayText = row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded);
+  const displayText =
+    row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, props.workspaceRoot);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
@@ -1152,6 +1170,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               environmentId={props.environmentId}
               threadId={failureItem.threadId}
               requestId={failureItem.requestId}
+              options={failureItem.options}
             />
           ) : null}
           {props.copied ? (
@@ -1200,6 +1219,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           layout={WORK_LOG_LAYOUT_TRANSITION}
           className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
         >
+          {failureItem.type === "approval_request" && row.projectedItem.visibility === "local" ? (
+            <ApprovalRowGrant
+              environmentId={props.environmentId}
+              threadId={failureItem.threadId}
+              requestId={failureItem.requestId}
+              options={failureItem.options}
+            />
+          ) : null}
           {row.workEntry.questionAnswer ? (
             <QuestionAnswerHistory
               environmentId={props.environmentId}

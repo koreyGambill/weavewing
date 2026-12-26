@@ -41,6 +41,7 @@ import {
   moveThreadContextDrag,
 } from "./threadContextDrag";
 import { ThreadTileWorkspace } from "./ThreadTileWorkspace";
+import { toastManager } from "../ui/toast";
 import { bindTilePinch } from "./tilePinch";
 import {
   clearTerminalThemeMatch,
@@ -1452,6 +1453,20 @@ it("keeps a compact window drag target beside the scrolling Electron tab strip",
   expect(viewport.clientWidth).toBeGreaterThan(2 * drag.getBoundingClientRect().width);
 });
 
+it("leaves room for the urgent alert banner below tabs that share the Electron title bar", async () => {
+  using _bridge = stubGlobal("desktopBridge", {});
+  await using _fixture = await setup(true, false, false, [], true);
+  const draft = page.getByRole("textbox", { name: "Conversation draft" });
+  await expect.element(draft).toBeVisible();
+  const box = () => draft.element().closest("[data-tile-content]")!.getBoundingClientRect();
+  const before = box();
+  const { style } = document.documentElement;
+  using _row = { [Symbol.dispose]: () => void style.removeProperty("--urgent-alert-row") };
+  style.setProperty("--urgent-alert-row", "66px");
+  expect(box().top).toBeCloseTo(before.top + 66, 0);
+  expect(box().bottom).toBeCloseTo(before.bottom, 0);
+});
+
 it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", async () => {
   await using fixture = await setup(true);
   const tile = overflowTile(fixture);
@@ -1774,6 +1789,74 @@ it("offers layouts and link placement from the side panel strip's workspace menu
   await userEvent.click(screen.getByRole("menuitemradio", { name: "Tile 1", exact: true }));
   await expect.poll(() => getClientSettings().linkTileDestination).toBe("tile-1");
   await updateClientSettings({ linkTileDestination: "tile-2" });
+});
+
+it("shows on the focused tile that the leader waits, until a key follows or it is cancelled", async () => {
+  await using fixture = await setup(true, false, true);
+  const { screen } = fixture;
+  const sign = screen.getByRole("status").filter({ hasText: "Press the next key" });
+  const waitsOn = async (tab: string) => {
+    await expect.element(sign).toHaveTextContent("Ctrl+A Press the next key · Esc to cancel");
+    const box = sign.element().getBoundingClientRect();
+    const tile = document.querySelector(`[data-tile-content="${tab}"]`)!.getBoundingClientRect();
+    expect(Math.abs(box.left + box.right - tile.left - tile.right)).toBeLessThan(2);
+    expect(box.top).toBeGreaterThanOrEqual(tile.top);
+  };
+  await userEvent.click(screen.getByRole("textbox", { name: "Conversation draft" }));
+  await expect.element(sign).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}a{/Control}");
+  await waitsOn("conversation");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(sign).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}a{/Control}");
+  await waitsOn("conversation");
+  await userEvent.keyboard("l");
+  await expect.element(sign).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("textbox", { name: "Editor terminal:new-terminal" }));
+  await userEvent.keyboard("{Control>}a{/Control}");
+  await waitsOn("terminal:new-terminal");
+  await userEvent.keyboard("{Escape}");
+});
+
+it("says that the leader closed the main chat and puts it back where it was", async () => {
+  await using fixture = await setup(true, false, true);
+  const { screen, layout, threadRef, store, selectTab } = fixture;
+  store.applyTileAction(threadRef, { type: "resize", splitId: "terminal-split", ratio: 0.6 });
+  using add = vi.spyOn(toastManager, "add");
+  const before = layout();
+  const reopen = () => {
+    const notice = add.mock.lastCall![0];
+    expect(notice).toMatchObject({
+      title: "Main chat closed",
+      description: "To open it yourself, press Ctrl+A then T, then C.",
+      actionProps: { children: "Reopen" },
+    });
+    return act(() => notice.actionProps!.onClick!({} as never));
+  };
+  await userEvent.click(screen.getByRole("textbox", { name: "Conversation draft" }));
+  await userEvent.keyboard("{Control>}a{/Control}x");
+  expect(getTileGroups(layout()).flatMap((group) => group.tabs)).not.toContain("conversation");
+  await reopen();
+  expect(layout().root).toEqual(before.root);
+
+  // Closing any other tab says nothing.
+  add.mockClear();
+  await userEvent.click(screen.getByRole("textbox", { name: "Editor terminal:new-terminal" }));
+  await userEvent.keyboard("{Control>}a{/Control}x");
+  expect(getTileGroups(layout()).flatMap((group) => group.tabs)).not.toContain(
+    "terminal:new-terminal",
+  );
+  expect(add).not.toHaveBeenCalled();
+
+  // With the chat as the only tab, its tile already asks what to open.
+  await selectTab("diff");
+  await userEvent.click(screen.getByRole("textbox", { name: "Editor diff" }));
+  await userEvent.keyboard("{Control>}a{/Control}x");
+  await userEvent.click(screen.getByRole("textbox", { name: "Conversation draft" }));
+  await userEvent.keyboard("{Control>}a{/Control}x");
+  expect(add.mock.lastCall![0]).toMatchObject({
+    description: "To open it yourself, press C.",
+  });
 });
 
 it("runs leader commands from terminal focus and keeps keyboard resize active until Enter", async () => {

@@ -98,7 +98,7 @@ export function revealQuestionInChat(
       toastManager.add({
         type: "info",
         title: `${questionId} is not in the loaded part of the chat`,
-        description: "Load earlier turns at the top of the chat, then try again.",
+        description: "Select Load earlier at the top of the chat, then try again.",
       }));
   if (requestQuestionReveal(threadKey, questionId, onNotFound, search) !== "pending") return;
   if (openQuestions !== undefined) {

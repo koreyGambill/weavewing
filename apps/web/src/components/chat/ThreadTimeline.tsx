@@ -12,7 +12,10 @@ import {
 } from "../ChatView.logic";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
 import { useThreadWaitingQuestionIds } from "../../state/entities";
-import { withQuestionDismissals } from "../questions/questionDismissals.logic";
+import {
+  withQuestionDismissals,
+  type QuestionDismissal,
+} from "@weave/client-runtime/state/question-dismissals";
 import {
   localQuestionAnswers,
   submittedCorrectionRefs,
@@ -49,7 +52,7 @@ export function ThreadTimeline({
   /** A local draft's optimistic rows; null for a server thread. */
   draftEntries: ReadonlyArray<TimelineEntry> | null;
   /** The user's question dismissals, placed in the timeline where they happened. */
-  questionDismissals: Parameters<typeof withQuestionDismissals>[1];
+  questionDismissals: ReadonlyArray<QuestionDismissal>;
   /** No older history is left to load, so a dismissal before the first row may show. */
   historyComplete: boolean;
   activeThreadKey: string | null;

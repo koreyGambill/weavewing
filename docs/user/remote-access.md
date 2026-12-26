@@ -850,6 +850,16 @@ with the servers each one uses. A device keeps the level it paired with; pair it
 again to change it. Command-line management is available through
 `weavewing auth --help`.
 
+When a server takes a device's access away, that device shows **Access removed**
+the next time it connects. The threads, lists and settings it saved from the
+server stay until you choose **Delete saved data** there. The server
+stays listed, so **Pair again** still works. Unsent drafts, queued messages, review
+comments and sign-ins in the desktop app's built-in browser stay unless you choose to delete
+them too. Tab names, tile themes and checklist starters stay until you remove the
+server. A device that never connects again keeps its copy, so revoking access
+to a lost device does not erase it. The button also does not cover the page a
+server serves itself: clear that site's data in the browser instead.
+
 A desktop app with **Local environment** off manages a background service on the
 same machine the same way.
 

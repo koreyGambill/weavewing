@@ -433,6 +433,7 @@ export function ArcMarks({
   atLeast,
   needsYouText,
   blocked,
+  stopped,
   goals,
   status,
   lastKnown = false,
@@ -442,6 +443,8 @@ export function ArcMarks({
   atLeast?: boolean | undefined;
   needsYouText: string;
   blocked: number;
+  /** What a stop by the user says, while the arc stands at it. */
+  stopped: string | undefined;
   goals: { readonly done: number; readonly total: number };
   /** How the arc is going, in words. */
   status: readonly string[];
@@ -466,6 +469,11 @@ export function ArcMarks({
         lastKnown={lastKnown}
         onClick={onClick}
       />
+      {stopped !== undefined && (
+        <span className="relative z-10 flex shrink-0" onClick={onClick}>
+          <WorkStatusMark status="paused" text={stopped} />
+        </span>
+      )}
       <SidebarArcMark
         goals={goals}
         status={lastKnown ? [...status, LAST_KNOWN] : status}
@@ -505,6 +513,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
     blocked,
     goals: arc.goals,
     paused: group.status === "paused",
+    stopped: asks.stop?.text ?? null,
   }).map(({ text }) => text);
   const lastKnown = isLastKnown(group);
   const details = sidebarArcDetails({
@@ -595,6 +604,7 @@ export const SidebarArcHeading = memo(function SidebarArcHeading(
           needsYou={needsYou}
           needsYouText={arcNeedsText(needsYou)}
           blocked={blocked}
+          stopped={asks.stop?.text}
           goals={arc.goals}
           status={summary}
           lastKnown={lastKnown}
@@ -764,6 +774,7 @@ export const SidebarAreaHeading = memo(function SidebarAreaHeading(
     blocked,
     goals: { done: 0, total: 0 },
     paused: false,
+    stopped: null,
   });
   const urgent = collapsed ? facts.urgent : null;
   const symbols = collapsed && fields.symbols ? orderArcSymbols(facts.symbols) : [];

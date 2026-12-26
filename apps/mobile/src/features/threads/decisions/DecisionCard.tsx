@@ -45,6 +45,7 @@ import { useEnvironmentQuery } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
 import { useWaitingCardsEnabled } from "../../../state/thread-questions";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { useChatFormField } from "../chatFormField";
 
 const COMMAND_OPTIONS = { reportFailure: false } as const;
 
@@ -206,6 +207,7 @@ export function AwaitingDecisionCard(props: {
     decision.expiry.kind === "replaced" ? "replaced" : "date",
   );
   const [correction, setCorrection] = useState<string | null>(null);
+  const form = useChatFormField(correction !== null);
   const [conditionDraft, setConditionDraft] = useState(decision.condition ?? "");
   const [busy, setBusy] = useState(false);
   // The server refuses invisible characters, so strip them the way web does before sending.
@@ -296,6 +298,7 @@ export function AwaitingDecisionCard(props: {
             editable={!busy}
             className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
             onChangeText={setCorrection}
+            {...form.field}
           />
           <Text className="pt-1 font-sans text-xs text-foreground-muted">Condition</Text>
           <TextInput
@@ -307,6 +310,7 @@ export function AwaitingDecisionCard(props: {
             editable={!busy}
             className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
             onChangeText={setConditionDraft}
+            {...form.field}
           />
         </View>
       )}
@@ -401,7 +405,7 @@ export function AwaitingDecisionCard(props: {
           />
         </View>
       ) : (
-        <View className="flex-row flex-wrap items-center gap-2">
+        <View className="flex-row flex-wrap items-center gap-2" {...form.actions}>
           <Button
             label="Save and confirm"
             tone="primary"
@@ -464,6 +468,7 @@ export function SettledDecisionRow(props: {
       readonly updatedAt: string;
     };
   } | null>(null);
+  const form = useChatFormField(editing !== null);
   const wording = withoutInvisibleCharacters(editing?.text ?? "").trim();
   const condition = withoutInvisibleCharacters(editing?.condition ?? "").trim();
   const unchanged =
@@ -577,6 +582,7 @@ export function SettledDecisionRow(props: {
             editable={!busy}
             className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
             onChangeText={(text) => setEditing({ ...editing, text })}
+            {...form.field}
           />
           <Text className="pt-1 font-sans text-xs text-foreground-muted">Condition</Text>
           <TextInput
@@ -588,11 +594,12 @@ export function SettledDecisionRow(props: {
             editable={!busy}
             className="min-h-12 rounded-2xl border border-border bg-input px-3.5 py-3 font-sans text-sm text-foreground"
             onChangeText={(text) => setEditing({ ...editing, condition: text })}
+            {...form.field}
           />
           <Text className="font-sans text-xs text-foreground-muted">
             {`Saved as a new decision that replaces ${decision.id}, with the same scope and end date.`}
           </Text>
-          <View className="flex-row flex-wrap items-center gap-2">
+          <View className="flex-row flex-wrap items-center gap-2" {...form.actions}>
             <Button
               label="Save edit"
               tone="primary"

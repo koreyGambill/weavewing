@@ -10,6 +10,7 @@ import type {
 
 import { collapseWaitingGroups, waitingRowKey } from "@weave/client-runtime/design-groups";
 import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
+import type { ThreadRequest } from "@weave/client-runtime/waiting-attention";
 
 export const WAITING_TABS = ["questions", "answers", "tasks", "flags"] as const;
 export type WaitingTab = (typeof WAITING_TABS)[number];
@@ -28,6 +29,8 @@ export interface WaitingToolSource {
   readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly waitingAnswers?: ReadonlyArray<TrackedAnswerWaitingRow> | undefined;
   readonly waitingFlags?: ReadonlyArray<ThreadFlagWaitingRow> | undefined;
+  /** What the thread has stopped on until the user approves or answers. */
+  readonly request?: ThreadRequest | null | undefined;
   /**
    * When the thread's own snooze ends, unless the thread has raised its hand since; null while it
    * is not snoozed. Whether that time has passed is left to the reader's clock.
@@ -66,10 +69,20 @@ export interface WaitingToolRow {
   readonly targetGroupId?: string;
 }
 
+/** A thread that has stopped until the user approves or answers in it. */
+export interface WaitingRequestRow extends Pick<
+  WaitingToolRow,
+  "key" | "thread" | "threadKey" | "threadTitle" | "projectId" | "snoozedUntil"
+> {
+  readonly request: ThreadRequest;
+}
+
 /** The rows of the question, answer, task and flag tabs. */
 export type WaitingRowTab = WaitingTab;
 
 export interface WaitingToolLists {
+  /** Threads that have stopped, shown above the questions and counted with them. */
+  readonly requests: ReadonlyArray<WaitingRequestRow>;
   readonly questions: ReadonlyArray<WaitingToolRow>;
   /** Questions you set aside; listed apart so they can be reopened, never counted. */
   readonly deferred: ReadonlyArray<WaitingToolRow>;
@@ -99,18 +112,17 @@ export function hasWaitingItems(
 }
 
 /**
- * Everything waiting on the user across unarchived threads: where waiting cards are on, open
- * questions with the ones that stop a thread first, unread tracked answers, open tasks and flagged
- * passages. Proposed
- * decisions and instructions wait quietly in each thread's Context instead. Each tab lists the most recently changed threads first and keeps each thread's own order.
+ * Everything waiting on the user across unarchived threads: threads stopped on a request, and the
+ * cards where waiting cards are on. Newest thread changes first, questions that stop a thread before others.
  */
 export function waitingToolLists(
   threads: ReadonlyArray<WaitingToolSource>,
   enabledEnvironmentIds: ReadonlyArray<EnvironmentId>,
 ): WaitingToolLists {
   const sorted = threads
-    .filter((thread) => hasWaitingItems(thread) && thread.archivedAt === null)
+    .filter((thread) => thread.archivedAt === null && (thread.request || hasWaitingItems(thread)))
     .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const requests: WaitingRequestRow[] = [];
   const questions: WaitingToolRow[] = [];
   const deferred: WaitingToolRow[] = [];
   const answers: WaitingToolRow[] = [];
@@ -120,6 +132,16 @@ export function waitingToolLists(
   for (const thread of sorted) {
     const ref = { environmentId: thread.environmentId, threadId: thread.id };
     const threadKey = `${thread.environmentId}:${thread.id}`;
+    if (thread.request)
+      requests.push({
+        key: `${threadKey}:request`,
+        thread: ref,
+        threadKey,
+        threadTitle: thread.title,
+        projectId: thread.projectId,
+        request: thread.request,
+        snoozedUntil: thread.snoozedUntil ?? null,
+      });
     if (!enabledEnvironmentIds.includes(thread.environmentId)) continue;
     const row = (
       tab: WaitingRowTab,
@@ -183,6 +205,7 @@ export function waitingToolLists(
     }
   }
   return {
+    requests,
     questions: questions.toSorted((a, b) => Number(b.blocksThread) - Number(a.blocksThread)),
     deferred,
     answers,
@@ -201,6 +224,7 @@ export function filterWaitingLists(
   const only = <Row extends { readonly threadKey: string }>(rows: ReadonlyArray<Row>) =>
     rows.filter((row) => row.threadKey === threadKey);
   return {
+    requests: only(lists.requests),
     questions: only(lists.questions),
     deferred: only(lists.deferred),
     answers: only(lists.answers),
@@ -211,6 +235,7 @@ export function filterWaitingLists(
 }
 
 const NO_ROWS: WaitingToolLists = {
+  requests: [],
   questions: [],
   deferred: [],
   answers: [],
@@ -234,6 +259,7 @@ export function splitSnoozedThreads(
       { now },
     );
   const all = [
+    ...lists.requests,
     ...lists.questions,
     ...lists.deferred,
     ...lists.answers,
@@ -246,6 +272,7 @@ export function splitSnoozedThreads(
     const only = <Row extends { readonly snoozedUntil: string | null }>(rows: ReadonlyArray<Row>) =>
       rows.filter((row) => snoozed(row) !== keep);
     return {
+      requests: only(lists.requests),
       questions: only(lists.questions),
       deferred: only(lists.deferred),
       answers: only(lists.answers),
@@ -295,9 +322,19 @@ export function earlierFlagRows(
   }));
 }
 
-/** What one tab counts: its rows, set-aside questions and settled flags left out. */
+/** What one tab counts: its rows, stopped threads with the questions, and nothing set aside. */
 export function waitingTabCount(lists: WaitingToolLists, tab: WaitingTab): number {
-  return lists[tab].length;
+  return lists[tab].length + (tab === "questions" ? lists.requests.length : 0);
+}
+
+/** How many threads besides `threadKey` have something in the tab. */
+export function otherWaitingThreads(
+  lists: WaitingToolLists,
+  tab: WaitingTab,
+  threadKey: string,
+): number {
+  const rows = [...lists[tab], ...(tab === "questions" ? lists.requests : [])];
+  return new Set(rows.map((row) => row.threadKey).filter((key) => key !== threadKey)).size;
 }
 
 /** The threads the filter offers: each thread with a row, in list order. */
@@ -306,6 +343,7 @@ export function waitingFilterThreads(
 ): ReadonlyArray<{ readonly key: string; readonly title: string; readonly ref: ScopedThreadRef }> {
   const threads = new Map<string, { key: string; title: string; ref: ScopedThreadRef }>();
   for (const row of [
+    ...lists.requests,
     ...lists.questions,
     ...lists.answers,
     ...lists.tasks,
@@ -321,8 +359,8 @@ export function waitingFilterThreads(
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /**
- * The rail badge: questions and tasks, never answers, proposals or flags, which hold up no agent.
- * `blocking` is set while a question stops a thread; `label` names each part of `count`.
+ * The rail badge: stopped threads, questions and tasks, never answers, proposals or flags, which
+ * hold up no agent. `blocking` is set while a request or a question stops a thread; `label` names each part of `count`.
  * `flagged` counts open flags apart, for a quiet mark that never adds to `count` or its urgency.
  */
 export function waitingBadge(lists: WaitingToolLists): {
@@ -332,12 +370,15 @@ export function waitingBadge(lists: WaitingToolLists): {
   readonly flagged: number;
 } {
   const parts = [
+    lists.requests.length > 0
+      ? plural(lists.requests.length, "stopped thread", "stopped threads")
+      : null,
     lists.questions.length > 0 ? plural(lists.questions.length, "question", "questions") : null,
     lists.tasks.length > 0 ? plural(lists.tasks.length, "task", "tasks") : null,
   ].filter((part) => part !== null);
   return {
-    count: lists.questions.length + lists.tasks.length,
-    blocking: lists.questions.some((row) => row.blocksThread),
+    count: lists.requests.length + lists.questions.length + lists.tasks.length,
+    blocking: lists.requests.length > 0 || lists.questions.some((row) => row.blocksThread),
     label: parts.join(", "),
     flagged: lists.flags.length,
   };
@@ -361,10 +402,26 @@ const sameRow = (a: WaitingToolRow, b: WaitingToolRow) =>
   a.targetGroupId === b.targetGroupId &&
   JSON.stringify(a.snooze) === JSON.stringify(b.snooze);
 
+const sameRequests = (a: ReadonlyArray<WaitingRequestRow>, b: ReadonlyArray<WaitingRequestRow>) =>
+  a.length === b.length &&
+  a.every((row, index) => {
+    const other = b[index]!;
+    return (
+      row.key === other.key &&
+      row.threadTitle === other.threadTitle &&
+      row.projectId === other.projectId &&
+      row.snoozedUntil === other.snoozedUntil &&
+      row.request.kind === other.request.kind &&
+      row.request.text === other.request.text &&
+      row.request.more === other.request.more
+    );
+  });
+
 const sameRows = (a: ReadonlyArray<WaitingToolRow>, b: ReadonlyArray<WaitingToolRow>) =>
   a.length === b.length && a.every((row, index) => sameRow(row, b[index]!));
 
 export const sameWaitingLists = (a: WaitingToolLists, b: WaitingToolLists) =>
+  sameRequests(a.requests, b.requests) &&
   sameRows(a.questions, b.questions) &&
   sameRows(a.deferred, b.deferred) &&
   sameRows(a.answers, b.answers) &&

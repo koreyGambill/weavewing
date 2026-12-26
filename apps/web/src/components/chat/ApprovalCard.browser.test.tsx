@@ -4,11 +4,11 @@ import { RuntimeRequestId } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import type { PendingApproval } from "../../session-logic";
-import { ApprovalCard } from "./ApprovalCard";
+import { ApprovalCard, ApprovalStatusBadge } from "./ApprovalCard";
 
 const approval: PendingApproval = {
   requestId: RuntimeRequestId.make("discuss-me"),
@@ -55,4 +55,42 @@ it("keeps a refused Discuss note and puts focus back in it", async () => {
   const note = screen.getByRole("textbox", { name: "What to ask about this command" });
   await expect.element(note).toHaveValue("Is it tracked?");
   await expect.element(note).toHaveFocus();
+});
+
+const options = [
+  { decision: "accept" as const, label: "Approve" },
+  { decision: "decline" as const, label: "Decline" },
+  {
+    decision: "acceptForSession" as const,
+    label: "Always allow this session",
+    allows: "Allows commands that start with “rm”.",
+    lasts: "Lasts until the agent's process ends.",
+  },
+];
+const grant = "Allows commands that start with “rm”. Lasts until the agent's process ends.";
+
+it("says what always allowing covers before the choice, and in the record after it", async () => {
+  await using screen = await render(
+    <ApprovalCard approval={{ ...approval, options }} status="waiting" onRespond={vi.fn()} />,
+  );
+  await expect.element(screen.getByText(grant, { exact: false })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Always allow this session" }))
+    .toHaveAccessibleDescription(grant);
+
+  await using record = await render(
+    <ApprovalStatusBadge status="always-allowed" options={options} />,
+  );
+  await userEvent.hover(record.getByText("Always allowed"));
+  await expect.element(page.getByText(grant, { exact: true }).last()).toBeVisible();
+});
+
+it("claims nothing about always allowing where the provider does not say", async () => {
+  await using screen = await render(
+    <ApprovalCard approval={approval} status="waiting" onRespond={vi.fn()} />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Always allow this session" }))
+    .toBeVisible();
+  expect(document.body.textContent).not.toContain("Lasts until");
 });

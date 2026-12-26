@@ -72,10 +72,12 @@ export const clientCacheSummaryAtom = clientCacheRuntime
 
 export const clearClientCacheAtom = clientCacheRuntime
   .fn((scope: ClientCacheClearScope, get) =>
+    // Icons are rows of the same table, so the second step deletes any this one could not.
     Effect.promise(() =>
-      scope.type === "all"
+      (scope.type === "all"
         ? projectFaviconDatabaseCache.clearAll()
-        : projectFaviconDatabaseCache.clearEnvironment(scope.environmentId),
+        : projectFaviconDatabaseCache.clearEnvironment(scope.environmentId)
+      ).catch(() => undefined),
     ).pipe(
       Effect.andThen(MobileDatabase.MobileDatabase),
       Effect.flatMap((database) =>

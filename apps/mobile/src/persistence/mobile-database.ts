@@ -1,3 +1,4 @@
+import { Persistence } from "@weave/client-runtime/platform";
 import type { EnvironmentId } from "@weave/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -83,12 +84,20 @@ export class MobileDatabase extends Context.Service<
     readonly listCache: (
       kind: ClientCacheKind,
     ) => Effect.Effect<ReadonlyArray<string>, MobileDatabaseError>;
+    readonly listCacheKeys: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly kind: string; readonly cacheKey: string }>,
+      MobileDatabaseError
+    >;
     readonly saveCache: (
       environmentId: EnvironmentId,
       kind: ClientCacheKind,
       cacheKey: string,
       schemaVersion: number,
       payload: string,
+      /** Asked as the write begins; false skips it because a newer one has begun. */
+      isCurrent?: () => boolean,
     ) => Effect.Effect<void, MobileDatabaseError>;
     readonly removeCache: (
       environmentId: EnvironmentId,
@@ -119,6 +128,7 @@ export class MobileDatabase extends Context.Service<
 >()("@weave/mobile/persistence/mobile-database/MobileDatabase") {}
 
 const makeAvailable = Effect.gen(function* () {
+  const saveGate = yield* Persistence.EnvironmentSaveGate;
   const database = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
@@ -165,6 +175,18 @@ const makeAvailable = Effect.gen(function* () {
     catch: databaseError("migrate"),
   });
 
+  // The database runs its calls on a concurrent queue, so a later save can finish first. Each write
+  // takes a rising stamp as it begins and never replaces or deletes a row with a higher one.
+  const newest = yield* Effect.tryPromise({
+    try: () =>
+      database.getFirstAsync<{ readonly stamp: number | null }>(
+        "SELECT MAX(updated_at) AS stamp FROM client_cache",
+      ),
+    catch: databaseError("migrate"),
+  });
+  let lastStamp = newest?.stamp ?? 0;
+  const nextStamp = () => (lastStamp = Math.max(Date.now(), lastStamp + 1));
+
   return MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
       const now = yield* Clock.currentTimeMillis;
@@ -194,10 +216,22 @@ const makeAvailable = Effect.gen(function* () {
         catch: databaseError("list-cache"),
       }).pipe(Effect.map((rows) => rows.map((row) => row.payload))),
     ),
+    listCacheKeys: Effect.fn("MobileDatabase.listCacheKeys")((environmentId) =>
+      Effect.tryPromise({
+        try: () =>
+          database.getAllAsync<{ readonly kind: string; readonly cacheKey: string }>(
+            "SELECT kind, cache_key AS cacheKey FROM client_cache WHERE environment_id = ?",
+            environmentId,
+          ),
+        catch: databaseError("list-cache"),
+      }),
+    ),
     saveCache: Effect.fn("MobileDatabase.saveCache")(
-      (environmentId, kind, cacheKey, schemaVersion, payload) =>
+      (environmentId, kind, cacheKey, schemaVersion, payload, isCurrent) =>
         Effect.tryPromise({
           try: async () => {
+            if (isCurrent?.() === false) return;
+            const stamp = nextStamp();
             // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
             if (
               kind === "pull-request" &&
@@ -212,13 +246,14 @@ const makeAvailable = Effect.gen(function* () {
                  ON CONFLICT (environment_id, kind, cache_key) DO UPDATE SET
                    schema_version = excluded.schema_version,
                    payload = excluded.payload,
-                   updated_at = excluded.updated_at`,
+                   updated_at = excluded.updated_at
+                 WHERE excluded.updated_at > client_cache.updated_at`,
                 environmentId,
                 kind,
                 cacheKey,
                 schemaVersion,
                 payload,
-                Date.now(),
+                stamp,
               );
               if (kind === "pull-request") {
                 await transaction.runAsync(
@@ -242,17 +277,18 @@ const makeAvailable = Effect.gen(function* () {
             await save(database);
           },
           catch: databaseError("save-cache"),
-        }).pipe(Effect.asVoid),
+        }).pipe(Effect.asVoid, (write) => saveGate.save(environmentId, write)),
     ),
     removeCache: Effect.fn("MobileDatabase.removeCache")((environmentId, kind, cacheKey) =>
       Effect.tryPromise({
         try: () =>
           database.runAsync(
             `DELETE FROM client_cache
-                     WHERE environment_id = ? AND kind = ? AND cache_key = ?`,
+                     WHERE environment_id = ? AND kind = ? AND cache_key = ? AND updated_at < ?`,
             environmentId,
             kind,
             cacheKey,
+            nextStamp(),
           ),
         catch: databaseError("remove-cache"),
       }).pipe(Effect.asVoid),
@@ -336,6 +372,7 @@ function makeUnavailable(error: MobileDatabaseError): MobileDatabase["Service"] 
   return MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(() => fail),
     listCache: Effect.fn("MobileDatabase.listCache")(() => fail),
+    listCacheKeys: Effect.fn("MobileDatabase.listCacheKeys")(() => fail),
     saveCache: Effect.fn("MobileDatabase.saveCache")(() => fail),
     removeCache: Effect.fn("MobileDatabase.removeCache")(() => fail),
     clearCacheKind: Effect.fn("MobileDatabase.clearCacheKind")(() => fail),

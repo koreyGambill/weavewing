@@ -320,7 +320,7 @@ function arcsWithCards(
 }
 
 function arcSectionOf(
-  { section }: ArcView,
+  { section, stop }: ArcView,
   hue: number,
   cards: readonly LaneCard[],
   query: string,
@@ -340,6 +340,12 @@ function arcSectionOf(
         {environmentLabel && (
           <span className="min-w-0 truncate text-2xs text-muted-foreground">
             {environmentLabel}
+          </span>
+        )}
+        {stop && (
+          <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+            <WorkStatusMark status="paused" size="xs" decorative />
+            {stop.text}
           </span>
         )}
         {dropped > 0 && (

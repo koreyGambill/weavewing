@@ -8,11 +8,17 @@ import type {
 
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 import { effectiveSnoozed } from "@weave/client-runtime/state/thread-settled";
-import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import {
+  byWaitingUrgency,
+  threadRequest,
+  threadWaitingAttention,
+  type ThreadRequest,
+  type ThreadRequestSource,
+} from "@weave/client-runtime/waiting-attention";
 import { waitingStripSummary } from "../waitingStrip.logic";
 
 /** The few shell fields the list reads, so streaming fields never reach it. */
-export interface WaitingThreadSource {
+export interface WaitingThreadSource extends ThreadRequestSource {
   readonly environmentId: EnvironmentId;
   readonly id: ScopedThreadRef["threadId"];
   readonly title: string;
@@ -32,6 +38,8 @@ export interface WaitingThread {
   readonly key: string;
   readonly ref: ScopedThreadRef;
   readonly title: string;
+  /** What it has stopped on until the user approves or answers. */
+  readonly request: ThreadRequest | null;
   readonly counts: ReadonlyArray<{ readonly kind: WaitingItemKind; readonly count: number }>;
   /** The first items waiting on the user, so a row can say what it waits for. */
   readonly items: ReadonlyArray<WaitingThreadItem>;
@@ -72,7 +80,7 @@ const itemsWaitingOnUser = (
     }));
 
 export interface WaitingThreads {
-  /** Threads with something waiting on the user, most recently changed first. */
+  /** Threads with something waiting on the user: stopped ones first, then the newest change. */
   readonly waiting: ReadonlyArray<WaitingThread>;
   /** Threads where nothing waits on the user but something is being discussed. */
   readonly onAgent: ReadonlyArray<WaitingThread>;
@@ -82,8 +90,9 @@ export const NO_WAITING_THREADS: WaitingThreads = { waiting: [], onAgent: [] };
 
 /**
  * Sorts the unarchived threads into those waiting on the user and those only waiting on the
- * agent, counting questions, tasks and answers where waiting cards are on. It reads each thread's
- * exact counts as the strip does, so capped rows never change a number.
+ * agent: a thread stopped on a request always counts, questions, tasks and answers where waiting
+ * cards are on. It reads each thread's exact counts as the strip does, so capped rows never change
+ * a number.
  */
 export function selectWaitingThreads(
   threads: ReadonlyArray<WaitingThreadSource>,
@@ -102,6 +111,7 @@ export function selectWaitingThreads(
       key: `${thread.environmentId}:${thread.id}`,
       ref: { environmentId: thread.environmentId, threadId: thread.id },
       title: thread.title,
+      request: attention.request === null ? null : threadRequest(thread),
       counts: summary?.counts ?? [],
       items: cardsOn ? itemsWaitingOnUser(thread.waiting) : [],
       discussing: summary?.discussing ?? 0,
@@ -112,13 +122,20 @@ export function selectWaitingThreads(
     };
     (attention.total > 0 ? waiting : onAgent).push(entry);
   }
-  const newestFirst = (a: WaitingThread, b: WaitingThread) => b.updatedAtMs - a.updatedAtMs;
-  return { waiting: waiting.sort(newestFirst), onAgent: onAgent.sort(newestFirst) };
+  const urgency = (thread: WaitingThread) => ({
+    stopped: thread.request !== null,
+    updatedAtMs: thread.updatedAtMs,
+  });
+  const inOrder = (a: WaitingThread, b: WaitingThread) => byWaitingUrgency(urgency(a), urgency(b));
+  return { waiting: waiting.sort(inOrder), onAgent: onAgent.sort(inOrder) };
 }
 
 const sameThread = (a: WaitingThread, b: WaitingThread) =>
   a.key === b.key &&
   a.title === b.title &&
+  a.request?.kind === b.request?.kind &&
+  a.request?.text === b.request?.text &&
+  a.request?.more === b.request?.more &&
   a.discussing === b.discussing &&
   a.answersToRead === b.answersToRead &&
   a.owedAnswers === b.owedAnswers &&

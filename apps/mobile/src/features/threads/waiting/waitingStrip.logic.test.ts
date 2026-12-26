@@ -192,8 +192,9 @@ describe("withQuestionRows", () => {
 });
 
 const attention = (overrides: Partial<ThreadWaitingAttention>): ThreadWaitingAttention => {
-  const base = { questions: 0, tasks: 0, answers: 0, ...overrides };
-  return { ...base, total: base.questions + base.tasks + base.answers };
+  const base = { request: null, questions: 0, tasks: 0, answers: 0, ...overrides };
+  const total = base.questions + base.tasks + base.answers + (base.request === null ? 0 : 1);
+  return { ...base, total };
 };
 
 describe("waitingAttentionPhrase", () => {
@@ -205,6 +206,12 @@ describe("waitingAttentionPhrase", () => {
 
   it("is empty when nothing needs the user", () => {
     expect(waitingAttentionPhrase(attention({}))).toBe("");
+  });
+
+  it("names a request first, and leaves it to the row's status when it is all there is", () => {
+    const both = attention({ request: "approval", tasks: 2 });
+    expect(waitingBadgeLabel(both)).toBe("3 waiting on you: 1 approval, 2 tasks");
+    expect(waitingBadgeLabel(attention({ request: "input" }))).toBeNull();
   });
 });
 

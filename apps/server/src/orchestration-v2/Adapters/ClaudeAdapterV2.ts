@@ -1,3 +1,6 @@
+import { sessionGrantLasts } from "@weave/provider-core/server/sessionGrant";
+import { withSessionGrant } from "@weave/shared/waitingApprovals";
+import { describeClaudeSessionGrant } from "./claudeSessionGrant.ts";
 import { lockDownClaudeQuery } from "../../provider/Drivers/claudeToolFreeQuery.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -4884,10 +4887,12 @@ export function claudeApprovalPresentation(input: {
     Parameters<CanUseTool>[2],
     "decisionReason" | "matchedAskRule" | "suppressAlwaysAllowRule"
   >;
+  /** What "Always allow this session" sends back to Claude. */
+  readonly sessionUpdates: ReadonlyArray<PermissionUpdate>;
 }): {
   readonly reason?: string;
   readonly fullAccessOverride?: ProviderApprovalFullAccessOverride;
-  readonly options?: ReadonlyArray<ProviderApprovalOption>;
+  readonly options: ReadonlyArray<ProviderApprovalOption>;
 } {
   // The reason can carry terminal escapes from the CLI's own prompt renderer.
   const reason = NodeUtil.stripVTControlCharacters(
@@ -4905,9 +4910,13 @@ export function claudeApprovalPresentation(input: {
   return {
     ...(reason === "" || reason === input.prompt ? {} : { reason }),
     ...(fullAccessOverride === undefined ? {} : { fullAccessOverride }),
-    ...(input.callbackOptions.suppressAlwaysAllowRule === true
-      ? { options: CLAUDE_NO_STANDING_GRANT_OPTIONS }
-      : {}),
+    options:
+      input.callbackOptions.suppressAlwaysAllowRule === true
+        ? CLAUDE_NO_STANDING_GRANT_OPTIONS
+        : withSessionGrant({
+            allows: describeClaudeSessionGrant(input.sessionUpdates),
+            lasts: sessionGrantLasts(),
+          }),
   };
 }
 
@@ -4941,12 +4950,7 @@ export function permissionResultFromDecision(input: {
         input.decision === "acceptForSession" ? "user_permanent" : "user_temporary",
       ...(input.decision === "acceptForSession"
         ? {
-            updatedPermissions: toSessionPermissionUpdates(
-              input.toolName,
-              input.managedCeiling === true
-                ? input.suggestions?.filter((suggestion) => suggestion.type !== "setMode")
-                : input.suggestions,
-            ),
+            updatedPermissions: claudeSessionUpdates(input),
           }
         : {}),
     };
@@ -4976,10 +4980,18 @@ export function permissionResultFromDecision(input: {
   };
 }
 
-function toSessionPermissionUpdates(
-  toolName: string,
-  suggestions: ReadonlyArray<PermissionUpdate> | undefined,
-): Array<PermissionUpdate> {
+/** What "Always allow this session" sends back to Claude; the card describes this same list. */
+export function claudeSessionUpdates(input: {
+  readonly toolName: string;
+  readonly suggestions?: ReadonlyArray<PermissionUpdate> | undefined;
+  /** Under an administrator's ceiling, Weavewing's mode is the only one; Claude cannot switch it. */
+  readonly managedCeiling?: boolean;
+}): Array<PermissionUpdate> {
+  const { toolName } = input;
+  const suggestions =
+    input.managedCeiling === true
+      ? input.suggestions?.filter((suggestion) => suggestion.type !== "setMode")
+      : input.suggestions;
   const updates = (suggestions ?? []).map((suggestion): PermissionUpdate => ({
     ...suggestion,
     destination: "session",
@@ -5017,7 +5029,12 @@ export const awaitClaudeApprovalDecision = Effect.fn("awaitClaudeApprovalDecisio
 const CLAUDE_MCP_ELICITATION_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   { decision: "cancel", label: "Cancel" },
   { decision: "decline", label: "Decline" },
-  { decision: "acceptForSession", label: "Always allow this session" },
+  {
+    decision: "acceptForSession",
+    label: "Always allow this session",
+    allows: "Approves the same message from this app again without asking you.",
+    lasts: sessionGrantLasts("this session closes"),
+  },
   { decision: "accept", label: "Approve" },
 ];
 
@@ -13119,6 +13136,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             callbackOptions.decisionReason ??
             summarizeClaudeToolRequest(toolName, nativeToolInput);
           const purpose = claudeApprovalPurpose(nativeToolInput, prompt);
+          const sessionGrant = {
+            toolName,
+            managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
+            ...(callbackOptions.suggestions === undefined
+              ? {}
+              : { suggestions: callbackOptions.suggestions }),
+          };
           const artifacts = yield* buildApprovalRequestArtifacts({
             context,
             nativeItemId: nativeRequestId,
@@ -13130,6 +13154,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               permissionMode: context.queryPolicy.permissionMode,
               prompt,
               callbackOptions,
+              sessionUpdates: claudeSessionUpdates(sessionGrant),
             }),
           });
           const decision = yield* Deferred.make<ClaudeApprovalResponse, never>();
@@ -13178,14 +13203,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
 
           return permissionResultFromDecision({
-            toolName,
+            ...sessionGrant,
             ...resolvedDecision,
             toolInput,
             toolUseID: callbackOptions.toolUseID,
-            managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
-            ...(callbackOptions.suggestions === undefined
-              ? {}
-              : { suggestions: callbackOptions.suggestions }),
           });
         });
 

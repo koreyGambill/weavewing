@@ -106,7 +106,7 @@ function WaitingEverywhereSheet(props: { readonly onClose: () => void }) {
   );
 }
 
-/** Every thread with something waiting on the user, the most recently changed first. */
+/** Every thread with something waiting on the user, the ones that have stopped first. */
 export function WaitingThreadsList(props: {
   readonly onOpenThread: (thread: ScopedThreadRef) => void;
 }) {
@@ -222,8 +222,12 @@ function WaitingThreadItem(props: {
     .filter((part) => part !== null)
     .join(", ");
   const detail = [props.machine, phrase].filter((part) => part !== null).join(" · ");
-  const spoken =
-    row.attention.total > 0 ? `${row.attention.total} waiting on you: ${phrase}` : phrase;
+  const spoken = [
+    row.requestText,
+    row.attention.total > 0 ? `${row.attention.total} waiting on you: ${phrase}` : phrase,
+  ]
+    .filter((part) => part !== null)
+    .join(". ");
   return (
     <Pressable
       accessibilityRole="button"
@@ -251,6 +255,11 @@ function WaitingThreadItem(props: {
         <Text className="font-sans text-sm text-foreground" numberOfLines={2}>
           {row.title}
         </Text>
+        {row.requestText === null ? null : (
+          <Text className="font-weave-medium text-sm text-warning-foreground" numberOfLines={2}>
+            {row.requestText}
+          </Text>
+        )}
         <Text className="font-sans text-xs text-foreground-muted">{detail}</Text>
       </View>
       <SymbolView name="chevron.right" size={11} tintColorClassName="accent-foreground-muted" />

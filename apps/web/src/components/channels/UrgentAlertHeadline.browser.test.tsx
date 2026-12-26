@@ -1,9 +1,33 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { Channel, EnvironmentId } from "@weave/contracts";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
+import type * as Context from "effect/Context";
 import type { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
+import "~/components/ChatView";
+import "~/index.css";
+import {
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../../test/fakeEnvironment";
 import { act, render, type Screen } from "../../../test/render";
+
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
 
 type Entry = {
   channel: Channel;
@@ -19,6 +43,9 @@ vi.mock(import("~/state/channels"), async (original) => {
   return { ...actual, channelsAtom: Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive) as never };
 });
 
+import { AppRoot } from "~/AppRoot";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { channelsAtom as mockedChannelsAtom } from "~/state/channels";
 import { useToolSidebarStore } from "~/toolSidebarStore";
@@ -117,4 +144,69 @@ it("stays dismissed until an urgent alert arrives, even when another machine's i
 
   await act(() => button(screen, "Open Feed")!.click());
   expect(useChannelSelection.getState().key).toBe(`second:${alerts.id}`);
+});
+
+it.each([
+  { width: 390, height: 844 },
+  { width: 1440, height: 900 },
+])("covers no control at $width px, with the side panel open or closed", async (size) => {
+  const { innerWidth, innerHeight } = window;
+  await using stack = new AsyncDisposableStack();
+  stack.defer(() => page.viewport(innerWidth, innerHeight));
+  await page.viewport(size.width, size.height);
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  appAtomRegistry.set(channelsAtom, []);
+  const thread = threadWithHistory("under-the-banner", 1);
+  stack.use(installFakeEnvironment([thread]));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  await expect.element(page.getByRole("tab", { name: "Main chat" })).toBeVisible();
+  const covered = () => {
+    const banner = document.querySelector("[role=alert]")!;
+    const at = banner.getBoundingClientRect();
+    return [...document.querySelectorAll<HTMLElement>("button, a[href], input, [role=tab]")]
+      .filter((control) => {
+        if (banner.contains(control) || !control.checkVisibility({ visibilityProperty: true }))
+          return false;
+        const box = control.getBoundingClientRect();
+        return (
+          box.width > 1 &&
+          box.left < at.right &&
+          box.right > at.left &&
+          box.top < at.bottom &&
+          box.bottom > at.top
+        );
+      })
+      .map((control) => control.ariaLabel ?? control.textContent);
+  };
+  const tabTop = () =>
+    page.getByRole("tab", { name: "Main chat" }).element().getBoundingClientRect().top;
+  const before = tabTop();
+
+  await setEntries([alertsOn(ENVIRONMENT_ID, 15)]);
+  await expect.element(page.getByText("15 urgent alerts need acknowledgment")).toBeVisible();
+  expect(covered()).toEqual([]);
+
+  await act(() => {
+    const panel = useToolSidebarStore.getState();
+    panel.dispatch({ type: "show", view: "links" });
+    // Beside the thread list, a panel at its usual width stands clear of the banner anyway.
+    if (size.width > 1000) panel.dispatch({ type: "maximize" });
+  });
+  await expect.element(page.getByRole("tab", { name: "Artifacts" })).toBeVisible();
+  await vi.waitFor(() => expect(covered()).toEqual([]));
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "close" }));
+
+  await act(() =>
+    document.querySelector<HTMLElement>("[aria-label='Dismiss urgent alert headline']")!.click(),
+  );
+  // The room goes back with the banner.
+  await vi.waitFor(() => expect(tabTop()).toBe(before));
 });

@@ -38,3 +38,19 @@ export function goalStoppedAt(
   const wentOn = helpers.some((other) => !other.stoppedAt && time(other.endedAt) > time(stoppedAt));
   return wentOn || time(goal.reportedAt) > time(stoppedAt) ? null : stoppedAt;
 }
+
+/**
+ * When the user stopped the arc's lead, while nobody in the arc has gone on since; null otherwise.
+ * Nobody records which goal a lead works on, so its stop shows on the arc and on none of its goals.
+ */
+export function arcStoppedAt(
+  arc: Parameters<typeof goalStoppedAt>[0],
+  lead: GoalMember,
+  others: readonly GoalMember[],
+): string | null {
+  const everyone = [lead, ...others].map((member) => ({ ...member, helper: true }));
+  // On its own first: a stop of the helpers alone is not one of the arc.
+  return goalStoppedAt(arc, everyone.slice(0, 1)) !== null && goalStoppedAt(arc, everyone) !== null
+    ? lead.stoppedAt
+    : null;
+}

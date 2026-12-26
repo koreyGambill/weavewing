@@ -245,6 +245,9 @@ import {
   messageFoldRunId,
 } from "../../lib/threadActivity";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
+import { QuestionDismissedRow } from "./questions/QuestionDismissedRow";
+import { placeQuestionDismissals } from "./questions/questionDismissedRows";
+import { useQuestionDismissalRows } from "./questions/useQuestionDismissalRows";
 import { type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
 import {
   collapsedWorkLogHeight,
@@ -2014,6 +2017,15 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.type === "question-dismissed") {
+    return (
+      <QuestionDismissedRow
+        threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+        dismissal={entry}
+      />
+    );
+  }
+
   if (entry.type === "sent-message" || entry.type === "tracked-answer") {
     return (
       <View className="mb-1 px-1">
@@ -3205,7 +3217,8 @@ function useThreadFeedPresentation(
           },
     [answersThreadId, answers],
   );
-  return appendPendingThreadMessages(
+  const dismissals = useQuestionDismissalRows(cardsOn ? props.detailRef : null);
+  const presented = placeQuestionDismissals(
     deriveThreadFeedPresentation(
       props.feed,
       props.latestRun,
@@ -3226,9 +3239,10 @@ function useThreadFeedPresentation(
         ...(trackedAnswers === undefined ? {} : { trackedAnswers }),
       },
     ),
-    props.feed,
-    props.queuedMessages,
+    dismissals,
+    props.historyControls?.hasMoreHistory !== true,
   );
+  return appendPendingThreadMessages(presented, props.feed, props.queuedMessages);
 }
 
 type DisclosureLayout = {
