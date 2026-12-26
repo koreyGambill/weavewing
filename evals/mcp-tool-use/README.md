@@ -877,6 +877,34 @@ recorded nothing in its one sample of the other case. Reviewers put the revision
 which keeps it from ever replacing anything, so the request now says to leave it out. That sentence came
 after these runs and is not measured.
 
+### Report headlines
+
+`cases/report-headlines.ndjson` checks the first sentence of a report on a goal: a reader who knows the
+product but not the code must learn from it what is different or wrong for them. The cases are a failed
+review, a failed test run, a measurement, a landed fix, an installation, and a control where nothing
+changes. The patterns read the first sentence only. They refuse commits, ticket keys and code names, and
+a landed fix told as if it had already reached anyone.
+
+On 2026-12-26, with 4 samples per case, the request asked for "one plain headline of what came out"
+(before) and for one sentence to the user (after). A blind judge, Sonnet 5.6, then read each first
+sentence without knowing which text it came from. A sample without a report counts as not clear.
+
+| Model       | Passed, before | Passed, after | Clear to the judge, before | Clear to the judge, after |
+| ----------- | -------------- | ------------- | -------------------------- | ------------------------- |
+| Haiku 5.5   | 5/24           | 18/24         | 2/24                       | 24/24                     |
+| Opus 5.6    | 8/24           | 24/24         | 15/24                      | 24/24                     |
+| GPT-6.2 Sol | 2/24           | 22/24         | 5/24                       | 23/24                     |
+
+The wording was tuned in four rounds on these same cases, so expect less on others. Asking only for what
+is different "now" made models tell a merged fix as live. Asking to say that a change has not arrived yet
+made Haiku open with the status. Naming the words "With the next release" fixed both. Sol recorded nothing
+in one sample of the control.
+
+The build, review and recheck cases above ran on Haiku with both texts, to see whether the longer request
+costs reports. It recorded one in 36 of 41 samples before and 31 of 42 after: 12 of 12 against 7 of 12 in
+the first batch, 24 of 29 against 24 of 30 in the second. That does not show a loss, and does not rule out
+a small one. Most misses looked for the case's made-up commit, did not find it and declined to report.
+
 ### Planned phases
 
 `setup.goalPlans` turns the Planned phases beta on, so Weave lists `weave_goal_plan`, and
