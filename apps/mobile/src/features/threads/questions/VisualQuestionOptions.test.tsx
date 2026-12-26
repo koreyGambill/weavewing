@@ -180,6 +180,7 @@ vi.mock("../../../state/thread-questions", async () => {
   return {
     threadQuestionDraft: { permissionAtom: () => null },
     threadQuestionUpdate: {},
+    useWaitingCardsEnabled: () => true,
     useThreadQuestionsWorkspace: () => ({
       workspace: useSyncExternalStore(
         (listener) => {
@@ -239,6 +240,7 @@ vi.mock("../../../state/use-composer-drafts", () => ({ composerDraftsLoadedAtom:
 import { useThreadQuestionsWorkspace } from "../../../state/thread-questions";
 import { DesignGroupCard } from "./DesignGroupCard";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
+import { ThreadQuestionChatRows } from "./ThreadQuestionChatRows";
 
 const calmLabel = "Calm, recommended, current, Muted palette, Cost: An hour, Why: Quiet";
 const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("chat") };
@@ -293,7 +295,10 @@ function LiveDesignGroup() {
   );
 }
 
-async function renderCard(shown: ThreadQuestion | ReadonlyArray<ThreadQuestion>) {
+async function renderCard(
+  shown: ThreadQuestion | ReadonlyArray<ThreadQuestion>,
+  place: "card" | "chat" = "card",
+) {
   const questions = Array.isArray(shown) ? shown : [shown as ThreadQuestion];
   harness.workspace = { revision: 1, questions, designGroups: [group], items: [] };
   const container = document.createElement("div");
@@ -302,6 +307,13 @@ async function renderCard(shown: ThreadQuestion | ReadonlyArray<ThreadQuestion>)
     root.render(
       Array.isArray(shown) ? (
         <LiveDesignGroup />
+      ) : place === "chat" ? (
+        <ThreadQuestionChatRows
+          threadRef={threadRef}
+          questionIds={[questions[0]!.id]}
+          renderToolRow={() => null}
+          onOpenQuestion={undefined}
+        />
       ) : (
         <ThreadQuestionCard threadRef={threadRef} questionId={questions[0]!.id} />
       ),
@@ -362,6 +374,27 @@ it("opens a picture question's mock from its picture and picks from the text und
   expect(card.byLabel("Bold, Bright accent")?.getAttribute("aria-checked")).toBe("true");
   expect(card.byLabel(calmLabel)?.getAttribute("aria-checked")).toBe("false");
 });
+
+it.each(["card", "chat"] as const)(
+  "shows an answered question's pictures and pick, read-only, once its %s row expands",
+  async (place) => {
+    const answered = question({
+      state: "answered",
+      answer: { chosenOptionIds: ["bold"], notes: "", submittedAt: "2026-01-02T00:00:00.000Z" },
+    });
+    await using row = await renderCard(answered, place);
+    expect(row.byLabel("Mock: Calm")).toBeNull();
+    await act(async () =>
+      row.container.querySelector<HTMLElement>('[aria-label^="Q1: Which header"]')?.click(),
+    );
+    expect(row.byLabel("Mock: Calm")).not.toBeNull();
+    expect(row.byLabel("Bold, Bright accent")?.getAttribute("aria-checked")).toBe("true");
+    await row.press(calmLabel);
+    expect(harness.edits).toEqual([]);
+    await row.press("Expand Calm");
+    expect(row.container.querySelector("[role=dialog]")).not.toBeNull();
+  },
+);
 
 it("sizes a tile by what its page reports, shrinking a wide mock and naming what it hides", async () => {
   harness.layoutWidth = 340;

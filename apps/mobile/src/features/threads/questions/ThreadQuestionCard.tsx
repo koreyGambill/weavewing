@@ -56,7 +56,11 @@ import {
 } from "./questionComposer";
 import { holdQuestionDraft, questionDraft, questionDraftRefusal } from "./questionDrafts";
 import { QuestionSentNotes } from "./QuestionSentNotes";
-import { VisualGridOptions, VisualQuestionOptions } from "./VisualQuestionOptions";
+import {
+  VisualGridOptions,
+  VisualQuestionOptions,
+  type VisualOptionsProps,
+} from "./VisualQuestionOptions";
 import { useWaitingItemKeysInComposer } from "../waiting/waitingItemDiscuss";
 
 import { questionIndex } from "./questionIndex";
@@ -278,6 +282,44 @@ function DesignOptionDetails({ option }: { readonly option: DesignOptionView }) 
   );
 }
 
+/** A question's options as it asks them: grid pages, picture tiles or plain rows. */
+export function QuestionOptions(props: VisualOptionsProps) {
+  const { question } = props;
+  if (question.options.length === 0) return null;
+  if (question.visual?.grid === true) return <VisualGridOptions {...props} />;
+  const designs = question.design === undefined ? null : designOptions(question);
+  // A design choice asked before visual questions existed shows as tiles when it has mocks.
+  if (
+    question.visual !== undefined ||
+    designs?.some((option) => option.mockAttachmentId !== null) === true
+  )
+    return <VisualQuestionOptions {...props} />;
+  return (
+    <View accessibilityRole={question.multiSelect ? undefined : "radiogroup"} className="gap-2">
+      {question.multiSelect ? (
+        <Text className="font-sans text-xs text-foreground-muted">Choose any that apply</Text>
+      ) : null}
+      {question.options.map((option) => {
+        const design = designs?.find((entry) => entry.id === option.id);
+        return (
+          <OptionRow
+            key={option.id}
+            label={option.label}
+            description={option.description}
+            recommended={question.recommendedOptionIds.includes(option.id)}
+            selected={props.chosenOptionIds.includes(option.id)}
+            multiSelect={question.multiSelect}
+            disabled={props.disabled}
+            onPress={() => props.onToggle(option.id)}
+          >
+            {design === undefined ? null : <DesignOptionDetails option={design} />}
+          </OptionRow>
+        );
+      })}
+    </View>
+  );
+}
+
 function QuestionCard(props: {
   readonly threadRef: QuestionThreadRef;
   readonly workspaceRoot: string | null;
@@ -338,11 +380,6 @@ function QuestionCard(props: {
     pendingNotes ?? unsaved?.notes ?? null,
   );
   const carriedNote = replacedQuestionNote(question, notes, props.replaces);
-  const designs = question.design === undefined ? null : designOptions(question);
-  // A design choice asked before visual questions existed shows as tiles when it has mocks.
-  const pictured =
-    question.visual !== undefined ||
-    (designs?.some((option) => option.mockAttachmentId !== null) ?? false);
   const draftError = `${original.id}'s draft did not save. Try again once the connection is back.`;
   const staged = inComposer === "answer";
 
@@ -487,7 +524,18 @@ function QuestionCard(props: {
             onRevealSource={props.onRevealCorrectionSource}
           />
         )}
-        {expanded ? <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} /> : null}
+        {expanded ? (
+          <>
+            <QuestionOptions
+              environmentId={environmentId}
+              question={question}
+              chosenOptionIds={question.answer?.chosenOptionIds ?? []}
+              disabled
+              onToggle={() => {}}
+            />
+            <QuestionSentNotes threadRef={threadRef} notes={props.sentNotes} />
+          </>
+        ) : null}
         {errorNotice}
       </View>
     );
@@ -514,48 +562,15 @@ function QuestionCard(props: {
           preserveSoftBreaks
         />
       ) : null}
-      {question.options.length > 0 && question.visual?.grid === true ? (
-        <VisualGridOptions
-          environmentId={threadRef.environmentId}
-          question={question}
-          chosenOptionIds={chosenOptionIds}
-          disabled={!usable}
-          onToggle={toggle}
-        />
-      ) : question.options.length > 0 && pictured ? (
-        <VisualQuestionOptions
-          environmentId={threadRef.environmentId}
-          question={question}
-          chosenOptionIds={chosenOptionIds}
-          disabled={!usable}
-          onToggle={toggle}
-          error={error}
-          onDismissError={() => setError(null)}
-        />
-      ) : question.options.length > 0 ? (
-        <View accessibilityRole={question.multiSelect ? undefined : "radiogroup"} className="gap-2">
-          {question.multiSelect ? (
-            <Text className="font-sans text-xs text-foreground-muted">Choose any that apply</Text>
-          ) : null}
-          {question.options.map((option) => {
-            const design = designs?.find((entry) => entry.id === option.id);
-            return (
-              <OptionRow
-                key={option.id}
-                label={option.label}
-                description={option.description}
-                recommended={question.recommendedOptionIds.includes(option.id)}
-                selected={chosenOptionIds.includes(option.id)}
-                multiSelect={question.multiSelect}
-                disabled={!usable}
-                onPress={() => toggle(option.id)}
-              >
-                {design === undefined ? null : <DesignOptionDetails option={design} />}
-              </OptionRow>
-            );
-          })}
-        </View>
-      ) : null}
+      <QuestionOptions
+        environmentId={threadRef.environmentId}
+        question={question}
+        chosenOptionIds={chosenOptionIds}
+        disabled={!usable}
+        onToggle={toggle}
+        error={error}
+        onDismissError={() => setError(null)}
+      />
       {agentWithdrew ? (
         <Text className="font-sans text-xs text-foreground-muted">
           The agent withdrew this. You can still answer it.

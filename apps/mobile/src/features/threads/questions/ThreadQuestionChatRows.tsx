@@ -18,7 +18,7 @@ import {
 } from "../../../state/thread-questions";
 import { questionIndex } from "./questionIndex";
 import { useQuestionsInComposer } from "./questionComposer";
-import { OptionRow, StatusBadge, ThreadQuestionCard } from "./ThreadQuestionCard";
+import { QuestionOptions, StatusBadge, ThreadQuestionCard } from "./ThreadQuestionCard";
 
 /**
  * The questions one `question_ask` or `design_ask` call created, where the agent asked them: one
@@ -58,6 +58,7 @@ export function ThreadQuestionChatRows(props: {
         ) : (
           <QuestionChatRow
             key={question.id}
+            environmentId={props.threadRef.environmentId}
             question={question}
             inComposer={inComposer.get(question.id)}
             onOpen={props.onOpenQuestion}
@@ -69,6 +70,7 @@ export function ThreadQuestionChatRows(props: {
 }
 
 function QuestionChatRow(props: {
+  readonly environmentId: QuestionThreadRef["environmentId"];
   readonly question: ThreadQuestion;
   readonly inComposer: "answer" | "discuss" | undefined;
   readonly onOpen: ((questionId: string) => void) | undefined;
@@ -112,17 +114,13 @@ function QuestionChatRow(props: {
       </Pressable>
       {expanded ? (
         <View className="gap-2 px-3.5 pb-3">
-          {question.options.map((option) => (
-            <OptionRow
-              key={option.id}
-              label={option.label}
-              description={option.description}
-              recommended={question.recommendedOptionIds.includes(option.id)}
-              selected={chosen.includes(option.id)}
-              multiSelect={question.multiSelect}
-              disabled
-            />
-          ))}
+          <QuestionOptions
+            environmentId={props.environmentId}
+            question={question}
+            chosenOptionIds={chosen}
+            disabled
+            onToggle={() => {}}
+          />
           {note ? (
             <Text selectable className="font-sans text-sm text-foreground-secondary">
               <Text className="text-foreground-muted">Note: </Text>

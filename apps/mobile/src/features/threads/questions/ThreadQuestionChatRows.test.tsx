@@ -40,9 +40,19 @@ vi.mock("../../../state/thread-questions", () => ({
 vi.mock("./questionComposer", () => ({ useQuestionsInComposer: () => new Map() }));
 vi.mock("./ThreadQuestionCard", () => ({
   StatusBadge: ({ status }: { status: string }) => <em>{status}</em>,
-  OptionRow: (props: { label: string; selected: boolean; disabled: boolean }) => (
-    <i data-option={props.label} data-selected={props.selected} data-disabled={props.disabled} />
-  ),
+  QuestionOptions: (props: {
+    question: ThreadQuestion;
+    chosenOptionIds: ReadonlyArray<string>;
+    disabled: boolean;
+  }) =>
+    props.question.options.map((option) => (
+      <i
+        key={option.id}
+        data-option={option.label}
+        data-selected={props.chosenOptionIds.includes(option.id)}
+        data-disabled={props.disabled}
+      />
+    )),
 }));
 
 import { ThreadQuestionChatRows } from "./ThreadQuestionChatRows";
