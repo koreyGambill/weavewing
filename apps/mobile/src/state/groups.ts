@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { decisionSourcesVersion } from "@weave/client-runtime/goals";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
+import { createArcHistoryAtoms } from "@weave/client-runtime/state/arc-history";
 import {
   createGroupEnvironmentAtoms,
   createGroupListAtoms,
@@ -49,14 +50,8 @@ export const groupProjectionsAtom = Atom.make((get) => {
   return projections;
 }).pipe(Atom.withLabel("mobile:group-projections"));
 
-const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "mobile:groups:history",
-  tag: WS_METHODS.groupsHistory,
-  staleTimeMs: 0,
-  idleTtlMs: 0,
-  // An open timeline reads again when an arc or goal changes.
-  refreshTrigger: ({ environmentId }) => groupProjectionLive(environmentId),
-});
+// An open timeline reads again when its arc or one of the arc's goals changes.
+const groupHistory = createArcHistoryAtoms(connectionAtomRuntime, groupProjectionLive);
 
 /** The newest page of an arc's recorded changes, or null until it is readable. */
 export function useGroupHistory(environmentId: EnvironmentId, initiativeId: GroupId) {
