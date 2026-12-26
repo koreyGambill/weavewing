@@ -571,6 +571,8 @@ const make = Effect.gen(function* () {
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32),
   );
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
+  /** How many connections wait for each session's end: the main one, live pictures and speech. */
+  const openConnections = new Map<AuthSessionId, number>();
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
@@ -1158,14 +1160,14 @@ const make = Effect.gen(function* () {
           revokedAt,
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
-      if (revoked) {
-        yield* Ref.update(connectedSessionsRef, (current) => {
-          const next = new Map(current);
-          next.delete(sessionId);
-          return next;
-        });
-        yield* emitRemoved(sessionId);
-      }
+      yield* Ref.update(connectedSessionsRef, (current) => {
+        const next = new Map(current);
+        next.delete(sessionId);
+        return next;
+      });
+      // Even when it was revoked before: another process may have done that in the database, and
+      // the connections open here only end once they hear of it.
+      yield* emitRemoved(sessionId);
       return revoked;
     },
   );
@@ -1224,23 +1226,15 @@ const make = Effect.gen(function* () {
           (cause) => new OtherSessionsRevocationError({ currentSessionId: sessionId, cause }),
         ),
       );
-    if (revokedSessionIds.length > 0) {
-      yield* Ref.update(connectedSessionsRef, (current) => {
-        const next = new Map(current);
-        for (const revokedSessionId of revokedSessionIds) {
-          next.delete(revokedSessionId);
-        }
-        return next;
-      });
-      yield* Effect.forEach(
-        revokedSessionIds,
-        (revokedSessionId) => emitRemoved(revokedSessionId),
-        {
-          concurrency: "unbounded",
-          discard: true,
-        },
-      );
-    }
+    // Also those with a connection here that another process had revoked in the database before.
+    const ended = new Set([...revokedSessionIds, ...openConnections.keys()]);
+    ended.delete(sessionId);
+    yield* Ref.update(connectedSessionsRef, (current) => {
+      const next = new Map(current);
+      for (const endedSessionId of ended) next.delete(endedSessionId);
+      return next;
+    });
+    yield* Effect.forEach(ended, emitRemoved, { concurrency: "unbounded", discard: true });
     return revokedSessionIds.length;
   });
 
@@ -1252,6 +1246,17 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // Subscribe before reading: revocation can race with the WebSocket upgrade.
         const subscription = yield* PubSub.subscribe(changesPubSub);
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            openConnections.set(sessionId, (openConnections.get(sessionId) ?? 0) + 1),
+          ),
+          () =>
+            Effect.sync(() => {
+              const left = (openConnections.get(sessionId) ?? 1) - 1;
+              if (left === 0) openConnections.delete(sessionId);
+              else openConnections.set(sessionId, left);
+            }),
+        );
         const readRow = (id: AuthSessionId) =>
           authSessions
             .getById({ sessionId: id })

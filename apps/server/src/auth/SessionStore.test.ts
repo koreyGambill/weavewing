@@ -166,6 +166,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
+  it.effect("ends them too when all other sessions are revoked, and not the caller's", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const repository = yield* AuthSessions.AuthSessionRepository;
+      const owner = yield* sessions.issue({ subject: "owner" });
+      const client = yield* sessions.issue({ subject: "client" });
+      const wait = (sessionId: SessionStore.IssuedSession["sessionId"]) =>
+        sessions.awaitInvalidation(sessionId).pipe(Effect.forkScoped({ startImmediately: true }));
+      const own = yield* wait(owner.sessionId);
+      const open = yield* wait(client.sessionId);
+      yield* repository.revoke({ sessionId: client.sessionId, revokedAt: yield* DateTime.now });
+      expect(yield* sessions.revokeAllExcept(owner.sessionId)).toBe(0);
+      yield* Fiber.join(open);
+      expect(own.pollUnsafe()).toBeUndefined();
+    }).pipe(Effect.scoped, Effect.provide(layerSessionStore())),
+  );
+
+  it.effect("ends the open connections of a session that another process revoked before", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const repository = yield* AuthSessions.AuthSessionRepository;
+      const client = yield* sessions.issue({ subject: "client" });
+      const open = yield* sessions
+        .awaitInvalidation(client.sessionId)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* repository.revoke({
+        sessionId: client.sessionId,
+        revokedAt: yield* DateTime.now,
+      });
+      expect(yield* sessions.revoke(client.sessionId)).toBe(false);
+      yield* Fiber.join(open);
+    }).pipe(Effect.scoped, Effect.provide(layerSessionStore())),
+  );
+
   it.effect("moves an extending session's expiry out on use, past its issued lifetime", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
