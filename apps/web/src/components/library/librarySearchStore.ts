@@ -67,6 +67,19 @@ export function openLibrarySearch() {
   takeSideAreaFocusRequest(sideAreaOpenRequests());
 }
 
+/** Waits before asking again while a server still reads older things; the last one repeats. */
+const ASK_AGAIN_MS = [400, 800, 1_600, 5_000];
+
+/** Whether a view shows the search. Nobody else needs it to go on. */
+let shown = false;
+
+export function showLibrarySearch() {
+  shown = true;
+  return () => {
+    shown = false;
+  };
+}
+
 /** The search under way; an answer to an earlier one is dropped. */
 let search = "";
 
@@ -78,7 +91,29 @@ const without = <A>(set: ReadonlySet<A>, value: A) => {
   return next;
 };
 
-async function request(key: string, environmentId: EnvironmentId, input: LibrarySearchInput) {
+/** Fetches the first page again once more of it may be known, unless the reader has gone past it. */
+function askAgain(
+  key: string,
+  environmentId: EnvironmentId,
+  input: LibrarySearchInput,
+  asked: number,
+) {
+  window.setTimeout(
+    () => {
+      const page = useLibrarySearchStore.getState().pages.get(environmentId);
+      if (shown && search === key && page?.looking === true && page.onlyFirst)
+        void request(key, environmentId, input, asked + 1);
+    },
+    ASK_AGAIN_MS[Math.min(asked, ASK_AGAIN_MS.length - 1)],
+  );
+}
+
+async function request(
+  key: string,
+  environmentId: EnvironmentId,
+  input: LibrarySearchInput,
+  asked = 0,
+) {
   useLibrarySearchStore.setState((state) => ({
     waiting: new Set(state.waiting).add(environmentId),
     failed: without(state.failed, environmentId),
@@ -104,6 +139,8 @@ async function request(key: string, environmentId: EnvironmentId, input: Library
           ),
         }),
   }));
+  if (result._tag === "Success" && result.value.looking && input.cursor === undefined)
+    askAgain(key, environmentId, input, asked);
 }
 
 const inputOf = (query: string, show: LibraryShow): LibrarySearchInput => ({

@@ -1,11 +1,15 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The fixture uses the persisted workspace filename hash.
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type LibrarySearchInput, ThreadId } from "@weave/contracts";
+import { type LibrarySearchInput, MessageId, ThreadId } from "@weave/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { withPageTitle } from "../htmlRender/pageText.ts";
@@ -14,7 +18,7 @@ import * as LibrarySearch from "./LibrarySearch.ts";
 import * as LinkIndex from "./LinkIndex.ts";
 
 const layerTest = LibrarySearch.layer.pipe(
-  Layer.provide(LinkIndex.layer),
+  Layer.provideMerge(LinkIndex.layer),
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "weave-library-" })),
   Layer.provideMerge(NodeServices.layer),
@@ -231,6 +235,37 @@ describe("LibrarySearch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("lists a file once, at its newest visible mention, on whichever page that is", () =>
+    Effect.gen(function* () {
+      yield* addThread("alpha");
+      yield* addThread("helper", { subagent: true });
+      yield* addMention("alpha", "file", "src/often.ts", 9);
+      for (const minute of [8, 6, 4]) yield* addMention("alpha", "file", "src/often.ts", minute);
+      yield* addMention("alpha", "file", "src/five.ts", 5);
+      yield* addMention("alpha", "file", "src/three.ts", 3);
+      // A helper's mention neither lists a file nor moves it up.
+      yield* addMention("helper", "file", "src/three.ts", 10);
+      yield* addMention("helper", "file", "src/hidden.ts", 7);
+      const pages: string[][] = [];
+      let cursor: string | undefined;
+      do {
+        const page: Effect.Success<ReturnType<typeof search>> = yield* search({
+          limit: 1,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        pages.push(page.entries.map(({ title, at }) => `${title} ${at}`));
+        cursor = page.nextCursor ?? undefined;
+        // Something newer never shifts a list already begun.
+        if (pages.length === 1) yield* addMention("alpha", "file", "src/five.ts", 11);
+      } while (cursor !== undefined);
+      assert.deepEqual(pages, [
+        [`src/often.ts ${iso(9)}`],
+        [`src/five.ts ${iso(5)}`],
+        [`src/three.ts ${iso(3)}`],
+      ]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("sees a new version of a document it already read", () =>
     Effect.gen(function* () {
       yield* addThread("alpha");
@@ -257,6 +292,51 @@ describe("LibrarySearch", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("answers with what it has while files are still being read, and says so", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* (yield* LinkIndex.LinkIndex).catchUp;
+      yield* addThread("alpha");
+      yield* addMention("alpha", "file", "src/billing.ts", 4);
+      yield* addPage(`alpha-${uuid(1)}-html`, "<h1>Costs</h1>", 7);
+      const slowFiles = Layer.succeed(FileSystem.FileSystem, {
+        ...fs,
+        readFileString: (path, encoding) =>
+          Deferred.succeed(reading, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(fs.readFileString(path, encoding)),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const first = yield* Effect.forkChild(search());
+        yield* Deferred.await(reading);
+        yield* TestClock.adjust("150 millis");
+        const early = yield* Fiber.join(first);
+        assert.deepEqual(
+          early.entries.map(({ title }) => title),
+          ["src/billing.ts"],
+        );
+        assert.isTrue(early.looking);
+        yield* Deferred.succeed(release, undefined);
+        const whole = yield* search();
+        assert.deepEqual(
+          whole.entries.map(({ title }) => title),
+          ["Costs", "src/billing.ts"],
+        );
+        assert.isFalse(whole.looking);
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(LibrarySearch.layer).pipe(
+            Layer.provide(LinkIndex.layer),
+            Layer.provide(slowFiles),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("places something made at a time after the last message written by then", () =>
     Effect.gen(function* () {
       yield* addThread("alpha");
@@ -266,8 +346,8 @@ describe("LibrarySearch", () => {
         Effect.flatMap(LibrarySearch.LibrarySearch, (library) =>
           library.place({ threadId: ThreadId.make("alpha"), at }),
         );
-      assert.deepEqual(yield* place(iso(5)), { messageId: "first" });
-      assert.deepEqual(yield* place(iso(6)), { messageId: "second" });
+      assert.deepEqual(yield* place(iso(5)), { messageId: MessageId.make("first") });
+      assert.deepEqual(yield* place(iso(6)), { messageId: MessageId.make("second") });
       assert.deepEqual(yield* place(iso(1)), { messageId: null });
     }).pipe(Effect.provide(layerTest)),
   );

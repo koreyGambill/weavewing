@@ -21,7 +21,7 @@ const page = (minutes: ReadonlyArray<number>, nextCursor: string | null) => ({
     threadTitle: "Thread",
   })),
   nextCursor,
-  indexing: false,
+  looking: false,
 });
 const shown = (pages: LibraryPagesByEnvironment) =>
   visibleLibraryEntries(pages).map(({ environmentId, key }) => `${environmentId} ${key}`);

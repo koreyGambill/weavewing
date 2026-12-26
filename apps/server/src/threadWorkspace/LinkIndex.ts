@@ -45,20 +45,10 @@ const BATCH_SIZE = 200;
 const INSERT_ROWS = 500;
 const DEFAULT_LIMIT = 50;
 
-const PICTURE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg"];
-
-export const isPicturePath = (target: string) =>
-  PICTURE_EXTENSIONS.some((extension) => target.toLowerCase().endsWith(`.${extension}`));
-
-/** Narrows file mentions to pictures, or to everything else. Links of other kinds stay. */
-type FileChoice = "pictures" | "others";
-
 export class LinkIndex extends Context.Service<
   LinkIndex,
   {
-    readonly search: (
-      input: LinksSearchInput & { readonly files?: FileChoice },
-    ) => Effect.Effect<LinksSearchResult, LinksError>;
+    readonly search: (input: LinksSearchInput) => Effect.Effect<LinksSearchResult, LinksError>;
     readonly occurrences: (
       input: LinksOccurrencesInput,
     ) => Effect.Effect<LinksOccurrencesResult, LinksError>;
@@ -67,6 +57,8 @@ export class LinkIndex extends Context.Service<
      * then messages queued since. Returns once nothing is left.
      */
     readonly catchUp: Effect.Effect<void, SqlError.SqlError>;
+    /** Whether history is still being indexed, not counting messages that just settled. */
+    readonly isBackfilling: Effect.Effect<boolean, SqlError.SqlError>;
   }
 >()("weave/threadWorkspace/LinkIndex") {}
 
@@ -188,10 +180,7 @@ const normalizeBound = (value: string | undefined) =>
     ? Option.some(undefined)
     : Option.map(DateTime.make(value), (date) => DateTime.formatIso(date));
 
-type Filter = Omit<LinksSearchInput, "cursor" | "limit"> & {
-  readonly key?: string;
-  readonly files?: FileChoice;
-};
+type Filter = Omit<LinksSearchInput, "cursor" | "limit"> & { readonly key?: string };
 
 /** What a cursor must have been issued under: every field but the cursor and page size. */
 const filterFingerprint = (input: Filter, since: string | undefined, until: string | undefined) =>
@@ -203,7 +192,6 @@ const filterFingerprint = (input: Filter, since: string | undefined, until: stri
     until ?? null,
     input.order,
     input.key ?? null,
-    ...(input.files === undefined ? [] : [input.files]),
   ]);
 
 const likePattern = (query: string) =>
@@ -484,17 +472,6 @@ const make = Effect.gen(function* () {
             ? []
             : [sql`lower(mentions.target) LIKE ${likePattern(query)} ESCAPE '\\'`]),
           ...(input.key === undefined ? [] : [sql`mentions.link_key = ${input.key}`]),
-          ...(input.files === undefined
-            ? []
-            : [
-                sql`(mentions.kind <> 'file' OR ${
-                  input.files === "pictures" ? sql.literal("") : sql.literal("NOT ")
-                }(${sql.or(
-                  PICTURE_EXTENSIONS.map(
-                    (extension) => sql`lower(mentions.target) LIKE ${`%.${extension}`}`,
-                  ),
-                )}))`,
-              ]),
         ])}
       )
     `;
@@ -693,7 +670,15 @@ const make = Effect.gen(function* () {
     readSnapshot,
   );
 
-  return LinkIndex.of({ search, occurrences, catchUp });
+  return LinkIndex.of({
+    search,
+    occurrences,
+    catchUp,
+    isBackfilling: readState.pipe(
+      Effect.map((state) => state.version !== EXTRACTOR_VERSION || state.backfillAfter !== null),
+      NodeSqliteClient.readOnly,
+    ),
+  });
 });
 
 export const layer = Layer.effect(LinkIndex, make);

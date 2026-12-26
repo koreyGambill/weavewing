@@ -44,8 +44,8 @@ export const LibrarySearchResult = Schema.Struct({
   /** Newest first. */
   entries: Schema.Array(LibraryEntry),
   nextCursor: Schema.NullOr(Schema.String),
-  /** True while older messages are still being indexed, so some entries may be missing. */
-  indexing: Schema.Boolean,
+  /** True while older things are still being read: these entries are right, and asking again finds more. */
+  looking: Schema.Boolean,
 });
 export type LibrarySearchResult = typeof LibrarySearchResult.Type;
 

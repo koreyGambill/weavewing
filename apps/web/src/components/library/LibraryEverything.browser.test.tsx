@@ -53,12 +53,12 @@ const answer = (input: LibrarySearchInput): LibrarySearchResult =>
     ? {
         entries: [{ ...plan(0), title: `Found ${input.query}` }],
         nextCursor: null,
-        indexing: false,
+        looking: false,
       }
     : {
         entries: Array.from({ length: PAGE }, (_, n) => plan(input.cursor ? PAGE + n : n)),
         nextCursor: input.cursor ? null : "second",
-        indexing: false,
+        looking: false,
       };
 
 async function mountSearch(respond: (input: LibrarySearchInput) => unknown) {
@@ -128,9 +128,12 @@ it("opens another thread's artifact over the list and comes back to the same pla
 });
 
 it("shows only the answer to the text in the field, whichever arrives last", async () => {
-  const slow = Promise.withResolvers<LibrarySearchResult>();
+  let answerSlow: (result: LibrarySearchResult) => void = () => {};
+  const slow = new Promise<LibrarySearchResult>((resolve) => {
+    answerSlow = resolve;
+  });
   const { panel, results, field, fixtures } = await mountSearch((input) =>
-    input.query === "slow" ? Effect.promise(() => slow.promise) : Effect.succeed(answer(input)),
+    input.query === "slow" ? Effect.promise(() => slow) : Effect.succeed(answer(input)),
   );
   await using _app = fixtures;
   await expect.element(results.getByRole("button", { name: "Plan 0", exact: true })).toBeVisible();
@@ -140,7 +143,26 @@ it("shows only the answer to the text in the field, whichever arrives last", asy
   await expect.element(results.getByRole("button", { name: "Plan 0", exact: true })).toBeVisible();
   await userEvent.fill(field, "quick");
   await expect.element(results.getByRole("button", { name: "Found quick" })).toBeVisible();
-  await act(async () => slow.resolve(answer({ query: "slow" })));
+  await act(async () => answerSlow(answer({ query: "slow" })));
   await expect.element(results.getByRole("button", { name: "Found quick" })).toBeVisible();
   await expect.element(panel.getByText("Found slow")).not.toBeInTheDocument();
+});
+
+it("shows what is there at once and adds what the server finds later by itself", async () => {
+  let asked = 0;
+  const { panel, results, fixtures } = await mountSearch(() => {
+    asked += 1;
+    return Effect.succeed({
+      entries: asked === 1 ? [plan(0)] : [plan(0), plan(1)],
+      nextCursor: null,
+      looking: asked === 1,
+    } satisfies LibrarySearchResult);
+  });
+  await using _app = fixtures;
+  await expect.element(results.getByRole("button", { name: "Plan 0", exact: true })).toBeVisible();
+  await expect.element(results.getByRole("button", { name: "Plan 1", exact: true })).toBeVisible();
+  await expect
+    .element(panel.getByText("Still looking through older things…"))
+    .not.toBeInTheDocument();
+  expect(asked).toBe(2);
 });

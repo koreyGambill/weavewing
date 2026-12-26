@@ -50,6 +50,7 @@ import {
   type LibraryShow,
   loadMoreLibrary,
   searchLibrary,
+  showLibrarySearch,
   useLibrarySearchStore,
 } from "./librarySearchStore";
 
@@ -130,7 +131,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
     field.current.select();
     useLibrarySearchStore.setState({ focusField: false });
   }, [focusField]);
-  const query = useDebouncedValue(text.trim(), 200);
+  const query = useDebouncedValue(text.trim(), 120);
   const computers = useLibraryComputers();
   const searched = computers.searched.map(({ environmentId }) => environmentId);
   const searchedKey = searched.join("\n");
@@ -138,6 +139,8 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
   useEffect(() => {
     searchLibrary(query, show, splitIds(searchedKey));
   }, [query, show, searchedKey]);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the store asks servers again only while this view is open
+  useEffect(showLibrarySearch, []);
   const [viewed, setViewed] = useState<
     | { readonly kind: "picture"; readonly entry: ScopedLibraryEntry }
     | { readonly kind: "page"; readonly entry: ScopedLibraryEntry; readonly src: string }
@@ -188,7 +191,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
   const failedNames = computers.searched
     .filter(({ environmentId }) => failed.has(environmentId))
     .map(({ label }) => label);
-  const indexing = settled && [...reachable.values()].some((page) => page.indexing);
+  const looking = settled && [...reachable.values()].some((page) => page.looking);
   const selectShow = (value: unknown) => {
     const next = SHOW.find((entry) => entry.value === value);
     if (next) useLibrarySearchStore.setState({ show: next.value });
@@ -240,9 +243,9 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
             </Button>
           </div>
         ) : null}
-        {indexing ? (
+        {looking ? (
           <p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground">
-            Still indexing older messages, so some results may be missing.
+            Still looking through older things…
           </p>
         ) : null}
         {entries.length > 0 ? (
@@ -274,7 +277,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
             ))}
             {more ? <MoreResults onMore={() => loadMoreLibrary(query, show)} /> : null}
           </ul>
-        ) : !settled || waiting.size > 0 ? (
+        ) : !settled || waiting.size > 0 || looking ? (
           <SideToolEmpty icon={<SearchIcon />}>
             {searched.length === 0 ? "No connected computer can be searched." : "Searching…"}
           </SideToolEmpty>

@@ -8,7 +8,10 @@ export interface LibraryPages {
   readonly entries: ReadonlyArray<ScopedLibraryEntry>;
   /** Null once everything that environment holds is here. */
   readonly nextCursor: string | null;
-  readonly indexing: boolean;
+  /** Older things are still being read there, so asking again finds more. */
+  readonly looking: boolean;
+  /** Whether only the first page is here, which asking again may replace. */
+  readonly onlyFirst: boolean;
 }
 
 /** What each environment has answered for one search. */
@@ -31,7 +34,8 @@ export function addLibraryPage(
         .map((entry) => ({ ...entry, environmentId })),
     ],
     nextCursor: result.nextCursor,
-    indexing: result.indexing,
+    looking: result.looking,
+    onlyFirst: first,
   });
 }
 
