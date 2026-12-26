@@ -422,11 +422,6 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
           }
         />
       ) : null}
-      {!showSidebar && (
-        <div className="pointer-events-auto flex shrink-0 [-webkit-app-region:no-drag]">
-          <DropdownTerminalButton />
-        </div>
-      )}
     </div>
   );
 }

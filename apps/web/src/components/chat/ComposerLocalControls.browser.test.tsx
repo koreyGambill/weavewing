@@ -24,6 +24,7 @@ import {
   type ScheduledTaskSummary,
   type ScheduledTaskSummaryListResult,
   type ThreadFlag,
+  type ThreadQuestion,
   type ThreadWorkspace,
   type ThreadFlagWaitingRow,
   type ThreadUpdateFlagInput,
@@ -58,6 +59,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { useThreadContextSidebarStore } from "../../threadContextSidebarStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
+import { removeQuestionAnswerFromComposer } from "../questions/questionComposer";
 import { useWaitingToolStore } from "../questions/waitingToolState";
 import { openThreadInstructions } from "../decisions/decisionReveal";
 import { ComposerLocalControls } from "./ComposerLocalControls";
@@ -1285,6 +1287,62 @@ it("shows earlier questions from the workspace after the last waiting row leaves
   await expect.element(earlier.getByText("Withdrawn")).toBeVisible();
   await expect.element(earlier.getByRole("heading")).toHaveTextContent("Earlier (2)");
   await expect.element(popup.getByRole("tab", { name: /^Questions\s*0$/ })).toBeVisible();
+});
+
+it("offers picked answers until a message takes them, and marks those one left without", async () => {
+  const at = "2026-03-17T19:12:28.000Z";
+  const question = (id: string, prompt: string, label: string): ThreadQuestion => ({
+    id,
+    prompt,
+    options: [{ id: "pick", label, description: "" }],
+    recommendedOptionIds: [],
+    multiSelect: false,
+    state: "open",
+    createdAt: at,
+    closedAt: null,
+    answer: { chosenOptionIds: ["pick"], notes: "", submittedAt: null },
+    answeredBy: null,
+    replacedBy: null,
+  });
+  const workspace: ThreadWorkspace = {
+    threadId: current.id,
+    revision: 1,
+    questions: [
+      question("Q1", "How should shipping be charged?", "Flat fee"),
+      question("Q2", "Should the door be open?", "Open"),
+    ],
+    items: [],
+    artifacts: [],
+    summaryNotes: "",
+    childPreamble: "",
+    updatedAt: at,
+  };
+  using _environment = installFakeEnvironment([current, busy]);
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(workspace));
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+  const row = page.getByRole("group", { name: "This thread's items" });
+  const add = row.getByRole("button", { name: /^Add \d answers? to message$/ });
+
+  await row.getByRole("button", { name: "Add 2 answers to message" }).click();
+  await expect.element(add).not.toBeInTheDocument();
+  // Taken out before it was sent, the answer waits again.
+  act(() => removeQuestionAnswerFromComposer(threadRef, "Q2"));
+  await expect.element(add).toHaveAccessibleName("Add 1 answer to message");
+  await expect.element(add).not.toHaveAccessibleDescription();
+
+  await page.getByRole("button", { name: "Submit message" }).click();
+  // The workspace still calls both drafts: Q1 is on its way, and Q2 was left out.
+  await expect
+    .element(add)
+    .toHaveAccessibleDescription("Your last message went out without an answer you picked");
+  await expect.element(add).toHaveAccessibleName("Add 1 answer to message");
+  await questions().click();
+  await expect
+    .element(
+      area("Questions in this thread").getByRole("button", { name: "Add 1 answer to message" }),
+    )
+    .toBeVisible();
 });
 
 it("keeps a pinned quick look through leaving the thread and coming back", async () => {

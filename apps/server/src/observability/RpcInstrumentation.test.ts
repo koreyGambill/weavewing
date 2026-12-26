@@ -1,8 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import { WS_METHODS } from "@weave/contracts";
 import * as Effect from "effect/Effect";
+import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
-import type * as Tracer from "effect/Tracer";
+import * as Tracer from "effect/Tracer";
 import * as Headers from "effect/http/Headers";
 import * as Rpc from "effect/rpc/Rpc";
 import { RequestId } from "effect/rpc/RpcMessage";
@@ -38,4 +39,37 @@ it.effect("starts each RPC in its own trace, linked to the connection span", () 
       [connection.spanId],
     );
   }).pipe(Effect.provide(rpcInstrumentationLayer)),
+);
+
+it.effect("leaves no span and no count of a phone timing, which an export would forward", () =>
+  Effect.gen(function* () {
+    const middleware = yield* RpcInstrumentation;
+    const spans: Array<string> = [];
+    const call = (method: string) =>
+      middleware(Effect.withSpan(Effect.void, "handler") as never, {
+        client: new Rpc.ServerClient(0),
+        requestId: RequestId(1),
+        rpc: Rpc.make(method),
+        payload: {},
+        headers: Headers.empty,
+      });
+    const tracer = Tracer.make({
+      span: (options) => {
+        spans.push(options.name);
+        return new Tracer.NativeSpan(options);
+      },
+    });
+    yield* Effect.all([
+      call(WS_METHODS.serverProbe),
+      call(WS_METHODS.serverRecordPhoneTiming),
+    ]).pipe(Effect.withTracer(tracer), Effect.orDie);
+
+    const counted = (yield* Metric.snapshot).map((metric) => metric.attributes?.method);
+    assert.include(counted, WS_METHODS.serverProbe);
+    assert.notInclude(counted, WS_METHODS.serverRecordPhoneTiming);
+    assert.deepEqual(spans, ["ws.rpc.server.probe", "handler"]);
+  }).pipe(
+    Effect.provide(rpcInstrumentationLayer),
+    Effect.provideService(Metric.MetricRegistry, new Map()),
+  ),
 );

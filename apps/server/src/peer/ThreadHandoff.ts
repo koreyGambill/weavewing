@@ -413,7 +413,11 @@ function ownOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): TurnO
         : { kind: "subagent", event: origin.event, ...sender };
     }
     case "scheduled-task":
-      return { kind: "scheduled-task", title: peerText(origin.title) };
+      return {
+        kind: "scheduled-task",
+        title: peerText(origin.title),
+        ...(origin.writtenBy === undefined ? {} : { writtenBy: origin.writtenBy }),
+      };
     case "wake":
       return { kind: "wake", detail: peerText(origin.detail) };
     case "system":

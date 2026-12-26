@@ -15,6 +15,7 @@ import * as OtelEnvironment from "@weave/shared/otelEnvironment";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
+import { TEST_COPY_MARKER } from "./ServerEnvironmentLabel.ts";
 
 const layerServerEnvironment = (baseDir: string) =>
   ServerEnvironment.layer.pipe(
@@ -184,6 +185,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         Effect.provideService(HostProcess.LinuxLibc, "libc" in host ? host.libc : "gnu"),
       );
       expect(descriptor.capabilities.voiceTranscription).toBe(host.supported);
+    }),
+  );
+  it.effect("names itself a test copy only when its data was copied from another server", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "weave-server-environment-copy-test-",
+      });
+      const { stateDir } = yield* makeServerConfig(baseDir);
+      yield* fileSystem.makeDirectory(stateDir, { recursive: true });
+      const label = Effect.gen(function* () {
+        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        return (yield* serverEnvironment.getDescriptor).label;
+      }).pipe(
+        Effect.provide(Layer.fresh(layerServerEnvironment(baseDir))),
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(HostProcess.Hostname, "workstation"),
+      );
+      expect(yield* label).toBe("workstation");
+      yield* fileSystem.writeFileString(`${stateDir}/${TEST_COPY_MARKER}`, "");
+      expect(yield* label).toBe("workstation (test copy)");
     }),
   );
   it.effect("reports the family of the shell new terminals start", () =>

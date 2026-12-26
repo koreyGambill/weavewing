@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@weave/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -71,6 +72,20 @@ describe("settings scope axes", () => {
       "Build · 10.0.0.3:3773",
     ]);
     expect(label(real)).toEqual(["Build"]);
+  });
+
+  it("shortens a name that extends another server's to what it adds", () => {
+    const named = (label: string) => ({
+      environmentId: EnvironmentId.make(label),
+      label,
+      displayUrl: null,
+    });
+    const all = ["Workstation", "Workstation (test copy)", "Laptop (blue)"].map(named);
+    expect(all.map((each) => settingsScopeEnvironmentLabels(each, all).short)).toEqual([
+      "",
+      "test copy",
+      "",
+    ]);
   });
 
   it("shortens what tells servers apart to the folders that differ", () => {

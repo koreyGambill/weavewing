@@ -9,6 +9,12 @@ import {
   type RunId,
   type ThreadId,
 } from "@weave/contracts";
+import { blockQuote } from "@weave/provider-core/server/quotedText";
+import {
+  subagentEndedWithoutResult,
+  subagentResultForRun,
+} from "@weave/provider-core/server/subagentProjection";
+import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { approvalAction, waitingApprovals } from "@weave/shared/waitingApprovals";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -25,12 +31,17 @@ import * as Stream from "effect/Stream";
 import { forkParked } from "../serverActivation.ts";
 import {
   type DelegatedTaskStall,
+  HELD_REPORT_LIMIT_MS,
+  interimReportMessageId,
   isHelperActivity,
   isRunningRun,
+  stallText,
   taskLabel,
+  waitsForUser,
 } from "./delegatedTaskStall.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import { delegatedTaskIdForRun } from "./DelegatedTaskQuestionReactor.ts";
+import { isActiveRun } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -38,6 +49,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 const APPROVAL_WAIT_MS = 30_000;
 /** A foreground command may run ten minutes without an event, and healthy ones rarely run longer. */
 const SILENCE_MS = 15 * 60_000;
+const INTERIM_INLINE_BYTES = 16_000;
 const RETRY_MS = 30_000;
 const MAX_ATTEMPTS = 5;
 const MAX_CONCURRENT = 3;
@@ -45,7 +57,7 @@ const MAX_CONCURRENT = 3;
 interface Watch {
   readonly threadId: ThreadId;
   readonly runId: RunId | undefined;
-  readonly stall: DelegatedTaskStall;
+  readonly stall: DelegatedTaskStall | { readonly type: "held"; readonly runId: RunId };
   /** What it waits to do, or what was recorded last, by kind only: the rest can hold secrets. */
   action: string;
   since: DateTime.Utc;
@@ -135,6 +147,28 @@ const make = Effect.gen(function* () {
       )
         nativeOwners.set(event.payload.childThreadId, threadId);
     }
+    if (
+      event.type === "run.updated" &&
+      event.payload.status === "completed" &&
+      !watches.has(`held:${event.payload.id}`)
+    )
+      yield* setWatch(`held:${event.payload.id}`, {
+        threadId: event.threadId,
+        runId: event.payload.id,
+        stall: { type: "held", runId: event.payload.id },
+        action: "",
+        since: event.occurredAt,
+        dueAt: now + HELD_REPORT_LIMIT_MS,
+      });
+    // Nothing else looks at a held report when the helper's newer turn starts to wait for the user.
+    if (
+      (event.type === "run.updated" && event.payload.status === "waiting") ||
+      (event.type === "runtime-request.updated" && waitsForUser(event.payload))
+    ) {
+      for (const watch of watches.values())
+        if (watch.stall.type === "held" && watch.threadId === event.threadId) watch.dueAt = now;
+      yield* Queue.offer(changed, undefined);
+    }
     if (event.type !== "runtime-request.updated") return;
     const requestKey = `approval:${event.payload.id}`;
     const request = event.payload;
@@ -182,9 +216,99 @@ const make = Effect.gen(function* () {
     ].join("");
   });
 
+  /**
+   * Delivers a report that nothing holds back any more, else sends one that is due as an interim
+   * report, while its final one follows as usual. Returns the time left for one not due yet.
+   */
+  const tellInterim = Effect.fn("DelegatedTaskStallReactor.tellInterim")(function* (
+    watch: Watch,
+    runId: RunId,
+  ) {
+    const { lineage, forkedFrom } = yield* projections.getThread(watch.threadId);
+    const leadThreadId = lineage.parentThreadId;
+    if (lineage.relationshipToParent !== "subagent" || leadThreadId === null) return;
+    yield* engine.recoverDelegatedTask(watch.threadId);
+    const helper = yield* projections.getThreadRecords(watch.threadId, ["runs", "providerThreads"]);
+    const run = helper.runs.find(({ id }) => id === runId);
+    const taskId = delegatedTaskIdForRun({ forkedFrom }, helper.runs, runId);
+    if (run === undefined || run.completedAt === null || taskId === undefined) return;
+    const newer = helper.runs.filter(({ ordinal }) => ordinal > run.ordinal);
+    if (
+      !newer.some(isActiveRun) &&
+      !helper.providerThreads.some((thread) =>
+        backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
+      )
+    )
+      return;
+    const left =
+      HELD_REPORT_LIMIT_MS -
+      ((yield* Clock.currentTimeMillis) - DateTime.toEpochMillis(run.completedAt));
+    if (left > 0) return left;
+    const messageId = interimReportMessageId(runId);
+    const lead = yield* projections.getThreadRecords(leadThreadId, ["subagents", "messages"], {
+      subagentIds: [taskId],
+      // A newer report of the task that has gone out replaces this one.
+      messageIds: [
+        messageId,
+        ...newer.flatMap((next) =>
+          next.delegatedTaskId === run.delegatedTaskId ? [interimReportMessageId(next.id)] : [],
+        ),
+      ],
+    });
+    const task = lead.subagents.find(({ id }) => id === taskId);
+    if (
+      task === undefined ||
+      task.result !== null ||
+      task.cancelledRunId !== undefined ||
+      task.completionDelivery?.state === "disposed" ||
+      lead.messages.length > 0 ||
+      lead.thread.settledOverride === "settled" ||
+      lead.thread.settledAt !== null ||
+      lead.thread.archivedAt !== null ||
+      lead.thread.deletedAt !== null
+    )
+      return;
+    const written = yield* projections.getThreadRecords(watch.threadId, ["messages", "turnItems"], {
+      messageRoles: ["assistant"],
+      messageRunIds: [runId],
+      turnItemRunIds: [runId],
+      turnItemTypes: ["assistant_message"],
+    });
+    const { text } = subagentResultForRun({ ...written, providerTurns: [] }, run);
+    if (subagentEndedWithoutResult("completed", text)) return;
+    const name = `Delegated task${taskLabel(task)}`;
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      origin: { kind: "system", event: "subagent interim report" },
+      commandId: CommandId.make(`server:${messageId}:${watch.attempts}`),
+      threadId: leadThreadId,
+      messageId,
+      text: `${name} (taskId ${taskId}) wrote this at ${DateTime.formatIso(run.completedAt)} and still works or waits for a job. It is an interim report; the final one follows.\n\n${
+        Buffer.byteLength(text) <= INTERIM_INLINE_BYTES
+          ? blockQuote(text)
+          : `It is long: read it with weave_thread_read, threadId ${watch.threadId}.`
+      }`,
+      notification: {
+        source: { kind: "subagent", childThreadId: watch.threadId },
+        outcome: "updated",
+        summary: `${name} sent an interim report`,
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  });
+
   const tell = Effect.fn("DelegatedTaskStallReactor.tell")(function* (key: string, watch: Watch) {
     watch.attempts += 1;
     const { stall } = watch;
+    if (stall.type === "held") {
+      const left = yield* tellInterim(watch, stall.runId);
+      if (left === undefined) watches.delete(key);
+      else yield* setWatch(key, { ...watch, dueAt: (yield* monotonicMs) + left });
+      return;
+    }
     let helper = yield* projections.getThread(watch.threadId);
     while (isProviderNativeSubagentThread(helper) && helper.lineage.parentThreadId !== null)
       helper = yield* projections.getThread(helper.lineage.parentThreadId);
@@ -211,11 +335,14 @@ const make = Effect.gen(function* () {
       return;
     const held = yield* heldGroupText(leadThreadId, task);
     const name = `Delegated task${taskLabel(task)}`;
-    const since = `${DateTime.formatIso(watch.since).slice(11, 16)} UTC`;
-    const text =
-      stall.type === "approval"
-        ? `${name} (taskId ${taskId}) has waited since ${since} for the user to let it ${watch.action}. The request is open in thread ${watch.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.${held}`
-        : `${name} (taskId ${taskId}) is still running, but nothing has happened in it since ${since}. The last thing recorded: ${watch.action}. It may be in a long command or stuck: read thread ${watch.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.${held}`;
+    const text = `${stallText({
+      name,
+      taskId,
+      type: stall.type,
+      threadId: watch.threadId,
+      action: watch.action,
+      since: `${DateTime.formatIso(watch.since).slice(11, 16)} UTC`,
+    })}${held}`;
     // Sending checks that the stall is still current, and so does the start of a queued message.
     yield* engine.dispatch({
       type: "message.dispatch",
@@ -279,9 +406,38 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** A restart drops the watches, so reports that were held before it get theirs back. */
+  const watchHeldReports = Effect.gen(function* () {
+    for (const threadId of yield* projections.getRecoveryThreadIds("subagent-results")) {
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["completed"],
+      });
+      for (const run of runs) {
+        const key = `held:${run.id}`;
+        if (run.completedAt === null || watches.has(key)) continue;
+        const age = (yield* Clock.currentTimeMillis) - DateTime.toEpochMillis(run.completedAt);
+        yield* setWatch(key, {
+          threadId,
+          runId: run.id,
+          stall: { type: "held", runId: run.id },
+          action: "",
+          since: run.completedAt,
+          dueAt: (yield* monotonicMs) + Math.max(0, HELD_REPORT_LIMIT_MS - age),
+        });
+      }
+    }
+  });
+
   const start: DelegatedTaskStallReactor["Service"]["start"] = Effect.fn(
     "DelegatedTaskStallReactor.start",
   )(function* () {
+    yield* forkParked(
+      watchHeldReports.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("finding reports held before a restart failed", { cause }),
+        ),
+      ),
+    );
     let cursor: number | undefined;
     yield* forkParked(
       Effect.gen(function* () {

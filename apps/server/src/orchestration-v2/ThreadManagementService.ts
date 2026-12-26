@@ -178,7 +178,13 @@ export function withCreationProvenance(
       return { ...command, ...provenance };
     case "queued-message.promote-to-steer":
     case "queued-run.edit":
+    case "runtime-request.respond":
       return { ...command, byUser: provenance.createdBy === "user" };
+    case "thread.stop":
+    case "run.interrupt": {
+      const { byUserAt: _byUserAt, ...rest } = command;
+      return { ...rest, byUser: provenance.createdBy === "user" };
+    }
     case "delegated_task.request": {
       const { developmentEnvironment: _developmentEnvironment, ...rest } = command;
       return { ...rest, ...provenance };
@@ -651,7 +657,7 @@ export interface ThreadManagementServiceShape {
    * its turn as interrupted. Never kills a process other working threads share.
    */
   readonly forceStopThread: (
-    input: OrchestrationV2ForceStopThreadInput,
+    input: OrchestrationV2ForceStopThreadInput & { readonly byUser?: boolean },
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
   /**
    * Replaces a Claude thread's tool overrides and reloads its session so the next turn resumes
@@ -699,6 +705,7 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
+    readonly byUserAt?: DateTime.Utc | undefined;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -1213,7 +1220,8 @@ const make = Effect.gen(function* () {
     if (
       message === undefined ||
       run === undefined ||
-      (turnItem === null && run.status !== "queued")
+      // The timeline item of a notification names no message, so none is found for it.
+      (turnItem === null && run.status !== "queued" && message.notification === undefined)
     ) {
       return yield* new ThreadManagementDurableRunProjectionError({
         threadId: input.threadId,
@@ -1232,13 +1240,19 @@ const make = Effect.gen(function* () {
       );
     const delivery: ThreadManagementSendResult["delivery"] = restartedAsNextTurn
       ? "restarted"
-      : turnItem === null || turnItem.inputIntent === "queued_turn"
-        ? "queued"
-        : turnItem.inputIntent === "turn_start"
-          ? "started"
-          : mode === "restart"
-            ? "restarted"
-            : "steered";
+      : turnItem === null
+        ? run.status === "queued"
+          ? "queued"
+          : run.userMessageId === message.id
+            ? "started"
+            : "steered"
+        : turnItem.inputIntent === "queued_turn"
+          ? "queued"
+          : turnItem.inputIntent === "turn_start"
+            ? "started"
+            : mode === "restart"
+              ? "restarted"
+              : "steered";
     return { dispatch: dispatched, projection, message, run, turnItem, delivery };
   });
 
@@ -1794,6 +1808,7 @@ const make = Effect.gen(function* () {
                 threadId: input.threadId,
                 runId: run.id,
                 reason: FORCE_STOP_REASON,
+                ...(input.byUser ? { byUser: true } : {}),
               })
             : orchestrator.dispatch({
                 type: "thread.background-work.settle",
@@ -1802,6 +1817,7 @@ const make = Effect.gen(function* () {
                 providerThreadId: providerTurn.providerThreadId,
                 providerTurnId: providerTurn.id,
                 reason: FORCE_STOP_REASON,
+                ...(input.byUser ? { byUser: true } : {}),
               });
       }
       const ownProviderThreadIds = records.providerThreads.flatMap((providerThread) =>
@@ -2308,9 +2324,15 @@ const make = Effect.gen(function* () {
         threadId,
         stopDelegatedTasks: false,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.byUserAt === undefined ? {} : { byUserAt: input.byUserAt }),
       }).pipe(
         Effect.andThen(
-          stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason }),
+          stopDelegatedTasks({
+            threadId,
+            commandId: input.commandId,
+            reason: input.reason,
+            byUserAt: input.byUserAt,
+          }),
         ),
         Effect.catch((error) =>
           Effect.logWarning("Unable to stop a delegated task", {

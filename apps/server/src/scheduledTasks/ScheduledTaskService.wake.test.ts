@@ -1051,24 +1051,34 @@ it.effect("counts a replay that re-arms a spent wake under the cap, but not an i
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("keeps a fired one-time automation that is not a wake", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture;
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      yield* service.upsert(
-        yield* decode({ ...input, schedule: { type: "once", runAt: "1970-01-01T00:01:00Z" } }),
-      );
-      yield* TestClock.adjust("1 minute");
-      yield* f.tick;
-      const sent = yield* Ref.get(f.sends);
-      expect(sent).toHaveLength(1);
-      expect(sent[0]?.origin).toEqual({ kind: "scheduled-task", title: input.title });
-      expect((yield* service.list()).tasks).toEqual([
-        expect.objectContaining({ nextRunAt: null, lastRunStatus: "succeeded" }),
-      ]);
-    }).pipe(Effect.provide(f.layer));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+it.effect.each(["user", "agent"] as const)(
+  "keeps a fired one-time automation that is not a wake, written by the %s",
+  (createdBy) =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.upsert(
+          yield* decode({
+            ...input,
+            createdBy,
+            schedule: { type: "once", runAt: "1970-01-01T00:01:00Z" },
+          }),
+        );
+        yield* TestClock.adjust("1 minute");
+        yield* f.tick;
+        const sent = yield* Ref.get(f.sends);
+        expect(sent).toHaveLength(1);
+        expect(sent[0]?.origin).toEqual({
+          kind: "scheduled-task",
+          title: input.title,
+          ...(createdBy === "agent" ? { writtenBy: "agent" } : {}),
+        });
+        expect((yield* service.list()).tasks).toEqual([
+          expect.objectContaining({ nextRunAt: null, lastRunStatus: "succeeded" }),
+        ]);
+      }).pipe(Effect.provide(f.layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect.each([false, true])("check-ins skip unchanged state unless alwaysRun=%s", (alwaysRun) =>

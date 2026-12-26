@@ -89,7 +89,10 @@ export function initiativeSection<T extends Parameters<typeof initiativeGoals>[3
             ? "Queued or waiting"
             : members.length > 0
               ? "Idle"
-              : "No threads linked";
+              : // Members are those of open goals; a finished goal can still have threads.
+                rows.length > 0 && counts.open === 0
+                ? null
+                : "No threads linked";
   return {
     key: initiativeKey(environmentId, initiative),
     initiative,

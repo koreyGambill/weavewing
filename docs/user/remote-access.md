@@ -522,6 +522,8 @@ an address you trust: the code is sent there.
   answers.
   When a server on this computer gives up its own access to another machine, the
   app asks first, because getting it back needs approval on that machine, or SSH.
+- If a linked machine was set up anew and so counts as a new one, link it again. Until then its
+  agents' messages arrive without a sender, and threads cannot move over the link.
 - Once the other machine refuses the link, after a removal, its square shows it
   as refused, even though that machine still answers.
 - A link stays signed in while its agents use it, and expires after 30 days

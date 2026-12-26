@@ -20,6 +20,7 @@ export default Effect.gen(function* () {
       SELECT stream_id FROM orchestration_events
       WHERE aggregate_kind = 'project'
         AND event_type = 'project.meta-updated'
+        AND json_valid(payload_json)
         AND json_type(payload_json, '$.title') = 'text'
     )
   `;

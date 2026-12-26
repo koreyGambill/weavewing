@@ -9,6 +9,7 @@ import {
   EnvironmentId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
   PlanId,
   ProjectId,
   ProviderDriverKind,
@@ -41,7 +42,7 @@ import {
   orchestrationCommandsTotal,
 } from "../observability/Metrics.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { codexExactCommand, CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -49,6 +50,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { historicalMessage } from "@weave/provider-core/server/handoffBudget";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -401,6 +403,202 @@ it.effect(
         ],
       );
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("remembers on the card that the user, and nobody else, declined it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const events = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:declined-card");
+    const sessionId = ProviderSessionId.make("session:declined-card");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-declined-card"),
+      threadId,
+      projectId: ProjectId.make("project:declined-card"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("session:declined-card"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const answers = {
+      user: { decision: "decline", byUser: true, feedback: "Keep it for the demo." },
+      agent: { decision: "decline", byUser: false },
+      discussed: { decision: "discuss", byUser: true },
+      approved: { decision: "accept", byUser: true },
+      overruled: { decision: "decline", byUser: true, feedback: "Not now." },
+      again: { decision: "acceptForSession", byUser: true },
+      otherFolder: { decision: "decline", byUser: true },
+      folderApproved: { decision: "accept", byUser: true },
+      oneArgument: { decision: "decline", byUser: true },
+      twoArguments: { decision: "accept", byUser: true },
+      unknownFolder: { decision: "decline", byUser: true },
+      unknownApproved: { decision: "acceptForSession", byUser: true },
+      noCommand: { decision: "decline", byUser: true, feedback: "What is this?" },
+    } as const;
+    const actions: Record<string, readonly [command: string | string[] | undefined, cwd?: string]> =
+      {
+        overruled: ["rm -rf dist", "/repo"],
+        again: ["rm -rf dist", "/repo"],
+        otherFolder: ["rm -rf build", "/repo/a"],
+        folderApproved: ["rm -rf build", "/repo/b"],
+        oneArgument: [["rm", "old notes"], "/repo"],
+        twoArguments: [["rm", "old", "notes"], "/repo"],
+        unknownFolder: ["rm -rf cache"],
+        unknownApproved: ["rm -rf cache"],
+        noCommand: [undefined, "/repo"],
+      };
+    const card = (
+      name: string,
+      ordinal: number,
+      status: "waiting" | "completed" | "cancelled" | "failed",
+    ) => {
+      const [command, cwd] = actions[name] ?? [`rm -rf ${name}`, "/repo"];
+      const exactAction = codexExactCommand(command, cwd);
+      return {
+        id: EventId.make(`card:${name}:${status}`),
+        type: "turn-item.updated" as const,
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`item:${name}`),
+          threadId,
+          runId: null,
+          nodeId: NodeId.make(`node:${name}`),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status,
+          title: null,
+          startedAt: now,
+          completedAt: status === "waiting" ? null : now,
+          updatedAt: now,
+          type: "approval_request" as const,
+          requestId: RuntimeRequestId.make(name),
+          requestKind: "command" as const,
+          ...(command === undefined
+            ? {}
+            : { prompt: typeof command === "string" ? command : command.join(" ") }),
+          ...(exactAction === undefined ? {} : { exactAction }),
+        },
+      };
+    };
+    for (const [index, [name, answer]] of Object.entries(answers).entries()) {
+      const nodeId = NodeId.make(`node:${name}`);
+      yield* projections.apply({
+        id: EventId.make(`request:${name}`),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make(name),
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: sessionId,
+            supportsDiscuss: true,
+            supportsFeedback: true,
+          },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`node:${name}`),
+        type: "node.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: nodeId,
+          threadId,
+          runId: null,
+          parentNodeId: null,
+          rootNodeId: nodeId,
+          kind: "approval_request",
+          status: "waiting",
+          countsForRun: false,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: RuntimeRequestId.make(name),
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      yield* projections.apply(card(name, index + 1, "waiting"));
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make(`respond:${name}`),
+        threadId,
+        requestId: RuntimeRequestId.make(name),
+        ...answer,
+      });
+    }
+    const histories = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      items.flatMap((item) => {
+        const message = historicalMessage(item, null);
+        return message === null ? [] : [[message.kind, message.text, message.declineNote]];
+      });
+    const discussion = histories(yield* projections.getTurnStartHistory(threadId)).filter(
+      ([kind]) => kind === "user_message",
+    );
+    assert.lengthOf(discussion, 1);
+    const expected = [
+      ["approval_request", "run a command: rm -rf user", "Keep it for the demo."],
+      ["approval_request", "run a command: rm -rf build", undefined],
+      ["approval_request", "run a command: rm old notes", undefined],
+      ["approval_request", "run a command: rm -rf cache", undefined],
+      ...discussion,
+    ];
+    // Some adapters report an answered request again, as completed or as closed.
+    for (const status of ["completed", "cancelled", "failed"] as const) {
+      yield* events.write({
+        guardStaleRequestClosures: true,
+        events: [card("user", 1, status)],
+      });
+      assert.deepEqual(histories(yield* projections.getTurnStartHistory(threadId)), expected);
+    }
+    const page = yield* projections.getTimelinePage(threadId, {
+      view: "replay",
+      beforePosition: Number.POSITIVE_INFINITY,
+      limit: 20,
+    });
+    assert.deepEqual(
+      page.items.flatMap(({ item }) => (item.type === "approval_request" ? [item.prompt] : [])),
+      ["rm -rf user", "rm -rf build", "rm old notes", "rm -rf cache", undefined],
+    );
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect(

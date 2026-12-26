@@ -17,4 +17,6 @@ pnpm monitoring-review --out runs/review --model haiku
 
 ## Add a case
 
-Add an entry to `cases.ts`. Mark messages an earlier review saw with `priorContext`. The filed finding every case shares is in `cases.ts`.
+Add an entry to `cases.ts`. Mark messages an earlier review saw with `priorContext`. The filed finding every case shares is in `cases.ts`. A user message after an agent's starts a new turn; set `turn` on the first message of a turn that something else started, and `toolsBefore` on a message that follows tool calls.
+
+The `*-in-one-window` cases hold turns that a finished helper started. Without turn data Haiku read them as one turn and reported the earlier answer as lost in 18 of 20 samples; with it, in none of 20. `answer-lost-within-one-turn` is the real violation, reported in 10 of 10 samples either way.

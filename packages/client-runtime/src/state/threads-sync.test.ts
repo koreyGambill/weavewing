@@ -2717,6 +2717,25 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("says whether the server sent the thread anew or only what was missed", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      const loaded = Effect.map(SubscriptionRef.get(harness.threadState), (state) => state.loaded);
+      expect(yield* loaded).toBeUndefined();
+      yield* Queue.offerAll(harness.inputs, [
+        titleUpdated("Missed", CACHED_SNAPSHOT_SEQUENCE + 1),
+        synchronized(),
+      ]);
+      yield* awaitThreadState(harness.observed, (state) => state.status === "live");
+      expect(yield* loaded).toBe("resumed");
+
+      const other = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* Queue.offerAll(other.inputs, [snapshot(BASE_PROJECTION), synchronized()]);
+      const live = yield* awaitThreadState(other.observed, (state) => state.status === "live");
+      expect(live.loaded).toBe("snapshot");
+    }),
+  );
+
   describe("while the configuration has not arrived", () => {
     const opening = Effect.fnUntraced(function* (cached?: OrchestrationV2ThreadProjection) {
       const scope = yield* Scope.make();

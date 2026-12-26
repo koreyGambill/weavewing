@@ -21,6 +21,8 @@ export default Effect.gen(function* () {
         AND event_type = 'thread.settled'
         AND actor_kind = 'client'
         AND application_event_version = 1
+        AND json_valid(payload_json)
+        AND json_valid(metadata_json)
         AND json_type(payload_json, '$.settledAt') = 'text'
         AND json_extract(payload_json, '$.settledAt') = occurred_at
         AND json_extract(metadata_json, '$.origin.appVersion') IN ('0.0.35', '0.0.36', '0.0.37', '0.0.38')
@@ -135,6 +137,7 @@ export default Effect.gen(function* () {
         FROM orchestration_events INDEXED BY idx_orch_events_stream_sequence
         WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}
           AND application_event_version = 1 AND sequence > ${afterSequence}
+          AND json_valid(payload_json)
           AND event_type IN (
             'thread.created', 'thread.turn-start-requested', 'thread.session-set',
             'thread.message-sent', 'thread.turn-interrupt-requested',
@@ -265,6 +268,7 @@ export default Effect.gen(function* () {
         SET payload_json = json_set(payload_json, '$.settledAt',
           COALESCE(${repair.activityAt}, json_extract(payload_json, '$.createdAt')))
         WHERE thread_id = ${threadId}
+          AND json_valid(payload_json)
           AND json_extract(payload_json, '$.settledOverride') = 'settled'
           AND json_extract(payload_json, '$.settledAt') = ${repair.occurredAt}
       `;
@@ -276,6 +280,7 @@ export default Effect.gen(function* () {
             json_extract(payload_json, '$.settledAt')))
         WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}
           AND application_event_version = 2
+          AND json_valid(payload_json)
           AND json_extract(payload_json, '$.settledOverride') = 'settled'
           AND json_extract(payload_json, '$.settledAt') = ${repair.occurredAt}
       `;

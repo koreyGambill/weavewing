@@ -76,8 +76,12 @@ interface WaitingToolState {
   readonly tab: WaitingTab;
   /** The row open under itself, by row key; one at a time. */
   readonly openKey: string | null;
-  /** In a design group's row, the choice it opened on, when a caller named one. */
-  readonly openChoice: { readonly rowKey: string; readonly questionId: string } | null;
+  /** The question a caller named, which can be a choice in a design group's row or no longer wait. */
+  readonly openChoice: {
+    readonly rowKey: string;
+    readonly questionId: string;
+    readonly thread: ScopedThreadRef;
+  } | null;
   /** A thread whose first question opens once the list has it, from an indicator elsewhere. */
   readonly focusThreadKey: string | null;
   /** Every-thread lists include snoozed threads' rows; off, they wait until the thread wakes. */
@@ -96,8 +100,8 @@ export const useWaitingToolStore = create<WaitingToolState>(() => ({
 /**
  * Lands the Waiting tool on `thread`'s first question, as an indicator for that thread asks, or on
  * `row` when the caller names one, or on `tab` with no row open. The tool lists that thread: as
- * `current` when it will be attached to it, else as a picked thread. A named row the list does not
- * show falls back to the thread's first question.
+ * `current` when it will be attached to it, else as a picked thread. A named question opens itself
+ * or nothing: the tool says so when it no longer waits.
  */
 export function focusWaitingThread(
   thread: ScopedThreadRef,
@@ -112,9 +116,12 @@ export function focusWaitingThread(
     tab: target.tab,
     openKey: row?.key ?? null,
     openChoice:
-      row?.questionId === undefined ? null : { rowKey: row.key, questionId: row.questionId },
+      row?.questionId === undefined
+        ? null
+        : { rowKey: row.key, questionId: row.questionId, thread },
     // Only Questions opens a thread's first row by itself; another tab would hold it open unseen.
-    focusThreadKey: target.tab === "questions" ? scopedThreadKey(thread) : null,
+    focusThreadKey:
+      target.tab === "questions" && row?.questionId === undefined ? scopedThreadKey(thread) : null,
   });
 }
 

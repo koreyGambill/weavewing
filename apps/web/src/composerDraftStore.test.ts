@@ -88,6 +88,7 @@ import {
   deriveEffectiveComposerModelState,
   checkoutPullRequestUrlToLink,
   clearComposerDraftsEnvironment,
+  countUnsentDrafts,
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
   finalizePromotedDraftThreadByRef,
@@ -1285,7 +1286,13 @@ describe("composerDraftStore project draft thread mapping", () => {
         ]),
       });
 
+      // The new thread's draft and the thread's are one, and an untouched one does not count.
+      store.setPrompt(scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("untouched")), " ");
+      expect(countUnsentDrafts(TEST_ENVIRONMENT_ID)).toBe(1);
+      expect(countUnsentDrafts(OTHER_TEST_ENVIRONMENT_ID)).toBe(1);
       clearComposerDraftsEnvironment(TEST_ENVIRONMENT_ID);
+      expect(countUnsentDrafts(TEST_ENVIRONMENT_ID)).toBe(0);
+      expect(countUnsentDrafts(OTHER_TEST_ENVIRONMENT_ID)).toBe(1);
 
       const next = useComposerDraftStore.getState();
       expect([...next.rewindingThreadKeys]).toEqual([
