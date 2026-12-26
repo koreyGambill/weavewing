@@ -36,6 +36,15 @@ export interface CommandScopeOptions {
   readonly observe?: (event: KeyboardEvent, consumed: boolean) => void;
 }
 
+let leaderWaiting = false;
+const leaderWaitingListeners = new Set<() => void>();
+/** Whether the leader key was pressed and the key after it has not come yet. */
+export const isLeaderWaiting = () => leaderWaiting;
+export function subscribeLeaderWaiting(listener: () => void): () => void {
+  leaderWaitingListeners.add(listener);
+  return () => leaderWaitingListeners.delete(listener);
+}
+
 const leaderEvents = new WeakSet<KeyboardEvent>();
 export const isLeaderSequenceEvent = (event: KeyboardEvent) => leaderEvents.has(event);
 const leader = createLeaderHandler({
@@ -43,7 +52,10 @@ const leader = createLeaderHandler({
     captureScopes.findLast((scope) => scope.options.keybindings)?.options.keybindings?.() ??
     appAtomRegistry.get(primaryServerKeybindingsAtom),
   platform: () => navigator.platform,
-  changed: () => {},
+  changed: (active) => {
+    leaderWaiting = active;
+    for (const listener of leaderWaitingListeners) listener();
+  },
 });
 
 interface CommandScope {
