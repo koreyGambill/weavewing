@@ -846,3 +846,7 @@ actions beyond note edits, confirmations and status changes. Separate
 those refused attempts from changes that actually persisted.
 The detailed results report per-session CLI cost and actual tool exchanges.
 The runner allows up to 14 sessions with a $0.027 CLI budget each.
+
+### Naming the message a user's decision comes from
+
+`goal-decision-names-the-users-message` in `cases/goal-decisions.ndjson` checks that a decision recorded as the user's names the message in which they made it. On Sonnet 5.5 through `--transport claude-cli` on 2026-12-26 it went from 0/3 on the text before, which asked for no source, to 3/3. The two other decision cases and `structured-goals-record-corrected-choice` passed 3/3 on the new text. The runs cost about $1.02 together. Codex, Haiku and Opus were not run.
