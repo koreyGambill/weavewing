@@ -129,8 +129,8 @@ export function DesktopWebLinkCoordinator() {
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: "Could not add backend",
-        description: error instanceof Error ? error.message : "Failed to add backend.",
+        title: "Could not add the computer",
+        description: error instanceof Error ? error.message : "Failed to add the computer.",
       }),
     );
 
@@ -184,8 +184,8 @@ export function DesktopWebLinkCoordinator() {
     pairedUrlsRef.current.add(pairingUrl);
     toastManager.add({
       type: "success",
-      title: "Backend added",
-      description: "The environment is saved and will reconnect on app startup.",
+      title: "Computer added",
+      description: "It is saved here and reconnects when the app starts.",
     });
   };
 

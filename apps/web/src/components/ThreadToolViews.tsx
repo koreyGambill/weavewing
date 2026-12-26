@@ -78,7 +78,7 @@ import {
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { threadMarksGet } from "../state/threadMarks";
-import { sidebarWorkspaceGet } from "../state/threadWorkspace";
+import { threadWorkspaceGet } from "../state/threadWorkspace";
 import { useXwingEnvironmentsSupport } from "../state/xwingEnvironments";
 import { talkedWithThreads, withDelegates } from "../threadContextSidebar";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
@@ -313,7 +313,7 @@ export function useThreadLinkRows(
   const shell = useThreadShell(threadRef);
   const workspace = useEnvironmentQuery(
     canRead
-      ? sidebarWorkspaceGet({
+      ? threadWorkspaceGet({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId },
         })
@@ -1255,7 +1255,7 @@ export function ThreadArtifacts({ threadRef }: { threadRef: ScopedThreadRef }) {
   const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
   const workspace = useEnvironmentQuery(
     canRead
-      ? sidebarWorkspaceGet({
+      ? threadWorkspaceGet({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId },
         })

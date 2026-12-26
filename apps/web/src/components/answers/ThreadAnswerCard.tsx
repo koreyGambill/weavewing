@@ -192,7 +192,9 @@ export function ThreadAnswerReply({
         </Tooltip>
       </p>
       {askedMessage ? (
-        <AskedMessagePreview message={askedMessage} threadRef={threadRef} cwd={cwd} />
+        <div className="max-h-80 overflow-y-auto">
+          <AskedMessagePreview message={askedMessage} threadRef={threadRef} cwd={cwd} />
+        </div>
       ) : (
         <p className="text-sm whitespace-pre-wrap wrap-break-word">
           {markdownPlainText(ask.question) || "Tracked question"}

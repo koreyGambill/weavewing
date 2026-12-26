@@ -161,6 +161,7 @@ export function createPageScrollController({
   const state = {
     activeKey: null as PageScrollKey | null,
     discreteAnimationFrame: 0,
+    discreteTargetScrollTop: 0,
     holdDelayTimeout: 0,
     holdAnimationFrame: 0,
     holdStartTime: 0,
@@ -218,9 +219,11 @@ export function createPageScrollController({
 
     const startScrollTop = container.scrollTop;
     const startTime = env.now();
+    state.discreteTargetScrollTop = startScrollTop + deltaY;
 
     const step = (now: number) => {
-      const progress = Math.min(1, (now - startTime) / PAGE_SCROLL_ANIMATION_MS);
+      // A frame is stamped with the time it began, which can be before the key press.
+      const progress = Math.min(1, Math.max(0, now - startTime) / PAGE_SCROLL_ANIMATION_MS);
       container.scrollTop = startScrollTop + deltaY * easeInOut(progress);
 
       if (progress < 1) {
@@ -235,6 +238,8 @@ export function createPageScrollController({
   };
 
   const startHoldScroll = (key: PageScrollKey, container: PageScrollContainer) => {
+    // Slow frames leave the first page unfinished; holding continues from its end.
+    if (state.discreteAnimationFrame !== 0) container.scrollTop = state.discreteTargetScrollTop;
     cancelDiscreteAnimation();
     state.holdActive = true;
     state.holdStartTime = env.now();
@@ -246,8 +251,8 @@ export function createPageScrollController({
         return;
       }
 
-      const deltaMs = now - state.lastFrameTime;
-      state.lastFrameTime = now;
+      const deltaMs = Math.max(0, now - state.lastFrameTime);
+      state.lastFrameTime = Math.max(now, state.lastFrameTime);
 
       const velocityPxPerMs = getPageScrollVelocityPxPerMs({
         holdElapsedMs: now - state.holdStartTime,

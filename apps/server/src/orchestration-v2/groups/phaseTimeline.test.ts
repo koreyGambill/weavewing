@@ -737,6 +737,14 @@ describe("goalPhases", () => {
       }).map(({ answer }) => answer?.text),
       ["Choice 2", "Green\nA dark one"],
     );
+    // An unanswered question says nothing, so the decision that names it still shows.
+    assert.deepEqual(
+      phases({
+        goal: { ...goal, decisions: [decision(1, "Q1")] },
+        answers: [{ thread: ref("a"), question: { ...question, state: "open" } }],
+      }).map(({ answer }) => answer?.text),
+      ["Choice 1"],
+    );
   });
 
   it("finds the pictures an agent showed in its last message and leaves them out of its words", () => {

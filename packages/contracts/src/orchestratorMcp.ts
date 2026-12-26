@@ -3,6 +3,7 @@ import {
   GoalCheckRecordInput,
   GoalDecisionId,
   GoalDecisionInput,
+  GoalDecisionSource,
   GoalEvidenceReport,
   GoalFindingState,
   GoalReviewId,
@@ -942,7 +943,16 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("record_decision"),
     decisionId: GoalDecisionId,
     expectedVersion: NonNegativeInt,
-    decision: GoalDecisionInput,
+    decision: GoalDecisionInput.mapFields((fields) => ({
+      ...fields,
+      source: Schema.optionalKey(
+        GoalDecisionSource.mapFields((source) => ({
+          ...source,
+          environmentId: Schema.optionalKey(EnvironmentId),
+          threadId: Schema.optionalKey(ThreadId),
+        })),
+      ),
+    })),
   }),
   Schema.Struct({
     ...GroupUpdateFields,
