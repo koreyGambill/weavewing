@@ -304,7 +304,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           creationSource: "mcp",
           ...(linkOrigin === undefined ? {} : { linkOrigin }),
           // Kept only alongside linkOrigin: thread.create drops it otherwise.
-          ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+          ...(input.delegatedFrom !== undefined &&
+          McpInvocationContext.clientSpeaksFor(scope.client, input.delegatedFrom.environmentId)
+            ? { delegatedFrom: input.delegatedFrom }
+            : {}),
         }).pipe(
           Effect.mapError((error) => {
             if (error._tag === "AttachmentClaimError") {

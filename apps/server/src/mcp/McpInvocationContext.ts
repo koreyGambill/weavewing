@@ -98,6 +98,18 @@ export interface McpClientCaller {
 }
 
 /**
+ * Whether what this client sends may name a thread in `environmentId`: only a linked
+ * environment, and only for itself. A link whose session records no environment, made by a
+ * version that declared none, is believed.
+ */
+export const clientSpeaksFor = (
+  client: McpClientCaller | undefined,
+  environmentId: EnvironmentId,
+): boolean =>
+  client?.linked === true &&
+  (client.peerEnvironmentId === undefined || client.peerEnvironmentId === environmentId);
+
+/**
  * `Weave-Mode-Limit: <runtimeMode>/<interactionMode>` lets an OAuth client cap
  * a request below what it was approved with: another environment passes on
  * the limits of the agent it calls for. It can only narrow (see
@@ -108,7 +120,7 @@ export const MODE_LIMIT_HEADER = "weave-mode-limit";
 /**
  * `Weave-Sender-Thread: <environmentId>/<threadId>/<title>`, each URI-encoded: the
  * thread another environment makes a request for, so what it sends here can name
- * it. Read only from a linked client.
+ * it. Read only from a linked client, and only when it names the environment that linked.
  */
 export const SENDER_THREAD_HEADER = "weave-sender-thread";
 

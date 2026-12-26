@@ -184,6 +184,13 @@ Unlinking on the linking side only forgets the token.
 - **All callers on one side share the link's single session on the other**,
   so idempotency keys are hashed with the caller's namespace before they
   leave. Without that, two agents reusing a key would collide on the far side.
+- **A link names only its own threads as a sender or parent.** The receiving side
+  compares the environment in `Weave-Sender-Thread`, a sent message's `origin`
+  and a launch's `delegatedFrom` with the one the session recorded at linking.
+  On a mismatch the claim is dropped: the message shows the paired
+  environment's thread if the header names one, otherwise no sender, and a
+  handoff is refused. A session that records no environment, from an older
+  version, is believed. The recorded id is itself the linking side's declaration.
 - **A forwarded wait is split into calls of at most 50 s**, because the
   receiving `/mcp` sends nothing while a wait is open and proxies in front of
   it, such as Cloudflare's edge, drop idle requests after about 100 s.

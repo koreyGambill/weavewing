@@ -41,6 +41,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type TurnOrigin,
   ThreadWorkspaceError,
   XwingEnvironmentId,
   type OrchestrationV2ServerCommand,
@@ -5782,23 +5783,30 @@ describe("OrchestratorMcpService thread lookup", () => {
         threadId: ThreadId.make("thread:orc"),
         title: "orc lead",
       };
-      const linked = (senderThread?: typeof sender): McpInvocationScope => ({
+      const linked = (
+        senderThread?: typeof sender,
+        peerEnvironmentId?: EnvironmentId,
+      ): McpInvocationScope => ({
         ...client,
         client: {
           sessionId: "link-a",
           label: "A",
           access: "full-access",
           linked: true,
+          peerEnvironmentId,
           ...(senderThread === undefined ? {} : { senderThread }),
         },
       });
-      const sendAs = (scope: McpInvocationScope) =>
+      const sendAs = (
+        scope: McpInvocationScope,
+        origin?: Extract<TurnOrigin, { readonly kind: "thread" }>,
+      ) =>
         Effect.gen(function* () {
           const inputs: Array<ThreadManagementService.ThreadManagementSendInput> = [];
           const sent = yield* Ref.make(0);
           yield* Effect.gen(function* () {
             const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-            yield* mcp.sendToThread(scope, { threadId: target.id, message: "hello" });
+            yield* mcp.sendToThread(scope, { threadId: target.id, message: "hello", origin });
           }).pipe(
             Effect.provide(
               service([target], sent, {
@@ -5820,6 +5828,30 @@ describe("OrchestratorMcpService thread lookup", () => {
       assert.deepStrictEqual(fromLink?.linkedSender, sender);
       assert.isUndefined(fromLink?.senderThreadId);
       assert.isUndefined((yield* sendAs(linked()))?.linkedSender);
+
+      const named = {
+        ...sender,
+        kind: "thread" as const,
+        event: "reply" as const,
+        replyToMessageId: MessageId.make("message:asked"),
+      };
+      const unknown = { kind: "system" as const, event: "agent API" };
+      // Its own thread, whether or not the session records which environment linked.
+      assert.deepEqual((yield* sendAs(linked(sender, sender.environmentId), named))?.origin, named);
+      assert.deepEqual((yield* sendAs(linked(sender), named))?.origin, named);
+      // A third environment's thread: the paired one is named instead, or nobody.
+      const third = { ...named, environmentId: EnvironmentId.make("environment:third") };
+      assert.deepEqual((yield* sendAs(linked(sender, sender.environmentId), third))?.origin, {
+        ...sender,
+        kind: "thread",
+        event: "message",
+      });
+      assert.deepEqual(
+        (yield* sendAs(linked(undefined, sender.environmentId), third))?.origin,
+        unknown,
+      );
+      // An outside client has no thread to name.
+      assert.deepEqual((yield* sendAs(client, named))?.origin, unknown);
     }),
   );
 

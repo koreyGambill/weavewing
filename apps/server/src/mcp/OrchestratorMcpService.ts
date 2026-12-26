@@ -194,6 +194,7 @@ import * as DevelopmentEnvironments from "../developmentEnvironments/Development
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import {
   clientModeCeiling,
+  clientSpeaksFor,
   type McpInvocationScope,
   type McpThreadInvocationScope,
   requireThreadScope,
@@ -5591,9 +5592,13 @@ const make = Effect.gen(function* () {
         automation.admitSend({ callerThreadId: id, targetThreadId: input.threadId }),
       );
       yield* assertTargetWithinLimits(limits, target.thread);
+      const claimedOrigin =
+        input.origin !== undefined && clientSpeaksFor(scope.client, input.origin.environmentId)
+          ? input.origin
+          : undefined;
       const replyToMessageId =
         input.replyTo === undefined && parent === undefined
-          ? input.origin?.replyToMessageId
+          ? claimedOrigin?.replyToMessageId
           : yield* resolveThreadReplyTo(threadManagement, scope.thread?.threadId, input.replyTo);
 
       const mode = input.mode ?? "auto";
@@ -5635,7 +5640,7 @@ const make = Effect.gen(function* () {
         .sendToThread({
           origin:
             parent === undefined
-              ? (input.origin ??
+              ? (claimedOrigin ??
                 (scope.client?.senderThread === undefined
                   ? { kind: "system", event: "agent API" }
                   : // A linked environment without structured origins still names its sending thread.
