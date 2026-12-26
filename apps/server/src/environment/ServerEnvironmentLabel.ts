@@ -2,12 +2,21 @@ import * as HostProcess from "@weave/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ProcessRunner from "../processRunner.ts";
 
 /** A file in the state directory that says its database was copied from another server's. */
 export const TEST_COPY_MARKER = "test-copy";
+
+export const isTestCopy = Effect.fn("isTestCopy")(function* (stateDir: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fileSystem
+    .exists(path.join(stateDir, TEST_COPY_MARKER))
+    .pipe(Effect.orElseSucceed(() => false));
+});
 
 interface ResolveServerEnvironmentLabelInput {
   readonly cwdBaseName: string;
