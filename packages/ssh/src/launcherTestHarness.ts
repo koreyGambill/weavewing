@@ -74,6 +74,7 @@ export function runLauncher(
   script: string,
   options: {
     readonly marker?: unknown;
+    readonly refreshMarkerAt?: number;
     readonly archive?: boolean;
     readonly clearMarkerOnReady?: boolean;
     readonly recordedKind?: "managed" | "external";
@@ -176,6 +177,9 @@ esac`,
       "sleep",
       `awk -v seconds="$1" '{ printf "%.0f", $1 + seconds * 1000 }' "$HOME/clock" > "$HOME/clock.next"
 mv "$HOME/clock.next" "$HOME/clock"
+if [ -n "$TEST_REFRESH_MARKER_AT" ] && [ "$(cat "$HOME/clock")" -eq "$TEST_REFRESH_MARKER_AT" ]; then
+  printf '{"startedAt":%s,"expiresAt":%s}' "$TEST_REFRESH_MARKER_AT" "$((TEST_REFRESH_MARKER_AT + 60000))" > "$HOME/.weave/runtime/desktop-update-in-progress"
+fi
 if [ "$TEST_CLEAR_MARKER" = 1 ] && [ "$(cat "$HOME/clock")" -ge "$TEST_READY_AT" ]; then
   rm -f "$HOME/.weave/runtime/desktop-update-in-progress"
 fi
@@ -289,6 +293,7 @@ ${script}`,
         PATH: `${bin}:/usr/bin:/bin`,
         TEST_REAL_NODE: process.execPath,
         TEST_CLEAR_MARKER: options.clearMarkerOnReady ? "1" : "0",
+        TEST_REFRESH_MARKER_AT: String(options.refreshMarkerAt ?? ""),
         TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
         TEST_SERVER_PID: String(process.pid),
         TEST_FOREIGN_OWNER: options.foreignOwner ?? "",

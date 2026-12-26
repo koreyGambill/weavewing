@@ -17,7 +17,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
 import { pollSettledQuery } from "./poll-settled-query";
 import { useReadScopedQuery } from "./read-scoped-query";
-import { refreshThreadQuestions } from "./thread-questions";
+import { refreshThreadQuestions, rememberThreadWorkspace } from "./thread-questions";
 
 /** One thread's checklist at a revision: every item, open or closed, in list order. */
 export interface ThreadChecklist {
@@ -65,6 +65,7 @@ export function refreshThreadChecklist(registry: AtomRegistry.AtomRegistry, ref:
 export const updateThreadChecklist = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "mobile:thread-checklist:update",
   tag: WS_METHODS.threadListUpdate,
+  onSuccess: rememberThreadWorkspace,
   // A refused write, such as one on a stale revision, refetches too, so the next press can land.
   onSettled: (target, registry) =>
     Effect.sync(() =>
