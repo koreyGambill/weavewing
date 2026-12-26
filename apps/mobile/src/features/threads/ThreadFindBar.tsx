@@ -128,7 +128,11 @@ function OpenThreadFind({
           ? "…"
           : formatThreadFindCount(counted.activeIndex, counted.totalMatches);
   const cannotStep = counted === null || counted.totalMatches === 0;
-  const step = (delta: number) => stepThreadFind(threadKey, delta, answer?.match ?? null);
+  const step = (delta: number) => {
+    // Whoever steps reads now, and the keyboard leaves little of the thread to see.
+    inputRef.current?.blur();
+    stepThreadFind(threadKey, delta, answer?.match ?? null);
+  };
 
   return (
     <View className="absolute inset-x-3 z-[90] gap-1" style={{ top: top + 6 }}>

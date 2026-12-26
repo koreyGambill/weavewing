@@ -3332,6 +3332,7 @@ function DisclosureRow(props: {
   );
 }
 
+const FIND_BAR_CLEARANCE = 80;
 const THREAD_FEED_MAINTAIN_SCROLL_AT_END = {
   animated: false,
   on: { dataChange: true, itemLayout: true, layout: true },
@@ -3994,7 +3995,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const list = listRef.current;
     if (!list) return undefined;
     const positioning =
-      index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+      index === -1
+        ? undefined
+        : list.scrollToIndex({
+            index,
+            animated: false,
+            // With a keyboard open a fifth of the way down can lie under the search bar.
+            ...(foundEntryId === null
+              ? { viewPosition: 0.2 }
+              : { viewPosition: 0, viewOffset: FIND_BAR_CLEARANCE }),
+          });
     return Promise.resolve(positioning).then(() => list);
   });
   const finishJump = useEffectEvent((list: LegendListRef) => {
@@ -4318,7 +4328,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             <View
               pointerEvents="none"
               testID="thread-find-match"
-              className="absolute inset-y-1 left-1 w-1 rounded-full bg-primary"
+              className="absolute inset-y-1 -left-2 w-1 rounded-full bg-primary"
             />
           ) : null}
           {renderFeedEntry(info, {
