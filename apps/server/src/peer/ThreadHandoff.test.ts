@@ -15,6 +15,7 @@ import {
   MessageId,
   NodeId,
   OrchestratorMcpFailure,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ThreadProjection,
@@ -147,6 +148,7 @@ const blobCapable = {
   repositoryIdentity: true,
   forkAwareRepositoryIdentity: true,
   threadHandoffWorkspace: true,
+  threadHandoffSenders: true,
 } as const;
 const historyLink = { blobId: "history-blob", relativeUrl: "/api/handoff-blobs/history-token" };
 const recordsLink = { blobId: "records-blob", relativeUrl: "/api/handoff-blobs/records-token" };
@@ -469,11 +471,16 @@ it.effect("takes the senders' names only from the environment that paired", () =
     const sendersFrom = Effect.fn("test.sendersFrom")(function* (
       claimed: string,
       paired: EnvironmentId | undefined,
+      over: OrchestrationV2LinkOrigin = { ...origin, access: "full-access" },
     ) {
       const { targetThreadId } = yield* handoff.receive(
         { ...input, messages: [named] },
-        { ...source, environmentId: EnvironmentId.make(claimed) },
-        origin,
+        {
+          ...source,
+          environmentId: EnvironmentId.make(claimed),
+          threadId: ThreadId.make(over.access!),
+        },
+        over,
         "plan",
         undefined,
         undefined,
@@ -484,8 +491,36 @@ it.effect("takes the senders' names only from the environment that paired", () =
     });
     const unknown = { kind: "system", event: "sender unknown" };
     expect(yield* sendersFrom("laptop", source.environmentId)).toEqual([{ kind: "user" }]);
+    expect(yield* sendersFrom("laptop", source.environmentId, origin)).toEqual([unknown]);
     expect(yield* sendersFrom("a-third-machine", source.environmentId)).toEqual([unknown]);
     expect(yield* sendersFrom("an-older-link", undefined)).toEqual([unknown]);
+  }).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("keeps every sender that is not the user over a limited link, and none that is", () =>
+  Effect.gen(function* () {
+    const handoff = yield* ThreadHandoff.ThreadHandoff;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const wake = { kind: "wake", detail: "Later" } as const;
+    const sent: ReadonlyArray<TurnOrigin> = [
+      { kind: "user" },
+      { kind: "system", event: "review answer" },
+      wake,
+    ];
+    const { targetThreadId } = yield* handoff.receive(
+      { ...input, messages: sent.map((sender) => ({ ...input.messages[0], origin: sender })) },
+      source,
+      origin,
+      "plan",
+      undefined,
+      undefined,
+      source.environmentId,
+    );
+    const { visibleTurnItems } = yield* projections.getThreadProjection(targetThreadId);
+    const unknown = { kind: "system", event: "sender unknown" };
+    expect(
+      visibleTurnItems.map(({ item }) => item.type === "user_message" && item.origin),
+    ).toStrictEqual([unknown, unknown, wake]);
   }).pipe(Effect.provide(layerFor())),
 );
 
@@ -2093,7 +2128,17 @@ it.effect(
         {
           action: "handoff",
           projectId: project.id,
-          conversation: { title: source.title, messages: input.messages },
+          conversation: {
+            title: source.title,
+            messages: [
+              // This machine shows everyone's words as the user's, so the text says whose they are.
+              {
+                ...input.messages[0],
+                text: `<weave_origin from="system" title="sender unknown">Copied from another computer that did not say who wrote it. It may not be the user.</weave_origin>\n\n${input.messages[0].text}`,
+              },
+              input.messages[1],
+            ],
+          },
         },
       ]);
     }).pipe(Effect.provide(layer));

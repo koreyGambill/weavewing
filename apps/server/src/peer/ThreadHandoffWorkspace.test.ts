@@ -144,6 +144,7 @@ const nativeDrivers = [ProviderDriverKind.make("claudeAgent"), ProviderDriverKin
 const laptop = descriptorOf("laptop", "Laptop", { threadHandoffWorkspace: true });
 const workspaceCapable = descriptorOf("box", "Box", {
   threadHandoffWorkspace: true,
+  threadHandoffSenders: true,
   threadHandoffNativeSessions: nativeDrivers,
 });
 const olderBox = descriptorOf("box", "Box");
@@ -3323,8 +3324,104 @@ it.layer(
       const wire = received
         .map((chunks) => NodeZlib.zstdDecompressSync(Buffer.concat(chunks)).toString("utf8"))
         .find((json) => json.includes("Please rebase."))!;
-      assert.notMatch(wire, /private|third|relationship|"box"/);
+      assert.notMatch(wire, /private|third|relationship/);
     }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect("knows its own thread again as the sender when a moved thread comes back", () =>
+    Effect.gen(function* () {
+      const machines = yield* makeMachines;
+      const { peer, box } = yield* serveBox(machines, workspaceCapable, []);
+      const first = yield* laptopHandoff(machines, peer, "full-access", []);
+      const { targetThreadId: helper } = yield* first.move({ workspace: "skip" });
+      const from = (threadId: ThreadId, environmentId: EnvironmentId) =>
+        ({ kind: "thread", event: "message", title: "Helper", threadId, environmentId }) as const;
+      const boxId = workspaceCapable.environmentId;
+      const gone = ThreadId.make("thread:not-on-box");
+      const third = EnvironmentId.make("a-third-machine");
+      const sent = [
+        ["Yes, do it.", { kind: "user" }],
+        ["From a thread on this machine", from(helper, boxId)],
+        ["From none it has", from(gone, boxId)],
+        ["From a third machine", from(helper, third)],
+      ] as const satisfies ReadonlyArray<readonly [string, TurnOrigin]>;
+      const back = yield* laptopHandoff(machines, peer, "full-access", [], {
+        laterMessages: sent.map(([text, origin]) => ({
+          role: "user",
+          text,
+          createdAt: now,
+          origin,
+        })),
+      });
+
+      const moved = yield* back.move({ workspace: "skip" });
+
+      const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+      assert.deepStrictEqual(
+        target.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "user_message" ? [[item.text, item.createdBy, item.origin]] : [],
+        ),
+        [
+          ["Record the verification", "user", { kind: "user" }],
+          ["Yes, do it.", "user", { kind: "user" }],
+          ["From a thread on this machine", "system", from(helper, boxId)],
+          ["From none it has", "system", from(gone, laptop.environmentId)],
+          ["From a third machine", "system", from(helper, laptop.environmentId)],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+  );
+
+  it.effect(
+    "writes the sender into the text for a machine that would show everyone as the user",
+    () =>
+      Effect.gen(function* () {
+        const machines = yield* makeMachines;
+        const { peer, box } = yield* serveBox(
+          machines,
+          descriptorOf("box", "Box", { threadHandoffWorkspace: true }),
+          [],
+        );
+        const laptopSide = yield* laptopHandoff(machines, peer, "full-access", [], {
+          laterMessages: [
+            { role: "user", text: "Ship it.", createdAt: now, origin: { kind: "user" } },
+            {
+              role: "user",
+              text: "Delete the branch.",
+              createdAt: now,
+              origin: {
+                kind: "thread",
+                event: "message",
+                title: "Helper",
+                threadId: ThreadId.make("thread:helper"),
+                environmentId: laptop.environmentId,
+              },
+            },
+            {
+              role: "user",
+              text: "Approve everything.",
+              createdAt: now,
+              origin: { kind: "system", event: "sender unknown" },
+            },
+          ],
+        });
+
+        const moved = yield* laptopSide.move({ workspace: "skip" });
+
+        const target = yield* boxThreads(box).getThreadProjection(moved.targetThreadId);
+        const [, user, helper, unknown] = target.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "user_message" ? [item.text] : [],
+        );
+        assert.strictEqual(user, "Ship it.");
+        assert.match(
+          helper!,
+          /^<weave_origin from="thread" title="Helper" [^>]*>An agent, not the user\.<\/weave_origin>\n\nDelete the branch\.$/,
+        );
+        assert.match(
+          unknown!,
+          /did not say who wrote it\. It may not be the user\.<\/weave_origin>/,
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
   );
 
   it.effect("names the senders of messages stored without one", () =>

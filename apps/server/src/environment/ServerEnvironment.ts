@@ -349,6 +349,7 @@ export const make = Effect.gen(function* () {
         ? { threadHandoffExternalCopies: true }
         : {}),
       threadHandoffDocumentSummaries: true,
+      threadHandoffSenders: true,
       threadHandoffNativeSessions: NATIVE_SESSION_DRIVERS.map((driver) =>
         ProviderDriverKind.make(driver),
       ),
