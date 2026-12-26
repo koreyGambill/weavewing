@@ -63,6 +63,7 @@ import {
   type TurnItemId,
 } from "@weave/contracts";
 import type { ThreadRunSummary } from "@weave/client-runtime/state/shell";
+import { cutShortRunLabel } from "@weave/client-runtime/state/thread-execution";
 import type { ToolCallVisibility } from "@weave/contracts/settings";
 import { resolveWeaveMcpToolDefinition } from "@weave/shared/weaveMcpToolPresentation";
 import { compactDynamicToolOutput } from "@weave/shared/toolOutput";
@@ -541,7 +542,7 @@ function maxIsoTimestamp(a: string | null, b: string | null): string | null {
 
 export type TimelineLatestRun = Pick<
   ThreadRunSummary,
-  "runId" | "status" | "startedAt" | "completedAt" | "turnEnded"
+  "runId" | "status" | "startedAt" | "completedAt" | "turnEnded" | "cutShortBy"
 >;
 
 const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
@@ -1428,7 +1429,6 @@ function deriveTurnFolds(input: {
     }
 
     const latestRun = input.latestRun?.runId === runId ? input.latestRun : null;
-    const isLatestInterruptedTurn = latestRun?.status === "interrupted";
     // A turn cut short by a steer leaves trailing work entries behind its
     // terminal message — take whichever ended last.
     const lastEntryEnd = timelineEntryEnd(lastEntry);
@@ -1498,9 +1498,10 @@ function deriveTurnFolds(input: {
         );
         const elapsedMs = computeElapsedMs(foldStart, end);
         const duration = elapsedMs !== null ? formatDuration(elapsedMs) : null;
-        const isTurnStop =
-          isLatestInterruptedTurn && segmentIndex === 0 && index === foldedParts.length - 1;
-        const turnMs = isTurnStop ? computeElapsedMs(segment.start, segment.end) : null;
+        const cutShortLabel =
+          segmentIndex === 0 && index === foldedParts.length - 1
+            ? cutShortRunLabel(latestRun, computeElapsedMs(segment.start, segment.end))
+            : null;
         const startsSegment = entries[0] === segment.entries[0];
         const anchorEntryId = (startsSegment ? segment.anchorEntryId : undefined) ?? entries[0]!.id;
         const key = index === 0 ? segment.key : RunId.make(`${segment.key}:part:${anchorEntryId}`);
@@ -1512,15 +1513,13 @@ function deriveTurnFolds(input: {
             entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])),
           ),
           entryIds: new Set(entries.map((entry) => entry.id)),
-          label: isTurnStop
-            ? turnMs !== null
-              ? `You stopped after ${formatDuration(turnMs)}`
-              : "You stopped this response"
-            : duration
+          label:
+            cutShortLabel ??
+            (duration
               ? timed.some(timelineEntryWaitsForUser)
                 ? `${segment.verb}, ${duration} in total`
                 : `${segment.verb} for ${duration}`
-              : segment.verb,
+              : segment.verb),
         });
         foldStart = end;
       }

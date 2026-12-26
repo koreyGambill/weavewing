@@ -22,9 +22,13 @@ On mobile, open **View** in Chats to group active chats by folder, project, comp
 model, or label. Choose **Ungrouped** to see one list. **Recency** orders them by the latest
 message you sent. **Fixed** keeps their saved order and lets you move chats from the row menu. In
 **Folders**, choose **New folder** to create one. Touch and hold a chat to move it to a folder, or
-touch and hold a folder heading to manage it. Tap a heading to collapse the folder. Folders are the
-same ones that web and desktop show, which [arrange the list](#arrange-the-thread-list)
-differently.
+touch and hold a folder heading to manage it. Tap a heading to collapse the group.
+A collapsed heading shows how many of its chats need you. Folders are the same ones that web and
+desktop show, which [arrange the list](#arrange-the-thread-list) differently.
+
+When two servers have the same name, mobile puts what tells them apart in front, such as
+**test copy · Workstation**. If you filter the list to one server and it can't be reached, a line above
+the chats says so.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. The labels appear at the bottom of its row, each with
@@ -426,6 +430,10 @@ unacknowledged. The headline returns if the number awaiting acknowledgment rises
 On narrow screens, open **Waiting on you** in the thread list to see threads
 that need a reply, the ones that have stopped for you first. Snoozed threads stay out of the count until they wake.
 Choose **Show snoozed threads** to see them sooner.
+
+On mobile, a thread with open questions opens at the first one. When you send your answers or
+close the questions, you're back at the list. If an answer is in your message but not sent, you stay in
+the thread so you can send it. With only one thread waiting, **Waiting on you** opens its questions directly.
 
 ### Throughput
 

@@ -15,7 +15,7 @@ import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { connectedGroupReadStatesAtom } from "../../state/groups";
-import { settingsScopeEnvironmentLabels } from "../settings/settingsScopeAxis";
+import { distinctEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
@@ -51,7 +51,7 @@ export function ArcPage(props: ArcPageProps) {
   const { environments: all, isReady } = useEnvironments();
   // Two servers can share a name, and then each says what tells it apart.
   const environments = all.map((environment) => {
-    const { primary, secondary, short } = settingsScopeEnvironmentLabels(environment, all);
+    const { primary, secondary, short } = distinctEnvironmentLabels(environment, all);
     return {
       ...environment,
       label: secondary ? `${primary} · ${secondary}` : primary,

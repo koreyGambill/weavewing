@@ -41,7 +41,9 @@ import { useSavedRemoteConnections } from "../../state/use-remote-environment-re
 import { useThreadListV2 } from "./useThreadListV2";
 import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
+import { openThreadFindOnQuery } from "./threadFind";
 import { requestThreadMessageJump } from "./threadMessageJump";
+import { findForMessageMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
 import { useHomeListOptions } from "../home/home-list-options";
 import {
@@ -335,11 +337,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   // tap or by shortcut.
   const handleSelectThread = (thread: EnvironmentThreadShell) => {
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
-    const messageId = contentOnlyThreadKeys.has(key)
-      ? threadSearchMatchByKey.get(key)?.messageId
-      : undefined;
-    if (messageId) {
-      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
+    const match = contentOnlyThreadKeys.has(key) ? threadSearchMatchByKey.get(key) : undefined;
+    if (match?.messageId) {
+      const threadKey = scopedThreadKey(thread.environmentId, thread.id);
+      requestThreadMessageJump(threadKey, match.messageId);
+      openThreadFindOnQuery(threadKey, findForMessageMatch(match, threadSearch.query));
     }
     onSelectThread(thread);
     openSwipeableRef.current?.close();
@@ -511,6 +513,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             count={item.count}
             expanded={item.expanded}
             holdsSelectedThread={item.holdsSelectedThread}
+            needsUserCount={item.needsUserCount}
             pane="sidebar"
             onToggle={() => grouping.toggleSection(item.groupKey)}
             actions={grouping.groupActions(item.groupKey, displayedGroupKeys)}

@@ -28,7 +28,7 @@ import {
   serverPairingEndpoints,
 } from "../ConnectionsSettings.logic";
 import { SettingsRow, SettingsSection } from "../settingsLayout";
-import { settingsScopeEnvironmentLabel } from "../settingsScopeAxis";
+import { distinctEnvironmentLabel } from "@weave/client-runtime/environment-labels";
 import { searchableSetting } from "../settingsSearch";
 import { TailcatRow } from "../TailcatRow";
 import { TailnetPairingRow } from "../TailnetPairingRow";
@@ -61,7 +61,7 @@ export function RemoteAccessSection() {
           <SelectValue>
             {(value: EnvironmentId) => {
               const candidate = candidates.find((entry) => entry.environmentId === value);
-              return candidate ? settingsScopeEnvironmentLabel(candidate, candidates) : null;
+              return candidate ? distinctEnvironmentLabel(candidate, candidates) : null;
             }}
           </SelectValue>
         </SelectTrigger>
@@ -75,7 +75,7 @@ export function RemoteAccessSection() {
                   className="size-3.5 shrink-0"
                 />
                 <span className="min-w-0 truncate">
-                  {settingsScopeEnvironmentLabel(candidate, candidates)}
+                  {distinctEnvironmentLabel(candidate, candidates)}
                 </span>
                 {candidate.connection.phase !== "connected" ? (
                   <span className="shrink-0 text-xs text-muted-foreground">Offline</span>

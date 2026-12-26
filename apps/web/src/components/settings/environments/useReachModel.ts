@@ -28,9 +28,9 @@ import { useEnvironmentQuery } from "~/state/query";
 import { environmentSessionStatesAtom, useEnvironmentsWithScope } from "~/state/session";
 import { isServerNetworkAccessible } from "../ConnectionsSettings.logic";
 import {
-  settingsScopeEnvironmentLabel,
-  settingsScopeEnvironmentLabels,
-} from "../settingsScopeAxis";
+  distinctEnvironmentLabel,
+  distinctEnvironmentLabels,
+} from "@weave/client-runtime/environment-labels";
 import { buildReachModel, type ReachModel, type ReachServerInput } from "./reachModel.logic";
 
 // The same atom keys as every other reader, so each server keeps one access stream.
@@ -149,12 +149,12 @@ export function useReachModel(): ReachData {
       result?._tag === "Failure" ? "Could not load" : null;
     return {
       environment,
-      distinction: settingsScopeEnvironmentLabels(environment, listed).secondary,
+      distinction: distinctEnvironmentLabels(environment, listed).secondary,
       access,
       accessError: errorOf(accessResult),
       input: {
         environmentId,
-        label: settingsScopeEnvironmentLabel(environment, listed),
+        label: distinctEnvironmentLabel(environment, listed),
         onThisComputer: isEnvironmentOnThisComputer(target, isDesktop),
         sharesHostLoopback:
           isDesktop &&

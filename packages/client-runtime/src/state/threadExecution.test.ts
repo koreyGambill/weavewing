@@ -87,6 +87,24 @@ function run(id: string, ordinal: number, status: OrchestrationV2RunStatus) {
   };
 }
 
+function turnItemBase(runId: RunId) {
+  return {
+    threadId: v2Projection.thread.id,
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed" as const,
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+  };
+}
+
 describe("thread execution presentation", () => {
   it("shows extension statuses only from the selected provider's current live session", () => {
     const instanceId = v2Projection.thread.modelSelection.instanceId;
@@ -371,6 +389,31 @@ describe("thread execution presentation", () => {
         ],
       })?.providerStartingLabel,
     ).toBeUndefined();
+  });
+
+  it("blames the user for a stopped turn only when they pressed Stop", () => {
+    const stopped = run("run-stopped", 1, "cancelled");
+    const item = {
+      ...turnItemBase(stopped.id),
+      id: TurnItemId.make(`turn-item:run:${stopped.id}:signal:interrupt-request`),
+      type: "run_interrupt_request" as const,
+      message: "Stopped by an agent.",
+    };
+    const restart = {
+      ...turnItemBase(stopped.id),
+      id: TurnItemId.make(`turn-item:run:${stopped.id}:signal:server-recovery`),
+      type: "system_notice" as const,
+      message: "Cancelled because the server restarted before the provider work completed.",
+    };
+    const endedBy = (turnItems: OrchestrationV2TurnItem[], status = stopped.status) =>
+      deriveThreadActivityRun({ ...v2Projection, runs: [{ ...stopped, status }], turnItems })
+        ?.cutShortBy;
+
+    expect(endedBy([restart, { ...item, byUserAt: now }])).toBe("user");
+    expect(endedBy([restart])).toBe("restart");
+    expect(endedBy([item])).toBe("other");
+    expect(endedBy([{ ...restart, id: TurnItemId.make("another-notice") }])).toBe("other");
+    expect(endedBy([restart], "completed")).toBeUndefined();
   });
 
   it("presents a held queue as the stopped run instead of queued work", () => {

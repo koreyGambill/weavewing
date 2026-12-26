@@ -1420,6 +1420,14 @@ describe("buildThreadFeed", () => {
       createdAt: "2026-06-20T00:00:01.500Z",
       label: "Worked for 2s",
     });
+    for (const [status, cutShortBy, label] of [
+      ["interrupted", "user", "You stopped after 2s"],
+      ["cancelled", "restart", "Cut off by a restart after 2s"],
+      ["interrupted", "other", "Stopped after 2s"],
+    ] as const)
+      expect(
+        deriveThreadFeedPresentation(feed, { ...latestRun, status, cutShortBy }, new Set())[1],
+      ).toMatchObject({ type: "run-fold", label });
 
     // Time spent waiting for an answer is not work, so the total says what it is.
     const approval = {

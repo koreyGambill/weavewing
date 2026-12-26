@@ -250,6 +250,7 @@ import {
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   messageFoldRunId,
+  jumpTargetEntryId,
 } from "../../lib/threadActivity";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { QuestionDismissedRow } from "./questions/QuestionDismissedRow";
@@ -305,6 +306,7 @@ import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-ope
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import { fileRoutePathSegments, isAbsolutePath } from "../files/filePath";
+import { useThreadFoundEntryId } from "./threadFind";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
@@ -3363,6 +3365,7 @@ function DisclosureRow(props: {
   );
 }
 
+const FIND_BAR_CLEARANCE = 80;
 const THREAD_FEED_MAINTAIN_SCROLL_AT_END = {
   animated: false,
   on: { dataChange: true, itemLayout: true, layout: true },
@@ -3933,6 +3936,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the jump unfolds a run hiding the message and stops following the end, so
   // the committed list holds the target row with end maintenance off.
   const { jumpToEntryId } = props;
+  const foundId = useThreadFoundEntryId(feedThreadKey);
+  const foundEntryId = foundId === null ? null : jumpTargetEntryId(props.feed, foundId);
   const jumpReady = !!jumpToEntryId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToEntryId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToEntryId }));
@@ -4023,7 +4028,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const list = listRef.current;
     if (!list) return undefined;
     const positioning =
-      index === -1 ? undefined : list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+      index === -1
+        ? undefined
+        : list.scrollToIndex({
+            index,
+            animated: false,
+            // With a keyboard open a fifth of the way down can lie under the search bar.
+            ...(foundEntryId === null
+              ? { viewPosition: 0.2 }
+              : { viewPosition: 0, viewOffset: FIND_BAR_CLEARANCE }),
+          });
     return Promise.resolve(positioning).then(() => list);
   });
   const finishJump = useEffectEvent((list: LegendListRef) => {
@@ -4343,6 +4357,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               iconColor={iconSubtleColor}
             />
           ) : null}
+          {info.item.id === foundEntryId ? (
+            <View
+              pointerEvents="none"
+              testID="thread-find-match"
+              className="absolute inset-y-1 -left-2 w-1 rounded-full bg-primary"
+            />
+          ) : null}
           {renderFeedEntry(info, {
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,
@@ -4446,7 +4467,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
             maintainVisibleContentPosition
             data={groupedFeed}
-            extraData={listAppearanceData}
+            extraData={{ ...listAppearanceData, foundEntryId }}
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
             keyExtractor={(entry) => entry.id}

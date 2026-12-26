@@ -259,6 +259,10 @@ update an older server to enable it. Select **Retry** if a search fails. It defa
 `mod+f` outside terminals and previews. Press **Enter** or **Shift+Enter** to move between matches,
 and **Escape** to close find.
 
+On mobile, choose **Find in this thread** in the thread's menu. A bar shows which match you're at, and
+its arrows go to the previous and next one. The message that holds the match is marked at its left
+edge. A thread you open from a message result in the search over all chats starts with that search.
+
 ## Find on a browser page
 
 `preview.find` (`mod+f` while a browser has focus) searches the open page in the desktop app. It

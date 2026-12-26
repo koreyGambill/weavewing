@@ -4,6 +4,7 @@ import { Atom } from "effect/reactivity";
 import { environmentShell, environmentShellSummaryAtom } from "./shell";
 import { isEnvironmentShellPending, projectWorkspaceState } from "./workspaceModel";
 import { environmentCatalog } from "../connection/catalog";
+import { environmentLabelsAtom } from "./environment-labels";
 import { environmentPresentations } from "./presentation";
 import { createWorkspaceConnectionAtoms } from "./workspace-connection-atoms";
 
@@ -11,6 +12,7 @@ export const workspaceConnections = createWorkspaceConnectionAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   networkStatusValueAtom: environmentCatalog.networkStatusValueAtom,
   presentationAtom: environmentPresentations.presentationAtom,
+  labelsAtom: environmentLabelsAtom,
 });
 
 // A disconnected environment's retries also leave its shell synchronizing.

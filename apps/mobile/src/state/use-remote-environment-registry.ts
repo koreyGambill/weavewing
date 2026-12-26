@@ -24,6 +24,7 @@ import { threadOutboxManager } from "./thread-outbox";
 import { hasUndeletedAttachmentFiles } from "./undeleted-attachment-files";
 import { countUnsentDrafts, waitForComposerDraftsLoaded } from "./use-composer-drafts";
 import { environmentCatalog } from "../connection/catalog";
+import { environmentLabelsAtom } from "./environment-labels";
 import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-projections";
 import { serverEnvironment } from "./server";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
@@ -130,6 +131,7 @@ const remoteEnvironmentProjections = createRemoteEnvironmentProjectionAtoms({
   presentationAtom: environmentPresentations.presentationAtom,
   preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
   serverConfigAtom: serverEnvironment.configValueAtom,
+  labelsAtom: environmentLabelsAtom,
 });
 
 export const environmentConnectedAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -224,7 +226,7 @@ export function useRemoteConnections() {
     updates: { readonly label: string; readonly displayUrl: string },
   ) => controller.updateEnvironment(environmentId, updates);
 
-  const onRemoveEnvironmentPress = (environmentId: EnvironmentId) => {
+  const onRemoveEnvironmentPress = (environmentId: EnvironmentId, onRemoved?: () => void) => {
     const environment = connectedEnvironments.find(
       (candidate) => candidate.environmentId === environmentId,
     );
@@ -246,7 +248,9 @@ export function useRemoteConnections() {
       async (confirmed) => {
         if (confirmed === null) return;
         const result = await controller.removeEnvironment(environmentId);
-        if (AsyncResult.isSuccess(result) && result.value.length > 0)
+        if (!AsyncResult.isSuccess(result)) return;
+        onRemoved?.();
+        if (result.value.length > 0)
           Dialog.alert(
             "Could not delete everything",
             `${undeletedText(result.value)} The app tries again when it next starts.`,

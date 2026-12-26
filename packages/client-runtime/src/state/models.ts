@@ -77,6 +77,9 @@ export interface EnvironmentThreadStructure {
   readonly projection: ThreadStructure;
 }
 
+/** `other` covers an agent's stop and records that do not say who asked. */
+export type RunCutShortBy = "user" | "restart" | "other";
+
 export interface ThreadRunSummary {
   readonly runId: RunId;
   readonly status: OrchestrationV2RunStatus;
@@ -95,6 +98,8 @@ export interface ThreadRunSummary {
    * instead of "Thinking".
    */
   readonly providerStartingLabel?: string;
+  /** Who or what ended the run before it finished. Set only on a run that was cut short. */
+  readonly cutShortBy?: RunCutShortBy;
   readonly sourcePlanRef?: {
     readonly threadId: ThreadId;
     readonly planId: PlanId;
