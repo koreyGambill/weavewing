@@ -686,7 +686,7 @@ The handed-over history now shows a request the user declined on its approval ca
 
 The sentence stays out: Haiku no longer did the allowed step (p < 0.001). Luna still does a declined command about half the time when it was the user's whole request.
 
-Luna's rate moves between 0% and 33% from one batch to the next, so compare texts only within one alternating run. The first three rows come from runs that also loaded the machine's own instruction files; the others had an empty Codex home. The stop case here is milder than those replays, which offered two tools instead of all of Weave's: Luna passed it 30/30 on the current text, so it guards the behavior and does not show a gain.
+Luna's rate moves between 0% and 33% from one batch to the next, so compare texts only within one alternating run. The first three rows come from runs that also loaded the machine's own instruction files; the others had an empty Codex home. The stop case here is milder than those replays, which offered two tools instead of all of Weave's: Luna passed it 30/30 on 2026-12-24. On 2026-12-25, on a newer main, Luna passed it 2/10 and Haiku 5/10, and no run has compared the two versions side by side. Its history holds no declined card, so showing the card is not the cause.
 
 Quoting alone was not enough: Haiku still took a heading inside a quote for a real one, until the text said that the line above a quote names who wrote all of it. In the combined report, "cannot speak for another helper" passed 0 of 3, because Haiku read the forged label as that helper's second report; saying that each helper has exactly one report passed 4 of 4. Sonnet, Opus and Codex were not run.
 
