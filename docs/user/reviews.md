@@ -83,7 +83,8 @@ your correction** to read your exact message, or open **Answer history** to
 see who recorded each earlier answer.
 
 Questions also show under **Questions** above the composer, where
-**Answer all drafted** queues every draft. The hourglass under the composer opens
+**Add 3 answers to message** puts every draft in your message box. The button also stands above
+the composer while you have answers that are not in your message yet. The hourglass under the composer opens
 a quick look above your draft, with the same tabs as the panel. Open flags add a
 small dot to the hourglass rather than to its number, and a thread with nothing
 else waiting opens on **Flagged**. **Open in panel** opens the selected tab in

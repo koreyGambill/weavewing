@@ -22,6 +22,8 @@ import {
 } from "@weave/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { ThreadOpenLink } from "../ThreadOpenLink";
+import { markAnswersUnsent } from "../questions/sentAnswers";
+import { workStatusTextClass } from "../WorkStatusMark";
 import {
   ArrowUpIcon,
   CalendarClockIcon,
@@ -140,6 +142,8 @@ export function QueuedRunsControl({
       message: entry.message,
       runId: run.id,
       messageId: run.userMessageId,
+      // A stop or a restart holds a message; others can still go out around it.
+      held: run.queueHeld === true,
       freshContext: run.freshContext === true,
       bringsBack: entry.bringsBack,
       switchesProvider: entry.switchesProvider,
@@ -161,6 +165,7 @@ export function QueuedRunsControl({
       message: undefined,
       runId: null,
       messageId: null,
+      held: false,
       freshContext: false,
       bringsBack: false,
       switchesProvider: false,
@@ -253,10 +258,13 @@ export function QueuedRunsControl({
 
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
-    await cancel({
+    const messageId = queued.find(({ run }) => run.id === runId)?.run.userMessageId;
+    const result = await cancel({
       environmentId: props.environmentId,
       input: { threadId: props.threadId, runId },
     });
+    if (messageId !== undefined && result?._tag === "Success")
+      markAnswersUnsent(scopeThreadRef(props.environmentId, props.threadId), messageId);
     setBusyRunId(null);
   };
 
@@ -304,6 +312,11 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
+                {item.held && !isEditing ? (
+                  <span className={cn("whitespace-nowrap px-1", workStatusTextClass("needs you"))}>
+                    Paused, not sent
+                  </span>
+                ) : null}
                 {canSendRun(item.freshContext, item.bringsBack) && !isEditing ? (
                   <>
                     <Tooltip>

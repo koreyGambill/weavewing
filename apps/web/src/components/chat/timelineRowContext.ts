@@ -144,6 +144,8 @@ export interface TimelineRowActivityState {
   isCompacting: boolean;
   isRevertingCheckpoint: boolean;
   awaitingUser: boolean;
+  /** The running turn cannot go on until the user answers it. */
+  turnBlockedOnUser: boolean;
   isPreparingWorktree: boolean;
   providerStartingLabel: string | null;
   latestRunId: RunId | null;
