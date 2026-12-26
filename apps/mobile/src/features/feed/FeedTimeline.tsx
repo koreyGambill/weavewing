@@ -12,6 +12,7 @@ import {
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { listenerPausedText, listenerWithoutFolderText } from "@weave/shared/feedListenerNotice";
+import { truncate } from "@weave/shared/String";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -427,16 +428,16 @@ function ListenerNotices({
   return (
     <>
       {thread ? (
-        <View className="gap-1">
-          <Text className="text-sm text-warning-foreground">
-            {listenerWithoutFolderText(title)}
+        <View className="flex-row items-center gap-3">
+          <Text className="flex-1 text-sm text-warning-foreground">
+            {listenerWithoutFolderText(title && truncate(title, 30))}
           </Text>
           <Button label="Open thread" size="compact" onPress={() => onThread(thread)} />
         </View>
       ) : null}
       {listenerPausedAfter === undefined ? null : (
-        <View className="gap-1">
-          <Text className="text-sm text-warning-foreground">
+        <View className="flex-row items-center gap-3">
+          <Text className="flex-1 text-sm text-warning-foreground">
             {listenerPausedText(listenerPausedAfter)}
             {canManage ? null : " You can let it go on in the desktop app."}
           </Text>
