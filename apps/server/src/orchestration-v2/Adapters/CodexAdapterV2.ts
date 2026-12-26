@@ -9201,7 +9201,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   : yield* contextRewindContinuationInput(turnInput, nativeThreadId);
               yield* startNativeTurn(
                 turnInput,
-                rewound ?? (!continuation ? yield* toCodexInput(turnInput) : []),
+                // Only the user's own Continue starts without input. After a restart the notice must
+                // follow the "interrupted on purpose" that an orderly stop leaves in the history.
+                rewound ?? (turnInput.resume === true ? [] : yield* toCodexInput(turnInput)),
               );
               if (rewound !== undefined && nativeThreadId != null) {
                 settleContextRewind(nativeThreadId, turnInput.message.messageId);

@@ -3152,8 +3152,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
-  it.effect.each(["native", "ordinary"] as const)(
-    "resumes Codex without a prompt only for an existing conversation (%s)",
+  // regression: BW-4716 an orderly stop leaves Codex's "The user interrupted the previous turn on
+  // purpose" in the history; without the restart notice after it, the agent answered "Stopped."
+  it.effect.each(["native", "ordinary", "restart"] as const)(
+    "resumes Codex without a prompt only when the user continues a conversation (%s)",
     (mode) =>
       Effect.gen(function* () {
         const nativeThreadId = `resume-${mode}`;
@@ -3211,7 +3213,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const { message, ...resumeInput } = input;
         if (mode === "native")
           yield* harness.runtime.resumeTurn!({ ...resumeInput, messageId: message.messageId });
-        else yield* harness.runtime.startTurn(input);
+        else
+          yield* harness.runtime.startTurn(
+            mode === "restart"
+              ? { ...input, restartContinuationOfRunId: RunId.make("run:cut-by-restart") }
+              : input,
+          );
         yield* harness.firstTerminal;
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
       }).pipe(

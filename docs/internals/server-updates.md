@@ -143,9 +143,10 @@ delivery stops before the fourth crash recovery of an unfinished turn, regardles
 of elapsed time. Planned shutdowns and completed turns reset it. A live continuation
 retains its preceding intent past outbox retention so cleanup cannot erase the count.
 Legacy intents without a count keep the five-minute chain guard. Stable
-command and message IDs prevent duplicate submissions after an outbox retry. Codex
-resumes without adding provider prompt text unless the turn lost background work;
-other adapters receive the continuation message through their normal turn path.
+command and message IDs prevent duplicate submissions after an outbox retry. Every
+adapter receives the continuation message through its normal turn path. Codex needs it:
+an orderly shutdown leaves "The user interrupted the previous turn on purpose" in its
+history, and without the message the agent takes that for a Stop.
 
 Delegated tasks (`delegate_task` child threads) are reconciled as their own threads,
 never as the parent's background work. The orchestrator settles child results and
