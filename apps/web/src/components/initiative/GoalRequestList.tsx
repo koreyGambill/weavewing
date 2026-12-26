@@ -113,7 +113,7 @@ export function GoalRequestSummary({
           render={
             <button
               type="button"
-              className="min-w-0 cursor-pointer truncate rounded-sm text-start text-xs text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="max-w-max min-w-0 grow basis-32 cursor-pointer truncate rounded-sm text-start text-xs text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               onClick={() => onOpen(line.ask)}
             />
           }
