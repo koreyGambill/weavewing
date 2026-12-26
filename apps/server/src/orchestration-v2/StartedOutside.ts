@@ -10,9 +10,10 @@ export const StartedOutside = Context.Reference<boolean>("weave/orchestration-v2
   defaultValue: () => false,
 });
 
-export const isOutsideThread = (
-  thread: Pick<OrchestrationV2ThreadShell, "linkOrigin" | "startedOutside"> | null,
-) => thread !== null && (thread.startedOutside === true || thread.linkOrigin !== undefined);
+type OutsideMarks = Pick<OrchestrationV2ThreadShell, "linkOrigin" | "startedOutside">;
+
+export const isOutsideThread = (thread: OutsideMarks | null) =>
+  thread !== null && (thread.startedOutside === true || thread.linkOrigin !== undefined);
 
 /**
  * Whether the current work comes from outside this machine: through any sign-in but its own
@@ -20,7 +21,7 @@ export const isOutsideThread = (
  * of them wrote. Work without an agent caller, such as the user's own, does not.
  */
 export const callerIsOutside = Effect.fnUntraced(function* <E, R>(
-  getThreadShell: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null, E, R>,
+  getThread: (threadId: ThreadId) => Effect.Effect<OutsideMarks | null, E, R>,
 ) {
   if (yield* StartedOutside) return true;
   const scope = Option.getOrUndefined(yield* Effect.serviceOption(McpInvocationContext));
@@ -29,7 +30,7 @@ export const callerIsOutside = Effect.fnUntraced(function* <E, R>(
     if (!isLocalCli(scope.client)) return true;
     // An agent's shell names its thread, so work from outside keeps its mark through a command.
     const threadId = localCliThread(scope.client);
-    return threadId !== undefined && isOutsideThread(yield* getThreadShell(threadId));
+    return threadId !== undefined && isOutsideThread(yield* getThread(threadId));
   }
-  return isOutsideThread(yield* getThreadShell(scope.thread.threadId));
+  return isOutsideThread(yield* getThread(scope.thread.threadId));
 });
