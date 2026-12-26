@@ -150,7 +150,6 @@ import {
   approvalRevealId,
   parseAnswerReveal,
   pendingApprovalElementId,
-  revealQuestionInChat,
   revealTaskInChat,
   taskRevealRef,
 } from "../questions/questionReveal";
@@ -215,7 +214,7 @@ import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
-import { openWaitingTile } from "../questions/openThreadQuestions";
+import { openQuestionCard, openWaitingTile } from "../questions/openThreadQuestions";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -1169,14 +1168,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
     history: inFlow ? undefined : historyControls,
     reveal: revealRow,
   });
-  const revealOrSearch = (request: TimelineHistorySearchRequest<MessagesTimelineRow>) => {
+  const revealOrSearch = (
+    request: TimelineHistorySearchRequest<MessagesTimelineRow>,
+    search = true,
+  ) => {
     const index = request.locate(rows);
-    return index >= 0 ? revealRow(index, request) : searchHistory(request);
+    return index >= 0 ? revealRow(index, request) : search && searchHistory(request);
   };
   const revealReady =
     !questionsLoading && !historyControls?.loading && (rows.length > 0 || !hideEmptyPlaceholder);
   const revealCount = revealReady ? rows.length + pendingApprovals.length : null;
-  useQuestionReveal(routeThreadKey, revealCount, (target, notFound) => {
+  useQuestionReveal(routeThreadKey, revealCount, (target, notFound, search) => {
     const approvalId = approvalRevealId(target);
     if (approvalId !== null) {
       if (!pendingApprovals.some(({ requestId }) => requestId === approvalId)) {
@@ -1204,41 +1206,44 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const answer = parseAnswerReveal(target);
     const taskRef = taskRevealRef(target);
     const questionId = corrections.get(target)?.prior[0]?.id ?? target;
-    return revealOrSearch({
-      notFound,
-      jumpIfUnbuffered: answer === null && taskRef === null,
-      throughEntryId: answer?.kind === "message" ? answer.id : undefined,
-      locate: (list) =>
-        list.findIndex((row) =>
-          answer?.kind === "page"
-            ? row.kind === "html-render" && row.htmlRender.attachmentId === answer.id
-            : answer?.kind === "answer"
-              ? row.kind === "thread-answer"
-                ? row.answerRef.id === answer.id && row.answerRef.n === answer.n
-                : row.kind === "message" &&
-                  row.inlineAnswers?.passages.some(
-                    (passage) => passage.id === answer.id && passage.n === answer.n,
-                  ) === true
-              : answer?.kind === "message"
-                ? row.kind === "message" && row.message.id === answer.id
-                : taskRef !== null
-                  ? row.kind === "thread-tasks" && row.taskRefs.includes(taskRef)
-                  : row.kind === "thread-questions" && row.questionIds.includes(questionId),
-        ),
-      ...(answer?.kind === "answer"
-        ? {
-            afterScroll: () => {
-              const source = trackedAnswerCitationSource(answer.id, answer.n);
-              const root = inFlowTranscriptRef.current ?? listRef.current?.getScrollableNode();
-              root
-                ?.querySelector(
-                  `[data-tracked-answer-reference="${CSS.escape(source)}"][data-answer-thread="${CSS.escape(routeThreadKey)}"]`,
-                )
-                ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-            },
-          }
-        : {}),
-    });
+    return revealOrSearch(
+      {
+        notFound,
+        jumpIfUnbuffered: answer === null && taskRef === null,
+        throughEntryId: answer?.kind === "message" ? answer.id : undefined,
+        locate: (list) =>
+          list.findIndex((row) =>
+            answer?.kind === "page"
+              ? row.kind === "html-render" && row.htmlRender.attachmentId === answer.id
+              : answer?.kind === "answer"
+                ? row.kind === "thread-answer"
+                  ? row.answerRef.id === answer.id && row.answerRef.n === answer.n
+                  : row.kind === "message" &&
+                    row.inlineAnswers?.passages.some(
+                      (passage) => passage.id === answer.id && passage.n === answer.n,
+                    ) === true
+                : answer?.kind === "message"
+                  ? row.kind === "message" && row.message.id === answer.id
+                  : taskRef !== null
+                    ? row.kind === "thread-tasks" && row.taskRefs.includes(taskRef)
+                    : row.kind === "thread-questions" && row.questionIds.includes(questionId),
+          ),
+        ...(answer?.kind === "answer"
+          ? {
+              afterScroll: () => {
+                const source = trackedAnswerCitationSource(answer.id, answer.n);
+                const root = inFlowTranscriptRef.current ?? listRef.current?.getScrollableNode();
+                root
+                  ?.querySelector(
+                    `[data-tracked-answer-reference="${CSS.escape(source)}"][data-answer-thread="${CSS.escape(routeThreadKey)}"]`,
+                  )
+                  ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+              },
+            }
+          : {}),
+      },
+      search,
+    );
   });
   useQuestionReferenceReveal(routeThreadKey, rows.length, (target, notFound) => {
     const locate = (list: ReadonlyArray<MessagesTimelineRow>) =>
@@ -2345,7 +2350,7 @@ function aboutGoTo(
     label: `Go to ${about.ref}`,
     onSelect: () =>
       about.kind === "question"
-        ? revealQuestionInChat(key, about.ref, () => openWaitingTile(threadRef))
+        ? openQuestionCard(threadRef, about.ref)
         : revealTaskInChat(key, about.ref, () => openWaitingTile(threadRef, "tasks")),
   };
 }

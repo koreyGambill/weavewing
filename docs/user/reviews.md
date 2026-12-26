@@ -98,7 +98,8 @@ another message since then. The count stops at **99+ turns ago**. Questions whos
 stopped come first and read **Blocks thread**, and questions you set aside fold
 under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
 and switches to **All threads** or to another thread. Expand a question to read and answer it in place. Choose **Show Q4 in chat**
-for a question numbered Q4 to find the original exchange. Answering in
+for a question numbered Q4 to find the original exchange. A link to a question that still waits opens its
+card in Collaboration at once when that part of the chat isn't loaded. Answering in
 Collaboration puts the answer in the originating thread’s composer and opens
 that thread if needed.
 J and K move between rows, 1 to 9 choose an option, and N snoozes until you reopen. **Answer N**

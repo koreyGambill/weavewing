@@ -13,7 +13,14 @@ import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { getTileGroups } from "../../threadTileLayout";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { openThreadInstructions } from "../decisions/decisionReveal";
-import { openThreadQuestions, openWaitingTile, openWaitingTool } from "./openThreadQuestions";
+import * as entities from "../../state/entities";
+import {
+  openQuestionCard,
+  openThreadQuestions,
+  openWaitingTile,
+  openWaitingTool,
+} from "./openThreadQuestions";
+import { subscribeQuestionReveal } from "./questionReveal";
 import { useWaitingToolStore } from "./waitingToolState";
 
 it("opens Waiting as a tile on the thread's first question", () => {
@@ -40,6 +47,30 @@ it("opens Waiting as a tile on Answers with no question held open", () => {
     openKey: null,
     focusThreadKey: null,
   });
+});
+
+it("opens a waiting question's own row at once, and searches the chat only for a closed one", () => {
+  const thread = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("long-thread"));
+  const key = scopedThreadKey(thread);
+  const item = { kind: "question", key: "Q9", ref: "Q2", title: "Ship?", state: "open" };
+  using _shell = vi
+    .spyOn(entities, "readThreadShell")
+    .mockReturnValue({ waiting: [item] } as unknown as ReturnType<typeof entities.readThreadShell>);
+  const searches: boolean[] = [];
+  const unsubscribe = subscribeQuestionReveal(key, (_target, notFound, search) => {
+    searches.push(search);
+    if (!search) notFound();
+    return true;
+  });
+  useWaitingToolStore.setState({ openKey: null });
+  openQuestionCard(thread, "Q2");
+  expect(useWaitingToolStore.getState()).toMatchObject({
+    tab: "questions",
+    openKey: `${key}:questions:Q9`,
+  });
+  openQuestionCard(thread, "Q1");
+  unsubscribe();
+  expect(searches).toEqual([false, true]);
 });
 
 const ref = (id: string) => scopeThreadRef("env-1" as EnvironmentId, ThreadId.make(id));

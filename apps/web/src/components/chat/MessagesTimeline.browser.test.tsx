@@ -4406,6 +4406,13 @@ describe("question cards of a turn", () => {
     });
     try {
       using scroll = vi.spyOn(list, "scrollToIndex");
+      if (history === "paged") {
+        // A card that shows elsewhere at once loads nothing.
+        const elsewhere = vi.fn();
+        revealQuestionInChat(props.routeThreadKey, question.id, elsewhere, false);
+        expect(elsewhere).toHaveBeenCalledOnce();
+        expect(onLoadEarlier).not.toHaveBeenCalled();
+      }
       revealQuestionInChat(props.routeThreadKey, question.id);
       if (history === "paged") {
         await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));

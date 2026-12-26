@@ -1,8 +1,12 @@
+import { waitingRowKey } from "@weave/client-runtime/design-groups";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { ScopedThreadRef } from "@weave/contracts";
 
 import { useRightPanelStore } from "../../rightPanelStore";
+import { readThreadShell } from "../../state/entities";
 import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
+import { revealQuestionInChat } from "./questionReveal";
 import type { WaitingRowTab } from "./waitingTool.logic";
 import { focusWaitingThread } from "./waitingToolState";
 
@@ -44,7 +48,36 @@ export function openWaitingTool() {
 
 /** Opens Waiting as a tile beside the thread's chat, on `tab`, by default its questions. */
 export function openWaitingTile(ref: ScopedThreadRef, tab: WaitingRowTab = "questions") {
+  showWaitingTile(ref, { tab });
+}
+
+function showWaitingTile(ref: ScopedThreadRef, target: Parameters<typeof focusWaitingThread>[2]) {
   useRightPanelStore.getState().open(ref, "questions", "tile-2");
   // A tile belongs to the thread whose tiles hold it.
-  focusWaitingThread(ref, ref, { tab });
+  focusWaitingThread(ref, ref, target);
+}
+
+/**
+ * Goes to a question's card: in the thread's chat where it is loaded, or else, for one that still
+ * waits, in Questions at once. A closed question has no other card, so the chat loads turns to it.
+ */
+export function openQuestionCard(ref: ScopedThreadRef, questionId: string) {
+  const threadKey = scopedThreadKey(ref);
+  const item = readThreadShell(ref)?.waiting?.find(
+    ({ kind, state, sent, key, ref }) =>
+      kind === "question" &&
+      state === "open" &&
+      !sent &&
+      (key === questionId || ref === questionId),
+  );
+  revealQuestionInChat(
+    threadKey,
+    questionId,
+    () =>
+      showWaitingTile(ref, {
+        tab: "questions",
+        ...(item && { key: waitingRowKey(threadKey, "questions", item), questionId: item.key }),
+      }),
+    item === undefined,
+  );
 }
