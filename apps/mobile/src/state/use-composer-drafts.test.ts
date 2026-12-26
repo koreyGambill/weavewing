@@ -128,7 +128,7 @@ const composerDraftFileMocks = vi.hoisted(() => {
 });
 
 const composerAttachmentCleanupMocks = vi.hoisted(() => ({
-  remove: vi.fn(async () => undefined),
+  remove: vi.fn<(fileUri: string) => Promise<boolean | void>>(async () => true),
   releaseUploads: vi.fn(async () => undefined),
 }));
 
@@ -1907,7 +1907,7 @@ describe("mobile composer drafts", () => {
       uploadEnvironmentId: EnvironmentId.make("environment-1"),
     };
 
-    await expect(releaseUnusedComposerAttachmentFiles([file])).resolves.toBeUndefined();
+    await expect(releaseUnusedComposerAttachmentFiles([file])).resolves.toEqual([]);
 
     expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(file.fileUri);
     expect(warning).toHaveBeenCalledWith(
@@ -2768,6 +2768,30 @@ describe("mobile composer drafts", () => {
       [`${retainedEnvironmentId}:thread-local`]: DRAFT,
       "new-task:local-draft": localDraft,
     });
+  });
+
+  it("returns the attachment files an environment removal could not delete", async () => {
+    const fileUri = "file:///documents/weave-composer-attachments/stuck.txt";
+    composerDraftFileMocks.setDocument({ schemaVersion: 1, drafts: {} });
+    appAtomRegistry.set(composerDraftsAtom, {
+      "environment-removed:thread": {
+        ...DRAFT,
+        attachments: [
+          {
+            type: "file",
+            id: "stuck",
+            name: "stuck.txt",
+            mimeType: "text/plain",
+            sizeBytes: 1,
+            fileUri,
+          },
+        ],
+      },
+    });
+    composerAttachmentCleanupMocks.remove.mockResolvedValueOnce(false);
+    await expect(
+      clearComposerDraftsEnvironment(EnvironmentId.make("environment-removed")),
+    ).resolves.toEqual([fileUri]);
   });
 
   it("aborts operations running for drafts an environment removal drops", async () => {

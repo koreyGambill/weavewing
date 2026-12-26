@@ -145,6 +145,14 @@ describe("ProviderContinuationService", () => {
             delegatedCompletion: { parentRunId, generation: 1, taskIds: [] },
           },
         ],
+        turnItems: [
+          {
+            type: "user_message",
+            messageId: delegatedMessageId,
+            runId: interruptedRunId,
+            inputIntent: "steer",
+          },
+        ],
       } as unknown as OrchestrationV2ThreadProjection;
       yield* Effect.gen(function* () {
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;

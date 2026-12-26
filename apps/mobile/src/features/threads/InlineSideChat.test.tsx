@@ -831,7 +831,7 @@ describe("InlineSideChat", () => {
     using view = renderHarness([child]);
     await view.click(view.byAriaLabelIncludes("Toggle side chat Explain caching"));
     expect(view.text()).not.toContain("Couldn't load earlier messages.");
-    await view.click(view.byAriaLabel("Load earlier messages in Explain caching"));
+    await view.click(view.byAriaLabel("Load earlier in Explain caching"));
 
     expect(view.text()).toContain("Couldn't load earlier messages.");
     expect(view.byAriaLabel("Retry loading earlier messages in Explain caching")).not.toBeNull();

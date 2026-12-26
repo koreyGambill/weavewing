@@ -194,6 +194,12 @@ function delegatedTaskReport(
   };
 }
 
+/** True when another of the message's tasks already brings this task's report. */
+export const sharesReportIn = (
+  taskIds: ReadonlyArray<OrchestrationV2Subagent["id"]>,
+  task: Pick<OrchestrationV2Subagent, "sharesReportOf">,
+): boolean => task.sharesReportOf !== undefined && taskIds.includes(task.sharesReportOf);
+
 export function delegatedCompletionNotification(
   completion: NonNullable<OrchestrationV2ConversationMessage["delegatedCompletion"]>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
@@ -220,7 +226,12 @@ export function delegatedCompletionNotification(
       summary: `Delegated task${label === undefined ? "" : ` "${label}"`} ${verb}`,
     };
   }
-  const labels = reports.flatMap((report) => reportLabel(report.label) ?? []);
+  const labels = reports.flatMap((report, index) => {
+    const task = tasks.find(({ id }) => id === taskIds[index]);
+    return task !== undefined && sharesReportIn(taskIds, task)
+      ? []
+      : (reportLabel(report.label) ?? []);
+  });
   const count =
     delegatedByRun > taskIds.length
       ? `${taskIds.length} of ${delegatedByRun}`

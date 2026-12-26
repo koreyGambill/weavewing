@@ -65,11 +65,19 @@ export const heldResults = (
 
 type HeldTask = Pick<
   OrchestrationV2Subagent,
-  "id" | "title" | "prompt" | "status" | "result" | "completionDelivery"
+  "id" | "title" | "prompt" | "status" | "result" | "completionDelivery" | "sharesReportOf"
 >;
 
-const heldLine = (task: HeldTask) =>
-  `-${taskLabel(task)} ${subagentEndedWithoutResult(task.status, task.result) ? "ended without a result" : task.status} (taskId ${task.id})`;
+/** One line per report: tasks that share one are named together, with one of them to read. */
+const heldLines = (tasks: ReadonlyArray<HeldTask>) =>
+  [...Map.groupBy(tasks, (task) => task.sharesReportOf ?? task.id).values()].map((sharing) => {
+    const [task, ...others] = sharing as [HeldTask, ...HeldTask[]];
+    const ids =
+      others.length === 0
+        ? `taskId ${task.id}`
+        : `taskId ${task.id}; the same report also answers ${others.map(({ id }) => id).join(", ")}, so read only this one`;
+    return `-${taskLabel(task)} ${subagentEndedWithoutResult(task.status, task.result) ? "ended without a result" : task.status} (${ids})`;
+  });
 
 /** Names held results to the lead, which would otherwise call them pending. Empty for none. */
 export const heldResultsContext = (held: ReadonlyArray<HeldTask>): string => {
@@ -80,14 +88,14 @@ export const heldResultsContext = (held: ReadonlyArray<HeldTask>): string => {
       ? []
       : [
           "These helpers have ended, but their reports may not have reached you, because the turn that was to bring them failed or was stopped. Do not wait for them:",
-          ...undelivered.map(heldLine),
+          ...heldLines(undelivered),
           "Read each with task_status before you say what is done, pending or passed.",
         ]),
     ...(grouped.length === 0
       ? []
       : [
           "These helpers have ended, but their results wait because other helpers of their group still work:",
-          ...grouped.map(heldLine),
+          ...heldLines(grouped),
           "Read each with task_status before you say what is done, pending or passed: a completed review can still ask for changes. The group's report leaves out what you have read. Let the helpers that still work go on.",
         ]),
   ].join("\n");

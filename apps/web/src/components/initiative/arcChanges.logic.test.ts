@@ -67,30 +67,36 @@ it("tells the newest changes in words, each with its reason or result", () => {
     status: "blocked" as const,
     statusReason: "The printer is on order.",
   };
+  const asking = { ...labels, status: "needs_you" as const, statusReason: "Pick a paper size." };
   const failed = { ...labels, checks: [check("failed", "The last line is cut off.")] };
   const passed = { ...labels, checks: [check("passed")] };
   const noted = { ...passed, notes: "Works on both phones now. The margin is 3 mm." };
   const done = { ...noted, status: "done" as const };
+  const dropped = { ...done, status: "dropped" as const, statusReason: "The printer is gone." };
   expect(
     told(
       [
         [null, labels],
         [labels, blocked],
         [blocked, labels],
+        [labels, asking],
         [labels, failed],
         [failed, passed],
         [passed, noted],
         [noted, done],
+        [done, dropped],
         [arc, { ...arc, notes: "Pack in half the time." }],
       ],
-      9,
+      10,
     ),
   ).toEqual([
     "Faster packing · Changed its aim",
+    "Print labels · Dropped · The printer is gone.",
     "Print labels · Finished",
     "Print labels · New note · Works on both phones now.",
     "Print labels · A check passed · Prints on Android",
     "Print labels · A check failed · Prints on Android. The last line is cut off.",
+    "Print labels · Needs you · Pick a paper size.",
     "Print labels · Resumed",
     "Print labels · Blocked · The printer is on order.",
     "Print labels · Added",

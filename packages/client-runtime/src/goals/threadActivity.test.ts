@@ -160,6 +160,7 @@ describe("what an arc asks for", () => {
     expect(asks(project([group(1, "active"), group(2, "needs_you")], []))).toEqual({
       needsYou: [groupId(2)],
       blocked: [],
+      stop: null,
     });
   });
 
@@ -171,7 +172,33 @@ describe("what an arc asks for", () => {
     const asking = { hasPendingUserInput: true };
     expect(
       asks(projection, [shell("a", "running", asking), shell("b", "running", asking)]),
-    ).toEqual({ needsYou: [`${key("a")}:input`, `${key("b")}:input`], blocked: [groupId(3)] });
+    ).toEqual({
+      needsYou: [`${key("a")}:input`, `${key("b")}:input`],
+      blocked: [groupId(3)],
+      stop: null,
+    });
+  });
+
+  it("says that the user stopped its lead, until the lead or a helper of it goes on", () => {
+    const stoppedAt = "2026-01-02T10:00:00.000Z";
+    const projection = project(
+      [
+        group(1, "active", { leadThread: scopeThreadRef(home, ThreadId.make("lead")) }),
+        group(2, "active"),
+      ],
+      [member(2, "lead")],
+    );
+    const lead = shell("lead", "idle", {
+      latestRun: { status: "interrupted", completedAt: "2026-01-02T10:00:02.000Z" },
+      latestRunStoppedByUserAt: stoppedAt,
+    });
+    const stopOf = (...threads: EnvironmentThreadShell[]) => asks(projection, threads).stop;
+    expect(stopOf(lead)).toEqual({ text: "Stopped by you", at: stoppedAt });
+    expect(stopOf(shell("lead", "running"))).toBeNull();
+    expect(stopOf(lead, under("lead", "helper", "running"))).toBeNull();
+    const reported = { ...projection.groups[1]!, reportedAt: "2026-01-02T10:05:00.000Z" };
+    const after = { ...projection, groups: [projection.groups[0]!, reported] };
+    expect(asks(after, [lead]).stop).toBeNull();
   });
 
   it("leaves out what a computer out of reach last asked, its own or passed up", () => {

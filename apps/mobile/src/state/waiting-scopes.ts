@@ -1,4 +1,4 @@
-import { threadRaisedHandWhileSnoozed } from "@weave/client-runtime/state/thread-settled";
+import { waitingListShell } from "@weave/client-runtime/waiting-attention";
 import type { EnvironmentId } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -55,11 +55,10 @@ export const waitingMachineLabelsAtom = Atom.make((get) => {
  * list's entry.
  */
 export const waitingThreadRowsAtom = Atom.make((get) => {
+  const underParent = get(environmentThreadShells.delegatedUnderParentAtom);
   const next = waitingThreadRows(
     get(environmentThreadShells.quietThreadShellsAtom).map((shell) =>
-      shell.snoozedUntil != null && threadRaisedHandWhileSnoozed(shell)
-        ? { ...shell, snoozedUntil: null }
-        : shell,
+      waitingListShell(shell, underParent),
     ),
     { waitingCardsEnvironmentIds: get(waitingCardsEnvironmentIdsAtom) },
   );

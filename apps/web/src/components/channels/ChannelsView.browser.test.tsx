@@ -33,7 +33,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import { arcSection } from "../initiative/arcSection";
-import { openChannels, useChannelSelection } from "./channelNavigation";
+import { openChannels, useChannelRail, useChannelSelection } from "./channelNavigation";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
@@ -439,6 +439,40 @@ it("keeps the channel switcher compact and exposes creation and display in a nar
   await expect.element(mounted.feed.getByText("No posts match this view.")).toBeVisible();
   await mounted.feed.getByRole("button", { name: "Clear Flagged filter" }).click();
   await expect.element(mounted.feed.getByText("Backup report 1", { exact: true })).toBeVisible();
+});
+
+it("shows a long channel name in the rail and compact Feed selector", async () => {
+  const name = "Release readiness and deployment verification for the customer support platform";
+  const mounted = await mountFeed([{ ...feed, name }], []);
+  await using _app = mounted.stack;
+  const expanded = useChannelRail.getState().expanded;
+  mounted.stack.defer(async () => {
+    await act(() => useChannelRail.setState({ expanded }));
+  });
+  await page.viewport(1440, 900);
+  await act(() => {
+    useChannelRail.setState({ expanded: false });
+    useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 });
+  });
+  await page.getByRole("button", { name: "Show view names" }).click();
+  await page.getByRole("button", { name: "Show channels" }).click();
+
+  const expectWholeName = async (control: Locator) => {
+    const label = control.getByText(name, { exact: true });
+    await expect.element(label).toBeVisible();
+    const element = label.element();
+    expect(element.scrollWidth).toBeLessThanOrEqual(element.clientWidth + 1);
+    const labelBounds = element.getBoundingClientRect();
+    const controlBounds = control.element().getBoundingClientRect();
+    expect(labelBounds.top).toBeGreaterThanOrEqual(controlBounds.top);
+    expect(labelBounds.bottom).toBeLessThanOrEqual(controlBounds.bottom);
+  };
+
+  await expectWholeName(page.getByRole("button", { name, exact: true }));
+  const selector = mounted.feed.getByRole("button", { name: /^Switch channel:/ });
+  await expectWholeName(selector);
+  await page.viewport(390, 844);
+  await expectWholeName(selector);
 });
 
 it("shows how often a folded report was posted and when it was last seen", async () => {
@@ -879,6 +913,7 @@ it("leaves waiting threads to the Collaboration tool instead of a Feed rail butt
           key: `${ENVIRONMENT_ID}:feed-host`,
           ref: { environmentId: ENVIRONMENT_ID, threadId: "feed-host" as never },
           title: "Feed host",
+          request: null,
           counts: [{ kind: "question", count: 1 }],
           items: [],
           discussing: 0,

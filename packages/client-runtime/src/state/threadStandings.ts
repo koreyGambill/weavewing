@@ -125,7 +125,8 @@ export function createThreadStandingAtoms(input: {
     },
     (left, right) =>
       arrayElementsEqual(left.needsYou, right.needsYou) &&
-      arrayElementsEqual(left.blocked, right.blocked),
+      arrayElementsEqual(left.blocked, right.blocked) &&
+      left.stop?.at === right.stop?.at,
   );
 
   const point = <V, D>(source: Atom.Atom<ReadonlyMap<string, V>>, absent: D) =>

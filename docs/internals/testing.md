@@ -2,6 +2,8 @@
 
 Rules for writing tests, and for asking for them in review. AGENTS.md points here instead of repeating them.
 
+Vite+ loads the real-data guard for Node tests started with `vp test run <file>` or the package's `vp run test` script. A package with no custom test settings re-exports the shared config from its own `vite.config.ts`.
+
 ## What to test
 
 - Test behavior that can break, such as orchestration and event-sourcing, provider protocol translation, auth and permission guards, persistence and migrations, external-format parsing, race fixes, and the logic a bug fix changed. Leave out tests for what types already guarantee, trivial logic, copy text, smoke runs, mock-call mirrors, callback wiring, and props rendered to static markup.

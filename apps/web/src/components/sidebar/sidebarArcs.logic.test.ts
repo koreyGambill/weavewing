@@ -610,6 +610,7 @@ describe("what an arc's heading says", () => {
     finished: 0,
     goals: { done: 0, total: 0 },
     paused: false,
+    stopped: null,
   };
 
   it("puts what needs the user first and says nothing when there is nothing to say", () => {
@@ -667,12 +668,14 @@ describe("what an arc's heading says", () => {
       ({ id, name: id, status, statusReason }) as never;
     const goals = [
       goal("Fee", "needs_you"),
+      goal("Pay", "needs_you", "Pick a provider"),
       goal("Store", "blocked", "Waits for review"),
       goal("Rest", "active"),
     ];
     expect(sidebarArcDetails({ needs: [{ title: "Cache", need }], goals })).toEqual([
       "Cache: Which cache?",
       "Fee: needs you",
+      "Pay: Pick a provider",
       "Store: Waits for review",
     ]);
     const three = { title: "Cache", need: { ...need, more: 2 } };

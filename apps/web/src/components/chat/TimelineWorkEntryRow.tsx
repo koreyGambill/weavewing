@@ -1,5 +1,7 @@
+import { approvalGrantedText } from "@weave/client-runtime/state/thread-requests";
 import { outgoingWeaveMessageLabel } from "@weave/client-runtime/weaveToolSummary";
 import { ApprovalStatusBadge } from "./ApprovalCard";
+import { CollectedRepliesRow } from "./CollectedRepliesRow";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
@@ -164,6 +166,16 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
+  if (item?.type === "notification" && item.source.kind === "thread_replies")
+    return (
+      <CollectedRepliesRow
+        id={props.workEntry.id}
+        summary={item.summary}
+        source={item.source}
+        createdAt={props.workEntry.createdAt}
+        onToggle={props.onToggleEntry}
+      />
+    );
   if (
     item?.type !== "notification" ||
     childThreadId === undefined ||
@@ -287,6 +299,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const approvalStatus =
     failureItem?.type === "approval_request"
       ? ctx.approvalStatuses.get(failureItem.requestId)
+      : undefined;
+  const granted =
+    failureItem?.type === "approval_request"
+      ? approvalGrantedText(approvalStatus, failureItem.options)
       : undefined;
   if (failureItem?.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
@@ -581,7 +597,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       trailing={
         <>
-          {approvalStatus ? <ApprovalStatusBadge status={approvalStatus} /> : null}
+          {approvalStatus && failureItem?.type === "approval_request" ? (
+            <ApprovalStatusBadge status={approvalStatus} options={failureItem.options} />
+          ) : null}
           {createdThread ? (
             <button
               type="button"
@@ -646,6 +664,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             maxHeightRem={16}
             onImageExpand={expandImage}
           />
+        </WorkLogDetails>
+      ) : null}
+      {expanded && granted ? (
+        <WorkLogDetails>
+          <p className="text-sm text-muted-foreground">{granted}</p>
         </WorkLogDetails>
       ) : null}
       {expanded && workEntry.questionAnswer ? (

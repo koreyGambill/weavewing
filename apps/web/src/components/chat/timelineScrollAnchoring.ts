@@ -1,4 +1,6 @@
-import type { MessageId, RunId } from "@weave/contracts";
+import { RunAttemptId, RunId, type MessageId } from "@weave/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 export interface TimelineRunObservation {
   readonly threadKey: string | null;
@@ -32,7 +34,6 @@ export function observeTimelineRun(
   }
   return { observation, anchorMessageId: input.messageId };
 }
-import type { RunAttemptId } from "@weave/contracts";
 
 // Match the titlebar fade inset so draft promotion preserves the first row's position.
 export const CHAT_TIMELINE_ANCHOR_OFFSET = 24;
@@ -114,6 +115,8 @@ export function resolveDisclosureRevealScrollDelta({
 
 export interface RememberedTimelinePosition {
   readonly rowId: string;
+  /** When the row was made, so a search for it knows how far back to load. */
+  readonly rowCreatedAt?: string | undefined;
   readonly offsetWithinRow: number;
   readonly scrollOffset: number;
   readonly atEnd: boolean;
@@ -128,7 +131,104 @@ export interface RememberedTimelinePosition {
   };
 }
 
-const rememberedTimelinePositions = new Map<string, RememberedTimelinePosition>();
+const STORED_POSITIONS_KEY = "weave:timeline-positions:v1";
+/** The places the reader left above the end; a thread left at its end opens there anyway. */
+const StoredTimelinePositions = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      threadKey: Schema.String,
+      rowId: Schema.String,
+      rowCreatedAt: Schema.optional(Schema.String),
+      offsetWithinRow: Schema.Finite,
+      scrollOffset: Schema.Finite,
+      runs: Schema.Array(RunId),
+      workGroups: Schema.Array(Schema.String),
+      attempts: Schema.Array(RunAttemptId),
+      expandedEntries: Schema.Array(Schema.String),
+    }),
+  ),
+);
+const decodeStoredPositions = Schema.decodeUnknownOption(StoredTimelinePositions);
+const encodeStoredPositions = Schema.encodeSync(StoredTimelinePositions);
+
+export function readStoredTimelinePositions(
+  value: string | null,
+): Map<string, RememberedTimelinePosition> {
+  return new Map(
+    Option.getOrElse(decodeStoredPositions(value), () => []).map((stored) => [
+      stored.threadKey,
+      {
+        rowId: stored.rowId,
+        rowCreatedAt: stored.rowCreatedAt,
+        offsetWithinRow: stored.offsetWithinRow,
+        scrollOffset: stored.scrollOffset,
+        atEnd: false,
+        disclosures: {
+          runs: new Set(stored.runs),
+          workGroups: new Set(stored.workGroups),
+          attempts: new Set(stored.attempts),
+          workGroupState: {
+            scrollPositions: new Map(),
+            expandedEntries: new Set(stored.expandedEntries),
+          },
+        },
+      },
+    ]),
+  );
+}
+
+export function writeStoredTimelinePositions(
+  positions: ReadonlyMap<string, RememberedTimelinePosition>,
+): string {
+  return encodeStoredPositions(
+    [...positions].flatMap(([threadKey, { atEnd, disclosures, ...position }]) =>
+      atEnd
+        ? []
+        : [
+            {
+              threadKey,
+              rowId: position.rowId,
+              ...(position.rowCreatedAt === undefined
+                ? {}
+                : { rowCreatedAt: position.rowCreatedAt }),
+              offsetWithinRow: position.offsetWithinRow,
+              scrollOffset: position.scrollOffset,
+              runs: [...(disclosures?.runs ?? [])],
+              workGroups: [...(disclosures?.workGroups ?? [])],
+              attempts: [...(disclosures?.attempts ?? [])],
+              expandedEntries: [...(disclosures?.workGroupState.expandedEntries ?? [])],
+            },
+          ],
+    ),
+  );
+}
+
+function storedPositionsOfThisTab(): string | null {
+  try {
+    return window.sessionStorage.getItem(STORED_POSITIONS_KEY);
+  } catch {
+    return null;
+  }
+}
+
+const rememberedTimelinePositions =
+  typeof window === "undefined"
+    ? new Map<string, RememberedTimelinePosition>()
+    : readStoredTimelinePositions(storedPositionsOfThisTab());
+
+// Session storage keeps the places through a reload, and each tab keeps its own.
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => {
+    try {
+      window.sessionStorage.setItem(
+        STORED_POSITIONS_KEY,
+        writeStoredTimelinePositions(rememberedTimelinePositions),
+      );
+    } catch {
+      // Without storage a reload opens threads at their end, as before.
+    }
+  });
+}
 
 export function readTimelinePosition(threadKey: string) {
   return rememberedTimelinePositions.get(threadKey);

@@ -50,7 +50,7 @@ export function ChannelName({
     <>
       {icon ? <Icon aria-hidden /> : null}
       <span
-        className={`min-w-0 flex-1 text-start wrap-anywhere ${unread ? "font-semibold" : ""} ${qualified ? "truncate" : "whitespace-normal"}`}
+        className={`min-w-0 flex-1 text-start wrap-anywhere whitespace-normal ${unread ? "font-semibold" : ""}`}
       >
         {label}
       </span>
@@ -185,7 +185,7 @@ export function ChannelBrowserHeader({ entries, selected, select, create }: Brow
         <Menu>
           <MenuTrigger
             render={
-              <Button variant="outline" size="sm-pill" className="max-w-full min-w-0 shrink" />
+              <Button variant="outline" size="sm-multiline" className="max-w-full min-w-0 shrink" />
             }
           >
             <span className="sr-only">Switch channel: </span>

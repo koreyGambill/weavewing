@@ -128,6 +128,8 @@ import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
 } from "../threadSelectionStore";
+import { openAskThreads } from "./AskThreadsDialog";
+import { askCandidates } from "./askThreads.logic";
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
@@ -1368,6 +1370,19 @@ function useSidebarLookups(fixedProjectOrder: boolean) {
     presentedProjectByKey,
     projectDisplayNameByKey,
   };
+}
+
+/** The open thread, when it can collect the replies to a message for several threads. */
+function readAskCollector(
+  openThread: ScopedThreadRef | null,
+  serverConfigs: ReturnType<typeof useServerConfigs>,
+): ScopedThreadRef | null {
+  return openThread !== null &&
+    serverConfigs.get(openThread.environmentId)?.environment.capabilities.threadAskSeveral ===
+      true &&
+    readThreadShell(openThread) !== null
+    ? openThread
+    : null;
 }
 
 function canOperateThreads(
@@ -3360,6 +3375,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
+  const readReplyCollector = useStableCallback(() =>
+    readAskCollector(routeThreadRef, serverConfigs),
+  );
   const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
@@ -4311,6 +4329,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const pinnedSelectedThreads = selectedThreads.filter(
         (thread) => serverConfigs.has(thread.environmentId) && thread.pinnedAt != null,
       );
+      const collector = readReplyCollector();
+      const askable = collector === null ? [] : askCandidates(selectedThreads, collector).reachable;
       const unpinMenuItem = buildBulkUnpinContextMenuItem({
         pinnedCount: pinnedSelectedThreads.length,
       });
@@ -4367,6 +4387,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               : []),
             { id: "mark-unread", label: `Mark unread (${count})` },
             {
+              id: "ask",
+              label: askable.length === 0 ? "Message…" : `Message (${askable.length})…`,
+              ...(collector === null ? { detail: "Open a thread for the replies first" } : {}),
+              disabled: askable.length === 0 || !canOperateThreads(askable),
+            },
+            {
               id: "delete",
               label: `Delete (${count})`,
               destructive: true,
@@ -4377,6 +4403,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
+      if (clicked.value === "ask") {
+        if (collector !== null)
+          openAskThreads({ collector, threads: selectedThreads, picked: true });
+        return;
+      }
       const actionTargets =
         clicked.value === "unpin"
           ? pinnedSelectedThreads

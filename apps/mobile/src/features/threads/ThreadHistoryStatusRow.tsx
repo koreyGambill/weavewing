@@ -54,11 +54,11 @@ export function ThreadHistoryStatusRow(props: {
         </Text>
       ) : props.status === "paused" ? (
         <Button
-          label="Load earlier messages"
+          label="Load earlier"
           tone="secondary"
           size="compact"
           icon="chevron.up"
-          accessibilityLabel={`Load earlier messages${suffix}`}
+          accessibilityLabel={`Load earlier${suffix}`}
           onPress={props.onLoad}
         />
       ) : null}

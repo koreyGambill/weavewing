@@ -271,8 +271,12 @@ export const splitTests = (tests: Iterable<string>) => {
 // IMPORTING_TEST_LIMIT, so a migration change would otherwise leave to CI these
 // two, which migrate to the latest migration.
 const MIGRATION = /^apps\/server\/src\/persistence\/Migrations(?:\.ts$|\/)/;
-// Guards that read a whole source tree from disk and import none of it, by what they read.
+// Guards that read files the import scan cannot see, by what they read.
 const SOURCE_GUARDS: ReadonlyArray<readonly [reads: RegExp, test: string]> = [
+  [
+    /(?:^|\/)(?:package\.json|(?:vite|vitest)\.config\.[cm]?[jt]s)$|^(?:pnpm-workspace\.yaml|vite-test\.config\.ts|\.github\/scripts\/ci-changes\.cjs)$/,
+    "scripts/vite-test-config.test.ts",
+  ],
   [
     /^(?:apps\/web|packages\/(?:client-runtime|shared))\/src\/.*\.tsx?$/,
     "apps/web/src/weavewingOutbound.test.ts",

@@ -78,7 +78,7 @@ import {
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { threadMarksGet } from "../state/threadMarks";
-import { threadWorkspaceGet } from "../state/threadWorkspace";
+import { threadWorkspaceGet, useLinkStates } from "../state/threadWorkspace";
 import { useXwingEnvironmentsSupport } from "../state/xwingEnvironments";
 import { talkedWithThreads, withDelegates } from "../threadContextSidebar";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
@@ -337,6 +337,7 @@ export function useThreadLinkRows(
         })
       : null,
   );
+  const linkStates = useLinkStates(threadRef, workspace.data?.items ?? []);
   const project = useProject(
     shell ? { environmentId: threadRef.environmentId, projectId: shell.projectId } : null,
   );
@@ -388,7 +389,6 @@ export function useThreadLinkRows(
     })),
     projection?.subagents ?? [],
   );
-  const ticketStates = workspace.data?.items.flatMap((item) => item.linkStates ?? []) ?? [];
   const tickets = threadTickets(workspace.data?.items ?? [], conversation ? linkableMessages : []);
   const pullRequests = shell?.pullRequests ?? [];
   const directPrKeys = new Set(
@@ -472,8 +472,9 @@ export function useThreadLinkRows(
   }
   const linkRows: LinkRow[] = [
     ...tickets.map(({ key: ticket, mentionedAt }): LinkRow => {
-      const state = ticketStates.find((link) => link.type === "ticket" && link.target === ticket);
-      const url = state?.url;
+      const known = linkStates.titledStateOf(ticket);
+      const state = linkStates.liveStateOf(ticket);
+      const url = known?.url;
       return {
         key: `ticket:${ticket}`,
         kind: "ticket",
@@ -486,7 +487,7 @@ export function useThreadLinkRows(
             <MiddleTruncate value={ticket} />
           </span>
         ),
-        title: state?.title,
+        title: known?.title,
         added: mentionedAt,
         state: (
           <Badge
@@ -495,19 +496,19 @@ export function useThreadLinkRows(
               state?.state === "closed" ? "success" : state?.state === "open" ? "info" : "outline"
             }
           >
-            {state?.label ?? "Unavailable"}
+            {state?.label ?? (linkStates.checking(ticket) ? "Checking…" : "Unavailable")}
           </Badge>
         ),
-        search: [state?.title, state?.label, state?.url],
-        copyText: [ticket, state?.label, state?.url].filter(Boolean).join(" "),
+        search: [known?.title, state?.label, known?.url],
+        copyText: [ticket, state?.label, known?.url].filter(Boolean).join(" "),
         copyValue: ticket,
         copyLabel: "Copy ticket ID",
         menu: (
           <>
             <MenuItem onClick={() => copy(ticket, `ticket:${ticket}`)}>Copy ticket ID</MenuItem>
             {url ? <MenuItem onClick={() => copy(url)}>Copy link</MenuItem> : null}
-            {state?.title ? (
-              <MenuItem onClick={() => copy(`${ticket} ${state.title}`)}>
+            {known?.title ? (
+              <MenuItem onClick={() => copy(`${ticket} ${known.title}`)}>
                 Copy ID and title
               </MenuItem>
             ) : null}
@@ -773,7 +774,7 @@ export function useThreadLinkRows(
             <MiddleTruncate value={entry.title} />
           </ThreadOpenLink>
         ),
-        title: <DelegateRoleChip role={entry.role} />,
+        title: entry.role ? <DelegateRoleChip role={entry.role} /> : undefined,
         state: (
           <Badge size="sm" variant="outline" title={entry.relation}>
             {entry.relation === "Delegated this thread" ? "Delegated" : entry.relation}
@@ -1094,23 +1095,32 @@ export function LinkTableRow({
   return (
     <>
       <tr>
-        <td data-column="link">
-          <div className="w-max max-w-[clamp(4.5rem,22cqw,8rem)] @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
-            {row.link}
-          </div>
-        </td>
-        <td data-column="title" className="@min-[500px]/side-tool:text-muted-foreground">
-          {typeof row.title === "string" ? (
-            <Tooltip>
-              <TooltipTrigger render={<div className={titleClassName} />}>
-                {row.title}
-              </TooltipTrigger>
-              <TooltipPopup>{row.title}</TooltipPopup>
-            </Tooltip>
-          ) : (
-            <div className={titleClassName}>{row.title}</div>
-          )}
-        </td>
+        {row.title === undefined ? (
+          // A link without a title of its own takes that room too.
+          <td data-column="untitled-link" colSpan={2}>
+            <div className="[contain:inline-size]">{row.link}</div>
+          </td>
+        ) : (
+          <>
+            <td data-column="link">
+              <div className="w-max max-w-[clamp(4.5rem,22cqw,8rem)] @min-[500px]/side-tool:max-w-[clamp(6rem,20cqw,15rem)]">
+                {row.link}
+              </div>
+            </td>
+            <td data-column="title" className="@min-[500px]/side-tool:text-muted-foreground">
+              {typeof row.title === "string" ? (
+                <Tooltip>
+                  <TooltipTrigger render={<div className={titleClassName} />}>
+                    {row.title}
+                  </TooltipTrigger>
+                  <TooltipPopup>{row.title}</TooltipPopup>
+                </Tooltip>
+              ) : (
+                <div className={titleClassName}>{row.title}</div>
+              )}
+            </td>
+          </>
+        )}
         <td data-column="state">
           <div className="max-w-24 truncate">
             {row.state ?? <span className="hidden @min-[500px]/side-tool:inline">–</span>}

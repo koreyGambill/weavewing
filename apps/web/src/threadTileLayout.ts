@@ -216,6 +216,8 @@ export type TileAction =
     }
   | { type: "close-group"; groupId: string }
   | { type: "close-tab"; tabId: string }
+  /** Puts a closed main chat back; `before` is the layout it was closed in. */
+  | { type: "reopen-conversation"; before: ThreadTileLayout }
   | { type: "new-tab"; groupId: string; tabId: string }
   | { type: "pending-area"; tabId: string; area: TileArea }
   | { type: "merge-groups"; groupId: string; targetGroupId: string }
@@ -775,6 +777,27 @@ export function applyTileAction(layout: ThreadTileLayout, action: TileAction): T
       root: mapNode(layout.root, (node) =>
         node.id === owner.id ? { ...owner, tabs, activeTabId } : node,
       ),
+    });
+  }
+  if (action.type === "reopen-conversation") {
+    const openTabs = (tiles: ThreadTileLayout) =>
+      getTileGroups(tiles)
+        .flatMap((group) => group.tabs)
+        .filter((id) => id !== CONVERSATION_TAB_ID && !isNewTab(id))
+        .toSorted()
+        .join("\n");
+    if (groups.some((group) => group.tabs.includes(CONVERSATION_TAB_ID))) return layout;
+    // With the same tabs open, the old arrangement still fits and is the exact way back.
+    if (openTabs(action.before) === openTabs(layout)) return settle(action.before);
+    const owner = getTileGroups(action.before).find((group) =>
+      group.tabs.includes(CONVERSATION_TAB_ID),
+    );
+    return applyTileAction(layout, {
+      type: "move",
+      tabId: CONVERSATION_TAB_ID,
+      targetGroupId: groups.some((group) => group.id === owner?.id)
+        ? owner!.id
+        : layout.focusedGroupId,
     });
   }
   if (action.type === "new-group") {

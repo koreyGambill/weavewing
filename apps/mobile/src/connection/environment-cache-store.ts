@@ -176,6 +176,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
             threadId,
             COMPACT_THREAD_CACHE_SCHEMA_VERSION,
             encoded,
+            isLatest,
           ),
       }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
     }),
@@ -254,7 +255,10 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
-      return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
+      // Its icons are rows of the same table, so the second step deletes any this one could not.
+      return Effect.promise(() =>
+        projectFaviconDatabaseCache.clearEnvironment(environmentId).catch(() => undefined),
+      ).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),
       );
@@ -262,4 +266,26 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   });
 });
 
-export const layer = Layer.effect(Persistence.EnvironmentCacheStore, make());
+const layerSavedCopy = Layer.effect(
+  Persistence.SavedEnvironmentCopy,
+  Effect.gen(function* () {
+    const database = yield* MobileDatabase.MobileDatabase;
+    const cache = yield* Persistence.EnvironmentCacheStore;
+    return Persistence.SavedEnvironmentCopy.of({
+      read: Effect.fn("MobileEnvironmentCache.readSavedCopy")(function* (environmentId) {
+        const rows = yield* database
+          .listCacheKeys(environmentId)
+          .pipe(Effect.mapError(mapDatabaseError("load-shell")));
+        return Persistence.summarizeSavedCopy({
+          shell: yield* cache.loadShell(environmentId),
+          threadIds: rows.flatMap(({ kind, cacheKey }) => (kind === "thread" ? [cacheKey] : [])),
+          any: rows.length > 0,
+        });
+      }),
+    });
+  }),
+);
+
+export const layer = layerSavedCopy.pipe(
+  Layer.provideMerge(Layer.effect(Persistence.EnvironmentCacheStore, make())),
+);

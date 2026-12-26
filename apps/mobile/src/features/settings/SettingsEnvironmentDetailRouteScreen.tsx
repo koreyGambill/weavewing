@@ -210,6 +210,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               onAddRoute={() =>
                 navigation.navigate("SettingsEnvironmentNew", { routeFor: environmentId })
               }
+              onRemoveEnvironment={connections.onRemoveEnvironmentPress}
             />
             <EnvironmentClientsSection
               environmentId={environmentId}

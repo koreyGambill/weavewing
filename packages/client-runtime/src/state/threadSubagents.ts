@@ -31,15 +31,29 @@ function orderKey(subagent: Subagent): number {
   return DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
 }
 
+/** A task that joined another run's delivery still belongs to the turn that sent it. */
+function issuingRunId(
+  subagent: Subagent,
+  runs: ReadonlyArray<Pick<Projection["runs"][number], "id" | "rootNodeId">>,
+): Subagent["runId"] {
+  if (subagent.sharesReportOf === undefined) return subagent.runId;
+  return runs.find((run) => run.rootNodeId === subagent.parentNodeId)?.id ?? subagent.runId;
+}
+
 export function deriveThreadTurnSubagents(
   projection: Pick<Projection, "runs" | "subagents">,
 ): ThreadTurnSubagents | null {
   const rolledBackRunIds = new Set(
     projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
-  const eligible = projection.subagents.filter(
-    (subagent) => subagent.runId === null || !rolledBackRunIds.has(subagent.runId),
+  const issuedBy = new Map(
+    projection.subagents.map((subagent) => [subagent.id, issuingRunId(subagent, projection.runs)]),
   );
+  const runOf = (subagent: Subagent) => issuedBy.get(subagent.id) ?? null;
+  const eligible = projection.subagents.filter((subagent) => {
+    const runId = runOf(subagent);
+    return runId === null || !rolledBackRunIds.has(runId);
+  });
   const [first] = eligible;
   if (first === undefined) return null;
   const activeRun = resolveActiveThreadRun(projection);
@@ -63,13 +77,13 @@ export function deriveThreadTurnSubagents(
   );
   const latestStartedRunHasAgents =
     latestStartedRun !== null &&
-    eligible.some((subagent) => subagent.runId === latestStartedRun.id);
+    eligible.some((subagent) => runOf(subagent) === latestStartedRun.id);
   const runId =
-    activeRun?.id ?? (latestStartedRunHasAgents ? latestStartedRun.id : latestUpdated.runId);
+    activeRun?.id ?? (latestStartedRunHasAgents ? latestStartedRun.id : runOf(latestUpdated));
   const subagents = copySorted(
     eligible.filter(
       (subagent) =>
-        subagent.runId === runId ||
+        runOf(subagent) === runId ||
         isActiveSubagentStatus(subagent.status) ||
         subagent.workflow !== undefined,
     ),

@@ -408,9 +408,9 @@ export interface ThreadDetailScreenProps {
   readonly showContent?: boolean;
 }
 
-// iOS questions overlay the controls; Android questions stack with child approvals.
 /** Farther than any screen is wide. */
 const OFFSCREEN = 10_000;
+// iOS questions overlay the controls; Android questions stack with child approvals.
 const ComposerPanels = Platform.OS === "android" ? Animated.ScrollView : Animated.View;
 
 function ThreadStreamHaptics({ threadRef }: { readonly threadRef: ScopedThreadRef | null }) {

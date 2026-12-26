@@ -74,6 +74,14 @@ it("keeps every side chat bar control inside a 320 px pane", async () => {
     expect(box.left).toBeGreaterThanOrEqual(pane.left);
     expect(box.right).toBeLessThanOrEqual(pane.right);
   }
+  // Whatever wraps, delete and close stay side by side.
+  const top = (name: string) =>
+    screen.getByRole("button", { name }).element().getBoundingClientRect().top;
+  for (let width = 260; width <= 520; width += 4) {
+    container.style.width = `${width}px`;
+    expect(top("Close side chat"), `${width}px`).toBe(top("Delete side chat"));
+  }
+  container.style.width = "320px";
   // The title keeps room to read rather than shrinking to nothing.
   expect(screen.getByText(/^Late billing hold: close/).element().clientWidth).toBeGreaterThan(80);
 });

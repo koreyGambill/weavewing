@@ -30,6 +30,7 @@ import {
   threadListRead,
   threadListUpdate,
   threadWorkspaceGet,
+  useLinkStates,
 } from "./threadWorkspace";
 
 it("opening a thread reads its workspace once for the sidebar and the chat's cards", () => {
@@ -88,3 +89,20 @@ it.effect(
       registry.dispose();
     }),
 );
+
+it("cards and Library share the open Checklist's live read", () => {
+  fetches.count = 0;
+  const registry = AtomRegistry.make();
+  const { environmentId, threadId } = thread;
+  const unmount = registry.mount(threadListRead({ environmentId, input: { threadId, all: true } }));
+  const Card = () => {
+    useLinkStates(thread, [{ links: [{ type: "ticket", target: "BW-1" }] }]);
+    return null;
+  };
+  renderToStaticMarkup(
+    createElement(RegistryContext.Provider, { value: registry }, createElement(Card)),
+  );
+  expect(fetches.count).toBe(1);
+  unmount();
+  registry.dispose();
+});

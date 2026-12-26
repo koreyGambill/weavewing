@@ -15,7 +15,14 @@ import {
   userTurnAgeLabel,
 } from "@weave/contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronDownIcon, ChevronRightIcon, FlagIcon, ListFilterIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FlagIcon,
+  ListFilterIcon,
+  MessageCircleIcon,
+  ShieldQuestionIcon,
+} from "lucide-react";
 import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
@@ -90,11 +97,13 @@ import {
   cappedFlagThreads,
   earlierFlagRows,
   filterWaitingLists,
+  otherWaitingThreads,
   WAITING_TABS,
   waitingTabCount,
   waitingFilterThreads,
   type WaitingRowTab,
   type WaitingTab,
+  type WaitingRequestRow,
   type WaitingToolRow,
 } from "./waitingTool.logic";
 
@@ -105,24 +114,43 @@ const TAB_LABELS: Record<WaitingTab, string> = {
   flags: "Flagged",
 };
 
-const EMPTY: Record<WaitingTab, { title: string; hint: string }> = {
+/**
+ * `here` and `elsewhere` replace the title while one thread is shown and only others have rows, so
+ * the panel does not deny what its badge counts.
+ */
+const EMPTY: Record<
+  WaitingTab,
+  { title: string; hint: string; here: string; elsewhere: (threads: number) => string }
+> = {
   questions: {
     title: "No questions are waiting on you",
+    here: "No questions in this thread",
+    elsewhere: (threads) => `${otherThreads(threads, "is", "are")} waiting on you.`,
     hint: "Questions agents ask in any thread appear here.",
   },
   answers: {
     title: "No answers to read",
+    here: "No answers in this thread",
+    elsewhere: (threads) => `${otherThreads(threads, "has", "have")} answers to read.`,
     hint: "When an agent answers a message you tracked, its answer appears here.",
   },
   tasks: {
     title: "No tasks are waiting on you",
+    here: "No tasks in this thread",
+    elsewhere: (threads) => `${otherThreads(threads, "has", "have")} tasks for you.`,
     hint: "Work an agent asks only you to do appears here.",
   },
   flags: {
     title: "Nothing is flagged for you",
+    here: "Nothing is flagged in this thread",
+    elsewhere: (threads) => `${otherThreads(threads, "has", "have")} something flagged for you.`,
     hint: "Passages an agent flags for you to act on later, such as a reply to forward, appear here.",
   },
 };
+
+function otherThreads(count: number, one: string, many: string) {
+  return count === 1 ? `1 other thread ${one}` : `${count} other threads ${many}`;
+}
 
 // Menu values that cannot collide with a thread key, which always holds a colon.
 const THIS_VALUE = "this";
@@ -190,6 +218,8 @@ export function WaitingTool({
   const shown = threadKey === null ? everyThread : filterWaitingLists(lists, threadKey);
   const hiddenSnoozed = threadKey === null && !showSnoozed ? waitingTabCount(snoozed, tab) : 0;
   const rows = shown[tab];
+  const stopped = tab === "questions" ? shown.requests : [];
+  const others = threadKey === null ? 0 : otherWaitingThreads(everyThread, tab, threadKey);
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   // Threads whose shell is full may hold older flags, read only when the user asks.
   const capped =
@@ -394,25 +424,31 @@ export function WaitingTool({
         />
         <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
           {past && <PastQuestion key={past.rowKey} {...past} detailKeys={detailKeys} />}
+          {stopped.length > 0 ? <StoppedThreads rows={stopped} places={places} /> : null}
           {rows.length === 0 ? (
-            <SideToolEmpty>
-              <span className="block font-medium text-foreground">{EMPTY[tab].title}</span>
-              {hiddenSnoozed > 0 ? (
-                <ShowSnoozedButton count={hiddenSnoozed} />
-              ) : questionsOff ? (
-                "Turn on agent questions for an environment in Settings to see questions, answers and tasks here."
-              ) : threadKey === null ? (
-                EMPTY[tab].hint
-              ) : (
-                <Button
-                  size="xs"
-                  variant="link"
-                  onClick={() => chooseWaitingScope(ALL_THREADS_SCOPE)}
-                >
-                  Show all threads
-                </Button>
-              )}
-            </SideToolEmpty>
+            stopped.length > 0 ? null : (
+              <SideToolEmpty>
+                <span className="block font-medium text-foreground">
+                  {others > 0 ? EMPTY[tab].here : EMPTY[tab].title}
+                </span>
+                {others > 0 ? <span className="block">{EMPTY[tab].elsewhere(others)}</span> : null}
+                {hiddenSnoozed > 0 ? (
+                  <ShowSnoozedButton count={hiddenSnoozed} />
+                ) : questionsOff && others === 0 ? (
+                  "Turn on agent questions for an environment in Settings to see questions, answers and tasks here."
+                ) : threadKey === null ? (
+                  EMPTY[tab].hint
+                ) : (
+                  <Button
+                    size="xs"
+                    variant="link"
+                    onClick={() => chooseWaitingScope(ALL_THREADS_SCOPE)}
+                  >
+                    Show all threads
+                  </Button>
+                )}
+              </SideToolEmpty>
+            )
           ) : (
             <WaitingRows
               rows={rows}
@@ -543,6 +579,53 @@ function usePlaces() {
     const machine = machines?.get(row.thread.environmentId);
     return [project?.title, machine].filter(Boolean).join(" · ");
   };
+}
+
+/** Threads that have stopped until you approve or answer in them, above the questions. */
+function StoppedThreads({
+  rows,
+  places,
+}: {
+  readonly rows: ReadonlyArray<WaitingRequestRow>;
+  readonly places: (row: WaitingRequestRow) => string;
+}) {
+  const goTo = useGoToThread();
+  return (
+    <ul aria-label="Stopped threads" className="divide-y divide-border border-b border-border">
+      {rows.map((row) => {
+        const Icon = row.request.kind === "approval" ? ShieldQuestionIcon : MessageCircleIcon;
+        const place = places(row);
+        return (
+          <li key={row.key}>
+            <button
+              type="button"
+              data-waiting-row={row.key}
+              aria-label={`${row.request.text}, in ${row.threadTitle}, blocks its thread. Opens the thread`}
+              onClick={() => goTo(row.thread)}
+              className="flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            >
+              <span className="flex w-full min-w-0 items-baseline gap-1.5">
+                <Icon
+                  aria-hidden
+                  className="size-3.5 shrink-0 self-center text-warning-foreground"
+                />
+                <span className="min-w-0 flex-1 truncate">{row.request.text}</span>
+                <Badge variant="warning" size="sm" className="shrink-0">
+                  Blocks thread
+                </Badge>
+              </span>
+              <span className="flex w-full min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
+                <ThreadTitle thread={row.thread} className="self-center">
+                  {row.threadTitle}
+                </ThreadTitle>
+                {place ? <span className="min-w-0 truncate">· {place}</span> : null}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 function WaitingRows({

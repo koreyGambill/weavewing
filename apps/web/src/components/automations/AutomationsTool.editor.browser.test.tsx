@@ -376,6 +376,24 @@ it.each(TEMPLATE_CASES)(
   },
 );
 
+it("offers the templates from the menu of a narrow panel that already has a rule", async () => {
+  setup([existing]);
+  await using screen = await render(
+    <div style={{ width: 300 }}>
+      <AutomationsTool threadRef={null} />
+    </div>,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "New from template" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Automations actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "New from template" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Tool reminder" }));
+  await expect
+    .element(editor().getByRole("textbox", { name: "Name" }))
+    .toHaveValue("Tool reminder");
+});
+
 it("hides a new thread's settings while runs go to the triggering thread, and restores them", async () => {
   setup([existing]);
   await using screen = await render(<AutomationsTool threadRef={null} />);

@@ -87,6 +87,10 @@ export const ProviderApprovalOption = Schema.Struct({
   warning: Schema.optional(TrimmedNonEmptyString),
   /** Clients that tuck secondary choices into a menu show this one as its own button. */
   prominent: Schema.optional(Schema.Boolean),
+  /** What this choice allows beyond the one request, as a sentence. Absent when that is not known. */
+  allows: Schema.optional(TrimmedNonEmptyString),
+  /** When that ends, as a sentence. */
+  lasts: Schema.optional(TrimmedNonEmptyString),
 });
 export type ProviderApprovalOption = typeof ProviderApprovalOption.Type;
 

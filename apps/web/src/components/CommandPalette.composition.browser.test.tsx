@@ -23,6 +23,8 @@ const scopes = vi.hoisted(() => ({
   composerFocus: undefined as (() => void) | undefined,
   projects: [] as ReadonlyArray<Project>,
   faviconUrl: {},
+  secondMachine: false,
+  searchedMachines: [] as ReadonlyArray<string>,
   searchFailed: false,
   searchPending: false,
   retrySearch: vi.fn(),
@@ -32,6 +34,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown) => {
   scopes.sourceControl = sourceControl;
   scopes.composerFocus = undefined;
   scopes.projects = [];
+  scopes.secondMachine = false;
   scopes.searchFailed = false;
   scopes.searchPending = false;
   scopes.retrySearch.mockReset();
@@ -134,6 +137,16 @@ vi.mock("../state/environments", async (original) => ({
           newProjectsRoot: "/workspace/",
         },
       },
+      ...(scopes.secondMachine
+        ? [
+            {
+              environmentId: "second",
+              label: "Second",
+              connection: { phase: "connected" },
+              entry: { target: { _tag: "RelayConnectionTarget" } },
+            },
+          ]
+        : []),
     ],
   }),
   usePrimaryEnvironmentId: () => "local",
@@ -152,13 +165,16 @@ vi.mock("../state/entities", async (original) => ({
 }));
 vi.mock("../state/queries", async (original) => ({
   ...(await original<typeof import("../state/queries")>()),
-  useThreadSearch: (_environmentIds: unknown, query: string) => ({
-    matches: [],
-    query,
-    isPending: scopes.searchPending,
-    failed: scopes.searchFailed,
-    retry: scopes.retrySearch,
-  }),
+  useThreadSearch: (environmentIds: ReadonlyArray<string>, query: string) => {
+    scopes.searchedMachines = environmentIds;
+    return {
+      matches: [],
+      query,
+      isPending: scopes.searchPending,
+      failed: scopes.searchFailed,
+      retry: scopes.retrySearch,
+    };
+  },
 }));
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
@@ -315,6 +331,23 @@ it("tells screen readers whether a new project will be published", async () => {
   await expect.element(option).toHaveAttribute("aria-checked", "false");
   await option.click();
   await expect.element(option).toHaveAttribute("aria-checked", "true");
+});
+
+it("switches between this machine and all machines from the keyboard", async () => {
+  setup();
+  scopes.secondMachine = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "search" }));
+  await page.getByRole("combobox").fill("zzq");
+  const machines = page.getByRole("button", { name: /^(Current machine|All connected machines)/ });
+  await expect.element(machines).toHaveAttribute("aria-pressed", "false");
+  await vi.waitFor(() => expect(scopes.searchedMachines).toEqual(["local"]));
+  await userEvent.keyboard("{Alt>}m{/Alt}");
+  await expect.element(machines).toHaveAttribute("aria-pressed", "true");
+  await vi.waitFor(() => expect(scopes.searchedMachines).toEqual(["local", "second"]));
+  // The key belongs to the switch, so nothing is typed and typing can go on.
+  await expect.element(page.getByRole("combobox")).toHaveValue("zzq");
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
 });
 
 it.each(["search", "command"] as const)(

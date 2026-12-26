@@ -192,6 +192,8 @@ export interface Sandbox {
     readonly processes: ReadonlyArray<{ readonly pid: number; readonly command: string }>;
   }>;
   readonly exited: Promise<number | null>;
+  /** Ends the server and starts it again on the same home, as an install does. */
+  readonly restart: () => Promise<void>;
   readonly stop: () => Promise<void>;
 }
 
@@ -289,7 +291,7 @@ export async function startSandbox(options: {
   const log = NodePath.join(record, "server.log");
   const waiting = new Map<string, (value: any) => void>();
   const ready = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
+  let started = Promise.withResolvers<void>();
   const onLine = (line: string) => {
     if (line.startsWith("@reply ")) {
       const value = JSON.parse(line.slice("@reply ".length));
@@ -351,6 +353,15 @@ export async function startSandbox(options: {
     token,
     home,
     exited,
+    restart: async () => {
+      started = Promise.withResolvers<void>();
+      child.stdin.write(`${JSON.stringify({ type: "restart" })}\n`);
+      const late = new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error("The server did not come back.")), 120_000).unref(),
+      );
+      late.catch(() => undefined);
+      await Promise.race([started.promise, failed, late]);
+    },
     stop,
     probe: (probed) =>
       new Promise((resolve) => {

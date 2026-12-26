@@ -8,6 +8,7 @@ import {
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
   goalFinished,
+  goalNeed,
   goalSettled,
   goalReason,
   goalStop,
@@ -16,14 +17,14 @@ import {
   type InitiativeGoalRow,
 } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { arcNeeds } from "@weave/client-runtime/thread-activity";
+import { arcNeeds, type ArcStop } from "@weave/client-runtime/thread-activity";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import * as Equal from "effect/Equal";
 import { initiativeSection, type InitiativeSection } from "./initiativeBrowser.logic";
 
 /** What stands under a goal's name, for a goal that stands out from the others. */
 export type GoalNote =
-  | { readonly kind: "ask"; readonly asks: readonly GoalAsk[] }
+  | { readonly kind: "ask"; readonly asks: readonly GoalAsk[]; readonly need: string | null }
   | { readonly kind: "halted"; readonly text: string }
   | { readonly kind: "failed"; readonly text: string; readonly more: number }
   /** A finished goal whose daily check found that it no longer holds. */
@@ -45,6 +46,8 @@ export interface ArcView {
   /** How many things need the user in it, and how many goals are blocked, as every surface counts. */
   readonly needsYou: number;
   readonly blocked: number;
+  /** The user's stop that it still stands at. */
+  readonly stop: ArcStop | null;
   /** Some questions here cannot be read, so their number may be short. */
   readonly unsure: boolean;
   /** Threads are not here yet. They load once the arc is open, so until then this says little. */
@@ -54,7 +57,8 @@ export interface ArcView {
 /** Goals that stand out: one that no longer holds, one that asks, one held up, one that failed a check. */
 function goalNote(row: InitiativeGoalRow, status: WorkStatus, asks: readonly GoalAsk[]) {
   if (status === "broken") return { kind: "broken" } as const;
-  if (asks.length > 0 || status === "needs you") return { kind: "ask", asks } as const;
+  if (asks.length > 0 || status === "needs you")
+    return { kind: "ask", asks, need: goalNeed(row.goal) } as const;
   const halted =
     status === "blocked" || status === "paused"
       ? (goalReason(row.goal)?.reason ?? goalStop(row)?.text)
@@ -74,7 +78,7 @@ export function arcView(
 ): ArcView {
   const { projection, environmentId, initiative, rows } = section;
   const context = { threads, live: scope.live };
-  const { needsYou, blocked, own } = arcNeeds(
+  const { needsYou, blocked, own, stop } = arcNeeds(
     projection,
     environmentId,
     initiative,
@@ -104,6 +108,7 @@ export function arcView(
     own,
     needsYou: needsYou.length,
     blocked: blocked.length,
+    stop,
     unsure: unreadable !== null || unavailable.some(({ reason }) => reason !== "not loaded"),
     unloaded: unavailable.some(({ reason }) => reason === "not loaded"),
   };
@@ -159,7 +164,8 @@ const same = <T>(a: readonly T[], b: readonly T[], equal: (a: T, b: T) => boolea
 const sameAsk = (a: GoalAsk, b: GoalAsk) => Equal.equals(a, b);
 
 function sameNote(a: GoalNote | null, b: GoalNote | null) {
-  if (a?.kind === "ask" && b?.kind === "ask") return same(a.asks, b.asks, sameAsk);
+  if (a?.kind === "ask" && b?.kind === "ask")
+    return a.need === b.need && same(a.asks, b.asks, sameAsk);
   return Equal.equals(a, b);
 }
 
@@ -171,6 +177,7 @@ function sameView(a: ArcView, b: ArcView) {
     a.unsure === b.unsure &&
     a.needsYou === b.needsYou &&
     a.blocked === b.blocked &&
+    a.stop?.at === b.stop?.at &&
     a.unloaded === b.unloaded &&
     Equal.equals(a.section.initiative, b.section.initiative) &&
     same(a.own, b.own, sameAsk) &&

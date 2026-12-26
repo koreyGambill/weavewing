@@ -87,9 +87,11 @@ vi.mock("../../../../../packages/client-runtime/src/connection/driver.ts", async
 
 vi.mock(import("../../rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
-  trackRpcRequestSent: (_id, method) => void sentRequests.push(method),
+  trackRpcRequestSent: (_id, method) => {
+    if (method !== WS_METHODS.serverReportClientActivity) sentRequests.push(method);
+  },
 }));
-/** Every request the app has sent to the host, by method. */
+/** The requests the app has sent to the host, by method, but not the activity report of every 25 s. */
 const sentRequests: string[] = [];
 
 // Each arc in the list works out which goals it lists, once per time it is drawn anew.
@@ -1728,6 +1730,7 @@ it.effect("walks the arc list by keyboard, opens a goal and returns to its line"
       const press = (key: string) => userEvent.keyboard(`{${key}}`);
       await expect.element(arcRow("Improve navigation")).toHaveAttribute("tabindex", "0");
       await act(() => arcRow("Improve navigation").element().focus());
+      await expect.element(arcRow("Improve navigation")).toHaveFocus();
       await press("ArrowDown");
       await expect.element(arcRow("First goal")).toHaveFocus();
       // Moving through the list opens nothing.
@@ -2866,17 +2869,59 @@ it.effect("names the approval a helper's helper waits on before the goal's quest
   }),
 );
 
-it.effect("opens the approval that a closed goal's line names", () =>
+it.effect("says once that the user stopped the arc, in its row or else in the heading", () =>
   Effect.gen(function* () {
-    using fixture = yield* setup({ approval: true, requests: true });
+    using fixture = yield* setup({ secondLead: true });
     yield* Effect.promise(async () => {
       await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
       await goalsButton().click();
-      const row = await goalRow("First goal");
-      await row.getByRole("button", { name: "Deployer wants your approval +2" }).click();
-      await expect
-        .poll(() => document.activeElement?.id, { timeout: 5000 })
-        .toBe("pending-approval-deploy-request");
+      const goals = page.getByRole("region", { name: "Arc goals" });
+      const said = goals.getByText("Stopped by you", { exact: true });
+      await expect.element(goals.getByRole("list", { name: "Arcs" })).toBeVisible();
+      expect(said.elements()).toHaveLength(0);
+      await emitThreadShell({
+        ...fixture.lead,
+        shell: {
+          ...("shell" in fixture.lead ? fixture.lead.shell : {}),
+          status: "interrupted",
+          latestRunStoppedByUserAt: DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"),
+        },
+      });
+      // The lead leads both arcs, so each row says it.
+      const rows = goals.getByRole("list", { name: "Arcs" }).getByText("Stopped by you");
+      await vi.waitFor(() => expect(rows.elements()).toHaveLength(2));
+      expect(said.elements()).toHaveLength(2);
+      await goals.getByRole("button", { name: "Recent goals", exact: true }).click();
+      await expect.element(rows).not.toBeInTheDocument();
+      await expect.element(said).toBeVisible();
+      await goals.getByRole("button", { name: "By arc", exact: true }).click();
+      await vi.waitFor(() => expect(said.elements()).toHaveLength(2));
+    });
+  }),
+);
+
+it.effect("opens the approval that a closed goal's line names, also a second time", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ approval: true, requests: true });
+    yield* Effect.promise(async () => {
+      const lead = `/${ENVIRONMENT_ID}/${fixture.lead.id}`;
+      await using app = await openApp(lead);
+      const open = async () => {
+        const row = await goalRow("First goal");
+        await row.getByRole("button", { name: "Deployer wants your approval +2" }).click();
+        await expect
+          .poll(() => document.activeElement?.id, { timeout: 5000 })
+          .toBe("pending-approval-deploy-request");
+      };
+      await goalsButton().click();
+      await open();
+      // The goals are still unfolded there.
+      await act(() => app.appRouter.navigate({ to: lead }));
+      // Its thread is in memory now, so the card takes focus before the message box would.
+      await open();
+      await userEvent.keyboard("{Tab}");
+      const card = document.getElementById("pending-approval-deploy-request");
+      expect(card?.contains(document.activeElement)).toBe(true);
     });
   }),
 );

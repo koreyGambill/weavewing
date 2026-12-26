@@ -1,4 +1,5 @@
-import type { ScheduledTask, ScheduledTaskUpsertSchedule } from "@weave/contracts";
+import { type ScheduledTask, type ScheduledTaskUpsertSchedule, ThreadId } from "@weave/contracts";
+import { boundedTitle } from "@weave/provider-core/server/turnOriginText";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ScheduledTaskError } from "@weave/contracts";
@@ -40,6 +41,13 @@ export const pinGitWake = Effect.fn("ScheduledTaskService.pinGitWake")(function*
   return { ...condition, ref: result.stdout.trim() };
 });
 
+/** `finished`, or how else it ended. */
+const endedAs = (status: string) => (status === "completed" ? "finished" : `ended (${status})`);
+
+/**
+ * Why a wake is due now, or null while what it waits for is still ahead. `threadId` is the thread
+ * the text names by its title, which another thread may share.
+ */
 export const wakeReason = Effect.fn("ScheduledTaskService.wakeReason")(function* (
   task: Pick<ScheduledTask, "schedule" | "threadId">,
 ) {
@@ -60,28 +68,46 @@ export const wakeReason = Effect.fn("ScheduledTaskService.wakeReason")(function*
     if (result.exitCode > 1)
       return yield* new ScheduledTaskError({ message: "Could not inspect the main branch." });
     return result.exitCode === 0
-      ? `${condition.ref} landed on ${condition.main ?? "main"} in ${condition.repoPath}`
+      ? {
+          text: `${condition.ref} landed on ${condition.main ?? "main"} in ${condition.repoPath}`,
+          threadId: undefined,
+        }
       : null;
   }
   if (condition.type === "task_finished") {
     const [row] = yield* sql<{
       status: string;
-    }>`SELECT status FROM orchestration_v2_projection_subagents
+      title: string | null;
+      threadId: string | null;
+    }>`SELECT status, json_extract(payload_json, '$.title') AS title, child_thread_id AS threadId
+      FROM orchestration_v2_projection_subagents
       WHERE thread_id = ${task.threadId} AND (subagent_id = ${condition.task} OR json_extract(payload_json, '$.title') = ${condition.task})
       ORDER BY updated_at DESC, subagent_id DESC LIMIT 1`;
     return row !== undefined &&
       ["completed", "failed", "cancelled", "interrupted"].includes(row.status)
-      ? `delegated task ${condition.task} finished (${row.status})`
+      ? {
+          text: `delegated task “${boundedTitle(row.title || condition.task)}” ${endedAs(row.status)}`,
+          threadId: row.threadId === null ? undefined : ThreadId.make(row.threadId),
+        }
       : null;
   }
-  const [run] = yield* sql<{ status: string; checkpointPending: number | null }>`
-    SELECT status, json_extract(payload_json, '$.checkpointPending') AS checkpointPending
+  const [run] = yield* sql<{
+    status: string;
+    checkpointPending: number | null;
+    title: string | null;
+  }>`
+    SELECT status, json_extract(payload_json, '$.checkpointPending') AS checkpointPending,
+      (SELECT title FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${condition.threadId}) AS title
     FROM orchestration_v2_projection_runs
     WHERE thread_id = ${condition.threadId} ORDER BY ordinal DESC LIMIT 1`;
   return run !== undefined &&
     run.checkpointPending !== 1 &&
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)
-    ? `thread ${condition.threadId} finished (${run.status})`
+    ? {
+        text: `thread “${boundedTitle(run.title || condition.threadId)}” ${endedAs(run.status)}`,
+        threadId: condition.threadId,
+      }
     : null;
 });
 

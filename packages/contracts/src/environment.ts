@@ -219,6 +219,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   scheduledMessages: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
+  /** Serves `orchestration.askThreads`; hide the message to several threads where it is absent. */
+  threadAskSeveral: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.setThreadToolOverrides`; hide the thread tools control where it is absent. */
   threadToolOverrides: Schema.optionalKey(Schema.Boolean),
   /** Every protocol-2 server sends this; older mobile builds still read it. */

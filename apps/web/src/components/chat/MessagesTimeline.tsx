@@ -162,6 +162,7 @@ import type { AnswerPassage } from "@weave/shared/answerPassages";
 import { ThreadAnswerReply } from "../answers/ThreadAnswerCard";
 import { useTrackedAsks } from "../answers/trackedAnswers-web-state";
 import { readThreadShell, useQuietThreadVisibleTurnItems } from "~/state/entities";
+import { useStartedThreadRef } from "~/state/startedThread";
 import { toggleAnswerDiscussion, useTrackedAnswerDraft } from "../answers/trackedAnswerDraft";
 import { focusNearestComposer } from "../waiting/waitingItemComposer";
 import {
@@ -204,6 +205,7 @@ import {
 } from "./TimelineAssistantRows";
 import { V2EventTimelineRow } from "./TimelineV2EventRow";
 import { startTimelinePositionRestore } from "./useTimelinePositionRestore";
+import { useRememberedRowHistory } from "./useRememberedRowHistory";
 import {
   attachTimelineViewport,
   nextListOpening,
@@ -747,14 +749,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   const endRowHoldAtEnd = useStableCallback(() => {
     const hold = rowHoldRef.current;
-    const list = listRef.current;
-    const viewport: HTMLElement | null = list?.getScrollableNode() ?? null;
-    if (hold?.thread !== listIdentityKey || !viewport) return;
-    const { scrollHeight, clientHeight, scrollTop } = viewport;
+    const state = listRef.current?.getState();
+    if (hold?.thread !== listIdentityKey || !state) return;
     // A row that opened by a few pixels must stay put, so only a closed one gets the usual leeway.
-    const atEnd = hold.closed
-      ? resolveTimelineIsAtEnd(list?.getState())
-      : scrollHeight - clientHeight - scrollTop <= 1;
+    // Asks the list, because the page is still taller for some frames after a row shrinks.
+    const atEnd = hold.closed ? resolveTimelineIsAtEnd(state) : state.distanceFromEnd <= 1;
     if (atEnd) endRowHold();
   });
   const endRowHoldCheck = () => {
@@ -1056,7 +1055,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     wokenQuestionAt,
   });
   const visibleRows = useStableRows(rawRows, listIdentityKey);
-  const trackedAsks = useTrackedAsks(citationThreadRef);
+  const trackedAsks = useTrackedAsks(useStartedThreadRef(citationThreadRef));
   const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
   const answerPassages = citationThreadRef
     ? matchVisibleAnswerPassages(visibleRows, trackedAsks, citationThreadRef.threadId)
@@ -1271,7 +1270,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
         scrollQuestionReferenceIntoRow(listRef.current, target, TIMELINE_MINIMAP_TARGET_OFFSET),
     });
   });
-  const restoreReady = restoringThreadPosition && rows.length > 0;
+  const loadingRememberedRow = useRememberedRowHistory({
+    identity: listIdentityKey,
+    position:
+      restoringThreadPosition && rememberedPosition?.atEnd === false && citationRequest === null
+        ? rememberedPosition
+        : undefined,
+    rows,
+    history: inFlow ? undefined : historyControls,
+    viewportRef,
+    onAbandoned: setPositionedThreadKey,
+  });
+  const restoreReady = restoringThreadPosition && rows.length > 0 && !loadingRememberedRow;
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
   // must land before paint, after LegendList's own layout effects applied the
@@ -1484,6 +1494,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       if (row && element) {
         const measured = {
           ...position,
+          rowCreatedAt: rows[index!]?.createdAt ?? undefined,
           offsetWithinRow: element.getBoundingClientRect().top - row.getBoundingClientRect().top,
           scrollOffset: element.scrollTop,
           atEnd: isAtEnd,
@@ -2229,14 +2240,12 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
           <button
             type="button"
             disabled={props.loading}
-            aria-label="Load earlier turns"
+            aria-label="Load earlier"
             onClick={() => void props.onLoadEarlier()}
             className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
           >
             <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
-            <span className="shrink-0">
-              {props.loading ? "Loading earlier turns…" : "Load earlier turns"}
-            </span>
+            <span className="shrink-0">{props.loading ? "Loading earlier…" : "Load earlier"}</span>
             <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
           </button>
         ) : null}

@@ -1107,6 +1107,20 @@ describe("buildThreadFeed", () => {
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
   });
 
+  it("names an edited file from the project folder on", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("absolute-file-change", "2026-06-20T00:00:04.000Z", 3),
+      type: "file_change",
+      fileName: "/home/alex/projects/app/src/math.ts",
+    };
+    const { workEntry } = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]!;
+    expect(workEntryRowLabel(workEntry, false, "/home/alex/projects/app/")).toBe("src/math.ts");
+    expect(workEntryRowLabel(workEntry, false, "/home/alex/projects/ap")).toBe(item.fileName);
+    expect(workEntryRowLabel(workEntry)).toBe(item.fileName);
+  });
+
   it("anchors feedback before later committed turns", () => {
     const laterUser = {
       ...userMessage("2026-08-29T00:00:05.000Z"),
@@ -1229,6 +1243,14 @@ describe("buildThreadFeed", () => {
         entry.type === "activity-group" ? entry.activities[0]?.attemptId : null,
       ),
     ).toEqual(["attempt-1", "attempt-2"]);
+
+    // An earlier page brings items without their nodes; with one attempt they still belong together.
+    const [firstAttempt] = attempts;
+    const paged = { ...firstCommand, nodeId: NodeId.make("node-not-loaded") };
+    const shown = { ...secondCommand, nodeId: firstRootNodeId };
+    expect(
+      buildThreadFeed([projected(paged, 0), projected(shown, 1)], { attempts: [firstAttempt!] }),
+    ).toHaveLength(1);
   });
 
   it("retains inherited and synthetic rows with their original projected identity", () => {

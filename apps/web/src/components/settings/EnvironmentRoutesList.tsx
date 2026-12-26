@@ -24,6 +24,7 @@ import {
   connectionRoutes,
   isLearned,
   pendingRouteOrder,
+  routesAfterRemoving,
   tailcatFallbackDescription,
 } from "@weave/client-runtime/connection";
 import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
@@ -36,6 +37,7 @@ import type { EnvironmentPresentation } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
+import { useRemoveEnvironment } from "./environments/useRemoveEnvironment";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export function EnvironmentRoutesList({
@@ -62,12 +64,18 @@ export function EnvironmentRoutesList({
       : null;
   const reorder = useAtomCommand(environmentCatalog.reorderRoutes, "Reorder routes");
   const removeRoute = useAtomCommand(environmentCatalog.removeRoute, "Remove route");
+  const { requestRemove } = useRemoveEnvironment();
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
   const confirmRemove = async (route: ConnectionRoute) => {
+    if (routesAfterRemoving(saved, connectionRouteId(route.target)).length === 0) {
+      // Without it the whole server goes, and that dialog says what is deleted.
+      await requestRemove(environment.environmentId, environment.label);
+      return;
+    }
     const address = connectionRouteAddress(route);
     const confirmed = await requestConfirmDialog(
       `Remove ${connectionRouteLabel(route)} route?${address === null ? "" : `\n${address}`}`,

@@ -21,6 +21,12 @@ function ThreadProbe(props: { threadId: string }) {
       <div data-sidebar-row="thread:beta">
         <input aria-label="Thread title" />
       </div>
+      <div aria-label="Chat" role="region" tabIndex={-1}>
+        <div data-timeline-root="true">
+          <div aria-label="Approval" role="group" tabIndex={-1} />
+          <button>Copy</button>
+        </div>
+      </div>
       <textarea aria-label="Message" ref={composerRef} />
     </div>
   );
@@ -42,4 +48,25 @@ it("keeps the sidebar rename input when a double-click opens another thread", as
   await screen.rerender(<ThreadProbe threadId="beta" />);
   await act(() => vi.advanceTimersToNextFrame());
   await expect.element(renameInput).toHaveFocus();
+});
+
+it("leaves focus on a card the user jumped to, but not on the chat or a button in it", async () => {
+  using _frames = fakeTimers();
+  await using screen = await render(<ThreadProbe threadId="alpha" />, { router: false });
+  await act(() => vi.advanceTimersToNextFrame());
+  const message = screen.getByRole("textbox", { name: "Message" });
+  const open = async (threadId: string, focused: HTMLElement | SVGElement) => {
+    focused.focus();
+    await screen.rerender(<ThreadProbe threadId={threadId} />);
+    await act(() => vi.advanceTimersToNextFrame());
+  };
+
+  const card = screen.getByRole("group", { name: "Approval" });
+  await open("beta", card.element());
+  await expect.element(card).toHaveFocus();
+  // Both can keep focus from the thread that was open before.
+  await open("gamma", screen.getByRole("region", { name: "Chat" }).element());
+  await expect.element(message).toHaveFocus();
+  await open("delta", screen.getByRole("button", { name: "Copy" }).element());
+  await expect.element(message).toHaveFocus();
 });

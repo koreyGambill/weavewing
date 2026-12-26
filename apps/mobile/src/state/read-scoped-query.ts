@@ -7,7 +7,7 @@ import { environmentSession, useEnvironmentScope, useEnvironmentScopeDenied } fr
 /** Before read access is confirmed, refresh retries the session lookup. */
 export function useReadScopedQuery<A, E>(
   environmentId: EnvironmentId,
-  query: () => Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  query: () => Atom.Atom<AsyncResult.AsyncResult<A, E>> | null,
 ) {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationReadScope);

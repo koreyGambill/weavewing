@@ -202,19 +202,22 @@ export async function persistComposerAttachmentFile(
   return destination.uri;
 }
 
-export async function removePersistedComposerAttachmentFile(uri: string): Promise<void> {
+/** Returns false when the file is still there although nothing holds it. */
+export async function removePersistedComposerAttachmentFile(uri: string): Promise<boolean> {
   try {
     const { File, Paths } = await import("expo-file-system");
     const ownedUri = resolveOwnedComposerAttachmentFileUri(uri, Paths.document.uri);
     if (ownedUri === null || isComposerAttachmentFileRetained(ownedUri)) {
-      return;
+      return true;
     }
     const file = new File(ownedUri);
     if (file.exists) {
       file.delete();
     }
+    return true;
   } catch (error) {
     console.warn("[composer-attachments] could not remove local file", error);
+    return false;
   }
 }
 

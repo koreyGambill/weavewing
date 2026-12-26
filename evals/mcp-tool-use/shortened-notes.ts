@@ -1,6 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as Schema from "effect/Schema";
-import { goalStatusNeedsReason } from "../../packages/contracts/src/groups.ts";
+import {
+  goalStatusNeedsReason,
+  goalStatusTakesReason,
+} from "../../packages/contracts/src/groups.ts";
 import { OrchestratorMcpThreadGroupUpdateInput } from "../../packages/contracts/src/orchestratorMcp.ts";
 import type { InventoryGoal } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import type { StubAnswer } from "../shared/claude-cli.ts";
@@ -195,7 +198,9 @@ export function shortenedNoteWorld(scenario: Case) {
       goal !== undefined &&
       (args?.action === "confirm" ||
         (args?.action === "set_status" &&
-          goalStatusNeedsReason(args.status) === (args.reason !== undefined)) ||
+          (args.reason === undefined
+            ? !goalStatusNeedsReason(args.status)
+            : goalStatusTakesReason(args.status))) ||
         args?.action === "set_notes");
     actions.push({ input, accepted });
     if (scenario.write === false || goal?.id !== target.id || args?.action !== "set_notes")

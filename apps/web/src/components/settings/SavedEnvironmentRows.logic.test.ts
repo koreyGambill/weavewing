@@ -17,6 +17,7 @@ describe("savedBackendStatus", () => {
       text: "Access removed",
       tone: "error",
       pairAgain: true,
+      deleteData: true,
     });
     expect(status({ phase: "error", error: "invalid", traceId: null })).not.toHaveProperty(
       "pairAgain",

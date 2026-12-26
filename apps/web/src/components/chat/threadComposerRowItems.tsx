@@ -1,6 +1,6 @@
 import type { OrchestrationV2Subagent, ScopedThreadRef, VcsStatusResult } from "@weave/contracts";
 import { BotIcon, HourglassIcon } from "lucide-react";
-import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
+import { threadWaitingAttention, waitingCards } from "@weave/client-runtime/waiting-attention";
 import { useAtomValue } from "@effect/atom-react";
 import { useId, type ReactNode } from "react";
 
@@ -97,7 +97,8 @@ function CollaborationToggle({ threadRef }: { threadRef: ScopedThreadRef }) {
   const waitingCardsOn = useAtomValue(waitingCardsEnvironmentIdsAtom).includes(
     threadRef.environmentId,
   );
-  const waiting = shell === null ? 0 : threadWaitingAttention(shell, waitingCardsOn).total;
+  // The request this thread has stopped on shows above the composer, not in the quick look.
+  const waiting = shell === null ? 0 : waitingCards(threadWaitingAttention(shell, waitingCardsOn));
   const flagged = waitingCardsOn
     ? (shell?.waitingFlags?.filter((flag) => flag.state === "open").length ?? 0)
     : 0;
