@@ -33,14 +33,12 @@ it("resolves report and alert authors using the destination environment's titles
   });
   expect(channelSender(task, laptop, threadTitles, taskTitles).name).toBe("Laptop nightly backup");
   expect(channelSender(task, remote, threadTitles, taskTitles)).toEqual({
-    kind: "Scheduled task",
+    kind: "Automation",
     name: "Remote nightly backup",
     id: task.id,
   });
   expect(channelSender(agent, unknown, threadTitles, taskTitles).name).toBe("Unknown agent");
-  expect(channelSender(task, unknown, threadTitles, taskTitles).name).toBe(
-    "Unknown scheduled task",
-  );
+  expect(channelSender(task, unknown, threadTitles, taskTitles).name).toBe("Unknown automation");
   expect(
     channelSender({ kind: "user", id: "Ada Rivera" }, laptop, threadTitles, taskTitles).name,
   ).toBe("Ada Rivera");

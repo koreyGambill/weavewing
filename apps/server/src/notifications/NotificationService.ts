@@ -713,7 +713,7 @@ const make = Effect.gen(function* () {
       yield* raise({
         severity: "warning",
         title: `Repeated task failure: ${task.title}`.slice(0, 120),
-        body: "The last two scheduled runs failed. Open Scheduled tasks to inspect their run history.",
+        body: "The last two scheduled runs failed. Open Automations to inspect their run history.",
         source: { kind: "automation", scheduledTaskId: taskId, runId: runs[0]!.id },
         threadId: task.thread_id === null ? null : ThreadId.make(task.thread_id),
         projectId: ProjectId.make(task.project_id),
