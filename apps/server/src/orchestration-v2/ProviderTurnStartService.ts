@@ -105,6 +105,7 @@ import {
   conversationTurns,
   makeBriefUpkeepDeliveries,
 } from "./briefUpkeep.ts";
+import { heldResults, heldResultsContext } from "./heldResults.ts";
 import {
   handoffSizing,
   type HandoffSizing,
@@ -623,6 +624,8 @@ export const layer: Layer.Layer<
     );
     const decisions = Option.getOrUndefined(yield* Effect.serviceOption(Decisions.Decisions));
     const upkeepDeliveries = makeBriefUpkeepDeliveries();
+    /** Tasks whose held results a lead was told of. After a restart it may hear of one again. */
+    const toldHeldResults = new Set<NodeId>();
     const documentDeliveries = new Map<
       OrchestrationV2ProviderThread["id"],
       { scope: string; receipts: readonly RetainedDelivery[]; nextOffset: number }
@@ -3448,6 +3451,7 @@ export const layer: Layer.Layer<
               deliveredDecisions,
               deliveredGuidanceOrdinal,
               deliveredUpkeep,
+              deliveredHeld,
               replayedCompactionId,
             } = prompt;
             const recordReplay =
@@ -3462,6 +3466,15 @@ export const layer: Layer.Layer<
                       }),
                     ),
                   );
+            const noteHeld = Effect.sync(() => {
+              for (const { id } of deliveredHeld) toldHeldResults.add(id);
+            });
+            const onPromptRead =
+              deliveredHeld.length === 0
+                ? recordReplay
+                : recordReplay === undefined
+                  ? noteHeld
+                  : Effect.andThen(noteHeld, recordReplay);
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
             const startInput = noteContinuation ? promptedInput : turnInput;
             const { resume: _resume, ...contextInput } = startInput;
@@ -3480,8 +3493,8 @@ export const layer: Layer.Layer<
                 : start({
                     ...(context === "" ? startInput : contextInput),
                     message: { ...turnInput.message, text: renderedText },
-                    ...(recordReplay !== undefined && session.acknowledgesPrompts === true
-                      ? { onPromptAcknowledged: recordReplay }
+                    ...(onPromptRead !== undefined && session.acknowledgesPrompts === true
+                      ? { onPromptAcknowledged: onPromptRead }
                       : {}),
                     // Everything before the user's own words, including the origin header.
                     ...(renderedText === userText
@@ -3515,9 +3528,9 @@ export const layer: Layer.Layer<
             yield* Effect.forEach(
               [
                 delivery.delivered,
-                ...(recordReplay === undefined || session.acknowledgesPrompts === true
+                ...(onPromptRead === undefined || session.acknowledgesPrompts === true
                   ? []
-                  : [recordReplay]),
+                  : [onPromptRead]),
                 ...(threadRecord === undefined || deliveredRecord === undefined
                   ? []
                   : [
@@ -3740,6 +3753,8 @@ export const layer: Layer.Layer<
               providerMessage.origin ?? { kind: "user" },
               text,
               receivingEnvironmentId,
+              1,
+              run.ordinal === 1,
             );
       const userText =
         inputMessages.length > 1
@@ -3841,6 +3856,18 @@ export const layer: Layer.Layer<
                   ),
                 ),
               );
+      const held = !available.lists
+        ? []
+        : yield* projectionStore
+            .getThreadRecords(projection.thread.id, ["subagents"], { omitSettledSubagents: true })
+            .pipe(
+              Effect.map(({ subagents }) => heldResults(subagents, toldHeldResults)),
+              Effect.catch((error) =>
+                Effect.logWarning("Could not read held results for the turn", error).pipe(
+                  Effect.as([]),
+                ),
+              ),
+            );
       // Adapters without their own channel for the owner's notes get them inline, and only where
       // the Weave tools the notes name are attached.
       const channelGuidance =
@@ -4315,6 +4342,7 @@ export const layer: Layer.Layer<
                 questions,
                 deferred || input.resume ? "" : goals,
                 deferred || input.resume ? "" : phaseReport,
+                deferred || input.resume ? "" : heldResultsContext(held),
                 upkeepNote,
                 orderStandingGuidance({
                   guidance,
@@ -4431,6 +4459,7 @@ export const layer: Layer.Layer<
               : { ordinal: recordLatest, fingerprint: recordDelivery.fingerprint },
           deliveredGuidanceOrdinal: guidance === "" ? undefined : recordLatest,
           deliveredDecisions: decisionsContext === "" ? undefined : decisionDelivery,
+          deliveredHeld: deferred || input.resume ? [] : held,
           deliveredUpkeep:
             upkeep === null ? undefined : { windowStart: upkeep.windowStart, stage: upkeep.stage },
         };

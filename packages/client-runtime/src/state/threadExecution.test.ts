@@ -930,7 +930,6 @@ describe("presentPendingBackgroundWork", () => {
         { taskId: item.id, kind: "subagent", childThreadId: running.childThreadId },
         { taskId: "command", kind: "command", description: "build" },
       ],
-      undefined,
       groups,
     );
     expect(presentation?.title).toBe("1 of 2 done · waiting on Implementation · Running · build");
@@ -951,7 +950,6 @@ describe("presentPendingBackgroundWork", () => {
     });
     const presentation = presentPendingBackgroundWork(
       [{ taskId: item.id, kind: "subagent", childThreadId: running.childThreadId }],
-      undefined,
       groups,
     );
     expect(presentation?.title).toBe("1 of 4 done · waiting on Implementation, Tests +1");
@@ -983,7 +981,7 @@ describe("presentPendingBackgroundWork", () => {
         runs: [{ ...parent, status }],
         subagents: [running],
       });
-      expect(presentPendingBackgroundWork([], undefined, groups)?.title).toBe(
+      expect(presentPendingBackgroundWork([], groups)?.title).toBe(
         "0 of 1 done · waiting on Implementation",
       );
     },
@@ -1084,27 +1082,19 @@ describe("presentPendingBackgroundWork", () => {
   });
 
   it.each([
-    [null, undefined, false],
-    ["subagent", undefined, true],
-    ["subagent", false, false],
-  ] as const)(
-    "presents a command for %s with await %s",
-    (relationshipToParent, awaited, waiting) => {
-      const presentation = presentPendingBackgroundWork(
-        [
-          {
-            taskId: "call_1",
-            kind: "command",
-            description: `/bin/zsh -lc "mv a.ts b.ts\ncat > b.ts <<'EOF'\nexport {};\nEOF"`,
-            awaited,
-          },
-        ],
-        { relationshipToParent },
-      );
-      expect(presentation?.waiting).toBe(waiting);
-      expect(presentation?.items[0]?.label).toBe(
-        "mv a.ts b.ts\ncat > b.ts <<'EOF'\nexport {};\nEOF",
-      );
-    },
-  );
+    [undefined, false],
+    [true, true],
+    [false, false],
+  ] as const)("presents a command with await %s", (awaited, waiting) => {
+    const presentation = presentPendingBackgroundWork([
+      {
+        taskId: "call_1",
+        kind: "command",
+        description: `/bin/zsh -lc "mv a.ts b.ts\ncat > b.ts <<'EOF'\nexport {};\nEOF"`,
+        awaited,
+      },
+    ]);
+    expect(presentation?.waiting).toBe(waiting);
+    expect(presentation?.items[0]?.label).toBe("mv a.ts b.ts\ncat > b.ts <<'EOF'\nexport {};\nEOF");
+  });
 });

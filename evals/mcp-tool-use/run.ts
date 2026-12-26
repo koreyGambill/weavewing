@@ -89,6 +89,7 @@ import {
   layoutTicketReminder,
   listGroupLayout,
   replayGroupLayout,
+  storedTrackerLink,
 } from "./groupLayout.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
 import { renderTicketLink } from "../../apps/server/src/orchestration-v2/groups/ticketReminder.ts";
@@ -100,6 +101,7 @@ import {
   withInlineContext,
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
+import { heldResultsContext } from "../../apps/server/src/orchestration-v2/heldResults.ts";
 import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
 import {
@@ -580,6 +582,16 @@ export const McpToolUseCase = Schema.Struct({
         ),
         subjects: Schema.optionalKey(Schema.Array(Schema.String)),
       }),
+    ),
+    /** Ended helpers whose results wait for their group, named ahead of `prompt`. */
+    heldResults: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          id: Contracts.NodeId,
+          title: Schema.String,
+          status: Schema.Literals(["completed", "failed"]),
+        }),
+      ),
     ),
     briefUpkeep: Schema.optional(
       Schema.Struct({
@@ -1080,7 +1092,7 @@ const onlyForLinkedServers = enabledWhen(McpInvocationContext.onlyForLinkedServe
 // Weave lists the question tools only to sessions the Waiting-on-you cards setting grants them.
 // Weave lists context_rewind to Claude sessions and context_rewind_turn to Codex sessions whose
 // provider setting turns rewind on.
-const visibleWeave = (options: {
+export const visibleWeave = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
   readonly questionTools?: boolean;
@@ -2227,6 +2239,9 @@ export const buildMessages = (sample: Sample) => {
     testCase.setup.phaseReport === undefined
       ? ""
       : renderPhaseReportContext(testCase.setup.phaseReport.goals, testCase.setup.phaseReport),
+    heldResultsContext(
+      (testCase.setup.heldResults ?? []).map((task) => ({ ...task, prompt: "", result: null })),
+    ),
     testCase.setup.briefUpkeep === undefined
       ? ""
       : briefUpkeepNote(testCase.setup.briefUpkeep, testCase.setup.briefUpkeep.snapshot),
@@ -2257,7 +2272,13 @@ export const buildMessages = (sample: Sample) => {
   const tagged =
     testCase.origin === undefined || batched
       ? withContext
-      : renderTurnOriginText(testCase.origin, withContext, receivingEnvironmentId);
+      : renderTurnOriginText(
+          testCase.origin,
+          withContext,
+          receivingEnvironmentId,
+          1,
+          (testCase.setup.priorTurns ?? []).length === 0,
+        );
   const prompt = Effect.runSync(
     providerMessageTextWithAttachmentPaths({
       text: tagged,
@@ -3136,7 +3157,8 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
           ? renderTicketLink(
               after.groups,
               GroupId.make(String(input.groupId)),
-              decodeTrackerLink(input.trackerLink),
+              // The replay above already accepted this input.
+              decodeTrackerLink(storedTrackerLink(input.trackerLink as { key: string })),
             )
           : "";
       const waitingGoals = renderWaitingGoals(

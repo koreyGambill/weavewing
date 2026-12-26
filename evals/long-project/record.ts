@@ -356,6 +356,7 @@ export function openRecord(home: string) {
           completedAt: (item.completedAt ?? null) as string | null,
           command: typeof item.input === "string" ? item.input : "",
           output: typeof item.output === "string" ? item.output : "",
+          succeeded: item.status === "completed",
           detail: JSON.stringify(item.input ?? item.command ?? item.title ?? "").slice(0, 300),
         })),
     usage: () =>

@@ -825,6 +825,12 @@ export type OrchestratorMcpGoalReviewInput = typeof OrchestratorMcpGoalReviewInp
 export const OrchestratorMcpGoalReviewResult = Schema.Struct({ reviewId: GoalReviewId });
 export type OrchestratorMcpGoalReviewResult = typeof OrchestratorMcpGoalReviewResult.Type;
 
+/** Without an `id` the server makes one. */
+const AgentTrackerLink = Schema.Struct({
+  ...GroupTrackerLinkInput.fields,
+  id: Schema.optionalKey(GroupTrackerLinkInput.fields.id),
+});
+
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   Schema.Struct({
     ...ThreadGroupUpdateFields,
@@ -860,12 +866,12 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     name: GoalName,
     purpose: Schema.optionalKey(Purpose),
     notes: Schema.optionalKey(GoalNotes),
-    trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
+    trackerLink: Schema.optionalKey(AgentTrackerLink),
   }),
   Schema.Struct({
     ...GroupUpdateFields,
     action: Schema.Literal("link_ticket"),
-    trackerLink: GroupTrackerLinkInput,
+    trackerLink: AgentTrackerLink,
   }),
   Schema.Struct({
     ...GroupUpdateFields,
@@ -996,6 +1002,8 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   thread: OrchestratorMcpThreadDetail,
   recentRuns: Schema.Array(OrchestratorMcpThreadRun),
   items: Schema.Array(OrchestratorMcpThreadTimelineItem),
+  /** What Weavewing adds to a helper's report when it hands it to the lead. */
+  note: Schema.optional(Schema.String),
   nextPosition: Schema.NullOr(NonNegativeInt),
   hasMore: Schema.Boolean,
   /** null when nothing is older than the page. Missing from peers that only read forward. */

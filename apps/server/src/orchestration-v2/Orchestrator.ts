@@ -163,7 +163,11 @@ import {
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
 import { matchAdoptedHandoffs } from "./ApprovedSwitchAdoption.ts";
-import { notificationTurnItem } from "@weave/provider-core/server/notification";
+import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
+import {
+  delegatedCompletionNotification,
+  notificationTurnItem,
+} from "@weave/provider-core/server/notification";
 import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
@@ -178,6 +182,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
 import { isStallCurrent } from "./delegatedTaskStall.ts";
+import { completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResults.ts";
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
@@ -219,7 +224,9 @@ import {
   type ActiveThreadListEntry,
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
+  type ProjectionStoreV2Error,
   type ThreadWaitingEntry,
+  WORKSPACE_PREPARATION_INPUT,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
@@ -239,11 +246,14 @@ import {
   endRunlessRootTurns,
   makeSubagentChildThread,
   subagentResultForRun,
+  NO_TOOL_USE_NOTE,
+  SUBAGENT_NEVER_STARTED,
   SUBAGENT_NO_RESULT,
   deliveredResultText,
   subagentEndedWithoutResult,
   subagentReportText,
   taskResultText,
+  unawaitedJobsNote,
   withExecutedModelNote,
   delegatedTaskProgress,
   subagentThreadTitle,
@@ -605,6 +615,12 @@ export interface OrchestratorV2Shape {
       dispatch: OrchestratorV2Shape["dispatch"],
     ) => Effect.Effect<void, E, R>;
   }) => Effect.Effect<void, E | OrchestratorV2Error, R>;
+  /** The note a helper's report carries when its thread has no recorded tool use, or "". */
+  readonly toolUseNote: (
+    childThreadId: ThreadId,
+    status: string,
+    report: string,
+  ) => Effect.Effect<string, ProjectionStoreV2Error>;
   readonly delegatedTaskResultPending: (
     childThreadId: ThreadId,
     taskId?: NodeId,
@@ -1022,8 +1038,6 @@ function delegatedTasksStopEffect(command: {
   };
 }
 
-const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
-
 /** The running item `prepared-run.release` completes once the run's checkout is ready. */
 function workspacePreparationTurnItem(input: {
   readonly id: TurnItemId;
@@ -1265,35 +1279,6 @@ export function delegatedCompletionWakeDetail(
         : `${label}. Use task_status with taskId ${taskId} to read the result.`;
     })
     .join("\n\n");
-}
-
-function isTerminalDelegatedTaskStatus(status: OrchestrationV2Subagent["status"]): boolean {
-  return (
-    status === "completed" ||
-    status === "failed" ||
-    status === "cancelled" ||
-    status === "interrupted"
-  );
-}
-
-/** A grouped task's result waits for every app-owned task of its parent run and group to end. */
-function completionGroupHeld(
-  task: Pick<OrchestrationV2Subagent, "id" | "runId" | "completionGroup">,
-  tasks: ReadonlyArray<
-    Pick<OrchestrationV2Subagent, "id" | "origin" | "runId" | "completionGroup" | "status">
-  >,
-): boolean {
-  return (
-    task.completionGroup !== undefined &&
-    tasks.some(
-      (other) =>
-        other.id !== task.id &&
-        other.origin === "app_owned" &&
-        other.runId === task.runId &&
-        other.completionGroup === task.completionGroup &&
-        !isTerminalDelegatedTaskStatus(other.status),
-    )
-  );
 }
 
 function delegatedTaskTerminalStatus(
@@ -17762,6 +17747,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
   });
 
+  /** The messages a run started with. A wake can be merged with other input. */
+  const inputMessages = (
+    child: Pick<OrchestrationV2ThreadProjection, "messages">,
+    run: OrchestrationV2Run,
+  ) => child.messages.filter(({ id }) => (run.inputMessageIds ?? [run.userMessageId]).includes(id));
+
+  /** Failed jobs that woke the child and drew no word from it. Empty without any. */
+  const unmentionedFailures = Effect.fn("Orchestrator.unmentionedFailures")(function* (
+    child: ProjectionRecords<"messages" | "subagents">,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    const failed = runs.flatMap((run) =>
+      inputMessages(child, run).flatMap((wake) => {
+        const notification =
+          wake.delegatedCompletion === undefined
+            ? wake.notification
+            : delegatedCompletionNotification(wake.delegatedCompletion, child.subagents);
+        return notification?.outcome === "failed"
+          ? [{ runId: run.id, summary: notification.summary }]
+          : [];
+      }),
+    );
+    if (failed.length === 0) return "";
+    const { messages } = yield* projectionStore.getThreadRecords(child.thread.id, ["messages"], {
+      messageRoles: ["assistant"],
+      messageRunIds: failed.map(({ runId }) => runId),
+    });
+    const silent = failed.filter(
+      ({ runId }) =>
+        !messages.some(
+          (message) =>
+            message.runId === runId && subagentReportText(message.text) !== SUBAGENT_NO_RESULT,
+        ),
+    );
+    return silent.length === 0
+      ? ""
+      : `Note from Weavewing: ${silent.map(({ summary }) => `${summary}.`).join(" ")} The helper said nothing about it.`;
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -17953,25 +17977,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { ...childRun, status: outcome },
       );
       const writtenAt = result.reportRun.completedAt;
-      const delivered =
+      const toolItems =
         result.text === SUBAGENT_NO_RESULT
-          ? deliveredResultText(
-              (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
-                turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
-                  (run) => run.id,
-                ),
-                turnItemTypes: ["dynamic_tool"],
-                turnItemStatuses: ["completed"],
-              })).turnItems.flatMap((item) => (item.type === "dynamic_tool" ? [item] : [])),
-              { threadId: childThreadId },
-            )
-          : undefined;
+          ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+              turnItemRunIds: (taskRuns.length === 0 ? childControls.runs : taskRuns).map(
+                (run) => run.id,
+              ),
+              turnItemTypes: ["dynamic_tool", "command_execution", "file_change"],
+            })).turnItems
+          : [];
+      const delivered = deliveredResultText(
+        toolItems.flatMap((item) =>
+          item.type === "dynamic_tool" && item.status === "completed" ? [item] : [],
+        ),
+        { threadId: childThreadId },
+      );
+      const neverStarted =
+        childRun.ordinal === 1 &&
+        toolItems.length === 0 &&
+        result.text === SUBAGENT_NO_RESULT &&
+        childResult.messages.some(({ text }) => isReactionOnlyAssistantText(text));
       const resultText =
         result.text !== SUBAGENT_NO_RESULT &&
         writtenAt !== null &&
         DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
           ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
-          : (delivered ?? taskResultText(task, result.text));
+          : neverStarted
+            ? SUBAGENT_NEVER_STARTED
+            : (delivered ?? taskResultText(task, result.text));
       const restartNotices =
         childRun.status === "cancelled" && !cancelled
           ? (yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
@@ -17983,13 +18016,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: childRun.id,
         signal: "server-recovery",
       });
+      const failures = yield* unmentionedFailures(
+        childControls,
+        taskRuns.length === 0 ? childControls.runs : taskRuns,
+      );
+      const withoutText = subagentEndedWithoutResult(terminalStatus, resultText);
       const settledText = cancelled
         ? resultText
         : serverStoppedTaskResult(
             childRun,
             restartNotices.some((item) => item.id === recoveryNoticeId),
-            resultText,
+            failures === "" ? resultText : withoutText ? failures : `${resultText}\n\n${failures}`,
           );
+      // A turn that only noticed the end of a background job has nothing to report.
+      const [openedBy] = taskRuns.toSorted((left, right) => left.ordinal - right.ordinal);
+      const emptyWake =
+        openedBy !== undefined &&
+        subagentEndedWithoutResult(terminalStatus, settledText) &&
+        inputMessages(childControls, openedBy).every(
+          (message) =>
+            message.notification !== undefined || message.delegatedCompletion !== undefined,
+        );
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,
@@ -18003,7 +18050,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...task,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
-        result: settledText,
+        result:
+          terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
+            ? `${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
+            : settledText,
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
@@ -18012,7 +18062,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cancelledRunId: childRun.id,
               completionDelivery: { state: "disposed" as const, observedByRunId: null },
             }
-          : cohortWoken
+          : cohortWoken || emptyWake
             ? { completionDelivery: { state: "disposed" as const, observedByRunId: null } }
             : {}),
       };
@@ -18714,7 +18764,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(mapDispatchError(command));
     if (
       child.runtimeRequests.some((request) => request.status === "pending") ||
-      child.runs.some((run) => run.status === "queued" || isActiveRun(run))
+      child.runs.some((run) => run.status === "queued" || isActiveRun(run)) ||
+      // Settling stops background jobs. One the helper did not wait for can still bring an answer.
+      child.providerThreads.some((row) => (row.pendingBackgroundTasks ?? []).length > 0)
     )
       return false;
     const progress = delegatedTaskProgress(child);
@@ -18729,17 +18781,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const taskId = result.delegatedTaskId ?? thread.forkedFrom.nodeId;
     const parent = yield* projectionStore
-      .getThreadRecords(thread.lineage.parentThreadId, ["subagents"], { subagentIds: [taskId] })
+      .getThreadRecords(thread.lineage.parentThreadId, ["subagents"], {
+        subagentChildThreadIds: [thread.id],
+      })
       .pipe(mapDispatchError(command));
     const task = parent.subagents.find(
-      (candidate) => candidate.origin === "app_owned" && candidate.childThreadId === thread.id,
+      (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
     );
     if (task?.status !== "completed" || task.result === null || task.cancelledRunId !== undefined)
       return false;
     const state = task.completionDelivery?.state;
+    // A silent wake reports nothing itself, so the reports before it must have arrived.
+    const silentAfterReports =
+      state === "disposed" &&
+      subagentEndedWithoutResult(task.status, task.result) &&
+      !parent.subagents.some(
+        ({ completionDelivery }) =>
+          completionDelivery?.state === "pending" || completionDelivery?.state === "claimed",
+      );
     return (
       state === "delivered" ||
       state === "acknowledged" ||
+      silentAfterReports ||
       parent.thread.settledOverride === "settled" ||
       parent.thread.archivedAt !== null ||
       parent.thread.deletedAt !== null
@@ -20218,16 +20281,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (event.type === "subagent.updated")
       return !isOrchestrationV2WorkActive(event.payload.status);
     if (event.type !== "provider-thread.updated") return false;
-    if (
-      backgroundWorkHoldsCompletion(event.payload.pendingBackgroundTasks ?? [], {
-        awaitUnmarked: true,
-      })
-    ) {
+    if (backgroundWorkHoldsCompletion(event.payload.pendingBackgroundTasks ?? [])) {
       providerThreadsWithBackgroundWork.add(event.payload.id);
       return false;
     }
     return providerThreadsWithBackgroundWork.delete(event.payload.id);
   };
+  // A running job keeps a finished child open, so settling is tried again once the last one is gone.
+  // Some providers clear the job before they start the turn it wakes, which settling would cut off.
+  const providerThreadsWithJobs = new Set<string>();
+  yield* eventSink
+    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-thread.updated" })
+    .pipe(
+      Stream.filter(({ event }) => {
+        if (
+          event.type !== "provider-thread.updated" ||
+          !IdAllocator.isDelegatedTaskThread(event.threadId)
+        )
+          return false;
+        if ((event.payload.pendingBackgroundTasks ?? []).length === 0)
+          return providerThreadsWithJobs.delete(event.payload.id);
+        providerThreadsWithJobs.add(event.payload.id);
+        return false;
+      }),
+      Stream.runForEach(({ event }) =>
+        dispatchWithReceipt({
+          type: "thread.delegate.settle",
+          commandId: CommandId.make(`command:system:jobs-ended:${event.id}`),
+          threadId: event.threadId,
+          basis: "delivery",
+        }).pipe(Effect.delay("30 seconds"), Effect.ignore({ log: true }), Effect.forkScoped),
+      ),
+      Effect.forkScoped,
+    );
   yield* Stream.merge(
     eventSink.stream({
       afterSequence: terminalEventsAfterSequence,
@@ -20356,6 +20442,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+
+  // A follow-up's report can rest on tools of an earlier turn, so the whole thread counts.
+  const toolUseNote: OrchestratorV2Shape["toolUseNote"] = (childThreadId, status, report) =>
+    status !== "completed" || subagentEndedWithoutResult(status, report)
+      ? Effect.succeed("")
+      : projectionStore
+          .hasToolUse(childThreadId)
+          .pipe(Effect.map((used) => (used ? "" : NO_TOOL_USE_NOTE)));
 
   const delegatedTaskResultPending = Effect.fn("Orchestrator.delegatedTaskResultPending")(
     function* (childThreadId: ThreadId, taskId?: NodeId) {
@@ -20533,6 +20627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTasks,
     recoverDelegatedTask,
     cancelDelegatedTask,
+    toolUseNote,
     delegatedTaskResultPending,
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
       function (run) {

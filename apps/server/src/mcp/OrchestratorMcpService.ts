@@ -10,6 +10,8 @@ import type {
   OrchestratorMcpGoalReviewResult,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- link ids are derived synchronously.
+import * as NodeCrypto from "node:crypto";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
 import { renderTicketLink, shownTrackerLinks } from "../orchestration-v2/groups/ticketReminder.ts";
 import { renderWaitingGoals } from "../orchestration-v2/groups/waitingGoals.ts";
@@ -18,6 +20,7 @@ import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
   GoalFinding,
+  GroupTrackerLinkId,
   GoalReviewOfferCommand,
   GoalReviewWithdrawCommand,
   GoalFindingUpdate,
@@ -1037,6 +1040,14 @@ function stableCommandId(input: {
       stablePart(input.requestKey),
       ...(input.index === undefined ? [] : [String(input.index)]),
     ].join(":"),
+  );
+}
+
+/** The same request makes the same id, so a repeated call matches its receipt. */
+function stableTrackerLinkId(commandId: CommandId): GroupTrackerLinkId {
+  const hex = NodeCrypto.createHash("sha256").update(commandId).digest("hex");
+  return GroupTrackerLinkId.make(
+    `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(12, 15)}-8${hex.slice(15, 18)}-${hex.slice(18, 30)}`,
   );
 }
 
@@ -4752,6 +4763,15 @@ const make = Effect.gen(function* () {
     updateThreadGroup: Effect.fn("OrchestratorMcpService.updateThreadGroup")(
       function* (scope, input) {
         const service = yield* requireGroups;
+        const commandId = stableCommandId({
+          scope,
+          requestKey: yield* requestKey(input.clientRequestId),
+          operation: "thread-group-update",
+        });
+        const withLinkId = <Link extends { readonly id?: GroupTrackerLinkId }>(link: Link) => ({
+          ...link,
+          id: link.id ?? stableTrackerLinkId(commandId),
+        });
         const commands: GroupCommand[] = [];
         let keepFiles: GroupService.GoalFiles["keep"];
         const groupId = input.groupId;
@@ -4825,7 +4845,11 @@ const make = Effect.gen(function* () {
               if (input.notes !== undefined)
                 commands.push({ type: "group.set-notes", groupId, notes: input.notes });
               if (input.trackerLink !== undefined)
-                commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
+                commands.push({
+                  type: "group.add-tracker-link",
+                  groupId,
+                  link: withLinkId(input.trackerLink),
+                });
               break;
             }
             case "link_ticket":
@@ -4834,7 +4858,11 @@ const make = Effect.gen(function* () {
                   "invalid_request",
                   'link_ticket takes only a trackerLink with target "ticket".',
                 );
-              commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
+              commands.push({
+                type: "group.add-tracker-link",
+                groupId,
+                link: withLinkId(input.trackerLink),
+              });
               break;
             case "create_group":
             case "create_initiative": {
@@ -5213,11 +5241,6 @@ const make = Effect.gen(function* () {
               break;
           }
         }
-        const commandId = stableCommandId({
-          scope,
-          requestKey: yield* requestKey(input.clientRequestId),
-          operation: "thread-group-update",
-        });
         const actor =
           scope.thread === undefined
             ? { kind: "system" as const, program: programName(scope) }
@@ -5274,7 +5297,7 @@ const make = Effect.gen(function* () {
           return ticketReminder === "" ? dispatched : { ...dispatched, ticketReminder };
         }
         if (input.action === "link_ticket") {
-          const { trackerLink } = input;
+          const trackerLink = withLinkId(input.trackerLink);
           const ticketLink = yield* service.list().pipe(
             Effect.map(({ groups }) => renderTicketLink(groups, groupId, trackerLink)),
             Effect.catch((cause) =>
@@ -5487,6 +5510,33 @@ const make = Effect.gen(function* () {
               target,
               returnedRunIds,
             );
+      const reply = page.findLast(
+        ({ item, sourceThreadId }) =>
+          item.type === "assistant_message" && sourceThreadId === target.thread.id,
+      )?.item;
+      const replyRun = isDelegatedAppThread(target.thread)
+        ? target.runs.find((run) => run.id === reply?.runId && run.status === "completed")
+        : undefined;
+      // Read before the result is acknowledged, so a failure here cannot lose the report.
+      const note =
+        replyRun === undefined
+          ? ""
+          : yield* Effect.gen(function* () {
+              const records = yield* threadManagement.getThreadRecords(
+                target.thread.id,
+                ["messages", "turnItems"],
+                {
+                  messageRoles: ["assistant"],
+                  messageRunIds: [replyRun.id],
+                  turnItemRunIds: [replyRun.id],
+                  turnItemTypes: ["assistant_message"],
+                },
+              );
+              const final = subagentResultForRun({ ...target, ...records }, replyRun);
+              return final.turnItemId === reply?.id
+                ? yield* threadManagement.toolUseNote(target.thread.id, "completed", final.text)
+                : "";
+            }).pipe(Effect.mapError(threadManagementFailure));
       // A read that starts inside an item's text does not show the whole answer.
       const startsInside = input.itemId !== undefined && (input.textOffset ?? 0) > 0;
       if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !startsInside) {
@@ -5528,6 +5578,7 @@ const make = Effect.gen(function* () {
         thread,
         recentRuns,
         items,
+        ...(note === "" ? {} : { note: note.trim() }),
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,

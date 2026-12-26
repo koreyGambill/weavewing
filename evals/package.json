@@ -18,6 +18,7 @@
     "context-line-refs": "node context-line-refs/run.ts",
     "approval-discuss": "node approval-discuss/run.ts",
     "goal-refs": "node goal-refs/run.ts",
+    "codex-direct-tools": "node codex-direct-tools/run.ts",
     "goal-look": "node goal-look/run.ts",
     "assistant-endurance": "node assistant-endurance/run.ts",
     "long-project": "node long-project/run.ts",

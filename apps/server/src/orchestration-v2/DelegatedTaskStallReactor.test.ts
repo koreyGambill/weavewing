@@ -11,6 +11,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -27,6 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as DelegatedTaskStallReactor from "./DelegatedTaskStallReactor.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -44,13 +47,17 @@ const adapter = {
   openSession: () => Effect.die("No provider process needed"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
-const layerServices = Layer.mergeAll(
-  layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
-  ProviderReplayHarness.layerWithRegistry(
-    { name: "delegated-task-stall" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+const layerServices = CommandOutputHub.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerDatabase,
+      ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "delegated-task-stall" },
+        ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        { databaseLayer: layerDatabase, runEffectWorker: false },
+      ),
+    ),
   ),
 );
 const layerTest = DelegatedTaskStallReactor.layer.pipe(Layer.provideMerge(layerServices));
@@ -241,6 +248,27 @@ const setup = Effect.fn("test.setup")(function* (
     });
   });
 
+  /** Codex counts tokens each time its model looks after a running command, about once a minute. */
+  const countTokens = Effect.fn("test.countTokens")(function* (helper: Helper) {
+    const at = yield* base(helper.threadId);
+    yield* send({
+      ...at,
+      type: "provider-turn.updated",
+      runId: helper.run.id,
+      payload: {
+        id: ProviderTurnId.make(`provider-turn:${helper.threadId}`),
+        providerThreadId: ProviderThreadId.make(`provider-thread:${helper.threadId}`),
+        nodeId: helper.run.rootNodeId!,
+        runAttemptId: null,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: at.occurredAt,
+        completedAt: null,
+      },
+    });
+  });
+
   /** The texts the lead still has to read. */
   const unread = Effect.gen(function* () {
     const { runs, messages } = yield* projections.getThreadRecords(parentThreadId, [
@@ -305,6 +333,7 @@ const setup = Effect.fn("test.setup")(function* (
     runUpdate,
     approval,
     command,
+    countTokens,
     unread,
     pass,
     finishLeadTurn,
@@ -433,6 +462,42 @@ it.effect("tells the lead once per silence, and not when the helper is active ag
     const read = yield* finishLeadTurn;
     assert.equal(read.length, 1);
     assert.include(read[0], "since 00:58 UTC");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not take a provider's bookkeeping for a sign of life", () =>
+  Effect.gen(function* () {
+    const { helpers, command, countTokens, unread, pass, finishLeadTurn } = yield* setup(["Quiet"]);
+    const quiet = helpers[0]!;
+    yield* command(quiet, "sleep 1500");
+    yield* pass("14 minutes");
+    yield* countTokens(quiet);
+    yield* pass("30 seconds");
+    yield* pass("30 seconds");
+    assert.include((yield* unread)[0]!.text, "since 00:00 UTC");
+    // Nor does it take the message back while the lead is busy.
+    yield* countTokens(quiet);
+    assert.equal((yield* finishLeadTurn).length, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not call a helper silent while its command prints", () =>
+  Effect.gen(function* () {
+    const { helpers, command, unread, pass } = yield* setup(["Builds"]);
+    const builds = helpers[0]!;
+    const output = yield* CommandOutputHub.CommandOutputHub;
+    yield* command(builds, "make build");
+    yield* pass("14 minutes");
+    yield* output.append({
+      threadId: builds.threadId,
+      itemId: TurnItemId.make(`item:command:${builds.threadId}`),
+      chunk: "[ 40%] Building\n",
+    });
+    yield* pass("14 minutes");
+    assert.isEmpty(yield* unread);
+    yield* pass("30 seconds");
+    yield* pass("30 seconds");
+    assert.include((yield* unread)[0]!.text, "since 00:14 UTC");
   }).pipe(Effect.provide(layerTest)),
 );
 

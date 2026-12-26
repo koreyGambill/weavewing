@@ -28,6 +28,7 @@ import { groupsAsUser } from "../orchestration-v2/groups/GroupService.testkit.ts
 import * as NotificationService from "../notifications/NotificationService.ts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { quotedText } from "@weave/provider-core/server/quotedText";
+import { NO_TOOL_USE_NOTE } from "@weave/provider-core/server/subagentProjection";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
@@ -243,7 +244,7 @@ const delegatedTaskStatusTranscriptFile = new URL(
 );
 
 const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTranscript")(
-  function* (followupResult: string) {
+  function* (followupResult: string, toolUse: boolean) {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(NodeURL.fileURLToPath(delegatedTaskStatusTranscriptFile));
     let updatedText = text
@@ -273,6 +274,8 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
             },
             prompt === delegatedPrompt ? prompt : quotedText(prompt),
             environmentId,
+            1,
+            prompt === delegatedPrompt,
           ),
         ),
       );
@@ -283,7 +286,11 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
     // replaying the exit would kill the shared process and fail the parent run.
     return {
       ...transcript,
-      entries: transcript.entries.filter((entry) => entry.type !== "runtime_exit"),
+      entries: transcript.entries.filter(
+        (entry) =>
+          entry.type !== "runtime_exit" &&
+          (toolUse || !JSON.stringify(entry).includes('"commandExecution"')),
+      ),
     };
   },
   Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -378,10 +385,17 @@ describe("orchestrator MCP toolkit", () => {
     { label: "identical", result: delegatedResult, latestSummary: null },
     { label: "emoji", result: "😀", latestSummary: "😀" },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-  ])("reports $label child results", ({ label, result, latestSummary }) =>
+    {
+      label: "tool-free",
+      result: queuedFollowupResult,
+      latestSummary: queuedFollowupResult,
+      toolUse: false,
+    },
+  ])("reports $label child results", ({ label, result, latestSummary, toolUse = true }) =>
     Effect.gen(function* () {
+      const noted = (text: string) => (toolUse ? text : `${text}${NO_TOOL_USE_NOTE}`);
       const cwd = yield* checkpointWorkspace("delegated-task-status");
-      const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
+      const rawTranscript = yield* readDelegatedTaskStatusTranscript(result, toolUse);
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(rawTranscript, cwd),
       );
@@ -1743,6 +1757,46 @@ describe("orchestrator MCP toolkit", () => {
             group.trackerLinks.map(({ key }) => key),
           );
           expect(linkedKeys).toEqual(["BW-1", "BW-2"]);
+          const withoutId = (key: string, clientRequestId?: string) =>
+            invoke("weave_thread_group_update", {
+              action: "link_ticket",
+              groupId: goalId,
+              trackerLink: { tracker: "bitwing", target: "ticket", key },
+              ...(clientRequestId === undefined ? {} : { clientRequestId }),
+            });
+          const linkedOnce = yield* withoutId("BW-9", "link-without-id");
+          expect(linkedOnce.isError).not.toBe(true);
+          expect(linkedOnce.structuredContent).not.toHaveProperty("ticketLink");
+          // The repeat is the same request, so it answers from its receipt.
+          expect((yield* withoutId("BW-9", "link-without-id")).structuredContent).toEqual(
+            linkedOnce.structuredContent,
+          );
+          expect((yield* withoutId("BW-9")).structuredContent).toMatchObject({
+            ticketLink: "BW-9 was already linked to this goal. Nothing more to do.",
+          });
+          expect((yield* withoutId("BW-10")).structuredContent).not.toHaveProperty("ticketLink");
+          const linkedGoal = {
+            action: "create_goal",
+            groupId: "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b40",
+            initiativeId: groupId,
+            name: "Goal with a ticket",
+            trackerLink: { tracker: "bitwing", target: "ticket", key: "BW-11" },
+            clientRequestId: "create-with-ticket",
+          };
+          const createdGoal = yield* invoke("weave_thread_group_update", linkedGoal);
+          expect(createdGoal.isError).not.toBe(true);
+          expect(
+            (yield* invoke("weave_thread_group_update", linkedGoal)).structuredContent,
+          ).toEqual(createdGoal.structuredContent);
+          const allLinks = (yield* groups.list()).groups.flatMap((group) => group.trackerLinks);
+          expect(allLinks.map(({ key }) => key)).toEqual([
+            "BW-1",
+            "BW-2",
+            "BW-9",
+            "BW-10",
+            "BW-11",
+          ]);
+          expect(new Set(allLinks.map(({ id }) => id)).size).toBe(5);
           const { trackerLink: detailed } = ticket("BW-7", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b27");
           const extra = { title: "Trace slow requests", url: "https://tickets.example/BW-7" };
           yield* groups.dispatch({
@@ -1762,7 +1816,7 @@ describe("orchestrator MCP toolkit", () => {
             trackerLink: { ...detailed, ...extra },
           });
           const { structuredContent: withLinks } = yield* invoke("weave_group_list", { goalId });
-          expect(withLinks).toMatchObject({ trackerLinksLeftOut: 2 });
+          expect(withLinks).toMatchObject({ trackerLinksLeftOut: 4 });
           expect(withLinks).toHaveProperty("trackerLinks", [
             { tracker: "Bitwing", key: "BW-7", ...extra },
             ...[6, 5, 4, 3].map((number) => ({ tracker: "bitwing", key: `BW-${number}` })),
@@ -2501,7 +2555,7 @@ describe("orchestrator MCP toolkit", () => {
         ).pipe(Effect.orDie);
         expect(delegated).toMatchObject({
           status: "completed",
-          summary: delegatedResult,
+          summary: noted(delegatedResult),
           providerInstanceId: codexInstanceId,
           hasPendingChildRuns: false,
           latestTerminalRunId: delegated.childRunId,
@@ -2718,7 +2772,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(pendingStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
-          summary: delegatedResult,
+          summary: noted(delegatedResult),
           resultContextTransferId: delegated.resultContextTransferId,
           hasPendingChildRuns: true,
           latestTerminalRunId: delegated.childRunId,
@@ -2808,7 +2862,7 @@ describe("orchestrator MCP toolkit", () => {
           finishedParent.subagents.find((task) => task.id === followupTasks[1]!.id),
         ).toMatchObject({
           status: "completed",
-          result,
+          result: noted(result),
         });
         expect(
           finishedParent.contextTransfers.filter(
@@ -2830,7 +2884,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(finalStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
-          summary: delegatedResult,
+          summary: noted(delegatedResult),
           resultContextTransferId: delegated.resultContextTransferId,
           hasPendingChildRuns: false,
           latestTerminalRunId: queuedFollowup.runId,
@@ -2963,6 +3017,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(read.isError).not.toBe(true);
         expect(transferReads.length).toBeGreaterThan(0);
         const firstPage = yield* decodeThreadRead(read.structuredContent);
+        expect(firstPage.note).toBe(toolUse ? undefined : NO_TOOL_USE_NOTE.trim());
         const finalItem = firstPage.items.find((item) => item.text === result.slice(0, 500));
         expect(finalItem).toBeDefined();
         if (result.length > 500) {

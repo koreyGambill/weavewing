@@ -688,7 +688,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       ? backgroundWorkNowItem({
           environmentId,
           threadId: activeThread.id,
-          lineage: activeThread.lineage,
           tasks: activeBackgroundTasks,
           turnItems,
           projection: input.projection,

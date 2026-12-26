@@ -53,6 +53,19 @@ describe("renderTurnOriginText", () => {
     expect(renderTurnOriginText(origin, "body", receiver)).toBe(expected);
   });
 
+  it.each<[string, TurnOrigin, string]>([
+    [
+      "a sent message",
+      { kind: "thread", event: "message", ...thread },
+      "A task for you, from an agent, not the user. Do it and report the result.",
+    ],
+    ["a reply", { kind: "thread", event: "reply", ...thread }, "An agent, not the user."],
+  ])("marks only what an agent opens a thread with as a task: %s", (_case, origin, statement) => {
+    expect(renderTurnOriginText(origin, "body", receiver, 1, true)).toContain(
+      `>${statement}</weave_origin>`,
+    );
+  });
+
   it("preserves native compaction commands", () => {
     expect(renderTurnOriginText({ kind: "system", event: "command" }, "/compact", receiver)).toBe(
       "/compact",

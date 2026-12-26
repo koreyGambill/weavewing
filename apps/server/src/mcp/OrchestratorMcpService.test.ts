@@ -646,7 +646,7 @@ describe("OrchestratorMcpService", () => {
               : [],
           providerThreads:
             backgroundHeld && backgroundSource === "provider"
-              ? [{ pendingBackgroundTasks: [{ taskId: "tests", kind: "command" }] }]
+              ? [{ pendingBackgroundTasks: [{ taskId: "tests", kind: "command", awaited: true }] }]
               : [],
           providerTurns: [],
           runtimeRequests: needsApproval

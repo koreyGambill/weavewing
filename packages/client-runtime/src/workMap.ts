@@ -309,9 +309,7 @@ const awaitedCommands = (thread: WorkMapThread) =>
   thread.pendingBackgroundTasks.filter(
     (task) =>
       (task.kind === "command" || task.kind === "background_task") &&
-      backgroundWorkHoldsCompletion([task], {
-        awaitUnmarked: thread.lineage.relationshipToParent === "subagent",
-      }),
+      backgroundWorkHoldsCompletion([task]),
   );
 
 /** When a run's awaited command last wrote output, if it has been silent for 15 minutes. */

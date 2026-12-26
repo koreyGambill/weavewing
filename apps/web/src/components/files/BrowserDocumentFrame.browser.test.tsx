@@ -144,14 +144,18 @@ it("keeps the chat in place when a label far from its hidden radio is clicked", 
   );
 
   const frame = screen.getByTitle("Toggle").element() as HTMLIFrameElement;
+  // Chromium may not lay a frame out, or let it report its height, until it has been on screen.
+  frame.scrollIntoView();
   await vi.waitFor(() => expect(frame.getBoundingClientRect().height).toBeGreaterThan(1400));
+  const fromEnd = () => scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
   scroller.scrollTop = scroller.scrollHeight;
-  const scrollTop = scroller.scrollTop;
+  expect(fromEnd()).toBe(0);
 
   await page.frameLocator(screen.getByTitle("Toggle")).getByText("B", { exact: true }).click();
 
   await vi.waitFor(() => expect(changed).toHaveBeenCalledWith("opt-b"));
-  expect(scroller.scrollTop).toBe(scrollTop);
+  // The page may still settle a few pixels shorter, so compare with the end, not a position.
+  expect(fromEnd()).toBe(0);
 });
 
 it("keeps the first and last selected card rings inside the fitted renderer frame", async () => {

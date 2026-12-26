@@ -158,6 +158,13 @@ const browserTestProject = {
         resetPointer: async ({ page }) => {
           await page.mouse.move(-1, -1);
         },
+        // Chromium draws a page behind another tab once a second, which would slow every later
+        // file on this page. Closes such tabs and returns their addresses.
+        closeOpenedTabs: async ({ page, context }) => {
+          const opened = context.pages().filter((other) => other !== page);
+          await Promise.all(opened.map((other) => other.close()));
+          return opened.map((other) => other.url());
+        },
       },
     },
   },

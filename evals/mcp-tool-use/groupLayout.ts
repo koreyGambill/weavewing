@@ -42,6 +42,17 @@ const projectId = ProjectId.make("acme-app");
 const caller = ThreadId.make("current-thread");
 const decodeUpdate = Schema.decodeUnknownResult(OrchestratorMcpThreadGroupUpdateInput);
 
+/** A ticket link as the server stores it: one sent without an id gets one, the same each replay. */
+export const storedTrackerLink = <Link extends { readonly id?: string; readonly key: string }>(
+  link: Link,
+) => ({
+  ...link,
+  id: GroupTrackerLinkId.make(
+    link.id ??
+      `00000000-0000-4000-8000-${Buffer.from(link.key).toString("hex").slice(-12).padStart(12, "0")}`,
+  ),
+});
+
 const commandsFor = (input: OrchestratorMcpThreadGroupUpdateInput): ReadonlyArray<GroupCommand> => {
   const { groupId } = input;
   switch (input.action) {
@@ -75,7 +86,9 @@ const commandsFor = (input: OrchestratorMcpThreadGroupUpdateInput): ReadonlyArra
           : [{ type: "group.set-notes" as const, groupId, notes: input.notes }]),
       ];
     case "link_ticket":
-      return [{ type: "group.add-tracker-link", groupId, link: input.trackerLink }];
+      return [
+        { type: "group.add-tracker-link", groupId, link: storedTrackerLink(input.trackerLink) },
+      ];
     case "move":
       return [{ type: "group.move", groupId, parentId: input.parentId }];
     case "rename":

@@ -339,12 +339,22 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   }, [composerTimelineInset, readCurrentFollow, scrollToEndStable]);
 
   const handleNavigation = (navigation: TimelineNavigation) => {
+    // The browser scrolls to the end it knows, before the last rows are measured, and stops short.
+    if (navigation.source === "key" && navigation.key === "End") {
+      scrollToEndStable();
+      return;
+    }
     const awayFromEnd = () => resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false;
     const releases = navigationReleasesFollow(navigation, {
       contentScrollsUp: timelineRealContentOverflowsViewport,
       awayFromEnd,
     });
-    if (releases) releaseFollowForNavigation();
+    if (releases) {
+      releaseFollowForNavigation();
+      // A press inside the chat releases only away from the end, so coming back to it counts.
+      if (navigation.source === "pointer" && !navigation.onScrollbar)
+        followStore.dispatch(visit, { type: "leftEnd" });
+    }
   };
   const handleNavigationStable = useStableCallback(handleNavigation);
   /**

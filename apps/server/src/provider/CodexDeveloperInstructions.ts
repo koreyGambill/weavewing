@@ -6,11 +6,16 @@ import {
   WEAVE_DEVICE_TOOL_INSTRUCTIONS,
   WEAVE_ORCHESTRATION_SECTIONS,
   WEAVE_QUESTION_TOOL_INSTRUCTIONS,
+  WEAVE_REACTION_RULE,
   WEAVE_TRACKED_ANSWER_INSTRUCTIONS,
 } from "@weave/provider-core/server/orchestrationInstructions";
 
 /** Codex silently truncates additionalContext values over 1,000 tokens, counted as UTF-8 bytes / 4. */
 export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
+
+/** CodexAdapterV2 keeps these tools out of Code Mode, where Codex looks for every other Weave tool. */
+const WEAVE_DIRECT_TOOL_INSTRUCTIONS =
+  "Weave tools in your `mcp__weave_direct` namespace, such as `delegate_task`, are never in `ALL_TOOLS` or on `tools`. Call them directly, outside `exec`.";
 
 export interface WeaveToolAvailability {
   readonly browser: boolean;
@@ -42,6 +47,8 @@ export interface CodexRuntimeInfo {
 export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | WeaveToolAvailability = true,
+  /** The turn opens a helper's task. Small models copy the rule's example instead of starting. */
+  opensTask = false,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
   const availability = normalizeAvailability(toolsAvailable);
   const tools = toolInstructions(availability);
@@ -50,9 +57,13 @@ export function buildCodexAdditionalContext(
     ...Object.fromEntries(
       WEAVE_ORCHESTRATION_SECTIONS.map((section, index) => [
         `weave_orchestration_${String(index + 1).padStart(2, "0")}`,
-        { kind: "application" as const, value: section },
+        {
+          kind: "application" as const,
+          value: opensTask ? section.replace(`${WEAVE_REACTION_RULE}\n`, "") : section,
+        },
       ]),
     ),
+    weave_direct_tools: { kind: "application", value: WEAVE_DIRECT_TOOL_INSTRUCTIONS },
     weave_runtime: {
       kind: "application",
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),

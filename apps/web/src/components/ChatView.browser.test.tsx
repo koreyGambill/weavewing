@@ -23,7 +23,11 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2PrepareSummaryHandoffError,
+  CommentId,
   RunId,
+  TurnItemId,
+  RunAttemptId,
+  ProviderThreadId,
   ScheduledTaskId,
   ThreadId,
   WS_METHODS,
@@ -1912,6 +1916,68 @@ it("opening a thread or returning to the window on a touch tablet does not focus
   expect(document.activeElement).not.toBe(composer.element());
 });
 
+it("End reaches the last message past rows that were never measured", async () => {
+  await using viewport = new AsyncDisposableStack();
+  const initialSize = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initialSize.width, initialSize.height));
+  await page.viewport(1280, 800);
+  const paragraphs = [2, 30, 5, 60, 12, 3, 45];
+  // Stopping short depends on which rows are measured on the way, so one thread can hide it.
+  const threads = Array.from({ length: 4 }, (_, n) => {
+    const history = threadWithHistory(`end-key-${n}`, 40);
+    return {
+      ...history,
+      items: history.items.map((item, index) =>
+        item.type === "assistant_message"
+          ? { ...item, text: "A paragraph.\n\n".repeat(paragraphs[index % paragraphs.length]!) }
+          : item,
+      ),
+    };
+  });
+  using _environment = installFakeEnvironment(threads);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  await router.load();
+  await using _app = await render(
+    <div style={{ height: 800 }}>
+      <style>{appCss}</style>
+      <AppRoot router={router} />
+    </div>,
+    { router: false },
+  );
+  const scroller = () => document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  const fromEnd = () => scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop;
+
+  for (const { id } of threads) {
+    await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${id}` }));
+    const first = page.getByText(`${id}: question 0`, { exact: true });
+    const last = page.getByText(`${id}: question 39`, { exact: true });
+    await expect.element(last).toBeVisible();
+    // The list keeps its rows transparent and undoes scrolls until it has opened at the end.
+    await vi.waitFor(() => {
+      const row = last.element().closest("[data-timeline-row-id]");
+      expect(row?.checkVisibility({ opacityProperty: true })).toBe(true);
+      expect(scroller().scrollTop).toBeGreaterThan(1_000);
+      expect(fromEnd()).toBeLessThan(2);
+    });
+
+    // Home would measure rows on its way up; a jump leaves them at their estimated height.
+    scroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+    scroller().scrollTop = 0;
+    await expect.element(first).toBeInViewport();
+    scroller().focus();
+    await userEvent.keyboard("{End}");
+    await vi.waitFor(() => {
+      expect(last.query()).not.toBeNull();
+      expect(fromEnd()).toBeLessThan(2);
+    });
+  }
+});
+
 it("a mounted thread view lets go of the thread structures it has replaced", async () => {
   // Items are shared with the fixture, so a reopen's snapshot also carries the earlier updates.
   const history = threadWithHistory("updated", 3);
@@ -1974,6 +2040,310 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
     { timeout: 5_000 },
   );
 });
+
+/** A thread whose last question is long enough to fold, with a short answer below it. */
+function threadEndingInLongMessage(name: string) {
+  const history = threadWithHistory(name, 6);
+  const text = Array.from({ length: 60 }, (_, line) => `Line ${line} of a long message`).join(
+    "\n\n",
+  );
+  return {
+    ...history,
+    items: history.items.map((item) =>
+      item.type === "user_message" && item.id === `${name}-user-5` ? { ...item, text } : item,
+    ),
+  };
+}
+
+const timelineScroller = () => document.querySelector(".messages-timeline-scroll")!;
+const timelineFromEnd = () => {
+  const { scrollHeight, clientHeight, scrollTop } = timelineScroller();
+  return scrollHeight - clientHeight - scrollTop;
+};
+
+/** Waits until the list has opened at its end; until then its rows are transparent. */
+async function expectOpenedAtEnd(threadId: ThreadId) {
+  const answer = page.getByText(`Answer 5 for ${threadId}.`);
+  await expect.element(answer).toBeVisible();
+  await vi.waitFor(() => {
+    expect(answer.element().checkVisibility({ opacityProperty: true })).toBe(true);
+    expect(timelineFromEnd()).toBeLessThan(2);
+  });
+}
+
+/** Opens the first thread in the whole app, with its styles, at the end. */
+async function openTimelineAtEnd(threads: ReadonlyArray<{ readonly id: ThreadId }>) {
+  const viewport = new AsyncDisposableStack();
+  const initialSize = { width: window.innerWidth, height: window.innerHeight };
+  viewport.defer(() => page.viewport(initialSize.width, initialSize.height));
+  await page.viewport(1280, 800);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
+  );
+  await router.load();
+  viewport.use(
+    await render(
+      <div style={{ height: 800 }}>
+        <style>{appCss}</style>
+        <AppRoot router={router} />
+      </div>,
+      { router: false },
+    ),
+  );
+  await expectOpenedAtEnd(threads[0]!.id);
+  return Object.assign(viewport, { router });
+}
+
+/** Starts a run in the thread; each call to the result grows its answer to that many lines. */
+async function startAnswer(threadId: ThreadId) {
+  const active = runningRun(threadId, `${threadId}-new`, 7, `${threadId}-new-user`);
+  await act(() => emitThreadEvent(threadId, { type: "run.created", payload: active }));
+  return async (...lengths: ReadonlyArray<number>) => {
+    for (const lines of lengths) {
+      const text = Array.from({ length: lines }, (_, line) => `New line ${line}`).join("\n\n");
+      const answer = assistantItem(threadId, active.id, `${threadId}-answer`, 100, text, true);
+      await act(() => emitThreadEvent(threadId, { type: "turn-item.updated", payload: answer }));
+    }
+    await expect
+      .element(page.getByText(`New line ${lengths.at(-1)! - 1}`, { exact: true }))
+      .toBeInViewport();
+  };
+}
+
+it("unfolding a long message at the end moves nothing, and folding it follows new answers", async () => {
+  const thread = threadEndingInLongMessage("unfold");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const message = () => [...document.querySelectorAll("[data-user-message-body]")].at(-1)!;
+  const before = message().getBoundingClientRect().top;
+
+  await page.getByRole("button", { name: "Show full message" }).click();
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(1_000));
+  expect(message().getBoundingClientRect().top).toBeCloseTo(before, 0);
+
+  await page.getByRole("button", { name: "Show less" }).click();
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(2));
+  const grow = await startAnswer(thread.id);
+  await grow(20, 40, 60);
+});
+
+it("opening a comment at the end still follows the next answer", async () => {
+  const thread = threadWithHistory("marker", 6);
+  using _environment = installFakeEnvironment([thread], { comments: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  const text = "Answer 5 for marker.";
+  const at = "2026-03-17T19:12:28.000Z";
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "comment.updated",
+      payload: {
+        id: CommentId.make("C1"),
+        threadId: thread.id,
+        anchor: {
+          kind: "message",
+          messageId: MessageId.make("marker-assistant-5"),
+          text,
+          start: 0,
+          end: text.length,
+          prefix: "",
+          suffix: "",
+        },
+        state: "open",
+        check: { state: "off", forkThreadId: null, updatedAt: at },
+        note: null,
+        revisedAt: null,
+        createdAt: at,
+        updatedAt: at,
+      },
+    }),
+  );
+  const marker = page.getByRole("button", { name: "Comment #1" });
+  await marker.click();
+  await expect.element(marker).toHaveAttribute("aria-expanded", "true");
+  const grow = await startAnswer(thread.id);
+  await grow(20, 40, 60);
+});
+
+it("pressing a fold twice in a row at the end still follows the next answer", async () => {
+  const thread = threadEndingInLongMessage("double-click");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  page.getByRole("button", { name: "Show full message" }).element().focus();
+  await userEvent.keyboard("{Enter}{Enter}");
+  await expect
+    .element(page.getByRole("button", { name: "Show full message" }))
+    .toHaveAttribute("aria-expanded", "false");
+  const grow = await startAnswer(thread.id);
+  await grow(20, 40, 60);
+});
+
+it("an unfolded message that shrinks again leaves the reader following the next answer", async () => {
+  const thread = threadEndingInLongMessage("shrinking-fold");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  await page.getByRole("button", { name: "Show full message" }).click();
+  await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(1_000));
+  const long = thread.items.find((item) => item.id === "shrinking-fold-user-5")!;
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "turn-item.updated",
+      payload: { ...long, type: "user_message", text: "Shorter now" } as typeof long,
+    }),
+  );
+  await expect.element(page.getByText("Shorter now", { exact: true })).toBeVisible();
+  await expectSettledAtEnd();
+  const grow = await startAnswer(thread.id);
+  await grow(20, 40, 60);
+});
+
+it("unfolding a message while an answer streams keeps the answer in view", async () => {
+  const thread = threadEndingInLongMessage("streaming-fold");
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openTimelineAtEnd([thread]);
+  const grow = await startAnswer(thread.id);
+  await grow(2);
+  page.getByRole("button", { name: "Show full message" }).element().focus({ preventScroll: true });
+  await userEvent.keyboard("{Enter}");
+  await grow(20, 40, 60);
+});
+
+it("unfolding a message and leaving at once opens the next thread at its end", async () => {
+  const left = threadEndingInLongMessage("left-fold");
+  const next = threadEndingInLongMessage("next-fold");
+  using _environment = installFakeEnvironment([left, next]);
+  await using app = await openTimelineAtEnd([left]);
+  await page.getByRole("button", { name: "Show full message" }).click();
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${next.id}` }));
+  await expectOpenedAtEnd(next.id);
+  const grow = await startAnswer(next.id);
+  await grow(20, 40, 60);
+});
+
+/** Ends in a turn with a superseded attempt and two groups of commands, all folded. */
+function threadEndingInFolds(name: string) {
+  const history = threadWithHistory(name, 6);
+  const run = history.runs.at(-1)!;
+  const [question, answer] = history.items.slice(-2);
+  if (answer?.type !== "assistant_message") throw new Error("The history ends in an answer");
+  const attempt = (ordinal: number, status: "superseded" | "completed") => ({
+    id: RunAttemptId.make(`${name}-attempt-${ordinal}`),
+    runId: run.id,
+    attemptOrdinal: ordinal,
+    rootNodeId: NodeId.make(`${name}-node-${ordinal}`),
+    providerInstanceId: run.providerInstanceId,
+    providerThreadId: ProviderThreadId.make(`${name}-provider`),
+    providerTurnId: null,
+    reason: ordinal === 1 ? ("initial" as const) : ("steering_restart" as const),
+    status,
+    startedAt: null,
+    completedAt: null,
+  });
+  const attempts = [attempt(1, "superseded"), attempt(2, "completed")];
+  const say = (id: string, ordinal: number, text: string, of: number) => ({
+    ...answer,
+    id: TurnItemId.make(`${name}-${id}`),
+    messageId: MessageId.make(`${name}-${id}`),
+    nodeId: attempts[of]!.rootNodeId,
+    ordinal,
+    text,
+  });
+  const { messageId: _message, text: _text, streaming: _streaming, ...base } = answer;
+  const commands = (group: string, from: number) =>
+    Array.from({ length: 6 }, (_, index) => ({
+      ...base,
+      id: TurnItemId.make(`${name}-${group}-${index}`),
+      nodeId: attempts[1]!.rootNodeId,
+      ordinal: from + index,
+      type: "command_execution" as const,
+      input: `run ${group} ${index}`,
+      output: Array.from({ length: 8 }, (_, line) => `Output ${line}`).join("\n"),
+    }));
+  return {
+    ...history,
+    attempts,
+    items: [
+      ...history.items.slice(0, -2),
+      question!,
+      say("first-try", 20, "A first try.\n\n".repeat(10), 0),
+      say("start", 21, "Starting again.", 1),
+      ...commands("early", 22),
+      say("middle", 30, "Half way.", 1),
+      ...commands("late", 31),
+      say("answer", 40, answer.text, 1),
+    ],
+  };
+}
+
+/** Waits until the list stays at its end; after a fold it settles in a few steps. */
+async function expectSettledAtEnd() {
+  let settled = 0;
+  await vi.waitFor(() => {
+    settled = timelineFromEnd() < 2 ? settled + 1 : 0;
+    expect(settled).toBeGreaterThan(5);
+  });
+}
+
+const lastFold = (name: RegExp) => {
+  const folds = [...timelineScroller().querySelectorAll<HTMLElement>("[aria-expanded]")];
+  const fold = folds.findLast((each) => name.test(each.ariaLabel ?? each.textContent ?? ""));
+  if (!fold) throw new Error(`No fold matches ${name}`);
+  return fold;
+};
+
+/** Lets the list settle, then scrolls to its end as a reader would. */
+async function scrollTimelineToEnd() {
+  timelineScroller().dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true }));
+  await vi.waitFor(() => {
+    timelineScroller().scrollTop = timelineScroller().scrollHeight;
+    expect(timelineFromEnd()).toBeLessThan(2);
+  });
+}
+
+it.each([
+  { fold: "a turn", name: /^Worked for/, inside: [] },
+  { fold: "an attempt", name: /Cut off by a steer/, inside: [/^Worked for/] },
+  { fold: "a group of commands", name: /^Ran 6 commands/, inside: [/^Worked for/] },
+  { fold: "a command", name: /run late 5/, inside: [/^Worked for/, /^Ran 6 commands/] },
+])(
+  "opening and closing $fold at the end moves nothing and follows the next answer",
+  async ({ fold, name, inside }) => {
+    const thread = threadEndingInFolds(`folds-${fold.replaceAll(" ", "-")}`);
+    using _environment = installFakeEnvironment([thread]);
+    await using _app = await openTimelineAtEnd([thread]);
+    for (const outer of inside) {
+      await page.elementLocator(lastFold(outer)).click();
+      await expect.poll(() => lastFold(outer).ariaExpanded).toBe("true");
+      await scrollTimelineToEnd();
+    }
+    const press = async (input: "mouse" | "keyboard", expanded: "true" | "false") => {
+      const top = lastFold(name).getBoundingClientRect().top;
+      lastFold(name).focus({ preventScroll: true });
+      if (input === "keyboard") await userEvent.keyboard("{Enter}");
+      // Near its top edge, because an open command shows its output below.
+      else await page.elementLocator(lastFold(name)).click({ position: { x: 40, y: 8 } });
+      await expect.poll(() => lastFold(name).ariaExpanded).toBe(expanded);
+      return top;
+    };
+
+    for (const input of ["mouse", "keyboard"] as const) {
+      const top = await press(input, "true");
+      await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(2));
+      expect(lastFold(name).getBoundingClientRect().top).toBeCloseTo(top, 0);
+      await press(input, "false");
+      await vi.waitFor(() => expect(timelineFromEnd()).toBeLessThan(2));
+    }
+    lastFold(name).focus({ preventScroll: true });
+    await userEvent.keyboard("{Enter}{Enter}");
+    await expectSettledAtEnd();
+    const grow = await startAnswer(thread.id);
+    await grow(20, 40, 60);
+  },
+);
 
 it("selecting a side-chat tab focuses that side chat's composer", async () => {
   const parent = threadWithHistory("focus-parent", 1);

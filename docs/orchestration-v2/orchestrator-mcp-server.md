@@ -70,7 +70,8 @@ and `thread/fork` config, with the provider-session token in an
 Code Mode yields a script after about 30 seconds, so the model polls a blocking
 `weave_thread_wait` or `delegate_task` with `mode: "wait"`, resending its context
 on each poll. The second entry makes both direct tool calls, like Codex's own
-wait tools. Codex reports calls as `<server>.<tool>`, so
+wait tools. The `weave_direct_tools` context entry says so, because some models
+otherwise search Code Mode only and report the tools missing. Codex reports calls as `<server>.<tool>`, so
 `packages/shared/src/weaveMcpToolPresentation.ts` must resolve both server names.
 Tool display and pending-work detection depend on it.
 
@@ -463,6 +464,11 @@ because the provider restarts the turn, `auto` queues and names the approval in 
 and `steer` fails with `thread_not_sendable`. On Claude and Cursor both queue and name it. `restart` always fails
 while an approval waits. The same holds for a `/goal` command that would stop the turn. A
 refusal is final: a send to a linked environment is not retried after one.
+
+A send that asks for a reply gets the final answer of the turn that read it, as soon as that turn
+ends. Nothing is sent when that turn already answered with `replyTo` or acknowledged the message. A
+turn that failed or was stopped is reported as such. The reply does not wait for work the turn
+delegated; the thread sends a later result itself.
 
 The target runtime and interaction modes may not be broader than the caller's.
 Stable command and message IDs are derived from `clientRequestId` for

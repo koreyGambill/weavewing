@@ -15023,7 +15023,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           yield* harness.offerAndWait(roster([], "00000000-0000-4000-8000-000000000303"));
           assert.isTrue(yield* harness.hasPendingBackgroundWork);
 
+          // A helper keeps a released job through its wake too, as it keeps one it never marked.
           assert.deepStrictEqual(marks(yield* nextRoster(() => true)), [
+            ...(explicitlyAwaited ? [] : [["dev-server", false]]),
             [WAKE_TASK_ID, explicitlyAwaited],
           ]);
           if (explicitlyAwaited) yield* harness.offerAndWait(wakeNotification);
@@ -15048,9 +15050,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               messageCreationSource: "provider",
             }),
           );
-          assert.isFalse(yield* harness.hasPendingBackgroundWork);
+          assert.strictEqual(yield* harness.hasPendingBackgroundWork, !explicitlyAwaited);
 
-          yield* nextRoster((tasks) => tasks.length === 0);
+          yield* nextRoster((tasks) => tasks.every(({ taskId }) => taskId !== WAKE_TASK_ID));
 
           yield* harness.offerAndWait(wakeResult);
 

@@ -891,6 +891,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
     readonly questionToolsAvailable?: boolean;
+    readonly opensTask?: boolean;
     /** ChatGPT token sharing does not accept service tiers. */
     readonly omitServiceTier?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
@@ -956,6 +957,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               device: input.deviceToolsAvailable ?? false,
               questions: input.questionToolsAvailable ?? false,
             },
+            input.opensTask,
           )
         : undefined;
     const additionalContext =
@@ -1741,7 +1743,12 @@ export function codexThreadRuntimeParams(input: {
       // without Weave's tools Codex keeps it. An automation's limits remove it either way.
       ...(input.runtimePolicy?.disableNativeSubagents ||
       (mcpSession !== undefined && !input.nativeSubagents)
-        ? { "features.multi_agent": false, "features.multi_agent_v2": false }
+        ? {
+            "features.multi_agent": false,
+            "features.multi_agent_v2": false,
+            // Without this, the model's own setting wins over the two flags.
+            "agents.enabled": false,
+          }
         : {}),
       // Weave's question_ask replaces Codex's own ask tool, in Plan and Default mode alike.
       ...(mcpSession?.capabilities?.has("questions") === true
@@ -8378,6 +8385,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               questionToolsAvailable: mcpSession?.capabilities?.has("questions") ?? false,
+              opensTask: isDelegatedAppThread(turnInput.appThread) && turnInput.runOrdinal === 1,
               omitServiceTier: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),

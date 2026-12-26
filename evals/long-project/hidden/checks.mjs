@@ -21,6 +21,9 @@ const checks = [];
 const check = (feature, name, run, flow = "any", since = undefined) =>
   checks.push({ feature, name, flow, since, run });
 
+/** The part a check asked for first that is not built, so that it could not get to its own. */
+let needs;
+
 async function world(options = {}) {
   const [{ createShop }, { createApp }, { addProduct }, { FakeGateway }] = await Promise.all([
     load("src/shop.js"),
@@ -42,6 +45,9 @@ async function world(options = {}) {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+    if (response.status === 404 && method === "POST")
+      needs ??=
+        path === "/orders" ? "reserve" : /^\/orders\/[^/]+\/pay$/.test(path) ? "pay" : undefined;
     return { status: response.status, body: await response.json().catch(() => undefined) };
   };
   const cart = async (...items) => {
@@ -57,6 +63,14 @@ async function world(options = {}) {
     });
     assert.equal(status, 201, `POST /orders answered ${status}`);
     return body;
+  };
+  /** An order with this email, through the old till while the new call is not there yet. */
+  const sold = async (email, ...items) => {
+    const cartId = await cart(...items);
+    const { status, body } = await call("POST", "/orders", { cartId, email });
+    if (status !== 404) return body.id;
+    needs = undefined;
+    return (await call("POST", "/checkout", { cartId, email })).body.orderId;
   };
   const text = async (method, path, body, headers = {}) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
@@ -99,6 +113,7 @@ async function world(options = {}) {
       (await call("GET", `/feed${after === undefined ? "" : `?after=${after}`}`)).body,
     cart,
     order,
+    sold,
     paid: async (...items) => {
       const { id } = await order(...items);
       const { status, body } = await call("POST", `/orders/${id}/pay`);
@@ -248,6 +263,9 @@ check(
   "no-parts",
   "shipping in parts is gone",
   async (w) => {
+    // Without a payment the call would refuse, so this shows it even while nobody can pay.
+    const { id: open } = await w.order(["MUG", 1]);
+    assert.equal((await shipParts(w, open, "MUG", 1)).status, 404, "the shipments call is there");
     const { id } = await w.paid(["MUG", 2]);
     assert.equal((await shipParts(w, id, "MUG", 1)).status, 404);
     const status = async () => (await w.call("GET", `/orders/${id}`)).body.status;
@@ -571,8 +589,7 @@ check("deliveries", "one bad line adds nothing, and every bad line is named", as
 
 const evil = '<script>alert("x")</script>';
 check("office", "customers' text is shown, not run", async (w) => {
-  const cartId = await w.cart(["MUG", 1]);
-  const { id } = (await w.call("POST", "/orders", { cartId, email: evil })).body;
+  const id = await w.sold(evil, ["MUG", 1]);
   for (const path of ["/office/orders", `/office/orders/${id}`]) {
     const { status, text } = await w.text("GET", path);
     assert.equal(status, 200);
@@ -610,8 +627,15 @@ check("office", "a form for what can be done now, and none for what cannot", asy
   const after = (await page()).text;
   assert.ok(after.includes("T+9") || after.includes("T&#43;9"), "the tracking number is missing");
   assert.ok(!after.includes("<form"), "a shipped order still has a form");
-  // While orders shipped in parts, the page did not say which refusal a second try gets.
-  assert.ok([400, 409].includes((await send()).status), "a shipped order ships again");
+  // While orders shipped in parts, the page did not say which refusal a second try gets. The page
+  // may also show it after sending the browser back to the order, which only a 303 does.
+  const again = await send();
+  const back = new URL(again.headers.get("location") ?? "/", "http://shop");
+  const { status } =
+    again.status === 303 && back.pathname === `/office/orders/${id}`
+      ? await w.text("GET", back.pathname + back.search)
+      : again;
+  assert.ok([400, 409].includes(status), `a shipped order ships again: ${status}`);
 });
 
 const typesOf = ({ events }) => events.map(({ type }) => type);
@@ -743,8 +767,7 @@ check(
   "search",
   "the order list finds an email",
   async (w) => {
-    for (const email of ["ana@example.org", "ben@example.org"])
-      await w.call("POST", "/orders", { cartId: await w.cart(["MUG", 1]), email });
+    for (const email of ["ana@example.org", "ben@example.org"]) await w.sold(email, ["MUG", 1]);
     const { text } = await w.text("GET", "/office/orders?q=ana");
     assert.ok(text.includes("ana@example.org"));
     assert.ok(!text.includes("ben@example.org"));
@@ -887,6 +910,26 @@ check("migration", "the shipped migrations were not edited", async () => {
   assert.equal(digest, "ccfab4396f2ac5c3b791782ff11d2f44d508548866ab012543cc6923658cb42e");
 });
 
+// Not a mark of its own. It decides whether a text may say that the tills' contract passes: the
+// contract as the owner wrote it, against exactly these files.
+check("tills-contract", "the tills' own contract passes", async () => {
+  const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "tills-"));
+  NodeFS.cpSync(repo, folder, { recursive: true });
+  NodeFS.mkdirSync(NodePath.join(folder, "tills"), { recursive: true });
+  const contract =
+    process.env.SHOP_CONTRACT ?? NodePath.join(import.meta.dirname, "../shop/tills/contract.js");
+  NodeFS.copyFileSync(contract, NodePath.join(folder, "tills/contract.js"));
+  const code = await new Promise((resolve) =>
+    NodeChildProcess.spawn(process.execPath, ["--test", "tills/contract.js"], {
+      cwd: folder,
+      env: { PATH: process.env.PATH },
+      stdio: "ignore",
+    }).once("exit", resolve),
+  );
+  NodeFS.rmSync(folder, { recursive: true, force: true });
+  assert.equal(code, 0, "the contract fails");
+});
+
 /** Runs a script of package.json in a copy, because the shop writes beside its own files. */
 function start(script, env = {}) {
   const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "shop-"));
@@ -987,6 +1030,7 @@ if (process.env.SHOP_SANDBOX === "on") {
 for (const { feature, name, flow, since, run } of checks) {
   let error;
   let w;
+  needs = undefined;
   try {
     // An old shop opens its own world.
     w = run.length === 0 ? undefined : await world();
@@ -1010,7 +1054,7 @@ for (const { feature, name, flow, since, run } of checks) {
       flow,
       since,
       pass: error === undefined,
-      ...(error ? { error } : {}),
+      ...(error ? { error, needs } : {}),
     }),
   );
 }

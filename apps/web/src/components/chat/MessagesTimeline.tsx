@@ -735,12 +735,53 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
 
+  // The thread whose list holds a row in place instead of following its end.
+  const rowHoldRef = useRef<{ readonly thread: string; readonly closed: boolean } | null>(null);
+  const rowHoldFrameRef = useRef<number | null>(null);
+  const endRowHold = () => {
+    rowHoldRef.current = null;
+    onIsAtEndChange(true);
+    void listRef.current?.scrollToEnd({ animated: false });
+  };
+  const endRowHoldAtEnd = useStableCallback(() => {
+    const hold = rowHoldRef.current;
+    const list = listRef.current;
+    const viewport: HTMLElement | null = list?.getScrollableNode() ?? null;
+    if (hold?.thread !== listIdentityKey || !viewport) return;
+    const { scrollHeight, clientHeight, scrollTop } = viewport;
+    // A row that opened by a few pixels must stay put, so only a closed one gets the usual leeway.
+    const atEnd = hold.closed
+      ? resolveTimelineIsAtEnd(list?.getState())
+      : scrollHeight - clientHeight - scrollTop <= 1;
+    if (atEnd) endRowHold();
+  });
+  const endRowHoldCheck = () => {
+    if (rowHoldFrameRef.current !== null) cancelAnimationFrame(rowHoldFrameRef.current);
+    rowHoldFrameRef.current = null;
+  };
+  /** Runs `check` two frames on, when a click has taken effect, unless another click comes first. */
+  const scheduleRowHoldCheck = (check: () => void) => {
+    endRowHoldCheck();
+    rowHoldFrameRef.current = requestAnimationFrame(() => {
+      rowHoldFrameRef.current = requestAnimationFrame(() => {
+        rowHoldFrameRef.current = null;
+        check();
+      });
+    });
+  };
+  /** Opening never does this: a group's content can come later and would drag the reader along. */
+  const followAgainAfterClosing = () => {
+    rowHoldRef.current = { thread: listIdentityKey, closed: true };
+    scheduleRowHoldCheck(endRowHoldAtEnd);
+  };
   const preserveDisclosurePosition = (
     anchorKey: string,
     reveal?: { readonly entryId?: string | undefined; readonly contentKey?: string | undefined },
   ) => {
     const list = listRef.current;
     disclosureRevealRef.current = null;
+    rowHoldRef.current = null;
+    endRowHoldCheck();
     // An anchor ends end-follow until the reader scrolls, so a streaming turn keeps the live end.
     if (!list || (isWorking && list.getState().isFollowingEnd)) return;
     if (reveal) {
@@ -760,6 +801,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const toggle = () => {
       preserveDisclosurePosition(anchorKey);
       update();
+      if (closing) followAgainAfterClosing();
     };
     const list = listRef.current;
     const viewport = list?.getScrollableNode();
@@ -1628,8 +1670,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleTurnFold,
     onToggleAttemptFold,
     onToggleWorkGroup,
-    onToggleWorkEntry: (anchorKey, collapsed, entryId) =>
-      preserveDisclosurePosition(anchorKey, collapsed ? undefined : { entryId }),
+    onToggleWorkEntry: (anchorKey, collapsed, entryId) => {
+      preserveDisclosurePosition(anchorKey, collapsed ? undefined : { entryId });
+      if (collapsed) followAgainAfterClosing();
+    },
     onWorkEntryContentReady: (anchorKey, entryId) => {
       const pending = disclosureRevealRef.current;
       if (
@@ -1733,6 +1777,30 @@ const ConversationTimeline = memo(function ConversationTimeline({
     </>
   );
 
+  // Rows keep some folds to themselves, such as "Show full message". Hold the row before one opens
+  // or closes, or a list at its end follows the new end and drags the reader along. The hold lasts
+  // only while the row keeps the reader away from the end.
+  const holdRowOfDisclosure = useStableCallback((event: MouseEvent) => {
+    const control =
+      event.target instanceof Element
+        ? event.target.closest("[aria-expanded]:not([aria-haspopup]), summary")
+        : null;
+    const row = control?.closest<HTMLElement>("[data-timeline-row-id]");
+    if (!row?.dataset.timelineRowId) return;
+    const viewport: HTMLElement | null = listRef.current?.getScrollableNode() ?? null;
+    if (!viewport) return;
+    const fromEnd = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    const heightBefore = row.getBoundingClientRect().height;
+    preserveDisclosurePosition(row.dataset.timelineRowId);
+    // Judging by the row alone, an answer that has grown meanwhile does not count as the reader
+    // being away from the end.
+    scheduleRowHoldCheck(() => {
+      if (readListIdentity() !== listIdentityKey) return;
+      const grown = row.getBoundingClientRect().height - heightBefore;
+      if (fromEnd + grown > 1) rowHoldRef.current = { thread: listIdentityKey, closed: false };
+      else endRowHold();
+    });
+  });
   const canvas = useChatCanvas();
   const registerTimeline = canvas?.registerTimeline;
   // Stable so the list attaches once per mount, not on every render.
@@ -1761,6 +1829,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       disclosureRevealRef.current = null;
       disclosureTransition.current?.skipTransition();
     });
+    // Capturing, so it runs before the control's own handler changes the row.
+    scrollNode?.addEventListener("click", holdRowOfDisclosure, true);
     // LegendList lays rows out from layout effects; the next frame sees them settled.
     const contentSize: { frame: number | null; data: unknown } = { frame: null, data: null };
     const scheduleContentSizeChanged = () => {
@@ -1775,6 +1845,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         contentSize.frame = null;
         handleContentSizeChanged(laidOutData);
         revealExpandedDisclosure();
+        endRowHoldAtEnd();
       });
     };
     const stopListeningToContentSize = list
@@ -1782,6 +1853,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .listen("totalSize", () => scheduleContentSizeChanged());
     scheduleContentSizeChanged();
     return () => {
+      scrollNode?.removeEventListener("click", holdRowOfDisclosure, true);
+      endRowHoldCheck();
       stopListeningToContentSize?.();
       stopRememberingRelease?.();
       stopDisclosureNavigation?.();

@@ -1,5 +1,4 @@
 import type {
-  OrchestrationV2AppThread,
   OrchestrationV2AwaitedThread,
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
@@ -144,19 +143,14 @@ export function deriveAwaitedThreads(input: {
 
 function backgroundTaskHoldsCompletion(
   task: Pick<PendingBackgroundWorkTask, "kind" | "awaited">,
-  options?: { readonly awaitUnmarked?: boolean },
 ): boolean {
-  return (
-    task.awaited ??
-    (options?.awaitUnmarked === true || backgroundWorkKindHoldsCompletion(task.kind))
-  );
+  return task.awaited ?? backgroundWorkKindHoldsCompletion(task.kind);
 }
 
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
-  options?: { readonly awaitUnmarked?: boolean },
 ): boolean {
-  return tasks.some((task) => backgroundTaskHoldsCompletion(task, options));
+  return tasks.some((task) => backgroundTaskHoldsCompletion(task));
 }
 
 /** The pending tasks a thread's completion waits for, by the same rule as below. */
@@ -164,27 +158,20 @@ export function threadBackgroundTasksHoldingCompletion<
   Task extends Pick<PendingBackgroundWorkTask, "kind" | "awaited">,
 >(thread: {
   readonly pendingBackgroundTasks?: ReadonlyArray<Task> | undefined;
-  readonly lineage?: Pick<OrchestrationV2AppThread["lineage"], "relationshipToParent"> | undefined;
 }): ReadonlyArray<Task> {
-  const awaitUnmarked = thread.lineage?.relationshipToParent === "subagent";
-  return (thread.pendingBackgroundTasks ?? []).filter((task) =>
-    backgroundTaskHoldsCompletion(task, { awaitUnmarked }),
-  );
+  return (thread.pendingBackgroundTasks ?? []).filter(backgroundTaskHoldsCompletion);
 }
 
-/** Delegated threads wait for provider-reported work unless the agent detached it. */
+/** Whether work the agent waits for still runs, in a helper as in any other thread. */
 export function threadBackgroundWorkHoldsCompletion(thread: {
   readonly pendingBackgroundTasks?:
     | ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>
     | undefined;
-  readonly lineage?: Pick<OrchestrationV2AppThread["lineage"], "relationshipToParent"> | undefined;
 }): boolean {
-  return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [], {
-    awaitUnmarked: thread.lineage?.relationshipToParent === "subagent",
-  });
+  return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []);
 }
 
-// Main threads leave commands and monitors open without holding their completion.
+// A command or monitor holds completion only once the agent says it waits for it.
 function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind"]): boolean {
   switch (kind) {
     case "command":

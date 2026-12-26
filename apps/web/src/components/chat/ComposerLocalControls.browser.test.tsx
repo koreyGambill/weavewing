@@ -1304,6 +1304,7 @@ it("keeps a pinned quick look through leaving the thread and coming back", async
   // Unpinned, leaving the thread closes it.
   await area("Tasks in this thread").getByRole("button", { name: "Unpin" }).click();
   await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${busy.id}`));
+  await expect.element(area("Tasks in this thread")).not.toBeInTheDocument();
   await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${current.id}`));
   await expect.element(tasks()).toBeVisible();
   expect(document.querySelector("[data-composer-local-area]")).toBeNull();

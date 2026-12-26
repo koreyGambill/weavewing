@@ -224,6 +224,7 @@ function run(
 }
 
 export interface FakeThread {
+  readonly attempts?: OrchestrationV2ThreadProjection["attempts"];
   readonly worktreePath?: string;
   readonly looksOnly?: OrchestrationV2ThreadProjection["thread"]["looksOnly"];
   /** Shell fields the scenario sets, such as pull request links or the starting automation. */
@@ -424,7 +425,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       deletedAt: null,
     },
     runs: [...thread.runs],
-    attempts: [],
+    attempts: [...(thread.attempts ?? [])],
     nodes: [],
     subagents: [...(thread.subagents ?? [])],
     providerSessions: [],
@@ -701,6 +702,7 @@ export function installFakeEnvironment(
     readonly rewindToReply?: boolean;
     readonly contextCarry?: boolean;
     readonly contextCarrySummary?: boolean;
+    readonly comments?: boolean;
     /** Advertise the links index, so Links reads `links.search`. */
     readonly linksIndex?: boolean;
     readonly xwingEnvironments?: boolean;
@@ -738,6 +740,7 @@ export function installFakeEnvironment(
     options?.messageBookmarkReminders ||
     options?.contextCarry ||
     options?.contextCarrySummary ||
+    options?.comments ||
     options?.linksIndex ||
     options?.xwingEnvironments ||
     options?.threadHandoff ||
@@ -763,6 +766,7 @@ export function installFakeEnvironment(
           ...(options.rewindToReply ? { rewindToReply: true } : {}),
           ...(options.contextCarry ? { contextCarry: true } : {}),
           ...(options.contextCarrySummary ? { contextCarrySummary: true } : {}),
+          ...(options.comments ? { comments: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
           ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),
