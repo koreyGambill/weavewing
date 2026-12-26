@@ -3293,6 +3293,81 @@ it.effect("admits idle check-ins only for an idle main with at most one working 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a send that must start now changes nothing in a busy thread and replays its own", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:only-when-idle");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${threadId}`),
+      threadId,
+      projectId: ProjectId.make("project:only-when-idle"),
+      title: "Front desk",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const send = (id: string) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        origin: { kind: "scheduled-task", title: "Listens to reports" },
+        commandId: CommandId.make(`send:${id}`),
+        threadId,
+        onlyWhenIdle: true,
+        messageId: MessageId.make(`message:${id}`),
+        text: id,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    const runs = projections
+      .getThreadRecords(threadId, ["runs"])
+      .pipe(Effect.map((records) => records.runs.map(({ status }) => status)));
+    yield* send("first");
+    const started = yield* runs;
+    assert.lengthOf(started, 1);
+    assert.notEqual(started[0], "queued");
+    const sequence = yield* orchestrator.getThreadEventSequence(threadId);
+    // Twice, so the refusal is not remembered as the command's answer.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.equal((yield* Effect.flip(send("second")))._tag, "OrchestratorThreadBusyError");
+    }
+    // The thread is busy with this very message, so a repeat of it is the same send, not a new one.
+    assert.isTrue((yield* send("first")).replayed);
+    assert.deepEqual(yield* runs, started);
+    assert.equal(yield* orchestrator.getThreadEventSequence(threadId), sequence);
+
+    // A thread still without its worktree queues what it gets, and one whose queue is held adds to
+    // it, so this send is refused there too.
+    const [run] = (yield* projections.getThreadRecords(threadId, ["runs"])).runs;
+    for (const status of ["failed", "interrupted", "queued"] as const) {
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make(`worktree-setup:${status}`),
+        type: "run.updated",
+        threadId,
+        runId: run!.id,
+        occurredAt: now,
+        payload: {
+          ...run!,
+          status,
+          completedAt: now,
+          workspacePreparation: { type: "worktree", baseRef: "main" },
+          ...(status === "queued" ? { queueHeld: true } : {}),
+        },
+      });
+      assert.equal((yield* Effect.flip(send(status)))._tag, "OrchestratorThreadBusyError");
+      assert.deepEqual(yield* runs, [status]);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("records a message for an open thread only while the thread is open", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

@@ -705,6 +705,8 @@ export function installFakeEnvironment(
     readonly summaryHandoffSavedContext?: boolean;
     readonly fileAttachmentMaxBytes?: number;
     readonly rewindToReply?: boolean;
+    /** Advertise listening threads for feeds. */
+    readonly feedListeners?: boolean;
     readonly contextCarry?: boolean;
     readonly contextCarrySummary?: boolean;
     readonly comments?: boolean;
@@ -743,6 +745,7 @@ export function installFakeEnvironment(
     options?.summaryHandoffOptions ||
     options?.summaryHandoffSavedContext ||
     options?.rewindToReply ||
+    options?.feedListeners ||
     options?.messageBookmarks ||
     options?.notifications ||
     options?.messageBookmarkReminders ||
@@ -763,6 +766,7 @@ export function installFakeEnvironment(
         capabilities: {
           ...baseServerConfig.environment.capabilities,
           ...(options.notifications ? { notifications: true } : {}),
+          ...(options.feedListeners ? { feedListeners: true } : {}),
           ...(options.messageBookmarks ? { messageBookmarks: true } : {}),
           ...(options.messageBookmarkReminders ? { messageBookmarkReminders: true } : {}),
           ...(options.threadStop ? { threadStop: true } : {}),

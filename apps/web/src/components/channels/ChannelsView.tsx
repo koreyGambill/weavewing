@@ -24,6 +24,7 @@ import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  MAX_LISTENER_MESSAGES,
   ThreadId,
   type ChannelDispatchInput,
   type ChannelPost,
@@ -66,6 +67,7 @@ import {
   TriangleAlertIcon,
   UserIcon,
   BotIcon,
+  CircleHelpIcon,
   BellIcon,
   EllipsisIcon,
   MilestoneIcon,
@@ -91,6 +93,8 @@ import { ChannelSettings, ConfirmDelete, ChannelWriteDialog } from "./ChannelSet
 import { ChannelPostPage } from "./ChannelPostPage";
 import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
 import { FeedLinkDialog } from "./FeedLinkDialog";
+import { feedNameAtom } from "./feedListener";
+import { addressesFeedName } from "@weave/shared/feedAddress";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import {
   Menu,
@@ -634,6 +638,35 @@ function ChannelFeed({
             {guidance}
           </p>
         ) : null}
+        {soleEntry?.channel.listenerPausedAfter === undefined ? null : (
+          <div
+            role="status"
+            className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs text-warning-foreground"
+          >
+            <span className="min-w-40 flex-1">
+              The listening thread paused after {soleEntry.channel.listenerPausedAfter} messages
+              without you
+              {soleEntry.channel.listenerPausedAfter > MAX_LISTENER_MESSAGES
+                ? " in all its feeds"
+                : ""}
+              . New ones wait for it.
+            </span>
+            {access.get(soleEntry.environmentId)?.write ? (
+              <Button
+                size="sm-pill"
+                variant="contrast-outline"
+                onClick={() =>
+                  void mutate(soleEntry.environmentId, {
+                    type: "channel.resume-listener",
+                    channelId: soleEntry.channel.id,
+                  })
+                }
+              >
+                Let it go on
+              </Button>
+            ) : null}
+          </div>
+        )}
         {targetEntry ? (
           <ChannelPostTarget
             entry={targetEntry}
@@ -871,13 +904,7 @@ function PostList({
       : undefined;
   return visible.map(({ key, sourceKey, post }, index) => {
     const { environmentId, channel, machineLabel } = byKey.get(sourceKey)!;
-    const sender = channelSender(
-      post.author,
-      environmentId,
-      threadTitles,
-      taskTitles,
-      post.postedThrough,
-    );
+    const sender = channelSender(post.author, environmentId, threadTitles, taskTitles, post);
     return (
       <div key={key} data-channel-post={post.id} data-channel-post-key={key} className="min-w-0">
         {days[index]?.label && days[index]?.key !== days[index - 1]?.key ? (
@@ -896,6 +923,7 @@ function PostList({
           post={post}
           senderName={sender.name}
           senderKind={sender.kind}
+          senderOutside={sender.outside}
           senderId={sender.id}
           snoozed={isChannelPostSnoozed(post, now)}
         />
@@ -989,6 +1017,7 @@ const PostMessage = memo(function PostMessage({
   post,
   senderName,
   senderKind,
+  senderOutside,
   senderId,
   snoozed,
   canWrite,
@@ -1002,6 +1031,7 @@ const PostMessage = memo(function PostMessage({
   post: ChannelPost;
   senderName: string;
   senderKind: ReturnType<typeof channelSender>["kind"];
+  senderOutside: boolean;
   senderId: string | null;
   snoozed: boolean;
 }) {
@@ -1034,8 +1064,15 @@ const PostMessage = memo(function PostMessage({
   const eventKind = post.event ? EVENT_KINDS[post.event.kind] : goalCheck ? GOAL_CHECK_KIND : null;
   const openThread = (threadId: string) =>
     openThreadRef(scopeThreadRef(environmentId, ThreadId.make(threadId)));
+  const feedName = useAtomValue(feedNameAtom(environmentId));
+  const addressed =
+    !post.alert && addressesFeedName(`${post.title}\n\n${post.body ?? ""}`, feedName);
   // An event's headline often opens with the kind that already stands above it.
-  const headline = eventKind ? post.title.replace(`${eventKind.label}: `, "") : post.title;
+  const headline = eventKind
+    ? post.title.replace(`${eventKind.label}: `, "")
+    : addressed && post.title.toLowerCase().startsWith(`@${feedName} `)
+      ? post.title.slice(feedName.length + 2)
+      : post.title;
   const subjectInHeadline = event !== undefined && headline.includes(event.subject);
   const openSubject = goalCheck?.arcId
     ? () => openInitiative(environmentId, goalCheck.arcId!, { goalId: goalCheck.groupId })
@@ -1083,6 +1120,7 @@ const PostMessage = memo(function PostMessage({
       System: BellIcon,
       User: UserIcon,
       Outside: GlobeIcon,
+      Unknown: CircleHelpIcon,
     }[senderKind];
   const copyPost = () => copyToClipboard(`${post.title}\n\n${post.body}`, "post");
   const toggleFlag = () => void action({ type: post.flagged ? "unflag" : "flag" });
@@ -1138,14 +1176,14 @@ const PostMessage = memo(function PostMessage({
             ) : (
               <span className="min-w-0 truncate">{senderName}</span>
             )}
-            {senderKind === "Outside" ? (
+            {senderOutside ? (
               <Tooltip>
                 <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
                   <OutsideBadge />
                 </TooltipTrigger>
                 <TooltipPopup className="max-w-xs">
-                  Posted from outside this machine through a Post to feeds grant. Agents here treat
-                  it as untrusted.
+                  Posted from outside this machine, through a sign-in or by a linked machine. Agents
+                  here treat it as untrusted.
                 </TooltipPopup>
               </Tooltip>
             ) : null}
@@ -1288,6 +1326,13 @@ const PostMessage = memo(function PostMessage({
         </div>
         <div className="text-sm leading-snug font-semibold text-foreground">
           <PostOutcome post={post} />
+          {addressed ? (
+            <span className="me-1.5 inline-flex align-[1px]">
+              <Badge size="sm" variant="info">
+                @{feedName}
+              </Badge>
+            </span>
+          ) : null}
           {event && subjectInHeadline ? (
             <>
               {headline.slice(0, headline.indexOf(event.subject))}
@@ -1422,6 +1467,8 @@ const PostMessage = memo(function PostMessage({
           postTitle={post.title}
           postedAt={post.createdAt}
           replies={post.replies ?? NO_REPLIES}
+          taken={post.taken}
+          refusedBy={post.refusedBy}
           open={answering}
           setOpen={setAnswering}
           canWrite={canWrite}

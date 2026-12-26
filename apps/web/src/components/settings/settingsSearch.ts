@@ -286,6 +286,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["worktree provider xwing environments off disable isolated checkout isolation"],
   },
   {
+    id: "feed-name",
+    title: "Your name in feeds",
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["feed channel name handle mention tag address listen"],
+  },
+  {
     id: "storage-worktrees-location",
     title: "Worktree location",
     to: "/settings/worktrees",

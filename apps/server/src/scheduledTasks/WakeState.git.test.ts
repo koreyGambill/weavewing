@@ -61,6 +61,6 @@ it.live("a pinned branch wakes after landing even after the source branch is del
     yield* run("checkout", "main");
     yield* run("merge", "--ff-only", "step-3");
     yield* run("branch", "-d", "step-3");
-    expect(yield* wakeReason(task)).toContain("landed on main");
+    expect((yield* wakeReason(task))?.text).toContain("landed on main");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(gitLayer, SqlitePersistence.layerMemory))),
 );

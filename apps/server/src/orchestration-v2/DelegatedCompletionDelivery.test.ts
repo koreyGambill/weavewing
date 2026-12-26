@@ -3341,24 +3341,27 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
         ],
       });
       const delivery = origin.delegatedCompletion!.delivery!;
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        createdBy: "agent",
-        creationSource: "server",
-        origin: { kind: "system", event: "delegated completion" },
-        commandId: CommandId.make(`${key}-wake`),
-        threadId,
-        messageId: delivery.messageId,
-        text: "Delegated task completed",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "queue_after_active" },
-        delegatedCompletion: {
-          parentRunId: originRunId,
-          generation: delivery.generation,
-          taskIds: delivery.taskIds,
-        },
-      });
+      // The server offers this wake too, and whichever comes second is refused.
+      yield* orchestrator
+        .dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          origin: { kind: "system", event: "delegated completion" },
+          commandId: CommandId.make(`${key}-wake`),
+          threadId,
+          messageId: delivery.messageId,
+          text: "Delegated task completed",
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+          delegatedCompletion: {
+            parentRunId: originRunId,
+            generation: delivery.generation,
+            taskIds: delivery.taskIds,
+          },
+        })
+        .pipe(Effect.catchTags({ OrchestratorDispatchError: () => Effect.void }));
       yield* orchestrator.resumeQueuedRuns;
       const wake = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
         (run) => run.userMessageId === delivery.messageId,

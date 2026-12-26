@@ -1,12 +1,15 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { ThreadId, type ChannelPost, type EnvironmentId } from "@weave/contracts";
+import { cleanSenderName, recordedSenderName } from "@weave/shared/feedSender";
 
 type Author = ChannelPost["author"];
 type ChannelSender = {
-  /** Outside: someone off this machine posting through a Post to feeds grant. */
-  kind: "Agent" | "Automation" | "User" | "System" | "Outside";
+  /** Outside: a program that signed in here. Unknown: a program whose origin was not recorded. */
+  kind: "Agent" | "Automation" | "User" | "System" | "Outside" | "Unknown";
   name: string;
   id: string | null;
+  /** Written outside this machine, also by the thread of a linked one. */
+  outside: boolean;
 };
 
 export function channelSenderThread(author: Author, environmentId: EnvironmentId) {
@@ -21,18 +24,31 @@ export function channelSender(
   environmentId: EnvironmentId,
   threadTitles: ReadonlyMap<string, string>,
   taskTitles: ReadonlyMap<EnvironmentId, ReadonlyMap<string, string>>,
-  postedThrough?: ChannelPost["postedThrough"],
+  { origin, postedThrough }: Pick<ChannelPost, "origin" | "postedThrough">,
 ): ChannelSender {
-  if (postedThrough !== undefined) {
-    return { kind: "Outside", name: postedThrough.name, id: null };
-  }
+  const outside = origin === "outside" || postedThrough !== undefined;
   if (author.kind === "agent") {
     const thread = channelSenderThread(author, environmentId);
     return {
       kind: "Agent",
       name: (thread && threadTitles.get(scopedThreadKey(thread))) || "Unknown agent",
       id: author.id,
+      outside,
     };
+  }
+  if (outside) {
+    return {
+      kind: "Outside",
+      name:
+        postedThrough === undefined
+          ? recordedSenderName({ author, origin: "outside" })
+          : cleanSenderName(postedThrough.name),
+      id: null,
+      outside,
+    };
+  }
+  if (author.kind === "system" && origin === undefined) {
+    return { kind: "Unknown", name: recordedSenderName({ author }), id: null, outside };
   }
   if (author.kind === "system" && author.id.startsWith("task:scheduled-task:")) {
     return {
@@ -40,11 +56,13 @@ export function channelSender(
       name:
         taskTitles.get(environmentId)?.get(author.id.slice("task:".length)) ?? "Unknown automation",
       id: author.id,
+      outside,
     };
   }
   return {
     kind: author.kind === "user" ? "User" : "System",
     name: author.kind === "user" && author.id === "local-user" ? "Local user" : author.id,
     id: null,
+    outside,
   };
 }

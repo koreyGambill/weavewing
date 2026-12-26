@@ -168,6 +168,7 @@ export function withCreationProvenance(
         replyRequested: _replyRequested,
         replyThreadId: _replyThreadId,
         idleCheckin: _idleCheckin,
+        onlyWhenIdle: _onlyWhenIdle,
         advisoryOnly: _advisoryOnly,
         onlyIfOpen: _onlyIfOpen,
         ...rest
@@ -252,6 +253,8 @@ export interface ThreadManagementSendInput {
   /** The thread that gets the reply when it is not the sender. */
   readonly replyThreadId?: ThreadId;
   readonly idleCheckin?: boolean;
+  /** Start a turn now, or fail with `OrchestratorThreadBusyError` and change nothing. */
+  readonly onlyWhenIdle?: boolean;
   readonly advisoryOnly?: boolean;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly notification?: OrchestrationV2Notification;
@@ -1205,6 +1208,7 @@ const make = Effect.gen(function* () {
       ...(input.replyRequested ? { replyRequested: true } : {}),
       ...(input.replyThreadId === undefined ? {} : { replyThreadId: input.replyThreadId }),
       ...(input.idleCheckin ? { idleCheckin: true } : {}),
+      ...(input.onlyWhenIdle ? { onlyWhenIdle: true } : {}),
       ...(input.advisoryOnly ? { advisoryOnly: true } : {}),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
       ...(input.notification === undefined ? {} : { notification: input.notification }),

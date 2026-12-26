@@ -133,6 +133,10 @@ export const Channel = Schema.Struct({
   unreadCount: NonNegativeInt,
   unacknowledgedCount: NonNegativeInt,
   unacknowledgedAttentionCount: Schema.optionalKey(NonNegativeInt),
+  /** The listening thread waits for a person: this many messages reached it without one. */
+  listenerPausedAfter: Schema.optionalKey(NonNegativeInt),
+  /** The thread that messages from outside this machine may wake here, if the owner allows it. */
+  listenerOutsideThreadId: Schema.optionalKey(ChannelThreadId),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
   postsRevision: Schema.optionalKey(NonNegativeInt),
   latestPostAt: Schema.NullOr(Timestamp),
@@ -185,13 +189,31 @@ const postFields = {
   linkLabel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
 };
 
+/** The listening thread a post reached, and the thread it says it passed the post to. */
+export const ChannelPostTaken = Schema.Struct({
+  threadId: ChannelThreadId,
+  passedTo: Schema.optionalKey(ChannelThreadId),
+});
+export type ChannelPostTaken = typeof ChannelPostTaken.Type;
+
+/** Messages in a row that reach a feed's listening thread without a person, before it pauses. */
+export const MAX_LISTENER_MESSAGES = 10;
+/** The same across all feeds one thread listens to, so feeds cannot keep each other going. */
+export const MAX_LISTENER_THREAD_MESSAGES = 20;
+
 const PostedThrough = Schema.Struct({
   kind: Schema.Literal("feed-grant"),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
 });
 
+/**
+ * Whether a message was written on this machine or came from outside it, through a sign-in or from
+ * a linked machine's work. Absent when that was not recorded: say nothing about it then.
+ */
+const ChannelMessageOrigin = Schema.optionalKey(Schema.Literals(["here", "outside"]));
+
 export const MAX_CHANNEL_REPLIES = 100;
-const ChannelReplyBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
+export const ChannelReplyBody = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
 
 /** An answer under a post, oldest first. */
 export const ChannelReply = Schema.Struct({
@@ -200,6 +222,8 @@ export const ChannelReply = Schema.Struct({
   body: ChannelReplyBody,
   createdAt: Timestamp,
   postedThrough: Schema.optionalKey(PostedThrough),
+  refusedBy: Schema.optionalKey(ChannelThreadId),
+  origin: ChannelMessageOrigin,
 });
 export type ChannelReply = typeof ChannelReply.Type;
 
@@ -244,6 +268,10 @@ export const ChannelPost = Schema.Struct({
    */
   postedThrough: Schema.optionalKey(PostedThrough),
   replies: Schema.optionalKey(Schema.Array(ChannelReply)),
+  taken: Schema.optionalKey(ChannelPostTaken),
+  origin: ChannelMessageOrigin,
+  /** The listening thread it did not wake, because that thread may do more than its author. */
+  refusedBy: Schema.optionalKey(ChannelThreadId),
 });
 export type ChannelPost = typeof ChannelPost.Type;
 
@@ -325,6 +353,16 @@ export const ChannelDispatchInput = Schema.Union([
     name: ChannelName,
   }),
   Schema.Struct({ type: Schema.Literal("channel.delete"), channelId: ChannelId }),
+  Schema.Struct({ type: Schema.Literal("channel.resume-listener"), channelId: ChannelId }),
+  /**
+   * Lets messages from outside this machine wake this listening thread, or null for none. It names
+   * the thread, so the permission ends when another one listens. Needs `access:write`.
+   */
+  Schema.Struct({
+    type: Schema.Literal("channel.set-listener-outside"),
+    channelId: ChannelId,
+    threadId: Schema.NullOr(ChannelThreadId),
+  }),
 ]);
 export type ChannelDispatchInput = typeof ChannelDispatchInput.Type;
 

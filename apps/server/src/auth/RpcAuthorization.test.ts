@@ -1,4 +1,5 @@
 import {
+  ChannelId,
   requiredScopesForServerSettingsPatch,
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -1348,6 +1349,18 @@ it.effect("channel creation requires operate scope on the existing dispatch RPC"
     const operator = yield* clientWith([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]);
     yield* operator[method](input);
     expect(seen).toEqual(["channel.create"]);
+    // Letting people outside wake a thread is the owner's call, not every operator's.
+    const outside = {
+      type: "channel.set-listener-outside",
+      channelId: ChannelId.make("00000000-0000-4000-8000-0000000000c1"),
+      threadId: "thread:desk",
+    } as const;
+    expect(yield* operator[method](outside).pipe(Effect.flip)).toMatchObject({
+      requiredPermission: AuthAccessWriteScope,
+    });
+    const owner = yield* clientWith([AuthOrchestrationOperateScope, AuthAccessWriteScope]);
+    yield* owner[method](outside);
+    expect(seen).toEqual(["channel.create", "channel.set-listener-outside"]);
   }),
 );
 

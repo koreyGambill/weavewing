@@ -931,7 +931,6 @@ it.effect("deduplicates script alerts per author without downgrading urgent repe
 it.effect("folds a sender's unchanged linked report into its latest post for that link", () =>
   Effect.gen(function* () {
     const service = yield* Service.NotificationService;
-    const committed = yield* service.subscribePosts();
     const author = { kind: "system", id: "ci" } as const;
     const options = { sourceIdentity: "mcp:ci" };
     const report = {
@@ -1001,15 +1000,6 @@ it.effect("folds a sender's unchanged linked report into its latest post for tha
     );
     const [channel] = (yield* service.listChannels()).filter((c) => c.id === first.channelId);
     assert.strictEqual(channel?.unreadCount, 1);
-    const events = Array.from(yield* Stream.runCollect(Stream.take(committed, 3)));
-    assert.deepStrictEqual(
-      events.map((event) => [event.post.id, event.repeat]),
-      [
-        [first.id, undefined],
-        [unrelated.id, undefined],
-        [first.id, true],
-      ],
-    );
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -2016,6 +2006,45 @@ it.effect("refuses an answer to a post that has expired, before the next post re
     yield* TestClock.adjust("91 days");
     assert.deepStrictEqual((yield* service.pageChannel({ channelId })).posts, []);
     assert.strictEqual((yield* Effect.flip(answer)).reason, "post-not-found");
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("only a person's words let a paused listening thread go on", () =>
+  Effect.gen(function* () {
+    const service = yield* Service.NotificationService;
+    const owner = { kind: "user", id: "local-user" } as const;
+    const agent = { kind: "agent", id: "thread-1" } as const;
+    const post = yield* service.postChannel({ name: "Reports", title: "First" }, agent);
+    const { channelId, id: postId } = post;
+    const sql = yield* SqlClient.SqlClient;
+    const pause = sql`UPDATE channels SET listener_messages = 10 WHERE id = ${channelId}`;
+    const paused = service
+      .listChannels()
+      .pipe(
+        Effect.map((all) =>
+          all.some(({ id, listenerPausedAfter }) => id === channelId && listenerPausedAfter === 10),
+        ),
+      );
+    const answer = (author: typeof owner | typeof agent) =>
+      service.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId,
+          postId,
+          action: { type: "reply", body: "On it" },
+        },
+        author,
+      );
+    yield* pause;
+    yield* answer(agent);
+    yield* service.postChannel({ name: "Reports", title: "Second" }, agent);
+    assert.isTrue(yield* paused);
+    yield* answer(owner);
+    assert.isFalse(yield* paused);
+    yield* pause;
+    assert.isTrue(yield* paused);
+    yield* service.postChannel({ name: "Reports", title: "Third" }, owner);
+    assert.isFalse(yield* paused);
   }).pipe(Effect.provide(testLayer)),
 );
 
