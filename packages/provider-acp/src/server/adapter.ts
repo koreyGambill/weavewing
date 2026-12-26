@@ -8563,6 +8563,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver,
               detail: "ACP driver did not negotiate image prompt support",
+              reason: "images_unsupported",
             });
           }
           if (!flavor.buildAttachmentPrompt) {
