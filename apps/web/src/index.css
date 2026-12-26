@@ -133,6 +133,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(weave-mo
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
+  /* Room the page leaves below its top bar while the urgent alert banner stands there. */
+  --urgent-alert-row: 0px;
   --workspace-overlay-radius: 10px;
   --workspace-overlay-surface: color-mix(
     in srgb,
@@ -2872,6 +2874,7 @@ code {
   border-start-end-radius: inherit;
 }
 .workspace-tools-titlebar {
+  margin-bottom: var(--urgent-alert-row);
   padding-top: var(--workspace-controls-top);
   padding-inline-start: calc(var(--side-area-header-left, 0px) + 0.375rem);
   padding-inline-end: calc(var(--side-area-header-right, 0px) + 0.5rem);
@@ -2881,6 +2884,9 @@ code {
   border-start-start-radius: var(--workspace-overlay-radius);
   border-end-start-radius: var(--workspace-overlay-radius);
   background: var(--workspace-canvas-base);
+}
+.wco .workspace-tools-titlebar {
+  margin-bottom: 0;
 }
 .wco .workspace-tools-rail {
   top: var(--workspace-topbar-height);
@@ -3222,6 +3228,7 @@ body:has([data-sidebar-state="collapsed"] [data-sidebar-control] .workspace-wind
 }
 
 [data-thread-tiling][data-shared-tile-titlebar] [data-top-edge-tile] {
+  --tile-titlebar-gap: var(--urgent-alert-row);
   --tile-titlebar-height: var(--workspace-topbar-height);
 }
 [data-sidebar-state="expanded"] .workspace-tile-frame[data-overlapping-window-chrome] {

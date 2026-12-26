@@ -3203,8 +3203,8 @@ export function ThreadTileWorkspace(props: {
                     : undefined,
                   left: `calc(${rect.x * 100}% + var(--tile-inset) + var(--tile-border-width))`,
                   width: `calc(${rect.width * 100}% - 2 * (var(--tile-inset) + var(--tile-border-width)))`,
-                  top: `calc(${rect.y * 100}% + var(--tile-inset) + var(--tile-titlebar-height))`,
-                  height: `calc(${rect.height * 100}% - 2 * var(--tile-inset) - var(--tile-titlebar-height) - var(--tile-border-width))`,
+                  top: `calc(${rect.y * 100}% + var(--tile-inset) + var(--tile-titlebar-height) + var(--tile-titlebar-gap, 0px))`,
+                  height: `calc(${rect.height * 100}% - 2 * var(--tile-inset) - var(--tile-titlebar-height) - var(--tile-titlebar-gap, 0px) - var(--tile-border-width))`,
                   display: visible ? undefined : "none",
                   ...appearance?.style,
                 }}
