@@ -1059,8 +1059,8 @@ export const OrchestrationV2DelegatedCompletionTaskDelivery = Schema.Struct({
   state: OrchestrationV2DelegatedCompletionTaskDeliveryState,
   observedByRunId: Schema.NullOr(RunId),
   /**
-   * With `pending`: the run that carried the report never reached the provider. The report stays
-   * open, but no wake is on its way, so nothing may wait for one.
+   * With `pending`: the run that was to bring the report failed or was stopped before its agent did
+   * anything. The report stays open, but no wake is on its way, so nothing may wait for one.
    */
   startFailed: Schema.optionalKey(Schema.Literal(true)),
 });

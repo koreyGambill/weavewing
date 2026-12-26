@@ -66,6 +66,27 @@ it.effect.each([
     numbers: [],
   },
   {
+    turn: "restarted, with a steer that an older version dropped",
+    runs: [
+      run("1", "cancelled", { dropped: MessageId.make("steer") }),
+      run("2", "running", {
+        restartContinuationOfRunId: "1",
+        inputMessageIds: [MessageId.make("from-2"), MessageId.make("later")],
+      }),
+    ],
+    numbers: [],
+  },
+  {
+    turn: "rewound, with a message missing",
+    runs: [
+      run("1", "completed", {
+        inputMessageIds: [MessageId.make("gone"), MessageId.make("also")],
+      }),
+      run("2", "running", { contextRewindOfRunId: "1" }),
+    ],
+    numbers: [],
+  },
+  {
     turn: "new",
     runs: [run("1", "completed", batch), run("2", "running")],
     numbers: ["from-2"],
@@ -81,16 +102,30 @@ it.effect.each([
               filter?.runIds?.includes(id) ||
               (filter?.runStatuses as ReadonlyArray<string> | undefined)?.includes(status),
           ),
-          messages: (filter?.messageIds ?? []).map((id) => ({
-            id,
-            text: "Do it",
-            origin: runs.some(
-              (candidate) =>
-                candidate.userMessageId === id && "restartContinuationOfRunId" in candidate,
-            )
-              ? { kind: "system", event: "restart continuation" }
-              : { kind: "thread" },
-          })),
+          turnItems: runs.flatMap((candidate) =>
+            "dropped" in candidate && filter?.turnItemRunIds?.includes(candidate.id)
+              ? [
+                  {
+                    type: "user_message",
+                    inputIntent: "steer",
+                    runId: candidate.id,
+                    messageId: candidate.dropped,
+                  },
+                ]
+              : [],
+          ),
+          messages: (filter?.messageIds ?? [])
+            .filter((id) => id !== "gone")
+            .map((id) => ({
+              id,
+              text: "Do it",
+              origin: runs.some(
+                (candidate) =>
+                  candidate.userMessageId === id && "restartContinuationOfRunId" in candidate,
+              )
+                ? { kind: "system", event: "restart continuation" }
+                : { kind: "thread" },
+            })),
         } as unknown as OrchestrationV2ThreadProjection),
     } as unknown as ThreadManagement.ThreadManagementService["Service"];
     const resolve = (n: number) => resolveThreadReplyTo(threads, ThreadId.make("thread"), n);

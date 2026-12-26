@@ -480,7 +480,7 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
                 event.type === "subagent.updated" &&
                 event.payload.id === taskId &&
                 event.payload.completionDelivery?.state ===
-                  (status === "completed" ? "delivered" : "disposed"),
+                  (status === "completed" ? "delivered" : "pending"),
             ),
             Stream.take(1),
             Stream.runDrain,
@@ -494,7 +494,7 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
   );
 
   it.effect(
-    "interrupting a completion wake disposes both cohorts without reviving them on late results",
+    "Stop before a completion wake reaches the provider keeps its report and ends the rest",
     () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -569,6 +569,7 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
           threadId,
           runId: wake.id,
         });
+        yield* orchestrator.recoverDelegatedTask(threadId, { completedRunId: wake.id });
         const stopped = yield* orchestrator.getThreadProjection(threadId);
         for (const runId of [originRunId, wake.id]) {
           const run = stopped.runs.find((row) => row.id === runId)!;
@@ -576,12 +577,15 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
           assert.isNull(run.delegatedCompletion?.delivery);
         }
         assert.equal(stopped.runs.find((run) => run.id === wake.id)?.status, "interrupted");
-        for (const taskId of [incomingTaskId, delegated.id]) {
-          assert.equal(
-            stopped.subagents.find((task) => task.id === taskId)?.completionDelivery?.state,
-            "disposed",
-          );
-        }
+        const deliveryOf = (taskId: NodeId) =>
+          stopped.subagents.find((task) => task.id === taskId)?.completionDelivery;
+        // The wake never reached the provider, so nobody read its report.
+        assert.deepEqual(deliveryOf(incomingTaskId), {
+          state: "pending",
+          observedByRunId: null,
+          startFailed: true,
+        });
+        assert.equal(deliveryOf(delegated.id)?.state, "disposed");
         assert.equal(
           stopped.subagents.find((task) => task.id === incomingTaskId)?.result,
           "child finished",
@@ -3353,8 +3357,16 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
           ? [event.payload.delegatedCompletion]
           : [],
       );
-      assert.equal(interruptDelivery.get(incomingTaskId), "disposed");
+      // The end of the wake's run decides about the report it carried.
+      assert.isFalse(interruptDelivery.has(incomingTaskId));
       assert.equal(interruptCohort.at(-1)?.disposition, holdQueue ? "stopped" : "open");
+      yield* orchestrator.recoverDelegatedTask(threadId, { completedRunId: wake.id });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).subagents.find(
+          (task) => task.id === incomingTaskId,
+        )?.completionDelivery,
+        { state: "pending", observedByRunId: null, startFailed: true },
+      );
       if (holdQueue) {
         assert.equal(interruptDelivery.get(sibling.id), "disposed");
         return;
@@ -3453,13 +3465,17 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
       const cancelDelivery = new Map(
         cancelled.storedEvents.flatMap(({ event }) =>
           event.type === "subagent.updated"
-            ? [[event.payload.id, event.payload.completionDelivery?.state] as const]
+            ? [[event.payload.id, event.payload.completionDelivery] as const]
             : [],
         ),
       );
-      assert.equal(cancelDelivery.get(incomingTaskId), "disposed");
+      assert.deepEqual(cancelDelivery.get(incomingTaskId), {
+        state: "pending",
+        observedByRunId: null,
+        startFailed: true,
+      });
       assert.notEqual(
-        cancelDelivery.get(sibling.id),
+        cancelDelivery.get(sibling.id)?.state,
         "disposed",
         "cancelling the wake must not dispose a still-running sibling it did not carry",
       );
@@ -4474,17 +4490,20 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     );
 
     it.effect.each([
-      { accepted: false, sibling: false },
-      { accepted: false, sibling: true },
-      { accepted: true, sibling: false },
-    ])(
-      "a wake whose run failed closes its reports only if the provider took it: $accepted, new sibling: $sibling",
-      ({ accepted, sibling }) =>
+      { reached: "no provider turn", sibling: false },
+      { reached: "no provider turn", sibling: true },
+      // Claude and most others record their turn before they send the prompt.
+      { reached: "a provider turn", sibling: false },
+      { reached: "an answer", sibling: false },
+    ] as const)(
+      "a wake whose run failed closes its reports only if its agent did something: $reached, new sibling: $sibling",
+      ({ reached, sibling }) =>
         Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const sink = yield* EventSink.EventSinkV2;
           const now = yield* DateTime.now;
-          const name = `failed-wake-${accepted}-${sibling}`;
+          const accepted = reached === "an answer";
+          const name = `failed-wake-${reached.replaceAll(" ", "-")}-${sibling}`;
           const threadId = ThreadId.make(`thread:${name}`);
           const originRunId = RunId.make(`run:${name}:origin`);
           const wakeRunId = RunId.make(`run:${name}:wake`);
@@ -4561,7 +4580,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                   },
                 ],
               });
-              if (accepted) {
+              const providerTurnId = ProviderTurnId.make(`turn:${runId}`);
+              if (reached !== "no provider turn") {
                 yield* sink.write({
                   events: [
                     {
@@ -4591,7 +4611,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                       runId,
                       occurredAt: now,
                       payload: {
-                        id: ProviderTurnId.make(`turn:${runId}`),
+                        id: providerTurnId,
                         providerThreadId: parentProviderThreadId(threadId),
                         nodeId: NodeId.make(`node:${runId}`),
                         runAttemptId: attemptId,
@@ -4600,6 +4620,39 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                         status: "failed",
                         startedAt: now,
                         completedAt: now,
+                      },
+                    },
+                  ],
+                });
+              }
+              if (accepted) {
+                yield* sink.write({
+                  events: [
+                    {
+                      id: EventId.make(`event:${runId}:answer`),
+                      type: "turn-item.updated",
+                      threadId,
+                      runId,
+                      occurredAt: now,
+                      payload: {
+                        id: TurnItemId.make(`item:${runId}:answer`),
+                        type: "assistant_message",
+                        messageId: MessageId.make(`message:${runId}:answer`),
+                        text: "I'll read the",
+                        streaming: false,
+                        threadId,
+                        runId,
+                        nodeId: null,
+                        providerThreadId: parentProviderThreadId(threadId),
+                        providerTurnId,
+                        nativeItemRef: null,
+                        parentItemId: null,
+                        ordinal: 2,
+                        status: "completed",
+                        title: null,
+                        startedAt: now,
+                        completedAt: now,
+                        updatedAt: now,
                       },
                     },
                   ],
@@ -4622,8 +4675,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             return;
           }
           if (sibling) {
-            // A result that ended meanwhile has had no try of its own, so it may wake the lead once.
-            assert.sameMembers([...(yield* cohort).delivery!.taskIds], [first, second, late]);
+            // A result that ended meanwhile has had no try yet, so it alone may wake the lead.
+            assert.deepEqual((yield* cohort).delivery!.taskIds, [late]);
             yield* failWake(RunId.make(`run:${name}:second-wake`), 3);
           }
           assert.deepEqual(yield* deliveries, {

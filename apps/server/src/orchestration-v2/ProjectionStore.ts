@@ -635,6 +635,14 @@ export interface ProjectionStoreV2Shape {
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /** Whether the thread's agent ever used a tool. Weavewing preparing its workspace is not one. */
   readonly hasToolUse: (threadId: ThreadId) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /**
+   * Whether the run's agent wrote or ran anything, which proves that it read the run's prompt. A
+   * provider turn does not: most adapters record theirs before they send the prompt.
+   */
+  readonly hasAgentOutput: (
+    threadId: ThreadId,
+    runId: RunId,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
@@ -7402,6 +7410,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.map((rows) => rows.length > 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const hasAgentOutput: ProjectionStoreV2Shape["hasAgentOutput"] = (threadId, runId) =>
+      sql`SELECT 1 FROM orchestration_v2_projection_turn_items
+        WHERE run_id = ${runId} AND thread_id = ${threadId} AND provider_turn_id IS NOT NULL
+          AND type IN ('assistant_message', 'reasoning', 'proposed_plan', 'todo_list',
+            'command_execution', 'file_change', 'file_search', 'web_search', 'dynamic_tool',
+            'subagent', 'user_input_request', 'approval_request')
+        LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(controlReadError(threadId)),
+      );
     const listAppOwnedChildThreadIds: ProjectionStoreV2Shape["listAppOwnedChildThreadIds"] = (
       threadId,
     ) =>
@@ -11315,6 +11333,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       hasToolUse: readOnReader(hasToolUse),
+      hasAgentOutput: readOnReader(hasAgentOutput),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       getParentThreadIds: readOnReader(getParentThreadIds),
       getAppOwnedChildThreadIds: readOnReader(getAppOwnedChildThreadIds),

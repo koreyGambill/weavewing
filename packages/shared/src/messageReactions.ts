@@ -1,4 +1,9 @@
-import type { MessageId, OrchestrationV2Run, TurnOrigin } from "@weave/contracts";
+import type {
+  MessageId,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+  TurnOrigin,
+} from "@weave/contracts";
 
 export type MessageReaction = "ack";
 
@@ -74,6 +79,32 @@ export function turnInputMessageIds<
   return chain.flatMap(({ inputMessageIds, userMessageId }) =>
     inputMessageIds?.length ? inputMessageIds : [userMessageId],
   );
+}
+
+/**
+ * Whether a message joined the run while it worked and is not in the run's list. Older versions
+ * dropped such messages from a finished run, although its agent had read them under a number.
+ */
+export const lacksSteeredMessage = (
+  run: Pick<OrchestrationV2Run, "id" | "userMessageId" | "inputMessageIds">,
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+) =>
+  items.some(
+    (item) =>
+      item.type === "user_message" &&
+      item.runId === run.id &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer") &&
+      item.messageId !== run.userMessageId &&
+      !run.inputMessageIds?.includes(item.messageId),
+  );
+
+/** The messages in order, or undefined when one is missing, which would shift later numbers. */
+export function everyMessage<T>(
+  ids: ReadonlyArray<MessageId>,
+  read: (id: MessageId) => T | undefined,
+): ReadonlyArray<T> | undefined {
+  const messages = ids.flatMap((id) => read(id) ?? []);
+  return messages.length === ids.length ? messages : undefined;
 }
 
 /**

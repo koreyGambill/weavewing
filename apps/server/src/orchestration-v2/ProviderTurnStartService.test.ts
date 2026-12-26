@@ -5652,14 +5652,14 @@ effectIt.effect("names results that a working group holds back, each once", () =
     expect(third).not.toContain("task:review");
     // With nothing running, the group's own report is on its way.
     expect(yield* prompts([review])).toEqual(["What's done?"]);
-    // Unless the turn that carried it never started: then nothing else brings it, so it is named
+    // Unless the turn that carried it failed or was stopped: then nothing else brings it, so it is named
     // once more, though the lead heard of it while its group worked.
     const lost = task("review", "completed", {
       completionDelivery: { state: "pending", observedByRunId: null, startFailed: true },
     });
     const [named, after] = yield* prompts([lost], [lost]);
     expect(named).toContain('- "review" completed (taskId task:review)');
-    expect(named).toContain("failed to start");
+    expect(named).toContain("failed or was stopped");
     expect(named).not.toContain("their group");
     expect(after).toBe("What's done?");
   }),

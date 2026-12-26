@@ -183,8 +183,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
 import { HELD_REPORT_LIMIT_MS, isStallCurrent, waitsForUser } from "./delegatedTaskStall.ts";
-import { runsWithProviderTurn } from "../threadWorkspace/questionDelivery.ts";
-import { completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResults.ts";
+import { awaitsWake, completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResults.ts";
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
@@ -2782,7 +2781,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (task) =>
                 task.origin === "app_owned" &&
                 task.runId === parentRun.id &&
-                task.completionDelivery?.state === "pending" &&
+                awaitsWake(task) &&
                 isTerminalDelegatedTaskStatus(task.status) &&
                 !completionGroupHeld(task, projection.subagents) &&
                 (!parentIsLive || task.completionWake === "always"),
@@ -4784,13 +4783,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly projection: Pick<
       OrchestrationV2ThreadProjection,
-      "runs" | "subagents" | "messages" | "nodes" | "attempts"
+      "runs" | "subagents" | "messages" | "nodes" | "attempts" | "turnItems"
     >;
     readonly parentRunId: RunId;
     readonly disposition: "stopped" | "disposed";
     readonly now: DateTime.Utc;
     readonly cancelQueuedDelivery?: boolean;
-    // An interrupted or cancelled wake disposes only the results it carried. The cohort stays
+    // An interrupted or cancelled wake ends only the results it carried. The cohort stays
     // open, and its delivery stays the wake's, so the wake's terminal reserves any sibling's result.
     readonly interruptedWakeTaskIds?: ReadonlyArray<NodeId>;
   }) {
@@ -4820,13 +4819,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .map((task) => task.id)
         : [],
     );
+    // Stop and Cancel end the work, not the results it already had: a report nobody read stays
+    // open without a wake, and the lead's next turn names it. Settling the thread drops it.
+    const keepsReports = input.disposition === "stopped" || wakeTaskIds !== undefined;
+    const delivery = cohort?.delivery ?? null;
+    const deliveryRun = completionDeliveryRun(input.projection, delivery);
+    // The end of a run that already carries the reports decides whether its agent read them.
+    const runDecides =
+      keepsReports &&
+      delivery !== null &&
+      deliveryRun !== undefined &&
+      deliveryRun.status !== "queued" &&
+      deliveryRun.status !== "cancelled" &&
+      !steeredInto(deliveryRun, input.projection.turnItems, delivery.messageId);
     const nextCohort =
       keptTaskIds.size > 0
         ? cohort!
         : ({
             disposition: cohort?.disposition === "disposed" ? "disposed" : input.disposition,
             nextGeneration: cohort?.nextGeneration ?? 1,
-            delivery: null,
+            delivery: runDecides ? delivery : null,
           } as const);
     yield* emitEvent({
       type: "run.updated",
@@ -4845,10 +4857,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         keptTaskIds.has(task.id) ||
         task.completionDelivery?.state === "acknowledged" ||
         task.completionDelivery?.state === "delivered" ||
-        task.completionDelivery?.state === "disposed"
+        task.completionDelivery?.state === "disposed" ||
+        (runDecides && delivery.taskIds.includes(task.id))
       ) {
         continue;
       }
+      const unread =
+        keepsReports &&
+        task.completionDelivery !== undefined &&
+        isTerminalDelegatedTaskStatus(task.status);
       yield* emitEvent({
         type: "subagent.updated",
         threadId: parentRun.threadId,
@@ -4859,15 +4876,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: input.now,
         payload: {
           ...task,
-          completionDelivery: {
-            state: "disposed",
-            observedByRunId: null,
-          },
+          completionDelivery: unread
+            ? { state: "pending", observedByRunId: null, startFailed: true }
+            : { state: "disposed", observedByRunId: null },
           updatedAt: input.now,
         },
       });
     }
-    const deliveryRun = completionDeliveryRun(input.projection, cohort?.delivery ?? null);
     if (
       keptTaskIds.size === 0 &&
       input.cancelQueuedDelivery !== false &&
@@ -4888,7 +4903,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly projection: Pick<
       OrchestrationV2ThreadProjection,
-      "runs" | "subagents" | "messages" | "nodes" | "attempts"
+      "runs" | "subagents" | "messages" | "nodes" | "attempts" | "turnItems"
     >;
     readonly now: DateTime.Utc;
     readonly cancelQueuedDelivery?: boolean;
@@ -17511,7 +17526,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const taskSettled =
       taskDelivery?.state === "acknowledged" ||
       taskDelivery?.state === "delivered" ||
-      taskDelivery?.state === "disposed";
+      taskDelivery?.state === "disposed" ||
+      taskDelivery?.startFailed === true;
     const unchanged = {
       task: input.updatedTask,
       siblings: [],
@@ -17570,7 +17586,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const released = group.filter(
       (task) =>
         task.id !== input.updatedTask.id &&
-        task.completionDelivery?.state === "pending" &&
+        awaitsWake(task) &&
         isTerminalDelegatedTaskStatus(task.status),
     );
     const claimedIds = [
@@ -18498,21 +18514,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    // A run that failed before its provider turn began has shown its reports to nobody.
-    let accepted = deliveryRun.status === "completed";
-    if (!accepted) {
-      const { attempts } = yield* projectionStore.getThreadRecords(threadId, ["attempts"], {
-        attemptRunIds: [runId],
-      });
-      const { providerTurns } = yield* projectionStore.getThreadRecords(
-        threadId,
-        ["providerTurns"],
-        { providerTurnAttemptIds: attempts.map((attempt) => attempt.id) },
-      );
-      accepted = runsWithProviderTurn(attempts, providerTurns).has(runId);
-    }
+    // A run that ended before its agent did anything may have shown its reports to nobody.
+    const accepted =
+      deliveryRun.status === "completed" ||
+      (yield* projectionStore.hasAgentOutput(threadId, runId));
     const settledDelivery =
-      deliveryRun.status === "cancelled"
+      deliveryRun.status === "cancelled" && cohort.disposition === "open"
         ? { state: "pending" as const, observedByRunId: null }
         : accepted
           ? { state: "delivered" as const, observedByRunId: null }
@@ -18533,28 +18540,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       nextTaskStates.set(task.id, settledDelivery);
     }
-    const pendingTasks = projection.subagents.filter(
-      (task) =>
-        task.origin === "app_owned" &&
-        task.runId === parentRun.id &&
-        isTerminalDelegatedTaskStatus(task.status) &&
-        !completionGroupHeld(task, projection.subagents) &&
-        (nextTaskStates.get(task.id) ?? task.completionDelivery)?.state === "pending",
-    );
-    const pendingTaskIds = pendingTasks.map((task) => task.id);
-    // While starts keep failing, only a report no failed start carried earns another wake, so the
-    // wakes end. The lead's next turn names the others.
-    const wakeAgain =
-      accepted ||
-      pendingTasks.some(
+    const pendingTaskIds = projection.subagents
+      .filter(
         (task) =>
-          (nextTaskStates.get(task.id) ?? task.completionDelivery)?.startFailed === undefined,
-      );
+          task.origin === "app_owned" &&
+          task.runId === parentRun.id &&
+          isTerminalDelegatedTaskStatus(task.status) &&
+          !completionGroupHeld(task, projection.subagents) &&
+          awaitsWake({
+            completionDelivery: nextTaskStates.get(task.id) ?? task.completionDelivery,
+          }),
+      )
+      .map((task) => task.id);
     const canReserveFollowUp =
       cohort.disposition === "open" &&
       projection.thread.archivedAt === null &&
       projection.thread.deletedAt === null &&
-      wakeAgain &&
       pendingTaskIds.length > 0;
     const nextDelivery = canReserveFollowUp
       ? {

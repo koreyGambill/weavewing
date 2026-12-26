@@ -1,4 +1,5 @@
 import {
+  everyMessage,
   isReactionOnlyAssistantText,
   numberedTurnOrigins,
   parseAssistantReactions,
@@ -172,19 +173,18 @@ const make = Effect.gen(function* () {
     request: ThreadReplyRequest,
     run: OrchestrationV2Run,
   ) {
-    const earlier = yield* readContinuedRuns(run, (runIds) =>
-      threads
-        .getThreadRecords(request.targetThreadId, ["runs"], { runIds })
-        .pipe(Effect.map(({ runs }) => runs)),
+    const earlier = yield* readContinuedRuns(run, (fields, filter) =>
+      threads.getThreadRecords(request.targetThreadId, fields, filter),
     );
     const ids = turnInputMessageIds(run, earlier);
     if (ids === undefined) return undefined;
-    const { messages } = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
+    const records = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
       messageIds: ids,
     });
-    return numberedTurnOrigins(
-      ids.flatMap((id) => messages.find((message) => message.id === id) ?? []),
-    ).find(({ message }) => message.id === request.messageId)?.index;
+    const messages = everyMessage(ids, (id) => records.messages.find((row) => row.id === id));
+    if (messages === undefined) return undefined;
+    return numberedTurnOrigins(messages).find(({ message }) => message.id === request.messageId)
+      ?.index;
   });
 
   const markDelivered = (request: ThreadReplyRequest) =>
