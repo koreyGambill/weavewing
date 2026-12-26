@@ -396,6 +396,13 @@ const runRewindScenario = (options: { readonly twice: boolean }) =>
       yield* goOn(rewoundTurn, parent.id, "turn-2");
       if (options.twice) {
         const continued = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        yield* dispatchMessage({
+          id: "steer-before-rewind",
+          text: "Skip closed tickets.",
+          fromAgent: true,
+          dispatchMode: { type: "steer_active", targetRunId: continued.id },
+        });
+        yield* worker.drain();
         yield* lookUp("turn-2");
         yield* threads.rewindContext({ threadId, summary });
         yield* goOn("turn-2", continued.id, "turn-3");
@@ -409,7 +416,7 @@ const runRewindScenario = (options: { readonly twice: boolean }) =>
         yield* worker.drain();
       }
       const after = yield* orchestrator.getThreadProjection(threadId);
-      const repliesTo = yield* Effect.forEach(options.twice ? [1, 2, 3, 4] : [1, 2], (n) =>
+      const repliesTo = yield* Effect.forEach(options.twice ? [1, 2, 3, 4, 5] : [1, 2], (n) =>
         resolveThreadReplyTo(threads, threadId, n),
       );
       return { repliesTo, rewound, queued, after, parent, requests: codex.requests, rewoundTurn };
@@ -497,11 +504,17 @@ it.effect("keeps every message's number when a turn rewinds twice and is then st
           readonly text?: string;
         }>
       ).flatMap(({ text }) => /^<weave_origin n="(\d+)"/.exec(text ?? "")?.[1] ?? []);
-    assert.deepEqual(numbersIn("turn/start"), ["1", "2", "3"]);
-    assert.deepEqual(numbersIn("turn/steer"), ["4"]);
+    assert.deepEqual(numbersIn("turn/start"), ["1", "2", "3", "4"]);
+    assert.deepEqual(numbersIn("turn/steer"), ["5"]);
+    // The run that ended with the rewind still lists the message that steered it.
+    assert.deepEqual(second?.inputMessageIds, [
+      second!.userMessageId,
+      MessageId.make("steer-before-rewind"),
+    ]);
     assert.deepEqual(repliesTo, [
       MessageId.make("first"),
       second!.userMessageId,
+      MessageId.make("steer-before-rewind"),
       third!.userMessageId,
       MessageId.make("numbered-steer"),
     ]);

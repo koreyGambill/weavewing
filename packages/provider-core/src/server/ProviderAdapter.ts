@@ -417,7 +417,6 @@ export const ProviderAdapterContextRewindRefusal = Schema.Literals([
   "compacted",
   "legacy_history",
   "message_not_rebuildable",
-  "numbered_steer",
 ]);
 export type ProviderAdapterContextRewindRefusal = typeof ProviderAdapterContextRewindRefusal.Type;
 
@@ -444,8 +443,6 @@ export function contextRewindRefusalMessage(reason: ProviderAdapterContextRewind
       return "Your context was compacted after those tool calls, so they can no longer be removed. Nothing was removed.";
     case "legacy_history":
       return "This conversation's history format cannot drop a turn. Nothing was removed; carry on with the task.";
-    case "numbered_steer":
-      return "A message from another agent or from Weavewing joined this turn, and a rewind could give its number to another message. Nothing was removed; carry on with the task.";
     case "message_not_rebuildable":
       return "The message that started this turn cannot be sent to you again exactly, so a rewind would change your task. Nothing was removed; carry on with the task.";
   }

@@ -451,14 +451,7 @@ export class ThreadManagementContextRewindError extends Schema.TaggedError<Threa
   {
     threadId: ThreadId,
     reason: Schema.Union([
-      Schema.Literals([
-        "unsupported",
-        "unavailable",
-        "failed",
-        "queued",
-        "delegated_work",
-        "restarted",
-      ]),
+      Schema.Literals(["unsupported", "unavailable", "failed", "queued", "delegated_work"]),
       ProviderAdapterContextRewindRefusal,
     ]),
     cause: Schema.optional(Schema.Defect()),
@@ -474,8 +467,6 @@ export class ThreadManagementContextRewindError extends Schema.TaggedError<Threa
         return "The rewind failed. Nothing was removed; carry on with the task.";
       case "delegated_work":
         return "Tasks you delegated are still running, and a rewind would drop your record of them. Nothing was removed; carry on, and rewind once they have reported back.";
-      case "restarted":
-        return "This turn goes on after a restart, and a rewind could give a message's number to another one. Nothing was removed; carry on with the task.";
       case "queued":
         return "A message is already queued to run after this turn, so a rewind could not continue straight from your summary. Nothing was removed; carry on with the task.";
       default:
@@ -2082,13 +2073,6 @@ const make = Effect.gen(function* () {
     if (runtime.value.rewindContext === undefined) return yield* fail("unsupported");
     // The continuation queues behind these, and a run that starts first moves past the cut.
     if (records.runs.some((run) => run.status === "queued")) return yield* fail("queued");
-    // The conversation still holds the numbers from before the restart, which the run does not know.
-    if (
-      input.wholeTurn === true &&
-      latestActiveRun(records)?.restartContinuationOfRunId !== undefined
-    ) {
-      return yield* fail("restarted");
-    }
     // A whole-turn rewind drops the agent's record of tasks it delegated that are still working.
     // A partial one keeps the turn, and its tool tells the agent to name them in the summary.
     if (

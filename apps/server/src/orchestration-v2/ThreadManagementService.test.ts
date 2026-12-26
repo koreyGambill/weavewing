@@ -928,7 +928,6 @@ it.effect.each([
   "queued",
   "delegated_work",
   "delegated-work-partial",
-  "restarted",
 ] as const)(
   "rewinds the active provider thread's context and queues its continuation with state %s",
   (state) =>
@@ -998,12 +997,7 @@ it.effect.each([
                   },
                   providerThreads: [providerThread],
                   // A message queued behind the turn would run before the continuation.
-                  runs:
-                    state === "queued"
-                      ? [{ id: "run:queued", status: "queued" }]
-                      : state === "restarted"
-                        ? [{ id: "run:2", status: "running", restartContinuationOfRunId: "run:1" }]
-                        : [],
+                  runs: state === "queued" ? [{ id: "run:queued", status: "queued" }] : [],
                   subagents:
                     state === "delegated_work" || state === "delegated-work-partial"
                       ? [{ id: "task:running", origin: "app_owned", status: "running" }]
@@ -1030,7 +1024,7 @@ it.effect.each([
             threadId,
             summary: "SUP-1047 belongs to Imani Okafor.",
             // Only a whole-turn rewind forgets the delegation itself.
-            wholeTurn: state === "delegated_work" || state === "restarted",
+            wholeTurn: state === "delegated_work",
           })
           .pipe(Effect.result);
       }).pipe(Effect.provide(Layer.merge(layerTest, ThreadCommandExecutor.layer)));
