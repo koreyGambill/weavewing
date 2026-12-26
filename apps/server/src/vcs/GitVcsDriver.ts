@@ -1993,6 +1993,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // Removing the lowercase alias can delete the checkpoint's file on a case-insensitive volume.
         // With the index now matching the checkpoint, another pass restores the missing file.
         if (ignoreCase) {
+          // The first pass can remove a nested workspace with its last tracked file.
+          yield* recreateWorkspace;
           const missing = yield* execute({
             operation,
             cwd: input.cwd,
