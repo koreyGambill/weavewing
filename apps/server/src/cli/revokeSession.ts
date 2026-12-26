@@ -45,14 +45,16 @@ export const revokeSession = Effect.fn("cli.revokeSession")(function* (
 ) {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   // Asked before anything is sent: a process id can be reused, and another program may listen on
-  // the old port. Only a server that holds this home's lock gets a token.
-  const lockIsFree = yield* holdServerOwnershipLock(statePath).pipe(
-    Effect.as(true),
-    Effect.orElseSucceed(() => false),
+  // the old port. Only a server that holds this home's lock gets a token; a lock that cannot be
+  // read proves no server.
+  const lock = yield* holdServerOwnershipLock(statePath).pipe(
+    Effect.as("free" as const),
+    Effect.catchTags({ ServerAlreadyRunningError: () => Effect.succeed("held" as const) }),
+    Effect.orElseSucceed(() => "unreadable" as const),
     Effect.scoped,
   );
   const live = yield* readLiveServerRuntimeState(statePath);
-  if (!lockIsFree && Option.isSome(live)) {
+  if (lock === "held" && Option.isSome(live)) {
     const answer = yield* revokeOnServer(live.value.origin, sessionId).pipe(
       Effect.tapError((cause) =>
         Effect.logDebug("The running server did not revoke the session.", { cause }),
@@ -69,6 +71,6 @@ export const revokeSession = Effect.fn("cli.revokeSession")(function* (
   }
   const revoked = yield* auth.revokeSession(sessionId);
   // A server from before the lock leaves it free and records no owner.
-  const mayRun = !lockIsFree || Option.exists(live, (state) => state.ownerId === undefined);
+  const mayRun = lock !== "free" || Option.exists(live, (state) => state.ownerId === undefined);
   return { revoked, connections: mayRun ? ("unanswered" as const) : ("none" as const) };
 });

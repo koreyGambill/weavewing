@@ -1,8 +1,13 @@
 import { requestUrl } from "../requestUrl.ts";
 // Loopback-only hubs expose shell execution or unauthenticated actions.
 // Proxy with environment read scope for streams and operate scope for input and tuning.
-import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@weave/contracts";
+import {
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  type DeviceHostId,
+} from "@weave/contracts";
 import * as ByteSize from "effect/ByteSize";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -12,7 +17,6 @@ import * as Schema from "effect/Schema";
 import {
   HttpClient,
   HttpClientRequest,
-  HttpClientResponse,
   HttpMethod,
   HttpRouter,
   HttpServerRequest,
@@ -136,6 +140,11 @@ const pumpFrames =
     }
   });
 
+class WebRtcCloseError extends Schema.TaggedError<WebRtcCloseError>()("WebRtcCloseError", {
+  reason: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
+
 const WebRtcSignal = Schema.fromJsonString(
   Schema.Struct({ sessionId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)) }),
 );
@@ -143,49 +152,82 @@ const decodeWebRtcSignal = Schema.decodeUnknownOption(WebRtcSignal);
 const encodeWebRtcSignal = Schema.encodeSync(WebRtcSignal);
 const WEBRTC_SIGNAL_MAX_BYTES = 256 * 1024;
 
+/** Where a view is closed. The host's address is not part of it, because a reconnect changes it. */
+interface WebRtcView {
+  readonly hostId: DeviceHostId;
+  readonly closePath: string;
+  readonly search: string;
+  readonly viewer: string;
+}
+
+const CLOSE_RETRY_EVERY = Duration.seconds(2);
+const CLOSE_GIVE_UP_AFTER = Duration.minutes(10);
+
 /**
- * The open WebRTC views, by the address that closes them and the viewer's id. Their pictures go
- * straight from the helper to the viewer, so ending our own connection does not stop them.
+ * Closes the WebRTC views of ended sessions. Their pictures go straight from the helper to the
+ * viewer, so ending our own connection does not stop them.
  */
-const makeWebRtcViews = Effect.gen(function* () {
+export const makeWebRtcViews = Effect.gen(function* () {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const devices = yield* DeviceService.DeviceService;
   const httpClient = yield* HttpClient.HttpClient;
   const views = yield* FiberMap.make<string>();
-  const key = (closeUrl: string, viewer: string) => `${closeUrl} ${viewer}`;
+  // The session belongs to it: another one may use the same viewer id, and must neither replace
+  // nor end this watch.
+  const key = (session: EnvironmentAuth.AuthenticatedSession, view: WebRtcView) =>
+    JSON.stringify([session.sessionId, view.hostId, view.closePath, view.search, view.viewer]);
+
+  // Looks the host up on every attempt. It may be reconnecting, and then listens elsewhere.
+  const close = Effect.fn("DeviceHubProxy.closeWebRtcView")(function* (view: WebRtcView) {
+    const ready = yield* devices.currentReadiness(view.hostId);
+    if (ready === null) return yield* new WebRtcCloseError({ reason: "host-not-connected" });
+    const target = ready.upstream
+      ? yield* ready.upstream(view.closePath, new URLSearchParams(view.search))
+      : { url: `${ready.hub.origin}${view.closePath}${view.search && `?${view.search}`}` };
+    // The host no longer has this device, so there is no picture of it either.
+    if (target === null) return;
+    const response = yield* httpClient
+      .execute(
+        HttpClientRequest.post(target.url).pipe(
+          HttpClientRequest.setHeaders({ ...("headers" in target ? target.headers : {}) }),
+          HttpClientRequest.bodyText(
+            encodeWebRtcSignal({ sessionId: view.viewer }),
+            "application/json",
+          ),
+        ),
+      )
+      .pipe(
+        Effect.timeout("10 seconds"),
+        Effect.mapError((cause) => new WebRtcCloseError({ reason: "unreachable", cause })),
+      );
+    if (response.status >= 300 && response.status !== 404) {
+      return yield* new WebRtcCloseError({ reason: `status-${response.status}` });
+    }
+  }, Effect.scoped);
+
   return {
-    opened: (
-      session: EnvironmentAuth.AuthenticatedSession,
-      closeUrl: string,
-      viewer: string,
-      headers: Readonly<Record<string, string>>,
-    ) =>
+    opened: (session: EnvironmentAuth.AuthenticatedSession, view: WebRtcView) =>
       FiberMap.run(
         views,
-        key(closeUrl, viewer),
+        key(session, view),
         auth.awaitSessionEnd(session).pipe(
           Effect.andThen(
-            httpClient
-              .execute(
-                HttpClientRequest.post(closeUrl).pipe(
-                  HttpClientRequest.setHeaders({ ...headers }),
-                  HttpClientRequest.bodyText(
-                    encodeWebRtcSignal({ sessionId: viewer }),
-                    "application/json",
+            close(view).pipe(
+              Effect.retry(Schedule.spaced(CLOSE_RETRY_EVERY)),
+              Effect.timeoutOrElse({
+                duration: CLOSE_GIVE_UP_AFTER,
+                orElse: () =>
+                  Effect.logError(
+                    "A removed device may still see a phone's picture: its host could not be told to close it. Restart device support on that host to end it.",
+                    { hostId: view.hostId, path: view.closePath },
                   ),
-                ),
-              )
-              .pipe(
-                Effect.flatMap(HttpClientResponse.filterStatusOk),
-                Effect.retry({ schedule: Schedule.spaced("1 second"), times: 5 }),
-              ),
+              }),
+            ),
           ),
-          Effect.catch((cause) =>
-            Effect.logError("Could not close a device view of an ended session.", { cause }),
-          ),
-          Effect.scoped,
         ),
       ),
-    closed: (closeUrl: string, viewer: string) => FiberMap.remove(views, key(closeUrl, viewer)),
+    closed: (session: EnvironmentAuth.AuthenticatedSession, view: WebRtcView) =>
+      FiberMap.remove(views, key(session, view)),
   };
 });
 
@@ -322,21 +364,20 @@ const makeHandler = Effect.fnUntraced(function* (views: WebRtcViews) {
   if (Option.isNone(text) || Option.isNone(viewer)) {
     return HttpServerResponse.text("Bad Request", { status: 400 });
   }
-  const closePath = hubPath.replace(/offer$/, "close");
-  const closing = ready.upstream ? yield* ready.upstream(closePath, upstreamSearch) : undefined;
-  if (closing === null) return HttpServerResponse.text("Not Found", { status: 404 });
-  const closeUrl = closing?.url ?? `${ready.hub.origin}${closePath}${search}`;
-  const { sessionId } = viewer.value;
+  const view = {
+    hostId: ready.hostId,
+    closePath: hubPath.replace(/offer$/, "close"),
+    search: upstreamSearch.toString(),
+    viewer: viewer.value.sessionId,
+  };
   const answer = proxyHttp(request, session, upstreamUrl, routed?.headers, text.value);
   if (signal === "offer") {
     // However the offer ended, the helper may have opened the view. Only afterwards, because a
     // close that overtakes the offer closes nothing.
-    return yield* Effect.uninterruptible(answer).pipe(
-      Effect.ensuring(views.opened(session, closeUrl, sessionId, closing?.headers ?? {})),
-    );
+    return yield* Effect.uninterruptible(answer).pipe(Effect.ensuring(views.opened(session, view)));
   }
   const response = yield* answer;
-  if (response.status < 300) yield* views.closed(closeUrl, sessionId);
+  if (response.status < 300) yield* views.closed(session, view);
   return response;
 });
 

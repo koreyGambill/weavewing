@@ -37,11 +37,20 @@ it.effect.each([
   // The process id was reused, and a foreign program answers on the old port.
   { name: "a foreign program on the old port", state: true, answer: 200, connections: "none" },
   { name: "a server from before the lock", state: true, noOwner: true, connections: "unanswered" },
+  // Nothing proves that this home's server is running, so the program on the port gets no token.
+  {
+    name: "a lock that cannot be read",
+    state: true,
+    broken: true,
+    answer: 200,
+    connections: "unanswered",
+  },
   { name: "no server", connections: "none" },
 ] satisfies ReadonlyArray<{
   readonly name: string;
   readonly state?: true;
   readonly lock?: true;
+  readonly broken?: true;
   readonly noOwner?: true;
   readonly answer?: number;
   readonly older?: true;
@@ -51,6 +60,12 @@ it.effect.each([
     const fs = yield* FileSystem.FileSystem;
     const statePath = `${yield* fs.makeTempDirectoryScoped()}/server-runtime.json`;
     if ("lock" in given) yield* holdServerOwnershipLock(statePath);
+    if ("broken" in given) {
+      yield* fs.writeFileString(
+        `${statePath.replace(/[^/]+$/, "")}server-owner.sqlite`,
+        "not a database, but long enough to be read as one".repeat(40),
+      );
+    }
     if ("state" in given) {
       yield* persistServerRuntimeState({
         path: statePath,
