@@ -85,7 +85,7 @@ import {
   providerMessageTextWithAttachmentPaths,
 } from "@weave/provider-core/server/attachmentPrompt";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
-import { shownFileName } from "@weave/provider-core/server/quotedText";
+import { agentFileName } from "@weave/shared/agentFileName";
 import {
   backgroundWorkNotification,
   type BackgroundWorkReport,
@@ -4284,7 +4284,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (exists)
           files.push({
             uri: NodeURL.pathToFileURL(path).href,
-            name: shownFileName(attachment.name, index),
+            name: agentFileName(attachment.name, index),
           });
       }
       return files;

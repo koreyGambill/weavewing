@@ -173,11 +173,12 @@ export const providerMessageTextWithAttachmentPaths = Effect.fn(
       path === null || !input.resolveExtractedTextPath
         ? undefined
         : yield* input.resolveExtractedTextPath(path);
-    const name = quotedFileName(attachment.name, index) + replacedNameNote(attachment.name);
+    const name = quotedFileName(attachment.name, index);
+    const note = replacedNameNote(attachment.name);
     const context =
       path === null
-        ? `[Attached ${attachment.type} ${name} is unavailable: could not resolve a saved path for attachment '${attachment.id}'.]`
-        : `[Attached ${attachment.type} ${name} is saved at: ${path}${extracted ? ` (text extracted to: ${extracted})` : ""}]`;
+        ? `[Attached ${attachment.type} ${name} is unavailable: could not resolve a saved path for attachment '${attachment.id}'.${note}]`
+        : `[Attached ${attachment.type} ${name} is saved at: ${path}${extracted ? ` (text extracted to: ${extracted})` : ""}${note}]`;
     text = text ? `${text}\n\n${context}` : context;
   }
 

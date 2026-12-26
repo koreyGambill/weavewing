@@ -484,6 +484,7 @@ export const layer: Layer.Layer<
           const text = projectComposerContextForProvider({
             text: message.text,
             records: message.context?.records ?? [],
+            attachments: message.attachments,
           });
           const provider = loaded.session.value;
           // An approval can open after the send was accepted; this steer would close it unasked.

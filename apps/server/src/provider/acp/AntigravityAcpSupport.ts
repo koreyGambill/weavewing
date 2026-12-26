@@ -8,7 +8,7 @@ import {
 } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { shownFileName } from "@weave/provider-core/server/quotedText";
+import { agentFileName } from "@weave/shared/agentFileName";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -515,7 +515,7 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
       ),
     );
     if (pdf || video) {
-      const name = shownFileName(attachment.name, index);
+      const name = agentFileName(attachment.name, index);
       blocks.push({ type: "resource_link", uri, name, mimeType, size });
       continue;
     }

@@ -51,7 +51,7 @@ export const appendUserInputAttachmentPaths = Effect.fn("appendUserInputAttachme
         }
         const extracted = yield* documents.ensure(path);
         references.push(
-          `Attached ${attachment.type} ${quotedFileName(attachment.name, index)}${replacedNameNote(attachment.name)}: ${quoteReference(path)}${extracted ? ` (text extracted to: ${quoteReference(extracted)})` : ""}`,
+          `Attached ${attachment.type} ${quotedFileName(attachment.name, index)}: ${quoteReference(path)}${extracted ? ` (text extracted to: ${quoteReference(extracted)})` : ""}${replacedNameNote(attachment.name)}`,
         );
       }
       const answer = answers.get(questionId);

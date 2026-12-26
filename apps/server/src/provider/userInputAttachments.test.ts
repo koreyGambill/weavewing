@@ -2742,7 +2742,7 @@ describe("question answer paths", () => {
       expect(answers.q).toEqual([
         "First",
         "Second",
-        `Attached file "attachment-1.txt" (Weavewing's name for it: its own has unusual signs): ${JSON.stringify(path)}`,
+        `Attached file "attachment-1.txt": ${JSON.stringify(path)} (Weavewing's name for it: its own has unusual signs)`,
       ]);
       expect(answers.other).toBe("No file");
       expect(original.q).toEqual(["First", "Second"]);

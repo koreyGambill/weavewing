@@ -1,6 +1,9 @@
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { settingsForThread } from "@weave/shared/serverSettings";
-import { isAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
+import {
+  isAttachmentOnlyBootstrapPrompt,
+  withAgentFileNames,
+} from "@weave/shared/composerContextReferences";
 import {
   CommandId,
   type ChatAttachment,
@@ -185,7 +188,9 @@ const make = Effect.gen(function* () {
           message === undefined
             ? { message: "", attachments: [] }
             : {
-                message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+                message: isAttachmentOnlyBootstrapPrompt(message.text)
+                  ? ""
+                  : withAgentFileNames(message),
                 attachments: message.attachments,
               };
       } else {

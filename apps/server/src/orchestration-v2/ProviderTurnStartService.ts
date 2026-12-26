@@ -3742,6 +3742,7 @@ export const layer: Layer.Layer<
         const text = projectComposerContextForProvider({
           text: input.text,
           records: input.context?.records ?? [],
+          attachments: input.attachments,
         });
         return available.questions ? withTrackedAnswerContext(text, input, tracked) : text;
       };

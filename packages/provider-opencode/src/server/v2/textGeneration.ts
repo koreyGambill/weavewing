@@ -11,7 +11,7 @@ import * as Stream from "effect/Stream";
 
 import { isProviderNativeImageAttachment } from "@weave/provider-core/server/attachmentPrompt";
 import * as ProviderHost from "@weave/provider-core/server/ProviderHost";
-import { shownFileName } from "@weave/provider-core/server/quotedText";
+import { agentFileName } from "@weave/shared/agentFileName";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import * as TextGenerationOperations from "@weave/provider-core/server/textGenerationOperations";
@@ -150,7 +150,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
       if (exists)
         images.push({
           uri: NodeURL.pathToFileURL(path).href,
-          name: shownFileName(attachment.name, index),
+          name: agentFileName(attachment.name, index),
         });
     }
     yield* client.session.prompt({
