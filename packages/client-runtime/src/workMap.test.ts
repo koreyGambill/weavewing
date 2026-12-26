@@ -302,7 +302,7 @@ describe("deriveWorkMap on yesterday's worst moment, from today's inputs", () =>
   it("names the user as the bottleneck, the only resource the data shows blocking", () => {
     expect(worst.bottleneck?.resource).toBe("you");
     expect(worst.headline).toBe(
-      "You are the bottleneck: 18 items wait on you, holding 2 changes for 0.6 h. Mac is unreachable, last seen 2.3 h ago.",
+      "You are the bottleneck: 18 items wait on you, holding 2 changes for 0.6 h. Mac is unreachable, last activity 2.3 h ago.",
     );
   });
 
@@ -338,7 +338,7 @@ describe("deriveWorkMap on yesterday's worst moment, with the inputs later steps
     // More items wait on the user than on landing, but for fewer hours.
     expect(resource(worst, "you").openItems).toBeGreaterThan(resource(worst, "landing").blocked);
     expect(worst.headline).toBe(
-      "Landing is the bottleneck: 2 finished changes have waited 8.5 h, the oldest 4.7 h. Mac is unreachable, last seen 2.3 h ago.",
+      "Landing is the bottleneck: 2 finished changes have waited 8.5 h, the oldest 4.7 h. Mac is unreachable, last activity 2.3 h ago.",
     );
     expect(worst.blocked.map((entry) => entry.title).slice(0, 2)).toEqual([
       "finished-a",
@@ -743,7 +743,7 @@ describe("mergeWorkMapSnapshots", () => {
     expect(merged.unreachable).toEqual([{ environmentId: MAC, label: "Mac", lastSeenAt: ago(90) }]);
     expect(merged.waitingOnYou.map((entry) => entry.title)).toEqual(["lead-pc"]);
     expect(merged.headline).toContain("Landing is the bottleneck: 1 ready piece has waited 4.0 h");
-    expect(merged.headline).toContain("Mac is unreachable, last seen 1.5 h ago");
+    expect(merged.headline).toContain("Mac is unreachable, last activity 1.5 h ago");
   });
 
   it("preserves the lead owner's lane state regardless of environment order", () => {
