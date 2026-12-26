@@ -7,7 +7,7 @@ import {
   type ScheduledTaskUpsertInput,
 } from "@weave/contracts";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
-import { feedListenerPrompt } from "@weave/shared/feedListenerPrompt";
+import { FEED_LISTENER_PROMPT, feedListenerTitle } from "@weave/shared/feedListenerPrompt";
 import { Atom } from "effect/reactivity";
 
 import { serverEnvironment } from "../../state/server";
@@ -53,8 +53,8 @@ export function feedListenerInput(
 ): ScheduledTaskUpsertInput {
   return {
     id: existing?.task.id ?? ScheduledTaskId.make(`feed-listener:${channel.id}`),
-    title: existing?.task.title ?? `Listens to ${channel.name}`,
-    prompt: existing?.task.prompt ?? feedListenerPrompt(channel.name),
+    title: existing?.task.title ?? feedListenerTitle(channel.name),
+    prompt: existing?.task.prompt ?? FEED_LISTENER_PROMPT,
     enabled: true,
     schedule: {
       type: "event",

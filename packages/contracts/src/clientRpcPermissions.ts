@@ -258,6 +258,12 @@ export function clientRpcRequiredScopes(
     method === WS_METHODS.agentContextSave
   )
     return [AuthFilesystemWriteScope, AuthTerminalOperateScope];
+  // Lets people outside this machine start turns in a thread with that thread's permissions.
+  if (
+    method === WS_METHODS.channelsDispatch &&
+    (input as { type?: unknown } | undefined)?.type === "channel.set-listener-outside"
+  )
+    return [AuthOrchestrationOperateScope, AuthAccessWriteScope];
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]
     : [];

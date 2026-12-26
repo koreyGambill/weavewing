@@ -30,6 +30,9 @@ const ALL_MCP_CAPABILITIES = [
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
+/** The posting identity of this machine's own command line, which no other sign-in can carry. */
+export const LOCAL_CLI_IDENTITY = "local-cli";
+
 /** The one tool a Post-to-feeds client may call. */
 export const FEED_POST_TOOL = "weave_channel_post";
 

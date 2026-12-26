@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import type { Channel, EnvironmentId } from "@weave/contracts";
+import { AuthAccessWriteScope, type Channel, type EnvironmentId } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 
 import { useThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
+import { channelDispatch } from "../../state/channels";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { reportGroupMutation } from "../sidebar/useGroupMutation";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -23,6 +25,8 @@ export function useChannelListener(environmentId: EnvironmentId, channel: Channe
   const supported =
     useEnvironment(environmentId)?.serverConfig?.environment.capabilities.feedListeners === true;
   const canSave = useAtomValue(serverEnvironment.upsertScheduledTask.permissionAtom(environmentId));
+  const canAllowOutside = useEnvironmentScope(environmentId, AuthAccessWriteScope);
+  const dispatch = useAtomCommand(channelDispatch, { reportFailure: false });
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   ).data?.tasks;
@@ -37,7 +41,11 @@ export function useChannelListener(environmentId: EnvironmentId, channel: Channe
   const storedDraft =
     stored?.task.threadId == null
       ? null
-      : { threadId: stored.task.threadId, listen: stored.listen };
+      : {
+          threadId: stored.task.threadId,
+          listen: stored.listen,
+          outside: channel.listenerOutsideThreadId === stored.task.threadId,
+        };
   const value = draft === undefined ? storedDraft : draft;
   const shell = useThreadShell(value ? scopeThreadRef(environmentId, value.threadId) : null);
   const needsName = value?.listen === "addressed" && feedName === "";
@@ -79,7 +87,19 @@ export function useChannelListener(environmentId: EnvironmentId, channel: Channe
       input: feedListenerInput(channel, shell, draft.listen, stored),
     });
     reportGroupMutation(saved, "Could not save the listening thread");
-    return saved._tag === "Success";
+    if (saved._tag !== "Success") return false;
+    // Saved after the thread, whose change ends an earlier permission.
+    if (draft.outside === (channel.listenerOutsideThreadId === draft.threadId)) return true;
+    const allowed = await dispatch({
+      environmentId,
+      input: {
+        type: "channel.set-listener-outside",
+        channelId: channel.id,
+        threadId: draft.outside ? draft.threadId : null,
+      },
+    });
+    reportGroupMutation(allowed, "Could not save who may wake the thread");
+    return allowed._tag === "Success";
   };
   const field = (saving: boolean): ReactNode =>
     channel.kind !== "feed" || !supported || tasks === undefined ? null : (
@@ -90,6 +110,7 @@ export function useChannelListener(environmentId: EnvironmentId, channel: Channe
         nameDraft={nameDraft}
         nameInvalid={nameInvalid}
         disabled={saving || !canSave}
+        canAllowOutside={canAllowOutside}
         onChange={setDraft}
         onNameChange={(name) => {
           setNameDraft(name);

@@ -5,6 +5,18 @@ export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // Messages that reached the channel's listening thread since a person last wrote there.
   yield* sql`ALTER TABLE channels ADD COLUMN listener_messages INTEGER NOT NULL DEFAULT 0`;
+  // The listening thread that messages from outside this machine may wake; null for none.
+  yield* sql`ALTER TABLE channels ADD COLUMN listener_outside_thread_id TEXT`;
+  // Posts and answers that tasks still have to hear about, stored with the message itself.
+  yield* sql`CREATE TABLE channel_wakes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    channel_id TEXT NOT NULL,
+    wake_json TEXT NOT NULL
+  )`;
+  yield* sql`CREATE TRIGGER channels_delete_wakes AFTER DELETE ON channels
+    BEGIN
+      DELETE FROM channel_wakes WHERE channel_id = OLD.id;
+    END`;
   // The listening thread a post reached, and the thread it was passed to.
   yield* sql`ALTER TABLE notifications ADD COLUMN taken_json TEXT`;
 });

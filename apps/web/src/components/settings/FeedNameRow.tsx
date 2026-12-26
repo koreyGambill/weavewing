@@ -1,6 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@weave/contracts";
 import { useState } from "react";
 
-import { feedNameFromText } from "../channels/feedListener";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { feedNameAtom, feedNameFromText } from "../channels/feedListener";
 import { Input } from "../ui/input";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
@@ -31,6 +35,9 @@ export function FeedNameRow() {
       description="A message in a feed with @ and this name is for you. A thread that listens to the feed can then take it. Small letters, digits and hyphens."
       serverScoped
       settingKeys={["feedName"]}
+      status={connectedEnvironments.map(({ environmentId }) => (
+        <SilentListeners key={environmentId} environmentId={environmentId} />
+      ))}
       resetAction={
         mixed || feedName !== "" ? (
           <SettingResetButton
@@ -60,5 +67,22 @@ export function FeedNameRow() {
         />
       }
     />
+  );
+}
+
+/** Says which listening threads hear nothing because their machine's owner has no name. */
+function SilentListeners({ environmentId }: { environmentId: EnvironmentId }) {
+  const tasks = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+  ).data?.tasks;
+  const feedName = useAtomValue(feedNameAtom(environmentId));
+  const silent = (tasks ?? []).filter(
+    ({ schedule }) => schedule.type === "event" && schedule.listen === "addressed",
+  );
+  if (feedName !== "" || silent.length === 0) return null;
+  return (
+    <span role="status" className="block text-warning-foreground">
+      Hears nothing without your name: {silent.map(({ title }) => title).join(", ")}
+    </span>
   );
 }

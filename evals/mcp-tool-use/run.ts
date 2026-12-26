@@ -14,8 +14,9 @@ import { automationRunPreface } from "../../apps/server/src/scheduledTasks/Autom
 import {
   channelPostsPromptSuffix,
   factFromChannelPost,
+  listenerPromptSuffix,
 } from "../../apps/server/src/scheduledTasks/EventTriggers.ts";
-import { feedListenerPrompt } from "@weave/shared/feedListenerPrompt";
+import { FEED_LISTENER_PROMPT } from "@weave/shared/feedListenerPrompt";
 import { ScheduledTaskId, ThreadQuestionSnoozeWake } from "@weave/contracts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -247,11 +248,13 @@ type Model = keyof typeof MODELS;
 /** GPT models replay a Codex capture through CLIProxyAPI, the rest a Claude Code capture. */
 /** What a channel-triggered run's prompt ends with, as the scheduled task service builds it. */
 function channelPostsEventText(event: NonNullable<McpToolUseCase["channelPosts"]>) {
+  const channelId = "00000000-0000-4000-8000-0000000000c1" as Contracts.ChannelId;
   const listed = event.posts.map((post, index) => {
-    const fact = factFromChannelPost(
-      {
+    const outside = post.postedThrough !== undefined;
+    const fact = factFromChannelPost({
+      post: {
         id: index + 1,
-        channelId: "00000000-0000-4000-8000-0000000000c1" as Contracts.ChannelId,
+        channelId,
         title: post.title,
         body: post.body ?? "",
         outcome: "none",
@@ -264,12 +267,21 @@ function channelPostsEventText(event: NonNullable<McpToolUseCase["channelPosts"]
           ? {}
           : { postedThrough: { kind: "feed-grant" as const, name: post.postedThrough } }),
       },
-      event.channel,
-    );
-    return event.listener === true ? { ...fact.post!, postId: index + 1 } : fact.post!;
+      channelName: event.channel,
+      ...(outside ? { outside: true as const } : {}),
+    });
+    return event.listener === true
+      ? {
+          ...fact.post!,
+          channelId,
+          postId: index + 1,
+          ...(outside ? { outside: true as const } : {}),
+        }
+      : fact.post!;
   });
-  const instructions = event.listener === true ? feedListenerPrompt(event.channel) : "";
-  return instructions + channelPostsPromptSuffix(listed, listed.length);
+  return event.listener === true
+    ? FEED_LISTENER_PROMPT + listenerPromptSuffix(listed, 0)
+    : channelPostsPromptSuffix(listed, listed.length);
 }
 
 const isCodex = (model: Model): model is Extract<Model, `gpt-${string}`> =>

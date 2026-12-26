@@ -135,6 +135,8 @@ export const Channel = Schema.Struct({
   unacknowledgedAttentionCount: Schema.optionalKey(NonNegativeInt),
   /** The listening thread waits for a person: this many messages reached it without one. */
   listenerPausedAfter: Schema.optionalKey(NonNegativeInt),
+  /** The thread that messages from outside this machine may wake here, if the owner allows it. */
+  listenerOutsideThreadId: Schema.optionalKey(ChannelThreadId),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
   postsRevision: Schema.optionalKey(NonNegativeInt),
   latestPostAt: Schema.NullOr(Timestamp),
@@ -339,6 +341,15 @@ export const ChannelDispatchInput = Schema.Union([
   }),
   Schema.Struct({ type: Schema.Literal("channel.delete"), channelId: ChannelId }),
   Schema.Struct({ type: Schema.Literal("channel.resume-listener"), channelId: ChannelId }),
+  /**
+   * Lets messages from outside this machine wake this listening thread, or null for none. It names
+   * the thread, so the permission ends when another one listens. Needs `access:write`.
+   */
+  Schema.Struct({
+    type: Schema.Literal("channel.set-listener-outside"),
+    channelId: ChannelId,
+    threadId: Schema.NullOr(ChannelThreadId),
+  }),
 ]);
 export type ChannelDispatchInput = typeof ChannelDispatchInput.Type;
 

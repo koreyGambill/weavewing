@@ -398,14 +398,15 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       );
     }
     // An agent answers by an explicit call; only the thread a post reached says where it went.
+    const [chart] = (yield* notifications.pageChannelByName("charts", { postId: 1 })).posts;
+    const chartsId = chart!.channelId;
     const answer = (args: Record<string, unknown>) =>
-      channelCall("weave_channel_answer", { name: "charts", postId: 1, ...args });
+      channelCall("weave_channel_answer", { channelId: chartsId, postId: 1, ...args });
     const answeredPost = yield* answer({ body: "The chart covers one week." });
     expect(answeredPost.isError).not.toBe(true);
     const passedTo = "notify-target";
     expect((yield* answer({ passedTo })).isError).toBe(true);
-    const charts = (yield* notifications.pageChannelByName("charts", { postId: 1 })).posts[0]!;
-    yield* notifications.markTaken(charts.channelId, [1], callerId);
+    yield* notifications.markTaken(chartsId, [1], callerId);
     expect((yield* answer({ passedTo })).isError).not.toBe(true);
     const [passed] = (yield* notifications.pageChannelByName("charts", { postId: 1 })).posts;
     expect(passed?.taken).toEqual({ threadId: callerId, passedTo });
@@ -413,7 +414,7 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       { author: { kind: "agent", id: callerId }, body: "The chart covers one week." },
     ]);
     expect(JSON.stringify((yield* answer({})).content)).toContain("Pass body, passedTo or both.");
-    const fromElsewhere = { name: "charts", postId: 1, body: "From elsewhere" };
+    const fromElsewhere = { channelId: chartsId, postId: 1, body: "From elsewhere" };
     for (const access of ["read-only", "full-access"] as const) {
       const outside = yield* Effect.flip(
         outsideCall(access, "weave_channel_answer", fromElsewhere),
@@ -432,6 +433,35 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     expect(JSON.stringify(linked.content)).toContain("answer in this environment's feeds");
     expect((yield* notifications.pageChannelByName("charts", { postId: 1 })).posts).toEqual([
       passed,
+    ]);
+
+    // Where a message came from is kept, whatever name its sender goes by.
+    const sql = yield* SqlClient.SqlClient;
+    const postAs = (title: string, caller: Partial<Invocation.McpInvocationScope>) =>
+      server
+        .callTool({ name: "weave_channel_post", arguments: { name: "origins", title } })
+        .pipe(
+          Effect.provideService(Invocation.McpInvocationContext, { ...scope(false), ...caller }),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const signIn = { sessionId: "s", label: "weave thread cli", access: "full-access" as const };
+    yield* postAs("Outside sign-in", { client: signIn });
+    yield* postAs("OAuth sign-in", { client: { ...signIn, postingIdentity: "oauth:local-cli" } });
+    yield* postAs("This machine's command line", {
+      client: { ...signIn, postingIdentity: "local-cli" },
+    });
+    yield* postAs("Thread here", scope(true));
+    yield* postAs("Linked machine's thread", scope(true, ThreadId.make("linked-full")));
+    expect(
+      yield* sql`SELECT title, json_extract(source_json, '$.outside') AS outside
+        FROM notifications WHERE channel_id = (SELECT id FROM channels WHERE slug = 'origins')
+        ORDER BY channel_sequence`,
+    ).toEqual([
+      { title: "Outside sign-in", outside: 1 },
+      { title: "OAuth sign-in", outside: 1 },
+      { title: "This machine's command line", outside: null },
+      { title: "Thread here", outside: null },
+      { title: "Linked machine's thread", outside: 1 },
     ]);
 
     const answersIn = (result: { readonly structuredContent?: unknown }) => {
@@ -579,10 +609,14 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
               Effect.succeed(
                 id === "missing"
                   ? null
-                  : id === "linked-work"
+                  : id === "linked-work" || id === "linked-full"
                     ? {
                         ...liveThreadShell(id),
-                        linkOrigin: { sessionId: "peer-session", label: "Laptop", access: "auto" },
+                        linkOrigin: {
+                          sessionId: "peer-session",
+                          label: "Laptop",
+                          access: id === "linked-work" ? "auto" : "full-access",
+                        },
                       }
                     : liveThreadShell(id),
               ),

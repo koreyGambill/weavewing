@@ -385,9 +385,9 @@ const ChannelPostTool = Tool.make("weave_channel_post", {
 
 const ChannelAnswerTool = Tool.make("weave_channel_answer", {
   description:
-    "Answer a feed post by its number, as this thread. Everyone who reads the feed sees the answer. When you passed a post you listened for to another thread, name that thread in passedTo.",
+    "Answer a feed post by its channelId and postId, as this thread. Everyone who reads the feed sees the answer. When you passed a post you listened for to another thread, name that thread in passedTo.",
   parameters: Schema.Struct({
-    name: channelName,
+    channelId: ChannelPost.fields.channelId,
     postId: ChannelPost.fields.id,
     body: Schema.optionalKey(ChannelReplyBody),
     passedTo: Schema.optionalKey(ThreadId),

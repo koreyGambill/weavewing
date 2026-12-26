@@ -7,12 +7,18 @@ import { useThreadShell } from "../../state/entities";
 import { ThreadPicker } from "../ThreadPicker";
 import { ThreadTitle } from "../ThreadTitle";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import type { FeedListen } from "./feedListener";
 
-export type ListenerDraft = { readonly threadId: ThreadId; readonly listen: FeedListen };
+export type ListenerDraft = {
+  readonly threadId: ThreadId;
+  readonly listen: FeedListen;
+  /** Messages from outside this machine may wake it. */
+  readonly outside: boolean;
+};
 
 /** Chooses the one thread that listens to a feed, and what it hears. */
 export function ChannelListener({
@@ -22,6 +28,7 @@ export function ChannelListener({
   nameDraft,
   nameInvalid,
   disabled,
+  canAllowOutside,
   onChange,
   onNameChange,
 }: {
@@ -32,6 +39,8 @@ export function ChannelListener({
   nameDraft: string;
   nameInvalid: boolean;
   disabled: boolean;
+  /** Only the machine's owner decides who outside it may wake a thread. */
+  canAllowOutside: boolean;
   onChange: (next: ListenerDraft | null) => void;
   onNameChange: (name: string) => void;
 }) {
@@ -105,6 +114,9 @@ export function ChannelListener({
       )}
       {value?.listen === "addressed" && feedName === "" ? (
         <div className="grid gap-1">
+          <p role="status" className="text-xs text-warning-foreground">
+            Without your name this thread hears nothing.
+          </p>
           <label htmlFor={nameId}>Your name in feeds</label>
           <Input
             id={nameId}
@@ -119,6 +131,25 @@ export function ChannelListener({
           />
           <p className="text-xs text-muted-foreground">
             Small letters, digits and hyphens. It counts in every feed on this machine.
+          </p>
+        </div>
+      ) : null}
+      {value ? (
+        <div className="grid gap-1">
+          <label className="flex items-center gap-2">
+            <Checkbox
+              checked={value.outside}
+              disabled={disabled || !canAllowOutside}
+              aria-describedby={`${nameId}-outside`}
+              onCheckedChange={(outside) => onChange({ ...value, outside })}
+            />
+            Let messages from outside wake it
+          </label>
+          <p id={`${nameId}-outside`} className="text-xs text-muted-foreground">
+            Outside means other people’s sign-ins and other computers. They could then start work in
+            this thread, and it can do there whatever its permissions allow, such as run commands,
+            change files or answer with private details.
+            {canAllowOutside ? "" : " Only this machine’s owner can change this."}
           </p>
         </div>
       ) : null}
@@ -137,7 +168,7 @@ export function ChannelListener({
               }
               onSelect={(threadId) => {
                 setPicking(false);
-                onChange({ threadId, listen: "addressed" });
+                onChange({ threadId, listen: "addressed", outside: false });
               }}
             />
           </DialogPopup>

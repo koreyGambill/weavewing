@@ -1,3 +1,4 @@
+import { dropChannelWake, nextChannelWake } from "../notifications/ChannelWakes.ts";
 import * as NotificationService from "../notifications/NotificationService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { checkinFingerprint, pinGitWake, wakeReason } from "./WakeState.ts";
@@ -848,21 +849,10 @@ export const layer = Layer.effect(
       fact: EventTriggers.EventFact,
     ) {
       const candidates = yield* eventCandidates(fact.kind);
-      const { channelId } = fact;
-      const paused = channelId !== undefined && (yield* notifications.listenerPaused(channelId));
-      const moved = yield* EventTriggers.recordEventFact(
-        fact,
-        candidates,
-        yield* localNow,
-        paused,
-      ).pipe(withSql);
-      if (moved.length > 0) yield* notifyChanged;
-      const heard = candidates.some(
-        (task) => task.schedule.listen !== undefined && moved.includes(task.id),
+      const moved = yield* EventTriggers.recordEventFact(fact, candidates, yield* localNow).pipe(
+        withSql,
       );
-      if (channelId !== undefined && heard && !paused && fact.message?.byPerson === false) {
-        yield* notifications.countListenerMessage(channelId);
-      }
+      if (moved.length > 0) yield* notifyChanged;
     });
 
     // Untraced: runs for every reactor event; a matched fact gets its own span in handleEventFact.
@@ -920,31 +910,53 @@ export const layer = Layer.effect(
         Stream.runDrain,
       ),
     );
-    // Subscribed now, so posts committed before the fork starts still queue their runs.
-    const channelPosts = yield* notifications.subscribePosts();
-    yield* forkParked(
-      Stream.runForEach(channelPosts, (news) =>
-        ("resumedChannelId" in news
-          ? localNow.pipe(
-              Effect.flatMap((now) =>
-                EventTriggers.releaseKeptMessages(news.resumedChannelId, now).pipe(withSql),
-              ),
-              Effect.flatMap((released) => (released ? notifyChanged : Effect.void)),
-            )
-          : serverSettings.getSettings.pipe(
-              Effect.flatMap(({ feedName }) =>
-                handleEventFact(
-                  EventTriggers.factFromChannelPost(news.post, news.channelName, {
-                    repeat: news.repeat,
-                    answer: news.answer,
-                    feedName,
-                  }),
-                ),
-              ),
-            )
+    /** Queues the runs of every stored channel message, oldest first. */
+    const hearChannelWakes = Effect.fn("ScheduledTaskService.hearChannelWakes")(function* () {
+      for (;;) {
+        const next = yield* nextChannelWake().pipe(withSql);
+        if (next === null) return;
+        if (next.wake === null) {
+          yield* Effect.logWarning("Skipping an unreadable channel message for automations", {
+            wakeId: next.id,
+          });
+        }
+        const { feedName } = yield* serverSettings.getSettings;
+        const { moved, paused } = yield* EventTriggers.recordChannelWake(
+          next,
+          yield* eventCandidates("channel_post"),
+          feedName,
+          yield* localNow,
         ).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Could not record a channel post for automations", { cause }),
+          withSql,
+          // A message that breaks the scheduler would break it again after every restart.
+          Effect.catchDefect((defect) =>
+            Effect.logError("Dropping a channel message that automations cannot read", {
+              wakeId: next.id,
+              defect,
+            }).pipe(
+              Effect.andThen(dropChannelWake(next.id).pipe(withSql)),
+              Effect.as({ moved: false, paused: false }),
+            ),
+          ),
+        );
+        if (moved) yield* notifyChanged;
+        if (paused) yield* notifications.publishChannels();
+      }
+    });
+    // Subscribed now, so a message stored before the fork starts is still heard. The first pass
+    // hears what was stored while the server was down.
+    const channelWakes = yield* notifications.subscribeWakes();
+    yield* forkParked(
+      Stream.concat(Stream.succeed({ tasksChanged: false }), channelWakes).pipe(
+        Stream.runForEach(({ tasksChanged }) =>
+          hearChannelWakes().pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("Could not record a channel message for automations; retrying", {
+                cause,
+              }),
+            ),
+            Effect.retry(REACTOR_RETRY),
+            Effect.andThen(tasksChanged ? notifyChanged : Effect.void),
           ),
         ),
       ),
@@ -1534,6 +1546,9 @@ export const layer = Layer.effect(
                 scheduledTaskMaxRunsPerHour(active) ?? DEFAULT_EVENT_MAX_RUNS_PER_HOUR,
                 startedAtIso,
                 active.disabledThreadIds ?? [],
+                eventSchedule.listen === undefined || eventSchedule.channelId === undefined
+                  ? undefined
+                  : { channelId: eventSchedule.channelId, threadId: active.threadId },
               ).pipe(
                 withSql,
                 Effect.mapError((cause) =>
@@ -3113,7 +3128,9 @@ export const layer = Layer.effect(
           ),
         );
       }
-      if (!scheduleUnchanged) yield* resetListeners([existingTask?.schedule, schedule]);
+      if (!scheduleUnchanged || existingTask?.threadId !== threadId) {
+        yield* resetListeners(existingTask, { schedule, threadId });
+      }
       yield* notifyChanged;
       return { task: (yield* findTask(id)) ?? task };
     });
@@ -3269,18 +3286,22 @@ export const layer = Layer.effect(
       );
 
     /** A listener that was added, changed or removed starts its feed's message count over. */
-    const resetListeners = (schedules: ReadonlyArray<ScheduledTask["schedule"] | undefined>) =>
-      Effect.forEach(
-        new Set(
-          schedules.flatMap((schedule) =>
-            schedule?.type === "event" && schedule.listen !== undefined && schedule.channelId
-              ? [schedule.channelId]
-              : [],
-          ),
-        ),
-        (channelId) => notifications.resetListener(channelId).pipe(Effect.ignore),
-        { discard: true },
-      );
+    const resetListeners = Effect.fnUntraced(function* (
+      before: Pick<ScheduledTask, "schedule"> | null,
+      after: Pick<ScheduledTask, "schedule" | "threadId"> | null,
+    ) {
+      const listensTo = (task: Pick<ScheduledTask, "schedule"> | null) =>
+        task?.schedule.type === "event" && task.schedule.listen !== undefined
+          ? task.schedule.channelId
+          : undefined;
+      const now = listensTo(after);
+      for (const channelId of new Set([listensTo(before), now])) {
+        if (channelId === undefined) continue;
+        yield* notifications
+          .resetListener(channelId, channelId === now ? (after?.threadId ?? null) : null)
+          .pipe(Effect.ignore);
+      }
+    });
 
     const deleteTask: ScheduledTaskService["Service"]["delete"] = Effect.fn(
       "ScheduledTaskService.delete",
@@ -3310,7 +3331,7 @@ export const layer = Layer.effect(
           ),
         );
       yield* forgetWebhookTask(input.id);
-      yield* resetListeners([removed?.schedule]);
+      yield* resetListeners(removed, null);
       yield* notifyChanged;
       const message =
         deleted.messageJson === null

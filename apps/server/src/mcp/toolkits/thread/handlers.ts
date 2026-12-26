@@ -234,6 +234,18 @@ const storePostPage = Effect.fn("ThreadHandlers.storePostPage")(function* (
 });
 
 /** Posts as the caller; a Post-to-feeds client's post stays within its grant. */
+/**
+ * Whether a post comes from outside this machine: through any sign-in but the machine's own
+ * command line, or from a thread that a linked machine started.
+ */
+const postsFromOutside = Effect.fnUntraced(function* (
+  scope: McpInvocationContext.McpInvocationScope,
+) {
+  if (scope.thread === undefined)
+    return scope.client?.postingIdentity !== McpInvocationContext.LOCAL_CLI_IDENTITY;
+  return callerLinkOrigin(yield* readCaller()) !== undefined;
+});
+
 export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function* ({
   html,
   ...post
@@ -248,6 +260,7 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
           id: caller.client?.label.trim().slice(0, 256) || "MCP client",
         }
       : { kind: "agent" as const, id: caller.thread.threadId };
+  const outside = yield* postsFromOutside(caller);
   const limits = yield* Effect.serviceOption(AutomationLimits.AutomationLimits);
   const suppressNotification =
     caller.thread !== undefined &&
@@ -257,6 +270,7 @@ export const postToChannel = Effect.fn("ThreadHandlers.postToChannel")(function*
     notifications
       .postChannel(post, author, {
         suppressNotification,
+        outside,
         ...(page === undefined ? {} : { page }),
         ...(caller.client === undefined
           ? {}
@@ -383,7 +397,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   weave_channel_post: McpToolAccess.postsToFeeds(postToChannel),
   // Only this environment's own threads answer, never an outside client or a linked one's work.
-  weave_channel_answer: McpToolAccess.actsAsCaller(({ name, postId, body, passedTo }) =>
+  weave_channel_answer: McpToolAccess.actsAsCaller(({ channelId, postId, body, passedTo }) =>
     Effect.gen(function* () {
       const context = yield* readCaller();
       yield* assertNotLinked(context, "answer in this environment's feeds");
@@ -397,7 +411,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       if (passedTo !== undefined) yield* readThread(passedTo, []);
       const notifications = yield* NotificationService.NotificationService;
       return yield* notifications
-        .answerPost({ name, postId, body, passedTo }, thread.threadId)
+        .answerPost(
+          {
+            channelId,
+            postId,
+            body,
+            passedTo,
+            outside: callerLinkOrigin(context) !== undefined,
+          },
+          thread.threadId,
+        )
         .pipe(Effect.mapError(channelFailure));
     }),
   ),

@@ -37,6 +37,8 @@ export const NotificationSource = Schema.Union([
     authorId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
     /** A Post-to-feeds grant posted it; `authorId` is the name the grant was issued under. */
     postedThrough: Schema.optionalKey(Schema.Literal("feed-grant")),
+    /** An outside sign-in or work from another machine wrote it. */
+    outside: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     kind: Schema.Literal("automation"),
