@@ -782,7 +782,7 @@ export const McpToolUseCase = Schema.Struct({
         priority: Contracts.ChatReplayPriority,
         items: Schema.Array(
           Schema.Struct({
-            kind: Schema.Literals(["user_message", "assistant_message"]),
+            kind: Schema.Literals(["user_message", "assistant_message", "declined_request"]),
             text: Schema.String,
             runId: Schema.String,
           }),
@@ -797,7 +797,13 @@ export const McpToolUseCase = Schema.Struct({
         items: Schema.Array(
           Schema.Struct({
             itemId: Schema.String,
-            kind: Schema.Literals(["user_message", "assistant_message", "command_execution"]),
+            /** A `declined_request` is a command the user declined on its approval card. */
+            kind: Schema.Literals([
+              "user_message",
+              "assistant_message",
+              "command_execution",
+              "declined_request",
+            ]),
             text: Schema.String,
             command: Schema.optional(Schema.String),
             exitCode: Schema.optional(Schema.Int),
@@ -1924,6 +1930,16 @@ const historyTurnItem = (
         input: item.command ?? "bash",
         output: item.text,
         ...(item.exitCode === undefined ? {} : { exitCode: item.exitCode }),
+      };
+    case "declined_request":
+      return {
+        ...base,
+        status: "cancelled" as const,
+        type: "approval_request" as const,
+        requestId: Contracts.RuntimeRequestId.make(`request:${item.itemId}`),
+        requestKind: "command" as const,
+        prompt: item.text,
+        declinedByUser: true,
       };
   }
 };
