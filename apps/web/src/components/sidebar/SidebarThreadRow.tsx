@@ -1443,7 +1443,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {arcNames}
       {labels ? <span className="min-w-0 flex-1 basis-14 truncate">{labels}</span> : null}
       {props.environmentDistinction ? (
-        <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
+        <>
+          <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
+          {/* This line is there anyway, so the title keeps its room. */}
+          {props.environmentSilentFor !== null ? (
+            <span className="shrink-0">No answer for {props.environmentSilentFor}</span>
+          ) : null}
+        </>
       ) : null}
       {compact ? null : (
         <>
@@ -1596,7 +1602,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     </TooltipTrigger>
                     <TooltipPopup side="top">Woke. Dismiss this mark</TooltipPopup>
                   </Tooltip>
-                ) : props.environmentSilentFor !== null ? (
+                ) : props.environmentSilentFor !== null && !props.environmentDistinction ? (
                   // In the time's place, so the row keeps its height; its age says little by now.
                   <span className="@max-[11rem]/thread-list:hidden">
                     No answer for {props.environmentSilentFor}
