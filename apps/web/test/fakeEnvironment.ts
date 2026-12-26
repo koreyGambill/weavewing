@@ -253,6 +253,8 @@ export interface FakeThread {
       | "latestRunCompletedAt"
     >
   >;
+  /** Set on a thread deleted earlier, which the server still serves. */
+  readonly deletedAt?: OrchestrationV2ThreadProjection["thread"]["deletedAt"];
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a delegated subagent child of that thread. */
@@ -423,7 +425,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledOverride: shell.settledOverride,
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
-      deletedAt: null,
+      deletedAt: thread.deletedAt ?? null,
     },
     runs: [...thread.runs],
     attempts: [...(thread.attempts ?? [])],
