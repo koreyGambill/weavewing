@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentId } from "@weave/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -366,6 +367,110 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       yield* TestClock.adjust(Duration.days(1));
       yield* Fiber.join(watcher);
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  it.effect(
+    "ends a live connection's wait when another process revokes its session in the database",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "weave-session-revoke-" });
+        const database = () => SqlitePersistence.layerFromPath(`${directory}/state.sqlite`);
+        // The server and the CLI are two processes: each opens the file and has its own notices.
+        const server = yield* Layer.build(
+          SessionStore.layer.pipe(
+            Layer.provide(database()),
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(layerServerEnvironment(EnvironmentId.make("test-environment"))),
+            Layer.provide(layerServerConfig()),
+          ),
+        );
+        const cli = yield* Layer.build(AuthSessions.layer.pipe(Layer.provide(database())));
+        const sessions = Context.get(server, SessionStore.SessionStore);
+        const issued = yield* sessions.issue({ subject: "owner" });
+        const other = yield* sessions.issue({ subject: "owner" });
+        const last = yield* sessions.issue({ subject: "owner" });
+        const changes = yield* sessions.streamChanges.pipe(
+          Stream.toQueue({ capacity: "unbounded" }),
+        );
+        const otherEnded = yield* Deferred.make<void>();
+        yield* sessions
+          .awaitInvalidation(other.sessionId)
+          .pipe(
+            Effect.andThen(Deferred.succeed(otherEnded, undefined)),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        const watcher = yield* sessions
+          .awaitInvalidation(issued.sessionId)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+
+        expect(
+          yield* Context.get(cli, AuthSessions.AuthSessionRepository).revoke({
+            sessionId: issued.sessionId,
+            revokedAt: yield* DateTime.now,
+          }),
+        ).toBe(true);
+        yield* TestClock.adjust(SessionStore.EXTERNAL_REVOCATION_CHECK_INTERVAL);
+
+        yield* Fiber.join(watcher);
+        // Session lists hear of it too, once, however many checks see the row afterwards.
+        expect(yield* Queue.take(changes)).toEqual({
+          type: "clientRemoved",
+          sessionId: issued.sessionId,
+        });
+        yield* TestClock.adjust(SessionStore.EXTERNAL_REVOCATION_CHECK_INTERVAL);
+        yield* sessions.revoke(other.sessionId);
+        expect(yield* Queue.take(changes)).toEqual({
+          type: "clientRemoved",
+          sessionId: other.sessionId,
+        });
+        yield* Deferred.await(otherEnded);
+        // The next check finds that row in the database and does not announce it a second time:
+        // the next notice is the next revoke.
+        yield* TestClock.adjust(SessionStore.EXTERNAL_REVOCATION_CHECK_INTERVAL);
+        yield* sessions.revoke(last.sessionId);
+        expect(yield* Queue.take(changes)).toEqual({
+          type: "clientRemoved",
+          sessionId: last.sessionId,
+        });
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, TestClock.layer()))),
+  );
+
+  it.effect("still ends the wait for a revoke made while its checks were failing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "weave-session-revoke-" });
+      const database = () => SqlitePersistence.layerFromPath(`${directory}/state.sqlite`);
+      const server = yield* Layer.build(
+        SessionStore.layer.pipe(
+          Layer.provide(database()),
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(layerServerEnvironment(EnvironmentId.make("test-environment"))),
+          Layer.provide(layerServerConfig()),
+        ),
+      );
+      const cli = yield* Layer.build(AuthSessions.layer.pipe(Layer.provideMerge(database())));
+      const cliSql = Context.get(cli, SqlClient.SqlClient);
+      const sessions = Context.get(server, SessionStore.SessionStore);
+      const issued = yield* sessions.issue({ subject: "owner" });
+      const changes = yield* sessions.streamChanges.pipe(Stream.toQueue({ capacity: "unbounded" }));
+
+      yield* Context.get(cli, AuthSessions.AuthSessionRepository).revoke({
+        sessionId: issued.sessionId,
+        revokedAt: yield* DateTime.now,
+      });
+      // With the table out of reach every check fails, for far longer than one check looks back.
+      yield* cliSql`ALTER TABLE auth_sessions RENAME TO auth_sessions_away`;
+      yield* TestClock.adjust(Duration.minutes(5));
+      expect(yield* Queue.size(changes)).toBe(0);
+      yield* cliSql`ALTER TABLE auth_sessions_away RENAME TO auth_sessions`;
+      yield* TestClock.adjust(SessionStore.EXTERNAL_REVOCATION_CHECK_INTERVAL);
+
+      expect(yield* Queue.take(changes)).toEqual({
+        type: "clientRemoved",
+        sessionId: issued.sessionId,
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, TestClock.layer()))),
   );
 
   it.effect("expires a connected session at its credential deadline", () =>

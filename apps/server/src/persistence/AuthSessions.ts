@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import type * as DateTime from "effect/DateTime";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -169,6 +170,10 @@ export class AuthSessionRepository extends Context.Service<
     readonly revokeByProofKey: (
       input: RevokeAuthSessionsByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
+    /** Sessions revoked at or after `since`, by any process that shares the database. */
+    readonly listRevokedSince: (input: {
+      readonly since: DateTime.Utc;
+    }) => Effect.Effect<ReadonlyArray<AuthSessionId>, AuthSessionRepositoryError>;
   }
 >()("weave/persistence/AuthSessions/AuthSessionRepository") {}
 
@@ -457,6 +462,17 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  const revokedSinceRows = SqlSchema.findAll({
+    Request: Schema.Struct({ since: Schema.DateTimeUtcFromString }),
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ since }) =>
+      sql`
+        SELECT session_id AS "sessionId"
+        FROM auth_sessions
+        WHERE revoked_at >= ${since}
+      `,
+  });
+
   const revokeOtherSessionRows = SqlSchema.findAll({
     Request: RevokeOtherAuthSessionsInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
@@ -653,7 +669,19 @@ export const make = Effect.gen(function* () {
       Effect.map((rows) => rows.map((row) => row.sessionId)),
     );
 
+  const listRevokedSince: AuthSessionRepository["Service"]["listRevokedSince"] = (input) =>
+    revokedSinceRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.listRevokedSince:query",
+          "AuthSessionRepository.listRevokedSince:decodeRows",
+        ),
+      ),
+      Effect.map((rows) => rows.map((row) => row.sessionId)),
+    );
+
   return {
+    listRevokedSince,
     create,
     createReplacingActive,
     createIfAbsent,
