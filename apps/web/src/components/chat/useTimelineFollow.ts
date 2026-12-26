@@ -344,6 +344,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       scrollToEndStable();
       return;
     }
+    if (navigation.source === "key" && navigation.pageStep) {
+      navigation.pageStep.take();
+      onComposerPageScrollKeyDownStable(navigation.pageStep.key);
+      return;
+    }
     const awayFromEnd = () => resolveTimelineIsAtEnd(legendListRef.current?.getState()) === false;
     const releases = navigationReleasesFollow(navigation, {
       contentScrollsUp: timelineRealContentOverflowsViewport,
@@ -370,8 +375,16 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       onScrollStart: handlePageScrollStart,
     });
     pageScrollControllerRef.current = controller;
+    const releasePageKey = (event: KeyboardEvent) => {
+      if (event.key === " " || event.key === "PageUp" || event.key === "PageDown")
+        controller.releaseActiveKey();
+    };
+    window.addEventListener("keyup", releasePageKey, true);
+    window.addEventListener("blur", controller.releaseActiveKey);
     return () => {
       unsubscribe();
+      window.removeEventListener("keyup", releasePageKey, true);
+      window.removeEventListener("blur", controller.releaseActiveKey);
       controller.dispose();
       if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
       if (viewportRef.current === viewport) viewportRef.current = null;

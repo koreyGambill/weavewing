@@ -6,8 +6,7 @@ import { useState, type ReactNode } from "react";
 
 import { openInitiative } from "../components/initiative/openInitiative";
 import { useGroupProjection, useInitiativesEnabled } from "../components/initiative/state";
-import { openWaitingTile } from "../components/questions/openThreadQuestions";
-import { revealQuestionInChat } from "../components/questions/questionReveal";
+import { openQuestionCard } from "../components/questions/openThreadQuestions";
 import { useBriefWorkspace } from "../state/useBriefWorkspace";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
 import { threadTickets } from "../threadTickets";
@@ -185,11 +184,7 @@ function SourceList({ threadRef }: { threadRef: ScopedThreadRef }) {
             const goal = linked.find((group) => group.id === question.targetGroupId);
             return (
               <li key={original.id}>
-                <SourceName
-                  onOpen={() =>
-                    revealQuestionInChat(key, original.id, () => openWaitingTile(threadRef))
-                  }
-                >
+                <SourceName onOpen={() => openQuestionCard(threadRef, original.id)}>
                   {original.id} · {question.prompt}
                 </SourceName>
                 <p className="text-muted-foreground">

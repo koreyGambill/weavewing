@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  firstStartThread,
   isFirstRunWorkspaceProvenanceAuthoritative,
   isFreshFirstRunWorkspace,
   resolveFirstRunDecision,
@@ -239,5 +240,20 @@ describe("isFreshFirstRunWorkspace", () => {
         ],
       }),
     ).toBe(false);
+  });
+});
+
+describe("firstStartThread", () => {
+  it("ends setup in the thread this start made, never in one it found", () => {
+    const environment = { environmentId: primaryEnvironmentId } as never;
+    const bootstrapThreadId = bootstrapThread.id as never;
+    expect(
+      firstStartThread({ environment, bootstrapThreadId, bootstrapThreadCreated: true }),
+    ).toEqual({ environmentId: primaryEnvironmentId, threadId: bootstrapThread.id });
+    expect(
+      firstStartThread({ environment, bootstrapThreadId, bootstrapThreadCreated: false }),
+    ).toBeNull();
+    expect(firstStartThread({ environment })).toBeNull();
+    expect(firstStartThread(null)).toBeNull();
   });
 });

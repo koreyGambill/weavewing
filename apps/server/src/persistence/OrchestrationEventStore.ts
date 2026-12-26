@@ -87,6 +87,8 @@ export class OrchestrationEventStore extends Context.Service<
     }) => Effect.Effect<
       {
         readonly eventCount: number;
+        /** Includes legacy and non-shell rows that share the same sequence. */
+        readonly retainedSequenceCount: number;
         readonly rawPayloadBytes: number;
       },
       OrchestrationEventStoreError
@@ -635,26 +637,31 @@ const makeEventStore = Effect.gen(function* () {
       })),
     );
 
-  const getReplayStats: OrchestrationEventStore["Service"]["getReplayStats"] = (input) =>
-    sql<{ readonly eventCount: number; readonly rawPayloadBytes: number }>`
+  const getReplayStats: OrchestrationEventStore["Service"]["getReplayStats"] = (input) => {
+    const isReplayRow = sql`(aggregate_kind = 'project' OR (application_event_version = 2 AND aggregate_kind = 'thread'))`;
+    return sql<{
+      readonly eventCount: number;
+      readonly retainedSequenceCount: number;
+      readonly rawPayloadBytes: number;
+    }>`
       SELECT
-        COUNT(*) AS "eventCount",
-        COALESCE(SUM(octet_length(${restoredPayloadJson})), 0) AS "rawPayloadBytes"
-      FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
+        COUNT(*) AS "retainedSequenceCount",
+        COUNT(CASE WHEN ${isReplayRow} THEN 1 END) AS "eventCount",
+        COALESCE(SUM(CASE WHEN ${isReplayRow} THEN octet_length(${restoredPayloadJson}) END), 0)
+          AS "rawPayloadBytes"
+      FROM orchestration_events
       WHERE sequence > ${input.afterSequence}
         AND sequence <= ${input.throughSequence}
-        AND (
-          aggregate_kind = 'project'
-          OR (application_event_version = 2 AND aggregate_kind = 'thread')
-        )
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.getReplayStats:query")),
       Effect.map((rows) => ({
         eventCount: rows[0]?.eventCount ?? 0,
+        retainedSequenceCount: rows[0]?.retainedSequenceCount ?? 0,
         rawPayloadBytes: rows[0]?.rawPayloadBytes ?? 0,
       })),
     );
+  };
 
   const latestAgentSequence: OrchestrationEventStore["Service"]["latestAgentSequence"] = (
     threadId,

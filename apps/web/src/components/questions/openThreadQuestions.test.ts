@@ -13,7 +13,14 @@ import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { getTileGroups } from "../../threadTileLayout";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { openThreadInstructions } from "../decisions/decisionReveal";
-import { openThreadQuestions, openWaitingTile, openWaitingTool } from "./openThreadQuestions";
+import * as entities from "../../state/entities";
+import {
+  openQuestionCard,
+  openThreadQuestions,
+  openWaitingTile,
+  openWaitingTool,
+} from "./openThreadQuestions";
+import { servePendingQuestionReveal, subscribeQuestionReveal } from "./questionReveal";
 import { useWaitingToolStore } from "./waitingToolState";
 
 it("opens Waiting as a tile on the thread's first question", () => {
@@ -40,6 +47,49 @@ it("opens Waiting as a tile on Answers with no question held open", () => {
     openKey: null,
     focusThreadKey: null,
   });
+});
+
+it("opens the very question a link names, waiting or not, and never searches the chat", () => {
+  const thread = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("long-thread"));
+  const key = scopedThreadKey(thread);
+  const item = (id: string, ref: string, state: string) => ({
+    kind: "question",
+    key: id,
+    ref,
+    state,
+  });
+  using _shell = vi.spyOn(entities, "readThreadShell").mockReturnValue({
+    waiting: [item("Q9", "Q2", "open"), item("Q3", "Q3", "deferred")],
+  } as unknown as ReturnType<typeof entities.readThreadShell>);
+  const searches: boolean[] = [];
+  const unsubscribe = subscribeQuestionReveal(key, (_target, _notFound, search) => {
+    searches.push(search);
+    return false;
+  });
+  for (const [name, id] of [
+    ["Q2", "Q9"],
+    ["Q3", "Q3"],
+    ["Q1", "Q1"],
+  ] as const) {
+    openQuestionCard(thread, name);
+    expect(useWaitingToolStore.getState()).toMatchObject({
+      tab: "questions",
+      openKey: `${key}:questions:${id}`,
+      openChoice: { questionId: id, thread },
+      focusThreadKey: null,
+    });
+  }
+  unsubscribe();
+  expect(searches).toEqual([false, false, false]);
+});
+
+it("asks an arriving thread's chat for the card before it opens Questions", () => {
+  const thread = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("arriving"));
+  useWaitingToolStore.setState({ openKey: null });
+  openQuestionCard(thread, "Q4", true);
+  expect(useWaitingToolStore.getState().openKey).toBeNull();
+  expect(servePendingQuestionReveal(scopedThreadKey(thread), () => false)).toBe(false);
+  expect(useWaitingToolStore.getState().openKey).toBe(`${scopedThreadKey(thread)}:questions:Q4`);
 });
 
 const ref = (id: string) => scopeThreadRef("env-1" as EnvironmentId, ThreadId.make(id));

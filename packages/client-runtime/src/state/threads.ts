@@ -193,7 +193,10 @@ function matchesThreadSnapshot(
   );
 }
 
-function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
+function cachedThreadState({
+  loaded: _loaded,
+  ...value
+}: EnvironmentThreadState): EnvironmentThreadState {
   return {
     ...value,
     status:
@@ -462,6 +465,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         error: previous.error,
         history,
         sequence,
+        // Only a snapshot brings its history along.
+        ...(options === undefined ? {} : { loaded: "snapshot" as const }),
       };
     });
     // Active projections can update many times per second and retain large tool
@@ -645,6 +650,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ? {
               ...current,
               status: "live" as const,
+              loaded: current.loaded ?? ("resumed" as const),
               error: Option.none(),
               data:
                 item.trackedAsks === undefined
@@ -1034,7 +1040,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           return yield* Effect.never;
         }
 
-        const config = yield* Effect.option(session.initialConfig);
+        // Only a thread without a saved copy depends on what the server supports.
+        const config = Option.isSome(current.data)
+          ? Option.none()
+          : yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
         const changesOnlyTracking =
           requestedTrackedAnswers !== undefined &&
@@ -1156,6 +1165,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
+        beforeConfig: SubscriptionRef.get(state).pipe(
+          Effect.map(({ data }) => Option.isSome(data)),
+        ),
         resubscribe: Stream.merge(
           Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
           trackedAnswerVisibilityChanges,

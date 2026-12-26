@@ -241,6 +241,7 @@ async function renderOpenSheet(
   onOpenChange: (open: boolean) => void = () => {},
   renderQuestionQueue?: ComponentProps<typeof ThreadWaitingStrip>["renderQuestionQueue"],
   renderQuestion?: ComponentProps<typeof ThreadWaitingStrip>["renderQuestion"],
+  openTaskId: string | null = null,
 ) {
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -250,6 +251,7 @@ async function renderOpenSheet(
         <ThreadWaitingStrip
           threadRef={threadRef}
           open={open}
+          openTaskId={openTaskId}
           workspaceRoot={null}
           onOpenChange={onOpenChange}
           {...(renderQuestionQueue === undefined ? {} : { renderQuestionQueue })}
@@ -552,6 +554,16 @@ describe("the controls above the composer", () => {
     } finally {
       await unmount();
     }
+  });
+
+  it("opens on the one task it is asked for, and on none once that is gone", async () => {
+    everyKind();
+    const asked = await renderOpenSheet(true, undefined, undefined, undefined, "T1");
+    expect(sheet(asked.container)?.textContent).toContain("Task card T1");
+    await asked.unmount();
+    const gone = await renderOpenSheet(true, undefined, undefined, undefined, "T9");
+    expect(sheet(gone.container)?.textContent).not.toContain("Task card");
+    await gone.unmount();
   });
 
   it("lists closed tasks in Collaboration's history, not in the Tasks sheet", async () => {

@@ -1786,6 +1786,48 @@ describe("deriveMessagesTimelineRows", () => {
     expect(foldRow?.runId).toBe("turn-1");
     expect(foldRow?.expanded).toBe(false);
     expect(foldRow?.label).toBe("Worked for 22s");
+
+    // The wait for an approval is not work, so the time is only called the total.
+    const waited = timelineEntries.map((entry) =>
+      entry.kind === "work"
+        ? {
+            ...entry,
+            entry: {
+              ...entry.entry,
+              projectedItem: {
+                item: { type: "approval_request", requestId: "request-1" },
+              } as never,
+            },
+          }
+        : entry,
+    );
+    const label = (rows: ReturnType<typeof deriveMessagesTimelineRows>) =>
+      rows.find((row) => row.kind === "turn-fold")?.label;
+    expect(
+      label(
+        deriveMessagesTimelineRows({
+          timelineEntries: waited,
+          isWorking: false,
+          activeTurnStartedAt: null,
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+        }),
+      ),
+    ).toBe("Worked, 22s in total");
+    for (const [entries, waitedForUser] of [
+      [waited, true],
+      [timelineEntries, undefined],
+    ] as const)
+      expect(
+        deriveMessagesTimelineRows({
+          timelineEntries: entries.slice(0, 3),
+          isWorking: true,
+          runningRunId: "turn-1" as never,
+          activeTurnStartedAt: "2026-01-01T00:00:00Z",
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+        }).find((row) => row.kind === "working")?.waitedForUser,
+      ).toBe(waitedForUser);
     expect(collapsedRows.map((row) => row.id)).toEqual([
       "user-entry",
       "turn-fold:turn-1",

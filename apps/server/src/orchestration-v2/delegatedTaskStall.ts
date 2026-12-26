@@ -1,9 +1,12 @@
 import {
   isOrchestrationV2WorkActive,
+  MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2NotificationSource,
   type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type RunId,
   type ThreadId,
 } from "@weave/contracts";
 import { reportLabel } from "@weave/provider-core/server/notification";
@@ -18,6 +21,18 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 export type DelegatedTaskStall = NonNullable<
   Extract<OrchestrationV2NotificationSource, { readonly kind: "delegated_task" }>["stall"]
 >;
+
+/** A report that a job or a newer turn holds back this long goes to the lead as it is. */
+export const HELD_REPORT_LIMIT_MS = 15 * 60_000;
+
+/** Whether a request waits for the user, which can take any time. Codex keeps such a run `running`. */
+export const waitsForUser = (request: OrchestrationV2RuntimeRequest) =>
+  (request.kind === "user_input" && request.status === "pending") ||
+  waitingApprovals([request]).length > 0;
+
+/** The message that gave a lead the report of `runId` while background work still held it back. */
+export const interimReportMessageId = (runId: RunId) =>
+  MessageId.make(`message:delegated-task-interim:${runId}`);
 
 export const isRunningRun = (run: Pick<OrchestrationV2Run, "status">) =>
   run.status === "preparing" || run.status === "starting" || run.status === "running";
@@ -120,3 +135,19 @@ export const taskLabel = (task: Pick<OrchestrationV2Subagent, "title" | "prompt"
   const label = reportLabel(cleaned(task.title?.trim() || task.prompt));
   return label === undefined ? "" : ` "${label}"`;
 };
+
+/** What a lead reads about a helper that waits for the user or has gone silent. */
+export const stallText = (stall: {
+  /** The task as a sentence names it, such as `Delegated task "Clear old exports"`. */
+  readonly name: string;
+  readonly taskId: string;
+  readonly type: DelegatedTaskStall["type"];
+  /** Where the request is open, or where nothing happens. */
+  readonly threadId: string;
+  /** What it waits to do, or what was recorded last. */
+  readonly action: string;
+  readonly since: string;
+}): string =>
+  stall.type === "approval"
+    ? `${stall.name} (taskId ${stall.taskId}) has waited since ${stall.since} for the user to let it ${stall.action}. The request is open in thread ${stall.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.`
+    : `${stall.name} (taskId ${stall.taskId}) is still running, but nothing has happened in it since ${stall.since}. The last thing recorded: ${stall.action}. It may be in a long command or stuck: read thread ${stall.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.`;

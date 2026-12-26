@@ -196,6 +196,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Serves `server.installWingTool` and `server.removeWingTool`. */
   wingToolInstall: Schema.optionalKey(Schema.Boolean),
   otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
+  /** Honors the `recordPhoneTimings` setting; hide the switch where it is absent. */
+  phoneTimings: Schema.optionalKey(Schema.Boolean),
   /** Serves `server.checkSecretSource`; hide the secret check where it is absent. */
   secretSourceCheck: Schema.optionalKey(Schema.Boolean),
   projectWorktreeCleanup: Schema.optionalKey(Schema.Boolean),

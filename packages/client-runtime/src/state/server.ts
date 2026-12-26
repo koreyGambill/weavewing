@@ -2053,6 +2053,10 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    recordPhoneTiming: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:record-phone-timing",
+      tag: WS_METHODS.serverRecordPhoneTiming,
+    }),
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,

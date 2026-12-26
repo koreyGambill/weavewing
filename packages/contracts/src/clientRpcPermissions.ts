@@ -44,6 +44,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.groupsTicketStates]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsMissingDocuments]: AuthFilesystemReadScope,
   [WS_METHODS.groupsGoalPhases]: AuthOrchestrationReadScope,
+  [WS_METHODS.groupsGoalDecisionSources]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsGoalLanes]: AuthOrchestrationReadScope,
   [WS_METHODS.groupsGoalReviews]: AuthOrchestrationReadScope,
   [WS_METHODS.threadBriefUpdate]: AuthOrchestrationOperateScope,
@@ -110,6 +111,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckOtlpEndpoint]: AuthSettingsWriteScope,
+  [WS_METHODS.serverRecordPhoneTiming]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,
   // Listing models spends the stored API key, so only those who can choose a model may.
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,

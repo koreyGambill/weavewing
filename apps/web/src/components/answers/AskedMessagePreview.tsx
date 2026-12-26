@@ -2,6 +2,7 @@ import type { OrchestrationMessageContext, ScopedThreadRef } from "@weave/contra
 import { CHAT_USER_MARKDOWN_REMARK_PLUGINS } from "@weave/shared/markdownPipeline";
 
 import { asKnownContextRecord, resolveUserMessageContext } from "~/lib/composerContextRecords";
+import { isFileAttachment, isImageAttachment, type ChatAttachment } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { UserMessageContextReferenceChip } from "../chat/UserMessageContextChips";
 
@@ -15,14 +16,19 @@ export function AskedMessagePreview({
   message,
   threadRef,
   cwd,
+  attachments = [],
+  onOpenAttachment = () => {},
 }: {
+  /** The message's own, which its image and file references show. */
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
+  readonly onOpenAttachment?: () => void;
   readonly message: AskedMessage;
   readonly threadRef: ScopedThreadRef;
   readonly cwd?: string | undefined;
 }) {
   const resolved = resolveUserMessageContext(message);
   return (
-    <div className="max-h-80 overflow-y-auto text-sm">
+    <div className="text-sm">
       <ChatMarkdown
         text={resolved.text}
         cwd={cwd}
@@ -30,17 +36,28 @@ export function AskedMessagePreview({
         lineBreaks
         parseRawHtml={false}
         extraRemarkPlugins={CHAT_USER_MARKDOWN_REMARK_PLUGINS}
-        renderContextReference={(reference) => (
-          <UserMessageContextReferenceChip
-            reference={reference}
-            record={asKnownContextRecord(resolved.recordsById.get(reference.contextId))}
-            annotationImage={null}
-            attachment={null}
-            onExpandImage={() => {}}
-            onExpandVideo={() => {}}
-            onOpenFile={() => {}}
-          />
-        )}
+        renderContextReference={(reference) => {
+          const record = asKnownContextRecord(resolved.recordsById.get(reference.contextId));
+          const attachment =
+            record?.kind === "image" || record?.kind === "file"
+              ? attachments.find(({ id }) => id === record.attachmentId)
+              : undefined;
+          return (
+            <UserMessageContextReferenceChip
+              reference={reference}
+              record={record}
+              annotationImage={null}
+              attachment={
+                attachment && (isImageAttachment(attachment) || isFileAttachment(attachment))
+                  ? attachment
+                  : null
+              }
+              onExpandImage={onOpenAttachment}
+              onExpandVideo={onOpenAttachment}
+              onOpenFile={onOpenAttachment}
+            />
+          );
+        }}
       />
     </div>
   );

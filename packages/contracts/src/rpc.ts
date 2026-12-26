@@ -27,6 +27,7 @@ import {
   GroupImportInput,
   GroupProjection,
 } from "./groups.ts";
+import { GoalDecisionSources, GoalDecisionSourcesInput } from "./goalDecisionSources.ts";
 import { GoalLanes } from "./goalLanes.ts";
 import { XwingRestoreResult } from "./xwingOperations.ts";
 import {
@@ -516,6 +517,7 @@ import {
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
+import { PhoneTiming } from "./phoneTimings.ts";
 import {
   HostResourcesSnapshot,
   ResourceTelemetryHistory,
@@ -751,6 +753,7 @@ export const WS_METHODS = {
   groupsTicketStates: "groups.ticketStates",
   groupsMissingDocuments: "groups.missingDocuments",
   groupsGoalPhases: "groups.goalPhases",
+  groupsGoalDecisionSources: "groups.goalDecisionSources",
   groupsGoalLanes: "groups.goalLanes",
   groupsGoalReviews: "groups.goalReviews",
   threadArtifactWrite: "threadWorkspace.artifactWrite",
@@ -906,6 +909,7 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  serverRecordPhoneTiming: "server.recordPhoneTiming",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetThreadCost: "server.getThreadCost",
@@ -1484,6 +1488,11 @@ const WsServerGetAppSpendRpc = Rpc.make(WS_METHODS.serverGetAppSpend, {
 const WsServerSignalProcessRpc = Rpc.make(WS_METHODS.serverSignalProcess, {
   payload: ServerSignalProcessInput,
   success: ServerSignalProcessResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerRecordPhoneTimingRpc = Rpc.make(WS_METHODS.serverRecordPhoneTiming, {
+  payload: PhoneTiming,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2197,6 +2206,11 @@ const WsGroupsMissingDocumentsRpc = Rpc.make(WS_METHODS.groupsMissingDocuments, 
 const WsGroupsGoalPhasesRpc = Rpc.make(WS_METHODS.groupsGoalPhases, {
   payload: GoalPhasesInput,
   success: GoalPhases,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
+const WsGroupsGoalDecisionSourcesRpc = Rpc.make(WS_METHODS.groupsGoalDecisionSources, {
+  payload: GoalDecisionSourcesInput,
+  success: GoalDecisionSources,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
 const WsGroupsGoalLanesRpc = Rpc.make(WS_METHODS.groupsGoalLanes, {
@@ -3336,6 +3350,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListRunsRpc,
   WsScheduledTasksSetThreadEnabledRpc,
   WsServerReportClientActivityRpc,
+  WsServerRecordPhoneTimingRpc,
   WsPullRequestsListRpc,
   WsPullRequestsListStatsRpc,
   WsPullRequestsFilterOptionsRpc,
@@ -3458,6 +3473,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGroupsTicketStatesRpc,
   WsGroupsMissingDocumentsRpc,
   WsGroupsGoalPhasesRpc,
+  WsGroupsGoalDecisionSourcesRpc,
   WsGroupsGoalLanesRpc,
   WsGroupsGoalReviewsRpc,
   WsThreadListReadRpc,

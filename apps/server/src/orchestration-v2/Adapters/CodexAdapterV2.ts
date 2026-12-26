@@ -467,6 +467,16 @@ function providerTurnStatusToTerminal(
   }
 }
 
+/** A command's `exactAction`: arguments stay apart, and an unknown folder or command gives none. */
+export function codexExactCommand(
+  command: string | ReadonlyArray<string> | null | undefined,
+  cwd: string | null | undefined,
+  environmentId?: string | null,
+): string | undefined {
+  if (!command?.length || !cwd) return undefined;
+  return JSON.stringify([environmentId ?? null, cwd, command]);
+}
+
 function codexItemStatus(status: "inProgress" | "completed" | "failed" | "declined"): {
   readonly node: OrchestrationV2ExecutionNode["status"];
   readonly turnItem: OrchestrationV2TurnItem["status"];
@@ -5108,6 +5118,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly nativeRequestId: string;
           readonly requestKind: ProviderRequestKind;
           readonly prompt?: string | null;
+          readonly exactAction?: string | undefined;
           readonly purpose?: string | null;
           readonly appName?: string;
           readonly options?: ReadonlyArray<ProviderApprovalOption>;
@@ -5194,6 +5205,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ...(input.prompt === null || input.prompt === undefined
               ? {}
               : { prompt: input.prompt }),
+            ...(input.exactAction === undefined ? {} : { exactAction: input.exactAction }),
             ...(purpose === undefined || purpose === input.prompt?.trim() ? {} : { purpose }),
             ...(input.appName === undefined ? {} : { appName: input.appName }),
             ...(input.options === undefined ? {} : { options: input.options }),
@@ -6472,6 +6484,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 nativeRequestId,
                 requestKind: "command",
                 prompt: payload.command ?? null,
+                // A network prompt asks about a host, not about running the command.
+                exactAction:
+                  payload.networkApprovalContext == null
+                    ? codexExactCommand(payload.command, payload.cwd, payload.environmentId)
+                    : undefined,
                 purpose: payload.reason ?? null,
               });
               const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
@@ -6770,6 +6787,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeRequestId,
               requestKind: "command",
               prompt: payload.command.join(" "),
+              exactAction: codexExactCommand(payload.command, payload.cwd),
               purpose: payload.reason ?? null,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();

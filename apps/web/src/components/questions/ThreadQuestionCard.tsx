@@ -1,7 +1,6 @@
 import type { QuestionCorrectionChain } from "@weave/client-runtime/state/thread-questions";
 import { QuestionCorrectionHistory } from "./QuestionCorrectionHistory";
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   threadQuestionImageMarker,
   threadQuestionImageMarkerNumbers,
@@ -88,13 +87,13 @@ import {
   useQuestionDraftEdits,
   useQuestionEditedFromComposer,
 } from "./useQuestionDraftEdits";
-import { revealQuestionInChat, threadQuestionElementId } from "./questionReveal";
+import { threadQuestionElementId } from "./questionReveal";
 import {
   removeWaitingItemDiscuss,
   useWaitingItemsInComposer,
 } from "../waiting/waitingItemComposer";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { openWaitingTile } from "./openThreadQuestions";
+import { openQuestionCard } from "./openThreadQuestions";
 
 const HELP = {
   reopen: "Open this again so you can answer it.",
@@ -379,10 +378,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
       Reopen
     </HelpButton>
   ) : null;
-  const reveal =
-    onReveal ??
-    ((id: string) =>
-      revealQuestionInChat(scopedThreadKey(threadRef), id, () => openWaitingTile(threadRef)));
+  const reveal = onReveal ?? ((id: string) => openQuestionCard(threadRef, id));
   const nextReference = (
     <NextReferenceButton
       item={{ kind: "question", questionId: question.id }}

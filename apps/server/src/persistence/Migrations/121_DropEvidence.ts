@@ -25,10 +25,16 @@ export default Effect.gen(function* () {
       SELECT json_group_array(json(item.value))
       FROM json_each(payload_json, '$.waiting') AS item
       WHERE json_extract(item.value, '$.kind') IS NOT 'qa')))
-    WHERE EXISTS (
-      SELECT 1 FROM json_each(payload_json, '$.waiting') AS item
-      WHERE json_extract(item.value, '$.kind') = 'qa')`;
+    WHERE CASE WHEN json_valid(payload_json) THEN
+      NOT EXISTS (
+        SELECT 1 FROM json_each(payload_json, '$.waiting') AS item
+        WHERE item.value IS NOT NULL AND NOT json_valid(item.value)
+      ) AND EXISTS (
+        SELECT 1 FROM json_each(payload_json, '$.waiting') AS item
+        WHERE CASE WHEN json_valid(item.value) THEN json_extract(item.value, '$.kind') = 'qa' END
+      ) END`;
   yield* sql`UPDATE orchestration_v2_projection_threads
     SET payload_json = json_remove(payload_json, '$.waitingCounts.qa')
-    WHERE json_type(payload_json, '$.waitingCounts.qa') IS NOT NULL`;
+    WHERE json_valid(payload_json)
+      AND json_type(payload_json, '$.waitingCounts.qa') IS NOT NULL`;
 });

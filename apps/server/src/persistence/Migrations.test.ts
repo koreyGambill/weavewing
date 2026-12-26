@@ -29,6 +29,97 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("retains unreadable thread, automation and decision rows during later backfills", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const at = "2026-01-01T00:00:00.000Z";
+      yield* runMigrations({ toMigrationInclusive: 120 });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider,
+          runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+        VALUES ('thread:damaged', 'project:example', 'Acme', 'codex', 'full-access', 'default', ${at}, ${at}, '{')
+      `;
+      yield* sql`
+        INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json, project_id,
+          thread_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
+          created_by, creation_source, created_at, updated_at, next_run_at, last_run_status, run_count, thread_mode)
+        VALUES ('task:damaged', 'Acme', 'Continue', 1, '{', 'project:example', 'thread:damaged',
+          '{}', '{}', 'full-access', 'default', 'agent', 'server', ${at}, ${at}, ${at}, 'never', 0, 'continue')
+      `;
+      yield* sql`
+        INSERT INTO notifications (id, created_at, updated_at, severity, title, source_json, dedupe_key)
+        VALUES ('notification:damaged', ${at}, ${at}, 'info', 'Acme', '{', 'acme')
+      `;
+      yield* runMigrations({ toMigrationInclusive: 140 });
+      yield* sql`
+        INSERT INTO decisions (number, source_thread_id, state, scope_kind, payload_json)
+        VALUES (1, 'thread:damaged', 'confirmed', 'thread', '{'),
+               (2, 'thread:damaged', 'confirmed', 'thread', '{"replaces":"D-1"}')
+      `;
+      yield* runMigrations();
+      assert.deepStrictEqual(
+        yield* sql`SELECT payload_json FROM orchestration_v2_projection_threads`,
+        [{ payload_json: "{" }],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT schedule_json, wake FROM scheduled_tasks`, [
+        { schedule_json: "{", wake: 0 },
+      ]);
+      assert.deepStrictEqual(yield* sql`SELECT source_json FROM notifications`, [
+        { source_json: "{" },
+      ]);
+      assert.deepStrictEqual(
+        yield* sql`SELECT payload_json, state FROM decisions WHERE number = 1`,
+        [{ payload_json: "{", state: "confirmed" }],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("keeps unreadable legacy events, activities and projects through upgrade", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const at = "2026-01-01T00:00:00.000Z";
+      yield* runMigrations({ toMigrationInclusive: 10 });
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, actor_kind, payload_json, metadata_json
+        ) VALUES
+          ('bad-create', 'thread', 'thread:example', 1, 'thread.created', ${at}, NULL, 'client', '{', '{}'),
+          ('bad-auto-settle', 'thread', 'thread:example', 2, 'thread.settled', ${at},
+            'server:auto-settle:example', 'server', '{', '{}'),
+          ('bad-settle-metadata', 'thread', 'thread:example', 3, 'thread.settled', ${at}, NULL, 'client',
+            ${JSON.stringify({ settledAt: at })}, '{'),
+          ('bad-response', 'thread', 'thread:example', 4, 'thread.approval-response-requested',
+            ${at}, NULL, 'client', '{', '{}'),
+          ('bad-project', 'project', 'project:example', 1, 'project.created', ${at}, NULL, 'client', '{', '{}'),
+          ('bad-project-update', 'project', 'project:example', 2, 'project.meta-updated',
+            ${at}, NULL, 'client', '{', '{}')
+      `;
+      yield* sql`
+        INSERT INTO projection_thread_activities (activity_id, thread_id, tone, kind, summary, payload_json, created_at)
+        VALUES ('bad-request', 'thread:example', 'info', 'approval.requested', 'Request', '{', ${at}),
+          ('bad-resolution', 'thread:example', 'info', 'approval.resolved', 'Resolution', '{', ${at}),
+          ('bad-failure', 'thread:example', 'info', 'provider.approval.respond.failed', 'Failure', '{', ${at})
+      `;
+      yield* sql`
+        INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+        VALUES ('project:example', 'Acme', '/work/acme', '{', ${at}, ${at})
+      `;
+      const events = sql`SELECT event_id, payload_json, metadata_json FROM orchestration_events ORDER BY event_id`;
+      const before = yield* events;
+      yield* runMigrations({ toMigrationInclusive: 54 });
+      assert.deepStrictEqual(
+        yield* sql`SELECT count(*) AS count FROM projection_thread_activities WHERE payload_json = '{'`,
+        [{ count: 3 }],
+      );
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* events, before);
+      assert.deepStrictEqual(yield* sql`SELECT scripts_json FROM projection_projects`, [
+        { scripts_json: "{" },
+      ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

@@ -578,6 +578,8 @@ type MessagesTimelineRowContent =
       createdAt: string | null;
       /** A running compaction owns the working row, so its divider appears only once it ends. */
       compacting?: true;
+      /** The turn's time includes a wait for the user. */
+      waitedForUser?: true;
     }
   | {
       kind: "thinking";
@@ -1482,6 +1484,10 @@ function deriveTurnFolds(input: {
                 .slice(segment.entries.indexOf(entries[0]!), segment.entries.indexOf(nextFoldStart))
                 .map(timelineEntryEnd)
                 .reduce<string | null>(maxIsoTimestamp, null) ?? foldStart);
+        const timed = segment.entries.slice(
+          segment.entries.indexOf(entries[0]!),
+          nextFoldStart === undefined ? undefined : segment.entries.indexOf(nextFoldStart),
+        );
         const elapsedMs = computeElapsedMs(foldStart, end);
         const duration = elapsedMs !== null ? formatDuration(elapsedMs) : null;
         const isTurnStop =
@@ -1503,7 +1509,9 @@ function deriveTurnFolds(input: {
               ? `You stopped after ${formatDuration(turnMs)}`
               : "You stopped this response"
             : duration
-              ? `${segment.verb} for ${duration}`
+              ? timed.some(timelineEntryWaitsForUser)
+                ? `${segment.verb}, ${duration} in total`
+                : `${segment.verb} for ${duration}`
               : segment.verb,
         });
         foldStart = end;
@@ -1655,6 +1663,17 @@ function settleSupersededReasoning(entries: ReadonlyArray<TimelineEntry>) {
     }
     return settled;
   });
+}
+
+/** An approval, question or secret, whose waiting time is not work. */
+function timelineEntryWaitsForUser(entry: TimelineEntry): boolean {
+  const type =
+    entry.kind === "work"
+      ? entry.entry.projectedItem?.item.type
+      : entry.kind === "event"
+        ? entry.projectedItem.item.type
+        : undefined;
+  return type === "approval_request" || type === "user_input_request" || type === "secret_request";
 }
 
 /** Whether a row shows the approval with this request id. */
@@ -2133,6 +2152,9 @@ export function deriveMessagesTimelineRows(input: {
         input.activeTurnStartedAt ??
         null,
       ...(activeCompactionRunId !== null ? { compacting: true as const } : {}),
+      ...(timelineEntries.slice(activeTurnHeaderIndex).some(timelineEntryWaitsForUser)
+        ? { waitedForUser: true as const }
+        : {}),
     });
   };
   let hasActivityRow = false;
@@ -3207,7 +3229,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       );
     case "working":
       return (
-        a.createdAt === (b as typeof a).createdAt && a.compacting === (b as typeof a).compacting
+        a.createdAt === (b as typeof a).createdAt &&
+        a.compacting === (b as typeof a).compacting &&
+        a.waitedForUser === (b as typeof a).waitedForUser
       );
     case "thinking": {
       const bt = b as typeof a;

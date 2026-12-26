@@ -75,7 +75,10 @@ export const ReviewToolkit = Toolkit.make(
       expectedRevision: ThreadBriefUpdateInput.fields.expectedRevision,
       text: ThreadBriefUpdateInput.fields.text,
     }),
-    success: briefResult,
+    success: Schema.Struct({
+      revision: ThreadBrief.fields.revision,
+      updatedAt: ThreadBrief.fields.updatedAt,
+    }),
   }).annotate(Tool.Readonly, false),
   Tool.make("list_read", {
     ...common,

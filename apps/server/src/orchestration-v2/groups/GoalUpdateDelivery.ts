@@ -206,7 +206,7 @@ const make = Effect.gen(function* () {
     shell: OrchestrationV2ThreadShell,
     delivery: { readonly deliveryId: string } & ReturnType<typeof renderGoalUpdates>,
   ) {
-    yield* threads
+    const failure = yield* threads
       .sendToThread({
         projectId: shell.projectId,
         threadId: shell.id,
@@ -228,11 +228,17 @@ const make = Effect.gen(function* () {
         creationSource: "server",
       })
       .pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not send a goal update", { threadId: shell.id, cause }),
-        ),
+        Effect.as(undefined),
+        Effect.catch((cause) => Effect.succeed({ cause })),
       );
-    return yield* conclude(shell.id, delivery.deliveryId);
+    // A send can fail after its message committed, so only the receipt tells whether it arrived.
+    const accepted = yield* conclude(shell.id, delivery.deliveryId);
+    if (!accepted)
+      yield* Effect.logWarning("Could not send a goal update", {
+        threadId: shell.id,
+        ...failure,
+      });
+    return accepted;
   });
 
   /**

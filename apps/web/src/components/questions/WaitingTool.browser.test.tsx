@@ -593,6 +593,40 @@ it("switches between tagged choices in the same open design group", async () => 
   expect(useWaitingToolStore.getState().openChoice).toBeNull();
 });
 
+it("shows a linked question that waits no more by itself, and opens no other in its place", async () => {
+  setup();
+  const workspace = workspaces.get("thread-b") as ThreadWorkspace;
+  const link = (questionId: string) =>
+    focusWaitingThread(elsewhere, here, {
+      tab: "questions",
+      key: `env-1:thread-b:questions:${questionId}`,
+      questionId,
+    });
+  workspaces.set("thread-b", {
+    ...workspace,
+    questions: [
+      ...workspace.questions,
+      {
+        ...question("Q1", "Which region?"),
+        state: "answered",
+        answeredBy: "user",
+        answer: { chosenOptionIds: ["no"], notes: "Ask again later", submittedAt: null },
+      },
+    ],
+  });
+  link("Q1");
+  await using screen = await render(tool(here), { router: "/env-1/thread-a" });
+  const past = screen.getByRole("region", { name: "Q1", exact: true });
+  await expect
+    .element(past.getByRole("status"))
+    .toHaveTextContent("Q1 isn't waiting for you any more.");
+  await expect.element(past.getByText("Ask again later").last()).toBeVisible();
+  expect(document.querySelectorAll('[data-waiting-row][aria-expanded="true"]')).toHaveLength(0);
+  await act(() => link("Q99"));
+  await expect.element(screen.getByText("This question has closed.")).toBeVisible();
+  expect(document.querySelectorAll('[data-waiting-row][aria-expanded="true"]')).toHaveLength(0);
+});
+
 it("says once where Answer all put another thread's design answers", async () => {
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);

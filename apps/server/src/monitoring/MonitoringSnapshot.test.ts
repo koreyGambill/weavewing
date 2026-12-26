@@ -357,6 +357,101 @@ it.effect("windows a turn-end snapshot to messages after each thread's watermark
   ),
 );
 
+it.effect("shows which turn a message belongs to and which reply ended it", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const time = (second: number) => `1970-01-01T00:00:${String(second).padStart(2, "0")}.000Z`;
+    const payload = JSON.stringify({
+      id: "lead",
+      projectId: "project",
+      title: "lead",
+      providerInstanceId: "claude",
+      modelSelection: { instanceId: "claude", model: "haiku" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "lead" },
+      forkedFrom: null,
+      createdBy: "user",
+      creationSource: "web",
+      createdAt: at,
+      updatedAt: at,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    });
+    yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json) VALUES ('lead','project','lead','claude','full-access','default',${at},${at},${payload})`;
+    for (const [run, ordinal, status] of [
+      ["answered", 4, "completed"],
+      ["woken", 5, "completed"],
+      ["running", 6, "running"],
+    ] as const)
+      yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,status,requested_at,payload_json) VALUES (${run},'lead',${ordinal},'claude',${status},${at},'{}')`;
+    for (const [index, [id, run, type, phase]] of (
+      [
+        ["question", "answered", "user_message"],
+        ["answer", "answered", "assistant_message"],
+        ["thinking", "woken", "reasoning"],
+        ["note", "woken", "assistant_message"],
+        ["command", "woken", "command_execution"],
+        ["report", "woken", "assistant_message"],
+        ["afterthought", "woken", "assistant_message", "commentary"],
+        ["checkpoint", "woken", "checkpoint"],
+        ["progress", "running", "assistant_message"],
+        ["outside", null, "assistant_message"],
+      ] as const
+    ).entries()) {
+      const message = type === "user_message" || type === "assistant_message";
+      if (run !== null)
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,ordinal,type,status,updated_at,payload_json) VALUES (${`item:${id}`},'lead',${run},${index},${type},'completed',${at},${JSON.stringify(message ? { messageId: id, phase } : {})})`;
+      if (!message) continue;
+      const role = type === "user_message" ? "user" : "assistant";
+      const body = JSON.stringify({
+        id,
+        threadId: "lead",
+        runId: run,
+        nodeId: null,
+        role,
+        text: id,
+        attachments: [],
+        streaming: false,
+        createdAt: time(index),
+        updatedAt: time(index),
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES (${id},'lead',${run},${role},0,${time(index)},${time(index)},${body})`;
+    }
+    const snapshot = yield* (yield* Snapshot.MonitoringSnapshot).capture(
+      { ...profile, targets: { ...profile.targets, threadIds: [] } },
+      ThreadId.make("lead"),
+    );
+    assert.deepEqual(
+      snapshot.threads[0]?.messages.map(({ role: _role, text: _text, ...message }) => message),
+      [
+        { id: "question", at: time(0), turn: 4 },
+        { id: "answer", at: time(1), turn: 4, finalReply: true },
+        { id: "note", at: time(3), turn: 5, finalReply: false },
+        { id: "report", at: time(5), turn: 5, finalReply: true, toolsBefore: true },
+        { id: "afterthought", at: time(6), turn: 5, finalReply: false },
+        { id: "progress", at: time(8), turn: 6, finalReply: false },
+        { id: "outside", at: time(9) },
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      Snapshot.layer.pipe(
+        Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
+        Layer.provideMerge(Sqlite.layerMemory),
+      ),
+    ),
+  ),
+);
+
 it.effect("leaves looks-only threads out, also when a review names one", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
