@@ -2504,7 +2504,11 @@ export const layerWsRpc = (
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
-                        message: "Failed to launch thread",
+                        message:
+                          Orchestrator.isOrchestratorCommandRejectedError(cause.cause) &&
+                          cause.cause.detail !== undefined
+                            ? cause.cause.detail
+                            : "Failed to launch thread",
                         cause,
                       }),
                     ServerRuntimeStartupError: (cause) =>
