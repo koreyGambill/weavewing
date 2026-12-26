@@ -862,6 +862,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           method: "bearer-access-token",
           replaceSessionId: replaced.sessionId,
         });
+        const outlived = yield* serverAuth.issueSession();
+        yield* TestClock.adjust(Duration.minutes(1));
+        const replacement = yield* sessions.issue({
+          method: "bearer-access-token",
+          replaceSessionId: outlived.sessionId,
+        });
+        // As a cleanup of old rows might, taking the replacement first.
+        yield* sql`DELETE FROM auth_sessions WHERE session_id = ${replacement.sessionId}`;
         const shortTicket = (yield* sessions.issueWebSocketToken(expiring.sessionId)).token;
         // Same session id and an already-past exp, under the genuine token's signature.
         const [payload, signature] = expiring.token.split(".");
@@ -917,6 +925,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             removedRow: yield* http(removed.token),
             revokedAfterExpiry: yield* http(sweptUp.token),
             replacedBySignIn: yield* http(replaced.token),
+            replacementDeleted: yield* http(outlived.token),
             // The session check runs before the proof check; whether that should hold is open.
             dpopBoundWithoutProof: yield* http(dpopBound.token),
             foreignOriginCookie: yield* reason(
@@ -945,6 +954,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             removedRow: "invalid_credential",
             revokedAfterExpiry: "invalid_credential",
             replacedBySignIn: "invalid_credential",
+            replacementDeleted: "invalid_credential",
             dpopBoundWithoutProof: "expired_credential",
             foreignOriginCookie: "invalid_credential",
           },

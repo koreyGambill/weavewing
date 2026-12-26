@@ -152,7 +152,9 @@ export class AuthSessionRepository extends Context.Service<
     ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
     /**
      * Whether a new sign-in revoked this session to take its place: the two then share one
-     * timestamp and method, since `createReplacingActive` writes both rows together.
+     * timestamp and method, since `createReplacingActive` writes both rows together. Only rows
+     * replaced before it also ended their expiry need this. Nothing deletes session rows today; a
+     * cleanup must delete such a row no later than its replacement, or it would read as removed.
      */
     readonly wasReplaced: (
       input: AuthSessionReplacedInput,
@@ -346,9 +348,11 @@ export const make = Effect.gen(function* () {
     Request: CreateReplacingActiveAuthSessionInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
     execute: ({ session, revokedAt, replaceSessionId }) =>
+      // Ending the expiry too records on the row itself that nobody removed this device, so
+      // deleting the session that replaced it can never turn "replaced" into "removed".
       sql`
         UPDATE auth_sessions
-        SET revoked_at = ${revokedAt}
+        SET revoked_at = ${revokedAt}, expires_at = ${revokedAt}
         WHERE ${
           replaceSessionId === undefined
             ? sql`subject = ${session.subject}`
