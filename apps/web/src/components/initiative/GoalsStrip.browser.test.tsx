@@ -2851,6 +2851,26 @@ it.effect("keeps a tagged goal's name selectable apart from its summary on a nar
   }),
 );
 
+it.effect(
+  "marks a stale goal in the arc list, and not one confirmed since the arc's activity",
+  () =>
+    Effect.gen(function* () {
+      using fixture = yield* setup({ confirmed: true });
+      yield* Effect.promise(async () => {
+        await using _app = await openApp(fixture.pageUrl);
+        const first = arcRow("First goal");
+        await expect.element(first).toHaveAccessibleName(/, stale\b/);
+        await expect.element(arcRow("Other goal")).not.toHaveAccessibleName(/stale/);
+        const mark = first.element().querySelector("svg.lucide-clock")!;
+        await userEvent.hover(mark.parentElement!);
+        await expect
+          .element(page.getByText("Not confirmed for 24 hours while the arc had activity"))
+          .toBeVisible();
+        expect(arcRow("Other goal").element().querySelector("svg.lucide-clock")).toBeNull();
+      });
+    }),
+);
+
 it.effect("names the approval a helper's helper waits on before the goal's questions", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ approval: true, requests: true });
