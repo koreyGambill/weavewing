@@ -563,7 +563,7 @@ function toAuthClientSession(input: Omit<AuthClientSession, "current">): AuthCli
 
 /** How soon a live connection learns of a revoke made by another process, such as the CLI. */
 export const EXTERNAL_REVOCATION_CHECK_INTERVAL = Duration.seconds(5);
-const EXTERNAL_REVOCATION_LOOKBACK = Duration.seconds(30);
+const EXTERNAL_REVOCATION_COMMIT_MARGIN = Duration.seconds(30);
 
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
@@ -629,20 +629,27 @@ const make = Effect.gen(function* () {
 
   // A revoke by another process, such as the CLI, writes the row but cannot publish here. This
   // announces those rows so sockets, calls and session lists learn of them like any other revoke.
-  // One made here is announced a second time, which every listener already tolerates.
-  const announcedExternally = new Map<AuthSessionId, number>();
+  const announcedRevocations = new Set<AuthSessionId>();
+  const emitRevoked = (sessionId: AuthSessionId) => {
+    announcedRevocations.add(sessionId);
+    return emitRemoved(sessionId);
+  };
+  let revocationsCheckedAt = (yield* DateTime.now).epochMilliseconds;
   const announceExternalRevocations = Effect.fn("SessionStore.announceExternalRevocations")(
     function* () {
-      const now = (yield* DateTime.now).epochMilliseconds;
-      // A revoke is stamped before it commits, so each check looks back past the last one.
-      const since = now - Duration.toMillis(EXTERNAL_REVOCATION_LOOKBACK);
+      const startedAt = (yield* DateTime.now).epochMilliseconds;
+      // Reads back from the last check that succeeded, so a failed or late check widens the
+      // window and misses nothing. The margin covers a revoke stamped before it commits.
+      const since =
+        Math.min(revocationsCheckedAt, startedAt) -
+        Duration.toMillis(EXTERNAL_REVOCATION_COMMIT_MARGIN);
       const revoked = yield* authSessions.listRevokedSince({ since: DateTime.makeUnsafe(since) });
-      for (const [sessionId, announcedAt] of announcedExternally) {
-        if (announcedAt < since) announcedExternally.delete(sessionId);
-      }
-      const unannounced = revoked.filter((sessionId) => !announcedExternally.has(sessionId));
+      revocationsCheckedAt = startedAt;
+      const unannounced = revoked.filter((sessionId) => !announcedRevocations.has(sessionId));
+      // A row that has left the window never returns to it, so it needs no remembering.
+      announcedRevocations.clear();
+      for (const sessionId of revoked) announcedRevocations.add(sessionId);
       if (unannounced.length === 0) return;
-      for (const sessionId of unannounced) announcedExternally.set(sessionId, now);
       yield* Ref.update(connectedSessionsRef, (current) => {
         const next = new Map(current);
         for (const sessionId of unannounced) next.delete(sessionId);
@@ -650,7 +657,8 @@ const make = Effect.gen(function* () {
       });
       yield* Effect.forEach(unannounced, emitRemoved, { discard: true });
     },
-    Effect.catch((cause) =>
+    // A defect is caught too: nothing else restarts this check once it stops.
+    Effect.catchCause((cause) =>
       Effect.logWarning("Could not check for sessions revoked by another process.", { cause }),
     ),
   );
@@ -851,7 +859,7 @@ const make = Effect.gen(function* () {
           }
           return next;
         });
-        yield* Effect.forEach(replacedSessionIds, emitRemoved, {
+        yield* Effect.forEach(replacedSessionIds, emitRevoked, {
           concurrency: "unbounded",
           discard: true,
         });
@@ -1201,7 +1209,7 @@ const make = Effect.gen(function* () {
           next.delete(sessionId);
           return next;
         });
-        yield* emitRemoved(sessionId);
+        yield* emitRevoked(sessionId);
       }
       return revoked;
     },
@@ -1243,7 +1251,7 @@ const make = Effect.gen(function* () {
       for (const revokedSessionId of revokedSessionIds) next.delete(revokedSessionId);
       return next;
     });
-    yield* Effect.forEach(revokedSessionIds, emitRemoved, { discard: true });
+    yield* Effect.forEach(revokedSessionIds, emitRevoked, { discard: true });
     return revokedSessionIds.length;
   });
 
@@ -1271,7 +1279,7 @@ const make = Effect.gen(function* () {
       });
       yield* Effect.forEach(
         revokedSessionIds,
-        (revokedSessionId) => emitRemoved(revokedSessionId),
+        (revokedSessionId) => emitRevoked(revokedSessionId),
         {
           concurrency: "unbounded",
           discard: true,

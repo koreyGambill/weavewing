@@ -389,6 +389,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         const sessions = Context.get(server, SessionStore.SessionStore);
         const issued = yield* sessions.issue({ subject: "owner" });
         const other = yield* sessions.issue({ subject: "owner" });
+        const last = yield* sessions.issue({ subject: "owner" });
         const changes = yield* sessions.streamChanges.pipe(
           Stream.toQueue({ capacity: "unbounded" }),
         );
@@ -424,7 +425,52 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
           sessionId: other.sessionId,
         });
         yield* Deferred.await(otherEnded);
+        // The next check finds that row in the database and does not announce it a second time:
+        // the next notice is the next revoke.
+        yield* TestClock.adjust(SessionStore.EXTERNAL_REVOCATION_CHECK_INTERVAL);
+        yield* sessions.revoke(last.sessionId);
+        expect(yield* Queue.take(changes)).toEqual({
+          type: "clientRemoved",
+          sessionId: last.sessionId,
+        });
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, TestClock.layer()))),
+  );
+
+  it.effect("still ends the wait for a revoke made while its checks were failing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "weave-session-revoke-" });
+      const database = () => SqlitePersistence.layerFromPath(`${directory}/state.sqlite`);
+      const server = yield* Layer.build(
+        SessionStore.layer.pipe(
+          Layer.provide(database()),
+          Layer.provide(ServerSecretStore.layer),
+          Layer.provide(layerServerEnvironment(EnvironmentId.make("test-environment"))),
+          Layer.provide(layerServerConfig()),
+        ),
+      );
+      const cli = yield* Layer.build(AuthSessions.layer.pipe(Layer.provideMerge(database())));
+      const cliSql = Context.get(cli, SqlClient.SqlClient);
+      const sessions = Context.get(server, SessionStore.SessionStore);
+      const issued = yield* sessions.issue({ subject: "owner" });
+      const changes = yield* sessions.streamChanges.pipe(Stream.toQueue({ capacity: "unbounded" }));
+
+      yield* Context.get(cli, AuthSessions.AuthSessionRepository).revoke({
+        sessionId: issued.sessionId,
+        revokedAt: yield* DateTime.now,
+      });
+      // With the table out of reach every check fails, for far longer than one check looks back.
+      yield* cliSql`ALTER TABLE auth_sessions RENAME TO auth_sessions_away`;
+      yield* TestClock.adjust(Duration.minutes(5));
+      expect(yield* Queue.size(changes)).toBe(0);
+      yield* cliSql`ALTER TABLE auth_sessions_away RENAME TO auth_sessions`;
+      yield* TestClock.adjust(SessionStore.EXTERNAL_REVOCATION_CHECK_INTERVAL);
+
+      expect(yield* Queue.take(changes)).toEqual({
+        type: "clientRemoved",
+        sessionId: issued.sessionId,
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, TestClock.layer()))),
   );
 
   it.effect("expires a connected session at its credential deadline", () =>
