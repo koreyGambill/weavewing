@@ -1104,6 +1104,7 @@ const endRunWithUsage = (
   ordinal: number,
   usage: { readonly used: number; readonly max: number | null } | null,
   userMessageId?: string,
+  provider = "codex",
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -1112,13 +1113,13 @@ const endRunWithUsage = (
     const providerThreadId = `provider-thread:${threadId}`;
     yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider,
       provider_thread_id, status, requested_at, completed_at, payload_json)
-      VALUES (${runId}, ${threadId}, ${ordinal}, 'codex', ${providerThreadId}, 'completed',
+      VALUES (${runId}, ${threadId}, ${ordinal}, ${provider}, ${providerThreadId}, 'completed',
         '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z', '{}')`;
     yield* sql`INSERT INTO orchestration_v2_projection_run_attempts (attempt_id, thread_id, run_id,
       attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
-      VALUES (${attemptId}, ${threadId}, ${runId}, 1, ${`node:${runId}`}, 'codex',
+      VALUES (${attemptId}, ${threadId}, ${runId}, 1, ${`node:${runId}`}, ${provider},
         ${providerThreadId}, 'completed', '{}')`;
-    const tokenUsage =
+    const report =
       usage === null
         ? undefined
         : {
@@ -1126,10 +1127,12 @@ const endRunWithUsage = (
             ...(usage.max === null ? {} : { maxTokens: usage.max }),
             updatedAt: `1970-01-01T00:00:${String(ordinal).padStart(2, "0")}.000Z`,
           };
+    const payload =
+      provider === "acpRegistry" ? { contextUsageAtEnd: report } : { tokenUsage: report };
     yield* sql`INSERT INTO orchestration_v2_projection_provider_turns (provider_turn_id, thread_id,
       provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
       VALUES (${`provider-turn:${runId}`}, ${threadId}, ${providerThreadId}, ${`node:${runId}`},
-        ${attemptId}, ${ordinal}, 'completed', ${JSON.stringify({ tokenUsage })})`;
+        ${attemptId}, ${ordinal}, 'completed', ${JSON.stringify(payload)})`;
     yield* f.publish(
       yield* runEnded(runId, threadId, userMessageId ?? `message:${runId}`, { ordinal }),
     );
@@ -1140,63 +1143,82 @@ const contextFires = (f: Fixture) =>
     Effect.map((prompts) => prompts.filter((prompt) => prompt.includes("Context usage reached"))),
   );
 
-it.effect("a context usage rule fires once at the threshold and again after usage drops", () =>
-  Effect.gen(function* () {
-    const f = yield* fixture;
-    yield* insertThread("thread:a");
-    yield* insertThread("thread:marker");
-    yield* withService(f, (service, queued) =>
-      Effect.gen(function* () {
-        yield* service.upsert(
-          yield* decode({
-            ...input,
-            schedule: {
-              type: "event",
-              event: "run_ended",
-              threadIds: ["thread:a"],
-              contextPercent: 80,
-              cooldownSeconds: 0,
-            },
-          }),
-        );
-        yield* service.upsert(
-          yield* decode({
-            ...input,
-            title: "Marker",
-            schedule: { type: "event", event: "run_ended", threadIds: ["thread:marker"] },
-          }),
-        );
-        let markers = 0;
-        // Turn ends are handled in order, so a queued marker turn means earlier ones were handled.
-        const settle = Effect.gen(function* () {
-          markers += 1;
-          yield* endRunWithUsage(f, "thread:marker", markers, null);
-          yield* queued("thread:marker", `run:run:thread:marker:${markers}`);
-          yield* f.tick;
-        });
-        yield* endRunWithUsage(f, "thread:a", 1, { used: 70, max: 100 });
-        yield* settle;
-        expect(yield* contextFires(f)).toHaveLength(0);
-        yield* endRunWithUsage(f, "thread:a", 2, { used: 80, max: 100 });
-        yield* settle;
-        const [fired] = yield* contextFires(f);
-        expect(fired).toContain("Context usage reached 80% of the window (threshold 80%).");
-        expect(fired).toContain("on thread thread:a.");
-        // Still above the threshold: no second fire.
-        yield* endRunWithUsage(f, "thread:a", 3, { used: 90, max: 100 });
-        yield* settle;
-        expect(yield* contextFires(f)).toHaveLength(1);
-        // Compaction drops usage below the threshold; the next crossing fires again.
-        yield* endRunWithUsage(f, "thread:a", 4, { used: 30, max: 100 });
-        yield* settle;
-        yield* endRunWithUsage(f, "thread:a", 5, { used: 85, max: 100 });
-        yield* settle;
-        const fires = yield* contextFires(f);
-        expect(fires).toHaveLength(2);
-        expect(fires[1]).toContain("Context usage reached 85%");
-      }),
-    );
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+it.effect.each(["acpRegistry", "claudeAgent", "codex", "opencode"])(
+  "a context usage rule fires on a threshold crossing and rearms after usage drops for %s",
+  (provider) =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* insertThread("thread:a");
+      yield* insertThread("thread:marker");
+      yield* withService(f, (service, queued) =>
+        Effect.gen(function* () {
+          yield* service.upsert(
+            yield* decode({
+              ...input,
+              schedule: {
+                type: "event",
+                event: "run_ended",
+                threadIds: ["thread:a"],
+                contextPercent: 80,
+                cooldownSeconds: 0,
+              },
+            }),
+          );
+          yield* service.upsert(
+            yield* decode({
+              ...input,
+              title: "Marker",
+              schedule: { type: "event", event: "run_ended", threadIds: ["thread:marker"] },
+            }),
+          );
+          let markers = 0;
+          // Turn ends are handled in order, so a queued marker turn means earlier ones were handled.
+          const settle = Effect.gen(function* () {
+            markers += 1;
+            yield* endRunWithUsage(f, "thread:marker", markers, null);
+            yield* queued("thread:marker", `run:run:thread:marker:${markers}`);
+            yield* f.tick;
+          });
+          const end = (ordinal: number, used: number | null) =>
+            endRunWithUsage(
+              f,
+              "thread:a",
+              ordinal,
+              used === null ? null : { used, max: 100 },
+              undefined,
+              provider,
+            );
+          yield* end(1, null);
+          yield* settle;
+          expect(yield* contextFires(f)).toHaveLength(0);
+          yield* end(2, 70);
+          yield* settle;
+          expect(yield* contextFires(f)).toHaveLength(0);
+          yield* end(3, 88);
+          yield* settle;
+          const crossed = yield* contextFires(f);
+          expect(crossed).toHaveLength(1);
+          const [fired] = crossed;
+          expect(fired).toContain("Context usage reached 88% of the window (threshold 80%).");
+          expect(fired).toContain("on thread thread:a.");
+          // Still above the threshold: no second fire.
+          yield* end(4, 90);
+          yield* settle;
+          expect(yield* contextFires(f)).toHaveLength(1);
+          yield* end(5, null);
+          yield* settle;
+          expect(yield* contextFires(f)).toHaveLength(1);
+          // Compaction drops usage below the threshold; the next crossing fires again.
+          yield* end(6, 30);
+          yield* settle;
+          yield* end(7, 85);
+          yield* settle;
+          const fires = yield* contextFires(f);
+          expect(fires).toHaveLength(2);
+          expect(fires[1]).toContain("Context usage reached 85%");
+        }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a context usage rule never fires when usage or the window size is unknown", () =>
