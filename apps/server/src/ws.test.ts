@@ -145,7 +145,7 @@ import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as ThreadMcpServers from "./orchestration-v2/ThreadMcpServers.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
-import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
+import * as PhoneTimings from "./observability/PhoneTimings.ts";
 import * as OtlpEndpointCheck from "./observability/OtlpEndpointCheck.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
@@ -976,7 +976,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
-  Layer.mock(BrowserTraceCollector.BrowserTraceCollector)({}),
+  Layer.mock(PhoneTimings.PhoneTimings)({}),
   Layer.mock(ThreadRecord.ThreadRecord)({}),
   Layer.mock(Decisions.Decisions)({}),
   Layer.mock(NotificationService.NotificationService)({}),
