@@ -76,6 +76,7 @@ import {
   type ThreadFlagWaitingRow,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
+  type TicketData,
 } from "@weave/contracts";
 import { flagIdFromToolItem, sentMessageFromToolItem } from "@weave/shared/toolOutput";
 import { writeFileStringAtomically } from "@weave/shared/atomicWrite";
@@ -657,6 +658,31 @@ const filedCount = (
       item.owner === "you" &&
       before.items.find((entry) => entry.id === item.id)?.owner !== "you",
   ).length;
+/** Whether each ticket a list write has looked up is closed, and the workspace it read before. */
+interface CheckedTickets {
+  readonly closed: ReadonlyMap<string, boolean | null>;
+  readonly before?: Workspace;
+}
+/** A list write reached tickets it has not looked up yet; nothing was saved. */
+class TicketsUnchecked extends Schema.TaggedError<TicketsUnchecked>()("TicketsUnchecked", {
+  keys: Schema.Array(Schema.String),
+  before: WireWorkspace,
+}) {}
+/**
+ * The revision a list write must find. A draft or brief saved while its tickets were looked up
+ * moved the revision but not the list, so it does not refuse the write.
+ */
+const expectedAfterChecks = (
+  { before }: CheckedTickets,
+  current: Workspace,
+  expectedRevision: number,
+) =>
+  before !== undefined &&
+  before.summaryNotes === current.summaryNotes &&
+  before.childPreamble === current.childPreamble &&
+  NodeUtil.isDeepStrictEqual(before.items, current.items)
+    ? current.revision
+    : expectedRevision;
 /** What a write changed, and the items it made the user's tasks, from the saved list. */
 const listWrite = (
   before: Workspace,
@@ -1006,24 +1032,24 @@ const make = Effect.gen(function* () {
     );
     return yield* submittedAnswers(yield* write(workspace));
   });
+  const ticketState = (link: ListItem["links"][number], ticket: TicketData | null) => ({
+    ...link,
+    state:
+      ticket === null
+        ? ("unknown" as const)
+        : ticket.terminal === true
+          ? ("closed" as const)
+          : ("open" as const),
+    label: ticket?.stage ?? "Unavailable",
+    ...(ticket ? { url: ticket.url, title: ticket.title } : {}),
+  });
   const enrich = Effect.fn("ThreadWorkspace.enrich")(function* (workspace: Workspace) {
     const items = yield* Effect.forEach(workspace.items, (item) =>
       Effect.gen(function* () {
         const linkStates = yield* Effect.forEach(item.links, (link) =>
           Effect.gen(function* () {
             if (link.type === "ticket") {
-              const ticket = yield* tracker.get(link.target);
-              return {
-                ...link,
-                state:
-                  ticket === null
-                    ? ("unknown" as const)
-                    : ticket.terminal === true
-                      ? ("closed" as const)
-                      : ("open" as const),
-                label: ticket?.stage ?? "Unavailable",
-                ...(ticket ? { url: ticket.url, title: ticket.title } : {}),
-              };
+              return ticketState(link, yield* tracker.get(link.target));
             }
             if (link.type === "thread") {
               const lane = yield* orchestrator
@@ -1050,10 +1076,11 @@ const make = Effect.gen(function* () {
     );
     return { ...workspace, items };
   });
-  const commit = Effect.fn("ThreadWorkspace.commit")(function* (
+  const commit = Effect.fn("ThreadWorkspace.commit")(function* <E = never>(
     current: Workspace,
     next: Workspace,
     expectedRevision: number,
+    check: Effect.Effect<void, E> = Effect.void,
   ) {
     if (current.revision !== expectedRevision)
       return yield* new ThreadWorkspaceError({
@@ -1063,25 +1090,7 @@ const make = Effect.gen(function* () {
       });
     const listProblem = listStructureProblem(next);
     if (listProblem !== null) return yield* invalid(listProblem);
-    // Only an item this write marks done or changes while done is checked against its live links,
-    // so a write that leaves every finished item alone looks nothing up.
-    const newlyDone = next.items.filter(
-      (item) =>
-        item.state === "done" && current.items.find((entry) => entry.id === item.id) !== item,
-    );
-    const ticketsToCheck = [
-      ...new Set(
-        newlyDone.flatMap((item) =>
-          item.links.filter((link) => link.type === "ticket").map((link) => link.target),
-        ),
-      ),
-    ];
-    yield* Effect.forEach(ticketsToCheck, (key) => tracker.get(key, true), { concurrency: 2 });
-    const live = yield* enrich({ ...next, items: newlyDone });
-    if (live.items.some(listItemNeedsHandoff))
-      return yield* invalid(
-        "An open or unavailable ticket or lane cannot be done. Use handed_off.",
-      );
+    yield* check;
     const now = DateTime.formatIso(yield* DateTime.now);
     return yield* write({
       ...next,
@@ -1093,6 +1102,67 @@ const make = Effect.gen(function* () {
       }),
     });
   });
+  // Only an item this write marks done or changes while done is checked against its live links, so
+  // a write that leaves every finished item alone looks nothing up.
+  const requireFinishedLinks = Effect.fn("ThreadWorkspace.requireFinishedLinks")(function* (
+    current: Workspace,
+    next: Workspace,
+    tickets: CheckedTickets,
+  ) {
+    const newlyDone = next.items.filter(
+      (item) =>
+        item.state === "done" && current.items.find((entry) => entry.id === item.id) !== item,
+    );
+    const unchecked = newlyDone.flatMap((item) =>
+      item.links.flatMap((link) =>
+        link.type === "ticket" && !tickets.closed.has(link.target) ? [link.target] : [],
+      ),
+    );
+    if (unchecked.length > 0)
+      return yield* new TicketsUnchecked({ keys: [...new Set(unchecked)], before: current });
+    const openTicket = newlyDone.some((item) =>
+      item.links.some((link) => link.type === "ticket" && tickets.closed.get(link.target) !== true),
+    );
+    const lanes = yield* enrich({
+      ...next,
+      items: newlyDone.map((item) => ({
+        ...item,
+        links: item.links.filter((link) => link.type === "thread"),
+      })),
+    });
+    if (openTicket || lanes.items.some(listItemNeedsHandoff))
+      return yield* invalid(
+        "An open or unavailable ticket or lane cannot be done. Use handed_off.",
+      );
+  });
+  // Every thread shares the permit, so a write that needs tickets gives it up while the tracker
+  // answers, then starts again from what is stored by then.
+  const withTicketChecks =
+    <Args extends ReadonlyArray<unknown>, A>(
+      attempt: (
+        tickets: CheckedTickets,
+        ...args: Args
+      ) => Effect.Effect<A, ThreadWorkspaceError | TicketsUnchecked>,
+    ) =>
+    (...args: Args): Effect.Effect<A, ThreadWorkspaceError> => {
+      const run = (tickets: CheckedTickets): Effect.Effect<A, ThreadWorkspaceError> =>
+        attempt(tickets, ...args).pipe(
+          lock.withPermit,
+          Effect.catchTags({
+            TicketsUnchecked: ({ keys, before }) =>
+              Effect.forEach(
+                keys,
+                (key) => tracker.isClosed(key).pipe(Effect.map((closed) => [key, closed] as const)),
+                { concurrency: 2 },
+              ).pipe(
+                Effect.flatMap((closed) =>
+                  run({ closed: new Map([...tickets.closed, ...closed]), before }),
+                ),
+              ),
+          }),
+        );
+      return run({ closed: new Map() });
+    };
   // The message an agent relayed a task's outcome from, named only when it is the one user message
   // since the task was filed; a late relay could otherwise point at a later, unrelated message.
   const soleRelaySource = (actor: WriteActor, since: string) =>
@@ -1381,11 +1451,45 @@ const make = Effect.gen(function* () {
     const sentNotes = questionSentNotes(records.messages, records.runs, records.accepted);
     return { ...workspace, sentNotes, ...freshness };
   }, lock.withPermit);
-  // Link states come from the ticket tracker and other threads and change nothing here, so they
-  // are read after the permit is released: one slow tracker must not stall every workspace.
+  // Clients that do not ask `listRead` for live link states show a ticket's title. The state this
+  // server last saw may be out of date, so it stays out.
+  const withKnownTickets = Effect.fn("ThreadWorkspace.withKnownTickets")(function* (
+    workspace: Workspace,
+  ) {
+    const items = yield* Effect.forEach(workspace.items, (item) =>
+      Effect.forEach(
+        item.links.filter((link) => link.type === "ticket"),
+        (link) =>
+          tracker.lastKnown(link.target).pipe(
+            Effect.map((ticket) =>
+              ticket === null
+                ? []
+                : [
+                    {
+                      ...link,
+                      state: "unknown" as const,
+                      label: ticket.title,
+                      title: ticket.title,
+                      url: ticket.url,
+                    },
+                  ],
+            ),
+          ),
+      ).pipe(
+        Effect.map((states) => {
+          const linkStates = states.flat();
+          return linkStates.length === 0 ? item : { ...item, linkStates };
+        }),
+      ),
+    );
+    return { ...workspace, items };
+  });
+  // Live link states wait on the ticket tracker, so only `listRead` looks them up, and a slow
+  // tracker holds back no question or artifact.
   const get = Effect.fn("ThreadWorkspace.get")(function* (input: ThreadWorkspaceGetInput) {
     yield* requireThread(input.threadId);
-    if (input.briefOnly !== true) return withoutCopies(yield* enrich(yield* snapshot(input)));
+    if (input.briefOnly !== true)
+      return withoutCopies(yield* withKnownTickets(yield* snapshot(input)));
     // Files are replaced atomically, so a read-only load sees one whole saved revision.
     const stored = yield* load(input.threadId, "read_only");
     return withoutCopies({ ...stored, ...(yield* briefFreshness(stored, input)) });
@@ -2007,83 +2111,99 @@ const make = Effect.gen(function* () {
       if (isWorkspaceError(anchor)) return yield* missingFlagSource(flag.id);
       return { flag, messageId: source.messageId, text: anchor.text, anchor };
     }),
-    update: Effect.fn("ThreadWorkspace.update")(function* (input, caller) {
-      const current = yield* read(input.threadId);
-      const applied = yield* apply(
-        current,
-        input.changes,
-        DateTime.formatIso(yield* DateTime.now),
-        yield* actorOf(caller, input.changes),
-      );
-      let items = applied.items;
-      if (input.order !== undefined) {
-        if (
-          new Set(input.order).size !== items.length ||
-          input.order.length !== items.length ||
-          input.order.some((id) => !items.some((item) => item.id === id))
-        )
-          return yield* invalid("Order must contain every item once.");
-        const order = input.order;
-        items = items.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-      }
-      if (filedCount(current, items, applied.changedIds) > LIST_FILED_TASKS_LIMIT)
-        return yield* invalid(TOO_MANY_FILED);
-      const workspace = yield* commit(
-        current,
-        {
+    update: withTicketChecks(
+      Effect.fn("ThreadWorkspace.update")(function* (
+        tickets,
+        input: ThreadListUpdateInput,
+        caller: ListCaller,
+      ) {
+        const current = yield* read(input.threadId);
+        const applied = yield* apply(
+          current,
+          input.changes,
+          DateTime.formatIso(yield* DateTime.now),
+          yield* actorOf(caller, input.changes),
+        );
+        let items = applied.items;
+        if (input.order !== undefined) {
+          if (
+            new Set(input.order).size !== items.length ||
+            input.order.length !== items.length ||
+            input.order.some((id) => !items.some((item) => item.id === id))
+          )
+            return yield* invalid("Order must contain every item once.");
+          const order = input.order;
+          items = items.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+        }
+        if (filedCount(current, items, applied.changedIds) > LIST_FILED_TASKS_LIMIT)
+          return yield* invalid(TOO_MANY_FILED);
+        const next = {
           ...current,
           items,
           summaryNotes: input.summaryNotes ?? current.summaryNotes,
           childPreamble: input.childPreamble ?? current.childPreamble,
-        },
-        input.expectedRevision,
-      );
-      return listWrite(current, workspace, applied.changedIds);
-    }, lock.withPermit),
-    rewrite: Effect.fn("ThreadWorkspace.rewrite")(function* (input, caller) {
-      const current = yield* read(input.threadId);
-      const retained = current.items.filter((item) => item.state !== "open");
-      for (const change of input.items) {
-        const resolved = resolveListItemId(current.items, change.id);
-        if (typeof resolved === "string") return yield* invalid(resolved);
-        if (resolved.id !== undefined && retained.some((item) => item.id === resolved.id))
-          return yield* invalid("Rewrite cannot change finished or handed-off history.");
-      }
-      // A task kept by id keeps its number.
-      const actor = yield* actorOf(caller, input.items);
-      const rewritten = yield* apply(
-        { ...current, items: [] },
-        input.items,
-        DateTime.formatIso(yield* DateTime.now),
-        actor,
-        current.items,
-      );
-      const replacements = rewritten.items.map((item) => {
-        const ref = current.items.find((entry) => entry.id === item.id)?.ref;
-        return ref === undefined || item.ref !== undefined ? item : { ...item, ref };
-      });
-      // Checked against the rows the rewrite actually writes, so no spelling of an id can hide one.
-      if (
-        actor.by === "agent" &&
-        removedOpenTasks(current.items, new Set(replacements.map((item) => item.id))).length > 0
-      )
-        return yield* invalid(TASK_LEAVES_ONLY_CLOSED);
-      const survivingIds = new Set([...retained, ...replacements].map((item) => item.id));
-      const history = retained.map((item) => {
-        let parentId = item.parentId;
-        while (parentId !== null && !survivingIds.has(parentId))
-          parentId = current.items.find((entry) => entry.id === parentId)?.parentId ?? null;
-        return parentId === item.parentId ? item : { ...item, parentId };
-      });
-      if (filedCount(current, replacements, rewritten.changedIds) > LIST_FILED_TASKS_LIMIT)
-        return yield* invalid(TOO_MANY_FILED);
-      const workspace = yield* commit(
-        current,
-        { ...current, items: [...history, ...replacements] },
-        input.expectedRevision,
-      );
-      return listWrite(current, workspace, rewritten.changedIds);
-    }, lock.withPermit),
+        };
+        const workspace = yield* commit(
+          current,
+          next,
+          expectedAfterChecks(tickets, current, input.expectedRevision),
+          requireFinishedLinks(current, next, tickets),
+        );
+        return listWrite(current, workspace, applied.changedIds);
+      }),
+    ),
+    rewrite: withTicketChecks(
+      Effect.fn("ThreadWorkspace.rewrite")(function* (
+        tickets,
+        input: ThreadListRewriteInput,
+        caller: ListCaller,
+      ) {
+        const current = yield* read(input.threadId);
+        const retained = current.items.filter((item) => item.state !== "open");
+        for (const change of input.items) {
+          const resolved = resolveListItemId(current.items, change.id);
+          if (typeof resolved === "string") return yield* invalid(resolved);
+          if (resolved.id !== undefined && retained.some((item) => item.id === resolved.id))
+            return yield* invalid("Rewrite cannot change finished or handed-off history.");
+        }
+        // A task kept by id keeps its number.
+        const actor = yield* actorOf(caller, input.items);
+        const rewritten = yield* apply(
+          { ...current, items: [] },
+          input.items,
+          DateTime.formatIso(yield* DateTime.now),
+          actor,
+          current.items,
+        );
+        const replacements = rewritten.items.map((item) => {
+          const ref = current.items.find((entry) => entry.id === item.id)?.ref;
+          return ref === undefined || item.ref !== undefined ? item : { ...item, ref };
+        });
+        // Checked against the rows the rewrite actually writes, so no spelling of an id can hide one.
+        if (
+          actor.by === "agent" &&
+          removedOpenTasks(current.items, new Set(replacements.map((item) => item.id))).length > 0
+        )
+          return yield* invalid(TASK_LEAVES_ONLY_CLOSED);
+        const survivingIds = new Set([...retained, ...replacements].map((item) => item.id));
+        const history = retained.map((item) => {
+          let parentId = item.parentId;
+          while (parentId !== null && !survivingIds.has(parentId))
+            parentId = current.items.find((entry) => entry.id === parentId)?.parentId ?? null;
+          return parentId === item.parentId ? item : { ...item, parentId };
+        });
+        if (filedCount(current, replacements, rewritten.changedIds) > LIST_FILED_TASKS_LIMIT)
+          return yield* invalid(TOO_MANY_FILED);
+        const next = { ...current, items: [...history, ...replacements] };
+        const workspace = yield* commit(
+          current,
+          next,
+          expectedAfterChecks(tickets, current, input.expectedRevision),
+          requireFinishedLinks(current, next, tickets),
+        );
+        return listWrite(current, workspace, rewritten.changedIds);
+      }),
+    ),
     waitingWork: Effect.fn("ThreadWorkspace.waitingWork")(function* (threadId) {
       const workspace = yield* read(threadId);
       return waitingWorkFrom(workspace);

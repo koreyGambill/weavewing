@@ -50,11 +50,15 @@ const decodeTicket = Schema.decodeOption(Schema.fromJsonString(Ticket));
 const decodeContract = Schema.decodeOption(Schema.fromJsonString(Contract));
 const decodeStatus = Schema.decodeOption(Schema.fromJsonString(Status));
 
+const TICKETS_KEPT = 256;
+
 export class TicketTracker extends Context.Service<
   TicketTracker,
   {
     /** Null means the provider or ticket is unavailable. */
-    readonly get: (key: string, fresh?: boolean) => Effect.Effect<TicketData | null>;
+    readonly get: (key: string) => Effect.Effect<TicketData | null>;
+    /** What the last lookup that found the ticket said, without looking again. Kept in memory. */
+    readonly lastKnown: (key: string) => Effect.Effect<TicketData | null>;
     /** Reads only whether the ticket is closed, past the cache. Null when that is unavailable. */
     readonly isClosed: (key: string) => Effect.Effect<boolean | null>;
   }
@@ -129,15 +133,36 @@ const make = Effect.gen(function* () {
         : {}),
     };
   });
-  const cache = yield* Cache.make({ capacity: 256, timeToLive: "30 seconds", lookup });
+  const known = new Map<string, TicketData>();
+  const cache = yield* Cache.make({
+    capacity: TICKETS_KEPT,
+    timeToLive: "30 seconds",
+    lookup: (key: string) =>
+      lookup(key).pipe(
+        Effect.tap((ticket) =>
+          Effect.sync(() => {
+            if (ticket === null) return;
+            known.delete(key);
+            known.set(key, ticket);
+            const [oldest] = known.keys();
+            if (known.size > TICKETS_KEPT && oldest !== undefined) known.delete(oldest);
+          }),
+        ),
+      ),
+  });
   return TicketTracker.of({
-    get: Effect.fn("TicketTracker.get")(function* (key, fresh = false) {
+    get: Effect.fn("TicketTracker.get")(function* (key) {
       if (!isBitwingKey(key)) return null;
       // Checked before the cache, so turning Bitwing off takes effect at once and caches nothing.
-      if ((yield* wingTools.bitwingInvocation) === null) return null;
-      if (fresh) yield* Cache.invalidate(cache, key);
+      if ((yield* wingTools.bitwingInvocation) === null) {
+        known.clear();
+        return null;
+      }
       return yield* Cache.get(cache, key);
     }),
+    lastKnown: Effect.fn("TicketTracker.lastKnown")((key) =>
+      Effect.sync(() => known.get(key) ?? null),
+    ),
     isClosed: Effect.fn("TicketTracker.isClosed")(function* (key) {
       const ticket = isBitwingKey(key) ? yield* readTicket(key) : null;
       return ticket === null ? null : (ticket.workflow_metadata.terminal ?? false);

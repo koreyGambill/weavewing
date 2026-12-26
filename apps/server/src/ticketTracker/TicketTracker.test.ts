@@ -110,11 +110,27 @@ it.effect("parses Bitwing state labels and workflow dispositions from CLI fixtur
     expect(cancelled?.terminal).toBe(true);
     h.output(JSON.stringify(ticket));
     expect((yield* h.tracker.get("BW-42"))?.terminal).toBe(true);
-    expect((yield* h.tracker.get("BW-42", true))?.terminal).toBe(false);
     expect(cancelled?.workflow?.find((step) => step.stage === "acme/app / Release")?.done).toBe(
       false,
     );
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "remembers a ticket past the cache and an unreachable tracker, until Bitwing is off",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      expect(yield* h.tracker.lastKnown("BW-42")).toBeNull();
+      yield* h.tracker.get("BW-42");
+      h.missing();
+      yield* TestClock.adjust("31 seconds");
+      expect(yield* h.tracker.get("BW-42")).toBeNull();
+      expect(yield* h.tracker.lastKnown("BW-42")).toMatchObject({ title: "Example ticket" });
+      h.turn(false);
+      yield* h.tracker.get("BW-42");
+      expect(yield* h.tracker.lastKnown("BW-42")).toBeNull();
+    }).pipe(Effect.scoped),
 );
 
 it.effect("tells whether a ticket is closed from one command, past the cache", () =>
@@ -192,7 +208,7 @@ it.effect(
         command: "/weave/tools/bitwing/bin/bitwing",
         env: { BITWING_DB: "/home/a/.bitwing/bitwing.db", BITWING_REMOTE: "off" },
       });
-      yield* h.tracker.get("BW-42", true);
+      yield* h.tracker.isClosed("BW-42");
       expect(h.spawned()).toBe("/weave/tools/bitwing/bin/bitwing");
       expect(h.spawnedEnv()).toEqual({
         BITWING_DB: "/home/a/.bitwing/bitwing.db",

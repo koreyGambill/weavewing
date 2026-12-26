@@ -20,7 +20,7 @@ import { Button } from "../../../components/ui/Button";
 import { Notice } from "../../../components/ui/Notice";
 import { cn } from "../../../lib/cn";
 import { scopedThreadKey } from "../../../lib/scopedEntities";
-import { updateThreadChecklist } from "../../../state/thread-checklist";
+import { updateThreadChecklist, useLinkStates } from "../../../state/thread-checklist";
 import { useThreadQuestionsWorkspace } from "../../../state/thread-questions";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
@@ -180,8 +180,9 @@ export function ThreadTaskCard(
   const outcome = taskCardOutcome(task);
   const note = task.note?.trim() ?? "";
   const details = task.details.trim();
+  const linkStates = useLinkStates(threadRef, task);
   const links = task.links.map(
-    (link) => task.linkStates?.find((state) => state.target === link.target)?.label ?? link.target,
+    (link) => linkStates.find((state) => state.target === link.target)?.label ?? link.target,
   );
   const userDismissed = task.state === "dropped" && task.settledBy !== "agent";
 
