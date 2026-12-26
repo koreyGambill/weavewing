@@ -1243,6 +1243,14 @@ describe("buildThreadFeed", () => {
         entry.type === "activity-group" ? entry.activities[0]?.attemptId : null,
       ),
     ).toEqual(["attempt-1", "attempt-2"]);
+
+    // An earlier page brings items without their nodes; with one attempt they still belong together.
+    const [firstAttempt] = attempts;
+    const paged = { ...firstCommand, nodeId: NodeId.make("node-not-loaded") };
+    const shown = { ...secondCommand, nodeId: firstRootNodeId };
+    expect(
+      buildThreadFeed([projected(paged, 0), projected(shown, 1)], { attempts: [firstAttempt!] }),
+    ).toHaveLength(1);
   });
 
   it("retains inherited and synthetic rows with their original projected identity", () => {
