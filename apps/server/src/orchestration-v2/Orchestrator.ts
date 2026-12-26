@@ -16812,7 +16812,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now: input.now,
         pendingTasks,
       });
-      if (plan.siblings.length === 0) return;
+      if (plan.siblings.length === 0 && !plan.offer) return;
       const emitEvent = emit(input.events, command);
       for (const event of delegatedCompletionPlanEvents(
         command.threadId,
@@ -17495,7 +17495,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...released.map((task) => task.id),
     ];
     if (claimedIds.length === 0) {
-      return unchanged;
+      // A sibling that ended before this task joined has a reserved wake the group then held back.
+      const reserved = cohort?.delivery;
+      const owed =
+        reserved != null &&
+        completionDeliveryMessage(input.parentProjection, reserved) === undefined &&
+        group.some(
+          (task) =>
+            task.completionDelivery?.state === "claimed" && reserved.taskIds.includes(task.id),
+        );
+      return owed ? { ...unchanged, parentRun: input.parentRun, offer: true } : unchanged;
     }
     const claim = (state: "claimed" | "pending") => ({
       task: taskSettled

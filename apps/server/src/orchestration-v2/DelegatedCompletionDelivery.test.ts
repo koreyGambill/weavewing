@@ -2796,8 +2796,15 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
     { ending: "cancelled", delivers: ["first"] },
     { ending: "failed", delivers: ["first", "second"] },
     { ending: "failed", read: true, delivers: ["second"] },
+    // The first task was the whole group when it ended, so its delivery was already reserved.
+    { ending: "a Stop with no bound child run", joinsLate: true, delivers: ["first"] },
+    { ending: "cancelled", joinsLate: true, delivers: ["first"] },
+    { ending: "failed", joinsLate: true, delivers: ["first", "second"] },
+    { ending: "completed", joinsLate: true, delivers: ["first", "second"] },
+    { ending: "cancelled", joinsLate: true, restart: true, delivers: ["first"] },
+    { ending: "cancelled", joinsLate: true, read: true, delivers: [] },
   ] as const)(
-    "releases a held result the lead has not read when the group's last task ends: $ending, $read",
+    "releases a held result the lead has not read when the group's last task ends: $ending, $read, $joinsLate, $restart",
     ({ ending, delivers, ...options }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2805,7 +2812,9 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const now = yield* DateTime.now;
         const read = "read" in options;
-        const key = `group-ending-${ending.split(" ")[0]}-${read}`;
+        const joinsLate = "joinsLate" in options;
+        const restart = "restart" in options;
+        const key = `group-ending-${ending.split(" ")[0]}-${read}-${joinsLate}-${restart}`;
         const threadId = ThreadId.make(`thread:${key}`);
         const projectId = ProjectId.make(`project:${key}`);
         const runId = RunId.make(`run:${key}`);
@@ -2819,7 +2828,7 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
           deliveryState: "acknowledged",
           now,
         });
-        const children = yield* Effect.forEach(["first", "second"], (name) =>
+        const seedChild = (name: string) =>
           seedRestartCancelledChild({
             parentThreadId: threadId,
             projectId,
@@ -2831,45 +2840,7 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
             continuationPending: false,
             runStatus: "running",
             now,
-          }),
-        );
-        const [first, second] = children as [(typeof children)[number], (typeof children)[number]];
-        const seeded = yield* orchestrator.getThreadProjection(threadId);
-        const secondTask = seeded.subagents.find((task) => task.id === second.taskId)!;
-        const secondRun = (yield* orchestrator.getThreadProjection(second.childThreadId)).runs[0]!;
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make(`event:${key}-parent-ended`),
-              type: "run.updated",
-              threadId,
-              runId,
-              occurredAt: now,
-              payload: {
-                ...seeded.runs.find((run) => run.id === runId)!,
-                status: "completed",
-                completedAt: now,
-              },
-            },
-            ...(ending === "failed"
-              ? []
-              : [
-                  {
-                    id: EventId.make(`event:${key}-second-unbound`),
-                    type: "subagent.updated" as const,
-                    threadId,
-                    runId,
-                    nodeId: second.taskId,
-                    occurredAt: now,
-                    // Stop cancels a task outright only when no child run is bound to it.
-                    payload:
-                      ending === "cancelled"
-                        ? { ...secondTask, cancelledRunId: secondRun.id }
-                        : { ...secondTask, childThreadId: ThreadId.make(`thread:${key}-gone`) },
-                  },
-                ]),
-          ],
-        });
+          });
         const endChild = (
           child: { readonly taskId: NodeId; readonly childThreadId: ThreadId },
           status: "completed" | "failed",
@@ -2922,12 +2893,53 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
             );
             yield* worker.drain();
           });
-        yield* endChild(first, "completed");
+        const first = yield* seedChild("first");
+        if (joinsLate) yield* endChild(first, "completed");
+        const second = yield* seedChild("second");
+        const seeded = yield* orchestrator.getThreadProjection(threadId);
+        const secondTask = seeded.subagents.find((task) => task.id === second.taskId)!;
+        const secondRun = (yield* orchestrator.getThreadProjection(second.childThreadId)).runs[0]!;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`event:${key}-parent-ended`),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                ...seeded.runs.find((run) => run.id === runId)!,
+                status: "completed",
+                completedAt: now,
+              },
+            },
+            ...(ending === "failed" || ending === "completed"
+              ? []
+              : [
+                  {
+                    id: EventId.make(`event:${key}-second-unbound`),
+                    type: "subagent.updated" as const,
+                    threadId,
+                    runId,
+                    nodeId: second.taskId,
+                    occurredAt: now,
+                    // Stop cancels a task outright only when no child run is bound to it.
+                    payload:
+                      ending === "cancelled"
+                        ? { ...secondTask, cancelledRunId: secondRun.id }
+                        : { ...secondTask, childThreadId: ThreadId.make(`thread:${key}-gone`) },
+                  },
+                ]),
+          ],
+        });
+        if (!joinsLate) yield* endChild(first, "completed");
+        if (restart) yield* orchestrator.recoverDelegatedTasks;
         const held = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(
           held.subagents.find((task) => task.id === first.taskId)?.completionDelivery?.state,
-          "pending",
+          joinsLate ? "claimed" : "pending",
         );
+        assert.isFalse(held.messages.some((message) => message.delegatedCompletion !== undefined));
         if (read)
           yield* orchestrator.dispatch({
             type: "delegated_task.completion-delivery.acknowledge",
@@ -2947,6 +2959,11 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
           });
         } else {
           yield* endChild(second, ending === "failed" ? "failed" : "completed");
+        }
+        if (delivers.length === 0) {
+          const { messages } = yield* orchestrator.getThreadProjection(threadId);
+          assert.isFalse(messages.some((message) => message.delegatedCompletion !== undefined));
+          return;
         }
         const wake = yield* sink
           .stream({ afterSequence: beforeEnding, eventType: "message.updated" })
