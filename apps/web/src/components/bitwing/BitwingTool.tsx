@@ -27,7 +27,7 @@ import { useEnvironment, useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentScope } from "../../state/session";
-import { sidebarWorkspaceGet } from "../../state/threadWorkspace";
+import { threadWorkspaceGet } from "../../state/threadWorkspace";
 import { threadTickets } from "../../threadTickets";
 import { useGlobalViewEnvironmentId } from "../../views/globalViewEnvironment";
 import ChatMarkdown from "../ChatMarkdown";
@@ -594,7 +594,7 @@ function useThreadTicketKeys(threadRef: ScopedThreadRef | null) {
   const canRead = useEnvironmentScope(threadRef?.environmentId ?? null, AuthOrchestrationReadScope);
   const workspace = useEnvironmentQuery(
     threadRef && canRead
-      ? sidebarWorkspaceGet({
+      ? threadWorkspaceGet({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId },
         })

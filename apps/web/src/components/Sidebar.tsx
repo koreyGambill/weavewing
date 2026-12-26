@@ -296,6 +296,8 @@ import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchProject";
 import { useCatalogEnvironmentIds, useEnvironments } from "../state/environments";
+import { useLongSilences } from "../state/silentEnvironments";
+import { useRemoveEnvironment } from "./settings/environments/useRemoveEnvironment";
 import { settingsScopeEnvironmentLabels } from "./settings/settingsScopeAxis";
 import { isEnvironmentOnThisComputer } from "../connection/desktopLocal";
 import { EnvironmentAccentDot } from "./EnvironmentAccent";
@@ -1561,6 +1563,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       server.environmentId === primaryEnvironmentId ? "" : server.distinction,
     ]),
   );
+  const environmentSilences = useLongSilences();
+  const { requestRemove: requestRemoveEnvironment } = useRemoveEnvironment();
   const computerLocalityById = new Map(
     computerFilterServers.map((server) => [server.environmentId, server.onThisComputer]),
   );
@@ -4603,6 +4607,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           },
           snoozePresets,
         });
+        const environmentName = environmentLabelById.get(thread.environmentId) ?? "this server";
         // Archive and Delete stay last.
         const ending = actions.findIndex(({ id }) => id === "archive");
         const clicked = await settlePromise(() =>
@@ -4656,6 +4661,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
                   ] as const)
                 : []),
+              ...(environmentSilences.has(thread.environmentId)
+                ? ([
+                    {
+                      id: "remove-environment",
+                      separatorBefore: true,
+                      label: `Remove ${environmentName} from this device…`,
+                    },
+                  ] as const)
+                : []),
               ...actions.slice(ending),
             ],
             position,
@@ -4663,6 +4677,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
         const choice = clicked.value;
+        if (choice === "remove-environment") {
+          await requestRemoveEnvironment(thread.environmentId, environmentName);
+          return;
+        }
         const mainArc = mainArcs.find(({ id }) => `main-arc:${id}` === choice);
         if (mainArc) {
           chooseArc(threadKey, mainArc.id);
@@ -5468,6 +5486,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             }
                             environmentDistinction={
                               environmentDistinctionById.get(thread.environmentId) ?? ""
+                            }
+                            environmentSilentFor={
+                              environmentSilences.get(thread.environmentId) ?? null
                             }
                             scratchMachineLabel={scratchMachineLabelFor(thread)}
                             waitingCardsEnabled={waitingCardsEnvironmentIds.includes(

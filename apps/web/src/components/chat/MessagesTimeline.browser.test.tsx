@@ -4207,6 +4207,13 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText(approvals[0]!.detail!, { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Needs permission to run the command")).toBeVisible();
+  await screen.rerender(ui({ awaitingUser: "approval", turnBlockedOnUser: true }));
+  await expect.element(screen.getByText("Waiting for you", { exact: true })).toBeVisible();
+  // A question that the agent works past still waits, but the turn does not.
+  await screen.rerender(ui({ awaitingUser: "input" }));
+  await expect
+    .element(screen.getByText("Waiting for you", { exact: true }))
+    .not.toBeInTheDocument();
   await vi.waitFor(() => {
     expect(
       getComputedStyle(screen.getByLabelText("Command", { exact: true }).element()).userSelect,
@@ -4406,6 +4413,13 @@ describe("question cards of a turn", () => {
     });
     try {
       using scroll = vi.spyOn(list, "scrollToIndex");
+      if (history === "paged") {
+        // A card that shows elsewhere at once loads nothing.
+        const elsewhere = vi.fn();
+        revealQuestionInChat(props.routeThreadKey, question.id, elsewhere, false);
+        expect(elsewhere).toHaveBeenCalledOnce();
+        expect(onLoadEarlier).not.toHaveBeenCalled();
+      }
       revealQuestionInChat(props.routeThreadKey, question.id);
       if (history === "paged") {
         await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));

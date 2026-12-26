@@ -2694,6 +2694,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   turnId: nativeTurnId,
                   itemId: "discussed-command",
                   command: "rm -rf build",
+                  cwd: "/repo",
                 },
               },
             },
@@ -2745,6 +2746,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         )[0];
       yield* harness.until(() => request() !== undefined);
       const pending = request()!;
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+            ? [event.turnItem.exactAction]
+            : [],
+        ),
+        [CodexAdapterV2.codexExactCommand("rm -rf build", "/repo")],
+      );
       yield* harness.runtime.respondToRuntimeRequest({
         requestId: pending.id,
         decision: "decline",

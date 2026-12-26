@@ -25,7 +25,7 @@ export const readChatReplaySource = Effect.fn("readChatReplaySource")(function* 
   >,
 ) {
   const page = yield* store.getTimelinePage(thread.id, {
-    view: "messages",
+    view: "replay",
     beforePosition: Number.POSITIVE_INFINITY,
     limit: CHAT_REPLAY_READ_LIMIT,
   });

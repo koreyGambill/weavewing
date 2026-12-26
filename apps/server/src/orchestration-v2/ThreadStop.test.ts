@@ -571,13 +571,14 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
       const stopCommandId = CommandId.make("stop-parent");
       yield* orchestrator.dispatch(
         type === "thread.stop"
-          ? { type, commandId: stopCommandId, threadId: parentThreadId }
+          ? { type, commandId: stopCommandId, threadId: parentThreadId, byUser: true }
           : {
               type,
               commandId: stopCommandId,
               threadId: parentThreadId,
               runId: secondRun.id,
               holdQueue: true,
+              byUser: true,
             },
       );
 
@@ -587,22 +588,31 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
       });
       const parent = yield* orchestrator.getThreadProjection(parentThreadId);
       assert.equal(parent.subagents[0]?.completionDelivery?.state, "disposed");
-      const effects = yield* sql<{ readonly effect_type: string }>`
-      SELECT effect_type FROM orchestration_v2_effect_outbox WHERE command_id = ${stopCommandId}
+      const effects = yield* sql<{ readonly effect_type: string; readonly by_user_at: string }>`
+      SELECT effect_type, json_extract(payload_json, '$.byUserAt') AS by_user_at FROM orchestration_v2_effect_outbox WHERE command_id = ${stopCommandId}
     `;
-      assert.include(
-        effects.map((row) => row.effect_type),
-        "delegated-tasks.stop",
-      );
-
-      yield* threads.stopDelegatedTasks({ threadId: parentThreadId, commandId: stopCommandId });
+      const walk = effects.find((row) => row.effect_type === "delegated-tasks.stop");
+      // The walk can start late or run again; every helper still gets the time of the press.
+      const pressedAt = DateTime.makeUnsafe(walk!.by_user_at);
+      yield* TestClock.adjust("1 minute");
+      const stopHelpers = {
+        threadId: parentThreadId,
+        commandId: stopCommandId,
+        byUserAt: pressedAt,
+      };
+      yield* threads.stopDelegatedTasks(stopHelpers);
       assert.deepEqual(yield* threadState(childThreadId), {
         runs: ["interrupted", "queued:held"],
         watched: [],
       });
       assert.deepEqual((yield* threadState(grandchildThreadId)).runs, ["interrupted"]);
+      for (const id of [parentThreadId, childThreadId, grandchildThreadId])
+        assert.deepEqual(
+          (yield* projections.getThreadShell(id))?.latestRunStoppedByUserAt,
+          pressedAt,
+        );
 
-      yield* threads.stopDelegatedTasks({ threadId: parentThreadId, commandId: stopCommandId });
+      yield* threads.stopDelegatedTasks(stopHelpers);
       assert.deepEqual((yield* threadState(childThreadId)).runs, ["interrupted", "queued:held"]);
       // The walk stops each level itself, so the child stops it sends queue no walk of their own.
       const walks = yield* sql<{ readonly command_id: string }>`
@@ -992,6 +1002,107 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a later interrupt leaves the user's stop of the same turn as it was", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:stopped-twice");
+    yield* createWatchingThread(threadId, 7);
+    yield* send(threadId, "work", "start_immediately");
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { runs, attempts } = yield* orchestrator.getThreadProjection(threadId);
+    const run = runs[0]!;
+    const runId = run.id;
+    const now = yield* DateTime.now;
+    const base = { threadId, runId, occurredAt: now };
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("event:stopped-twice:run"),
+      type: "run.updated",
+      payload: { ...run, status: "running", startedAt: now, activeAttemptId: attempts[0]!.id },
+    });
+    yield* projections.apply({
+      ...base,
+      id: EventId.make("event:stopped-twice:provider-turn"),
+      type: "provider-turn.updated",
+      payload: {
+        id: ProviderTurnId.make("provider-turn:stopped-twice"),
+        providerThreadId: run.providerThreadId!,
+        nodeId: run.rootNodeId!,
+        runAttemptId: attempts[0]!.id,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    const interrupt = (id: string, by: { byUser: true } | { reason: string }) =>
+      orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(id),
+        threadId,
+        runId,
+        ...by,
+      });
+    const recorded = Effect.map(orchestrator.getThreadProjection(threadId), ({ turnItems }) =>
+      turnItems.flatMap((item) =>
+        item.type === "run_interrupt_request" ? [[item.message, item.byUserAt]] : [],
+      ),
+    );
+    yield* interrupt("stopped-twice:user", { byUser: true });
+    const first = yield* recorded;
+    assert.isDefined(first[0]?.[1]);
+    yield* TestClock.adjust("1 minute");
+    yield* interrupt("stopped-twice:weave", { reason: "Stopped to send a new message" });
+    assert.deepEqual(yield* recorded, first);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  { by: "the user", stop: { byUser: true }, expected: true },
+  // As agents stopped before they gave a reason, and as every stop was recorded before.
+  { by: "someone unnamed", stop: {}, expected: false },
+  { by: "an agent", stop: { reason: "Stopped by an agent: the user said stop" }, expected: false },
+])("a running turn stopped by $by was stopped by the user: $expected", ({ by, stop, expected }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make(`thread:stopped-by:${by}`);
+    yield* createWatchingThread(threadId, 7);
+    yield* send(threadId, "work", "start_immediately");
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make(`event:working:${by}`),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        ...run,
+        providerThreadId: run.providerThreadId ?? ProviderThreadId.make("provider-thread:work"),
+        status: "running",
+        startedAt: now,
+      },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make(`stop:${by}`),
+      threadId,
+      ...stop,
+    });
+    const snapshot = (yield* projections.getShellSnapshot()).threads.find(
+      (thread) => thread.id === threadId,
+    );
+    const memoryShell = ProjectionStore.threadShellFromProjection(
+      yield* orchestrator.getThreadProjection(threadId),
+    );
+    for (const result of [yield* projections.getThreadShell(threadId), snapshot, memoryShell]) {
+      assert.isTrue(result?.latestRunStopRequested);
+      assert.equal(result?.latestRunStoppedByUserAt !== undefined, expected);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([false, true])(
   "a completed watch records whether it ended through Stop (%s)",
   (stopped) =>
@@ -1019,9 +1130,15 @@ it.effect.each([false, true])(
       });
       assert.isFalse((yield* projections.getThreadShell(threadId))?.latestRunStopRequested);
 
+      yield* TestClock.adjust("1 second");
       yield* orchestrator.dispatch(
         stopped
-          ? { type: "thread.stop", commandId: CommandId.make("stop-watch"), threadId }
+          ? {
+              type: "thread.stop",
+              commandId: CommandId.make("stop-watch"),
+              threadId,
+              byUser: true,
+            }
           : {
               type: "thread.pull-request.watch",
               commandId: CommandId.make("finish-watch"),
@@ -1041,6 +1158,8 @@ it.effect.each([false, true])(
         assert.equal(result?.status, "completed");
         assert.isEmpty(result?.pendingBackgroundTasks ?? []);
         assert.equal(result?.latestRunStopRequested, stopped);
+        // The run had ended before, so the stop cut nothing.
+        assert.isUndefined(result?.latestRunStoppedByUserAt);
       }
 
       yield* send(threadId, "next", "start_immediately");
@@ -1838,11 +1957,15 @@ it.effect("an unanswered Stop is flagged until Force stop ends the run with its 
       type: "thread.background-work.settle",
       commandId: CommandId.make("force-stop:settle"),
       reason: "Force stopped by user",
+      byUser: true,
     });
     const settled = yield* orchestrator.getThreadProjection(threadId);
     assert.deepEqual(
       settled.runs.map((candidate) => candidate.status),
       ["interrupted"],
+    );
+    assert.isTrue(
+      settled.turnItems.some((item) => item.type === "run_interrupt_request" && item.byUserAt),
     );
     const result = settled.turnItems.find((item) => item.type === "run_interrupt_result");
     assert.equal(

@@ -32,7 +32,10 @@ export function completionGroupHeld(
   );
 }
 
-/** Ended tasks whose results the lead has not seen because their group still works. */
+/**
+ * Ended tasks whose results the lead has not seen because their group still works. One that ended
+ * before a sibling joined is `claimed`: its wake is reserved, and waits for the group unless sent.
+ */
 export const heldResults = (
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
   told: ReadonlySet<NodeId>,
@@ -41,7 +44,8 @@ export const heldResults = (
     (task) =>
       task.origin === "app_owned" &&
       isTerminalDelegatedTaskStatus(task.status) &&
-      task.completionDelivery?.state === "pending" &&
+      (task.completionDelivery?.state === "pending" ||
+        task.completionDelivery?.state === "claimed") &&
       !told.has(task.id) &&
       completionGroupHeld(task, tasks),
   );

@@ -29,6 +29,8 @@ export const GoalLaneState = Schema.Struct({
       kind: Schema.NullOr(GoalEvidenceReport.fields.kind),
     }),
   ),
+  /** When the user stopped its helpers, while nobody went on since. Absent from older servers. */
+  stoppedAt: Schema.optionalKey(IsoDateTime),
   /** The threads of this computer that work or worked on it, themselves or through helpers. */
   roots: Schema.Array(ThreadId),
 });

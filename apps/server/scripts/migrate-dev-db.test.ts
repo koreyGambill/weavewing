@@ -11,6 +11,7 @@ import * as Path from "effect/Path";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { TEST_COPY_MARKER } from "../src/environment/ServerEnvironmentLabel.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { readGroupProjection } from "../src/orchestration-v2/groups/GroupStore.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
@@ -533,6 +534,7 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
   it.effect("never copies an archived thread, and new events append after the source's", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-slice-" });
       const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-slice-dest-" });
       const source = yield* createFixtureSource(sourceDir);
@@ -566,6 +568,8 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       );
       assert.equal(copied.archivedRows, 0);
       assert.equal(copied.sequence, sourceSequence?.seq);
+      // The server started on this copy reads it and says so in its name.
+      assert.isTrue(yield* fs.exists(path.join(destDir, "userdata", TEST_COPY_MARKER)));
     }),
   );
 

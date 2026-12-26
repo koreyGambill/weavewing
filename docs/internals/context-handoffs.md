@@ -5,12 +5,24 @@ native provider context parity.
 
 A handoff record names what it covers, not its text. `ContextHandoffServiceV2` stores
 `history.sources`: the IDs of the covered items that `historicalMessage` can render (user and
-assistant messages, plans, command executions, file changes, errors, interrupt results, and rewind
-summaries), in order and grouped by the thread that stores them, since a fork's inherited items live
+assistant messages, plans, command executions, file changes, errors, interrupt results, rewind
+summaries, and approval requests the user declined), in order and grouped by the thread that stores them, since a fork's inherited items live
 on its ancestors. At turn start, `deliverContextHandoffs` reads those items through
 `readHandoffSources`, which takes each item's current run status from its thread. An item deleted
 since the record was written counts as omitted. Records from older servers store a selected
 `history.messages` instead; delivery uses those as they are and never reads the store for them.
+
+An approval request goes along only when its item has `declinedByUser`. The answer from the user's own
+client sets it on Decline or Cancel. Discuss, an agent's answer, and a request that a restart, Stop or
+the provider closed do not. A request without a command or other text is left out with its note, since
+nobody could tell what was refused. When the user later approves exactly the same action in that thread,
+the mark is cleared, and nothing says that they approved it, so the new agent asks again. The same
+action means an equal `exactAction`: folder and arguments. Only the Codex adapter fills it. Claude's
+permission requests name no folder, so a refusal there stays, as it does with every other adapter and
+after an approval for a broader pattern.
+A note sent with the refusal is `declineNote` on the request; its own message is left out of histories,
+so neither is delivered without the other. Selection treats a refusal as something the user said, and
+the chat replay after a compaction includes it too.
 
 Delivery selects from the combined items of every pending handoff against the turn's budget from
 `handoffBudget`: the model window less native usage, attachments, a work reserve of a quarter of the

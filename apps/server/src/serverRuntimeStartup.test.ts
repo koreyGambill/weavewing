@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
+  ThreadId,
   ProviderInstanceId,
   ProviderDriverKind,
   CommandId,
@@ -59,12 +60,15 @@ it.effect.each([
   "project-failure",
   "project-refused",
   "slow-cleanup",
-] as const)("keeps bootstrap launch failures separate from project failures: %s", (scenario) =>
+  "launched",
+  "reopened",
+] as const)("reports which bootstrap project and thread this start created: %s", (scenario) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("bootstrap-project");
     const instanceId = ProviderInstanceId.make(
       scenario === "disabled-default" ? "custom" : "codex",
     );
+    const threadId = ThreadId.make("bootstrap-thread");
     const events: ServerLifecycleStreamEvent[] = [];
     const cleanup = yield* Deferred.make<void>();
     const workerStarted = yield* Deferred.make<void>();
@@ -193,7 +197,7 @@ it.effect.each([
                   new ProjectService.ProjectInvalidError({ projectId, detail: "refused folder" }),
                 )
               : Effect.succeed({
-                  created: true,
+                  created: scenario !== "reopened",
                   project: {
                     id: projectId,
                     title: "Project",
@@ -213,11 +217,17 @@ it.effect.each([
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         countThreads: () => Effect.succeed(0),
-        listActiveShellIndex: () => Effect.succeed([]),
+        listActiveShellIndex: () =>
+          Effect.succeed(
+            scenario === "reopened" ? [{ id: threadId, projectId, lineage: {} } as never] : [],
+          ),
       }),
       Layer.mock(ThreadLaunch.ThreadLaunchService)({
         launch: (input) => {
           assert.equal(input.modelSelection.instanceId, instanceId);
+          if (scenario === "launched") {
+            return Effect.succeed({ threadId, resumed: false } as never);
+          }
           return scenario === "launch-failure"
             ? Effect.fail(
                 new ThreadLaunch.ThreadLaunchError({
@@ -271,7 +281,17 @@ it.effect.each([
             welcome.payload.bootstrapProjectId,
             scenario === "project-refused" ? undefined : projectId,
           );
-          assert.isUndefined(welcome.payload.bootstrapThreadId);
+          const hasThread = scenario === "launched" || scenario === "reopened";
+          assert.equal(welcome.payload.bootstrapThreadId, hasThread ? threadId : undefined);
+          // First-run setup opens only over a project and thread this start created.
+          assert.equal(
+            welcome.payload.bootstrapProjectCreated,
+            scenario === "project-refused" ? undefined : scenario !== "reopened",
+          );
+          assert.equal(
+            welcome.payload.bootstrapThreadCreated,
+            hasThread ? scenario === "launched" : undefined,
+          );
         }
       }
     }).pipe(

@@ -44,3 +44,13 @@ it.each([
     expect(pasted).toHaveReturnedWith(redirects ? "pasted text" : null);
   },
 );
+
+it("leaves Space to the chat, which pages with it", () => {
+  using tile = tileWithFocusedView(true);
+  const typed = vi.fn((event: KeyboardEvent) => shouldTypeToFocusComposer(event));
+  window.addEventListener("keydown", typed, { once: true });
+  tile.view.dispatchEvent(
+    new KeyboardEvent("keydown", { key: " ", bubbles: true, composed: true }),
+  );
+  expect(typed).toHaveReturnedWith(false);
+});

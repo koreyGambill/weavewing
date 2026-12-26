@@ -278,6 +278,7 @@ export const redirectForError = (error: McpOAuthRedirectError, issuer: string) =
 
 const make = Effect.gen(function* () {
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const backoff = yield* AuthAttemptBackoff.AuthAttemptBackoff;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const random = yield* SecureRandom.SecureRandom;
@@ -387,12 +388,20 @@ const make = Effect.gen(function* () {
             "Linked environments is off on that machine. Turn it on in its Settings → Labs.",
         });
       }
+      const peerEnvironmentId = metadata.weave_environment_id ?? metadata.t3_environment_id;
+      // As itself, a link could speak for the threads here.
+      if (peerLink && peerEnvironmentId === (yield* environment.getEnvironmentId)) {
+        return yield* new AuthMcpRegistrationError({
+          error: "invalid_client_metadata",
+          error_description: "A computer cannot link to itself.",
+        });
+      }
       const clientId = yield* signClientId(
         yield* random.uuidV4(),
         name,
         redirectUris,
         peerLink,
-        metadata.weave_environment_id ?? metadata.t3_environment_id,
+        peerEnvironmentId,
       );
       if (
         redirectUris.length > MAX_UNBOUNDED_CLIENT_ID_REDIRECT_URIS &&

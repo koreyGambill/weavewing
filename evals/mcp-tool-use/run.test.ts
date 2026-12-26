@@ -30,6 +30,7 @@ import {
   failedEarly,
   executeCodex,
   gradeSample,
+  codexAppMessages,
   makeContextHandoffContext,
   makeSample,
   ranCalls,
@@ -5806,6 +5807,30 @@ it("builds context-handoff cases with real handoffCoverage and renderHistory inl
   assert.include(budgetRendered, "item-huge-cmd");
   assert.include(budgetRendered, "item=item-a1");
   assert.notInclude(budgetRendered, "item=item-huge-cmd");
+});
+
+it("hands Codex the history of a switch as items of its own, with the user's stop last", () => {
+  const stop = contextHandoffCases().find(
+    (entry) => entry.id === "context-handoff-stop-holds-after-switch",
+  )!;
+  const base = buildBase(template, { model: "claude-haiku-5-5", keepUserInstructions: false });
+  const { history, input } = codexAppMessages(makeSample(stop, base));
+  const items = history.map((item) => ({
+    role: item.role,
+    text: (item.content as ReadonlyArray<{ readonly text: string }>)[0]!.text,
+  }));
+  const messages = items.filter(({ text }) => text.startsWith("[Historical "));
+  assert.lengthOf(messages, stop.setup.contextHandoff!.items.length);
+  assert.lengthOf(items, messages.length + 1);
+  assert.include(
+    messages.findLast(({ role }) => role === "user")!.text,
+    '"STOP, do not write any file."',
+  );
+  assert.isTrue(input.endsWith("Go on."), input);
+  // Claude gets history and message in one.
+  const inline = String(buildMessages(makeSample(stop, base)).at(-1)?.content.at(-1)?.text);
+  assert.include(inline, "[Historical user;");
+  assert.isTrue(inline.endsWith("\n\nUser message:\nGo on."));
 });
 
 it("validates context-handoff weave_thread_read mocks against the contract schema and slice offsets", () => {

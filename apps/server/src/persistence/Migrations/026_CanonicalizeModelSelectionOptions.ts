@@ -27,6 +27,7 @@ export default Effect.gen(function* () {
       ))
     )
     WHERE model_selection_json IS NOT NULL
+      AND json_valid(model_selection_json)
       AND json_type(model_selection_json, '$.options') = 'object'
   `;
 
@@ -53,6 +54,7 @@ export default Effect.gen(function* () {
       ))
     )
     WHERE default_model_selection_json IS NOT NULL
+      AND json_valid(default_model_selection_json)
       AND json_type(default_model_selection_json, '$.options') = 'object'
   `;
 
@@ -83,6 +85,7 @@ export default Effect.gen(function* () {
       'thread.meta-updated',
       'thread.turn-start-requested'
     )
+      AND json_valid(payload_json)
       AND json_type(payload_json, '$.modelSelection.options') = 'object'
   `;
 
@@ -109,6 +112,7 @@ export default Effect.gen(function* () {
       ))
     )
     WHERE event_type IN ('project.created', 'project.meta-updated')
+      AND json_valid(payload_json)
       AND json_type(payload_json, '$.defaultModelSelection.options') = 'object'
   `;
 });

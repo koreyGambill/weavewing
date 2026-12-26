@@ -32,11 +32,9 @@ import {
 } from "../../state/threadQuestions";
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
-import { scopedThreadKey } from "@weave/client-runtime/environment";
-import { TimelineRowCtx } from "../chat/timelineRowContext";
+import { useMessageReferences } from "../chat/timelineRowContext";
 import { ContextChipGoTo, ContextChipShell, type ContextChipGoToTarget } from "../contextChipParts";
-import { openWaitingTile } from "./openThreadQuestions";
-import { revealQuestionInChat } from "./questionReveal";
+import { openQuestionCard } from "./openThreadQuestions";
 import { NoteImageGlyphs, type NoteImage } from "./NoteImageGlyphs";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -172,7 +170,7 @@ function SentQuestionAnswerChip(props: {
 }) {
   const { record, sent } = props;
   const displayRef = sent.displayRef ?? record.questionId;
-  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.questionId, displayRef);
+  const goTo = useQuestionGoTo(useMessageReferences().threadRef, record.questionId, displayRef);
   const label = threadQuestionChipLabel(record, null, displayRef);
   if (label === null || !isThreadQuestionRecord(record))
     return (
@@ -226,10 +224,7 @@ function useQuestionGoTo(
   return [
     {
       label: `Go to ${displayRef}`,
-      onSelect: () =>
-        revealQuestionInChat(scopedThreadKey(threadRef), questionId, () =>
-          openWaitingTile(threadRef),
-        ),
+      onSelect: () => openQuestionCard(threadRef, questionId),
     },
   ];
 }
@@ -481,7 +476,7 @@ function SentQuestionDiscussChip(props: {
   readonly sent: SentChip;
 }) {
   const { record } = props;
-  const goTo = useQuestionGoTo(use(TimelineRowCtx).threadRef, record.key, record.ref);
+  const goTo = useQuestionGoTo(useMessageReferences().threadRef, record.key, record.ref);
   const hasNote = (record.note ?? "").trim() !== "";
   return (
     <QuestionChipPopover

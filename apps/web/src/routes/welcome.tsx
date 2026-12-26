@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute, redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { EnvironmentId } from "@weave/contracts";
@@ -7,7 +8,10 @@ import * as Option from "effect/Option";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { getClientSettings } from "../hooks/useSettings";
+import { firstStartThread } from "../onboarding/firstRun.logic";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { primaryServerWelcomeAtom } from "../state/server";
 
 const decodeEnvironmentId = Schema.decodeOption(EnvironmentId);
 
@@ -41,6 +45,9 @@ function WelcomeRouteView() {
   const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
   const [dismissed, setDismissed] = useState(false);
   const openNewThread = useNewThreadHandler();
+  // Setup reopened from Settings must not return to a thread that has been in use since.
+  const [isFirstSetup] = useState(() => getClientSettings().onboardingCompletedAt === null);
+  const startedThread = firstStartThread(useAtomValue(primaryServerWelcomeAtom));
   if (waitingForCatalog) return null;
   if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
   return (
@@ -53,6 +60,14 @@ function WelcomeRouteView() {
           await openNewThread(projectRef, { replace: true }).catch(() =>
             navigate({ to: "/", replace: true }),
           );
+          return;
+        }
+        if (isFirstSetup && startedThread !== null) {
+          await navigate({
+            to: "/$environmentId/$threadId",
+            params: startedThread,
+            replace: true,
+          });
           return;
         }
         await navigate({ to: "/", replace: true });
