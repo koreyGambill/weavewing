@@ -5492,8 +5492,7 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
-      const includeTaskAnswerOrigin =
-        scope.client?.linked === true && input.includeTaskAnswerMetadata === true;
+      const includeTaskAnswerOrigin = scope.client?.linked === true;
       const runsById = includeTaskAnswerOrigin
         ? new Map(target.runs.map((run) => [run.id, run]))
         : undefined;

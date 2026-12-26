@@ -557,7 +557,6 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   progressOnly: Schema.optional(Schema.Boolean),
-  includeTaskAnswerMetadata: Schema.optionalKey(Schema.Literal(true)),
   itemId: Schema.optional(TurnItemId),
   textOffset: Schema.optional(NonNegativeInt),
   view: Schema.optional(Schema.Literals(["messages", "activity"])),

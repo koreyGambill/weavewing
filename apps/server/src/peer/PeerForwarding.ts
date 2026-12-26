@@ -7,6 +7,8 @@ import {
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadRun,
+  OrchestratorMcpThreadTimelineItem,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
   isChildThread,
@@ -24,6 +26,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import type * as Tool from "effect/ai/Tool";
 
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
@@ -42,6 +45,17 @@ const MAX_WAIT_TIMEOUT_MS = 45_000;
 
 type Scope = McpInvocationContext.McpInvocationScope;
 const decodeThreadSend = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendInput);
+const agentThreadReadResult = OrchestratorMcpThreadReadResult.mapFields((fields) => ({
+  ...fields,
+  recentRuns: Schema.Array(
+    OrchestratorMcpThreadRun.mapFields(
+      Struct.omit(["restartContinuationOfRunId", "mergedIntoRunId"]),
+    ),
+  ),
+  items: Schema.Array(
+    OrchestratorMcpThreadTimelineItem.mapFields(Struct.omit(["taskAnswerOrigin", "taskAnswerRun"])),
+  ),
+}));
 
 /**
  * Runs Weave MCP tools in a linked environment for an agent here. The tool's own
@@ -335,7 +349,14 @@ const make = Effect.gen(function* () {
           environmentId,
           params as OrchestratorMcpThreadWaitInput,
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
-      : forward(scope, tool.name, tool.parametersSchema, tool.successSchema, environmentId, params);
+      : forward(
+          scope,
+          tool.name,
+          tool.parametersSchema,
+          tool.name === "weave_thread_read" ? agentThreadReadResult : tool.successSchema,
+          environmentId,
+          params,
+        );
     return Effect.andThen(requireEnabled, forwarded);
   };
 

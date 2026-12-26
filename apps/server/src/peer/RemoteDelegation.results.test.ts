@@ -3,11 +3,14 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2Subagent,
-  type OrchestratorMcpThreadReadResult,
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadReadInput,
+  OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadTimelineItem,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -19,15 +22,20 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Tool from "effect/ai/Tool";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadReplies from "../orchestration-v2/ThreadReplies.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
 
 const parentThreadId = ThreadId.make("thread:lead");
@@ -102,6 +110,95 @@ const task: OrchestrationV2Subagent = {
   completedAt: null,
   updatedAt: DateTime.makeUnsafe(at),
 };
+
+it.effect("hides linked task metadata from a forwarded tool read", () =>
+  Effect.gen(function* () {
+    const remoteRun = { ...run(firstRunId, 1), restartContinuationOfRunId: secondRunId };
+    const metadata = {
+      taskAnswerOrigin: "external",
+      taskAnswerRun: remoteRun,
+    } as const;
+    const packet: OrchestratorMcpThreadReadResult = {
+      thread: {
+        threadId: childThreadId,
+        projectId: ProjectId.make("project:acme"),
+        title: "Acme",
+        createdBy: "agent",
+        creationSource: "mcp",
+        status: "completed",
+        latestRunId: firstRunId,
+        activeRunId: null,
+        providerInstanceId,
+        model: "gpt-5.4",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        linkedPullRequest: null,
+        titleRegeneration: null,
+        branch: null,
+        worktreePath: null,
+        parentThreadId: null,
+        relationshipToParent: null,
+        runCount: 1,
+        itemCount: 1,
+        pendingRequestCount: 0,
+        archived: false,
+        settled: false,
+        settledAt: null,
+        snoozed: false,
+        snoozedUntil: null,
+        createdAt: at,
+        updatedAt: at,
+      },
+      recentRuns: [remoteRun],
+      items: [
+        item(0, firstRunId, "Please review the change.", { type: "user_message", ...metadata }),
+      ],
+      nextPosition: null,
+      hasMore: false,
+    };
+    const tool = Tool.make("weave_thread_read", {
+      parameters: OrchestratorMcpThreadReadInput,
+      success: OrchestratorMcpThreadReadResult,
+      failure: OrchestratorMcpFailure,
+    });
+    const scope = {
+      environmentId: EnvironmentId.make("lead"),
+      requestNamespace: "local-agent",
+      thread: undefined,
+      client: { sessionId: "test", label: "Test", access: "full-access" as const },
+      issuedAt: 0,
+      capabilities: new Set(["orchestration" as const]),
+    };
+    const peerId = EnvironmentId.make("acme-box");
+    const forwarding = yield* PeerForwarding.PeerForwarding.pipe(
+      Effect.provide(
+        PeerForwarding.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(PeerMcpClient.PeerMcpClient)({
+                call: ({ success }) => Effect.sync(() => Schema.decodeUnknownSync(success)(packet)),
+              }),
+              Layer.mock(PeerLinks.PeerLinks)({
+                enabled: Effect.succeed(true),
+                get: () => Effect.succeed(Option.none()),
+              }),
+              Layer.mock(ThreadReplies.ThreadReplies)({}),
+              Layer.mock(ThreadManagement.ThreadManagementService)({}),
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
+    );
+    const displayed = yield* forwarding.call(scope, tool, peerId, { threadId: childThreadId });
+    expect(displayed.items[0]).not.toHaveProperty("taskAnswerOrigin");
+    expect(displayed.items[0]).not.toHaveProperty("taskAnswerRun");
+    expect(displayed.recentRuns[0]).not.toHaveProperty("restartContinuationOfRunId");
+    const internal = yield* forwarding.readThread(scope, peerId, { threadId: childThreadId });
+    expect(internal.items[0]).toMatchObject(metadata);
+    expect(internal.recentRuns[0]).toEqual(remoteRun);
+  }),
+);
 
 it.effect.each([
   {
@@ -266,12 +363,11 @@ it.effect.each([
                       }),
                 }),
               readThread: (_scope, _peer, input) =>
-                Effect.sync(() => {
-                  expect(input.includeTaskAnswerMetadata).toBe(runOnly ? undefined : true);
-                  return input.afterPosition === undefined
+                Effect.succeed(
+                  input.afterPosition === undefined
                     ? readResult([first, followUp], 1)
-                    : readResult([...second, ...continuation], null);
-                }),
+                    : readResult([...second, ...continuation], null),
+                ),
             }),
             NodeCrypto.layer,
           ),
