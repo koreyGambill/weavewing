@@ -10731,10 +10731,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.isAbove(sessionLookup, bindingLookup, marker);
         assert.include(plan[sessionLookup], "(provider_session_id=?)");
-        const errorLookups = plan.filter(
+        const itemLookups = plan.filter(
           (detail) =>
             /^SEARCH (?:item|error) /.test(detail) && !detail.includes("(turn_item_id=?)"),
         );
+        // What an open request asks is found through the request's own node.
+        const isRequestLookup = (detail: string) =>
+          detail.includes("turn_items_node_ordinal_idx (node_id=?)");
+        assert.lengthOf(
+          itemLookups.filter(isRequestLookup),
+          marker.includes("blocking") ? 1 : 0,
+          marker,
+        );
+        const errorLookups = itemLookups.filter((detail) => !isRequestLookup(detail));
         assert.lengthOf(errorLookups, marker.includes("blocking") ? 2 : 1, marker);
         for (const errorLookup of errorLookups) {
           assert.include(errorLookup, "turn_items_failed_error_idx");
