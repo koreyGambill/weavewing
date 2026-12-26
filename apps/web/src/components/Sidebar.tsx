@@ -254,6 +254,7 @@ import {
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
   searchSidebarThreads,
+  neighbourAfterThreadPark,
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
   sidebarMarkerId,
@@ -3317,23 +3318,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     coParkingKeys?: ReadonlySet<string>,
   ): (() => void) | null => {
     if (readRouteThreadKey(router) !== threadKey) return null;
-    const shell = threadByKeyRef.current.get(threadKey);
-    const orderedKeys = traversalThreadKeysRef.current;
-    const settledKeys = settledThreadKeysRef.current;
-    const snoozedKeys = snoozedThreadKeysRef.current;
-    const currentIndex = orderedKeys.indexOf(threadKey);
-    const nextCardKey =
-      currentIndex === -1
-        ? null
-        : ([...orderedKeys.slice(currentIndex + 1), ...orderedKeys.slice(0, currentIndex)].find(
-            (key) => !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key),
-          ) ?? null);
-    const nextThread = nextCardKey ? threadByKeyRef.current.get(nextCardKey) : null;
+    const nextKey = neighbourAfterThreadPark(
+      traversalThreadKeysRef.current,
+      threadKey,
+      (key) =>
+        !settledThreadKeysRef.current.has(key) &&
+        !snoozedThreadKeysRef.current.has(key) &&
+        !coParkingKeys?.has(key) &&
+        // A thread nobody has written in yet holds nothing to go on with.
+        threadByKeyRef.current.get(key)?.visibleItemCount !== 0,
+    );
+    const nextThread = nextKey === null ? undefined : threadByKeyRef.current.get(nextKey);
     return nextThread
-      ? () => navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id))
-      : shell
-        ? () => void handleNewThread(scopeProjectRef(shell.environmentId, shell.projectId))
-        : () => void router.navigate({ to: "/" });
+      ? () => void navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id))
+      : null;
   };
 
   const attemptSettle = (
