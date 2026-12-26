@@ -1105,7 +1105,7 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
   if (!responsive) void cdp.send("Runtime.terminateExecution").catch(constVoid);
 };
 
-/** Terminate expired page scripts so a hung expression cannot block the tab's control queue. */
+/** Stops a hung expression at its timeout, so it cannot block the tab's control queue. */
 export const evaluate = async (
   cdp: CDPSession,
   input: PreviewAutomationEvaluateInput,
@@ -1116,12 +1116,13 @@ export const evaluate = async (
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       timedOut = true;
-      // Stops a busy script; an awaited promise is abandoned and settles unread.
-      void cdp.send("Runtime.terminateExecution").catch(constVoid);
+      // A terminate ends whatever the page runs, not just this expression. Cutting off the app's
+      // own render would leave it broken, so a page that still answers is left alone.
+      void stopUnresponsiveScript(cdp);
       reject(
         new ServerBrowserOperationError({
           tag: "PreviewAutomationTimeoutError",
-          message: `Evaluation did not finish within ${timeoutMs}ms and was stopped.`,
+          message: `Evaluation did not finish within ${timeoutMs}ms.`,
         }),
       );
     }, timeoutMs);
