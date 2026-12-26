@@ -34,7 +34,11 @@ const setDraft = (next: Draft) => {
   harness.listeners.forEach((listener) => listener());
 };
 
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: {}, actions: {} }),
+}));
 vi.mock("react-native", () => ({
+  Keyboard: { dismiss: () => {} },
   Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
