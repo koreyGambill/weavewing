@@ -796,6 +796,10 @@ export interface OrchestratorV2Shape {
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, OrchestratorV2Error>;
+  readonly canSettleDelegate: (
+    threadId: ThreadId,
+    projectId?: ProjectId,
+  ) => Effect.Effect<boolean, OrchestratorV2Error>;
   /** Titles of the given threads that exist, archived ones included. */
   readonly getThreadLinkMetadata: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -19042,11 +19046,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const canSettleDelegate = Effect.fn("Orchestrator.canSettleDelegate")(function* (
-    command: Extract<OrchestrationV2ServerCommand, { type: "thread.delegate.settle" }>,
+    threadId: ThreadId,
+    projectId?: ProjectId,
   ) {
-    const thread = yield* projectionStore
-      .getThreadShell(command.threadId)
-      .pipe(mapDispatchError(command));
+    const mapReadError = Effect.mapError(
+      (cause: unknown) => new OrchestratorProjectionError({ threadId, cause }),
+    );
+    const thread = yield* projectionStore.getThreadShell(threadId).pipe(mapReadError);
     if (
       thread === null ||
       thread.deletedAt !== null ||
@@ -19057,7 +19063,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread.lineage.relationshipToParent !== "subagent" ||
       thread.lineage.parentThreadId === null ||
       thread.forkedFrom?.type !== "node" ||
-      (command.projectId !== undefined && thread.projectId !== command.projectId) ||
+      (projectId !== undefined && thread.projectId !== projectId) ||
       waitingTotalWithAnswers(thread.waitingCounts) > 0 ||
       (thread.waitingCounts?.liveQuestions ?? 0) > 0 ||
       thread.waiting?.some((item) => item.kind === "question" && isWaitingItemState(item.state)) ||
@@ -19080,7 +19086,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["runs", "messages", "subagents", "providerThreads", "runtimeRequests"],
         { messageRoles: ["user"], monitorNotificationsOnly: true },
       )
-      .pipe(mapDispatchError(command));
+      .pipe(mapReadError);
     if (
       child.runtimeRequests.some((request) => request.status === "pending") ||
       child.runs.some((run) => run.status === "queued" || isActiveRun(run)) ||
@@ -19094,7 +19100,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       progress.state !== "result_available" ||
       result === undefined ||
       runOutcome(result) !== "completed" ||
-      (yield* childAwaitsRestartContinuation(child.runs, result).pipe(mapDispatchError(command)))
+      (yield* childAwaitsRestartContinuation(child.runs, result).pipe(mapReadError))
     )
       return false;
 
@@ -19103,7 +19109,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .getThreadRecords(thread.lineage.parentThreadId, ["subagents"], {
         subagentChildThreadIds: [thread.id],
       })
-      .pipe(mapDispatchError(command));
+      .pipe(mapReadError);
     const task = parent.subagents.find(
       (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
     );
@@ -19191,7 +19197,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       }
       case "thread.delegate.settle":
-        if (yield* canSettleDelegate(command)) {
+        if (yield* canSettleDelegate(command.threadId, command.projectId)) {
           yield* dispatchThreadMutation(
             { type: "thread.settle", commandId: command.commandId, threadId: command.threadId },
             events,
@@ -19225,11 +19231,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           thread.lineage.relationshipToParent === "subagent" &&
           !isProviderNativeSubagentThread(thread) &&
-          !(yield* canSettleDelegate({
-            ...command,
-            type: "thread.delegate.settle",
-            basis: "parent",
-          }))
+          !(yield* canSettleDelegate(command.threadId))
         )
           break;
         yield* dispatchThreadMutation(
@@ -21248,6 +21250,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadShell(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
+    canSettleDelegate,
     getThreadLinkMetadata: Effect.fn("OrchestratorV2.getThreadLinkMetadata")(function (threadIds) {
       return projectionStore
         .getThreadLinkMetadata(threadIds)

@@ -790,6 +790,28 @@ export function useThreadActions() {
     return result;
   };
 
+  const showSettleUndo = (
+    target: ScopedThreadRef,
+    snapshot: Parameters<typeof ThreadUndo.planThreadUndo>[1],
+    action: ReturnType<typeof ThreadUndo.begin>,
+  ) =>
+    showThreadUndoNotice({
+      action: "Settled",
+      claim: action,
+      undo: () => runUndoPlan(target, ThreadUndo.planThreadUndo("settle", snapshot)),
+      failureTitle: "Failed to undo settle",
+    });
+
+  const acknowledgeDelegateSettlement = (
+    target: ScopedThreadRef,
+    snapshot: Parameters<typeof ThreadUndo.planThreadUndo>[1],
+  ) => {
+    const key = scopedThreadKey(target);
+    ThreadUndo.invalidate("pin", key);
+    ThreadUndo.invalidate("snooze", key);
+    showSettleUndo(target, snapshot, ThreadUndo.begin("settle", key));
+  };
+
   const settleThread = async (target: ScopedThreadRef) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -805,7 +827,6 @@ export function useThreadActions() {
     // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
     const nowIso = new Date().toISOString();
     const wokeAt = resolved ? threadWokeAt(resolved.thread, { now: nowIso }) : null;
-    const undoPlan = ThreadUndo.planThreadUndo("settle", resolved?.thread);
     // An older unpin/snooze Undo would re-pin or re-snooze, and the server
     // treats either as a promotion that un-settles; settling supersedes them.
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
@@ -822,12 +843,7 @@ export function useThreadActions() {
     if (wokeAt !== null) {
       markThreadVisited(scopedThreadKey(target), wokeAt);
     }
-    showThreadUndoNotice({
-      action: "Settled",
-      claim: action,
-      undo: () => runUndoPlan(target, undoPlan),
-      failureTitle: "Failed to undo settle",
-    });
+    showSettleUndo(target, resolved?.thread, action);
     return result;
   };
 
@@ -1001,6 +1017,7 @@ export function useThreadActions() {
     deleteThread,
     confirmAndDeleteThread,
     settleThread,
+    acknowledgeDelegateSettlement,
     unsettleThread,
     snoozeThread,
     unsnoozeThread,

@@ -436,6 +436,15 @@ export function hasUnseenRunFailure(
   return failedAtMs > lastVisitedAtMs;
 }
 
+export function delegateSettlementConfirmation(count: number) {
+  const singular = count === 1;
+  return {
+    title: `Settle ${count} finished ${singular ? "delegate" : "delegates"}?`,
+    description: `${singular ? "It isn't" : "They aren't"} shown in the thread list. Pinned, reopened and unfinished ones stay open.`,
+    confirmLabel: `Settle ${count}`,
+  };
+}
+
 /**
  * Whether a thread can have delegates to settle. Shells omit finished, idle subagents, so this
  * cannot ask whether any delegate is still open; the server settles nothing when none is.

@@ -394,6 +394,7 @@ import {
   OrchestrationV2GetNativeChildWorkError,
   OrchestrationV2StopWorkflowError,
   OrchestrationV2AskThreadsError,
+  OrchestrationV2SettleFinishedDelegatesError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2RewindWithSummaryError,
   OrchestrationV2SetThreadToolOverridesError,
@@ -2958,6 +2959,18 @@ const WsOrchestrationV2AskThreadsRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.askT
   error: Schema.Union([OrchestrationV2AskThreadsError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2SettleFinishedDelegatesRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.settleFinishedDelegates,
+  {
+    payload: OrchestrationV2RpcSchemas.settleFinishedDelegates.input,
+    success: OrchestrationV2RpcSchemas.settleFinishedDelegates.output,
+    error: Schema.Union([
+      OrchestrationV2SettleFinishedDelegatesError,
+      EnvironmentAuthorizationError,
+    ]),
+  },
+);
+
 const WsOrchestrationV2RewindWithSummaryRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.rewindWithSummary,
   {
@@ -3592,6 +3605,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2AskThreadsRpc,
+  WsOrchestrationV2SettleFinishedDelegatesRpc,
   WsOrchestrationV2RewindWithSummaryRpc,
   WsOrchestrationV2SetThreadToolOverridesRpc,
   WsOrchestrationV2ListThreadMcpServersRpc,
