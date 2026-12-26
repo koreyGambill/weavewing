@@ -11,6 +11,7 @@ import {
   type ChannelPost,
   type ChannelPostsPage,
   type OrchestrationV2CacheOutcome,
+  type WaitingItemSummary,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -192,7 +193,12 @@ let visibility = "visible";
 
 const SHELL_NOW = DateTime.makeUnsafe("2026-09-13T07:00:00.000Z");
 
-function toV2ThreadShell(input: typeof thread & { cacheOutcome?: OrchestrationV2CacheOutcome }) {
+function toV2ThreadShell(
+  input: typeof thread & {
+    cacheOutcome?: OrchestrationV2CacheOutcome;
+    waiting?: ReadonlyArray<WaitingItemSummary>;
+  },
+) {
   const latestTurn = input.latestTurn;
   return {
     id: input.id,
@@ -215,6 +221,7 @@ function toV2ThreadShell(input: typeof thread & { cacheOutcome?: OrchestrationV2
     creationSource: "web",
     latestRunId: latestTurn.turnId,
     cacheOutcome: input.cacheOutcome,
+    waiting: input.waiting,
     activeRunId: null,
     status:
       latestTurn.state === "completed"
@@ -315,6 +322,47 @@ function setup() {
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
 }
+
+it.each([
+  { asked: "2026-09-13T07:01:00.000Z", kind: "question", title: "Question for you" },
+  { asked: "2026-09-13T07:01:00.000Z", kind: "task", title: "Task for you" },
+  { asked: "2026-09-13T06:00:00.000Z", kind: "question", title: "Thread completed" },
+] as const)("announces a turn that left a $kind asked at $asked as $title", async (step) => {
+  const waiting = [
+    {
+      kind: step.kind,
+      ref: "Q1",
+      key: "one",
+      title: "Import them again?",
+      state: "open" as const,
+      since: step.asked,
+    },
+  ];
+  const latestTurn = {
+    turnId: "turn",
+    state: "completed",
+    completedAt: "2026-09-13T07:02:00.000Z",
+  };
+  const body =
+    step.title === "Thread completed" ? "Test thread" : "Test thread: Import them again?";
+  for (const inApp of [false, true]) {
+    await using app = setup();
+    state.inApp = inApp;
+    focused = inApp;
+    app.start();
+    state.shells.set("one", shell({ waiting, latestTurn }));
+    if (inApp) {
+      expect(state.toast).toHaveBeenCalledOnce();
+      expect(state.toast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: step.title, description: body }),
+      );
+    } else {
+      expect(TestNotification.sent.map(({ title, options }) => [title, options.body])).toEqual([
+        [step.title, body],
+      ]);
+    }
+  }
+});
 
 it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   "badges %s and clears when notifications are disabled",
