@@ -134,10 +134,11 @@ The phone app records three kinds of span:
 Every opened thread is kept, and the ten longest of the other two per minute. An opening that the
 user leaves, or that the app's background interrupts, isn't recorded.
 
-The app sends them every minute, and when it goes to the background, to the server of the last opened
-thread. They are in that server's trace file, next to its own spans, with `service.name` set to
-`weave-mobile`. For a thread that runs in WSL that is the file in WSL. Without a connection they are
-dropped, and so are they when the server is older than this address.
+The app sends them every minute, and when it goes to the background, to one server only: the first the
+phone was paired with. They are in that server's trace file, with `service.name` set to
+`weave-mobile`. A desktop app with an extra WSL backend counts as two servers. Threads on any other
+server aren't timed. The timings are dropped when that server isn't connected or doesn't know their
+address yet.
 
 The spans hold a kind, a time, a length and how the thread was loaded, and nothing else: no text,
 title, thread id, path or version of the app. Unlike the other spans, they arrive at an address that
