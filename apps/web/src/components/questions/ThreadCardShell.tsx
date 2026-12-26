@@ -20,6 +20,24 @@ import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { CardIdLabel, type CardIdFacts } from "./CardIdLabel";
 
+/** With `anchorDownTo`: a hint that never moves up over what its button is about. */
+export const HINT_BELOW = {
+  side: "bottom",
+  collisionAvoidance: { side: "none", align: "shift", fallbackAxisSide: "none" },
+} as const;
+
+/** The trigger's column down to the end of `below`, so a hint under it covers nothing in between. */
+export function anchorDownTo(trigger: HTMLElement | null, below: HTMLElement | null) {
+  if (!trigger) return null;
+  return {
+    contextElement: trigger,
+    getBoundingClientRect: () => {
+      const { x, y, width, bottom } = trigger.getBoundingClientRect();
+      return new DOMRect(x, y, width, (below?.getBoundingClientRect().bottom ?? bottom) - y);
+    },
+  };
+}
+
 /**
  * A card button with its hint on hover and focus; the hint stays reachable while disabled. With
  * `hintBelow` the hint opens under that element and never above the button, where it would cover
@@ -48,18 +66,6 @@ export function HelpButton({
   | "ref"
 >) {
   const triggerRef = useRef<HTMLSpanElement>(null);
-  const underButtons = () => {
-    const button = triggerRef.current;
-    if (!button) return null;
-    return {
-      contextElement: button,
-      getBoundingClientRect: () => {
-        const { x, y, width } = button.getBoundingClientRect();
-        const bottom = hintBelow?.current?.getBoundingClientRect().bottom ?? y;
-        return new DOMRect(x, y, width, bottom - y);
-      },
-    };
-  };
   return (
     <Tooltip>
       {/* A span keeps the hint reachable while the button is disabled. */}
@@ -74,9 +80,8 @@ export function HelpButton({
         className="max-w-72"
         {...(hintBelow
           ? {
-              side: "bottom",
-              anchor: underButtons,
-              collisionAvoidance: { side: "none", align: "shift", fallbackAxisSide: "none" },
+              ...HINT_BELOW,
+              anchor: () => anchorDownTo(triggerRef.current, hintBelow.current),
             }
           : {})}
       >
