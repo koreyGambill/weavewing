@@ -131,7 +131,7 @@ export const layer = McpToolAccess.toLayer(
             const result = yield* ThreadMessageIntake.sendToThread({
               origin:
                 caller === undefined
-                  ? { kind: "system", event: "agent API" }
+                  ? McpInvocationContext.clientOrigin(scope.client)
                   : {
                       kind: "thread",
                       event: "message",

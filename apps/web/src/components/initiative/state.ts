@@ -7,7 +7,9 @@ import {
   GroupError,
   WS_METHODS,
   type EnvironmentId,
+  type GoalDecision,
   type GroupCommand,
+  type GroupId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
@@ -22,6 +24,7 @@ import { liveShellEnvironmentIdsAtom } from "../../state/shell";
 import { waitingCardsEnvironmentIdsAtom } from "../../state/threadQuestions";
 import { archivedThreadTitles, goalArchiveEnvironments } from "@weave/client-runtime/goal-brief";
 import {
+  decisionSourcesVersion,
   initiativeGoalTree,
   repeatableCommandIds,
   type InitiativeGoalRow,
@@ -38,6 +41,8 @@ export const groupHistory = createEnvironmentGuardedRpcQueryAtomFamily(connectio
   staleTimeMs: 0,
   idleTtlMs: 0,
 });
+
+const { threadShellAtom } = environmentThreadShells;
 
 /** Says something new when an arc, one of its goals or a thread linked to them has changed. */
 const arcVersionAtom = Atom.family((key: string) => {
@@ -107,6 +112,7 @@ const goalPhasesVersionAtom = Atom.family((key: string) => {
       links.map(({ id, updatedAt }) => [id, updatedAt]),
       runs,
       asked?.map(({ id }) => id).toSorted() ?? [],
+      decisionSourcesVersion(goal, (ref) => get(threadShellAtom(ref))),
     ]);
   });
 });
@@ -120,6 +126,49 @@ export const goalPhasesQuery = createEnvironmentGuardedRpcQueryAtomFamily(connec
   refreshTrigger: ({ environmentId, input }) =>
     goalPhasesVersionAtom(JSON.stringify([environmentId, input.goalId])),
 });
+
+const goalDecisionsVersionAtom = Atom.family((key: string) => {
+  const [environmentId, goalId] = JSON.parse(key) as [EnvironmentId, string];
+  return Atom.make((get) => {
+    const projection = AsyncResult.getOrElse(
+      get(groupProjectionQueryAtom(environmentId)),
+      () => null,
+    );
+    const goal = projection?.groups.find(({ id }) => id === goalId);
+    return goal ? decisionSourcesVersion(goal, (ref) => get(threadShellAtom(ref))) : "";
+  });
+});
+
+/** What stands behind a goal's decisions that agents recorded as the user's. */
+const goalDecisionSourcesQuery = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "groups:goal-decision-sources",
+  tag: WS_METHODS.groupsGoalDecisionSources,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  refreshTrigger: ({ environmentId, input }) =>
+    goalDecisionsVersionAtom(JSON.stringify([environmentId, input.goalId])),
+});
+
+/** What stands behind this version of a decision; null until read, or where nothing needs to. */
+export function useDecisionBasis(
+  goal: { readonly environmentId: EnvironmentId; readonly goalId: GroupId } | undefined,
+  { id, version }: Pick<GoalDecision, "id" | "version">,
+) {
+  const canRead = useAtomValue(
+    goalDecisionSourcesQuery.permissionAtom(goal?.environmentId ?? null),
+  );
+  const { data } = useEnvironmentQuery(
+    goal && canRead
+      ? goalDecisionSourcesQuery({
+          environmentId: goal.environmentId,
+          input: { goalId: goal.goalId },
+        })
+      : null,
+  );
+  return (
+    data?.decisions.find((basis) => basis.decisionId === id && basis.version === version) ?? null
+  );
+}
 
 export const groupTicketStates = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "groups:ticket-states",

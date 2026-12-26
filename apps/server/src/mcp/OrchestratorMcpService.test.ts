@@ -41,6 +41,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type TurnOrigin,
   ThreadWorkspaceError,
   XwingEnvironmentId,
   type OrchestrationV2ServerCommand,
@@ -1194,6 +1195,108 @@ describe("OrchestratorMcpService", () => {
           (yield* Ref.get(dispatched)).map((command) => (command as { type: string }).type),
           ["thread.stop", "delegated_task.completion-delivery.dispose"],
         );
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
+
+  it.effect("reads and stops only the caller's own task by an inexact id", () =>
+    Effect.gen(function* () {
+      const parentThreadId = ThreadId.make("thread:mcp-inexact-parent");
+      const childThreadId = ThreadId.make("thread:mcp-inexact-child");
+      const idFor = (uuid: string) =>
+        NodeId.make(`node:delegated-task:command%3Amcp%3Asession%3Adelegate-task%3A${uuid}`);
+      const ownUuid = "44b56073-62a6-418f-a0f3-f9dd295acf8d";
+      const foreignUuid = "04de2261-932a-4726-8eea-bc5e62fd32db";
+      const task = (uuid: string, threadId: ThreadId) => ({
+        id: idFor(uuid),
+        threadId,
+        origin: "app_owned",
+        childThreadId,
+        driver: "codex",
+        model: "gpt-5.6-terra",
+        title: "Check the build",
+        status: "running",
+        result: null,
+        completionDelivery: { state: "pending" },
+      });
+      const tasks = [
+        task(ownUuid, parentThreadId),
+        task(foreignUuid, ThreadId.make("thread:mcp-inexact-other")),
+      ];
+      const stopped = yield* Ref.make<ReadonlyArray<NodeId>>([]);
+      const child = {
+        thread: { id: childThreadId, title: "Child" },
+        runs: [{ id: RunId.make("run:mcp-inexact-child"), status: "running" }],
+        contextTransfers: [],
+        messages: [],
+        turnItems: [],
+        subagents: [],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+      };
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (threadId, _fields, filter) =>
+            Effect.succeed(
+              (threadId === childThreadId
+                ? child
+                : {
+                    thread: { id: threadId },
+                    runs: [],
+                    contextTransfers: [],
+                    subagents: tasks.filter(
+                      ({ id }) => filter?.subagentIds?.includes(id) !== false,
+                    ),
+                  }) as unknown as OrchestrationV2ThreadProjection,
+            ),
+          getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+          listAppOwnedChildThreadIds: () => Effect.succeed([]),
+          dispatch: () => Effect.succeed({} as never),
+          cancelDelegatedTask: ({ taskId }) => Ref.update(stopped, (ids) => [...ids, taskId]),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const scope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:mcp-inexact"),
+        requestNamespace: "provider-session:mcp-inexact",
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId: "provider-session:mcp-inexact",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const uuidOnly = NodeId.make(ownUuid);
+        assert.equal((yield* service.taskStatus(scope, uuidOnly)).taskId, idFor(ownUuid));
+        assert.equal((yield* service.taskProgress(scope, uuidOnly)).taskId, idFor(ownUuid));
+        for (const foreign of [idFor(foreignUuid), NodeId.make(foreignUuid)]) {
+          const read = yield* service.taskStatus(scope, foreign).pipe(Effect.flip);
+          const cancel = yield* service.cancelTask(scope, { taskId: foreign }).pipe(Effect.flip);
+          assert.equal(read.code, "task_not_found");
+          assert.equal(cancel.message, read.message);
+          assert.include(read.message, `${idFor(ownUuid)} "Check the build"`);
+          assert.notInclude(read.message, foreignUuid);
+        }
+        assert.deepEqual(yield* Ref.get(stopped), []);
+        const result = yield* service.cancelTask(scope, { taskId: uuidOnly });
+        assert.equal(result.taskId, idFor(ownUuid));
+        assert.deepEqual(yield* Ref.get(stopped), [idFor(ownUuid)]);
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),
   );
@@ -5782,23 +5885,30 @@ describe("OrchestratorMcpService thread lookup", () => {
         threadId: ThreadId.make("thread:orc"),
         title: "orc lead",
       };
-      const linked = (senderThread?: typeof sender): McpInvocationScope => ({
+      const linked = (
+        senderThread?: typeof sender,
+        peerEnvironmentId?: EnvironmentId,
+      ): McpInvocationScope => ({
         ...client,
         client: {
           sessionId: "link-a",
           label: "A",
           access: "full-access",
           linked: true,
+          peerEnvironmentId,
           ...(senderThread === undefined ? {} : { senderThread }),
         },
       });
-      const sendAs = (scope: McpInvocationScope) =>
+      const sendAs = (
+        scope: McpInvocationScope,
+        origin?: Extract<TurnOrigin, { readonly kind: "thread" }>,
+      ) =>
         Effect.gen(function* () {
           const inputs: Array<ThreadManagementService.ThreadManagementSendInput> = [];
           const sent = yield* Ref.make(0);
           yield* Effect.gen(function* () {
             const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-            yield* mcp.sendToThread(scope, { threadId: target.id, message: "hello" });
+            yield* mcp.sendToThread(scope, { threadId: target.id, message: "hello", origin });
           }).pipe(
             Effect.provide(
               service([target], sent, {
@@ -5820,6 +5930,33 @@ describe("OrchestratorMcpService thread lookup", () => {
       assert.deepStrictEqual(fromLink?.linkedSender, sender);
       assert.isUndefined(fromLink?.senderThreadId);
       assert.isUndefined((yield* sendAs(linked()))?.linkedSender);
+
+      const named = {
+        ...sender,
+        kind: "thread" as const,
+        event: "reply" as const,
+        replyToMessageId: MessageId.make("message:asked"),
+      };
+      const unknown = { kind: "system" as const, event: "agent API" };
+      // Its own thread, whether or not the session records which environment linked.
+      assert.deepEqual((yield* sendAs(linked(sender, sender.environmentId), named))?.origin, named);
+      assert.deepEqual((yield* sendAs(linked(sender), named))?.origin, named);
+      // A third environment's thread: the paired one is named instead, or nobody.
+      const third = { ...named, environmentId: EnvironmentId.make("environment:third") };
+      assert.deepEqual((yield* sendAs(linked(sender, sender.environmentId), third))?.origin, {
+        ...sender,
+        kind: "thread",
+        event: "message",
+      });
+      assert.deepEqual(
+        (yield* sendAs(linked(undefined, sender.environmentId), third))?.origin,
+        unknown,
+      );
+      // Nor may a link that declared no id name a thread here.
+      const own = { ...named, environmentId: client.environmentId };
+      assert.deepEqual((yield* sendAs(linked(), own))?.origin, unknown);
+      // An outside client has no thread to name.
+      assert.deepEqual((yield* sendAs(client, named))?.origin, unknown);
     }),
   );
 

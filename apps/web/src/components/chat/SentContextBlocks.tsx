@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   sentAnswerChosenOptionIds,
   threadQuestionNoteWithoutImageMarkers,
@@ -24,7 +23,6 @@ import {
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { waitingCardsEnvironmentIdsAtom } from "~/state/threadQuestions";
-import { revealQuestionInChat } from "../questions/questionReveal";
 import {
   SentQuestionOffer,
   SentQuestionStatus,
@@ -36,7 +34,7 @@ import { findRevealRef } from "./markdownFindContext";
 import { questionReferenceElementId } from "./questionReferences";
 import { useQuestionReferenceMark } from "./questionReferenceReveal";
 import { TimelineRowCtx } from "./timelineRowContext";
-import { openWaitingTile } from "../questions/openThreadQuestions";
+import { openQuestionCard } from "../questions/openThreadQuestions";
 import { sentChipNoteImages } from "../questions/sentChipNoteImages";
 import type { ChatImageAttachment } from "../../types";
 
@@ -238,11 +236,7 @@ function ShowQuestionButton({ questionId }: { questionId: string }) {
     <InlineButton
       tone="muted"
       className="ms-auto"
-      onClick={() =>
-        revealQuestionInChat(scopedThreadKey(threadRef), questionId, () =>
-          openWaitingTile(threadRef),
-        )
-      }
+      onClick={() => openQuestionCard(threadRef, questionId)}
     >
       Show question
     </InlineButton>

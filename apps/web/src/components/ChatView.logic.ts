@@ -1439,6 +1439,34 @@ export function sendTitleFallbackLabels(snapshot: ComposerSendSnapshot) {
 }
 
 /**
+ * Whether the run cannot go on until the user answers. A question the agent works past is answered
+ * by a message, and a request can outlive the turn that made it.
+ */
+export function turnBlockedOnUser(
+  projection: Pick<ThreadStructure, "attempts" | "providerTurns" | "runtimeRequests"> | null,
+  runId: string | undefined,
+): boolean {
+  if (projection === null || runId === undefined) return false;
+  const attemptIds = new Set(
+    projection.attempts.filter((attempt) => attempt.runId === runId).map((attempt) => attempt.id),
+  );
+  const turnIds = new Set(
+    projection.providerTurns
+      .filter((turn) => turn.runAttemptId !== null && attemptIds.has(turn.runAttemptId))
+      .map((turn) => turn.id),
+  );
+  return projection.runtimeRequests.some(
+    (request) =>
+      request.status === "pending" &&
+      request.kind !== "dynamic_tool_call" &&
+      request.kind !== "auth_refresh" &&
+      request.responseCapability.type !== "message" &&
+      request.providerTurnId !== null &&
+      turnIds.has(request.providerTurnId),
+  );
+}
+
+/**
  * A thread shell built from its loaded detail, for direct links that hydrate the detail first.
  * `updatedAt` and `lastVisitedAt` are passed live: the thread structure leaves them out.
  */

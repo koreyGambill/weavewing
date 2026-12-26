@@ -16,7 +16,7 @@ import { WorkStatusMark } from "../WorkStatusMark";
 import { latestArcChanges } from "./arcChanges.logic";
 import { arcProgress } from "./arcPage.logic";
 import { listedGoals, type ArcLine, type ArcView, type GoalNote } from "./arcView.logic";
-import { GoalAge } from "./GoalAnswers";
+import { GoalAge, useOpenAsk } from "./GoalAnswers";
 import type { InitiativeSection } from "./initiativeBrowser.logic";
 import { openReviewsOf } from "./goalReviews";
 import { ReviewMark, reviewsLabel } from "./ReviewMark";
@@ -342,6 +342,7 @@ function AskNote({
   asks: readonly GoalAsk[];
   detailed: boolean;
 }) {
+  const open = useOpenAsk();
   const question = detailed && ask?.kind === "question";
   // The list holds a question's first words; its thread holds the rest.
   const { workspace } = useThreadQuestionsWorkspace(question ? ask.thread : null, question);
@@ -350,7 +351,10 @@ function AskNote({
     : "Marked as needing you, without saying why";
   return (
     <ToldLine text={text}>
-      <SidebarNeedLine need={{ tone: "ask", text, more: rest.length }} />
+      <SidebarNeedLine
+        need={{ tone: "ask", text, more: rest.length }}
+        onOpen={ask && (() => open(ask))}
+      />
     </ToldLine>
   );
 }

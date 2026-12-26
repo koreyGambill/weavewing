@@ -53,6 +53,8 @@ type SavedBackendListRowProps = {
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   onRemove: (environment: EnvironmentPresentation) => void;
   onAddRoute: (environment: EnvironmentPresentation) => void;
+  /** How long it has not answered, once that is hours; null otherwise. */
+  silentFor: string | null;
   /** Who has access to it, under the status line. */
   access?: ReactNode;
   accessDetail?: ReactNode;
@@ -66,6 +68,7 @@ export function SavedBackendListRow({
   onSetEnabled,
   onRemove,
   onAddRoute,
+  silentFor,
   access,
   accessDetail,
   menuItems,
@@ -242,6 +245,20 @@ export function SavedBackendListRow({
           {serverUpdateState.status !== "idle" ? (
             <div className="mt-1 max-w-md">
               <ServerUpdateProgress state={serverUpdateState} />
+            </div>
+          ) : null}
+          {silentFor !== null ? (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              No answer for {silentFor}
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={isRemoving}
+                onClick={() => onRemove(environment)}
+              >
+                {isRemoving ? "Removing…" : "Remove…"}
+              </Button>
             </div>
           ) : null}
           {access}

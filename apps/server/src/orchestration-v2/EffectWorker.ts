@@ -809,6 +809,7 @@ export const layerExecutor: Layer.Layer<
                 threadId: effect.threadId,
                 commandId: effect.commandId,
                 reason: effect.request.reason,
+                byUserAt: effect.request.byUserAt,
               })
               .pipe(
                 Effect.mapError(

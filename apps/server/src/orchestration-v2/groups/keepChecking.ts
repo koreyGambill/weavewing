@@ -354,9 +354,11 @@ export function decideChecking(input: {
     };
   }
   const reason = sinceSeen(current, command.seen);
-  // Whoever stops this check means it, whatever has changed in it since.
-  if (command.type === "group.stop-checking" && (reason === null || reason === "checking-changed"))
-    return { step: "stopped", after: null };
+  if (command.type === "group.stop-checking")
+    // Whoever stops this check means it, whatever has changed in it since.
+    return reason === null || reason === "checking-changed"
+      ? { step: "stopped", after: null }
+      : new GroupError({ reason });
   if (reason !== null || current === undefined)
     return new GroupError({ reason: reason ?? "checking-not-found" });
   if (command.type === "group.check-now") {

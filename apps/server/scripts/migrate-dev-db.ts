@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { Command, Flag } from "effect/cli";
 
+import { TEST_COPY_MARKER } from "../src/environment/ServerEnvironmentLabel.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { initiativeLeadPredicate } from "../src/orchestration-v2/groups/GroupStore.ts";
 import { rebuildMessageSearch } from "../src/orchestration-v2/messageSearchIndex.ts";
@@ -1049,6 +1050,9 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
         .writeFileString(lead.newIdPath, `${lead.destinationId}\n`, { flag: "wx", mode: 0o600 })
         .pipe(wrapPhase("compact", databasePath));
     }
+    yield* fs
+      .writeFileString(path.join(stateDir, TEST_COPY_MARKER), "")
+      .pipe(wrapPhase("compact", databasePath));
     yield* removeDatabaseFiles(databasePath);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

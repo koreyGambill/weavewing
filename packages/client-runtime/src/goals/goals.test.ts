@@ -30,6 +30,7 @@ import {
   subgoalFinishOffer,
   subgoalProgress,
   subgoalSummary,
+  decisionSourcesVersion,
   visibleGoalRows,
   type GoalThread,
 } from "./goals.ts";
@@ -1008,6 +1009,17 @@ describe("nested goals", () => {
       ["G6", false],
     ]);
     expect(names(true)).toEqual(rows.map(({ goal }) => [goal.name, false]));
+    // A question on a finished goal still waits, so its goal and those above it show.
+    const asking = rows.map((row) =>
+      row.goal.name === "G5" ? { ...row, requests: [asked] } : row,
+    );
+    expect(visibleGoalRows(asking, false).map(({ row }) => row.goal.name)).toEqual([
+      "G2",
+      "G3",
+      "G4",
+      "G5",
+      "G6",
+    ]);
   });
 
   it("looks at each group once, however many arcs and goals ask for their tree", () => {
@@ -1190,4 +1202,22 @@ it("gives a decision sent again after a failure the same id, and any other a new
   expect(ids.idFor([{ ...look, seen: { id: "watch", revision: 2 } }])).toBe("id-2");
   ids.succeeded();
   expect(ids.idFor([{ ...look, seen: { id: "watch", revision: 2 } }])).toBe("id-3");
+});
+
+it("reads a decision's source again once its thread is changed or gone, not while it works", () => {
+  const thread = { environmentId, threadId: ThreadId.make("source") };
+  const goal = {
+    decisions: [{ id: "d", version: 1, source: thread }],
+  } as unknown as Pick<Group, "decisions">;
+  const run = (completedAt: string | null, updatedAt: string, status = "completed") => ({
+    latestRun: { runId: "run-1", status, completedAt } as never,
+    updatedAt,
+  });
+  const version = (shell: ReturnType<typeof run> | null) =>
+    decisionSourcesVersion(goal, () => shell);
+  const settled = version(run("at 1", "at 1"));
+  expect(version(run("at 1", "at 1"))).toBe(settled);
+  const others = [run("at 1", "at 2"), run("at 1", "at 1", "rolled_back"), null].map(version);
+  expect(new Set([settled, ...others]).size).toBe(4);
+  expect(version(run(null, "at 1", "running"))).toBe(version(run(null, "at 2", "running")));
 });

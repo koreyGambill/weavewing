@@ -5,7 +5,7 @@ import { cn } from "../lib/utils";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { channelAlertSignalAtom } from "../state/channels";
-import { sidebarWorkspaceGet } from "../state/threadWorkspace";
+import { threadWorkspaceGet } from "../state/threadWorkspace";
 import {
   summarizeThreadTools,
   threadToolsAttention,
@@ -22,7 +22,7 @@ function useWorkspaceToolSignals(threadRef: ScopedThreadRef | null) {
   const canRead = useEnvironmentScope(threadRef?.environmentId ?? null, AuthOrchestrationReadScope);
   const workspace = useEnvironmentQuery(
     threadRef && canRead
-      ? sidebarWorkspaceGet({
+      ? threadWorkspaceGet({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId },
         })

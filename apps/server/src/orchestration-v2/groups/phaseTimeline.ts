@@ -1,4 +1,5 @@
 import type {
+  GoalDecisionId,
   GoalEarlierFinding,
   GoalEvidenceReport,
   GoalFinding,
@@ -390,6 +391,9 @@ function contributors(
 const optionLabels = ({ options, answer }: ThreadQuestion) =>
   options.filter(({ id }) => answer?.chosenOptionIds.includes(id)).map(({ label }) => label);
 
+/** The phase of a decision that no answer already shows. */
+export const decisionPhaseId = (id: GoalDecisionId) => `decision:${id}`;
+
 /** What the user said: answers to the goal's questions, and decisions of theirs without one. */
 function userStretches(goal: Group, answers: readonly PhaseAnswer[]): Stretch[] {
   const said = answers.flatMap(({ thread, question }): Stretch[] => {
@@ -417,19 +421,17 @@ function userStretches(goal: Group, answers: readonly PhaseAnswer[]): Stretch[] 
       },
     ];
   });
-  const answered = new Set(
-    answers.map(({ thread, question }) => `${threadKey(thread)}:${question.id}`),
-  );
+  const answered = new Set(said.map(({ id }) => id));
   const messages = new Set<MessageId>(said.flatMap(({ answer }) => answer?.messageId ?? []));
   const decided = (goal.decisions ?? []).flatMap((decision): Stretch[] => {
     const { source, id, choice, recordedAt } = decision;
     if (decision.withdrawn || decision.decidedBy !== "user") return [];
-    if (source?.questionRef && answered.has(`${threadKey(source)}:${source.questionRef}`))
+    if (source?.questionRef && answered.has(`answer:${threadKey(source)}:${source.questionRef}`))
       return [];
     if (source?.messageId && messages.has(source.messageId)) return [];
     return [
       {
-        id: `decision:${id}`,
+        id: decisionPhaseId(id),
         kind: "you",
         startedAt: recordedAt,
         runs: [],

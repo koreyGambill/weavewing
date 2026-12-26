@@ -1,8 +1,12 @@
+import { waitingRowKey } from "@weave/client-runtime/design-groups";
+import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { ScopedThreadRef } from "@weave/contracts";
 
 import { useRightPanelStore } from "../../rightPanelStore";
+import { readThreadShell } from "../../state/entities";
 import { readSelectedThreadRef } from "../../threadContextSidebar";
 import { readSideAreaContext, useToolSidebarStore } from "../../toolSidebarStore";
+import { requestQuestionReveal, revealQuestionInChat } from "./questionReveal";
 import type { WaitingRowTab } from "./waitingTool.logic";
 import { focusWaitingThread } from "./waitingToolState";
 
@@ -44,7 +48,29 @@ export function openWaitingTool() {
 
 /** Opens Waiting as a tile beside the thread's chat, on `tab`, by default its questions. */
 export function openWaitingTile(ref: ScopedThreadRef, tab: WaitingRowTab = "questions") {
+  showWaitingTile(ref, { tab });
+}
+
+function showWaitingTile(ref: ScopedThreadRef, target: Parameters<typeof focusWaitingThread>[2]) {
   useRightPanelStore.getState().open(ref, "questions", "tile-2");
   // A tile belongs to the thread whose tiles hold it.
-  focusWaitingThread(ref, ref, { tab });
+  focusWaitingThread(ref, ref, target);
+}
+
+/**
+ * Goes to one question's card: in the thread's chat where it is loaded, or else in Questions at
+ * once, which also shows one that no longer waits. Pass `arriving` when also opening the thread, so
+ * its chat is asked once it is there.
+ */
+export function openQuestionCard(ref: ScopedThreadRef, question: string, arriving = false) {
+  const threadKey = scopedThreadKey(ref);
+  const item = readThreadShell(ref)?.waiting?.find(
+    (item) => item.kind === "question" && (item.key === question || item.ref === question),
+  );
+  const questionId = item?.key ?? question;
+  const waits = item?.state === "open" && !item.sent;
+  const key = waitingRowKey(threadKey, "questions", waits ? item : { key: questionId });
+  const openCard = () => showWaitingTile(ref, { tab: "questions", key, questionId });
+  if (arriving) requestQuestionReveal(threadKey, question, openCard, false);
+  else revealQuestionInChat(threadKey, question, openCard, false);
 }

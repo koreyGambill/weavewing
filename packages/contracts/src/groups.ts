@@ -501,6 +501,8 @@ export const Group = Schema.Struct({
   trackerLinks: Schema.Array(GroupTrackerLink).check(Schema.isMaxLength(MAX_GROUP_TRACKER_LINKS)),
   /** Changes with every report on the goal, so an open page knows to read its phases again. */
   reportedSequence: Schema.optionalKey(NonNegativeInt),
+  /** When an agent last reported work on it. */
+  reportedAt: Schema.optionalKey(IsoDateTime),
   /** Offers for the user's eye that nobody has answered. They never wait for the user. */
   openReviews: Schema.optionalKey(Schema.Array(OpenGoalReview)),
   /**
@@ -779,6 +781,18 @@ export const GoalPhaseContributor = Schema.Struct({
 });
 export type GoalPhaseContributor = typeof GoalPhaseContributor.Type;
 
+/**
+ * What stands behind a decision that an agent recorded as the user's: a message of the user's, no
+ * named source, a source someone else wrote, or one that is gone or reached no turn in time.
+ */
+export const GoalDecisionSourceState = Schema.Literals([
+  "yours",
+  "unnamed",
+  "not_yours",
+  "unavailable",
+]);
+export type GoalDecisionSourceState = typeof GoalDecisionSourceState.Type;
+
 export const GoalPhaseAnswer = Schema.Struct({
   question: Schema.NullOr(Schema.String),
   text: Schema.String,
@@ -786,6 +800,14 @@ export const GoalPhaseAnswer = Schema.Struct({
   messageId: Schema.NullOr(MessageId),
   /** An agent wrote this down about the user, so it must not read as the user's own words. */
   reportedByAgent: Schema.Boolean,
+  /** The decision that `text` records, where an agent wrote it down, and what stands behind it. */
+  decision: Schema.optionalKey(
+    Schema.Struct({
+      id: GoalDecisionId,
+      version: PositiveInt,
+      source: GoalDecisionSourceState,
+    }),
+  ),
 });
 
 /** A finding as it stands now. The phase that found it keeps it; only its mark moves. */

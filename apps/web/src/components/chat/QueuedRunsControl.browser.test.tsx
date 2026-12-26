@@ -178,6 +178,30 @@ it.each([false, true])(
   },
 );
 
+it.each([null, { id: "run:wake" }])(
+  "says on each held message, and on no other, that it is paused, activeRun=%o",
+  async (activeRun) => {
+    setup();
+    const queued = (id: string, text: string, queueHeld: boolean) => ({
+      run: { id: `run:${id}`, userMessageId: `message:${id}`, queueHeld },
+      text,
+      attachments: [],
+    });
+    state.workflow = {
+      isHeld: true,
+      activeRun,
+      queuedRuns: [queued("held", "Held", true), queued("next", "Goes out next", false)],
+    };
+    await using _screen = await renderUi(<QueuedRunsControl {...baseProps} />);
+    const paused = (position: number) =>
+      page
+        .getByRole("listitem", { name: `Queued message ${position} of 2, not sent` })
+        .getByText("Paused, not sent");
+    await expect.element(paused(1)).toBeVisible();
+    expect(paused(2).elements()).toHaveLength(0);
+  },
+);
+
 it("keeps a queued message for another provider out of the running turn", async () => {
   setup();
   state.workflow = {

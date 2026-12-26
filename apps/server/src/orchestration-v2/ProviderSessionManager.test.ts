@@ -4600,6 +4600,78 @@ it.effect("ProviderSessionManagerV2 retries release records that failed to persi
   }),
 );
 
+it.effect("ProviderSessionManagerV2 keeps an answer given while a release closes requests", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const pause = {
+      paused: yield* Deferred.make<void>(),
+      resume: yield* Deferred.make<void>(),
+    };
+    const flaky: FlakyReleaseWrites = {
+      failing: yield* Ref.make<"none" | "session" | "session-and-requests">("none"),
+      failures: yield* Queue.unbounded<void>(),
+      pauseRequestWrites: pause,
+    };
+    const effect = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-release-answer");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      const pending = yield* makePendingRuntimeRequestEvents({
+        idAllocator,
+        threadId,
+        providerSessionId,
+        providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+        now,
+      });
+      // Applied past the sink, whose request writes wait below.
+      for (const event of pending.events) yield* projectionStore.apply(event);
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const release = yield* manager
+        .release({ providerSessionId, reason: "runtime_error", detail: "process exited" })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(pause.paused);
+      for (const event of pending.events) {
+        if (event.type === "runtime-request.updated")
+          yield* projectionStore.apply({
+            ...event,
+            payload: {
+              ...event.payload,
+              status: "resolved",
+              decision: "decline",
+              resolvedAt: now,
+            },
+          });
+        if (event.type === "turn-item.updated" && event.payload.type === "approval_request")
+          yield* projectionStore.apply({
+            ...event,
+            payload: { ...event.payload, status: "cancelled", declinedByUser: true },
+          });
+      }
+      yield* Deferred.succeed(pause.resume, undefined);
+      yield* Fiber.join(release);
+
+      const projection = yield* projectionStore.getThreadProjection(threadId);
+      assert.equal(projection.runtimeRequests[0]?.decision, "decline");
+      const item = projection.turnItems.find(({ type }) => type === "approval_request");
+      assert.deepInclude(item, { status: "cancelled", declinedByUser: true });
+    });
+
+    yield* effect.pipe(
+      Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, flakyReleaseWrites: flaky })),
+    );
+  }),
+);
+
 // regression: #15048 runs got stuck after a failed session release
 it.effect("ProviderSessionManagerV2 release retries leave a replacement session alone", () =>
   Effect.gen(function* () {

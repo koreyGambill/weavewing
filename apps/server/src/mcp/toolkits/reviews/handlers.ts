@@ -86,7 +86,8 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
         const brief = yield* workspace
           .updateBrief({ ...input, threadId: projection.thread.id }, yield* agentCaller)
           .pipe(Effect.mapError(failure));
-        return { brief };
+        // The agent has just written the text, so sending it back would only fill its context.
+        return { revision: brief.revision, updatedAt: brief.updatedAt };
       }),
   ),
   list_read: McpToolAccess.reads((input) =>

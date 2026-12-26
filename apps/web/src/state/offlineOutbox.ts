@@ -18,6 +18,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
 import { environmentShell } from "./shell";
 import { threadEnvironment } from "./threads";
+import { markAnswersSent } from "../components/questions/sentAnswers";
 import {
   clearSentTrackedAnswer,
   useComposerDraftStore,
@@ -98,6 +99,12 @@ export function settleSentDraft(submission: OfflineSubmission) {
   const draft = drafts.get(submission.input.commandId);
   const store = useComposerDraftStore.getState();
   if (draft && store.getComposerDraft(draft.target) === draft.snapshot) {
+    if (draft.snapshot)
+      markAnswersSent(
+        scopeThreadRef(submission.environmentId, submission.input.threadId),
+        submission.input.message.messageId,
+        draft.snapshot,
+      );
     store.clearComposerContent(draft.target, { retainTrackedAnswer: true });
     if (submission.input.contextCarry !== undefined) store.setContextCarry(draft.target, null);
   }

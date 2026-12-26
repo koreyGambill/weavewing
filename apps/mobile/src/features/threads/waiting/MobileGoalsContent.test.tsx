@@ -4,6 +4,7 @@ import {
   GoalCheckId,
   GoalDecisionId,
   GroupError,
+  MessageId,
   ProjectId,
   ThreadId,
   type Group,
@@ -23,6 +24,7 @@ const harness = vi.hoisted(() => ({
   canChange: true,
   sent: [] as Array<unknown>,
   refused: null as unknown,
+  sources: undefined as Array<unknown> | undefined,
 }));
 
 vi.mock("react-native", () => ({
@@ -69,6 +71,10 @@ vi.mock("../../../state/groups", () => ({
   useLiveShellEnvironments: () => new Set(["env-1"]),
   useGroupHistory: () => null,
   groupEnvironment: {},
+  useGoalDecisionSources: () => harness.sources,
+}));
+vi.mock("./DecisionMessage", () => ({
+  DecisionMessage: ({ message }: { message: { text: string } }) => <p>{message.text}</p>,
 }));
 vi.mock("../WorkStatusMark", () => ({
   WORK_STATUS_TEXT_CLASS: {},
@@ -91,6 +97,7 @@ vi.mock("../useDismissThenOpenThread", () => ({
   }),
 }));
 
+import { pendingThreadMessageJump } from "../threadMessageJump";
 import { MobileGoalsSheet } from "./MobileGoalsContent";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -321,6 +328,42 @@ describe("MobileGoalsSheet", () => {
     }
   });
 
+  it("opens the user's own message behind a decision, and says when none backs one", () => {
+    const decision = (id: number) =>
+      ({
+        id: GoalDecisionId.make(`10000000-0000-4000-8000-00000000000${id}`),
+        kind: "product",
+        choice: `Choice ${id}`,
+        rationale: "Because",
+        decidedBy: "user",
+        recordedBy: { kind: "thread", environmentId, threadId: ThreadId.make("writer") },
+        recordedAt: at,
+        version: 1,
+        withdrawn: false,
+      }) as const;
+    const thread = { environmentId, threadId: ThreadId.make("writer") };
+    const messageId = MessageId.make("said");
+    const message = { text: "Keep it wide", attachments: [], answers: [], thread, messageId };
+    harness.sources = [
+      { decisionId: decision(1).id, version: 1, state: "yours", message },
+      { decisionId: decision(2).id, version: 1, state: "unnamed", message: null },
+    ];
+    harness.opened = [];
+    const sheet = render({ decisions: [decision(1), decision(2)] });
+    try {
+      sheet.expandGoal();
+      sheet.press("More");
+      expect(sheet.count("Keep it wide")).toBe(1);
+      expect(sheet.count("No message from you is named for this decision.")).toBe(1);
+      sheet.press("Go to the message");
+      expect(harness.opened).toEqual([[thread]]);
+      expect(pendingThreadMessageJump("env-1:writer")).toBe(messageId);
+    } finally {
+      harness.sources = undefined;
+      sheet.unmount();
+    }
+  });
+
   it("lists a flag tagged with the initiative once, apart from its goals' flags", () => {
     harness.cardsOn = [environmentId];
     const sheet = render();
@@ -357,12 +400,41 @@ describe("MobileGoalsSheet", () => {
       { id: goalId, groupId: goalId, thread, relation: "member" },
     ] as never);
     try {
-      sheet.expandGoal();
+      const approval = [thread, { kind: "approval", id: "request-2" }];
       harness.opened = [];
+      sheet.press("Review");
+      expect(harness.opened).toEqual([approval]);
+      sheet.expandGoal();
       sheet.press("Writer wants your approval");
-      expect(harness.opened).toEqual([[thread, { kind: "approval", id: "request-2" }]]);
+      expect(harness.opened).toEqual([approval, approval]);
     } finally {
       harness.threads = threads;
+      sheet.unmount();
+    }
+  });
+
+  it("opens the exact task a goal's thread waits on", () => {
+    const threads = harness.threads;
+    const thread = { environmentId, threadId: ThreadId.make("writer") };
+    harness.cardsOn = [environmentId];
+    harness.threads = [
+      {
+        ...(threads[0] as object),
+        waiting: [
+          { kind: "task", ref: "T1", key: "task-1", title: "Rotate the key", state: "open" },
+        ],
+      },
+    ];
+    harness.opened = [];
+    const sheet = render({}, [
+      { id: goalId, groupId: goalId, thread, relation: "member" },
+    ] as never);
+    try {
+      sheet.press("Open");
+      expect(harness.opened).toEqual([[thread, { kind: "task", id: "task-1" }]]);
+    } finally {
+      harness.threads = threads;
+      harness.cardsOn = [];
       sheet.unmount();
     }
   });

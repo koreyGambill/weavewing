@@ -10,6 +10,7 @@ import {
   goalFinished,
   goalSettled,
   goalReason,
+  goalStop,
   initiativeRequests,
   visibleGoalRows,
   type InitiativeGoalRow,
@@ -54,8 +55,11 @@ export interface ArcView {
 function goalNote(row: InitiativeGoalRow, status: WorkStatus, asks: readonly GoalAsk[]) {
   if (status === "broken") return { kind: "broken" } as const;
   if (asks.length > 0 || status === "needs you") return { kind: "ask", asks } as const;
-  const halted = status === "blocked" || status === "paused" ? goalReason(row.goal) : null;
-  if (halted) return { kind: "halted", text: halted.reason } as const;
+  const halted =
+    status === "blocked" || status === "paused"
+      ? (goalReason(row.goal)?.reason ?? goalStop(row)?.text)
+      : undefined;
+  if (halted) return { kind: "halted", text: halted } as const;
   const [failed, ...more] = goalFinished(row.goal.status)
     ? []
     : (row.goal.checks ?? []).filter((check) => !check.withdrawn && check.status === "failed");
@@ -151,7 +155,8 @@ export function listedGoals(
 const same = <T>(a: readonly T[], b: readonly T[], equal: (a: T, b: T) => boolean) =>
   a.length === b.length && a.every((item, index) => equal(item, b[index]!));
 
-const sameAsk = (a: GoalAsk, b: GoalAsk) => a.id === b.id && a.text === b.text && a.at === b.at;
+/** Also by what it opens: an approval can follow another under the same words. */
+const sameAsk = (a: GoalAsk, b: GoalAsk) => Equal.equals(a, b);
 
 function sameNote(a: GoalNote | null, b: GoalNote | null) {
   if (a?.kind === "ask" && b?.kind === "ask") return same(a.asks, b.asks, sameAsk);

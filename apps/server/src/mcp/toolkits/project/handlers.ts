@@ -4,6 +4,7 @@ import {
   ThreadId,
   OrchestratorMcpFailure,
   ProjectId,
+  projectCreateHasDefaults,
 } from "@weave/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -285,7 +286,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 initialMessage: {
                   origin:
                     caller === undefined
-                      ? { kind: "system", event: "agent API" }
+                      ? McpInvocationContext.clientOrigin(scope.client)
                       : {
                           kind: "thread",
                           event: "message",
@@ -304,7 +305,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           creationSource: "mcp",
           ...(linkOrigin === undefined ? {} : { linkOrigin }),
           // Kept only alongside linkOrigin: thread.create drops it otherwise.
-          ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+          ...(input.delegatedFrom !== undefined &&
+          McpInvocationContext.clientSpeaksFor(scope, input.delegatedFrom.environmentId)
+            ? { delegatedFrom: input.delegatedFrom }
+            : {}),
         }).pipe(
           Effect.mapError((error) => {
             if (error._tag === "AttachmentClaimError") {
@@ -378,12 +382,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       Effect.gen(function* () {
         const projects = yield* Project.ProjectService;
         if (workspaceRoot === undefined) {
-          // Only updates record model defaults; reject defaults that creation would silently drop.
-          if (
-            input.scripts !== undefined ||
-            input.createWorkspaceRootIfMissing !== undefined ||
-            input.defaultModelSelection !== undefined
-          )
+          if (projectCreateHasDefaults(input) || input.createWorkspaceRootIfMissing !== undefined)
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
               message:
@@ -411,6 +410,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ...project,
             ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
           };
+        }
+        if (projectCreateHasDefaults(input)) {
+          yield* McpToolAccess.environmentWriteAccess("change project defaults");
         }
         const commandId = yield* newCommandId();
         return yield* projects

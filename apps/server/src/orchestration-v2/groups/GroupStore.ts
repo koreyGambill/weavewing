@@ -1083,7 +1083,8 @@ export const recordGroupChange = Effect.fn("GroupStore.recordChange")(function* 
   } else if (input.evidence === undefined) yield* applyChange(sql, change);
   else
     yield* sql`UPDATE orchestration_group_projection
-      SET payload_json = json_set(payload_json, '$.reportedSequence', ${row!.sequence})
+      SET payload_json = json_set(payload_json, '$.reportedSequence', ${row!.sequence},
+        '$.reportedAt', ${input.now})
       WHERE group_id = ${input.evidence.entry.goalId}`;
   return row!.sequence;
 });

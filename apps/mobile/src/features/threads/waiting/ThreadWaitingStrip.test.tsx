@@ -214,6 +214,20 @@ vi.mock("./FlagCard", () => ({
     </p>
   ),
 }));
+vi.mock("../tasks/ThreadTaskCard", () => ({
+  WaitingTaskCard: (props: { taskRef: string; onCollapse: () => void; onLeave: () => void }) => (
+    <>
+      <p>Task card {props.taskRef}</p>
+      <button type="button" onClick={props.onCollapse}>
+        Collapse task
+      </button>
+      <button type="button" onClick={props.onLeave}>
+        Discuss task
+      </button>
+    </>
+  ),
+  ThreadTaskHistory: () => <p>Closed tasks</p>,
+}));
 vi.mock("./AnswerArtifact", () => ({
   AnswerArtifact: (props: { artifactId: string }) => <p>Artifact {props.artifactId}</p>,
 }));
@@ -227,6 +241,7 @@ async function renderOpenSheet(
   onOpenChange: (open: boolean) => void = () => {},
   renderQuestionQueue?: ComponentProps<typeof ThreadWaitingStrip>["renderQuestionQueue"],
   renderQuestion?: ComponentProps<typeof ThreadWaitingStrip>["renderQuestion"],
+  openTaskId: string | null = null,
 ) {
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -236,6 +251,7 @@ async function renderOpenSheet(
         <ThreadWaitingStrip
           threadRef={threadRef}
           open={open}
+          openTaskId={openTaskId}
           workspaceRoot={null}
           onOpenChange={onOpenChange}
           {...(renderQuestionQueue === undefined ? {} : { renderQuestionQueue })}
@@ -521,6 +537,44 @@ describe("the controls above the composer", () => {
     } finally {
       await everything.unmount();
     }
+  });
+
+  it("opens a task's card from its row and closes the sheet once the card hands over to the composer", async () => {
+    everyKind();
+    const { container, unmount } = await renderOpenSheet(false);
+    try {
+      await act(async () => control(container, "Tasks")?.click());
+      await act(async () => findButton(container, "Rotate the key")?.click());
+      expect(sheet(container)?.textContent).toContain("Task card T1");
+      await act(async () => findButton(container, "Collapse task")?.click());
+      expect(sheet(container)?.textContent).not.toContain("Task card");
+      await act(async () => findButton(container, "Rotate the key")?.click());
+      await act(async () => findButton(container, "Discuss task")?.click());
+      expect(sheet(container)).toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
+
+  it("opens on the one task it is asked for, and on none once that is gone", async () => {
+    everyKind();
+    const asked = await renderOpenSheet(true, undefined, undefined, undefined, "T1");
+    expect(sheet(asked.container)?.textContent).toContain("Task card T1");
+    await asked.unmount();
+    const gone = await renderOpenSheet(true, undefined, undefined, undefined, "T9");
+    expect(sheet(gone.container)?.textContent).not.toContain("Task card");
+    await gone.unmount();
+  });
+
+  it("lists closed tasks in Collaboration's history, not in the Tasks sheet", async () => {
+    everyKind();
+    const all = await renderOpenSheet();
+    expect(all.container.textContent).toContain("Closed tasks");
+    await all.unmount();
+    const { container, unmount } = await renderOpenSheet(false);
+    await act(async () => control(container, "Tasks")?.click());
+    expect(container.textContent).not.toContain("Closed tasks");
+    await unmount();
   });
 
   it("opens Marks with the thread's open to-dos, which closes back to the row", async () => {

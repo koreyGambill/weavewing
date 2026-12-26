@@ -206,7 +206,17 @@ export function WaitingTool({
       : tab === "flags"
         ? [...rows, ...shown.settledFlags]
         : rows;
+  const openChoice = useWaitingToolStore((state) => state.openChoice);
+  // A link names one question. Once that waits no more, it shows by itself above those that do.
+  const past =
+    tab === "questions" &&
+    openChoice !== null &&
+    openChoice.rowKey === storedOpenKey &&
+    !rows.some((row) => row.key === storedOpenKey)
+      ? openChoice
+      : null;
   const openKey =
+    past === null &&
     storedOpenKey !== null &&
     (listed.some((row) => row.key === storedOpenKey) ||
       capped.some((row) => storedOpenKey.startsWith(`${row.threadKey}:flags:`)))
@@ -383,6 +393,7 @@ export function WaitingTool({
           }
         />
         <Tabs.Panel value={tab} className="min-h-0 flex-1 overflow-y-auto">
+          {past && <PastQuestion key={past.rowKey} {...past} detailKeys={detailKeys} />}
           {rows.length === 0 ? (
             <SideToolEmpty>
               <span className="block font-medium text-foreground">{EMPTY[tab].title}</span>
@@ -720,7 +731,7 @@ function useGoToThread() {
 /** Opens the row's thread on its card in the chat, keeping Waiting open beside it. */
 function useOpenInThread() {
   const goTo = useGoToThread();
-  return (row: WaitingToolRow, reveal: () => void) => {
+  return (row: DetailRow, reveal: () => void) => {
     goTo(row.thread);
     reveal();
   };
@@ -749,12 +760,50 @@ function WaitingRowDetail({
   return <WorkspaceRowDetail row={row} detailKeys={detailKeys} />;
 }
 
+/** What a row's detail reads; its project only places the row in the list. */
+type DetailRow = Omit<WaitingToolRow, "projectId">;
+
+/** A question that a link named and that waits no more, with its answer or what became of it. */
+function PastQuestion({
+  rowKey,
+  questionId,
+  thread,
+  detailKeys,
+}: NonNullable<ReturnType<typeof useWaitingToolStore.getState>["openChoice"]> & {
+  readonly detailKeys: (keys: DetailKeys | null) => void;
+}) {
+  const shell = useThreadShell(thread);
+  return (
+    <section aria-label={questionId} className="border-b border-border">
+      <p role="status" className="px-3 py-2 text-sm">
+        {questionId} isn't waiting for you any more.
+      </p>
+      <WorkspaceRowDetail
+        row={{
+          key: rowKey,
+          tab: "questions",
+          thread,
+          threadKey: scopedThreadKey(thread),
+          threadTitle: shell?.title ?? "its thread",
+          ref: questionId,
+          itemKey: questionId,
+          title: "",
+          since: null,
+          blocksThread: false,
+          snoozedUntil: null,
+        }}
+        detailKeys={detailKeys}
+      />
+    </section>
+  );
+}
+
 /** A question, task or answer, read from its thread's workspace. */
 function WorkspaceRowDetail({
   row,
   detailKeys,
 }: {
-  readonly row: WaitingToolRow;
+  readonly row: DetailRow;
   readonly detailKeys: (keys: DetailKeys | null) => void;
 }) {
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(row.thread, true);
@@ -904,7 +953,7 @@ function QuestionDetail({
   onQueued,
   actions,
 }: {
-  readonly row: WaitingToolRow;
+  readonly row: DetailRow;
   readonly question: ThreadQuestion;
   readonly allQuestions: ReadonlyArray<ThreadQuestion>;
   readonly openCorrectionSourceInThread: (reveal: () => void) => void;
@@ -949,7 +998,7 @@ function QuestionDetail({
   const correction = questionCorrectionChains(allQuestions).get(question.id);
   return (
     <ThreadQuestionCard
-      question={question}
+      question={correction?.latest ?? question}
       threadRef={row.thread}
       correction={correction}
       openCorrectionSourceInThread={openCorrectionSourceInThread}
@@ -967,7 +1016,7 @@ function AnswerDetail({
   body,
   openButton,
 }: {
-  readonly row: WaitingToolRow;
+  readonly row: DetailRow;
   readonly answeredAt: string;
   readonly body: ReactNode;
   readonly openButton: ReactNode;

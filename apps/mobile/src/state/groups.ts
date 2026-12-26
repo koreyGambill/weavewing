@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { decisionSourcesVersion } from "@weave/client-runtime/goals";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
 import { createGroupEnvironmentAtoms } from "@weave/client-runtime/state/groups";
 import {
@@ -9,6 +10,7 @@ import {
   AuthOrchestrationReadScope,
   WS_METHODS,
   type EnvironmentId,
+  type Group,
   type GroupId,
   type GroupProjection,
 } from "@weave/contracts";
@@ -21,6 +23,7 @@ import { useEnvironmentQuery } from "./query";
 import { connectedEnvironmentIdsAtom } from "./presentation";
 import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
 import { environmentShell } from "./shell";
+import { environmentThreadShells } from "./threads";
 
 /** Changes to goals, each on the goal's own computer. */
 export const groupEnvironment = createGroupEnvironmentAtoms(connectionAtomRuntime);
@@ -68,6 +71,39 @@ export function useGroupHistory(environmentId: EnvironmentId, initiativeId: Grou
   return useEnvironmentQuery(
     canRead ? groupHistory({ environmentId, input: { initiativeId, limit: 100 } }) : null,
   ).data;
+}
+
+const goalDecisionsVersionAtom = Atom.family((key: string) => {
+  const [environmentId, goalId] = JSON.parse(key) as [EnvironmentId, string];
+  return Atom.make((get) => {
+    const projection = Option.getOrNull(
+      AsyncResult.value(get(groupProjectionLive({ environmentId, input: {} }))),
+    );
+    const goal = projection?.groups.find(({ id }) => id === goalId);
+    return goal
+      ? decisionSourcesVersion(goal, (ref) => get(environmentThreadShells.threadShellAtom(ref)))
+      : "";
+  });
+});
+
+const goalDecisionSources = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "mobile:groups:goal-decision-sources",
+  tag: WS_METHODS.groupsGoalDecisionSources,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  refreshTrigger: ({ environmentId, input }) =>
+    goalDecisionsVersionAtom(JSON.stringify([environmentId, input.goalId])),
+});
+
+/** What stands behind a goal's decisions that agents recorded as the user's, once it is read. */
+export function useGoalDecisionSources(environmentId: EnvironmentId, goal: Group) {
+  const canRead = useAtomValue(goalDecisionSources.permissionAtom(environmentId));
+  const reported = goal.decisions?.some(
+    ({ decidedBy, recordedBy }) => decidedBy === "user" && recordedBy.kind !== "user",
+  );
+  return useEnvironmentQuery(
+    canRead && reported ? goalDecisionSources({ environmentId, input: { goalId: goal.id } }) : null,
+  ).data?.decisions;
 }
 
 /** Enabled environments whose thread shells reflect the server now; goal state trusts only these. */

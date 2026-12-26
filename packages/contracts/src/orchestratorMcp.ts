@@ -3,6 +3,7 @@ import {
   GoalCheckRecordInput,
   GoalDecisionId,
   GoalDecisionInput,
+  GoalDecisionSource,
   GoalEvidenceReport,
   GoalFindingState,
   GoalReviewId,
@@ -627,6 +628,8 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  restartContinuationOfRunId: Schema.optional(RunId),
+  mergedIntoRunId: Schema.optional(RunId),
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 
@@ -641,6 +644,17 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   createdBy: Schema.NullOr(OrchestrationV2Actor),
   creationSource: Schema.NullOr(OrchestrationV2CreationSource),
   senderThreadId: Schema.optional(ThreadId),
+  /** Task wake provenance for linked followers that collect the run's answers. */
+  taskAnswerOrigin: Schema.optional(
+    Schema.Union([
+      Schema.Literal("external"),
+      Schema.Literal("self"),
+      Schema.Literal("monitor"),
+      Schema.Struct({ continuesRunId: RunId }),
+    ]),
+  ),
+  /** The item's run for linked followers paging beyond the recent-run list. */
+  taskAnswerRun: Schema.optional(OrchestratorMcpThreadRun),
   /** Set when Weavewing sent this `/compact` itself; `createdBy` stays the stored actor. */
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   type: Schema.String,
@@ -929,7 +943,16 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     action: Schema.Literal("record_decision"),
     decisionId: GoalDecisionId,
     expectedVersion: NonNegativeInt,
-    decision: GoalDecisionInput,
+    decision: GoalDecisionInput.mapFields((fields) => ({
+      ...fields,
+      source: Schema.optionalKey(
+        GoalDecisionSource.mapFields((source) => ({
+          ...source,
+          environmentId: Schema.optionalKey(EnvironmentId),
+          threadId: Schema.optionalKey(ThreadId),
+        })),
+      ),
+    })),
   }),
   Schema.Struct({
     ...GroupUpdateFields,

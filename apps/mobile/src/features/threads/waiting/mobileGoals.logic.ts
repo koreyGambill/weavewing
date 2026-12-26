@@ -90,10 +90,9 @@ export function goalSummaryParts(
  * subgoal under its parent; finished goals only when shown, or dimmed as context above an open
  * subgoal. `finished` counts every finished goal for the toggle, so not one that no longer holds.
  */
-export function goalSheetRows<R extends Pick<InitiativeGoalRow, "goal" | "attention" | "latest">>(
-  rows: readonly R[],
-  showFinished: boolean,
-) {
+export function goalSheetRows<
+  R extends Pick<InitiativeGoalRow, "goal" | "requests" | "attention" | "latest">,
+>(rows: readonly R[], showFinished: boolean) {
   const visible = visibleGoalRows(rows, showFinished);
   const context = new Set(visible.filter((entry) => entry.context).map((entry) => entry.row));
   return {

@@ -121,6 +121,9 @@ it("says what stops a goal, else who is on it, else what came last", () => {
     tone: "bad",
     text: "No longer holds",
   });
+  const stopped = { tone: "quiet", text: "Stopped by you", at, mark: "paused" };
+  expect(says({ stoppedAt: at, last })).toEqual(stopped);
+  expect(says({ stoppedAt: at, status: "blocked", note: blocked }).text).toBe("Waits for the shop");
   const text = (kind: "landing" | "implementation", reported: boolean) =>
     says({ last: { kind, at, reported } }).text;
   expect(text("landing", true)).toBe("Landing reported without a result");

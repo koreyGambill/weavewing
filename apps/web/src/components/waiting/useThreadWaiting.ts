@@ -19,6 +19,7 @@ import {
   syncQuestionAnswersInComposer,
 } from "../questions/questionComposer";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
+import { settleSentAnswers } from "../questions/sentAnswers";
 import { reconcileQuestionNoteImages } from "../questions/questionNoteImages";
 import { removeWaitingItemDiscusses, syncWaitingItemDiscusses } from "./waitingItemComposer";
 import {
@@ -70,6 +71,7 @@ export function useThreadWaiting(input: {
     if (threadRef === null || workspace == null) return;
     syncQuestionAnswersInComposer(threadRef, workspace);
     syncWaitingItemDiscusses(threadRef, workspace);
+    settleSentAnswers(threadRef, workspace);
     reconcileQuestionNoteImages({
       threadRef,
       questions: workspace.questions,

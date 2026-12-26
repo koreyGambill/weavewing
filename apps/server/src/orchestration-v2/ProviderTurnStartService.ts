@@ -628,6 +628,26 @@ export const layer: Layer.Layer<
     const upkeepDeliveries = makeBriefUpkeepDeliveries();
     /** Tasks whose held results a lead was told of. After a restart it may hear of one again. */
     const toldHeldResults = new Set<NodeId>();
+    /** Drops claimed tasks whose wake message exists: that message brings the lead their result. */
+    const withoutSentResults = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      tasks: ReturnType<typeof heldResults>,
+    ) {
+      const runIds = tasks.flatMap((task) =>
+        task.completionDelivery?.state === "claimed" && task.runId !== null ? [task.runId] : [],
+      );
+      if (runIds.length === 0) return tasks;
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], { runIds });
+      const reserved = runs.flatMap((run) => run.delegatedCompletion?.delivery ?? []);
+      const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+        messageIds: reserved.map((delivery) => delivery.messageId),
+      });
+      const sentIds = new Set(messages.map((message) => message.id));
+      const sentTasks = new Set(
+        reserved.flatMap((delivery) => (sentIds.has(delivery.messageId) ? delivery.taskIds : [])),
+      );
+      return tasks.filter((task) => !sentTasks.has(task.id));
+    });
     const documentDeliveries = new Map<
       OrchestrationV2ProviderThread["id"],
       { scope: string; receipts: readonly RetainedDelivery[]; nextOffset: number }
@@ -3866,6 +3886,7 @@ export const layer: Layer.Layer<
             .getThreadRecords(projection.thread.id, ["subagents"], { omitSettledSubagents: true })
             .pipe(
               Effect.map(({ subagents }) => heldResults(subagents, toldHeldResults)),
+              Effect.flatMap((tasks) => withoutSentResults(projection.thread.id, tasks)),
               Effect.catch((error) =>
                 Effect.logWarning("Could not read held results for the turn", error).pipe(
                   Effect.as([]),
