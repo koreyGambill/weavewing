@@ -61,7 +61,10 @@ export function channelSender(
   }
   return {
     kind: author.kind === "user" ? "User" : "System",
-    name: author.kind === "user" && author.id === "local-user" ? "Local user" : author.id,
+    name:
+      author.kind === "user" && author.id === "local-user"
+        ? "Local user"
+        : recordedSenderName({ author, ...(origin === undefined ? {} : { origin }) }),
     id: null,
     outside,
   };

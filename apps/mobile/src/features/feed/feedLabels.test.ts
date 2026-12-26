@@ -70,6 +70,15 @@ it("marks a post made through a Post to feeds grant as from outside", () => {
   expect(feedPostSender({ author: weave })).toBe("Unknown sender");
 });
 
+it.each([
+  { origin: "here", expected: "Your reminder" },
+  { origin: undefined, expected: "Unknown sender" },
+  { origin: "outside", expected: "Outside · bookmark:5ba6c1f0" },
+] as const)("names a due reminder only on a post from here: $origin", ({ origin, expected }) => {
+  const author = { kind: "system", id: "bookmark:5ba6c1f0" } as const;
+  expect(feedPostSender({ author, ...(origin === undefined ? {} : { origin }) })).toBe(expected);
+});
+
 it("labels a folded report with its count and last time, adding the date once it is another day", () => {
   const createdAt = "2026-12-01T09:00:00";
   const at = (value: string) =>

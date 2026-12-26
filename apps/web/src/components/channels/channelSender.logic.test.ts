@@ -56,6 +56,23 @@ it("resolves report and alert authors using the destination environment's titles
   ).toBe("Backup reporter");
 });
 
+it.each([
+  { origin: "here", expected: { kind: "System", name: "Your reminder", outside: false } },
+  { origin: undefined, expected: { kind: "Unknown", name: "Unknown sender", outside: false } },
+  { origin: "outside", expected: { kind: "Outside", name: "bookmark:5ba6c1f0", outside: true } },
+] as const)("names a due reminder only on a post from here: $origin", ({ origin, expected }) => {
+  const reminder = { kind: "system", id: "bookmark:5ba6c1f0" } as const;
+  expect(
+    channelSender(
+      reminder,
+      EnvironmentId.make("laptop"),
+      new Map(),
+      new Map(),
+      origin === undefined ? {} : { origin },
+    ),
+  ).toEqual({ ...expected, id: null });
+});
+
 it("marks what came from outside, and claims nothing when that was not recorded", () => {
   const environmentId = EnvironmentId.make("laptop");
   const sender = (
