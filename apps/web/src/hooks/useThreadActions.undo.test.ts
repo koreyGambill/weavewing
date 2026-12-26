@@ -288,6 +288,21 @@ describe("delete navigation", () => {
 });
 
 describe("settle and snooze Undo", () => {
+  it("joins settled delegates into the sidebar's counted Undo notice", async () => {
+    const actions = useThreadActions();
+    const second = { ...target, threadId: ThreadId.make("second-delegate") };
+    const snapshot = { activeOrderKey: null, unsettledAt: null, snoozedUntil: null };
+    actions.acknowledgeDelegateSettlement(target, snapshot);
+    actions.acknowledgeDelegateSettlement(second, snapshot);
+
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Settled", count: 2 });
+    await currentUndo()();
+    expect(commands.unsettle.mock.calls.map(([call]) => call.input.threadId)).toEqual([
+      second.threadId,
+      target.threadId,
+    ]);
+  });
+
   it("un-settles from the notice and expires the Undo after a manual un-settle", async () => {
     const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
     const actions = useThreadActions();

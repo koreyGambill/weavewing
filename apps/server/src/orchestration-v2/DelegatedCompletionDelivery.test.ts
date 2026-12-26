@@ -2195,6 +2195,49 @@ it.layer(layerTest)("delegate thread settlement", (it) => {
         assert.isNull((yield* orchestrator.getThreadShell(parent.parentThreadId))!.settledAt);
       }),
   );
+  it.effect("settles only delegates included in the user's confirmed count", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const parent = yield* seedParent("confirmed-delegate-settlement");
+      const finished = Effect.fn("test.finishedDelegate")(function* (name: string) {
+        const child = yield* seedRestartCancelledChild({
+          ...parent,
+          name,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "completed",
+        });
+        yield* orchestrator.recoverDelegatedTask(child.childThreadId);
+        yield* seedResultDelivery(parent.parentThreadId, child.taskId, "delivered");
+        return child.childThreadId;
+      });
+
+      const first = yield* finished("confirmed");
+      const input = { threadId: parent.parentThreadId, scope: "thread" } as const;
+      const preview = yield* threads.reviewDelegateSettlement(input);
+      assert.deepEqual(preview.candidates, [first]);
+      assert.isNull((yield* orchestrator.getThreadShell(first))?.settledAt);
+      const later = yield* finished("not-confirmed");
+
+      const result = yield* threads.reviewDelegateSettlement({
+        ...input,
+        selection: {
+          commandId: CommandId.make("command:confirmed-delegates"),
+          threadIds: preview.candidates,
+        },
+      });
+      assert.deepEqual(
+        result.settled.map(({ threadId }) => threadId),
+        [first],
+      );
+      assert.equal(result.failedCount, 0);
+      assert.equal((yield* orchestrator.getThreadShell(first))?.settledOverride, "settled");
+      assert.isNull((yield* orchestrator.getThreadShell(later))?.settledAt);
+      assert.deepEqual((yield* threads.reviewDelegateSettlement(input)).candidates, [later]);
+    }),
+  );
+
   it.effect.each(["thread", "parent"] as const)(
     "applies the caller's mode limit to children and grandchildren during %s settlement",
     (scope) =>

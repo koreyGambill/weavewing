@@ -18,6 +18,7 @@ const RPC_AGGREGATES = {
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.askThreads]: "orchestration",
+  [ORCHESTRATION_V2_WS_METHODS.settleFinishedDelegates]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.rewindWithSummary]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.setThreadToolOverrides]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.listThreadMcpServers]: "orchestration",

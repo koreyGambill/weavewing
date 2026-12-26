@@ -5072,6 +5072,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   askThreads: "orchestration.askThreads",
+  settleFinishedDelegates: "orchestration.settleFinishedDelegates",
   rewindWithSummary: "orchestration.rewindWithSummary",
   setThreadToolOverrides: "orchestration.setThreadToolOverrides",
   listThreadMcpServers: "orchestration.listThreadMcpServers",
@@ -5742,6 +5743,39 @@ export const OrchestrationV2GetThreadFamilyInput = Schema.Struct({
   threadId: ThreadId,
 });
 export type OrchestrationV2GetThreadFamilyInput = typeof OrchestrationV2GetThreadFamilyInput.Type;
+
+export const OrchestrationV2SettleFinishedDelegatesInput = Schema.Struct({
+  threadId: ThreadId,
+  scope: Schema.Literals(["thread", "project"]),
+  selection: Schema.optionalKey(
+    Schema.Struct({ commandId: CommandId, threadIds: Schema.Array(ThreadId) }),
+  ),
+});
+export type OrchestrationV2SettleFinishedDelegatesInput =
+  typeof OrchestrationV2SettleFinishedDelegatesInput.Type;
+
+export const OrchestrationV2SettleFinishedDelegatesResult = Schema.Struct({
+  candidates: Schema.Array(ThreadId),
+  settled: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      activeOrderKey: Schema.NullOr(Schema.String),
+      unsettledAt: Schema.NullOr(IsoDateTime),
+      snoozedUntil: Schema.NullOr(IsoDateTime),
+    }),
+  ),
+  failedCount: NonNegativeInt,
+});
+export type OrchestrationV2SettleFinishedDelegatesResult =
+  typeof OrchestrationV2SettleFinishedDelegatesResult.Type;
+export class OrchestrationV2SettleFinishedDelegatesError extends Schema.TaggedError<OrchestrationV2SettleFinishedDelegatesError>()(
+  "OrchestrationV2SettleFinishedDelegatesError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Could not check finished delegates.";
+  }
+}
 
 /**
  * The active threads that share the requested thread's `lineage.rootThreadId`: the root, its
@@ -6701,6 +6735,10 @@ export const OrchestrationV2RpcSchemas = {
   askThreads: {
     input: OrchestrationV2AskThreadsInput,
     output: OrchestrationV2AskThreadsResult,
+  },
+  settleFinishedDelegates: {
+    input: OrchestrationV2SettleFinishedDelegatesInput,
+    output: OrchestrationV2SettleFinishedDelegatesResult,
   },
   rewindWithSummary: {
     input: OrchestrationV2RewindWithSummaryInput,

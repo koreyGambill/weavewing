@@ -85,6 +85,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   OrchestrationV2AskThreadsError,
+  OrchestrationV2SettleFinishedDelegatesError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
@@ -2242,6 +2243,14 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread({ ...input, byUser: true }),
+        [ORCHESTRATION_V2_WS_METHODS.settleFinishedDelegates]: (input) =>
+          startup
+            .enqueueCommand(threadManagement.reviewDelegateSettlement(input))
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestrationV2SettleFinishedDelegatesError({ cause }),
+              ),
+            ),
         [ORCHESTRATION_V2_WS_METHODS.askThreads]: (input) =>
           startup.enqueueCommand(threadReplies.askThreads(input)).pipe(
             Effect.catchTags({

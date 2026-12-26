@@ -34,6 +34,8 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2GetTurnItemResult,
   type OrchestrationV2ServerCommand,
+  type OrchestrationV2SettleFinishedDelegatesInput,
+  type OrchestrationV2SettleFinishedDelegatesResult,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
   type OrchestrationV2LinkedSender,
@@ -634,6 +636,12 @@ export interface ThreadManagementServiceShape {
   readonly settleDelegates: (
     input: Extract<OrchestrationV2ServerCommand, { type: "thread.settle-delegates" }>,
   ) => Effect.Effect<Orchestrator.OrchestratorV2DispatchResult, Orchestrator.OrchestratorV2Error>;
+  readonly reviewDelegateSettlement: (
+    input: OrchestrationV2SettleFinishedDelegatesInput,
+  ) => Effect.Effect<
+    OrchestrationV2SettleFinishedDelegatesResult,
+    Orchestrator.OrchestratorV2Error
+  >;
   readonly applyDelegateSettlement: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -1605,36 +1613,10 @@ const make = Effect.gen(function* () {
       orchestrator.dispatch(command),
   );
 
-  const applyDelegateSettlement: ThreadManagementServiceShape["applyDelegateSettlement"] =
-    Effect.fn("ThreadManagementService.applyDelegateSettlement")(function* ({
-      commandId,
-      threadId,
-      scope,
-      projectId,
-      access,
-    }) {
-      const settle = (childId: ThreadId) =>
-        orchestrator
-          .dispatch({
-            type: "thread.delegate.settle",
-            commandId: CommandId.make(`${commandId}:settle:${childId}`),
-            threadId: childId,
-            basis: scope === "delivery" || scope === "parent" ? scope : "bulk",
-            ...(projectId === undefined ? {} : { projectId }),
-          })
-          .pipe(Effect.provideService(DispatchModeLimit, access));
-
-      if (scope === "delivery") {
-        yield* settle(threadId);
-        return;
-      }
-      if (scope === "parent") {
-        const parent = yield* orchestrator.getThreadShell(threadId);
-        if (parent?.settledOverride !== "settled" || parent.deletedAt !== null) return;
-      }
-
+  const delegateSettlementTargets = Effect.fn("ThreadManagementService.delegateSettlementTargets")(
+    function* (threadId: ThreadId, scope: "thread" | "project", projectId?: ProjectId) {
       if (scope === "project") {
-        if (projectId === undefined) return;
+        if (projectId === undefined) return [];
         const threads = yield* orchestrator.listActiveThreads(projectId);
         const delegates = threads.filter(
           (thread) =>
@@ -1649,10 +1631,9 @@ const make = Effect.gen(function* () {
             parentThreadId === null || !delegateIds.has(parentThreadId),
         );
         for (const { id } of queue) {
-          yield* settle(id);
           for (const child of childrenByParent.get(id) ?? []) queue.push(child);
         }
-        return;
+        return queue.map(({ id }) => id);
       }
 
       const visited = new Set<ThreadId>([threadId]);
@@ -1662,9 +1643,113 @@ const make = Effect.gen(function* () {
           if (visited.has(childId)) continue;
           visited.add(childId);
           parents.push(childId);
-          yield* settle(childId);
         }
       }
+      return parents.slice(1);
+    },
+  );
+
+  const settleDelegate = (
+    commandId: CommandId,
+    threadId: ThreadId,
+    basis: "delivery" | "parent" | "bulk",
+    projectId?: ProjectId,
+  ) =>
+    orchestrator.dispatch({
+      type: "thread.delegate.settle",
+      commandId: CommandId.make(`${commandId}:settle:${threadId}`),
+      threadId,
+      basis,
+      ...(projectId === undefined ? {} : { projectId }),
+    });
+
+  const applyDelegateSettlement: ThreadManagementServiceShape["applyDelegateSettlement"] =
+    Effect.fn("ThreadManagementService.applyDelegateSettlement")(function* ({
+      commandId,
+      threadId,
+      scope,
+      projectId,
+      access,
+    }) {
+      if (scope === "parent") {
+        const parent = yield* orchestrator.getThreadShell(threadId);
+        if (parent?.settledOverride !== "settled" || parent.deletedAt !== null) return;
+      }
+      const targets =
+        scope === "delivery"
+          ? [threadId]
+          : yield* delegateSettlementTargets(
+              threadId,
+              scope === "parent" ? "thread" : scope,
+              projectId,
+            );
+      for (const childId of targets) {
+        yield* settleDelegate(
+          commandId,
+          childId,
+          scope === "delivery" || scope === "parent" ? scope : "bulk",
+          projectId,
+        ).pipe(Effect.provideService(DispatchModeLimit, access));
+      }
+    });
+
+  const reviewDelegateSettlement: ThreadManagementServiceShape["reviewDelegateSettlement"] =
+    Effect.fn("ThreadManagementService.reviewDelegateSettlement")(function* ({
+      threadId,
+      scope,
+      selection,
+    }) {
+      const thread = yield* orchestrator.getThreadShell(threadId);
+      if (thread === null || thread.deletedAt !== null) {
+        return { candidates: [], settled: [], failedCount: 0 };
+      }
+      const projectId = scope === "project" ? thread.projectId : undefined;
+      const candidates = yield* delegateSettlementTargets(threadId, scope, projectId);
+      if (selection === undefined) {
+        const open = yield* Effect.filter(candidates, (childId) =>
+          orchestrator
+            .getThreadShell(childId)
+            .pipe(
+              Effect.map(
+                (child) =>
+                  child !== null &&
+                  child.deletedAt === null &&
+                  child.archivedAt === null &&
+                  child.settledOverride === null &&
+                  child.pinnedAt == null &&
+                  child.autoSettleDisabledAt == null,
+              ),
+            ),
+        );
+        return { candidates: open, settled: [], failedCount: 0 };
+      }
+
+      const confirmed = new Set(selection.threadIds);
+      const settled: OrchestrationV2SettleFinishedDelegatesResult["settled"][number][] = [];
+      let failedCount = 0;
+      for (const childId of candidates) {
+        if (!confirmed.has(childId)) continue;
+        const before = yield* orchestrator.getThreadShell(childId);
+        if (before === null) continue;
+        const result = yield* settleDelegate(selection.commandId, childId, "bulk", projectId).pipe(
+          Effect.result,
+        );
+        if (result._tag === "Failure") {
+          failedCount++;
+        } else if (
+          !result.success.replayed &&
+          result.success.storedEvents.some((event) => event.event.type === "thread.settled")
+        ) {
+          settled.push({
+            threadId: childId,
+            activeOrderKey: before.activeOrderKey ?? null,
+            unsettledAt: before.unsettledAt == null ? null : DateTime.formatIso(before.unsettledAt),
+            snoozedUntil:
+              before.snoozedUntil == null ? null : DateTime.formatIso(before.snoozedUntil),
+          });
+        }
+      }
+      return { candidates, settled, failedCount };
     });
 
   const settleThread: ThreadManagementServiceShape["settleThread"] = Effect.fn(
@@ -2466,6 +2551,7 @@ const make = Effect.gen(function* () {
     settleAfterRun,
     settleThread,
     settleDelegates,
+    reviewDelegateSettlement,
     applyDelegateSettlement,
     interruptThread,
     stopDelegatedTasks,

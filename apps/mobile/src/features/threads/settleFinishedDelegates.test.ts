@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
   result: null as unknown,
   dispatched: [] as unknown[],
   pending: Promise.resolve() as Promise<unknown>,
-  confirms: [] as { title: string; onConfirm: () => void }[],
+  confirms: [] as { title: string; message: string; onConfirm: () => void }[],
   alerts: [] as { title: string; message: string }[],
 }));
 
@@ -17,18 +17,17 @@ vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => state.permitted,
 }));
 vi.mock("../../components/ui/Dialog", () => ({
-  confirm: (dialog: { title: string; onConfirm: () => void }) => state.confirms.push(dialog),
+  confirm: (dialog: { title: string; message: string; onConfirm: () => void }) =>
+    state.confirms.push(dialog),
   alert: (title: string, message: string) => state.alerts.push({ title, message }),
 }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "command-1" }));
 vi.mock("../../state/orchestration", () => ({
   orchestrationEnvironment: {
-    v2: {
-      dispatchCommand: {
-        permissionAtom: (environmentId: unknown, input: unknown) => {
-          state.permissionRequests.push({ environmentId, input });
-          return "permission";
-        },
+    settleFinishedDelegates: {
+      permissionAtom: (environmentId: unknown) => {
+        state.permissionRequests.push(environmentId);
+        return "permission";
       },
     },
   },
@@ -66,7 +65,7 @@ const subagent = {
 beforeEach(() => {
   state.permitted = true;
   state.permissionRequests = [];
-  state.result = AsyncResult.success(null);
+  state.result = AsyncResult.success({ candidates: [subagent.id], settled: [], failedCount: 0 });
   state.dispatched = [];
   state.confirms = [];
   state.alerts = [];
@@ -75,9 +74,7 @@ beforeEach(() => {
 describe("useCanSettleDelegates", () => {
   it("offers settling on a permitted lead, not on a subagent or without permission", () => {
     expect(useCanSettleDelegates(lead)).toBe(true);
-    expect(state.permissionRequests).toEqual([
-      { environmentId, input: { type: "thread.settle-delegates" } },
-    ]);
+    expect(state.permissionRequests).toEqual([environmentId]);
     expect(useCanSettleDelegates(subagent)).toBe(false);
     state.permitted = false;
     expect(useCanSettleDelegates(lead)).toBe(false);
@@ -87,30 +84,38 @@ describe("useCanSettleDelegates", () => {
 describe("useSettleFinishedDelegates", () => {
   it("settles the thread's finished delegates only after the user confirms", async () => {
     useSettleFinishedDelegates()(lead);
-    expect(state.dispatched).toEqual([]);
+    await state.pending;
+    expect(state.dispatched).toEqual([
+      { environmentId, input: { threadId: lead.id, scope: "thread" } },
+    ]);
     expect(state.confirms.map((dialog) => dialog.title)).toEqual(["Settle finished delegates?"]);
+    expect(state.confirms[0]!.message).toContain("1 delegate hidden from the thread list");
 
+    state.result = AsyncResult.success({
+      candidates: [],
+      settled: [{ threadId: subagent.id }],
+      failedCount: 0,
+    });
     state.confirms[0]!.onConfirm();
     await state.pending;
 
     expect(state.dispatched).toEqual([
+      { environmentId, input: { threadId: lead.id, scope: "thread" } },
       {
         environmentId,
         input: {
-          type: "thread.settle-delegates",
-          commandId: "command-1",
           threadId: lead.id,
           scope: "thread",
+          selection: { commandId: "command-1", threadIds: [subagent.id] },
         },
       },
     ]);
-    expect(state.alerts).toEqual([]);
+    expect(state.alerts).toEqual([{ title: "Settled 1 thread", message: "" }]);
   });
 
   it("names the server's error when settling fails", async () => {
     state.result = AsyncResult.failure(Cause.fail(new Error("Not allowed here")));
     useSettleFinishedDelegates()(lead);
-    state.confirms[0]!.onConfirm();
     await state.pending;
 
     expect(state.alerts).toEqual([

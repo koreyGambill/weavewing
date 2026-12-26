@@ -10,7 +10,10 @@ import {
   useLinksNeedingRenewal,
   usePeerLinkHosts,
 } from "../state/peerLinks";
-import { ArrowRightIcon, QrCodeIcon } from "lucide-react";
+import { ArrowRightIcon, CircleCheckIcon, QrCodeIcon } from "lucide-react";
+import { canHaveDelegates } from "@weave/client-runtime/state/thread-settled";
+import { readCanSettleDelegates, useSettleFinishedDelegates } from "../state/delegateSettlement";
+import { projectSettleTargets } from "../state/delegateSettlement.logic";
 import { openConnectWizard, PAIR_ACTION_LABEL } from "./settings/environments/connectWizardStore";
 import { DraftProjectPicker } from "./chat/DraftProjectPicker";
 import { openAskThreads } from "./AskThreadsDialog";
@@ -955,6 +958,7 @@ function OpenCommandPaletteDialog(props: {
     currentProjectEnvironmentId,
     currentProjectId,
   );
+  const settleDelegates = useSettleFinishedDelegates();
   const currentProjectCwd = currentProject?.workspaceRoot ?? null;
   const currentProjectCwdForBrowse =
     browseEnvironmentId && currentProjectEnvironmentId === browseEnvironmentId
@@ -1923,6 +1927,40 @@ function OpenCommandPaletteDialog(props: {
         openChangeThreadFolder(threadRef);
       },
     });
+  }
+
+  if (
+    activeThread !== null &&
+    canHaveDelegates(activeThread) &&
+    readCanSettleDelegates(activeThread.environmentId)
+  ) {
+    const thread = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:settle-finished-delegates",
+      title: "Settle finished delegates in this thread",
+      icon: <CircleCheckIcon className={ITEM_ICON_CLASS} />,
+      searchTerms: ["bulk settle", "helpers", "subagents"],
+      run: () => settleDelegates([thread], "thread"),
+    });
+  }
+
+  if (currentProject) {
+    const targets = projectSettleTargets(
+      [scopeProjectRef(currentProject.environmentId, currentProject.id)],
+      readThreadShells(),
+      readCanSettleDelegates,
+    );
+    if (targets.length > 0) {
+      actionItems.push({
+        kind: "action",
+        value: "action:settle-project-finished-delegates",
+        title: "Settle finished delegates in this project",
+        icon: <CircleCheckIcon className={ITEM_ICON_CLASS} />,
+        searchTerms: ["bulk settle", "helpers", "subagents", currentProject.title],
+        run: () => settleDelegates(targets, "project"),
+      });
+    }
   }
 
   if (activeThread && activeThread.archivedAt === null && canHandoffActiveThread) {
