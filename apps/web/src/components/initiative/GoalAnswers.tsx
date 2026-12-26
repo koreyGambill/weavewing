@@ -232,7 +232,8 @@ export function GoalYou({
   everyAsk = false,
   onlyWaiting = false,
 }: GoalAnswersProps) {
-  const { asks, unexplained, unsure } = brief;
+  const { asks, need, unexplained, unsure } = brief;
+  const marked = need !== null || unexplained;
   const [all, setAll] = useState(false);
   const doubts = useGoalDoubts({ environmentId, ...row });
   const leading = everyAsk ? asks : goalLeadingAsks(asks);
@@ -242,7 +243,7 @@ export function GoalYou({
   if (
     onlyWaiting &&
     asks.length === 0 &&
-    !unexplained &&
+    !marked &&
     flagged === 0 &&
     reviews === 0 &&
     !(unsure && doubt)
@@ -262,7 +263,7 @@ export function GoalYou({
       )}
       {/* Offers come after what waits, and never in its colour. */}
       {reviews > 0 && <OfferedReviews environmentId={environmentId} goal={row.goal} />}
-      {unexplained && (
+      {marked && (
         <Answer
           end={
             onClearMark && (
@@ -277,9 +278,15 @@ export function GoalYou({
             )
           }
         >
-          <span className="text-muted-foreground">
-            Marked as needing you, without saying why <GoalAge at={row.goal.statusChangedAt} />
-          </span>
+          {need === null ? (
+            <span className="text-muted-foreground">
+              Marked as needing you, without saying why <GoalAge at={row.goal.statusChangedAt} />
+            </span>
+          ) : (
+            <span className={cn("wrap-anywhere", workStatusTextClass("needs you"))}>
+              {need} <GoalAge at={row.goal.statusChangedAt} />
+            </span>
+          )}
         </Answer>
       )}
       {flagged > 0 && (
@@ -302,7 +309,7 @@ export function GoalYou({
         </Answer>
       ) : (
         asks.length === 0 &&
-        !unexplained &&
+        !marked &&
         reviews === 0 &&
         flagged === 0 && (
           <Answer>

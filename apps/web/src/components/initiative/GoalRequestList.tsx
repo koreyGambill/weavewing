@@ -89,14 +89,17 @@ export function useOpenGoalRequest() {
 
 /**
  * The short text after a goal's name: the first question tagged with it, or for a goal marked needs
- * you with nothing tagged waiting, that plain fact or why it can't be checked. Null otherwise.
+ * you with nothing tagged waiting, what it needs, that plain fact or why it can't be checked. Null
+ * otherwise.
  */
 export function GoalRequestSummary({
   status,
+  need,
   requests,
   doubts,
 }: {
   status: Status;
+  need: string | null;
   requests: readonly GoalRequest[];
   doubts: Doubts;
 }) {
@@ -112,6 +115,7 @@ export function GoalRequestSummary({
       </span>
     );
   if (status.kind !== "marked") return null;
+  if (need) return <span className="min-w-0 truncate text-xs text-warning-foreground">{need}</span>;
   return (
     <span className="min-w-0 truncate text-xs text-muted-foreground">
       {`Marked needs you · ${reasons[0] ?? "no question tagged"}`}

@@ -21,7 +21,7 @@ import {
   type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
-import { goalFinished, goalReason, goalStale, type InitiativeGoalRow } from "./goals.ts";
+import { goalFinished, goalNeed, goalReason, goalStale, type InitiativeGoalRow } from "./goals.ts";
 import { WORK_STATUS, type WorkStatus } from "./workStatus.ts";
 
 export type GoalAsk =
@@ -476,11 +476,14 @@ export function goalWorkStatusText(
   const { count, kind } = row.status;
   const agents = goalRuntimeLabel(row.runtime);
   const halted = goalReason(row.goal);
+  const said = goalNeed(row.goal);
   switch (status) {
     case "needs you": {
       const need =
         kind === "marked"
-          ? `${word}, without saying why`
+          ? said
+            ? `${word}: ${said}`
+            : `${word}, without saying why`
           : count > 0
             ? `${word}: ${count} ${count === 1 ? "question" : "questions"}`
             : `${word}: a thread waits for your answer`;
@@ -517,6 +520,7 @@ function outdatesAt({ state, at, startedAt }: GoalWorker) {
  */
 export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const { goal } = row;
+  const need = goalNeed(goal);
   const closed = goal.status === "done" || goal.status === "dropped";
   const { workers, unknown, archived } = goalWorkers(row, context);
   const asks = goalAsks(row, context);
@@ -622,8 +626,10 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
     note,
     threads,
     asks,
+    /** What the goal says it needs from the user, beside what its threads ask. */
+    need,
     /** Marked as needing the user, with nothing that says what for. */
-    unexplained: row.status.kind === "marked" && asks.length === 0,
+    unexplained: row.status.kind === "marked" && asks.length === 0 && need === null,
     /** Some questions cannot be read, so an empty list is not a promise. */
     unsure: !closed && (row.unavailable.length > 0 || row.unreadable !== null),
     /** Most pressing first: failed, running and pending ahead of what already passed. */
@@ -756,8 +762,10 @@ function statusStep(
       return "Finished";
     case "dropped":
       return "Dropped";
-    case "needs_you":
-      return "Marked as needing you";
+    case "needs_you": {
+      const need = goalNeed(after);
+      return need ? `Needs you: ${need}` : "Marked as needing you";
+    }
     default:
       if (goalFinished(before?.status ?? null)) return "Reopened";
       return before?.status === "blocked" || before?.status === "paused" ? "Resumed" : null;

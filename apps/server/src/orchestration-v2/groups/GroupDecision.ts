@@ -3,6 +3,7 @@ import * as NodeUtil from "node:util";
 import {
   GoalStatus,
   goalStatusNeedsReason,
+  goalStatusTakesReason,
   GroupError,
   MAX_GOAL_DECISIONS,
   MAX_GOAL_CHECKS,
@@ -237,7 +238,7 @@ export class GroupDecision {
     };
     this.groups.set(
       current.id,
-      statusReason !== undefined && goalStatusNeedsReason(next.status) && next.kind === "goal"
+      statusReason !== undefined && goalStatusTakesReason(next.status) && next.kind === "goal"
         ? { ...metadata, statusReason }
         : metadata,
     );
@@ -925,9 +926,9 @@ export class GroupDecision {
         if (!valid) return new GroupError({ reason: "invalid-status" });
         const reason = command.reason;
         if (
-          current.kind === "goal"
-            ? goalStatusNeedsReason(status) !== (reason !== undefined)
-            : reason !== undefined
+          reason === undefined
+            ? current.kind === "goal" && goalStatusNeedsReason(status)
+            : current.kind !== "goal" || !goalStatusTakesReason(status)
         )
           return new GroupError({ reason: "invalid-status-reason" });
         const { waitsForGoalId } = command;
@@ -939,8 +940,10 @@ export class GroupDecision {
           if (failure !== undefined) return failure;
         }
         const isDone = status === "done";
-        if (current.status !== status)
-          update({
+        if (current.status !== status) {
+          // The reason explained the status the goal leaves.
+          const { statusReason: _reason, ...unexplained } = current;
+          this.put(unexplained, {
             status,
             statusChangedAt: this.now,
             ...(current.keepChecking !== undefined && isDone !== (current.status === "done")
@@ -961,7 +964,7 @@ export class GroupDecision {
             ...(waitsForGoalId == null ? {} : { waitsForGoalId }),
             ...(status === "blocked" ? { waitId: context.freshId } : {}),
           });
-        else if (reason !== undefined) {
+        } else if (reason !== undefined) {
           const { waitsForGoalId: previous, ...rest } = current;
           const next = waitsForGoalId === undefined ? previous : (waitsForGoalId ?? undefined);
           // Rewording why a goal waits for another goal leaves the wait the same.

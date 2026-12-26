@@ -178,6 +178,12 @@ describe("goal line", () => {
     expect(goalLineDetail(idle!)).toMatchObject({ text: "Paused: Release freeze", halt: null });
   });
 
+  it("says what a goal marked as needing the user needs", () => {
+    const asking = { ...group(2, 1, "needs_you"), statusReason: "Pick a provider" };
+    const [row] = rowsOf([group(1, null), asking], 2, []);
+    expect(goalLineDetail(row!)).toMatchObject({ text: "Pick a provider", tone: "warning" });
+  });
+
   it("keeps a blocked goal's status beside the question waiting on the user", () => {
     const [row] = rowsOf([group(1, null), group(2, 1, "blocked")], 2, [helperShell(2)]);
     expect(goalLineDetail(row!)).toMatchObject({ tone: "warning", halt: "Blocked" });

@@ -126,6 +126,14 @@ it("counts what waits in an arc by question, on finished goals and in a closed a
   }
 });
 
+it("says what a goal marked as needing you needs", () => {
+  const asking = group(2, 1, { status: "needs_you", statusReason: "Pick a provider" });
+  expect(viewsOf([group(1, null), asking])[0]!.lines[0]).toMatchObject({
+    note: { kind: "ask", asks: [], need: "Pick a provider" },
+    statusText: "Needs you: Pick a provider",
+  });
+});
+
 it("says the count may be short when a thread lists fewer questions than wait", () => {
   const groups = [group(1, null), group(2, 1)];
   const sure = viewsOf(groups, [asker("a", [2])], [member(2, "a")])[0]!;

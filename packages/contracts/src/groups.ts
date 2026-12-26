@@ -33,16 +33,20 @@ export const GroupStatus = Schema.Literals([
 ]);
 /**
  * A goal's recorded status; null derives it from linked threads. `paused` and `blocked` keep the
- * goal open and carry a reason. `needs_you` is only for an explicit ask of the user.
+ * goal open and carry a reason. `needs_you` is only for an explicit ask of the user, and its reason
+ * says what for.
  */
 export const GoalStatus = Schema.NullOr(
   Schema.Literals(["active", "paused", "blocked", "needs_you", "done", "dropped"]),
 );
-/** Why a goal is paused or blocked, shown with the status. */
+/** Why a goal is paused or blocked, or what it needs from the user, shown with the status. */
 export const GoalStatusReason = TrimmedNonEmptyString.check(Schema.isMaxLength(280));
 /** Recorded goal statuses that require a reason. */
 export const goalStatusNeedsReason = (status: string | null): status is "paused" | "blocked" =>
   status === "paused" || status === "blocked";
+/** Recorded goal statuses that show a reason, so one is accepted. */
+export const goalStatusTakesReason = (status: string | null) =>
+  goalStatusNeedsReason(status) || status === "needs_you";
 export const GroupMembershipRelation = Schema.Literals(["member", "watches"]);
 export type GroupMembershipRelation = typeof GroupMembershipRelation.Type;
 /** What a watcher of a goal or arc can hear of. */
@@ -1324,7 +1328,7 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
       case "invalid-status":
         return "Arcs use active, paused, or done. Goals use active, paused, blocked, needs_you, done, dropped, or a derived status.";
       case "invalid-status-reason":
-        return "Paused and blocked goals need a reason. Other statuses take none.";
+        return "Paused and blocked goals need a reason, and needs_you can take one. For another status or an arc, leave reason out and put the text in the notes with set_notes.";
       case "invalid-wait":
         return "Only a blocked goal can wait, and only for another open goal in this environment.";
       case "wait-cycle":

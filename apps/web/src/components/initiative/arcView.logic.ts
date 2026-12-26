@@ -8,6 +8,7 @@ import {
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
   goalFinished,
+  goalNeed,
   goalReason,
   initiativeRequests,
   visibleGoalRows,
@@ -21,7 +22,7 @@ import { initiativeSection, type InitiativeSection } from "./initiativeBrowser.l
 
 /** What stands under a goal's name, for a goal that stands out from the others. */
 export type GoalNote =
-  | { readonly kind: "ask"; readonly asks: readonly GoalAsk[] }
+  | { readonly kind: "ask"; readonly asks: readonly GoalAsk[]; readonly need: string | null }
   | { readonly kind: "halted"; readonly text: string }
   | { readonly kind: "failed"; readonly text: string; readonly more: number };
 
@@ -49,7 +50,8 @@ export interface ArcView {
 
 /** Goals that stand out: one that asks, then one that is held up, then one that failed a check. */
 function goalNote(row: InitiativeGoalRow, status: WorkStatus, asks: readonly GoalAsk[]) {
-  if (asks.length > 0 || status === "needs you") return { kind: "ask", asks } as const;
+  if (asks.length > 0 || status === "needs you")
+    return { kind: "ask", asks, need: goalNeed(row.goal) } as const;
   const halted = status === "blocked" || status === "paused" ? goalReason(row.goal) : null;
   if (halted) return { kind: "halted", text: halted.reason } as const;
   const [failed, ...more] = goalFinished(row.goal.status)
@@ -150,7 +152,8 @@ const same = <T>(a: readonly T[], b: readonly T[], equal: (a: T, b: T) => boolea
 const sameAsk = (a: GoalAsk, b: GoalAsk) => a.id === b.id && a.text === b.text && a.at === b.at;
 
 function sameNote(a: GoalNote | null, b: GoalNote | null) {
-  if (a?.kind === "ask" && b?.kind === "ask") return same(a.asks, b.asks, sameAsk);
+  if (a?.kind === "ask" && b?.kind === "ask")
+    return a.need === b.need && same(a.asks, b.asks, sameAsk);
   return Equal.equals(a, b);
 }
 

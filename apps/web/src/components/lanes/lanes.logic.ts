@@ -271,7 +271,9 @@ export function cardSays({
     const [ask, ...rest] = note.asks;
     return {
       tone: "ask",
-      text: ask ? goalAskDetail(ask, undefined).text : "Needs you, without saying why",
+      text: ask
+        ? goalAskDetail(ask, undefined).text
+        : (note.need ?? "Needs you, without saying why"),
       more: rest.length,
     };
   }

@@ -4,6 +4,7 @@ import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
 import { assignmentWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import {
+  goalNeed,
   goalReason,
   initiativeGoals,
   subgoalProgress,
@@ -129,6 +130,7 @@ function HelpingGoal(props: {
   const { goal, initiative, lead } = props.goals;
   const leadShell = useThreadShell(lead);
   const reason = goalReason(goal);
+  const need = goalNeed(goal);
   return (
     <View className="gap-2">
       <Text className="font-weave-medium text-xs text-foreground-muted">{initiative.name}</Text>
@@ -138,6 +140,7 @@ function HelpingGoal(props: {
           {reason.label}: {reason.reason}
         </Text>
       ) : null}
+      {need ? <Text className="text-sm text-warning-foreground">Needs you: {need}</Text> : null}
       <GoalNote goal={goal} />
       <ThreadLinkRow
         label={`Lead: ${leadShell?.title ?? "lead thread"}`}

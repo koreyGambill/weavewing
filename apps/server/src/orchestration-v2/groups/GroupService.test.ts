@@ -1287,7 +1287,28 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
       commandId: CommandId.make("resume-goal"),
       commands: [{ type: "group.set-status", groupId: goalId, status: "active" }],
     });
+    const setGoal = (id: string, status: "needs_you" | "blocked", reason?: string) =>
+      groups.dispatch({
+        commandId: CommandId.make(id),
+        commands: [
+          {
+            type: "group.set-status",
+            groupId: goalId,
+            status,
+            ...(reason === undefined ? {} : { reason }),
+          },
+        ],
+      });
     const resumed = yield* goal;
+    yield* setGoal("ask-with-reason", "needs_you", "Pick the payment provider");
+    assert.deepInclude(yield* goal, {
+      status: "needs_you",
+      statusReason: "Pick the payment provider",
+    });
+    yield* setGoal("block-again", "blocked", "Waiting on the provider");
+    yield* setGoal("ask-without-reason", "needs_you");
+    assert.equal((yield* goal)?.status, "needs_you");
+    assert.notProperty(yield* goal, "statusReason");
     assert.equal(resumed?.status, "active");
     assert.isString(resumed?.userResumedAt);
     assert.equal(resumed?.userResumedAt, resumed?.statusChangedAt);

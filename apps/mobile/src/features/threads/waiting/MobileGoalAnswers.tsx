@@ -226,7 +226,7 @@ function You(props: {
   readonly openFlags: number;
   readonly openThread: OpenGoalThread;
 }) {
-  const { asks, unexplained, unsure } = props.brief;
+  const { asks, need, unexplained, unsure } = props.brief;
   const { openFlags } = props;
   const [all, setAll] = useState(false);
   const leading = goalLeadingAsks(asks);
@@ -235,7 +235,7 @@ function You(props: {
     ? "Marked as needing you, without saying why"
     : unsure
       ? "Some questions can't be read right now"
-      : asks.length === 0 && openFlags === 0
+      : asks.length === 0 && need === null && openFlags === 0
         ? "Nothing needed"
         : null;
   return (
@@ -250,6 +250,7 @@ function You(props: {
           onPress={() => setAll(!all)}
         />
       ) : null}
+      {need ? <Text className="text-sm text-warning-foreground">{need}</Text> : null}
       {openFlags > 0 ? (
         <Text className="text-sm text-foreground">
           {openFlags === 1 ? "1 passage" : `${openFlags} passages`} flagged for you, under More

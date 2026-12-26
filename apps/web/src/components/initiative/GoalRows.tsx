@@ -31,6 +31,7 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import {
   goalCheckedAt,
+  goalNeed,
   goalReason,
   goalStale,
   goalStatusLabel,
@@ -608,7 +609,7 @@ export function GoalRow({
               {!line.expanded && (
                 <>
                   <ReviewMark environmentId={environmentId} goals={[goal]} goalId={groupId} />
-                  <GoalRequestSummary {...{ status, requests, doubts }} />
+                  <GoalRequestSummary {...{ status, requests, doubts }} need={goalNeed(goal)} />
                   {!hideSummary && (
                     <Tooltip>
                       <TooltipTrigger
