@@ -8,6 +8,7 @@ export default Effect.gen(function* () {
     UPDATE orchestration_events
     SET payload_json = json_set(payload_json, '$.runtimeMode', 'full-access')
     WHERE event_type = 'thread.created'
+      AND json_valid(payload_json)
       AND json_type(payload_json, '$.runtimeMode') IS NULL
   `;
 });

@@ -33,6 +33,7 @@ export default Effect.gen(function* () {
         AND event_type = 'thread.settled'
         AND actor_kind = 'server'
         AND command_id LIKE 'server:auto-settle:%'
+        AND json_valid(payload_json)
         AND json_type(payload_json, '$.settledAt') = 'text'
         AND json_extract(payload_json, '$.settledAt') = occurred_at
     )

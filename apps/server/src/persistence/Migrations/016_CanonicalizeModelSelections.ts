@@ -143,6 +143,7 @@ export default Effect.gen(function* () {
       )
     END
     WHERE event_type IN ('project.created', 'project.meta-updated')
+      AND json_valid(payload_json)
       AND json_type(payload_json, '$.defaultModelSelection') IS NULL
       AND json_type(payload_json, '$.defaultModel') IS NOT NULL
   `;
@@ -216,6 +217,7 @@ export default Effect.gen(function* () {
       '$.modelOptions'
     )
     WHERE event_type IN ('thread.created', 'thread.meta-updated', 'thread.turn-start-requested')
+      AND json_valid(payload_json)
       AND json_type(payload_json, '$.modelSelection') IS NULL
       AND json_type(payload_json, '$.model') IS NOT NULL
   `;
@@ -228,6 +230,7 @@ export default Effect.gen(function* () {
       json(json_object('provider', 'codex', 'model', 'gpt-5.4'))
     )
     WHERE event_type = 'thread.created'
+      AND json_valid(payload_json)
       AND json_type(payload_json, '$.modelSelection') IS NULL
       AND json_type(payload_json, '$.model') IS NULL
   `;
