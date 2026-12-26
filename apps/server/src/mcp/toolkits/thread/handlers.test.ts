@@ -23,6 +23,7 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import * as ContextRecords from "../../../threadInsights/ContextRecords.ts";
 import * as Footprints from "../../../threadInsights/InstructionFootprints.ts";
+import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -102,6 +103,7 @@ it.effect("defaults to compact context pages and lets callers request full tool 
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(MonitoringDialogue.MonitoringDialogue)({})),
@@ -360,6 +362,7 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(NotificationService.layer),
         Layer.provide(

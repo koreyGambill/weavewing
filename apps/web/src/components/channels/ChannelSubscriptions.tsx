@@ -80,12 +80,12 @@ export function ChannelSubscriptions({
 
   return (
     <div className="grid gap-1">
-      <span>Subscriptions</span>
+      <span>What gets posted here</span>
       <p className="text-xs text-muted-foreground">
         The server posts these events here. Agents never write to this channel because of them.
       </p>
       {value.length > 0 ? (
-        <ul aria-label="Subscriptions" className="grid rounded-md border">
+        <ul aria-label="What gets posted here" className="grid rounded-md border">
           {value.map((subscription) => {
             const event = events.find((item) => item.value === subscription.event)!.label;
             const source = describe(subscription);

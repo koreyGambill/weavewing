@@ -14,12 +14,6 @@ import { Textarea } from "../ui/textarea";
 import { channelSender, channelSenderThread } from "./channelSender";
 import type { FeedDestination } from "@weave/shared/feedLinkDestination";
 
-/** A leading `@name`, which addresses an agent, apart from the rest of the answer. */
-function splitTag(body: string) {
-  const match = /^@([\w-]+)\s+([\s\S]+)$/.exec(body);
-  return match ? { tag: match[1]!, text: match[2]! } : { tag: null, text: body };
-}
-
 /** The answers under a post: one line until opened, then the conversation and a field to add to it. */
 export function ChannelPostReplies({
   environmentId,
@@ -92,44 +86,33 @@ export function ChannelPostReplies({
       ) : null}
       {open ? (
         <div className="mt-2 grid gap-3 border-s ps-3">
-          {rows.map(({ reply, name, outside, thread, Icon, time }) => {
-            const { tag, text } = splitTag(reply.body);
-            return (
-              <div key={reply.id} className="min-w-0">
-                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <span aria-hidden className="grid size-4 shrink-0 place-items-center">
-                    <ThreadSymbol
-                      thread={thread}
-                      className="size-4"
-                      fallback={<Icon className="size-3.5" />}
-                    />
-                  </span>
-                  <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
-                  {outside ? <OutsideBadge /> : null}
-                  {tag ? (
-                    <span className="inline-flex min-w-0 items-center gap-1.5">
-                      to
-                      <Badge size="sm" variant="info">
-                        @{tag}
-                      </Badge>
-                    </span>
-                  ) : null}
-                  <span className="shrink-0 tabular-nums">{time}</span>
-                </div>
-                <div className="mt-0.5">
-                  <ChatMarkdown
-                    text={text}
-                    cwd={undefined}
-                    environmentId={environmentId}
-                    parseRawHtml={false}
-                    untrustedContent
-                    tableCopy={false}
-                    onOpenUntrustedLink={onOpenLink}
+          {rows.map(({ reply, name, outside, thread, Icon, time }) => (
+            <div key={reply.id} className="min-w-0">
+              <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                <span aria-hidden className="grid size-4 shrink-0 place-items-center">
+                  <ThreadSymbol
+                    thread={thread}
+                    className="size-4"
+                    fallback={<Icon className="size-3.5" />}
                   />
-                </div>
+                </span>
+                <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
+                {outside ? <OutsideBadge /> : null}
+                <span className="shrink-0 tabular-nums">{time}</span>
               </div>
-            );
-          })}
+              <div className="mt-0.5">
+                <ChatMarkdown
+                  text={reply.body}
+                  cwd={undefined}
+                  environmentId={environmentId}
+                  parseRawHtml={false}
+                  untrustedContent
+                  tableCopy={false}
+                  onOpenUntrustedLink={onOpenLink}
+                />
+              </div>
+            </div>
+          ))}
           {canWrite ? (
             <form
               className="flex items-end gap-1.5"
@@ -143,7 +126,7 @@ export function ChannelPostReplies({
                 rows={1}
                 maxLength={4000}
                 aria-label={`Answer ${postTitle}`}
-                placeholder="Answer, or @tag an agent"
+                placeholder="Answer"
                 value={draft}
                 onChange={(event) => setDraft(event.currentTarget.value)}
                 onKeyDown={(event) => {

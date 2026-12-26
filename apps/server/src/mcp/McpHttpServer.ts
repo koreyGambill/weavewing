@@ -1443,9 +1443,7 @@ export const layerOrchestratorToolkit = toolkitRegistration(
   OrchestratorHandlers.layer,
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
-export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer).pipe(
-  Layer.provide(HtmlRender.layer),
-);
+export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 
 export const layerReviewToolkit = toolkitRegistration(ReviewToolkit, ReviewHandlers.layer);
 
@@ -1660,7 +1658,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
-  layerThreadToolkit,
+  layerThreadToolkit.pipe(Layer.provide(HtmlRender.layer)),
   layerAttachmentToolkit,
   layerProjectRegistration,
   layerEnvironmentToolkit,

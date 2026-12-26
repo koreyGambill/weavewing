@@ -54,6 +54,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "./RemoteDelegation.ts";
+import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
@@ -269,6 +270,7 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
       ),
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
         Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
       ),
     ).pipe(
@@ -351,6 +353,7 @@ const makeLaptop = Effect.fn(function* (
     ),
     McpHttpServer.layerProjectRegistration,
     McpHttpServer.layerThreadToolkit.pipe(
+      Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
       Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
     ),
   ).pipe(

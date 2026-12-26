@@ -47,6 +47,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as ThreadWorkspace from "../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadMarks from "../threadWorkspace/ThreadMarks.ts";
@@ -126,6 +127,7 @@ const layerTools = Layer.mergeAll(
     Layer.provide(Layer.merge(ThreadWorkspace.layerTest, ThreadMarks.layerTest)),
   ),
   McpHttpServer.layerThreadToolkit.pipe(
+    Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
     Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
   ),
   McpHttpServer.layerProjectRegistration,

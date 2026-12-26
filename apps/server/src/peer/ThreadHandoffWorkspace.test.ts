@@ -71,6 +71,7 @@ import * as DevelopmentEnvironments from "../developmentEnvironments/Development
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
+import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
@@ -760,6 +761,7 @@ const serveBox = (
       ),
     );
     const tools = McpHttpServer.layerThreadToolkit.pipe(
+      Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ContextRecords.ContextRecords)({}),
