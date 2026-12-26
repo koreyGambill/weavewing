@@ -416,7 +416,7 @@ import { useThreadWaiting } from "./waiting/useThreadWaiting";
 import { ComposerLocalControls } from "./chat/ComposerLocalControls";
 import { ComposerOverrideReceipts } from "./threadRecord/OverrideReceipts";
 import { waitingRefreshKey } from "./waiting/waitingStrip.logic";
-import { questionDismissalEntries } from "./questions/questionDismissals.logic";
+import { questionDismissals as deriveQuestionDismissals } from "@weave/client-runtime/state/question-dismissals";
 import { questionSurfaceIdsToClose } from "@weave/client-runtime/state/question-surfaces";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
@@ -496,7 +496,7 @@ const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
-const EMPTY_QUESTION_DISMISSALS: ReturnType<typeof questionDismissalEntries> = [];
+const EMPTY_QUESTION_DISMISSALS: ReturnType<typeof deriveQuestionDismissals> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 
@@ -1751,7 +1751,7 @@ export default function ChatView(props: ChatViewProps) {
         ],
   );
   const questionDismissals = settings.waitingCardsEnabled
-    ? questionDismissalEntries(serverProjection?.thread.waiting)
+    ? deriveQuestionDismissals(serverProjection?.thread.waiting)
     : EMPTY_QUESTION_DISMISSALS;
   const timelineEntriesInput = {
     environmentId,

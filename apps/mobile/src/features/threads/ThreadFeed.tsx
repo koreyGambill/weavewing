@@ -76,6 +76,7 @@ import {
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
+  type WaitingItemSummary,
 } from "@weave/contracts";
 import type { ToolCallVisibility } from "@weave/contracts/settings";
 import { renderAssistantCitationsAsText } from "@weave/shared/assistantCitations";
@@ -245,6 +246,8 @@ import {
   messageFoldRunId,
 } from "../../lib/threadActivity";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
+import { QuestionDismissedRow } from "./questions/QuestionDismissedRow";
+import { placeQuestionDismissals, questionDismissalRows } from "./questions/questionDismissedRows";
 import { type ThreadWorkGroupScrollPosition } from "./thread-feed-scroll-position";
 import {
   collapsedWorkLogHeight,
@@ -357,6 +360,8 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  /** The thread's waiting items, whose dismissed questions show where the user dismissed them. */
+  readonly waiting?: ReadonlyArray<WaitingItemSummary> | undefined;
   readonly inlineSideChats?: ReadonlyMap<MessageId, ReadonlyArray<EnvironmentThreadShell>>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   readonly contentPresentation: ThreadContentPresentation;
@@ -2014,6 +2019,15 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.type === "question-dismissed") {
+    return (
+      <QuestionDismissedRow
+        threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+        dismissal={entry}
+      />
+    );
+  }
+
   if (entry.type === "sent-message" || entry.type === "tracked-answer") {
     return (
       <View className="mb-1 px-1">
@@ -3205,7 +3219,11 @@ function useThreadFeedPresentation(
           },
     [answersThreadId, answers],
   );
-  return appendPendingThreadMessages(
+  const dismissals = useMemo(
+    () => questionDismissalRows(cardsOn ? props.waiting : undefined),
+    [cardsOn, props.waiting],
+  );
+  const presented = placeQuestionDismissals(
     deriveThreadFeedPresentation(
       props.feed,
       props.latestRun,
@@ -3226,9 +3244,10 @@ function useThreadFeedPresentation(
         ...(trackedAnswers === undefined ? {} : { trackedAnswers }),
       },
     ),
-    props.feed,
-    props.queuedMessages,
+    dismissals,
+    props.historyControls?.hasMoreHistory !== true,
   );
+  return appendPendingThreadMessages(presented, props.feed, props.queuedMessages);
 }
 
 type DisclosureLayout = {

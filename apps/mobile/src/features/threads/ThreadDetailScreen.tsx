@@ -70,6 +70,7 @@ import {
   AuthOrchestrationOperateScope,
   MessageId,
   type EnvironmentId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type RuntimeRequestId,
   type ScopedThreadRef,
@@ -321,6 +322,8 @@ export interface ThreadDetailScreenProps {
   readonly threadRuns?:
     | ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "threadId">>
     | undefined;
+  /** Settled items included, which the thread's shell leaves out. */
+  readonly threadWaiting?: OrchestrationV2AppThread["waiting"] | undefined;
   readonly archiveImportedHistory?: boolean;
   readonly pendingHandoff?: HandoffEndpoints | null;
   readonly activityRun: ThreadFeedLatestRun | null;
@@ -1897,6 +1900,7 @@ function ThreadDetailBody(
                   detailRef={props.selectedThreadDetailRef}
                   workspaceRoot={props.threadCwd}
                   feed={displayedThreadFeed}
+                  waiting={props.threadWaiting}
                   inlineSideChats={sideChatPlacement.byMessageId}
                   pendingHandoff={props.pendingHandoff}
                   worktreeSetup={props.worktreeSetup}

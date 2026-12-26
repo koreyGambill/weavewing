@@ -515,6 +515,10 @@
       "types": "./src/state/threadUndo.ts",
       "default": "./src/state/threadUndo.ts"
     },
+    "./state/question-dismissals": {
+      "types": "./src/state/questionDismissals.ts",
+      "default": "./src/state/questionDismissals.ts"
+    },
     "./state/question-surfaces": {
       "types": "./src/state/questionSurfaces.ts",
       "default": "./src/state/questionSurfaces.ts"

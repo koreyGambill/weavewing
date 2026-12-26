@@ -1382,6 +1382,7 @@ function ThreadRouteContent(
           onDismissFeedback={composer.dismissFeedback}
           selectedThreadFeed={composer.selectedThreadFeed}
           threadRuns={selectedThreadDetail?.runs}
+          threadWaiting={selectedThreadDetail?.thread.waiting}
           archiveImportedHistory={selectedThreadDetail?.thread.historyOrigin === "v1_import"}
           pendingHandoff={composer.pendingHandoff}
           activityRun={composer.selectedThreadActivityRun}

@@ -7,6 +7,7 @@ import {
   turnItemIsReactionOnlyAssistantMessage,
   turnItemIsWorkspacePreparation,
 } from "@weave/client-runtime/state/turn-item-presentation";
+import type { QuestionDismissal } from "@weave/client-runtime/state/question-dismissals";
 import type { ThreadCheckpointSummary } from "@weave/client-runtime/state/thread-checkpoints";
 import { formatSubagentDisplayTitle } from "@weave/client-runtime/state/subagent-display";
 import {
@@ -273,6 +274,7 @@ interface ThreadFeedAnswerPassage {
 }
 
 type ThreadFeedEntryContent =
+  | (QuestionDismissal & { readonly type: "question-dismissed" })
   | Extract<RawThreadFeedEntry, { type: "message" | "html-render" | "sent-message" | "mcp-app" }>
   | {
       readonly type: "tracked-answer";

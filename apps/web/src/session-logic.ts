@@ -3,6 +3,7 @@ import {
   buildMessageRows,
   reactionInputsUnchanged,
 } from "@weave/client-runtime/state/message-reactions";
+import type { QuestionDismissal } from "@weave/client-runtime/state/question-dismissals";
 import type { ThreadStructureRuntime } from "@weave/client-runtime/state/shell";
 import { resolveThreadWorkingStartedAt } from "@weave/client-runtime/state/models";
 import {
@@ -184,15 +185,7 @@ export type TimelineEntry = (
       readonly runId: RunId | null;
       readonly decisionId: string;
     }
-  | {
-      readonly id: string;
-      readonly kind: "question-dismissed";
-      readonly createdAt: string;
-      readonly runId: null;
-      readonly questionId: string;
-      readonly questionRef: string;
-      readonly title: string;
-    }
+  | QuestionDismissal
   | {
       readonly id: string;
       readonly kind: "mcp-app";
