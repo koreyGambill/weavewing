@@ -89,6 +89,55 @@ it.each([
   }
 });
 
+it("takes a link pasted into the address bar while the pairing page is open", async () => {
+  vi.clearAllMocks();
+  const opened = window.location.href;
+  window.history.replaceState(null, "", "/pair");
+  try {
+    // router: false because the surface reads the link from the real address bar.
+    await using screen = await render(
+      <PairingRouteSurface
+        auth={null}
+        initialErrorMessage="This code did not work."
+        onAuthenticated={() => undefined}
+      />,
+      { router: false },
+    );
+    await expect.element(screen.getByText("This code did not work.")).toBeVisible();
+
+    window.location.hash = "token=ABC123";
+
+    await expect
+      .element(screen.getByRole("heading", { name: "Connect this window to Studio PC?" }))
+      .toBeVisible();
+    expect(document.body.textContent).not.toContain("This code did not work.");
+    expect(window.location.href).not.toContain("ABC123");
+    expect(calls.submit).not.toHaveBeenCalled();
+  } finally {
+    window.history.replaceState(null, "", opened);
+  }
+});
+
+it.each(["ABC123", "https://pc.example.com/pair#token=ABC123"])(
+  "accepts %s in the pairing field",
+  async (pasted) => {
+    vi.clearAllMocks();
+    const opened = window.location.href;
+    window.history.replaceState(null, "", "/pair");
+    try {
+      await using screen = await render(
+        <PairingRouteSurface auth={null} onAuthenticated={() => undefined} />,
+        { router: false },
+      );
+      await userEvent.fill(screen.getByLabelText("Pairing link or code"), pasted);
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+      expect(calls.submit).toHaveBeenCalledExactlyOnceWith("ABC123");
+    } finally {
+      window.history.replaceState(null, "", opened);
+    }
+  },
+);
+
 it.each(["/#token=ABC123", "/?token=ABC123"])(
   "brings a signed-in window from %s to the pairing page, with the code unused",
   async (path) => {

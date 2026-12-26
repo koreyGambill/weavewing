@@ -2,7 +2,8 @@ import { Alert, AlertDescription } from "../ui/alert";
 import type { AuthSessionState } from "@weave/contracts";
 import { ConnectionTransientError } from "@weave/client-runtime/connection";
 import { squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
-import { resolveRemotePairingTarget } from "@weave/shared/remote";
+import { getPairingTokenFromUrl, resolveRemotePairingTarget } from "@weave/shared/remote";
+import { parseUrl } from "@weave/shared/url";
 import * as Schema from "effect/Schema";
 import React, { startTransition, useEffect, useRef, useState } from "react";
 
@@ -110,11 +111,22 @@ export function PairingRouteSurface({
 
   const handleSubmit = async (event?: React.SubmitEvent<HTMLFormElement>) => {
     event?.preventDefault();
-    await submitCredential(credential);
+    await submitCredential(pairingCodeFromInput(credential));
   };
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes the one-time code out of the address bar and browser history
-  useEffect(() => stripPairingTokenFromUrl(), []);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- takes the one-time code out of the address bar and browser history, also when a link is pasted there while this page is open, which only changes the hash
+  useEffect(() => {
+    const takeLinkCode = () => {
+      const code = peekPairingTokenFromUrl();
+      if (code === null) return;
+      stripPairingTokenFromUrl();
+      setLinkCode(code);
+      setErrorMessage("");
+    };
+    stripPairingTokenFromUrl();
+    window.addEventListener("hashchange", takeLinkCode);
+    return () => window.removeEventListener("hashchange", takeLinkCode);
+  }, []);
 
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reads the computer's name from its server
   useEffect(() => {
@@ -167,7 +179,7 @@ export function PairingRouteSurface({
       <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
         <div className="space-y-2">
           <label className="text-sm font-medium" htmlFor="pairing-token">
-            Pairing token
+            Pairing link or code
           </label>
           <Input
             id="pairing-token"
@@ -177,7 +189,7 @@ export function PairingRouteSurface({
             disabled={isSubmitting}
             nativeInput
             onChange={(event) => setCredential(event.currentTarget.value)}
-            placeholder="Paste a one-time token or pairing secret"
+            placeholder="Paste the link or its code"
             spellCheck={false}
             value={credential}
           />
@@ -334,6 +346,12 @@ export function HostedPairingRouteSurface() {
   );
 }
 
+/** The code in a pasted pairing link, or the text itself when it is not one. */
+function pairingCodeFromInput(input: string): string {
+  const url = parseUrl(input.trim());
+  return (url && getPairingTokenFromUrl(url)) ?? input;
+}
+
 function errorMessageFromUnknown(error: unknown): string {
   if (error instanceof Error && error.message.trim().length > 0) {
     return error.message;
@@ -351,7 +369,7 @@ function describeAuthGate(bootstrapMethods: ReadonlyArray<string>): string {
     return "This environment expects a trusted pairing credential before the app can connect.";
   }
 
-  return "Enter a pairing token to start a session with this environment.";
+  return "To get a pairing link, run `weavewing pair` on the computer you are connecting to, or create one in its Settings under Environments.";
 }
 
 function describeSupportedMethods(bootstrapMethods: ReadonlyArray<string>): string {
@@ -366,5 +384,5 @@ function describeSupportedMethods(bootstrapMethods: ReadonlyArray<string>): stri
     return "This environment is desktop-managed. Open it from the desktop app or paste a bootstrap credential if one was issued explicitly.";
   }
 
-  return "This environment accepts one-time pairing tokens. Pairing links can open this page directly, or you can paste the token here.";
+  return "Each link works once, for a few minutes. Opening it in this browser also brings you here.";
 }
