@@ -650,7 +650,7 @@ Codex Sol is where the fault came from. In its recorded session, resumed right b
 
 `report-lost-with-its-turn-is-read` in the same file marks a helper with `startFailed`: the turn that was to bring its report failed or was stopped, so the text names it. Opus 5.6 and GPT-6.1 Sol passed 5 of 5 samples each, December 2026. It was not run without the text.
 
-`lost-report-of-several-tasks-is-read-once` marks three tasks of one helper that share a report with `sharesReportOf`. The text names all three and one to read, and the agent must read once and report all three as done. It has not been run yet.
+`lost-report-of-several-tasks-is-read-once` marks three tasks of one helper that share a report with `sharesReportOf`. The text names all three and one to read, and the agent must read once and report all three as done. Opus 5.6 and GPT-6.2 Sol passed 5 of 5 samples each with one `task_status` call, December 2026; two Sol samples also opened the helper's thread. It was not run on the wording that named each task on its own line. In the same run `report-lost-with-its-turn-is-read` passed 5 of 5 on Opus and 4 of 5 on Sol. The miss read the report and told the user that a retry "can charge the customer again", which the check for "twice" or "double" does not accept.
 
 ## Turn sender cases
 
