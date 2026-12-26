@@ -1468,7 +1468,7 @@ describe("review settings", () => {
       act(() => button("Select Reviews threads").click());
       act(() => setReview((review) => ({ ...fillRule(review), threadIds: [threadId] })));
       act(() => button("Select Moved project").click());
-      expect(container.textContent).toContain("Outside this task's project");
+      expect(container.textContent).toContain("Outside this automation's project");
       await act(async () => button("Create automation").click());
       expect(mocks.upsert).not.toHaveBeenCalled();
       expect(mocks.alert).toHaveBeenCalledWith("Review targets unavailable", expect.any(String));
