@@ -25,7 +25,7 @@ import type { CommandOutputView } from "@weave/client-runtime/state/command-outp
 import type { WorkflowOpening } from "@weave/client-runtime/state/subagentRuntime";
 import type { ThreadApprovalStatus } from "@weave/client-runtime/state/thread-requests";
 import type { AtomCommandResult } from "@weave/client-runtime/state/runtime";
-import { useEffect, useRef, createContext, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, createContext, use, type MouseEvent, type ReactNode } from "react";
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@weave/shared/codexArtifactTemplates";
 import type { PendingApproval } from "../../session-logic";
@@ -152,6 +152,23 @@ export interface TimelineRowActivityState {
 }
 
 export const TimelineRowCtx = createContext<TimelineRowSharedState>(null!);
+
+/** What a user message's references need to show and open themselves outside a timeline. */
+export const MessageReferenceCtx = createContext<Pick<
+  TimelineRowSharedState,
+  | "threadRef"
+  | "activeThreadEnvironmentId"
+  | "workspaceRoot"
+  | "resolvedTheme"
+  | "skills"
+  | "openPullRequest"
+  | "onImageExpand"
+> | null>(null);
+
+export function useMessageReferences() {
+  const row = use(TimelineRowCtx);
+  return use(MessageReferenceCtx) ?? row;
+}
 
 export const TimelineRowActivityCtx = createContext<TimelineRowActivityState>(null!);
 

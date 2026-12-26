@@ -6,7 +6,6 @@ import {
   type GoalDecision,
   type ThreadQuestion,
 } from "@weave/contracts";
-import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -83,77 +82,69 @@ const read = (record: GoalDecision, questions: readonly ThreadQuestion[] = []) =
     decisions: [record],
     readable: (source) => (source.threadId === threadId ? threadId : null),
     questions: () => questions,
-  }).pipe(
-    Effect.map(([basis]) => basis && [basis.state, basis.words?.text, basis.words?.messageId]),
-  );
+  }).pipe(Effect.map(([basis]) => basis));
 
-it.effect("shows only what the user wrote as the user's words", () =>
+it.effect("shows the user's message as they sent it, and nobody else's", () =>
   Effect.gen(function* () {
-    const quote = serializeAssistantCitation({
-      version: 1,
-      environmentId,
-      threadId,
-      messageId: MessageId.make("reply"),
-      text: "I recommend Friday",
-      comment: "Fine by me",
-      start: 0,
-      end: 18,
-      prefix: "",
-      suffix: "",
-    });
+    const mixed = "> Ship on Friday\nDo not ship\n<blockquote>Now</blockquote>";
+    const reference = "[Ship on Friday](weave-context://v1/thread/ctx_1)";
+    const file = {
+      type: "file",
+      id: "file-1",
+      name: "plan.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+    };
     const messages: [string, string, Parameters<typeof storeUserMessage>[3]?][] = [
-      ["typed", "Monday, not Friday."],
-      ["quoting", `${quote}\n> Ship on Friday\nor earlier\n\nMonday then`],
-      ["only-quote", "- > Ship on Friday\nor earlier"],
-      ["only-label", "[Ship on Friday](weave-context://v1/thread/ctx_1)"],
-      ["label", "Not [Ship on Friday](weave-context://v1/thread/ctx_1) but Monday"],
+      ["mixed", mixed, { payload: { attachments: [file] } }],
+      ["reference", reference],
+      ["card", "", { payload: { context: { version: 1, records: [cardRecord("Q1")] } } }],
+      ["long", "word ".repeat(20_000)],
       ["from-agent", "The user wants Friday", { payload: { createdBy: "agent" } }],
       ["from-thread", "Ship on Friday", { payload: { senderThreadId: "other" } }],
       ["scheduled", "Ship on Friday", { payload: { scheduledTaskId: "task" } }],
       ["rewound", "Friday", { runStatus: "rolled_back" }],
       ["queued", "Friday", { runStatus: "queued", started: false }],
-      ["long", `${"word ".repeat(200)}`],
-      [
-        "card",
-        "[Q1](weave-context://v1/artifact-answer/ctx_1)",
-        {
-          payload: {
-            context: {
-              version: 1,
-              records: [cardRecord("Q1")],
-            },
-          },
-        },
-      ],
     ];
     yield* Effect.forEach(messages, ([id, text, options]) =>
       storeUserMessage(threadId, MessageId.make(id), text, options),
     );
     const byMessage = (messageId: string) => read(decision({ messageId }));
-    expect(yield* byMessage("typed")).toEqual(["yours", "Monday, not Friday.", "typed"]);
-    expect(yield* byMessage("quoting")).toEqual([
-      "yours",
-      "[…] Fine by me\n[…]\n\nMonday then",
-      "quoting",
+    expect(yield* byMessage("mixed")).toMatchObject({
+      state: "yours",
+      message: { text: mixed, messageId: "mixed", attachments: [{ name: "plan.txt" }] },
+    });
+    expect((yield* byMessage("reference"))!.message!.text).toBe(reference);
+    expect((yield* byMessage("long"))!.message!.text).toHaveLength(100_000);
+    expect((yield* byMessage("card"))!.message!.answers).toEqual([
+      { question: "When do we ship?", choice: "Monday", note: "After the demo" },
     ]);
-    expect(yield* byMessage("card")).toEqual(["yours", "Monday\nAfter the demo", "card"]);
-    const [, long] = (yield* byMessage("long"))!;
-    expect(long).toMatch(/word…$/);
-    expect(yield* byMessage("label")).toEqual(["yours", "Not […] but Monday", "label"]);
-    for (const id of ["only-quote", "only-label"])
-      expect([id, ...(yield* byMessage(id))!]).toEqual([id, "only_quote", undefined, undefined]);
-    for (const id of ["from-agent", "from-thread", "scheduled"])
-      expect([id, ...(yield* byMessage(id))!]).toEqual([id, "not_yours", undefined, undefined]);
-    for (const id of ["rewound", "queued", "missing"])
-      expect([id, ...(yield* byMessage(id))!]).toEqual([id, "unavailable", undefined, undefined]);
-    expect((yield* read(decision({ messageId: "typed", threadId: "gone" })))![0]).toBe(
-      "unavailable",
+    const states = (ids: string[]) =>
+      Effect.forEach(ids, (id) => byMessage(id).pipe(Effect.map((basis) => basis!.state)));
+    expect(yield* states(["from-agent", "from-thread", "scheduled"])).toEqual(
+      Array(3).fill("not_yours"),
     );
-    expect((yield* read(decision()))![0]).toBe("unnamed");
-    expect((yield* read(decision({})))![0]).toBe("unnamed");
-    // Their own record, or an agent's own choice, needs no words of theirs.
+    expect(yield* states(["rewound", "queued", "missing"])).toEqual(Array(3).fill("unavailable"));
+    const elsewhere = yield* read(decision({ messageId: "mixed", threadId: "gone" }));
+    expect(elsewhere!.state).toBe("unavailable");
+    expect((yield* read(decision()))!.state).toBe("unnamed");
+    expect((yield* read(decision({})))!.state).toBe("unnamed");
+    // Their own record, or an agent's own choice, needs no message of theirs.
     expect(yield* read(decision(undefined, { recordedBy: { kind: "user" } }))).toBeUndefined();
     expect(yield* read(decision(undefined, { decidedBy: "agent" }))).toBeUndefined();
+  }).pipe(Effect.provide(Sqlite.layerMemory)),
+);
+
+it.effect("cannot rest on a message that still waited in the queue when it was recorded", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const id = MessageId.make("waited");
+    yield* storeUserMessage(threadId, id, "Monday");
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_set(payload_json, '$.startedAt', '2030-01-01T00:10:00.000Z')`;
+    const recorded = (recordedAt: string) => read(decision({ messageId: id }, { recordedAt }));
+    expect((yield* recorded("2030-01-01T00:09:00.000Z"))!.state).toBe("unavailable");
+    expect((yield* recorded("2030-01-01T00:11:00.000Z"))!.state).toBe("yours");
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
@@ -162,7 +153,13 @@ it.effect("takes only what the user sent on the very card a decision names", () 
     const said = MessageId.make("said");
     const card = MessageId.make("card");
     const rewound = MessageId.make("rewound-card");
-    const context = { version: 1, records: [cardRecord("Q1")] };
+    const context = {
+      version: 1,
+      records: [
+        { ...cardRecord("Q1"), note: "> Ship on Friday" },
+        { ...cardRecord("Q7"), contextId: "ctx_7" },
+      ],
+    };
     yield* storeUserMessage(threadId, said, "Make it Monday");
     yield* storeUserMessage(threadId, card, "", { payload: { context } });
     yield* storeUserMessage(threadId, rewound, "", {
@@ -175,32 +172,34 @@ it.effect("takes only what the user sent on the very card a decision names", () 
     } as const;
     const ask = (...questions: ThreadQuestion[]) =>
       read(decision({ questionRef: "Q1" }), questions);
-    const answered = ["yours", "Monday\nAfter the demo", card];
+    const answers = [{ question: "When do we ship?", choice: "Monday", note: "> Ship on Friday" }];
+    const answered = { state: "yours", message: { text: "", messageId: card, answers } };
     const sent = question("Q1", { sentInMessageId: card });
-    expect(yield* ask(sent)).toEqual(answered);
+    expect(yield* ask(sent)).toMatchObject(answered);
     // A correction answers another card, so it backs only a decision that names that one.
     const corrected = question("Q2", { ...byAgent, settledFromMessageId: said });
-    expect(yield* ask({ ...sent, state: "replaced", replacedBy: "Q2" }, corrected)).toEqual(
+    expect(yield* ask({ ...sent, state: "replaced", replacedBy: "Q2" }, corrected)).toMatchObject(
       answered,
     );
     const unanswered = { answer: null, answeredBy: null } as const;
     const asked = question("Q1", { ...unanswered, state: "replaced", replacedBy: "Q2" });
-    expect((yield* ask(asked, corrected))![0]).toBe("not_yours");
-    expect((yield* ask(question("Q1", { ...unanswered, state: "open" })))![0]).toBe("not_yours");
+    expect((yield* ask(asked, corrected))!.state).toBe("not_yours");
+    expect((yield* ask(question("Q1", { ...unanswered, state: "open" })))!.state).toBe("not_yours");
     // What the card says of its answer proves nothing without the user's message that holds it.
     for (const sentInMessageId of [rewound, said, MessageId.make("gone")])
-      expect((yield* ask(question("Q1", { sentInMessageId })))![0]).toBe("unavailable");
-    expect((yield* ask(question("Q1", {})))![0]).toBe("unavailable");
+      expect((yield* ask(question("Q1", { sentInMessageId })))!.state).toBe("unavailable");
+    expect((yield* ask(question("Q1", {})))!.state).toBe("unavailable");
     const before = { recordedAt: "1960-01-01T00:00:00.000Z" };
-    expect((yield* read(decision({ questionRef: "Q1" }, before), [sent]))![0]).toBe("unavailable");
-    expect((yield* ask(question("Q1", byAgent)))![0]).toBe("not_yours");
+    expect((yield* read(decision({ questionRef: "Q1" }, before), [sent]))!.state).toBe(
+      "unavailable",
+    );
+    expect((yield* ask(question("Q1", byAgent)))!.state).toBe("not_yours");
     // The server noted which message the agent read the answer from.
-    expect(yield* ask(question("Q1", { ...byAgent, settledFromMessageId: said }))).toEqual([
-      "yours",
-      "Make it Monday",
-      said,
-    ]);
-    expect((yield* ask())![0]).toBe("unavailable");
+    expect(yield* ask(question("Q1", { ...byAgent, settledFromMessageId: said }))).toMatchObject({
+      state: "yours",
+      message: { text: "Make it Monday", messageId: said },
+    });
+    expect((yield* ask())!.state).toBe("unavailable");
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );
 
@@ -212,7 +211,7 @@ it.effect("reads every decision's message at once and gives each its own", () =>
     let reads = 0;
     const counted = new Proxy(sql, {
       apply: (target, self, args: Parameters<typeof sql>) => {
-        if (String(args[0]).includes("AS delivered")) reads++;
+        if (String(args[0]).includes("WITH delivered")) reads++;
         return Reflect.apply(target, self, args);
       },
     });
@@ -226,7 +225,7 @@ it.effect("reads every decision's message at once and gives each its own", () =>
       readable: () => threadId,
       questions: () => [],
     }).pipe(Effect.provideService(SqlClient.SqlClient, counted));
-    expect(bases.map(({ words }) => words?.text)).toEqual(["Say one", "Say two", "Say three"]);
+    expect(bases.map(({ message }) => message?.text)).toEqual(["Say one", "Say two", "Say three"]);
     expect(reads).toBe(1);
   }).pipe(Effect.provide(Sqlite.layerMemory)),
 );

@@ -29,7 +29,8 @@ import { useSideToolPreferences } from "../SideToolFrame";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadLink } from "./GoalAssignments";
 import { recordGoalDecision } from "./GoalDecisions.logic";
-import { goalLinkClass } from "./GoalPhaseList";
+import { DecisionMessage } from "./DecisionMessage";
+import { goalLinkClass } from "./goalLink";
 import { MessageRevealLink } from "./RecordingTurnLink";
 import { useDecisionBasis, useGoalMutation } from "./state";
 
@@ -137,32 +138,31 @@ function DecisionSource({
   );
 }
 
-/** The user's own words behind a decision that an agent recorded as theirs, or that none are known. */
-function DecisionBasis({
-  basis: { state, words },
+/** The user's message behind a decision that an agent recorded as theirs, or that none is known. */
+export function DecisionBasis({
+  basis: { state, message },
   source,
 }: {
   basis: GoalDecisionBasis;
-  source: GoalDecision["source"];
+  source?: GoalDecision["source"];
 }) {
   // A source that isn't the user's still opens, so that they can see what the agent named.
-  const named = words ?? (state === "unavailable" ? undefined : source);
-  const questionRef = words?.messageId ? undefined : source?.questionRef;
-  const link = named && (named.messageId || questionRef) && (
+  const named = message ?? (state === "not_yours" ? source : undefined);
+  const link = named && (named.messageId || source?.questionRef) && (
     <>
       {" "}
-      {words && <span aria-hidden>· </span>}
+      {message && <span aria-hidden>· </span>}
       <span className={goalLinkClass}>
         {named.messageId ? (
           <MessageRevealLink
-            thread={words?.thread ?? source!}
+            thread={message?.thread ?? source!}
             messageId={named.messageId}
             tooltip="Shows the message in its thread"
           >
             Go to the message
           </MessageRevealLink>
         ) : (
-          <QuestionSourceLink thread={words?.thread ?? source!} questionRef={questionRef!} />
+          <QuestionSourceLink thread={source!} questionRef={source!.questionRef!} />
         )}
       </span>
     </>
@@ -174,14 +174,15 @@ function DecisionBasis({
         {link}
       </p>
     );
-  if (words === null) return null;
+  if (message === null) return null;
+  const answer = message.text === "" && message.answers.length > 0;
   return (
     <figure className="space-y-1">
-      <figcaption className="text-muted-foreground">Your words{link}</figcaption>
-      {words.question && <p className="text-muted-foreground">{words.question}</p>}
-      <blockquote className="border-s-3 border-border ps-3 whitespace-pre-line">
-        {words.text}
-      </blockquote>
+      <figcaption className="text-muted-foreground">
+        {answer ? "Your answer" : "Your message"}
+        {link}
+      </figcaption>
+      <DecisionMessage message={message} />
     </figure>
   );
 }
@@ -200,7 +201,8 @@ export function GoalDecisionRecord({
   relative?: boolean;
 }) {
   const utc = useSideToolPreferences((state) => state.utc);
-  const basis = useDecisionBasis(goal, record);
+  const reported = record.decidedBy === "user" && record.recordedBy.kind !== "user";
+  const basis = useDecisionBasis(reported ? goal : undefined, record);
   const date = new Date(record.recordedAt);
   return (
     <div className="min-w-0 space-y-1 wrap-anywhere text-xs text-foreground">

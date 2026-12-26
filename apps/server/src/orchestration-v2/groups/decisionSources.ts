@@ -1,105 +1,55 @@
 import {
+  ChatAttachment,
   OrchestrationMessageContext,
-  THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   type GoalDecision,
   type GoalDecisionBasis,
-  type GoalDecisionWords,
+  type GoalDecisionMessage,
   type MessageId,
   type ScopedThreadRef,
   type ThreadId,
   type ThreadQuestion,
 } from "@weave/contracts";
-import { collectAssistantCitations } from "@weave/shared/assistantCitations";
-import { upgradeLegacyContextMessage } from "@weave/shared/composerContextLegacy";
-import {
-  replaceComposerContextReferences,
-  stripAttachmentOnlyBootstrapPrompt,
-} from "@weave/shared/composerContextReferences";
-import { replaceThreadLinks } from "@weave/shared/threadLinks";
+import { stripAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { citedMessages, type CitedMessage } from "../currentUserMessage.ts";
 
-const WORDS_CHARS = 600;
-const LEFT_OUT = "[…]";
-
 const decodeContext = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationMessageContext)),
 );
-
-/** The start of a text, cut at a word. */
-export function startOfText(text: string, limit: number) {
-  const plain = text.trim();
-  if (plain.length <= limit) return { text: plain, partial: false };
-  const start = plain.slice(0, limit);
-  const word = start.lastIndexOf(" ");
-  return { text: `${(word > 0 ? start.slice(0, word) : start).trimEnd()}…`, partial: true };
-}
-
-const QUOTE_LINE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*>/;
-
-/**
- * What a message says without the passages it quotes, which someone else may have written. As in
- * Markdown, a quote goes on until a blank line, also where its lines carry no mark.
- */
-function withoutQuotes(text: string) {
-  let own = "";
-  let cursor = 0;
-  for (const { citation, start, end } of collectAssistantCitations(text)) {
-    own += `${text.slice(cursor, start)}${LEFT_OUT} ${citation.comment ?? ""}`;
-    cursor = end;
-  }
-  own += text.slice(cursor);
-  let quoted = false;
-  const lines = own.split(/\r?\n/).map((line) => {
-    quoted = QUOTE_LINE.test(line) || (quoted && line.trim() !== "");
-    return quoted ? LEFT_OUT : line;
-  });
-  return lines
-    .filter((line, index) => line !== LEFT_OUT || lines[index - 1] !== LEFT_OUT)
-    .join("\n");
-}
+const decodeAttachments = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(ChatAttachment)),
+);
 
 type UserMessage = Extract<CitedMessage, { author: "user" }>;
 
 /** What the user chose and wrote on the cards that a message carries. */
-function cardAnswers({ context }: UserMessage) {
-  const records = Option.match(decodeContext(context), {
-    onNone: () => [],
-    onSome: (context) => context.records,
-  });
-  return records.flatMap((record) => {
-    if (record.kind !== "artifact-answer" || !("artifactId" in record)) return [];
-    const { artifactId, choice, note, question, questionId } = record;
-    const comment = artifactId === THREAD_QUESTION_COMMENTS_ARTIFACT_ID;
-    const text = (comment ? [note] : [choice, note])
-      .filter((part) => part.trim() !== "")
-      .join("\n");
-    return text === "" ? [] : [{ artifactId, question, questionId, text }];
-  });
+function cardAnswers(context: OrchestrationMessageContext | undefined) {
+  return (context?.records ?? []).flatMap((record) =>
+    record.kind === "artifact-answer" && "artifactId" in record ? [record] : [],
+  );
 }
 
-/** The user's own words in a message they sent, or null when it holds none. */
-function ownWords(message: UserMessage) {
-  const answers = cardAnswers(message);
-  // What the app names a reference by is not the user's wording either.
-  const typed = withoutQuotes(
-    replaceThreadLinks(
-      replaceComposerContextReferences(
-        stripAttachmentOnlyBootstrapPrompt(upgradeLegacyContextMessage(message.text).text),
-        ({ kind }) => (kind === "artifact-answer" ? "" : LEFT_OUT),
-      ),
-      () => LEFT_OUT,
-    ),
-  ).trim();
-  const said = typed.replaceAll(LEFT_OUT, "").trim() === "" ? "" : typed;
-  const text = [...answers.map(({ text }) => text), said].filter((part) => part !== "").join("\n");
-  if (text === "") return null;
-  const question = answers.length === 1 && said === "" ? answers[0]!.question : null;
-  return { question, text };
+/** A message as the user sent it, or null when it does not answer the named card. */
+function sentMessage(message: UserMessage, card: ThreadQuestion | undefined) {
+  const context = Option.getOrUndefined(decodeContext(message.context));
+  const answers = cardAnswers(context)
+    .filter(
+      ({ artifactId, questionId }) =>
+        card === undefined ||
+        (artifactId === THREAD_QUESTIONS_ARTIFACT_ID && questionId === card.id),
+    )
+    .map(({ question, choice, note }) => ({ question, choice, note }));
+  if (card) return answers.length > 0 ? { text: "", attachments: [], answers } : null;
+  return {
+    text: stripAttachmentOnlyBootstrapPrompt(message.text),
+    ...(context === undefined ? {} : { context }),
+    attachments: Option.getOrElse(decodeAttachments(message.attachments), () => []),
+    answers,
+  };
 }
 
 /**
@@ -136,35 +86,24 @@ export const readDecisionSources = Effect.fn("decisionSources.read")(function* (
   return named.map(({ id, version, recordedAt, source, threadId, card }): GoalDecisionBasis => {
     const basis = (
       state: GoalDecisionBasis["state"],
-      words: GoalDecisionWords | null = null,
-    ): GoalDecisionBasis => ({ decisionId: id, version, state, words });
+      message: GoalDecisionMessage | null = null,
+    ): GoalDecisionBasis => ({ decisionId: id, version, state, message });
     if (source === undefined || (!source.messageId && !source.questionRef)) return basis("unnamed");
     if (threadId === null) return basis("unavailable");
     const thread = { environmentId: source.environmentId, threadId };
-    /** The message, unless it is of another thread or came only after the decision. */
+    /** The message, unless it is of another thread or the agent had it only after the decision. */
     const read = (messageId: MessageId | undefined) => {
       const message = messageId && messages.get(messageId);
-      return message &&
-        message.threadId === threadId &&
-        Date.parse(message.at) <= Date.parse(recordedAt)
-        ? message
-        : undefined;
+      if (!message || message.threadId !== threadId) return undefined;
+      return message.author === "user" && Date.parse(message.receivedAt) > Date.parse(recordedAt)
+        ? undefined
+        : message;
     };
-    const yours = (
-      { question, text }: { question: string | null; text: string },
-      messageId: MessageId,
-    ) => basis("yours", { question, ...startOfText(text, WORDS_CHARS), thread, messageId });
-
     const sent = read(card?.sentInMessageId);
-    const answer =
-      sent?.author === "user"
-        ? cardAnswers(sent).find(
-            ({ artifactId, questionId }) =>
-              artifactId === THREAD_QUESTIONS_ARTIFACT_ID && questionId === card!.id,
-          )
-        : undefined;
-    if (answer && (card!.state === "answered" || card!.state === "replaced"))
-      return yours(answer, card!.sentInMessageId!);
+    if (card && sent?.author === "user" && ["answered", "replaced"].includes(card.state)) {
+      const answer = sentMessage(sent, card);
+      if (answer) return basis("yours", { thread, messageId: card.sentInMessageId!, ...answer });
+    }
     // An agent wrote this answer down, but the server noted which of the user's messages it was.
     const messageId =
       source.messageId ?? (card?.answeredBy === "agent" ? card.settledFromMessageId : undefined);
@@ -173,7 +112,6 @@ export const readDecisionSources = Effect.fn("decisionSources.read")(function* (
     const message = read(messageId);
     if (message?.author === "other") return basis("not_yours");
     if (message?.author !== "user") return basis("unavailable");
-    const words = ownWords(message);
-    return words === null ? basis("only_quote") : yours(words, messageId);
+    return basis("yours", { thread, messageId, ...sentMessage(message, undefined)! });
   });
 });

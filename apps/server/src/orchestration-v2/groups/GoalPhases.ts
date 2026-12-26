@@ -7,6 +7,7 @@ import {
   RunId,
   ThreadId,
   type EnvironmentId,
+  type GoalDecision,
   type GoalDecisionSources,
   type GoalDecisionSourcesInput,
   type GoalPhases as GoalPhasesPage,
@@ -23,7 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import { readDecisionSources } from "./decisionSources.ts";
-import { goalPhases, type PhaseResult, type PhaseRun } from "./phaseTimeline.ts";
+import { decisionPhaseId, goalPhases, type PhaseResult, type PhaseRun } from "./phaseTimeline.ts";
 import { readGoal, readGoalArc, readPhaseResults } from "./GroupStore.ts";
 
 /** Reads a goal's phases. Apart from `GroupService` because answers live in thread workspaces. */
@@ -279,9 +280,12 @@ export const layer = Layer.effect(
       (goal.decisions ?? []).flatMap(({ source }) =>
         source?.environmentId === environmentId ? [source.threadId] : [],
       );
-    const basesOf = (goal: Group, questions: Effect.Success<ReturnType<typeof readQuestions>>) =>
+    const basesOf = (
+      decisions: readonly GoalDecision[],
+      questions: Effect.Success<ReturnType<typeof readQuestions>>,
+    ) =>
       readDecisionSources({
-        decisions: goal.decisions ?? [],
+        decisions,
         readable: (source) =>
           source.environmentId === environmentId && questions.has(source.threadId)
             ? source.threadId
@@ -309,10 +313,23 @@ export const layer = Layer.effect(
             .filter(({ targetGroupId }) => targetGroupId === goal.id)
             .map((question) => ({ thread: { environmentId, threadId }, question })),
         );
-        const bases = yield* basesOf(goal, questions);
-        const phases = goalPhases({ goal, runs, results, answers, bases });
+        const phases = goalPhases({ goal, runs, results, answers });
+        const page = phases.slice(0, limit);
+        const shown = new Set(page.map(({ id }) => id));
+        const decisions = (goal.decisions ?? []).filter(({ id }) => shown.has(decisionPhaseId(id)));
+        const sources = new Map(
+          (yield* basesOf(decisions, questions)).map(({ decisionId, version, state }) => [
+            decisionPhaseId(decisionId),
+            { id: decisionId, version, source: state },
+          ]),
+        );
         return {
-          phases: phases.slice(0, limit),
+          phases: page.map((phase) => {
+            const decision = sources.get(phase.id);
+            return phase.answer && decision
+              ? { ...phase, answer: { ...phase.answer, decision } }
+              : phase;
+          }),
           earlier: Math.max(0, phases.length - limit),
           more,
         };
@@ -321,7 +338,7 @@ export const layer = Layer.effect(
         const goal = yield* readGoal(sql, goalId);
         if (!goal) return yield* new GroupError({ reason: "group-not-found" });
         const questions = yield* readQuestions(new Set(sourceThreads(goal)));
-        return { decisions: yield* basesOf(goal, questions) };
+        return { decisions: yield* basesOf(goal.decisions ?? [], questions) };
       }, Effect.mapError(toGroupError)),
     });
   }),

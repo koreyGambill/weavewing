@@ -4015,9 +4015,26 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
     const cited = phases
       .decisionSources({ goalId })
       .pipe(
-        Effect.map(({ decisions }) => decisions.map(({ state, words }) => [state, words?.text])),
+        Effect.map(({ decisions }) =>
+          decisions.map(({ state, message }) => [state, message?.text]),
+        ),
       );
     assert.deepEqual(yield* cited, [["yours", "Yes"]]);
+    const all = (yield* phases.read({ goalId })).phases;
+    const place = all.findIndex(({ answer }) => answer?.decision !== undefined);
+    assert.equal(all[place]?.answer?.decision?.source, "yours");
+    // A decision past the page is not looked up, so its unreadable turn fails only its own page.
+    assert.isAbove(place, 0);
+    const turnOf = sql`run_id IN
+      (SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id = ${saidMessage})`;
+    const [original] = yield* sql<{ json: string }>`
+      SELECT payload_json AS json FROM orchestration_v2_projection_runs WHERE ${turnOf}`;
+    const storeTurn = (json: string) =>
+      sql`UPDATE orchestration_v2_projection_runs SET payload_json = ${json} WHERE ${turnOf}`;
+    yield* storeTurn("unreadable");
+    assert.equal((yield* phases.read({ goalId, limit: place })).phases.length, place);
+    yield* Effect.flip(phases.read({ goalId, limit: place + 1 }));
+    yield* storeTurn(original!.json);
     yield* deletion(parentThread, yield* at(0));
     assert.deepEqual(yield* cited, [["unavailable", undefined]]);
     yield* deletion(parentThread, null);

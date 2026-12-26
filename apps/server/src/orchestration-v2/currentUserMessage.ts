@@ -84,8 +84,16 @@ export const deliveredUserMessage = Effect.fnUntraced(function* (
   return { text: row.text, attached: row.attached !== 0 } satisfies DeliveredUserMessage;
 });
 
-export type CitedMessage = { readonly threadId: ThreadId; readonly at: string } & (
-  | { readonly author: "user"; readonly text: string; readonly context: string | null }
+export type CitedMessage = { readonly threadId: ThreadId } & (
+  | {
+      readonly author: "user";
+      /** When the agent had it: the later of its sending and the start of the turn that took it. */
+      readonly receivedAt: string;
+      readonly text: string;
+      /** The stored JSON of its references and its attachments. */
+      readonly context: string | null;
+      readonly attachments: string | null;
+    }
   /** `unknown` is a message that was rewound or never reached the agent. */
   | { readonly author: "other" | "unknown" }
 );
@@ -98,27 +106,41 @@ export const citedMessages = Effect.fnUntraced(function* (messageIds: ReadonlySe
   const rows = yield* sql<{
     readonly id: MessageId;
     readonly threadId: ThreadId;
-    readonly at: string;
     readonly authored: number;
-    readonly delivered: number;
+    readonly sentAt: string;
+    readonly startedAt: string | null;
     readonly text: string | null;
     readonly context: string | null;
+    readonly attachments: string | null;
   }>`
-    SELECT m.message_id AS id, m.thread_id AS "threadId", m.created_at AS at,
-      (${userAuthored(sql)}) AS authored,
-      m.message_id IN (SELECT m.message_id ${deliveredFrom(sql)} AND ${cited}) AS delivered,
+    WITH delivered AS (
+      SELECT m.message_id, json_extract(run.payload_json, '$.startedAt') AS started_at
+      ${deliveredFrom(sql)} AND ${cited}
+    )
+    SELECT m.message_id AS id, m.thread_id AS "threadId", (${userAuthored(sql)}) AS authored,
+      m.created_at AS "sentAt", delivered.started_at AS "startedAt",
       json_extract(m.payload_json, '$.text') AS text,
-      json_extract(m.payload_json, '$.context') AS context
-    FROM orchestration_v2_projection_messages m WHERE ${cited}
+      json_extract(m.payload_json, '$.context') AS context,
+      json_extract(m.payload_json, '$.attachments') AS attachments
+    FROM orchestration_v2_projection_messages m
+    LEFT JOIN delivered ON delivered.message_id = m.message_id
+    WHERE ${cited}
   `;
   return new Map(
     rows.map(
-      ({ id, threadId, at, authored, delivered, text, context }): [MessageId, CitedMessage] => {
-        const from = { threadId, at };
-        if (authored !== 1) return [id, { ...from, author: "other" }];
-        return delivered === 1 && text !== null
-          ? [id, { ...from, author: "user", text, context }]
-          : [id, { ...from, author: "unknown" }];
+      ({
+        id,
+        threadId,
+        authored,
+        sentAt,
+        startedAt,
+        text,
+        ...stored
+      }): [MessageId, CitedMessage] => {
+        if (authored !== 1) return [id, { threadId, author: "other" }];
+        if (startedAt === null || text === null) return [id, { threadId, author: "unknown" }];
+        const receivedAt = Date.parse(sentAt) > Date.parse(startedAt) ? sentAt : startedAt;
+        return [id, { threadId, author: "user", receivedAt, text, ...stored }];
       },
     ),
   );

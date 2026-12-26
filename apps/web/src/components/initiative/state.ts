@@ -151,14 +151,13 @@ const goalDecisionSourcesQuery = createEnvironmentGuardedRpcQueryAtomFamily(conn
 /** What stands behind this version of a decision; null until read, or where nothing needs to. */
 export function useDecisionBasis(
   goal: { readonly environmentId: EnvironmentId; readonly goalId: GroupId } | undefined,
-  { id, version, decidedBy, recordedBy }: GoalDecision,
+  { id, version }: Pick<GoalDecision, "id" | "version">,
 ) {
   const canRead = useAtomValue(
     goalDecisionSourcesQuery.permissionAtom(goal?.environmentId ?? null),
   );
-  const reported = decidedBy === "user" && recordedBy.kind !== "user";
   const { data } = useEnvironmentQuery(
-    goal && canRead && reported
+    goal && canRead
       ? goalDecisionSourcesQuery({
           environmentId: goal.environmentId,
           input: { goalId: goal.goalId },

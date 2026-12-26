@@ -41,6 +41,7 @@ import {
   useLiveShellEnvironments,
 } from "../../../state/groups";
 import { waitingCardsEnvironmentIdsAtom } from "../../../state/waiting-scopes";
+import { DecisionMessage } from "./DecisionMessage";
 import { requestThreadMessageJump } from "../threadMessageJump";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { WORK_STATUS_TEXT_CLASS, WorkStatusMark } from "../WorkStatusMark";
@@ -549,20 +550,20 @@ function AssignmentRow(props: {
   );
 }
 
-/** The user's own words behind a decision that an agent recorded as theirs, or that none are known. */
+/** The user's message behind a decision that an agent recorded as theirs, or that none is known. */
 function DecisionBasis(props: {
   readonly basis: GoalDecisionBasis;
   readonly source: GoalDecision["source"];
   readonly openThread: OpenThread;
 }) {
-  const { state, words } = props.basis;
-  const named = words ?? (state === "unavailable" ? undefined : props.source);
+  const { state, message } = props.basis;
+  const named = message ?? (state === "not_yours" ? props.source : undefined);
   const messageId = named?.messageId;
   const link = messageId ? (
     <ThreadLinkRow
       label="Go to the message"
       onPress={() => {
-        const { environmentId, threadId } = words?.thread ?? props.source!;
+        const { environmentId, threadId } = message?.thread ?? props.source!;
         const thread = { environmentId, threadId };
         requestThreadMessageJump(scopedThreadKey(thread), messageId);
         props.openThread(thread);
@@ -576,17 +577,13 @@ function DecisionBasis(props: {
         {link}
       </View>
     );
-  if (words === null) return null;
-  const { question, text } = words;
+  if (message === null) return null;
   return (
     <View className="gap-1">
-      <Text className="text-xs text-foreground-muted">Your words</Text>
-      {question && <Text className="text-xs text-foreground-muted">{question}</Text>}
-      <View className="border-l-2 border-border pl-3">
-        <Text selectable className="text-sm text-foreground">
-          {text}
-        </Text>
-      </View>
+      <Text className="text-xs text-foreground-muted">
+        {message.text === "" && message.answers.length > 0 ? "Your answer" : "Your message"}
+      </Text>
+      <DecisionMessage message={message} />
       {link}
     </View>
   );

@@ -16,8 +16,6 @@ import {
   GroupHistoryPage,
   GroupOpenGoalsInput,
   GroupTicketStates,
-  GoalDecisionSources,
-  GoalDecisionSourcesInput,
   GoalPhases,
   GoalPhasesInput,
   GoalReviews,
@@ -29,6 +27,7 @@ import {
   GroupImportInput,
   GroupProjection,
 } from "./groups.ts";
+import { GoalDecisionSources, GoalDecisionSourcesInput } from "./goalDecisionSources.ts";
 import { GoalLanes } from "./goalLanes.ts";
 import { XwingRestoreResult } from "./xwingOperations.ts";
 import {

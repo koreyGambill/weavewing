@@ -417,6 +417,7 @@ export function GoalPage({
             ) : (
               <GoalPhaseList
                 {...{ phases, next, environmentId }}
+                goalId={groupId}
                 goalDone={goal.status === "done"}
               />
             )}

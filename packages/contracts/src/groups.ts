@@ -737,43 +737,16 @@ export const GoalPhaseContributor = Schema.Struct({
 export type GoalPhaseContributor = typeof GoalPhaseContributor.Type;
 
 /**
- * What stands behind a decision that an agent recorded as the user's: the user's own words, no
- * named source, a source someone else wrote, a message of theirs without words of their own, or a
- * source that is gone, was never sent or came later.
+ * What stands behind a decision that an agent recorded as the user's: a message of the user's, no
+ * named source, a source someone else wrote, or one that is gone or reached no turn in time.
  */
 export const GoalDecisionSourceState = Schema.Literals([
   "yours",
   "unnamed",
   "not_yours",
-  "only_quote",
   "unavailable",
 ]);
 export type GoalDecisionSourceState = typeof GoalDecisionSourceState.Type;
-
-/** The start of what the user wrote or answered, without passages they quoted. */
-export const GoalDecisionWords = Schema.Struct({
-  /** The question a card asked, where the words answer one. */
-  question: Schema.NullOr(Schema.String),
-  text: Schema.String,
-  partial: Schema.Boolean,
-  thread: ScopedThreadRef,
-  messageId: Schema.NullOr(MessageId),
-});
-export type GoalDecisionWords = typeof GoalDecisionWords.Type;
-
-export const GoalDecisionBasis = Schema.Struct({
-  decisionId: GoalDecisionId,
-  version: PositiveInt,
-  state: GoalDecisionSourceState,
-  /** Only for `yours`. */
-  words: Schema.NullOr(GoalDecisionWords),
-});
-export type GoalDecisionBasis = typeof GoalDecisionBasis.Type;
-export const GoalDecisionSourcesInput = Schema.Struct({ goalId: GroupId });
-export type GoalDecisionSourcesInput = typeof GoalDecisionSourcesInput.Type;
-/** One for each of a goal's decisions that an agent recorded as the user's. */
-export const GoalDecisionSources = Schema.Struct({ decisions: Schema.Array(GoalDecisionBasis) });
-export type GoalDecisionSources = typeof GoalDecisionSources.Type;
 
 export const GoalPhaseAnswer = Schema.Struct({
   question: Schema.NullOr(Schema.String),
@@ -782,9 +755,13 @@ export const GoalPhaseAnswer = Schema.Struct({
   messageId: Schema.NullOr(MessageId),
   /** An agent wrote this down about the user, so it must not read as the user's own words. */
   reportedByAgent: Schema.Boolean,
-  /** The agent's record of a decision, and what stands behind it. */
-  record: Schema.optionalKey(
-    Schema.Struct({ choice: Schema.String, source: GoalDecisionSourceState }),
+  /** The decision that `text` records, where an agent wrote it down, and what stands behind it. */
+  decision: Schema.optionalKey(
+    Schema.Struct({
+      id: GoalDecisionId,
+      version: PositiveInt,
+      source: GoalDecisionSourceState,
+    }),
   ),
 });
 

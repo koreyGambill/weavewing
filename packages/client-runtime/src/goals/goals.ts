@@ -705,7 +705,6 @@ export function openGoalsByThread(
 export const DECISION_WITHOUT_WORDS: Record<Exclude<GoalDecisionSourceState, "yours">, string> = {
   unnamed: "No message from you is named for this decision.",
   not_yours: "The source named for this decision isn't from you.",
-  only_quote: "Your message contains only a quote or an attachment.",
   unavailable: "The source named for this decision can't be checked.",
 };
 

@@ -51,6 +51,9 @@ vi.mock("../../../state/groups", () => ({
   useGroupHistory: () => null,
   useGoalDecisionSources: () => harness.sources,
 }));
+vi.mock("./DecisionMessage", () => ({
+  DecisionMessage: ({ message }: { message: { text: string } }) => <p>{message.text}</p>,
+}));
 vi.mock("../WorkStatusMark", () => ({
   WORK_STATUS_TEXT_CLASS: {},
   WorkStatusMark: ({ status }: { status: string }) => <i data-status={status} />,
@@ -239,10 +242,10 @@ describe("MobileGoalsSheet", () => {
       }) as const;
     const thread = { environmentId, threadId: ThreadId.make("writer") };
     const messageId = MessageId.make("said");
-    const words = { question: null, text: "Keep it wide", partial: false, thread, messageId };
+    const message = { text: "Keep it wide", attachments: [], answers: [], thread, messageId };
     harness.sources = [
-      { decisionId: decision(1).id, version: 1, state: "yours", words },
-      { decisionId: decision(2).id, version: 1, state: "unnamed", words: null },
+      { decisionId: decision(1).id, version: 1, state: "yours", message },
+      { decisionId: decision(2).id, version: 1, state: "unnamed", message: null },
     ];
     harness.opened = [];
     const sheet = render({ decisions: [decision(1), decision(2)] });
