@@ -21,6 +21,7 @@ import { parseThreadKey, threadKey } from "@weave/client-runtime/state/entities"
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useOpenThread as useOpenThreadInTile } from "../ThreadOpenLink";
 import { serverEnvironment } from "../../state/server";
@@ -121,8 +122,16 @@ export function useAutomationActions(environmentId: EnvironmentId) {
       }
       return started;
     },
-    remove: (task: ScheduledTask) =>
-      act("Could not delete automation", () => remove({ environmentId, input: { id: task.id } })),
+    remove: async (task: ScheduledTask) => {
+      const message = `Delete "${task.title}"?\nThis cannot be undone.`;
+      const confirmed =
+        (await requestConfirmDialog(message, { variant: "destructive" })) ??
+        window.confirm(message);
+      if (!confirmed) return false;
+      return act("Could not delete automation", () =>
+        remove({ environmentId, input: { id: task.id } }),
+      );
+    },
     cancelWake: (wake: Pick<ScheduledTask, "id">) =>
       act("Could not cancel wake", () => remove({ environmentId, input: { id: wake.id } })),
   };
