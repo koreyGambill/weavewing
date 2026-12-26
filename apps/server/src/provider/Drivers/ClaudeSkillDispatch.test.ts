@@ -1,4 +1,5 @@
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
+import { breakMentions } from "@weave/shared/breakMentions";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -19,6 +20,12 @@ describe("planClaudeSkillDispatch", () => {
   it("leaves a prompt without a known skill untouched", () => {
     expect(planClaudeSkillDispatch("fix the build", SKILLS)).toBeUndefined();
     expect(planClaudeSkillDispatch("echo $HOME then $unknown", SKILLS)).toBeUndefined();
+  });
+
+  it("starts no skill that only quoted text names", () => {
+    const quoted = "Fix this.\n\n> Broken since $review ran\n> - $implement";
+    expect(planClaudeSkillDispatch(quoted, SKILLS)).toBeDefined();
+    expect(planClaudeSkillDispatch(breakMentions(quoted), SKILLS)).toBeUndefined();
   });
 
   it("starts the skill of the user's own schedule, alone and beside another message", () => {
