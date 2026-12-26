@@ -487,6 +487,18 @@ const layerBase: Layer.Layer<
               itemId: event.payload.id,
             });
             if (current !== null && !isOpen(current.status)) staleItems.add(current.id);
+          } else if (
+            event.type === "turn-item.updated" &&
+            event.payload.type === "approval_request" &&
+            event.payload.status === "completed"
+          ) {
+            // Some providers report every answered request as completed, a refused one too.
+            const current = yield* projectionStore.getTurnItem({
+              threadId: event.threadId,
+              itemId: event.payload.id,
+            });
+            if (current?.type === "approval_request" && current.declinedByUser === true)
+              staleItems.add(current.id);
           }
         }
         return events.filter((event) => {
@@ -502,8 +514,11 @@ const layerBase: Layer.Layer<
               return (
                 (event.payload.type !== "user_input_request" &&
                   event.payload.type !== "approval_request") ||
-                event.payload.status !== "cancelled" ||
-                !(staleRequests.has(event.payload.requestId) || staleItems.has(event.payload.id))
+                !(
+                  staleItems.has(event.payload.id) ||
+                  (event.payload.status === "cancelled" &&
+                    staleRequests.has(event.payload.requestId))
+                )
               );
             default:
               return true;

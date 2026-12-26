@@ -15,6 +15,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@weave/contracts";
 import * as Deferred from "effect/Deferred";
@@ -127,6 +128,19 @@ it("stamps authoritative provenance on commands that create threads or messages"
       { createdBy: "user", creationSource: "web" },
     ),
   ).not.toHaveProperty("workspaceChange");
+  expect(
+    ThreadManagementService.withCreationProvenance(
+      {
+        type: "runtime-request.respond",
+        commandId: CommandId.make("command:thread-management:decline"),
+        threadId: ThreadId.make("thread:thread-management:create"),
+        requestId: RuntimeRequestId.make("request:thread-management"),
+        decision: "decline",
+        byUser: true,
+      },
+      { createdBy: "agent", creationSource: "mcp" },
+    ),
+  ).toMatchObject({ byUser: false });
   expect(
     ThreadManagementService.withCreationProvenance(
       {

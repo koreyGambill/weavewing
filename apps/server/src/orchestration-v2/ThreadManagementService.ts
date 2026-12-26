@@ -157,6 +157,7 @@ export function withCreationProvenance(
       return { ...command, ...provenance };
     case "queued-message.promote-to-steer":
     case "queued-run.edit":
+    case "runtime-request.respond":
       return { ...command, byUser: provenance.createdBy === "user" };
     case "delegated_task.request": {
       const { developmentEnvironment: _developmentEnvironment, ...rest } = command;

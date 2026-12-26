@@ -10,6 +10,7 @@ import {
 } from "@weave/contracts";
 import {
   estimateTextTokens,
+  historicalMessage,
   missingUserMessagesNote,
   quotedBody,
   type ShortenedText,
@@ -198,6 +199,19 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
     return {
       message: { ...said, role: "assistant", text: item.text },
       answersQuestionCard: false,
+    };
+  }
+  if (item.type === "approval_request") {
+    const declined = historicalMessage(item, null);
+    if (declined === null) return null;
+    return {
+      message: {
+        ...said,
+        role: "user",
+        text: declined.text,
+        sender: "The user declined to let you",
+      },
+      answersQuestionCard: true,
     };
   }
   if (item.status === "cancelled" || item.status === "failed") return null;

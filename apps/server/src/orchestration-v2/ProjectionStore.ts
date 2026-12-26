@@ -489,9 +489,16 @@ export interface ProjectionTimelinePageOptions {
   readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
-  readonly view?: "messages" | "activity";
+  /** `replay` is `messages` with the approval cards. */
+  readonly view?: "messages" | "activity" | "replay";
   readonly limit: number;
 }
+const timelineMessageTypes = (view: ProjectionTimelinePageOptions["view"]) => [
+  "user_message",
+  "assistant_message",
+  "proposed_plan",
+  ...(view === "replay" ? ["approval_request"] : []),
+];
 export interface ProjectionTimelinePage {
   readonly items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly totalItems: number;
@@ -6084,7 +6091,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           SELECT payload_json FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}
             AND (type IN ('user_message','assistant_message','command_execution','error',
-              'run_interrupt_result','file_change','proposed_plan')
+              'run_interrupt_result','file_change','proposed_plan','approval_request')
               OR (type = 'handoff'
                 AND json_extract(payload_json, '$.strategy') = 'checkpoint_summary'))
             AND ${runIds === undefined ? sql`1` : sql`run_id IN ${sql.in(runIds)}`}
@@ -9067,7 +9074,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       const candidates = (yield* local.read(
         messagesOnly
           ? sql`AND item.ordinal >= ${start}
-              AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`
+              AND item.type IN ${sql.in(timelineMessageTypes(options.view))}`
           : sql`AND item.ordinal >= ${start}`,
         sql`LIMIT ${firstPosition - base + Math.min(options.limit, totalItems) + 1 + hiddenAfter}`,
       )).filter(local.isVisible);
@@ -9096,7 +9103,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           (!messagesOnly ||
             (yield* local.read(
               sql`AND item.ordinal < ${start}
-                AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`,
+                AND item.type IN ${sql.in(timelineMessageTypes(options.view))}`,
               sql`LIMIT ${local.hidden.length + 1}`,
             )).some(local.isVisible)));
       return { matching, totalItems, hasEarlier };
@@ -9184,7 +9191,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
-                      ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type)
+                      timelineMessageTypes(options.view).includes(row.item.type)
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(

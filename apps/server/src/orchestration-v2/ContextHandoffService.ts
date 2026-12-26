@@ -411,6 +411,10 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message":
       return line(senderLabel(item) ?? "User", item.text);
+    case "approval_request": {
+      const declined = historicalMessage(item, null);
+      return declined === null ? null : line("The user declined", declined.text);
+    }
     case "assistant_message":
       return line("Assistant", item.text);
     case "command_execution":

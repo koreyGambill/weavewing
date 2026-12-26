@@ -5,12 +5,17 @@ native provider context parity.
 
 A handoff record names what it covers, not its text. `ContextHandoffServiceV2` stores
 `history.sources`: the IDs of the covered items that `historicalMessage` can render (user and
-assistant messages, plans, command executions, file changes, errors, interrupt results, and rewind
-summaries), in order and grouped by the thread that stores them, since a fork's inherited items live
+assistant messages, plans, command executions, file changes, errors, interrupt results, rewind
+summaries, and approval requests the user declined), in order and grouped by the thread that stores them, since a fork's inherited items live
 on its ancestors. At turn start, `deliverContextHandoffs` reads those items through
 `readHandoffSources`, which takes each item's current run status from its thread. An item deleted
 since the record was written counts as omitted. Records from older servers store a selected
 `history.messages` instead; delivery uses those as they are and never reads the store for them.
+
+An approval request goes along only when its item has `declinedByUser`. The answer from the user's own
+client sets it on Decline or Cancel. Discuss, an agent's answer, and a request that a restart, Stop or
+the provider closed do not. Selection treats the refusal as something the user said, and the chat replay
+after a compaction includes it too. A note sent with the refusal is a user message of its own.
 
 Delivery selects from the combined items of every pending handoff against the turn's budget from
 `handoffBudget`: the model window less native usage, attachments, a work reserve of a quarter of the

@@ -10,6 +10,7 @@ import {
   type OrchestrationV2TurnItem,
   ProviderThreadId,
   RunId,
+  RuntimeRequestId,
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   ThreadId,
@@ -165,6 +166,33 @@ const crowdedConversation = [
 ];
 
 describe("selectChatReplay", () => {
+  it("replays a request the user declined, and none that was approved or merely ended", () => {
+    const card = (slot: number, prompt: string, extra: object): OrchestrationV2TurnItem => ({
+      ...base(1, slot),
+      type: "approval_request",
+      requestId: RuntimeRequestId.make(`request:${slot}`),
+      requestKind: "command",
+      prompt,
+      ...extra,
+    });
+    const selection = select(
+      [
+        user(1, 0, "Clean up."),
+        card(1, "ls build", {}),
+        card(2, "rm -rf build", { status: "cancelled", declinedByUser: true }),
+        card(3, "rm -rf dist", { status: "cancelled" }),
+        user(1, 4, "Only the dist folder."),
+      ],
+      20_000,
+      "chronological",
+    );
+    assert.deepEqual(renderChatReplayMessages(selection.messages).trim().split("\n"), [
+      'User 2026-12-17 00:00: "Clean up."',
+      'The user declined to let you 2026-12-17 00:00: "run a command: rm -rf build"',
+      'User 2026-12-17 00:00: "Only the dist folder."',
+    ]);
+  });
+
   it("replays only whole user and assistant chat before the cutoff, in order and by speaker", () => {
     const items = [
       user(1, 0, "Rename the export."),

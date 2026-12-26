@@ -9,6 +9,7 @@ import {
   EnvironmentId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2TurnItem,
   PlanId,
   ProjectId,
   ProviderDriverKind,
@@ -401,6 +402,156 @@ it.effect(
         ],
       );
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("remembers on the card that the user, and nobody else, declined it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const events = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:declined-card");
+    const sessionId = ProviderSessionId.make("session:declined-card");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-declined-card"),
+      threadId,
+      projectId: ProjectId.make("project:declined-card"),
+      title: "Parent",
+      modelSelection,
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("session:declined-card"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const answers = {
+      user: { decision: "decline", byUser: true },
+      agent: { decision: "decline", byUser: false },
+      discussed: { decision: "discuss", byUser: true },
+      approved: { decision: "accept", byUser: true },
+    } as const;
+    const card = (
+      name: string,
+      ordinal: number,
+      status: "waiting" | "completed" | "cancelled",
+    ) => ({
+      id: EventId.make(`card:${name}:${status}`),
+      type: "turn-item.updated" as const,
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`item:${name}`),
+        threadId,
+        runId: null,
+        nodeId: NodeId.make(`node:${name}`),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status,
+        title: null,
+        startedAt: now,
+        completedAt: status === "waiting" ? null : now,
+        updatedAt: now,
+        type: "approval_request" as const,
+        requestId: RuntimeRequestId.make(name),
+        requestKind: "command" as const,
+        prompt: `rm -rf ${name}`,
+      },
+    });
+    for (const [index, [name, answer]] of Object.entries(answers).entries()) {
+      const nodeId = NodeId.make(`node:${name}`);
+      yield* projections.apply({
+        id: EventId.make(`request:${name}`),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make(name),
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: sessionId,
+            supportsDiscuss: true,
+          },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      });
+      yield* projections.apply({
+        id: EventId.make(`node:${name}`),
+        type: "node.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: nodeId,
+          threadId,
+          runId: null,
+          parentNodeId: null,
+          rootNodeId: nodeId,
+          kind: "approval_request",
+          status: "waiting",
+          countsForRun: false,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: RuntimeRequestId.make(name),
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      yield* projections.apply(card(name, index + 1, "waiting"));
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make(`respond:${name}`),
+        threadId,
+        requestId: RuntimeRequestId.make(name),
+        ...answer,
+      });
+    }
+    // Some adapters report an answered request again, as completed or as closed.
+    yield* events.write({
+      guardStaleRequestClosures: true,
+      events: [card("user", 1, "completed"), card("user", 1, "cancelled")],
+    });
+    const declined = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      items.flatMap((item) =>
+        item.type === "approval_request" && item.declinedByUser === true ? [item.prompt] : [],
+      );
+    assert.deepEqual(declined(yield* projections.getTurnStartHistory(threadId)), ["rm -rf user"]);
+    const page = yield* projections.getTimelinePage(threadId, {
+      view: "replay",
+      beforePosition: Number.POSITIVE_INFINITY,
+      limit: 20,
+    });
+    assert.deepEqual(declined(page.items.map(({ item }) => item)), ["rm -rf user"]);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect(
