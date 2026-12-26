@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   GroupId,
+  MessageId,
   ThreadId,
   WS_METHODS,
   type Channel,
@@ -409,6 +410,42 @@ it("acknowledges and snoozes an alert from inline buttons", async () => {
     );
     expect(actions).toEqual(["acknowledge", "snooze"]);
   });
+});
+
+it("says which message a due reminder means and opens it there", async () => {
+  const saved = { ...threadWithHistory("saved-thread", 1), title: "Price check" };
+  const messageId = MessageId.make("saved-message");
+  const reminder = (id: number, excerpt?: string) =>
+    post(id, {
+      title: "Reminder: saved message",
+      author: { kind: "system", id: `bookmark:${id}` },
+      reminder: { messageId, ...(excerpt === undefined ? {} : { excerpt }) },
+      alert: {
+        importance: "important",
+        threadId: saved.id,
+        dismissedAt: null,
+        snoozedUntil: null,
+        repeatCount: 0,
+      },
+    });
+  const mounted = await mountFeed(
+    [{ ...feed, kind: "alerts", slug: "alerts", name: "Alerts" }],
+    [reminder(1), reminder(2, "Two products were rounded wrongly.")],
+    undefined,
+    [saved],
+  );
+  await using _app = mounted.stack;
+  // One raised before reminders carried the message's start still names its thread.
+  await expect
+    .element(page.getByRole("button", { name: "Open message in Price check", exact: true }))
+    .toBeVisible();
+  await userEvent.click(
+    page.getByRole("button", {
+      name: "Open message in Price check: Two products were rounded wrongly.",
+    }),
+  );
+  await expect.poll(() => mounted.router.state.location.pathname).toContain(saved.id);
+  expect(mounted.router.state.location.hash).not.toBe("");
 });
 
 it("keeps the channel switcher compact and exposes creation and display in a narrow Feed", async () => {

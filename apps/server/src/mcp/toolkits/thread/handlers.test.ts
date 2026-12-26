@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  MessageId,
   EnvironmentId,
   OrchestratorMcpFailure,
   ProviderInstanceId,
@@ -498,8 +499,25 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
         source: expect.objectContaining({ kind: "automation" }),
       }),
     );
-    // Four posts above reached Alerts: three from weave_notify and one outside client's alert.
-    for (let index = 0; index < NotificationService.ALERTS_POSTS_PER_HOUR - 4; index++)
+    yield* notifications.raise({
+      severity: "warning",
+      title: "Reminder: saved message",
+      source: {
+        kind: "bookmark",
+        bookmarkId: "saved",
+        messageId: MessageId.make("saved-message"),
+        excerpt: "Private start of the message",
+      },
+      threadId: null,
+      projectId: null,
+    });
+    const alerts = JSON.stringify(
+      (yield* channelCall("weave_channel_read", { name: "alerts" })).structuredContent,
+    );
+    expect(alerts).toContain("Reminder: saved message");
+    expect(alerts).not.toContain("Private start");
+    // Five posts above reached Alerts: three from weave_notify, one outside client's and a reminder.
+    for (let index = 0; index < NotificationService.ALERTS_POSTS_PER_HOUR - 5; index++)
       yield* notify({ title: `finding ${index}`, importance: "important" });
     expect(
       JSON.stringify((yield* notify({ title: "one too many", importance: "important" })).content),

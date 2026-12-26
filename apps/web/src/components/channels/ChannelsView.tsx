@@ -24,6 +24,7 @@ import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  type EnvironmentId,
   ThreadId,
   type ChannelDispatchInput,
   type ChannelPost,
@@ -31,7 +32,8 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { openInitiative } from "../initiative/openInitiative";
 import { useOpenThread } from "../ThreadOpenLink";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -82,6 +84,7 @@ import {
   useSideToolPreferences,
 } from "../SideToolFrame";
 import { Badge } from "../ui/badge";
+import { messageRevealNavigation } from "~/lib/assistantCitationNavigation";
 import { Button, InlineButton } from "../ui/button";
 import { useSideAreaThreadRef } from "../threadToolsHost";
 import { useThreadShell, useThreadTitles } from "../../state/entities";
@@ -834,8 +837,10 @@ function PostList({
     })
     .toReversed();
   const senderThreads = visible.flatMap(({ sourceKey, post }) => {
-    const thread = channelSenderThread(post.author, byKey.get(sourceKey)!.environmentId);
-    return thread ? [thread] : [];
+    const { environmentId } = byKey.get(sourceKey)!;
+    const thread = channelSenderThread(post.author, environmentId);
+    const saved = reminderThread(post, environmentId);
+    return [thread, saved].filter((ref) => ref !== null);
   });
   const threadTitles = useThreadTitles(senderThreads);
   const taskTitles = useAtomValue(scheduledTaskTitlesByEnvironmentAtom);
@@ -878,6 +883,7 @@ function PostList({
       taskTitles,
       post.postedThrough,
     );
+    const savedIn = reminderThread(post, environmentId);
     return (
       <div key={key} data-channel-post={post.id} data-channel-post-key={key} className="min-w-0">
         {days[index]?.label && days[index]?.key !== days[index - 1]?.key ? (
@@ -897,11 +903,50 @@ function PostList({
           senderName={sender.name}
           senderKind={sender.kind}
           senderId={sender.id}
+          reminderThreadTitle={
+            savedIn ? (threadTitles.get(scopedThreadKey(savedIn)) ?? "its thread") : null
+          }
           snoozed={isChannelPostSnoozed(post, now)}
         />
       </div>
     );
   });
+}
+
+function reminderThread(post: ChannelPost, environmentId: EnvironmentId) {
+  return post.reminder && post.alert?.threadId
+    ? scopeThreadRef(environmentId, ThreadId.make(post.alert.threadId))
+    : null;
+}
+
+/** The message a due reminder is about: its thread and how it starts. Opens the thread there. */
+function SavedMessageLink({
+  environmentId,
+  threadId,
+  threadTitle,
+  reminder: { messageId, excerpt },
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  threadTitle: string;
+  reminder: NonNullable<ChannelPost["reminder"]>;
+}) {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      aria-label={`Open message in ${threadTitle}${excerpt ? `: ${excerpt}` : ""}`}
+      className="group/saved my-1 block w-full min-w-0 cursor-pointer rounded-sm text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={() => void navigate(messageRevealNavigation(environmentId, threadId, messageId))}
+    >
+      <span className="block truncate text-xs text-muted-foreground group-hover/saved:underline">
+        {threadTitle}
+      </span>
+      {excerpt ? (
+        <span className="line-clamp-2 text-foreground group-hover/saved:underline">{excerpt}</span>
+      ) : null}
+    </button>
+  );
 }
 
 function NewLine() {
@@ -990,6 +1035,7 @@ const PostMessage = memo(function PostMessage({
   senderName,
   senderKind,
   senderId,
+  reminderThreadTitle,
   snoozed,
   canWrite,
   mutate,
@@ -1003,6 +1049,7 @@ const PostMessage = memo(function PostMessage({
   senderName: string;
   senderKind: ReturnType<typeof channelSender>["kind"];
   senderId: string | null;
+  reminderThreadTitle: string | null;
   snoozed: boolean;
 }) {
   const preview = channelMarkdownPreview(post.body);
@@ -1317,6 +1364,14 @@ const PostMessage = memo(function PostMessage({
               </span>
             ) : null}
           </div>
+        ) : null}
+        {post.reminder && thread && reminderThreadTitle !== null ? (
+          <SavedMessageLink
+            environmentId={environmentId}
+            threadId={ThreadId.make(thread)}
+            threadTitle={reminderThreadTitle}
+            reminder={post.reminder}
+          />
         ) : null}
         {inlineAlertActions ? (
           <div className="my-1 flex flex-wrap gap-1">

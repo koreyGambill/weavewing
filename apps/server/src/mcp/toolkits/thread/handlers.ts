@@ -433,7 +433,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError(channelFailure));
       const json = yield* encodeChannelPage({
         ...page,
-        posts: page.posts.map((post) =>
+        // What the user saved is theirs alone.
+        posts: page.posts.map(({ reminder: _reminder, ...post }) =>
           input.postId === undefined ? listedPost(post) : readPost(post, answersBefore),
         ),
       }).pipe(Effect.mapError(unavailable));
