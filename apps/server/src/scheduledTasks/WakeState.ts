@@ -40,6 +40,9 @@ export const pinGitWake = Effect.fn("ScheduledTaskService.pinGitWake")(function*
   return { ...condition, ref: result.stdout.trim() };
 });
 
+/** `finished`, or how else it ended. */
+const endedAs = (status: string) => (status === "completed" ? "finished" : `ended (${status})`);
+
 export const wakeReason = Effect.fn("ScheduledTaskService.wakeReason")(function* (
   task: Pick<ScheduledTask, "schedule" | "threadId">,
 ) {
@@ -66,22 +69,30 @@ export const wakeReason = Effect.fn("ScheduledTaskService.wakeReason")(function*
   if (condition.type === "task_finished") {
     const [row] = yield* sql<{
       status: string;
-    }>`SELECT status FROM orchestration_v2_projection_subagents
+      title: string | null;
+    }>`SELECT status, json_extract(payload_json, '$.title') AS title
+      FROM orchestration_v2_projection_subagents
       WHERE thread_id = ${task.threadId} AND (subagent_id = ${condition.task} OR json_extract(payload_json, '$.title') = ${condition.task})
       ORDER BY updated_at DESC, subagent_id DESC LIMIT 1`;
     return row !== undefined &&
       ["completed", "failed", "cancelled", "interrupted"].includes(row.status)
-      ? `delegated task ${condition.task} finished (${row.status})`
+      ? `delegated task “${row.title || condition.task}” ${endedAs(row.status)}`
       : null;
   }
-  const [run] = yield* sql<{ status: string; checkpointPending: number | null }>`
-    SELECT status, json_extract(payload_json, '$.checkpointPending') AS checkpointPending
+  const [run] = yield* sql<{
+    status: string;
+    checkpointPending: number | null;
+    title: string | null;
+  }>`
+    SELECT status, json_extract(payload_json, '$.checkpointPending') AS checkpointPending,
+      (SELECT title FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${condition.threadId}) AS title
     FROM orchestration_v2_projection_runs
     WHERE thread_id = ${condition.threadId} ORDER BY ordinal DESC LIMIT 1`;
   return run !== undefined &&
     run.checkpointPending !== 1 &&
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)
-    ? `thread ${condition.threadId} finished (${run.status})`
+    ? `thread “${run.title || condition.threadId}” ${endedAs(run.status)}`
     : null;
 });
 

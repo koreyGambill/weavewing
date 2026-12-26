@@ -7,7 +7,7 @@ import {
   type ThreadId,
   type TurnOrigin,
 } from "@weave/contracts";
-import { ChevronRightIcon, MessageSquareIcon, SettingsIcon } from "lucide-react";
+import { ChevronRightIcon, HourglassIcon, MessageSquareIcon, SettingsIcon } from "lucide-react";
 import { senderCardDetails } from "@weave/client-runtime/user-message";
 import { resolveThreadGlyph } from "@weave/client-runtime/thread-glyphs";
 import { ThreadContextChip, useMessageThreadMetadata } from "../ThreadContextChip";
@@ -52,6 +52,11 @@ export function SenderCard(props: {
   const name = sender ? title : details.name;
   const heading = [details.label, name].filter(Boolean).join(" ");
   const glyph = sender ? resolveThreadGlyph(sender.threadId, shell?.glyphSeed) : null;
+  const Icon = sender
+    ? MessageSquareIcon
+    : props.origin.kind === "wake"
+      ? HourglassIcon
+      : SettingsIcon;
   const [expanded, setExpanded] = useState(false);
   const revealRef = findRevealRef(() => setExpanded(true));
   const toggle = () => setExpanded(!expanded);
@@ -80,11 +85,7 @@ export function SenderCard(props: {
         icon={
           <Tooltip>
             <TooltipTrigger render={<span className="flex" />}>
-              {sender ? (
-                <MessageSquareIcon aria-hidden className="size-4 text-icon-muted" />
-              ) : (
-                <SettingsIcon aria-hidden className="size-4 text-icon-muted" />
-              )}
+              <Icon aria-hidden className="size-4 text-icon-muted" />
             </TooltipTrigger>
             <TooltipPopup side="top">{heading}</TooltipPopup>
           </Tooltip>
