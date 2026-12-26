@@ -8,8 +8,9 @@ export function applyGroupItem(
   held: GroupProjection | null,
   item: GroupStreamItem,
 ): GroupProjection | null {
-  if (!("kind" in item)) return item;
+  if (item.kind === undefined) return item;
   if (held === null || held.sequence !== item.afterSequence) return null;
+  if (item.sequence === item.afterSequence) return held;
   const groups = new Map(held.groups.map((group) => [group.id, group]));
   for (const id of item.removedGroupIds) groups.delete(id);
   for (const group of item.groups) groups.set(group.id, group);

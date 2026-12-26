@@ -521,8 +521,15 @@ export const GroupChanges = Schema.Struct({
 });
 export type GroupChanges = typeof GroupChanges.Type;
 
-/** Changes come first: they would also decode as a full list. */
-export const GroupStreamItem = Schema.Union([GroupChanges, GroupProjection]);
+/**
+ * Whatever has a `kind` is no full list. Changes that miss a field would otherwise pass for one, and
+ * the client would replace its list with the few rows in them.
+ */
+const FullGroupList = Schema.Struct({
+  ...GroupProjection.fields,
+  kind: Schema.optionalKey(Schema.Never),
+});
+export const GroupStreamItem = Schema.Union([GroupChanges, FullGroupList]);
 export type GroupStreamItem = typeof GroupStreamItem.Type;
 
 /**

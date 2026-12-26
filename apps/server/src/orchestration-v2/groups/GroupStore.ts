@@ -163,12 +163,32 @@ const readChangeRow = Schema.decodeUnknownEffect(
   Schema.Struct({
     sequence: NonNegativeInt,
     events: NonNegativeInt,
+    recreated: Schema.Int,
     groups: Schema.fromJsonString(Schema.Array(Group)),
     memberships: Schema.fromJsonString(Schema.Array(GroupMembership)),
     removedGroupIds: Schema.fromJsonString(Schema.Array(GroupId)),
     removedMembershipIds: Schema.fromJsonString(Schema.Array(GroupMembershipId)),
   }),
 );
+
+/** How far the events go, and whether a client at `afterSequence` can get along with changes. */
+export const readGroupCursor = Effect.fn("GroupStore.readCursor")(function* (
+  sql: SqlClient.SqlClient,
+  afterSequence: number,
+) {
+  const [row] = yield* sql<{ readonly through: number; readonly events: number }>`
+    SELECT COALESCE(MAX(sequence), 0) AS through,
+      (SELECT COUNT(*) FROM orchestration_group_events WHERE sequence > ${afterSequence}) AS events
+    FROM orchestration_group_events
+  `.pipe(NodeSqliteClient.readOnly);
+  const { through, events } = row!;
+  return { through, canContinue: canContinue(afterSequence, through, events) };
+});
+
+const canContinue = (afterSequence: number, through: number, events: number) =>
+  events <= MAX_CHANGE_EVENTS &&
+  isCursorKnown(afterSequence, through) &&
+  isGapComplete(afterSequence, through, events);
 
 /**
  * The rows that the events after `afterSequence` name, as they are now, or null when only the full
@@ -195,6 +215,9 @@ export const readGroupChanges = Effect.fn("GroupStore.readChanges")(function* (
     SELECT
       COALESCE((SELECT MAX(sequence) FROM orchestration_group_events), 0) AS sequence,
       (SELECT COUNT(*) FROM missed) AS events,
+      -- Deleted and created again under the same id: it stands elsewhere now than in the client's list.
+      EXISTS (SELECT 1 FROM missed, json_each(payload, '$.deletedGroupIds') AS deleted
+        JOIN orchestration_group_projection ON group_id = deleted.value) AS recreated,
       (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_projection
         WHERE group_id IN (SELECT id FROM changed_groups)) AS groups,
       (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_membership_projection
@@ -207,13 +230,8 @@ export const readGroupChanges = Effect.fn("GroupStore.readChanges")(function* (
           SELECT 1 FROM orchestration_group_membership_projection
           WHERE membership_id = id)) AS "removedMembershipIds"
   `.pipe(NodeSqliteClient.readOnly);
-  const { events, ...changes } = yield* readChangeRow(found);
-  if (
-    events > MAX_CHANGE_EVENTS ||
-    !isCursorKnown(afterSequence, changes.sequence) ||
-    !isGapComplete(afterSequence, changes.sequence, events)
-  )
-    return null;
+  const { events, recreated, ...changes } = yield* readChangeRow(found);
+  if (recreated !== 0 || !canContinue(afterSequence, changes.sequence, events)) return null;
   return { kind: "changes" as const, afterSequence, ...changes };
 });
 

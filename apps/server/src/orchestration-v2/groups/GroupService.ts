@@ -76,6 +76,7 @@ import {
   readGoal,
   readGoalArc,
   readGroupChanges,
+  readGroupCursor,
   readGroupProjection,
   mayCheck,
   readHelpedGoals,
@@ -104,6 +105,7 @@ import {
   type GoalCurationContext,
 } from "./goalCurationContext.ts";
 import { isBitwingTicket, renderTicketReminder, ticketsToSettle } from "./ticketReminder.ts";
+import { makeSharedReads } from "./sharedReads.ts";
 
 const TICKET_WAIT = "3 seconds";
 
@@ -362,6 +364,41 @@ const make = Effect.gen(function* () {
       threadId === undefined ? undefined : { environmentId, threadId },
       includeAncestors,
     ).pipe(Effect.mapError(storageError));
+  });
+
+  const shareRead = makeSharedReads<GroupStreamItem, GroupError>(scope);
+
+  /** What a client at `afterSequence` needs. Decides first, because either read is large. */
+  const changesSince = Effect.fn("GroupService.changesSince")(function* (
+    afterSequence: number | undefined,
+  ) {
+    const { through, canContinue } = yield* readGroupCursor(sql, afterSequence ?? 0).pipe(
+      Effect.mapError(storageError),
+    );
+    const full = shareRead("list", through, list());
+    if (afterSequence === undefined || !canContinue) return yield* full;
+    if (afterSequence === through) {
+      return {
+        kind: "changes" as const,
+        afterSequence,
+        sequence: through,
+        groups: [],
+        memberships: [],
+        removedGroupIds: [],
+        removedMembershipIds: [],
+      } satisfies GroupStreamItem;
+    }
+    return yield* shareRead(
+      afterSequence,
+      through,
+      readGroupChanges(sql, afterSequence).pipe(
+        Effect.mapError(storageError),
+        Effect.filterOrElse(
+          (changes) => changes !== null,
+          () => full,
+        ),
+      ),
+    );
   });
 
   const resultsOf = Effect.fn("GroupService.resultsOf")(function* (goalId: GroupId) {
@@ -1188,21 +1225,21 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const subscription = yield* sink.subscribeGroupChanges;
           let sent = afterSequence;
-          const next: Effect.Effect<GroupStreamItem, GroupError> = Effect.gen(function* () {
-            const changes =
-              sent === undefined
-                ? null
-                : yield* readGroupChanges(sql, sent).pipe(Effect.mapError(storageError));
-            const item = changes ?? (yield* list());
-            sent = item.sequence;
-            return item;
-          });
+          const next = Effect.suspend(() => changesSince(sent)).pipe(
+            Effect.tap((item) =>
+              Effect.sync(() => {
+                sent = item.sequence;
+              }),
+            ),
+          );
           return Stream.concat(
             Stream.fromEffect(next),
             Stream.fromSubscription(subscription).pipe(
               Stream.mapEffect(() => next),
               // A change can be in the first answer already.
-              Stream.filter((item) => !("kind" in item) || item.sequence !== item.afterSequence),
+              Stream.filter(
+                (item) => item.kind !== "changes" || item.sequence > item.afterSequence,
+              ),
             ),
           );
         }),

@@ -47,6 +47,7 @@ import * as Schema from "effect/Schema";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import { TestClock } from "effect/testing";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -5019,7 +5020,7 @@ it.effect("a client that applies changes holds the full list after any series of
       const full = yield* service.list();
       while (held.sequence < full.sequence) {
         const item = yield* Queue.take(live);
-        if ("kind" in item) kinds++;
+        if (item.kind === "changes") kinds++;
         held = applyGroupItem(held, item)!;
       }
       assert.deepEqual(held, full, `after step ${turn}`);
@@ -5030,7 +5031,7 @@ it.effect("a client that applies changes holds the full list after any series of
       const [item] = yield* service
         .subscribeChanges(before.sequence)
         .pipe(Stream.take(1), Stream.runCollect);
-      assert.isTrue("kind" in item!, "changes, not the list");
+      assert.equal(item!.kind, "changes");
       assert.deepEqual(applyGroupItem(before, item!), full, `away since ${before.sequence}`);
     }
     // The series is worth something only if most of it was accepted and arrived as changes.
@@ -5076,7 +5077,7 @@ it.effect("sends the full list when the changes cannot continue what the client 
       sequence: full.sequence,
       ...nothing,
     });
-    assert.isTrue("kind" in (yield* answer(1))!);
+    assert.equal((yield* answer(1))!.kind, "changes");
     assert.deepEqual(yield* answer(undefined), full);
     // Ahead of the server, as after its database was restored.
     assert.deepEqual(yield* answer(full.sequence + 1), full);
@@ -5089,5 +5090,81 @@ it.effect("sends the full list when the changes cannot continue what the client 
         { kind: "changes", afterSequence: 2, sequence: 3, ...nothing },
       ),
     );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sends the full list when a deleted id exists again, since it stands elsewhere now", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const service = yield* groupsAsUser;
+    const run = (name: string, ...commands: Array<GroupCommand>) =>
+      service.dispatch({ commandId: CommandId.make(name), commands });
+    yield* run("create", createGroup(first), createGroup(second));
+    const before = yield* service.list();
+    yield* run("delete", { type: "group.delete", groupId: first });
+    yield* run("again", createGroup(first));
+    const full = yield* service.list();
+    assert.deepEqual(
+      full.groups.map(({ id }) => id),
+      [second, first],
+    );
+    const [item] = yield* service
+      .subscribeChanges(before.sequence)
+      .pipe(Stream.take(1), Stream.runCollect);
+    assert.deepEqual(applyGroupItem(before, item!), full);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("decides before it reads, and reads once for all who need the same", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const service = yield* groupsAsUser;
+    const sql = yield* SqlClient.SqlClient;
+    const rename = (n: number) =>
+      service.dispatch({
+        commandId: CommandId.make(`rename-${n}`),
+        commands: [{ type: "group.rename", groupId: first, name: `Name ${n}` }],
+      });
+    yield* service.dispatch({
+      commandId: CommandId.make("create"),
+      commands: [createGroup(first)],
+    });
+    yield* rename(1);
+    const reads: Array<string> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const name = options.name.replace("GroupStore.read", "");
+        if (name === "Changes" || name === "Projection") reads.push(name);
+        return new Tracer.NativeSpan(options);
+      },
+    });
+    const answers = (after: number | undefined, clients: number) =>
+      Effect.forEach(
+        Array.from({ length: clients }),
+        () => service.subscribeChanges(after).pipe(Stream.take(1), Stream.runCollect),
+        { concurrency: "unbounded" },
+      ).pipe(
+        Effect.withTracer(tracer),
+        Effect.map((all) => ({ items: all.map(([item]) => item!), reads: reads.splice(0) })),
+      );
+
+    const same = yield* answers(1, 5);
+    assert.deepEqual(same.reads, ["Changes"]);
+    assert.equal(new Set(same.items.map((item) => JSON.stringify(item))).size, 1);
+    assert.deepEqual((yield* answers(undefined, 5)).reads, ["Projection"]);
+    // Up to date: there is nothing to read.
+    assert.deepEqual((yield* answers(2, 5)).reads, []);
+    // Nothing is kept: whoever comes later reads anew.
+    assert.deepEqual((yield* answers(1, 1)).reads, ["Changes"]);
+
+    yield* sql`
+      WITH RECURSIVE more(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM more WHERE n < 1001)
+      INSERT INTO orchestration_group_events
+        (event_id, event_type, occurred_at, actor_json, payload_json)
+      SELECT 'filler-' || n, 'groups.dispatched', '2026-01-01T00:00:00.000Z', '{"kind":"system"}', '{}'
+      FROM more`;
+    const farBehind = yield* answers(1, 3);
+    assert.deepEqual(farBehind.reads, ["Projection"]);
+    assert.isTrue(farBehind.items.every(({ kind }) => kind === undefined));
   }).pipe(Effect.provide(layer)),
 );
