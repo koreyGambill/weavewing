@@ -60,6 +60,24 @@ export function approvalAction(approval: {
   }
 }
 
+const APPROVAL_LINE_MAX_LENGTH = 120;
+
+/** The words an approval's card leads with, as one short line: the agent's purpose, or the command. */
+export function approvalLine(approval: {
+  readonly purpose?: string | undefined;
+  readonly prompt?: string | undefined;
+}): string | undefined {
+  for (const text of [approval.purpose, approval.prompt]) {
+    const line = text?.replace(/\s+/g, " ").trim();
+    if (!line) continue;
+    const characters = Array.from(line);
+    return characters.length > APPROVAL_LINE_MAX_LENGTH
+      ? `${characters.slice(0, APPROVAL_LINE_MAX_LENGTH - 1).join("")}…`
+      : line;
+  }
+  return undefined;
+}
+
 /** One line naming a waiting approval to an agent, such as "run a command: npm test". */
 export function approvalSummary(
   approval:

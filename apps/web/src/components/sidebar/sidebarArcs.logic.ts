@@ -3,6 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environme
 import { initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
+import { APPROVAL_KIND_COPY } from "@weave/client-runtime/state/thread-requests";
 import { threadNeedsUser } from "@weave/client-runtime/thread-activity";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import { type WorkStatus, workStatusRank } from "@weave/client-runtime/work-status";
@@ -816,7 +817,16 @@ export function sidebarThreadNeed(
       )
     : [];
   if (status === "approval") {
-    return { tone: "approve", text: "Approve the next step", more: attention.total };
+    // With no request of its own, a helper or side chat asks, and its words are on its own row.
+    const request = thread.hasPendingApprovals ? thread.source?.pendingRuntimeRequest : undefined;
+    const text = request?.action
+      ? `Approve: ${request.action}`
+      : request && request.kind in APPROVAL_KIND_COPY
+        ? APPROVAL_KIND_COPY[request.kind as keyof typeof APPROVAL_KIND_COPY].label
+        : thread.pendingSubagentRequest === "approval"
+          ? "Subagent needs approval"
+          : "Needs approval";
+    return { tone: "approve", text, more: attention.total };
   }
   if (first !== undefined) {
     const covered = first.members?.length ?? 1;
