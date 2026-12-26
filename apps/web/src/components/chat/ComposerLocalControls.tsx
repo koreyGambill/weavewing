@@ -226,6 +226,13 @@ function LocalControls({
         <div className="@container flex min-w-0 items-center justify-between gap-1">
           {chipCount === 0 ? null : (
             <ComposerLocalControlRow>
+              {/* First, so a narrow row never cuts it off. The open quick look has its own. */}
+              {waiting === null ||
+              stepAside ||
+              shown?.kind === "questions" ||
+              shown?.kind === "collaboration" ? null : (
+                <AnswerDraftedButton waiting={waiting} variant="glass" />
+              )}
               {tabs.map((tab) => (
                 <Button
                   key={tab.kind}
@@ -660,7 +667,14 @@ function TasksList({ waiting }: { readonly waiting: ThreadWaiting }) {
 }
 
 /** Adds every drafted answer not yet in the composer to it. */
-function AnswerDraftedButton({ waiting }: { readonly waiting: ThreadWaiting }) {
+function AnswerDraftedButton({
+  waiting,
+  variant = "outline",
+}: {
+  readonly waiting: ThreadWaiting;
+  /** Glass where the chat scrolls behind the button. */
+  readonly variant?: "outline" | "glass";
+}) {
   const { threadRef, workspace } = waiting;
   const saveDraft = useSaveQuestionDraft(threadRef);
   const inComposer = useQuestionsInComposer(threadRef);
@@ -681,8 +695,8 @@ function AnswerDraftedButton({ waiting }: { readonly waiting: ThreadWaiting }) {
     setAdding(false);
   };
   return (
-    <Button size="xs" variant="outline" disabled={adding} onClick={() => void addDrafted()}>
-      Answer all drafted
+    <Button size="xs" variant={variant} disabled={adding} onClick={() => void addDrafted()}>
+      {toAdd === 1 ? "Add 1 answer to message" : `Add ${toAdd} answers to message`}
     </Button>
   );
 }

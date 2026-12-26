@@ -1287,6 +1287,48 @@ it("shows earlier questions from the workspace after the last waiting row leaves
   await expect.element(popup.getByRole("tab", { name: /^Questions\s*0$/ })).toBeVisible();
 });
 
+it("offers the picks that are not in the message yet, right above the message box", async () => {
+  const at = "2026-03-17T19:12:28.000Z";
+  const workspace: ThreadWorkspace = {
+    threadId: current.id,
+    revision: 1,
+    questions: [
+      {
+        id: "Q1",
+        prompt: "How should shipping be charged?",
+        options: [{ id: "flat", label: "Flat fee", description: "" }],
+        recommendedOptionIds: [],
+        multiSelect: false,
+        state: "open",
+        createdAt: at,
+        closedAt: null,
+        answer: { chosenOptionIds: ["flat"], notes: "", submittedAt: null },
+        answeredBy: null,
+        replacedBy: null,
+      },
+    ],
+    items: [],
+    artifacts: [],
+    summaryNotes: "",
+    childPreamble: "",
+    updatedAt: at,
+  };
+  using _environment = installFakeEnvironment([current, busy]);
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, () => Effect.succeed(workspace));
+  using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
+  await using _app = await mountApp();
+
+  const add = page
+    .getByRole("group", { name: "This thread's items" })
+    .getByRole("button", { name: "Add 1 answer to message" });
+  await add.click();
+  await vi.waitFor(() =>
+    expect(
+      useComposerDraftStore.getState().getComposerDraft(threadRef)?.artifactAnswers,
+    ).toHaveLength(1),
+  );
+});
+
 it("keeps a pinned quick look through leaving the thread and coming back", async () => {
   using _environment = installFakeEnvironment([current, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
