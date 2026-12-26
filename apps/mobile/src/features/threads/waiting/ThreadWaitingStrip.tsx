@@ -31,6 +31,7 @@ import {
 import { useTrackedAnswers } from "../../../state/tracked-answers";
 import { useThreadUserTurnAges } from "../../../state/user-turn-ages";
 import { ThreadChecklistSheet } from "../checklist/ThreadChecklistSheet";
+import { ThreadTaskHistory, WaitingTaskCard } from "../tasks/ThreadTaskCard";
 import { ThreadFollowUpsSheet, useActiveThreadFollowUps } from "../ThreadFollowUps";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { AnswerArtifact } from "./AnswerArtifact";
@@ -437,7 +438,7 @@ function WaitingSheet(
   const renderWaitingRow = (row: WaitingItemSummary) => {
     const id = `${row.kind}:${row.key}`;
     const isOpen = expanded === id;
-    return (
+    const rowView = (
       <WaitingRow
         key={id}
         symbol={WAITING_KIND_SYMBOL[row.kind]}
@@ -469,6 +470,18 @@ function WaitingSheet(
           else if (opensCard) setQuestion({ key: row.key, ref: row.ref });
           else toggle(id);
         }}
+      />
+    );
+    if (row.kind !== "task" || !isOpen) return rowView;
+    return (
+      <WaitingTaskCard
+        key={id}
+        threadRef={props.threadRef}
+        taskRef={row.ref}
+        workspaceRoot={props.workspaceRoot}
+        row={rowView}
+        onCollapse={() => toggle(id)}
+        onLeave={props.onClose}
       />
     );
   };
@@ -541,7 +554,10 @@ function WaitingSheet(
         accessibilityElementsHidden={hidden}
         importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
         contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        // "handled" spends the first tap on closing the keyboard, so a task card's button needs two.
+        keyboardShouldPersistTaps="always"
+        keyboardDismissMode="interactive"
         contentContainerStyle={{
           gap: 16,
           ...contentInsets,
@@ -637,6 +653,11 @@ function WaitingSheet(
           <>
             <Text className="px-1 pt-2 font-weave-bold text-base text-foreground">History</Text>
             {props.questionHistory}
+            <ThreadTaskHistory
+              threadRef={props.threadRef}
+              workspaceRoot={props.workspaceRoot}
+              onLeave={props.onClose}
+            />
             {answered.length === 0 ? null : (
               <View className="gap-1">
                 <Text className="px-1 font-weave-bold text-xs text-foreground-muted">Answers</Text>

@@ -523,6 +523,10 @@
       "types": "./src/state/threadQuestionCard.ts",
       "default": "./src/state/threadQuestionCard.ts"
     },
+    "./state/thread-task-card": {
+      "types": "./src/state/threadTaskCard.ts",
+      "default": "./src/state/threadTaskCard.ts"
+    },
     "./state/thread-question-composer": {
       "types": "./src/state/threadQuestionComposer.ts",
       "default": "./src/state/threadQuestionComposer.ts"
