@@ -12,7 +12,7 @@ import {
   createQuestionDraftSavers,
   designGroupAnswerRecords,
   questionAfterSave,
-  questionRefreshKey,
+  waitingRefreshKey,
   workspaceQuestionRows,
   toggleQuestionOption,
   type QuestionDraft,
@@ -99,7 +99,7 @@ describe("closedQuestionOutcome", () => {
   });
 });
 
-describe("questionRefreshKey", () => {
+describe("waitingRefreshKey", () => {
   const run = { runId: "run-1", completedAt: null };
   const counts: WaitingCounts = { question: 1, task: 1, liveQuestions: 1 };
   const row = (key: string, extra: Partial<WaitingItemSummary> = {}): WaitingItemSummary => ({
@@ -117,28 +117,28 @@ describe("questionRefreshKey", () => {
     title: "x",
     state: "open",
   };
-  const key = questionRefreshKey(run, [row("Q1"), taskRow], counts);
+  const key = waitingRefreshKey(run, [row("Q1"), taskRow], counts);
 
   it("changes when one open question replaces another though the counts stay equal", () => {
-    expect(questionRefreshKey(run, [row("Q2"), taskRow], counts)).not.toBe(key);
+    expect(waitingRefreshKey(run, [row("Q2"), taskRow], counts)).not.toBe(key);
   });
 
   it("changes when a deferred question with a queued answer reopens though the counts stay equal", () => {
     const queued = { ...counts, question: 0 };
-    expect(questionRefreshKey(run, [row("Q1", { state: "open", sent: true })], queued)).not.toBe(
-      questionRefreshKey(run, [row("Q1", { state: "deferred", sent: true })], queued),
+    expect(waitingRefreshKey(run, [row("Q1", { state: "open", sent: true })], queued)).not.toBe(
+      waitingRefreshKey(run, [row("Q1", { state: "deferred", sent: true })], queued),
     );
   });
 
   it.each([
     {
       change: "a question dismissed",
-      next: () => questionRefreshKey(run, [taskRow], { ...counts, question: 0, liveQuestions: 0 }),
+      next: () => waitingRefreshKey(run, [taskRow], { ...counts, question: 0, liveQuestions: 0 }),
     },
     {
       change: "the run ending",
       next: () =>
-        questionRefreshKey(
+        waitingRefreshKey(
           { ...run, completedAt: "2026-01-01T00:00:00Z" },
           [row("Q1"), taskRow],
           counts,
@@ -148,13 +148,13 @@ describe("questionRefreshKey", () => {
     expect(next()).not.toBe(key);
   });
 
-  it("ignores task rows and task counts", () => {
-    expect(
-      questionRefreshKey(run, [row("Q1"), { ...taskRow, state: "settled" }], {
-        ...counts,
-        task: 2,
-      }),
-    ).toBe(key);
+  it("changes when a task closes, listed or past the listed rows", () => {
+    expect(waitingRefreshKey(run, [row("Q1")], counts)).not.toBe(key);
+    expect(waitingRefreshKey(run, [row("Q1"), taskRow], { ...counts, task: 0 })).not.toBe(key);
+    const discussed = { ...counts, task: 0, live: 2 };
+    expect(waitingRefreshKey(run, [row("Q1")], { ...discussed, live: 1 })).not.toBe(
+      waitingRefreshKey(run, [row("Q1")], discussed),
+    );
   });
 });
 

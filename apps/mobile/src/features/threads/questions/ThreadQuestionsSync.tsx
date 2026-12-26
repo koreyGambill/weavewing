@@ -8,7 +8,7 @@ import {
   useThreadQuestionsWorkspace,
 } from "../../../state/thread-questions";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
-import { questionRefreshKey } from "./questionCard.logic";
+import { waitingRefreshKey } from "./questionCard.logic";
 import {
   removeQuestionRecordsFromComposer,
   syncQuestionRecordsInComposer,
@@ -20,7 +20,7 @@ import {
 } from "../waiting/waitingItemDiscuss";
 
 /**
- * The thread's question upkeep, with nothing on screen: it keeps the thread's questions fresh
+ * The thread's question and task upkeep, with nothing on screen: it keeps both fresh
  * and keeps the composer's answer chips and Discuss references in step with them.
  */
 export function ThreadQuestionsSync(props: {
@@ -35,10 +35,10 @@ export function ThreadQuestionsSync(props: {
   const { workspace, refresh } = useThreadQuestionsWorkspace({ environmentId, threadId });
   const enabled = useWaitingCardsEnabled(environmentId);
   const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
-  const refreshKey = questionRefreshKey(props.latestRun, props.waiting, props.waitingCounts);
+  const refreshKey = waitingRefreshKey(props.latestRun, props.waiting, props.waitingCounts);
   const seenKey = useRef<string | null>(null);
 
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- refetches the thread's questions from the server when its latest run, question counts or question rows change, the shell's signal that a question changed on any client
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- refetches the thread's questions and tasks from the server when its latest run, waiting counts or waiting rows change, the shell's signal that one changed on any client
   useEffect(() => {
     // The query fetches on mount, so only a later change refetches.
     if (seenKey.current !== null && seenKey.current !== refreshKey) refresh();
@@ -55,7 +55,7 @@ export function ThreadQuestionsSync(props: {
   useEffect(() => {
     if (!draftsLoaded || enabled !== false) return;
     removeQuestionRecordsFromComposer({ environmentId, threadId });
-    removeWaitingItemDiscusses(draftKey, "question");
+    removeWaitingItemDiscusses(draftKey);
   }, [environmentId, threadId, draftKey, draftsLoaded, enabled]);
   return null;
 }

@@ -122,6 +122,7 @@ vi.mock("../state/tracked-answers", () => ({ useTrackedAnswers: () => ({ data: n
 vi.mock("../features/threads/waiting/TrackedAnswerReplyDetails", () => ({
   TrackedAnswerReplyDetails: () => null,
 }));
+vi.mock("../features/threads/tasks/ThreadTaskChatRows", () => ({ ThreadTaskChatRows: () => null }));
 vi.mock("../features/threads/questions/ThreadQuestionChatRows", () => ({
   ThreadQuestionChatRows: () => null,
 }));

@@ -18,7 +18,10 @@ vi.mock("@weave/client-runtime/state/runtime", () => ({
 }));
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("./atom-registry", () => ({ appAtomRegistry: {} }));
-vi.mock("./thread-questions", () => ({ refreshThreadQuestions: vi.fn() }));
+vi.mock("./thread-questions", () => ({
+  refreshThreadQuestions: vi.fn(),
+  rememberThreadWorkspace: vi.fn(),
+}));
 vi.mock("./poll-settled-query", () => ({ pollSettledQuery: (query: unknown) => query }));
 vi.mock("./read-scoped-query", () => ({
   useReadScopedQuery: (
