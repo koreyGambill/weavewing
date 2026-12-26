@@ -181,7 +181,12 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
-import { isStallCurrent } from "./delegatedTaskStall.ts";
+import {
+  isStallCurrent,
+  HELD_REPORT_LIMIT_MS,
+  INTERIM_REPORT_IS_FINAL,
+  interimReportMessageId,
+} from "./delegatedTaskStall.ts";
 import { completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResults.ts";
 import {
   isBufferedProviderNotification,
@@ -1238,6 +1243,28 @@ const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 /** A task settled within this of its report needs no separate written time. */
 const DELEGATED_REPORT_HELD_MS = 60_000;
 
+const reportAgeMs = (writtenAt: DateTime.Utc, now: DateTime.Utc) =>
+  DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt);
+
+/**
+ * Whether a report that background work held back waits for the turn its helper is in now. That turn
+ * often reads what the work produced, so the report would arrive outdated on its own. A turn that
+ * waits for an approval can take any time and holds nothing.
+ */
+const heldReportWaitsForTurn = (
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  reported: OrchestrationV2Run,
+  now: DateTime.Utc,
+) => {
+  if (runOutcome(reported) !== "completed" || reported.completedAt === null) return false;
+  const age = reportAgeMs(reported.completedAt, now);
+  return (
+    age > DELEGATED_REPORT_HELD_MS &&
+    age < HELD_REPORT_LIMIT_MS &&
+    runs.some((run) => run.id !== reported.id && isLiveRun(run))
+  );
+};
+
 /**
  * The text of the message that gives a parent its finished tasks. Reports that share a message are
  * block quotes, so only Weave writes at the start of a line and no report can add another's label.
@@ -1266,7 +1293,9 @@ export function delegatedCompletionWakeDetail(
         task?.completedAt == null ? "" : `, finished ${DateTime.formatIso(task.completedAt)}`;
       const label = `${threadLabel} (${taskId})${status}${finished}`;
       if (task?.result != null) {
-        const report = subagentReportText(task.result, task.status);
+        const report = task.result.startsWith(INTERIM_REPORT_IS_FINAL)
+          ? INTERIM_REPORT_IS_FINAL
+          : subagentReportText(task.result, task.status);
         const detail = `${label}:\n${taskIds.length > 1 ? blockQuote(report) : report}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
@@ -17801,6 +17830,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly task: OrchestrationV2Subagent;
         readonly resultRun?: OrchestrationV2Run;
         readonly childrenPending?: boolean;
+        /** Every run of the child, also those of its other tasks. */
+        readonly childRuns: ReadonlyArray<OrchestrationV2Run>;
         readonly resultTransfers: ReadonlyArray<OrchestrationV2ContextTransfer>;
       },
     ) {
@@ -17892,6 +17923,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? childControls
               : { subagents: childControls.subagents, providerThreads: [] },
           ))
+      )
+        return;
+      if (
+        options.task.cancelledRunId === undefined &&
+        heldReportWaitsForTurn(options.childRuns, childRun, yield* DateTime.now)
       )
         return;
       if (
@@ -18000,7 +18036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const resultText =
         result.text !== SUBAGENT_NO_RESULT &&
         writtenAt !== null &&
-        DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
+        reportAgeMs(writtenAt, now) > DELEGATED_REPORT_HELD_MS
           ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
           : neverStarted
             ? SUBAGENT_NEVER_STARTED
@@ -18020,6 +18056,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childControls,
         taskRuns.length === 0 ? childControls.runs : taskRuns,
       );
+      // Something Weavewing adds must reach the lead, so only an unchanged report is cut short.
+      const interimIsFinal =
+        terminalStatus === "completed" &&
+        failures === "" &&
+        result.reportedRunIds.length === 1 &&
+        (yield* projectionStore.getMessagesById(parentThreadId, [
+          interimReportMessageId(result.reportRun.id),
+        ])).size > 0;
       const withoutText = subagentEndedWithoutResult(terminalStatus, resultText);
       const settledText = cancelled
         ? resultText
@@ -18052,7 +18096,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: terminalStatus,
         result:
           terminalStatus === "completed" && !subagentEndedWithoutResult("completed", settledText)
-            ? `${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
+            ? `${interimIsFinal ? `${INTERIM_REPORT_IS_FINAL}\n\n` : ""}${settledText}${yield* toolUseNote(childThreadId, terminalStatus, result.text)}${unawaitedJobsNote(childControls.providerThreads)}`
             : settledText,
         completedAt: now,
         updatedAt: now,
@@ -18243,6 +18287,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task,
         resultTransfers,
         childrenPending: progress.childrenPending,
+        childRuns: childControls.runs,
         ...(originalResultRun === undefined ? {} : { resultRun: originalResultRun }),
       });
       if (resultTransfer !== undefined) resultTransfers.push(resultTransfer);
@@ -20466,7 +20511,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run === undefined ||
           run.checkpointPending === true ||
           delegatedTaskTerminalStatus(run.status) === null ||
-          delegatedTaskAwaitsWork(runs, child)
+          delegatedTaskAwaitsWork(runs, child) ||
+          heldReportWaitsForTurn(child.runs, run, yield* DateTime.now)
         )
           return true;
         return yield* childAwaitsRestartContinuation(runs, run);

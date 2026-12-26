@@ -1,9 +1,11 @@
 import {
   isOrchestrationV2WorkActive,
+  MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2NotificationSource,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
+  type RunId,
   type ThreadId,
 } from "@weave/contracts";
 import { reportLabel } from "@weave/provider-core/server/notification";
@@ -18,6 +20,17 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 export type DelegatedTaskStall = NonNullable<
   Extract<OrchestrationV2NotificationSource, { readonly kind: "delegated_task" }>["stall"]
 >;
+
+/** A report that a job or a newer turn holds back this long goes to the lead as it is. */
+export const HELD_REPORT_LIMIT_MS = 15 * 60_000;
+
+/** The message that gave a lead the report of `runId` while background work still held it back. */
+export const interimReportMessageId = (runId: RunId) =>
+  MessageId.make(`message:delegated-task-interim:${runId}`);
+
+/** Opens a final report that says what the lead read as an interim one. A wake sends only this. */
+export const INTERIM_REPORT_IS_FINAL =
+  "The interim report you got earlier is final. The helper added nothing.";
 
 export const isRunningRun = (run: Pick<OrchestrationV2Run, "status">) =>
   run.status === "preparing" || run.status === "starting" || run.status === "running";
