@@ -377,6 +377,7 @@ it("shows a red goal without its controls on a connection that can only read", a
 it("fits a red goal on a phone, and lists it above the finished ones", async () => {
   await using _goal = await openGoal(red, { width: 390 });
   for (const name of ["Start a thread to fix it", "Check now", "False alarm…", "Stop checking…"]) {
+    await expect.element(button(name)).toBeVisible();
     const { left, right } = button(name).element().getBoundingClientRect();
     expect(left).toBeGreaterThanOrEqual(0);
     expect(right).toBeLessThanOrEqual(390);
