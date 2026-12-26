@@ -648,6 +648,51 @@ it.effect("requires provider management to preview thread override replacement",
   }),
 );
 
+it.effect("lets an orchestration grant register a project with no model override", () =>
+  Effect.gen(function* () {
+    const method = WS_METHODS.projectsMutate;
+    const group = WsRpcGroup.omit(
+      ...[...WsRpcGroup.requests.keys()].filter(
+        (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof method> => tag !== method,
+      ),
+    );
+    const input = {
+      type: "project.create",
+      commandId: CommandId.make("register:project"),
+      projectId: ProjectId.make("project:register"),
+      title: "Acme",
+      workspaceRoot: "/projects/acme",
+      defaultModelSelection: null,
+    } as const;
+    const client = yield* RpcTest.makeClient(group).pipe(
+      Effect.provide(
+        Layer.merge(
+          group.toLayerHandler(method, () =>
+            Effect.succeed({
+              id: input.projectId,
+              title: input.title,
+              workspaceRoot: input.workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              deletedAt: null,
+            }),
+          ),
+          RpcAuthorization.layer([AuthOrchestrationOperateScope]),
+        ),
+      ),
+    );
+    expect(yield* client[method](input)).toMatchObject({ id: input.projectId });
+    expect(
+      yield* client[method]({
+        ...input,
+        defaultModelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      }).pipe(Effect.flip),
+    ).toMatchObject({ requiredPermission: AuthSettingsWriteScope });
+  }),
+);
+
 describe("settings mutation authorization", () => {
   const group = WsRpcGroup.omit(
     ...[...WsRpcGroup.requests.keys()].filter(

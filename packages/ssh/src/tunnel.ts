@@ -874,9 +874,10 @@ const path = process.argv[2];
 try {
   const { startedAt, expiresAt } = JSON.parse(fs.readFileSync(path, "utf8"));
   const now = Date.now();
+  const remaining = Math.min(expiresAt, startedAt + @@WEAVE_UPDATE_TTL_MS@@) - now;
   if (Number.isFinite(startedAt) && Number.isFinite(expiresAt) &&
-      startedAt <= now && expiresAt > now && expiresAt > startedAt) {
-    process.stdout.write(String(Math.min(expiresAt - now, @@WEAVE_UPDATE_TTL_MS@@)));
+      startedAt <= now && remaining > 0) {
+    process.stdout.write(String(remaining));
   }
 } catch {}
 NODE
@@ -1044,11 +1045,15 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
   sleep 1
   OWNER_WAITED=$((OWNER_WAITED + 1))
 done
-if [ -z "$REMOTE_PORT" ] && [ "$USE_DESKTOP_CLI" = "1" ]; then
-  printf 'The Weavewing desktop app in %s stopped answering during the connection. Retry once it is running.\\n' "$DEFAULT_SERVER_HOME" >&2
-  exit 1
-fi
 if [ -z "$REMOTE_PORT" ]; then
+  if [ -n "$(update_remaining 2>/dev/null || true)" ]; then
+    printf 'The remote Weavewing desktop update is still in progress. Retry the connection once the update finishes.\\n' >&2
+    exit 1
+  fi
+  if [ "$USE_DESKTOP_CLI" = "1" ]; then
+    printf 'The Weavewing desktop app in %s stopped answering during the connection. Retry once it is running.\\n' "$DEFAULT_SERVER_HOME" >&2
+    exit 1
+  fi
   REMOTE_PORT="$(pick_port)" || true
   if [ -z "$REMOTE_PORT" ]; then
     if [ "$WEAVE_ARCHIVE_MODE" = "1" ]; then

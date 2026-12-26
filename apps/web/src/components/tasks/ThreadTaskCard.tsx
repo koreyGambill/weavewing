@@ -20,7 +20,7 @@ import {
   toggleWaitingItemDiscuss,
   useWaitingItemsInComposer,
 } from "../waiting/waitingItemComposer";
-import { taskCardOutcome, taskCardStatus } from "./taskCard.logic";
+import { taskCardOutcome, taskCardStatus } from "@weave/client-runtime/state/thread-task-card";
 import { TaskStatusBadge } from "./TaskStatusBadge";
 
 const HELP = {

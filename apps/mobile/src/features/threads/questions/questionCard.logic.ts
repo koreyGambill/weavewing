@@ -239,12 +239,12 @@ export function createQuestionDraftSavers<T, R>(
 }
 
 /**
- * What the thread's questions are refetched on: its latest run starting or ending, its question
- * waiting counts, and its listed question rows' identity, state and flags, so a change that keeps
- * the counts, such as one question replacing another, still refetches. Drafts are in neither, so
- * they refetch on focus.
+ * What the thread's questions and tasks are refetched on: its latest run starting or ending, its
+ * waiting counts, and its listed rows' identity, state and flags, so a change that keeps the
+ * counts, such as one question replacing another, still refetches. Drafts are in neither, so they
+ * refetch on focus.
  */
-export function questionRefreshKey(
+export function waitingRefreshKey(
   latestRun: { readonly runId: string; readonly completedAt: string | null } | null,
   waiting: ReadonlyArray<WaitingItemSummary> | undefined,
   counts: WaitingCounts | undefined,
@@ -254,9 +254,11 @@ export function questionRefreshKey(
     latestRun !== null && latestRun.completedAt === null,
     counts?.question ?? null,
     counts?.liveQuestions ?? null,
-    (waiting ?? [])
-      .filter((row) => row.kind === "question")
-      .map((row) => `${row.key}:${row.state}:${row.sent === true}:${row.deferred === true}`),
+    counts?.task ?? null,
+    counts?.live ?? null,
+    (waiting ?? []).map(
+      (row) => `${row.kind}:${row.key}:${row.state}:${row.sent === true}:${row.deferred === true}`,
+    ),
   ]);
 }
 
