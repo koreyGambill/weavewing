@@ -149,14 +149,22 @@ export class EnvironmentCacheStore extends Context.Service<
   }
 >()("@weave/client-runtime/platform/persistence/EnvironmentCacheStore") {}
 
+const BEGUN_SAVE_TIMEOUT = "2 seconds";
+
 export interface SaveGate {
   /** Runs a save of an environment's data, or skips it while that environment is refused. */
   readonly save: <E, R>(
     environmentId: EnvironmentId,
     write: Effect.Effect<void, E, R>,
   ) => Effect.Effect<void, E, R>;
-  /** Refuses saves from now on, and waits for one that has begun. */
-  readonly refuse: (environmentId: EnvironmentId) => Effect.Effect<void>;
+  /**
+   * Refuses saves from now on and runs `clear` after a save that has begun. One that hangs is not
+   * waited for: `clear` runs without it, and again if it still ends while saves are refused.
+   */
+  readonly forget: <E>(
+    environmentId: EnvironmentId,
+    clear: Effect.Effect<void, E>,
+  ) => Effect.Effect<void, E>;
   readonly allow: (environmentId: EnvironmentId) => Effect.Effect<void>;
 }
 
@@ -177,11 +185,19 @@ export function makeSaveGate(): SaveGate {
           Effect.suspend(() => (refused.has(environmentId) ? Effect.void : write)),
         ),
       ),
-    refuse: (environmentId) =>
-      Effect.suspend(() => {
-        refused.add(environmentId);
-        return lockFor(environmentId).withPermit(Effect.void);
-      }),
+    forget: Effect.fn("EnvironmentSaveGate.forget")(function* (environmentId, clear) {
+      refused.add(environmentId);
+      const saved = yield* lockFor(environmentId)
+        .withPermit(Effect.void)
+        .pipe(Effect.timeoutOption(BEGUN_SAVE_TIMEOUT));
+      yield* clear;
+      if (Option.isSome(saved)) return;
+      yield* lockFor(environmentId)
+        .withPermit(
+          Effect.suspend(() => (refused.has(environmentId) ? Effect.ignore(clear) : Effect.void)),
+        )
+        .pipe(Effect.forkDetach);
+    }),
     allow: (environmentId) => Effect.sync(() => void refused.delete(environmentId)),
   };
 }

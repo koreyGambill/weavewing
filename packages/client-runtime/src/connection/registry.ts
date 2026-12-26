@@ -366,8 +366,7 @@ export const make = Effect.gen(function* () {
   const dropSavedCopy = Effect.fn("EnvironmentRegistry.dropSavedCopy")(function* (
     environmentId: EnvironmentId,
   ) {
-    yield* saveGate.refuse(environmentId);
-    yield* cache.clear(environmentId).pipe(
+    yield* saveGate.forget(environmentId, cache.clear(environmentId)).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not clear cached environment data after removal.", {
           environmentId,

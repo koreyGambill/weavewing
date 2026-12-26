@@ -819,7 +819,22 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
     clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
       return Effect.sync(() => {
         clearComposerDraftsEnvironment(environmentId);
-      });
+      }).pipe(
+        Effect.andThen(
+          // Loaded on use: these stores read connections, which this module sets up.
+          Effect.promise(async () => {
+            const forget = await import("../environments/forgetEnvironment");
+            forget.forgetEnvironmentUse(environmentId);
+            await forget.forgetEnvironmentBrowserData(environmentId);
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not clear everything this device remembers of an environment.", {
+            environmentId,
+            cause,
+          }),
+        ),
+      );
     }),
   }),
 );

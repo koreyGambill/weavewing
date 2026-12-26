@@ -5,6 +5,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { appAtomRegistry } from "../state/atom-registry";
+import { preferencesWithoutEnvironment } from "../state/forget-environment-preferences";
+import { updateMobilePreferencesAtom } from "../state/preferences";
 import { clearThreadComposerErrorsForEnvironment } from "../state/thread-composer-error";
 import { clearThreadOutboxEnvironment } from "../state/thread-outbox-removal";
 import { clearComposerDraftsEnvironment } from "../state/use-composer-drafts";
@@ -40,6 +43,11 @@ export const layer = Layer.succeed(
           settle("outbox", clearThreadOutboxEnvironment),
           settle("drafts", clearComposerDraftsEnvironment),
           Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
+          Effect.sync(() =>
+            appAtomRegistry.set(updateMobilePreferencesAtom, {
+              transform: (preferences) => preferencesWithoutEnvironment(preferences, environmentId),
+            }),
+          ),
         ],
         { concurrency: "unbounded", discard: true },
       );

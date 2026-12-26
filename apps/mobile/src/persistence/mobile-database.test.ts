@@ -55,7 +55,7 @@ describe("offline pull request cache", () => {
       expect((yield* database.loadCache(otherEnvironment, "pull-request", "v1:list"))._tag).toBe(
         "Some",
       );
-      yield* (yield* Persistence.EnvironmentSaveGate).refuse(environmentId);
+      yield* (yield* Persistence.EnvironmentSaveGate).forget(environmentId, Effect.void);
       yield* database.saveCache(environmentId, "thread", "late", 1, "late");
       expect((yield* database.loadCache(environmentId, "thread", "late"))._tag).toBe("None");
     }).pipe(Effect.provideService(Persistence.EnvironmentSaveGate, Persistence.makeSaveGate())),

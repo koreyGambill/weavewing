@@ -8,7 +8,9 @@ import { useState } from "react";
 import { countUnsentDrafts } from "~/composerDraftStore";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { environmentCatalog } from "~/connection/catalog";
+import { usePromptStashStore } from "~/promptStashStore";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { previewBridge } from "../../preview/previewBridge";
 import { stackedThreadToast, toastManager } from "../../ui/toast";
 
 /** Forgets a saved server on this device, once the user confirms. */
@@ -21,7 +23,13 @@ export function useRemoveEnvironment() {
     const confirmed = await (requestConfirmDialog(
       `Remove ${label} from this device?\n${
         count === 0 ? "" : `This permanently deletes ${drafts} for it. `
-      }This device forgets its pairing, credentials and saved copies of its threads. The threads on that server stay. Switch it off instead to keep everything here.`,
+      }This device forgets its pairing, credentials, saved copies of its threads and what you opened there${
+        previewBridge ? ", including sign-ins in the built-in browser" : ""
+      }.${
+        usePromptStashStore.getState().entries.length === 0
+          ? ""
+          : " Prompts you set aside stay on this device."
+      } The threads on that server stay. Switch it off instead to keep everything here.`,
       {
         variant: "destructive",
         confirmLabel: count === 0 ? "Remove" : `Remove and delete ${drafts}`,

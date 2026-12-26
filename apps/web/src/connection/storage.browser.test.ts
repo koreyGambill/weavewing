@@ -32,8 +32,8 @@ describe("IndexedDB query cache", () => {
       const begun = yield* store
         .save(environmentId, "pr", "begun")
         .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* gate.refuse(environmentId);
-      yield* (yield* Persistence.EnvironmentCacheStore).clear(environmentId);
+      const cache = yield* Persistence.EnvironmentCacheStore;
+      yield* gate.forget(environmentId, cache.clear(environmentId));
       yield* Fiber.join(begun);
       yield* store.save(environmentId, "late", "late");
       expect(yield* store.load(environmentId, "pr")).toEqual(Option.none());
