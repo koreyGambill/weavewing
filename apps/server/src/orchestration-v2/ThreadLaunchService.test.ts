@@ -3141,7 +3141,7 @@ it.effect(
       for (const [owner, alias] of [
         ["owner-short", `owner-short${"_".repeat(80)}notes`],
         [`owner-long${"_".repeat(80)}notes`, "owner-long"],
-      ]) {
+      ] as const) {
         yield* launches.launch(launchInput({ command: `create:${owner}`, thread: owner }));
         const refused = yield* launches
           .launch(launchInput({ command: `create:${alias}`, thread: alias }))
