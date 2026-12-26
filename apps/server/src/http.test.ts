@@ -29,6 +29,7 @@ import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "./assets/AttachmentUpload.ts";
 import * as HandoffBlobs from "./peer/HandoffBlobs.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as DocumentText from "./provider/DocumentText.ts";
 import { openMediaFile } from "./assets/MediaFile.ts";
 
 import {
@@ -154,8 +155,8 @@ describe("browser API CORS", () => {
   });
 });
 
-describe("handoff blob uploads", () => {
-  it.effect("never logs an upload link's token, even with request logging on", () =>
+describe("signed uploads", () => {
+  it.effect("keeps upload credentials out of the request log", () =>
     Effect.gen(function* () {
       const lines: Array<string> = [];
       const logger = Logger.map(Logger.formatJson, (line) => {
@@ -163,6 +164,7 @@ describe("handoff blob uploads", () => {
       });
       const layerRoutes = Layer.mergeAll(
         ServerHttp.layerHandoffBlobUploadRoute,
+        ServerHttp.layerAttachmentUploadRoute,
         Layer.effectDiscard(
           Effect.gen(function* () {
             const router = yield* HttpRouter.HttpRouter;
@@ -174,6 +176,7 @@ describe("handoff blob uploads", () => {
         HttpRouter.serve(layerRoutes, { disableListenLog: true }).pipe(
           Layer.provideMerge(NodeHttpServer.layerTest),
           Layer.provideMerge(HandoffBlobs.layer),
+          Layer.provide(Layer.mock(DocumentText.DocumentText)({})),
           Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-route-" })),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -199,10 +202,17 @@ describe("handoff blob uploads", () => {
       expect((yield* post(issued.relativeUrl, body)).status).toBe(204);
       expect((yield* post(issued.relativeUrl, body)).status).toBe(409);
       expect((yield* post(`${issued.relativeUrl}x`, body)).status).toBe(404);
-      expect((yield* client.execute(HttpClientRequest.get("/logged"))).status).toBe(204);
+      const attachmentToken = "fake-attachment-upload-token";
+      expect(
+        (yield* post(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/${attachmentToken}`, body)).status,
+      ).toBe(404);
+      const queryToken = "fake-query-token";
+      expect(
+        (yield* client.execute(HttpClientRequest.get(`/logged?wsTicket=${queryToken}`))).status,
+      ).toBe(204);
 
       expect(lines.some((line) => line.includes("/logged"))).toBe(true);
-      for (const secret of [payload!, signature!]) {
+      for (const secret of [payload!, signature!, attachmentToken, queryToken]) {
         expect(lines.filter((line) => line.includes(secret))).toEqual([]);
       }
     }).pipe(Effect.scoped),
