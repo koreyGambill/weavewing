@@ -19,7 +19,7 @@ import { latestArcChanges } from "./arcChanges.logic";
 import { arcProgress } from "./arcPage.logic";
 import { listedGoals, type ArcLine, type ArcView, type GoalNote } from "./arcView.logic";
 import { GoalAge, useOpenAsk } from "./GoalAnswers";
-import type { InitiativeSection } from "./initiativeBrowser.logic";
+import type { FoundReason, InitiativeSection } from "./initiativeBrowser.logic";
 import { openReviewsOf } from "./goalReviews";
 import { ReviewMark, reviewsLabel } from "./ReviewMark";
 import { groupTimeline } from "./state";
@@ -56,8 +56,11 @@ export const ArcBranch = memo(function ArcBranch({
   /** Its computer in as few letters as tell it apart; absent while there is one. */
   computer: string | undefined;
   open: boolean;
-  /** The goals a search found, finished ones among them; null while nothing is searched. */
-  matching: ReadonlySet<string> | null;
+  /** The goals a search found, finished ones among them, and why; null while nothing is searched. */
+  matching: {
+    readonly goals: ReadonlySet<string>;
+    readonly reasons: ReadonlyMap<string, FoundReason>;
+  } | null;
   finishedShown: boolean;
   /** Sums the arc up under its name, where no other side does. */
   digest: boolean;
@@ -78,7 +81,11 @@ export const ArcBranch = memo(function ArcBranch({
   const { key, initiative, rows, environmentLabel } = section;
   const progress = arcProgress(rows);
   const finished = rows.filter(({ goal }) => goalSettled(goal)).length;
-  const listed = listedGoals(view, { matching, finishedShown, selected });
+  const listed = listedGoals(view, {
+    matching: matching?.goals ?? null,
+    finishedShown,
+    selected,
+  });
   const { needsYou: asks, blocked, stop } = view;
   const asksText = `${unsure ? "at least " : ""}${arcNeedsText(asks)}`;
   const standing = [
@@ -195,6 +202,7 @@ export const ArcBranch = memo(function ArcBranch({
                 key={goal.id}
                 {...rowProps(goal.id)}
                 {...line}
+                found={matching?.reasons.get(goal.id)}
                 environmentId={section.environmentId}
                 detailed={detailed}
                 selected={goal.id === selected}
@@ -288,31 +296,70 @@ function ArcDigest({ view, progress }: { view: ArcView; progress: string }) {
   );
 }
 
+/** A goal found by its evidence, listed apart from its arc, which it names. */
+export function EvidenceLine({
+  line,
+  found,
+  arcName,
+  ...props
+}: { line: ArcLine; found: string; arcName: string; environmentId: EnvironmentId } & Pick<
+  RowProps,
+  "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress"
+>) {
+  return (
+    <GoalLine
+      {...props}
+      {...line}
+      row={{ ...line.row, depth: 0 }}
+      note={null}
+      found={{ line: found, text: found }}
+      arcName={arcName}
+      detailed={false}
+    />
+  );
+}
+
 function GoalLine({
   environmentId,
   row,
   status,
   statusText,
   note,
+  found,
+  arcName,
   detailed,
   ...rowProps
-}: ArcLine & { environmentId: EnvironmentId; detailed: boolean } & Pick<
-    RowProps,
-    "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress"
-  >) {
+}: ArcLine & {
+  environmentId: EnvironmentId;
+  detailed: boolean;
+  /** What a search found that nothing else in the row shows. */
+  found?: FoundReason | undefined;
+  /** Named where the goal does not stand under its arc. */
+  arcName?: string;
+} & Pick<RowProps, "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress">) {
   const { goal, depth } = row;
   const stale = goalStale(goal, row.activityAt, minuteTickMs(useNowMinute()));
+  const shown = note?.kind === "halted" || note?.kind === "failed" ? note.text : null;
+  const reason = found && found.text !== shown ? found : null;
   return (
     <Row
       {...rowProps}
       level={depth + 2}
       label={[
         goal.name,
+        ...(arcName === undefined ? [] : [`in ${arcName}`]),
         WORK_STATUS[status].word.toLowerCase(),
         ...(stale ? ["stale"] : []),
         ...(openReviewsOf(goal).length > 0 ? [reviewsLabel(openReviewsOf(goal).length)] : []),
       ].join(", ")}
-      note={note && <NoteLine note={note} detailed={detailed} />}
+      note={
+        (note || reason) && (
+          <>
+            {note && <NoteLine note={note} detailed={detailed} />}
+            {reason && <QuietLine text={reason.line} />}
+          </>
+        )
+      }
     >
       <span className="flex h-5 items-center">
         <WorkStatusMark status={status} text={statusText} />
@@ -321,6 +368,12 @@ function GoalLine({
         text={goal.name}
         className={cn("line-clamp-2 min-w-0 flex-1", goalSettled(goal) && "text-muted-foreground")}
       />
+      {arcName !== undefined && (
+        <Clip
+          text={arcName}
+          className="max-w-2/5 shrink-0 truncate text-2xs leading-5 text-muted-foreground"
+        />
+      )}
       {stale && (
         <Tooltip>
           <TooltipTrigger
@@ -351,9 +404,11 @@ function NoteLine({ note, detailed }: { note: GoalNote; detailed: boolean }) {
     );
   if (note.kind === "broken")
     return <SidebarNeedLine need={{ tone: "fail", text: "No longer holds", more: 0 }} />;
-  return (
-    <Clip text={note.text} className="block truncate text-xs leading-4 text-muted-foreground" />
-  );
+  return <QuietLine text={note.text} />;
+}
+
+function QuietLine({ text }: { text: string }) {
+  return <Clip text={text} className="block truncate text-xs leading-4 text-muted-foreground" />;
 }
 
 function AskNote({
