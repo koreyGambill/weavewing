@@ -213,6 +213,11 @@ const canRetryFullFsync = (stderr: string) =>
   /fsync error on [^\r\n]+: operation not supported\r?$/im.test(stderr) ||
   /cannot update ref [^\r\n]+: couldn't write '[^\r\n]+\.lock'\r?$/im.test(stderr);
 
+// Git's batch fsync moves a streamed pack out from under its own final rename when a loose
+// object precedes a file over core.bigFileThreshold in one add (seen in Git 2.54).
+const canRetryBatchFsync = (stderr: string) =>
+  /unable to rename temporary file to '[^\r\n]*pack-[0-9a-f]+\.pack'\r?$/im.test(stderr);
+
 export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const hostPlatform = yield* HostProcess.Platform;
@@ -317,6 +322,22 @@ export const make = Effect.gen(function* () {
     };
 
     let result = yield* spawn(input, baseError);
+
+    if (
+      input.operation === CHECKPOINT_CAPTURE_OPERATION &&
+      !input.allowNonZeroExit &&
+      result.code !== null &&
+      result.code !== 0 &&
+      input.command === "git" &&
+      input.args.includes(BATCH_FSYNC_ARG) &&
+      canRetryBatchFsync(result.stderr)
+    ) {
+      input = {
+        ...input,
+        args: input.args.map((arg) => (arg === BATCH_FSYNC_ARG ? FULL_FSYNC_ARG : arg)),
+      };
+      result = yield* spawn(input, baseError);
+    }
 
     if (
       hostPlatform === "darwin" &&
