@@ -16,11 +16,11 @@ export function LeftOutAnswersNotice({
       ? "Your last message left out an answer."
       : `Your last message left out ${count} answers.`;
   return (
-    <View className="mx-4 flex-row flex-wrap items-center gap-x-3 gap-y-1">
+    <View className="w-full flex-row items-center gap-3 px-4 pb-2">
       <AppText
         accessibilityLiveRegion="polite"
         textRole="footnote"
-        className="text-foreground-muted"
+        className="min-w-0 flex-1 text-foreground-muted"
       >
         {message}
       </AppText>
