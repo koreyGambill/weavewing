@@ -1593,6 +1593,7 @@ describe("SSH launch during desktop update", () => {
     ["malformed", "broken"],
     ["future", { startedAt: 1_000, expiresAt: 61_000 }],
     ["expired", { startedAt: -60_000, expiresAt: 0 }],
+    ["stale with an overlong expiry", { startedAt: -60_000, expiresAt: 600_000 }],
   ] as const)("preserves %s markers without waiting", ([, marker]) =>
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, { marker });

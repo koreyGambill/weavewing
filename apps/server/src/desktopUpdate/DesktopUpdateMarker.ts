@@ -33,7 +33,7 @@ export class DesktopUpdateMarker extends Context.Service<
   DesktopUpdateMarker,
   {
     /**
-     * Remaining SSH launch wait in ms, capped at this build's TTL.
+     * Remaining SSH launch wait in ms, limited by the marker's age and expiry.
      * Read-only: a newer update may have just replaced the marker.
      */
     readonly remainingWait: (markerFile: string) => Effect.Effect<Option.Option<number>>;
@@ -53,14 +53,14 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     if (Option.isSome(marker)) {
       const { startedAt, expiresAt } = marker.value;
+      const remaining = Math.min(expiresAt, startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS) - now;
       if (
         Number.isFinite(startedAt) &&
         Number.isFinite(expiresAt) &&
         startedAt <= now &&
-        expiresAt > now &&
-        expiresAt > startedAt
+        remaining > 0
       ) {
-        return Option.some(Math.min(expiresAt - now, DESKTOP_UPDATE_IN_PROGRESS_TTL_MS));
+        return Option.some(remaining);
       }
     }
     return Option.none();

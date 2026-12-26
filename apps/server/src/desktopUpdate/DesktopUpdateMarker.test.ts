@@ -19,6 +19,13 @@ describe("DesktopUpdateMarker", () => {
     ["expired", '{"startedAt":0,"expiresAt":60000}', 60000, Option.none()],
     ["future", '{"startedAt":1000,"expiresAt":61000}', 0, Option.none()],
     ["long host TTL", '{"startedAt":0,"expiresAt":600000}', 0, Option.some(60000)],
+    [
+      "partly elapsed long host TTL",
+      '{"startedAt":0,"expiresAt":600000}',
+      8000,
+      Option.some(52000),
+    ],
+    ["expired long host TTL", '{"startedAt":0,"expiresAt":600000}', 60000, Option.none()],
     ["reversed", '{"startedAt":1000,"expiresAt":0}', 0, Option.none()],
     ["missing fields", "{}", 0, Option.none()],
     ["malformed", "not json", 0, Option.none()],

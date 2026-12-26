@@ -874,9 +874,10 @@ const path = process.argv[2];
 try {
   const { startedAt, expiresAt } = JSON.parse(fs.readFileSync(path, "utf8"));
   const now = Date.now();
+  const remaining = Math.min(expiresAt, startedAt + @@WEAVE_UPDATE_TTL_MS@@) - now;
   if (Number.isFinite(startedAt) && Number.isFinite(expiresAt) &&
-      startedAt <= now && expiresAt > now && expiresAt > startedAt) {
-    process.stdout.write(String(Math.min(expiresAt - now, @@WEAVE_UPDATE_TTL_MS@@)));
+      startedAt <= now && remaining > 0) {
+    process.stdout.write(String(remaining));
   }
 } catch {}
 NODE
