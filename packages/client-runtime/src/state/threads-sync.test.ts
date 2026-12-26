@@ -743,6 +743,37 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("does not show a thread from memory once its saved data was deleted", () =>
+    Effect.gen(function* () {
+      const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+        snapshot: undefined,
+        owner: undefined,
+      };
+      const gate = Persistence.makeSaveGate();
+      const open = Effect.fn("TestEnvironmentThreads.open")(function* (cached: boolean) {
+        const scope = yield* Scope.make();
+        const harness = yield* makeHarness({
+          ...(cached
+            ? { cached: BASE_PROJECTION }
+            : { httpSnapshot: { _tag: "missing" as const } }),
+          resumeCache,
+        }).pipe(
+          Effect.provideService(Scope.Scope, scope),
+          Effect.provideService(Persistence.EnvironmentSaveGate, gate),
+        );
+        const first = yield* Queue.take(harness.observed);
+        if (cached) yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* Scope.close(scope, Exit.void);
+        return first;
+      });
+      yield* open(true);
+      expect(Option.isSome((yield* open(false)).data)).toBe(true);
+
+      yield* gate.forget(TARGET.environmentId, Effect.void);
+      expect(Option.isNone((yield* open(false)).data)).toBe(true);
+    }),
+  );
+
   it.effect("prevents an old scope from replacing its successor's cached data", () =>
     Effect.gen(function* () {
       const announced: ThreadRequestsResolved[] = [];

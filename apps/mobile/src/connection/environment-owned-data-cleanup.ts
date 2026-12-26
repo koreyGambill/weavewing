@@ -20,37 +20,52 @@ class EnvironmentOwnedDataClearError extends Schema.TaggedError<EnvironmentOwned
 export const layer = Layer.succeed(
   Persistence.EnvironmentOwnedDataCleanup,
   Persistence.EnvironmentOwnedDataCleanup.of({
-    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
-      // Each clear settles on its own: a failure must not interrupt a clear that is still running.
-      const settle = (
-        operation: "outbox" | "drafts",
-        clear: (environmentId: EnvironmentId) => Promise<void>,
-      ) =>
-        Effect.tryPromise({
-          try: () => clear(environmentId),
-          catch: (cause) => new EnvironmentOwnedDataClearError({ cause }),
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not clear mobile environment-owned data.", {
-              environmentId,
-              operation,
-              ...safeErrorLogAttributes(error.cause),
-            }),
-          ),
+    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(
+      function (environmentId, kept) {
+        // Each clear settles on its own: a failure must not interrupt a clear that is still running.
+        const settle = (
+          operation: "outbox" | "drafts",
+          clear: (environmentId: EnvironmentId) => Promise<void>,
+        ) =>
+          Effect.tryPromise({
+            try: () => clear(environmentId),
+            catch: (cause) => new EnvironmentOwnedDataClearError({ cause }),
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not clear mobile environment-owned data.", {
+                environmentId,
+                operation,
+                ...safeErrorLogAttributes(error.cause),
+              }),
+            ),
+          );
+        return Effect.all(
+          [
+            ...(kept?.unsent
+              ? []
+              : [
+                  settle("outbox", clearThreadOutboxEnvironment),
+                  settle("drafts", clearComposerDraftsEnvironment),
+                ]),
+            Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
+            Effect.sync(() =>
+              appAtomRegistry.set(updateMobilePreferencesAtom, {
+                transform: (preferences) => {
+                  const { environmentAccents, ...others } = preferencesWithoutEnvironment(
+                    preferences,
+                    environmentId,
+                  );
+                  // Its color belongs to the entry in the list, which goes only on removal.
+                  return kept || environmentAccents === undefined
+                    ? others
+                    : { ...others, environmentAccents };
+                },
+              }),
+            ),
+          ],
+          { concurrency: "unbounded", discard: true },
         );
-      return Effect.all(
-        [
-          settle("outbox", clearThreadOutboxEnvironment),
-          settle("drafts", clearComposerDraftsEnvironment),
-          Effect.sync(() => clearThreadComposerErrorsForEnvironment(environmentId)),
-          Effect.sync(() =>
-            appAtomRegistry.set(updateMobilePreferencesAtom, {
-              transform: (preferences) => preferencesWithoutEnvironment(preferences, environmentId),
-            }),
-          ),
-        ],
-        { concurrency: "unbounded", discard: true },
-      );
-    }),
+      },
+    ),
   }),
 );

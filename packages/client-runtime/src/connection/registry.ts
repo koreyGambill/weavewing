@@ -127,6 +127,19 @@ export class EnvironmentRegistry extends Context.Service<
       | PlatformEnvironmentRemovalError
     >;
     /**
+     * Deletes what this device saved from an environment. The environment stays saved, so pairing
+     * again restores it. Nothing is saved for it until it connects.
+     */
+    readonly deleteSavedData: (
+      environmentId: EnvironmentId,
+      kept: Persistence.KeptEnvironmentData,
+    ) => Effect.Effect<
+      void,
+      | Persistence.ConnectionPersistenceError
+      | EnvironmentNotRegisteredError
+      | PlatformEnvironmentRemovalError
+    >;
+    /**
      * Removing an environment's last route removes the environment, the same as
      * `remove`.
      */
@@ -902,6 +915,23 @@ export const make = Effect.gen(function* () {
     return yield* withLeaseLock(environmentId, removeLocked(environmentId));
   });
 
+  const deleteSavedData: EnvironmentRegistry["Service"]["deleteSavedData"] = Effect.fn(
+    "EnvironmentRegistry.deleteSavedData",
+  )(function* (environmentId, kept) {
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const entry = yield* userEntry(environmentId);
+        yield* closeServiceScope(environmentId);
+        yield* saveGate.forget(environmentId, cache.clear(environmentId)).pipe(
+          Effect.andThen(ownedDataCleanup.clear(environmentId, kept)),
+          // A new entry makes every open view start over, without what it held in memory.
+          Effect.ensuring(installEntryLocked({ ...entry })),
+        );
+      }),
+    );
+  });
+
   const disconnectSsh = (environmentId: EnvironmentId, profile: SshConnectionProfile) =>
     ssh.disconnect(profile.target).pipe(
       Effect.tapError((error) =>
@@ -1173,6 +1203,7 @@ export const make = Effect.gen(function* () {
     assertKnownAddress,
     reconcilePlatform,
     remove,
+    deleteSavedData,
     removeRoute,
     reorderRoutes,
     retryNow,

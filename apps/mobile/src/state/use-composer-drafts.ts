@@ -2183,6 +2183,15 @@ export function findNewTaskDraftKeys(
     .map(([key]) => key);
 }
 
+/** How many drafts with something in them `clearComposerDraftsEnvironment` would delete. */
+export function countUnsentDrafts(environmentId: EnvironmentId): number {
+  const current = appAtomRegistry.get(composerDraftsAtom);
+  const next = removeComposerDraftsForEnvironment(current, environmentId);
+  return Object.entries(current).filter(
+    ([draftKey, draft]) => next[draftKey] === undefined && !isEmptyDraft(draft),
+  ).length;
+}
+
 export async function clearComposerDraftsEnvironment(environmentId: EnvironmentId): Promise<void> {
   ensureComposerDraftsLoaded();
   if (loadPromise !== null) {

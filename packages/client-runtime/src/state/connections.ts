@@ -8,6 +8,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type { KeptEnvironmentData } from "../platform/persistence.ts";
 import {
   PullRequestRoutingPermissions,
   type PullRequestRoutingPermission,
@@ -152,6 +153,18 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.setEnabled(input.environmentId, input.enabled)),
       ),
   });
+  const deleteSavedData = createRuntimeCommand(runtime, {
+    label: "environment-catalog:delete-saved-data",
+    scheduler: commandScheduler,
+    concurrency: serial,
+    execute: (input: {
+      readonly environmentId: EnvironmentIdType;
+      readonly kept: KeptEnvironmentData;
+    }) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.deleteSavedData(input.environmentId, input.kept)),
+      ),
+  });
   const removeRoute = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove-route",
     scheduler: commandScheduler,
@@ -194,6 +207,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     sessionGenerationAtom,
     register,
     remove,
+    deleteSavedData,
     removeRoute,
     reorderRoutes,
     retryNow,

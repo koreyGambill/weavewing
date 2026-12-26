@@ -30,6 +30,7 @@ import { retryAttemptLabel } from "./connectionTone";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
+import { DeleteSavedDataButton } from "./DeleteSavedDataButton";
 import { environmentStatusText } from "./environmentStatusText";
 import { usePairAgain } from "./usePairAgain";
 
@@ -208,8 +209,14 @@ export function ConnectionEnvironmentRow(props: {
       </View>
 
       {needsPairing ? (
-        <View className="px-4 pb-3.5">
+        <View className="flex-row flex-wrap gap-2 px-4 pb-3.5">
           <Button label="Pair again" tone="secondary" size="compact" onPress={pairAgain} />
+          {props.environment.connectionState === "access-removed" ? (
+            <DeleteSavedDataButton
+              environmentId={props.environment.environmentId}
+              label={props.environment.environmentLabel}
+            />
+          ) : null}
         </View>
       ) : null}
 

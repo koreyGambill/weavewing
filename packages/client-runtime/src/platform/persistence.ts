@@ -166,6 +166,7 @@ export interface SaveGate {
     clear: Effect.Effect<void, E>,
   ) => Effect.Effect<void, E>;
   readonly allow: (environmentId: EnvironmentId) => Effect.Effect<void>;
+  readonly isRefused: (environmentId: EnvironmentId) => boolean;
 }
 
 export function makeSaveGate(): SaveGate {
@@ -199,6 +200,7 @@ export function makeSaveGate(): SaveGate {
         .pipe(Effect.forkDetach);
     }),
     allow: (environmentId) => Effect.sync(() => void refused.delete(environmentId)),
+    isRefused: (environmentId) => refused.has(environmentId),
   };
 }
 
@@ -212,8 +214,17 @@ export class EnvironmentSaveGate extends Context.Reference<SaveGate>(
   { defaultValue: makeSaveGate },
 ) {}
 
+/** What stays when only a server's saved data is deleted, and the server itself stays saved. */
+export interface KeptEnvironmentData {
+  /** Drafts and queued messages the server never received. */
+  readonly unsent: boolean;
+  /** Sign-ins and files of the desktop app's built-in browser. */
+  readonly browserSignIns: boolean;
+}
+
 export class EnvironmentOwnedDataCleanup extends Context.Reference<{
-  readonly clear: (environmentId: EnvironmentId) => Effect.Effect<void>;
+  /** Without `kept` the server is being removed, and everything goes. */
+  readonly clear: (environmentId: EnvironmentId, kept?: KeptEnvironmentData) => Effect.Effect<void>;
 }>("@weave/client-runtime/platform/persistence/EnvironmentOwnedDataCleanup", {
   defaultValue: () => ({
     clear: () => Effect.void,

@@ -816,26 +816,31 @@ const layerPlatformConnectionSource = Layer.effect(
 const layerEnvironmentOwnedDataCleanup = Layer.succeed(
   Persistence.EnvironmentOwnedDataCleanup,
   Persistence.EnvironmentOwnedDataCleanup.of({
-    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(function (environmentId) {
-      return Effect.sync(() => {
-        clearComposerDraftsEnvironment(environmentId);
-      }).pipe(
-        Effect.andThen(
-          // Loaded on use: these stores read connections, which this module sets up.
-          Effect.promise(async () => {
-            const forget = await import("../environments/forgetEnvironment");
-            forget.forgetEnvironmentUse(environmentId);
-            await forget.forgetEnvironmentBrowserData(environmentId);
-          }),
-        ),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not clear everything this device remembers of an environment.", {
-            environmentId,
-            cause,
-          }),
-        ),
-      );
-    }),
+    clear: Effect.fn("Persistence.EnvironmentOwnedDataCleanup.clear")(
+      function (environmentId, kept) {
+        return Effect.sync(() => {
+          if (!kept?.unsent) clearComposerDraftsEnvironment(environmentId);
+        }).pipe(
+          Effect.andThen(
+            // Loaded on use: these stores read connections, which this module sets up.
+            Effect.promise(async () => {
+              const forget = await import("../environments/forgetEnvironment");
+              forget.forgetEnvironmentUse(environmentId);
+              if (!kept?.browserSignIns) await forget.forgetEnvironmentBrowserData(environmentId);
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(
+              "Could not clear everything this device remembers of an environment.",
+              {
+                environmentId,
+                cause,
+              },
+            ),
+          ),
+        );
+      },
+    ),
   }),
 );
 

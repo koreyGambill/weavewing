@@ -43,6 +43,29 @@ import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 
 describe("EnvironmentOwnedDataCleanup", () => {
+  it.effect.each([true, false])(
+    "keeps the server's color, and what was not sent only if asked: %s",
+    (unsent) =>
+      Effect.gen(function* () {
+        vi.resetAllMocks();
+        harness.clearOutbox.mockResolvedValue();
+        harness.clearDrafts.mockResolvedValue();
+        const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+        yield* cleanup.clear(ENVIRONMENT_ID, { unsent, browserSignIns: true });
+
+        expect(harness.clearOutbox).toHaveBeenCalledTimes(unsent ? 0 : 1);
+        expect(harness.clearDrafts).toHaveBeenCalledTimes(unsent ? 0 : 1);
+        const { transform } = harness.updatePreferences.mock.calls[0]![0];
+        expect(
+          transform({
+            environmentAccents: { [ENVIRONMENT_ID]: "blue" },
+            environmentDefaultsApplied: {},
+          }),
+        ).toEqual({ environmentDefaultsApplied: {} });
+        vi.resetAllMocks();
+      }).pipe(Effect.provide(EnvironmentOwnedDataCleanup.layer)),
+  );
+
   it.effect("waits for the other clears and logs a bounded warning when one rejects", () => {
     const warnings: Array<unknown> = [];
     let releaseDrafts = () => {};

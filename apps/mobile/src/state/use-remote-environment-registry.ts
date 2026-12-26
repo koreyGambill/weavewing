@@ -5,6 +5,10 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { runAtomCommand } from "@weave/client-runtime/state/runtime";
 
+import {
+  removeEnvironmentText,
+  type UnsentCounts,
+} from "../features/connection/environmentDataTexts";
 import { useConnectionController } from "../features/connection/useConnectionController";
 import { useRetryEnvironment } from "../features/connection/useRetryEnvironment";
 import { environmentPresentations } from "./presentation";
@@ -13,6 +17,8 @@ import type { SavedRemoteConnection } from "../lib/connection";
 import { appAtomRegistry } from "./atom-registry";
 import type { ConnectedEnvironmentSummary, EnvironmentRuntimeState } from "./remote-runtime-types";
 import { environmentSession } from "./session";
+import { threadOutboxManager } from "./thread-outbox";
+import { countUnsentDrafts, waitForComposerDraftsLoaded } from "./use-composer-drafts";
 import { environmentCatalog } from "../connection/catalog";
 import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-projections";
 import { serverEnvironment } from "./server";
@@ -36,6 +42,22 @@ export interface PairingOutcome {
   readonly ok: boolean;
   /** Shown beside the pairing form; null when the failure got its own dialog. */
   readonly error: string | null;
+}
+
+/** Counts what was never sent to an environment. Null when the drafts or the queue can't be read. */
+export async function readUnsent(environmentId: EnvironmentId): Promise<UnsentCounts | null> {
+  try {
+    await waitForComposerDraftsLoaded();
+  } catch {
+    return null;
+  }
+  if (!(await threadOutboxManager.load())) return null;
+  return {
+    drafts: countUnsentDrafts(environmentId),
+    queued: Object.values(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom))
+      .flat()
+      .filter((message) => message.environmentId === environmentId).length,
+  };
 }
 
 /** Pairs with the environment behind a pairing link and saves it. */
@@ -184,10 +206,12 @@ export function useRemoteConnections() {
         void controller.removeEnvironment(environmentId);
       },
     } as const;
-    Dialog.alert(
-      "Remove from this device?",
-      `Forget ${environment.environmentLabel} and its cached threads on this device. Switch it off instead to keep it saved.`,
-      [{ text: "Cancel", style: "cancel" }, remove],
+    void readUnsent(environmentId).then((unsent) =>
+      Dialog.alert(
+        "Remove from this device?",
+        removeEnvironmentText(environment.environmentLabel, unsent),
+        [{ text: "Cancel", style: "cancel" }, remove],
+      ),
     );
   };
 
