@@ -1,6 +1,10 @@
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { threadRuntimeIsActive } from "@weave/client-runtime/state/shell";
-import { threadRaisedHandWhileSnoozed } from "@weave/client-runtime/state/thread-settled";
+import {
+  threadRequest,
+  threadWaitingAttention,
+  waitingListShell,
+} from "@weave/client-runtime/waiting-attention";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { Atom } from "effect/reactivity";
 import { create } from "zustand";
@@ -31,9 +35,11 @@ import {
  */
 export const waitingToolListsAtom = Atom.make((get) => {
   const enabled = get(waitingCardsEnvironmentIdsAtom);
+  const underParent = get(environmentThreadShells.delegatedUnderParentAtom);
   const next = waitingToolLists(
     get(environmentThreadShells.quietThreadShellsAtom)
-      .filter(hasWaitingItems)
+      .map((shell) => waitingListShell(shell, underParent))
+      .filter((shell) => hasWaitingItems(shell) || threadRequest(shell) !== null)
       .map((shell) => ({
         environmentId: shell.environmentId,
         id: shell.id,
@@ -45,10 +51,9 @@ export const waitingToolListsAtom = Atom.make((get) => {
         waiting: shell.waiting,
         waitingAnswers: shell.waitingAnswers,
         waitingFlags: shell.waitingFlags,
-        snoozedUntil:
-          shell.snoozedUntil != null && !threadRaisedHandWhileSnoozed(shell)
-            ? shell.snoozedUntil
-            : null,
+        request:
+          threadWaitingAttention(shell, false).request === null ? null : threadRequest(shell),
+        snoozedUntil: shell.snoozedUntil,
       })),
     enabled,
   );
@@ -62,6 +67,7 @@ export const waitingToolListsAtom = Atom.make((get) => {
  */
 export function useSnoozedThreadsSplit(lists: WaitingToolLists) {
   const clockMs = useSnoozeWakeClock([
+    ...lists.requests,
     ...lists.questions,
     ...lists.deferred,
     ...lists.answers,

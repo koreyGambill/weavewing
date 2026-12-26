@@ -9,7 +9,10 @@ import {
   type WaitingItemSummary,
 } from "@weave/contracts";
 import {
+  byWaitingUrgency,
+  threadRequest,
   threadWaitingAttention,
+  waitingCards,
   type ThreadWaitingAttention,
   type WaitingAttentionSource,
 } from "@weave/client-runtime/waiting-attention";
@@ -204,9 +207,12 @@ export function listedActionableCount(groups: ReturnType<typeof groupWaitingRows
   );
 }
 
-/** A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 tasks". */
+/**
+ * A thread row's spoken attention, such as "3 waiting on you: 1 question, 2 tasks". Null when the
+ * row's own status, such as Approval, already says all of it.
+ */
 export function waitingBadgeLabel(attention: ThreadWaitingAttention): string | null {
-  return attention.total === 0
+  return waitingCards(attention) === 0
     ? null
     : `${attention.total} waiting on you: ${waitingAttentionPhrase(attention)}`;
 }
@@ -220,7 +226,7 @@ export function waitingRowNote(row: WaitingItemSummary): string | null {
 }
 
 const ATTENTION_PARTS: ReadonlyArray<{
-  readonly key: Exclude<keyof ThreadWaitingAttention, "total">;
+  readonly key: Exclude<keyof ThreadWaitingAttention, "total" | "request">;
   readonly one: string;
   readonly many: string;
 }> = [
@@ -229,11 +235,16 @@ const ATTENTION_PARTS: ReadonlyArray<{
   { key: "answers", one: "answer to read", many: "answers to read" },
 ];
 
-/** What needs the user in words, such as "1 question, 2 tasks". */
+const REQUEST_PHRASE = { approval: "1 approval", input: "1 answer needed to go on" } as const;
+
+/** What needs the user in words, such as "1 approval, 2 tasks". */
 export function waitingAttentionPhrase(attention: ThreadWaitingAttention): string {
-  return ATTENTION_PARTS.flatMap(({ key, one, many }) =>
-    attention[key] > 0 ? [`${attention[key]} ${attention[key] === 1 ? one : many}`] : [],
-  ).join(", ");
+  return [
+    ...(attention.request === null ? [] : [REQUEST_PHRASE[attention.request]]),
+    ...ATTENTION_PARTS.flatMap(({ key, one, many }) =>
+      attention[key] > 0 ? [`${attention[key]} ${attention[key] === 1 ? one : many}`] : [],
+    ),
+  ].join(", ");
 }
 
 /**
@@ -293,6 +304,8 @@ export interface WaitingThreadRow {
   readonly ref: ScopedThreadRef;
   readonly title: string;
   readonly attention: ThreadWaitingAttention;
+  /** What the thread has stopped on, in its own words; null when nothing. */
+  readonly requestText: string | null;
   /** Open flagged passages, never part of `attention`. */
   readonly flagged: number;
   /**
@@ -303,8 +316,8 @@ export interface WaitingThreadRow {
 }
 
 /**
- * The unarchived threads with something waiting on the user or flagged for them, the most
- * recently changed first, counted the way the shared totals count them; flags count apart.
+ * The unarchived threads with something waiting on the user or flagged for them, the ones that have
+ * stopped first and then the most recently changed, counted the way the shared totals count them; flags count apart.
  * Snoozed threads stay in; readers split them out.
  */
 export function waitingThreadRows(
@@ -333,17 +346,23 @@ export function waitingThreadRows(
       ref: { environmentId: shell.environmentId, threadId: shell.id },
       title: shell.title,
       attention,
+      requestText: attention.request === null ? null : (threadRequest(shell)?.text ?? null),
       flagged,
       snoozedUntil: shell.snoozedUntil ?? null,
       updatedAtMs: Date.parse(shell.updatedAt),
     });
   }
   return rows
-    .sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+    .sort((a, b) =>
+      byWaitingUrgency(
+        { stopped: a.requestText !== null, updatedAtMs: a.updatedAtMs },
+        { stopped: b.requestText !== null, updatedAtMs: b.updatedAtMs },
+      ),
+    )
     .map(({ updatedAtMs: _updatedAtMs, ...row }) => row);
 }
 
-const ATTENTION_KEYS = ["questions", "tasks", "answers"] as const;
+const ATTENTION_KEYS = ["request", "questions", "tasks", "answers"] as const;
 
 export const sameWaitingThreadRows = (
   a: ReadonlyArray<WaitingThreadRow>,
@@ -355,6 +374,7 @@ export const sameWaitingThreadRows = (
     return (
       row.key === other.key &&
       row.title === other.title &&
+      row.requestText === other.requestText &&
       row.snoozedUntil === other.snoozedUntil &&
       row.flagged === other.flagged &&
       ATTENTION_KEYS.every((key) => row.attention[key] === other.attention[key])

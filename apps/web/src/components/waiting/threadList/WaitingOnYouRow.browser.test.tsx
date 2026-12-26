@@ -19,6 +19,7 @@ const entry = (id: string, title: string): WaitingThread => ({
   key: `env-1:${id}`,
   ref: { environmentId: "env-1" as EnvironmentId, threadId: id as ThreadId },
   title,
+  request: null,
   counts: [{ kind: "task", count: 1 }],
   items: [],
   discussing: 0,
@@ -101,6 +102,25 @@ it("opens from the keyboard, moves with arrows, and hands focus back to the row 
   await userEvent.keyboard("{Escape}");
   await expect.element(first).not.toBeInTheDocument();
   await vi.waitFor(() => expect(document.activeElement).toBe(row.element()));
+});
+
+it("says what a stopped thread asks, though it holds no cards", async () => {
+  const stopped: WaitingThread = {
+    ...entry("t9", "Release build"),
+    counts: [],
+    request: { kind: "approval", text: "Approve: npm publish", more: 0 },
+  };
+  await using _screen = await render(
+    <SidebarProvider defaultOpen>
+      <WaitingThreadsList threads={{ waiting: [stopped], onAgent: [] }} />
+    </SidebarProvider>,
+  );
+  await expect
+    .element(page.getByRole("button", { name: "Release build: Approve: npm publish" }))
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Approve: npm publish", exact: true }))
+    .toBeVisible();
 });
 
 it("shows only waiting threads in the narrow sheet", async () => {
