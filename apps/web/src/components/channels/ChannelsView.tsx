@@ -936,7 +936,7 @@ function SavedMessageLink({
     <button
       type="button"
       aria-label={`Open message in ${threadTitle}${excerpt ? `: ${excerpt}` : ""}`}
-      className="group/saved my-1 block w-full min-w-0 cursor-pointer rounded-sm text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="group/saved my-1 block w-full min-w-0 cursor-pointer rounded-sm text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       onClick={() => void navigate(messageRevealNavigation(environmentId, threadId, messageId))}
     >
       <span className="block truncate text-xs text-muted-foreground group-hover/saved:underline">
