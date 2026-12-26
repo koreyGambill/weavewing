@@ -98,6 +98,7 @@ const goalPhasesVersionAtom = Atom.family((key: string) => {
       runs,
       asked?.map(({ id }) => id).toSorted() ?? [],
       decisionSourcesVersion(goal, (ref) => get(threadShellAtom(ref))),
+      projection.goalPlans === true,
     ]);
   });
 });

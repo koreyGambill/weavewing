@@ -902,6 +902,16 @@ const setup = Effect.fnUntraced(function* (
     goalUrl: (goalId: GroupId) =>
       `/initiatives/${initiativeId}?initiativeEnvironment=${ENVIRONMENT_ID}&goal=${goalId}`,
     publish: SubscriptionRef.set(live, initial),
+    /** Switches Planned phases as its host does: the setting, and a new list that says so. */
+    switchPlans: (on: boolean) =>
+      Effect.andThen(
+        SubscriptionRef.update(live, (list) => {
+          if (list === null) return list;
+          const { goalPlans: _goalPlans, ...rest } = list;
+          return on ? { ...rest, goalPlans: true as const } : rest;
+        }),
+        Effect.sync(() => setFakeServerSettings({ goalPlansEnabled: on })),
+      ),
     [Symbol.dispose]() {
       tickets[Symbol.dispose]();
       localStorage.removeItem(`weave:initiative-close-dismissed:${ENVIRONMENT_ID}:${initiativeId}`);
@@ -3863,26 +3873,30 @@ it.effect("follows the host's Planned phases setting while a goal and its change
     using fixture = yield* setup({
       plan: { at: timestamp, phases: [{ name: "Build", kind: "implementation" }] },
     });
-    yield* Effect.promise(async () => {
-      setFakeServerSettings({ goalPlansEnabled: true });
-      try {
-        await using _app = await openApp(fixture.goalUrl(fixture.firstId));
-        await page.getByRole("button", { name: "Every change" }).click();
-        await vi.waitFor(() => expect(fixture.loadHistory).toHaveBeenCalled());
-        const clear = page.getByRole("menuitem", { name: "Clear plan" });
-        await page.getByRole("button", { name: "Actions for First goal" }).click();
-        await expect.element(clear).toBeVisible();
-        const phases = fixture.loadPhases.mock.calls.length;
-        const changes = fixture.loadHistory.mock.calls.length;
-        await act(() => setFakeServerSettings({ goalPlansEnabled: false }));
-        await expect.element(clear).not.toBeInTheDocument();
-        await vi.waitFor(() => {
-          expect(fixture.loadPhases.mock.calls.length).toBeGreaterThan(phases);
-          expect(fixture.loadHistory.mock.calls.length).toBeGreaterThan(changes);
-        });
-      } finally {
+    yield* fixture.switchPlans(true);
+    const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(async () => {
+        await app[Symbol.asyncDispose]();
         setFakeServerSettings({ goalPlansEnabled: false });
-      }
+      }),
+    );
+    const clear = page.getByRole("menuitem", { name: "Clear plan" });
+    yield* Effect.promise(async () => {
+      await page.getByRole("button", { name: "Every change" }).click();
+      await vi.waitFor(() => expect(fixture.loadHistory).toHaveBeenCalled());
+      await page.getByRole("button", { name: "Actions for First goal" }).click();
+      await expect.element(clear).toBeVisible();
+    });
+    const phases = fixture.loadPhases.mock.calls.length;
+    const changes = fixture.loadHistory.mock.calls.length;
+    yield* fixture.switchPlans(false);
+    yield* Effect.promise(async () => {
+      await expect.element(clear).not.toBeInTheDocument();
+      await vi.waitFor(() => {
+        expect(fixture.loadPhases.mock.calls.length).toBeGreaterThan(phases);
+        expect(fixture.loadHistory.mock.calls.length).toBeGreaterThan(changes);
+      });
     });
   }),
 );
