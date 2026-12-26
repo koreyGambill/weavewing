@@ -14,8 +14,12 @@ since the record was written counts as omitted. Records from older servers store
 
 An approval request goes along only when its item has `declinedByUser`. The answer from the user's own
 client sets it on Decline or Cancel. Discuss, an agent's answer, and a request that a restart, Stop or
-the provider closed do not. When the user later approves a request of the same kind with the same prompt
-in that thread, the mark is cleared, and nothing says that they approved it, so the new agent asks again.
+the provider closed do not. A request without a command or other text is left out with its note, since
+nobody could tell what was refused. When the user later approves exactly the same action in that thread,
+the mark is cleared, and nothing says that they approved it, so the new agent asks again. The same
+action means an equal `exactAction`: folder and arguments. Only the Codex adapter fills it. Claude's
+permission requests name no folder, so a refusal there stays, as it does with every other adapter and
+after an approval for a broader pattern.
 A note sent with the refusal is `declineNote` on the request; its own message is left out of histories,
 so neither is delivered without the other. Selection treats a refusal as something the user said, and
 the chat replay after a compaction includes it too.

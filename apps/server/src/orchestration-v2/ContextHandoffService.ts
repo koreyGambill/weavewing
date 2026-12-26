@@ -417,7 +417,8 @@ function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
       if (declined === null) return null;
       const note =
         declined.declineNote === undefined ? "" : `, and wrote ${quotedText(declined.declineNote)}`;
-      return line("The user declined", declined.text) + note;
+      const cut = compactText(declined.text) !== declined.text;
+      return line(`The user declined${cut ? " (shortened here)" : ""}`, declined.text) + note;
     }
     case "assistant_message":
       return line("Assistant", item.text);

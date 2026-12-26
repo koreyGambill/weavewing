@@ -236,8 +236,9 @@ export function historicalMessage(
       text = item.markdown;
       break;
     case "approval_request":
-      if (item.declinedByUser !== true) return null;
-      text = item.prompt ? `${approvalAction(item)}: ${item.prompt}` : approvalAction(item);
+      // Without the command nobody can tell what was refused, nor what a note is about.
+      if (item.declinedByUser !== true || !item.prompt?.trim()) return null;
+      text = `${approvalAction(item)}: ${item.prompt}`;
       break;
     case "handoff":
       // The summary a rewind kept stands in for the turns it removed; other handoffs copy history.
@@ -312,7 +313,7 @@ function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): str
   const sender = historicalSender(message);
   const declined = message.kind === "approval_request";
   const from = declined
-    ? "request by the agent, declined by the user on its approval card"
+    ? `request by the agent${message.shortened === undefined ? "" : ", shortened here"}, declined by the user on its approval card`
     : sender === null
       ? message.role
       : `message from ${deniedSender(sender, message.origin)}`;

@@ -14030,10 +14030,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       }
-      // The user's latest answer to the same request counts, so approving it ends their refusal.
+      // Approving exactly what the user refused ends their refusal. When either request does not name
+      // its folder and arguments, or the approval covers a broader pattern, the refusal stays: a new
+      // agent then asks once more, which is safer than dropping a refusal that still holds.
       if (
         approvalTurnItem?.type === "approval_request" &&
-        approvalTurnItem.prompt !== undefined &&
+        approvalTurnItem.exactAction !== undefined &&
         command.byUser === true &&
         resolvedNodeStatus === "completed"
       ) {
@@ -14047,7 +14049,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             item.type !== "approval_request" ||
             item.declinedByUser !== true ||
             item.requestKind !== approvalTurnItem.requestKind ||
-            item.prompt !== approvalTurnItem.prompt
+            item.exactAction !== approvalTurnItem.exactAction
           )
             continue;
           yield* emitEvent({

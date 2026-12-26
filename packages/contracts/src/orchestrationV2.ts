@@ -2472,8 +2472,13 @@ export const OrchestrationV2TurnItem = Schema.Union([
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
     /**
+     * Equal for two requests only when they run the same command, argument for argument, in the same
+     * folder. Absent when the provider does not say both; `prompt` alone can look the same for two.
+     */
+    exactAction: Schema.optional(Schema.String),
+    /**
      * The user refused it on its card, which a request that merely ended does not say. Cleared when
-     * they approve the same request later.
+     * they approve the same `exactAction` later.
      */
     declinedByUser: Schema.optional(Schema.Boolean),
     /** What the user wrote when they refused it. */
@@ -3482,6 +3487,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    exactAction: Schema.optional(Schema.String),
     declinedByUser: Schema.optional(Schema.Boolean),
     declineNote: Schema.optional(Schema.String),
   }),

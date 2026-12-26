@@ -42,7 +42,7 @@ import {
   orchestrationCommandsTotal,
 } from "../observability/Metrics.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { codexExactCommand, CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -452,38 +452,63 @@ it.effect("remembers on the card that the user, and nobody else, declined it", (
       approved: { decision: "accept", byUser: true },
       overruled: { decision: "decline", byUser: true, feedback: "Not now." },
       again: { decision: "acceptForSession", byUser: true },
+      otherFolder: { decision: "decline", byUser: true },
+      folderApproved: { decision: "accept", byUser: true },
+      oneArgument: { decision: "decline", byUser: true },
+      twoArguments: { decision: "accept", byUser: true },
+      unknownFolder: { decision: "decline", byUser: true },
+      unknownApproved: { decision: "acceptForSession", byUser: true },
+      noCommand: { decision: "decline", byUser: true, feedback: "What is this?" },
     } as const;
-    const prompts: Record<string, string> = { again: "rm -rf overruled" };
+    const actions: Record<string, readonly [command: string | string[] | undefined, cwd?: string]> =
+      {
+        overruled: ["rm -rf dist", "/repo"],
+        again: ["rm -rf dist", "/repo"],
+        otherFolder: ["rm -rf build", "/repo/a"],
+        folderApproved: ["rm -rf build", "/repo/b"],
+        oneArgument: [["rm", "old notes"], "/repo"],
+        twoArguments: [["rm", "old", "notes"], "/repo"],
+        unknownFolder: ["rm -rf cache"],
+        unknownApproved: ["rm -rf cache"],
+        noCommand: [undefined, "/repo"],
+      };
     const card = (
       name: string,
       ordinal: number,
       status: "waiting" | "completed" | "cancelled" | "failed",
-    ) => ({
-      id: EventId.make(`card:${name}:${status}`),
-      type: "turn-item.updated" as const,
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: TurnItemId.make(`item:${name}`),
+    ) => {
+      const [command, cwd] = actions[name] ?? [`rm -rf ${name}`, "/repo"];
+      const exactAction = codexExactCommand(command, cwd);
+      return {
+        id: EventId.make(`card:${name}:${status}`),
+        type: "turn-item.updated" as const,
         threadId,
-        runId: null,
-        nodeId: NodeId.make(`node:${name}`),
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal,
-        status,
-        title: null,
-        startedAt: now,
-        completedAt: status === "waiting" ? null : now,
-        updatedAt: now,
-        type: "approval_request" as const,
-        requestId: RuntimeRequestId.make(name),
-        requestKind: "command" as const,
-        prompt: prompts[name] ?? `rm -rf ${name}`,
-      },
-    });
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`item:${name}`),
+          threadId,
+          runId: null,
+          nodeId: NodeId.make(`node:${name}`),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status,
+          title: null,
+          startedAt: now,
+          completedAt: status === "waiting" ? null : now,
+          updatedAt: now,
+          type: "approval_request" as const,
+          requestId: RuntimeRequestId.make(name),
+          requestKind: "command" as const,
+          ...(command === undefined
+            ? {}
+            : { prompt: typeof command === "string" ? command : command.join(" ") }),
+          ...(exactAction === undefined ? {} : { exactAction }),
+        },
+      };
+    };
     for (const [index, [name, answer]] of Object.entries(answers).entries()) {
       const nodeId = NodeId.make(`node:${name}`);
       yield* projections.apply({
@@ -551,6 +576,9 @@ it.effect("remembers on the card that the user, and nobody else, declined it", (
     assert.lengthOf(discussion, 1);
     const expected = [
       ["approval_request", "run a command: rm -rf user", "Keep it for the demo."],
+      ["approval_request", "run a command: rm -rf build", undefined],
+      ["approval_request", "run a command: rm old notes", undefined],
+      ["approval_request", "run a command: rm -rf cache", undefined],
       ...discussion,
     ];
     // Some adapters report an answered request again, as completed or as closed.
@@ -568,7 +596,7 @@ it.effect("remembers on the card that the user, and nobody else, declined it", (
     });
     assert.deepEqual(
       page.items.flatMap(({ item }) => (item.type === "approval_request" ? [item.prompt] : [])),
-      ["rm -rf user"],
+      ["rm -rf user", "rm -rf build", "rm old notes", "rm -rf cache", undefined],
     );
   }).pipe(Effect.provide(layerTest)),
 );

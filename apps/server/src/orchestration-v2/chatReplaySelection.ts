@@ -41,6 +41,8 @@ export interface ChatReplayMessage {
   readonly sender?: string;
   /** Set when the middle of a long message was left out of `text`. */
   readonly shortened?: ShortenedText;
+  /** `text` is a request by the agent that the user declined. */
+  readonly declined?: true;
   /** What the user wrote when they declined the request in `text`. */
   readonly note?: string;
 }
@@ -64,9 +66,11 @@ export function renderChatReplayMessages(
   messages: ReadonlyArray<ChatReplayMessage>,
   gap: ChatReplayGap = NO_GAP,
 ): string {
-  const lines = messages.map(({ role, at, text, sender, shortened, note }) => {
+  const lines = messages.map(({ role, at, text, sender, shortened, declined, note }) => {
     const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
-    return `\n${sender ?? (role === "user" ? "User" : "Assistant")} ${time}: ${quotedBody(text, shortened)}${note === undefined ? "" : `\nThe user's note on that: ${quotedText(note)}`}`;
+    const label = sender ?? (role === "user" ? "User" : "Assistant");
+    const cut = declined && shortened !== undefined ? " (shortened here)" : "";
+    return `\n${label}${cut} ${time}: ${quotedBody(text, shortened)}${note === undefined ? "" : `\nThe user's note on that: ${quotedText(note)}`}`;
   });
   const note =
     gap.count === 0 ? "" : missingUserMessagesNote(gap.count, "earlier", gap.atLeast, gap.unknown);
@@ -213,6 +217,7 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
         role: "user",
         text: declined.text,
         sender: "The user declined to let you",
+        declined: true,
         ...(declined.declineNote === undefined ? {} : { note: declined.declineNote }),
       },
       answersQuestionCard: true,
