@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { goalNoteLead, goalProofLabel, type GoalBrief } from "@weave/client-runtime/goal-brief";
-import { goalReason, type InitiativeGoalRow } from "@weave/client-runtime/goals";
+import { goalFinished, goalReason, type InitiativeGoalRow } from "@weave/client-runtime/goals";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import {
@@ -417,7 +417,11 @@ export function GoalPage({
             {page === null ? (
               loading
             ) : phases.length === 0 && !next ? (
-              <Quiet>No work yet. Phases appear here once an agent works on this goal.</Quiet>
+              <Quiet>
+                {goalFinished(goal.status)
+                  ? "No agent's work was recorded for this goal."
+                  : "No work yet. Phases appear here once an agent works on this goal."}
+              </Quiet>
             ) : (
               <GoalPhaseList
                 {...{ phases, next, environmentId }}

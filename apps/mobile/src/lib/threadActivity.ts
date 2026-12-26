@@ -1537,7 +1537,9 @@ function deriveThreadFeedRunFolds(
         ? `You stopped after ${duration}`
         : "You stopped this response"
       : duration
-        ? `Worked for ${duration}`
+        ? group.entries.some(feedEntryWaitsForUser)
+          ? `Worked, ${duration} in total`
+          : `Worked for ${duration}`
         : "Worked";
     // The top row keeps the whole turn's time. Work after a steer folds under
     // its own row below that steer, keyed apart so each segment opens alone.
@@ -1558,7 +1560,12 @@ function deriveThreadFeedRunFolds(
         return {
           runId: steerFoldRunId(runId, steer.id),
           entries,
-          label: segmentMs !== null ? `Continued for ${formatDuration(segmentMs)}` : "Continued",
+          label:
+            segmentMs === null
+              ? "Continued"
+              : entries.some(feedEntryWaitsForUser)
+                ? `Continued, ${formatDuration(segmentMs)} in total`
+                : `Continued for ${formatDuration(segmentMs)}`,
         };
       }),
     ];
@@ -2658,6 +2665,16 @@ function liveToolActivitySummary(activity: ThreadFeedActivity, presentTense: boo
     return `${verb} ${program ?? "command"}`;
   }
   return compactWorkEntryText(activity.detail ?? activity.summary);
+}
+
+/** An approval, question or secret, whose waiting time is not work. */
+function feedEntryWaitsForUser(entry: ThreadFeedEntry): boolean {
+  return (
+    entry.type === "activity-group" &&
+    entry.activities.some(({ projectedItem: { item } }) =>
+      ["approval_request", "user_input_request", "secret_request"].includes(item.type),
+    )
+  );
 }
 
 interface ThreadFeedBuild {
