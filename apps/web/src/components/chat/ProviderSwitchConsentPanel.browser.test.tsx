@@ -214,7 +214,7 @@ it("shows what the switch leaves out and keeps the draft when the user cancels",
   await expect
     .element(page.getByText("estimate until the model starts", { exact: false }))
     .not.toBeVisible();
-  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Don't send yet" }).click();
   await vi.waitFor(() => expect(consent()).toBeNull());
   expect(cancel).toHaveBeenCalledWith({
     environmentId,
@@ -323,11 +323,11 @@ it("cancels a preview once no switch is pending any more", async () => {
   expect(cancel).toHaveBeenCalled();
 });
 
-it("cancels and returns the composer to the source model on Cancel and stay", async () => {
+it("cancels and returns the composer to the source model when the user stays", async () => {
   const { routeThreadKey, cancel, prompt, consent } = setup("stay");
   const onStay = vi.fn();
   await using _screen = await render(<Panel routeThreadKey={routeThreadKey} onStay={onStay} />);
-  await page.getByRole("button", { name: "Cancel and stay" }).click();
+  await page.getByRole("button", { name: "Stay on current model" }).click();
   await vi.waitFor(() => expect(consent()).toBeNull());
   expect(onStay).toHaveBeenCalled();
   expect(cancel).toHaveBeenCalled();
