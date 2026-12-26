@@ -388,15 +388,22 @@ export function approvalGrantNotes(approval: Pick<ThreadPendingApproval, "option
   });
 }
 
-/** What the user allowed with a standing answer, for the record of an answered approval. */
+/** What the user allowed with a standing answer, where the provider says. */
+export function approvalGrantedText(
+  status: ThreadApprovalStatus | undefined,
+  options: ReadonlyArray<ProviderApprovalOption> | undefined,
+): string | undefined {
+  if (status !== "always-allowed") return undefined;
+  const granted = options?.find((option) => option.decision === "acceptForSession");
+  return granted && grantText(granted);
+}
+
+/** What an approval's status means, for its tooltip or spoken label. */
 export function approvalStatusHelp(
   status: ThreadApprovalStatus,
   options: ReadonlyArray<ProviderApprovalOption> | undefined,
 ): string {
-  const { help } = APPROVAL_STATUS_COPY[status];
-  if (status !== "always-allowed") return help;
-  const granted = options?.find((option) => option.decision === "acceptForSession");
-  return (granted && grantText(granted)) ?? help;
+  return approvalGrantedText(status, options) ?? APPROVAL_STATUS_COPY[status].help;
 }
 
 /**

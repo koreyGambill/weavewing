@@ -4181,6 +4181,13 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
             requestId: approval.requestId,
             requestKind: approval.requestKind,
             prompt: approval.detail,
+            options: [
+              {
+                decision: "acceptForSession" as const,
+                label: "Always allow this session",
+                allows: "Allows every use of the “tabs” tool.",
+              },
+            ],
           },
         })),
       ],
@@ -4326,6 +4333,23 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText("Discussed", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("Declined", { exact: true })).toBeVisible();
+
+  await screen.rerender(
+    ui({
+      pendingApprovals: [],
+      timelineEntries: entries(true),
+      isWorking: false,
+      approvalStatuses: new Map([
+        [commandRequest, "approved"],
+        [appRequest, "always-allowed"],
+      ]),
+    }),
+  );
+  await screen.getByRole("button", { name: approvals[0]!.detail!, exact: true }).click();
+  await screen.getByRole("button", { name: "Open the current tab", exact: true }).click();
+  await expect
+    .element(screen.getByText("Allows every use of the “tabs” tool.", { exact: true }))
+    .toBeVisible();
 });
 
 describe("question cards of a turn", () => {

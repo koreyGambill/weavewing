@@ -94,6 +94,7 @@ import {
   workEntryViewedImagePath,
 } from "@weave/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@weave/client-runtime/state/thread-execution";
+import { approvalGrantedText } from "@weave/client-runtime/state/thread-requests";
 import type { ProviderApprovalOption } from "@weave/contracts";
 import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -886,6 +887,19 @@ function ApprovalRowStatus(props: {
   return status ? <ApprovalStatusChip status={status} options={props.options} /> : null;
 }
 
+/** What an always-allowed request covers, in its unfolded row: a phone has no tooltip to say it. */
+function ApprovalRowGrant(props: Parameters<typeof ApprovalRowStatus>[0]) {
+  const status = useAtomValue(
+    environmentThreadDetails.approvalCardsAtom(scopeThreadRef(props.environmentId, props.threadId)),
+  ).statuses.get(props.requestId);
+  const granted = approvalGrantedText(status, props.options);
+  return granted ? (
+    <Text selectable className="pb-1 text-xs text-foreground-secondary">
+      {granted}
+    </Text>
+  ) : null;
+}
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -1215,6 +1229,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           layout={WORK_LOG_LAYOUT_TRANSITION}
           className={reasoning ? "ml-7 py-1" : "pb-1 pt-0.5"}
         >
+          {failureItem.type === "approval_request" && row.projectedItem.visibility === "local" ? (
+            <ApprovalRowGrant
+              environmentId={props.environmentId}
+              threadId={failureItem.threadId}
+              requestId={failureItem.requestId}
+              options={failureItem.options}
+            />
+          ) : null}
           {row.workEntry.questionAnswer ? (
             <QuestionAnswerHistory
               environmentId={props.environmentId}
