@@ -17,6 +17,7 @@ import {
   type GroupHistoryPage,
   type GroupOpenGoals,
   type GroupProjection,
+  type GroupStreamItem,
   type GroupTicketStates,
   type ProjectId,
   type RunId,
@@ -74,6 +75,7 @@ import {
   readGoalInventory,
   readGoal,
   readGoalArc,
+  readGroupChanges,
   readGroupProjection,
   mayCheck,
   readHelpedGoals,
@@ -230,7 +232,12 @@ export class GroupService extends Context.Service<
       groupId: GroupId,
     ) => Effect.Effect<ReadonlyArray<typeof GroupDocumentLinkId.Type>, GroupError>;
     readonly validateGoalAssignment: (goalId: GroupId) => Effect.Effect<void, GroupError>;
+    /** The full list now and again after every change, for apps that cannot apply changes. */
     readonly subscribe: () => Stream.Stream<GroupProjection, GroupError>;
+    /** What changed since the client's sequence, or the full list, and from then on changes. */
+    readonly subscribeChanges: (
+      afterSequence: number | undefined,
+    ) => Stream.Stream<GroupStreamItem, GroupError>;
   }
 >()("weave/orchestration-v2/groups/GroupService") {}
 
@@ -1176,6 +1183,30 @@ const make = Effect.gen(function* () {
     importGroups: Effect.fn("GroupService.importGroups")((request: GroupImportInput) =>
       commit({ type: "import", request }),
     ),
+    subscribeChanges: (afterSequence) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const subscription = yield* sink.subscribeGroupChanges;
+          let sent = afterSequence;
+          const next: Effect.Effect<GroupStreamItem, GroupError> = Effect.gen(function* () {
+            const changes =
+              sent === undefined
+                ? null
+                : yield* readGroupChanges(sql, sent).pipe(Effect.mapError(storageError));
+            const item = changes ?? (yield* list());
+            sent = item.sequence;
+            return item;
+          });
+          return Stream.concat(
+            Stream.fromEffect(next),
+            Stream.fromSubscription(subscription).pipe(
+              Stream.mapEffect(() => next),
+              // A change can be in the first answer already.
+              Stream.filter((item) => !("kind" in item) || item.sequence !== item.afterSequence),
+            ),
+          );
+        }),
+      ),
     subscribe: () =>
       Stream.unwrap(
         Effect.gen(function* () {

@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { presentedShellRunId } from "../presentedRunSql.ts";
+import { isCursorKnown, isGapComplete } from "../resumeCursor.ts";
 import { GroupDecision, type GroupThreadAccess } from "./GroupDecision.ts";
 import { GoalReviewEntry, type GOAL_REVIEW_EVENT } from "./goalReviews.ts";
 import {
@@ -147,12 +148,73 @@ export const readGroupProjection = Effect.fn("GroupStore.readProjection")(functi
   const [snapshot] = yield* sql`
     SELECT
       COALESCE((SELECT MAX(sequence) FROM orchestration_group_events), 0) AS sequence,
-      (SELECT json_group_array(json(payload_json)) FROM orchestration_group_projection
+      (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_projection
         WHERE ${groupFilter}) AS groups,
-      (SELECT json_group_array(json(payload_json)) FROM orchestration_group_membership_projection
+      (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_membership_projection
         WHERE ${memberFilter}) AS memberships
   `.pipe(NodeSqliteClient.readOnly);
   return yield* readSnapshot(snapshot);
+});
+
+/** Beyond this many events the full list costs less than working out what changed. */
+const MAX_CHANGE_EVENTS = 1_000;
+
+const readChangeRow = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    sequence: NonNegativeInt,
+    events: NonNegativeInt,
+    groups: Schema.fromJsonString(Schema.Array(Group)),
+    memberships: Schema.fromJsonString(Schema.Array(GroupMembership)),
+    removedGroupIds: Schema.fromJsonString(Schema.Array(GroupId)),
+    removedMembershipIds: Schema.fromJsonString(Schema.Array(GroupMembershipId)),
+  }),
+);
+
+/**
+ * The rows that the events after `afterSequence` name, as they are now, or null when only the full
+ * list will do. Evidence, a review and a daily check change a goal that their event names apart.
+ */
+export const readGroupChanges = Effect.fn("GroupStore.readChanges")(function* (
+  sql: SqlClient.SqlClient,
+  afterSequence: number,
+) {
+  const [found] = yield* sql`
+    WITH missed AS MATERIALIZED (
+      SELECT payload_json AS payload FROM orchestration_group_events
+      WHERE sequence > ${afterSequence} ORDER BY sequence LIMIT ${MAX_CHANGE_EVENTS + 1}
+    ), changed_groups(id) AS MATERIALIZED (
+      SELECT json_extract(value, '$.id') FROM missed, json_each(payload, '$.groups')
+      UNION SELECT value FROM missed, json_each(payload, '$.deletedGroupIds')
+      UNION SELECT json_extract(payload, '$.evidence.goalId') FROM missed
+      UNION SELECT json_extract(payload, '$.review.goalId') FROM missed
+      UNION SELECT json_extract(payload, '$.checking.goalId') FROM missed
+    ), changed_memberships(id) AS MATERIALIZED (
+      SELECT json_extract(value, '$.id') FROM missed, json_each(payload, '$.memberships')
+      UNION SELECT value FROM missed, json_each(payload, '$.deletedMembershipIds')
+    )
+    SELECT
+      COALESCE((SELECT MAX(sequence) FROM orchestration_group_events), 0) AS sequence,
+      (SELECT COUNT(*) FROM missed) AS events,
+      (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_projection
+        WHERE group_id IN (SELECT id FROM changed_groups)) AS groups,
+      (SELECT json_group_array(json(payload_json) ORDER BY rowid) FROM orchestration_group_membership_projection
+        WHERE membership_id IN (SELECT id FROM changed_memberships)) AS memberships,
+      (SELECT json_group_array(id) FROM changed_groups
+        WHERE id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM orchestration_group_projection WHERE group_id = id)) AS "removedGroupIds",
+      (SELECT json_group_array(id) FROM changed_memberships
+        WHERE id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM orchestration_group_membership_projection
+          WHERE membership_id = id)) AS "removedMembershipIds"
+  `.pipe(NodeSqliteClient.readOnly);
+  const { events, ...changes } = yield* readChangeRow(found);
+  if (
+    events > MAX_CHANGE_EVENTS ||
+    !isCursorKnown(afterSequence, changes.sequence) ||
+    !isGapComplete(afterSequence, changes.sequence, events)
+  )
+    return null;
+  return { kind: "changes" as const, afterSequence, ...changes };
 });
 
 const matchesCompletion = (sql: SqlClient.SqlClient, ref: GoalCompletionRef) => sql`

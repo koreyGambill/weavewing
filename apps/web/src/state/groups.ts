@@ -8,7 +8,7 @@ import { keepLastKnownGroups } from "@weave/client-runtime/goals";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
 import { sessionDeniesScope } from "@weave/client-runtime/state/session";
 import { knownGroups } from "@weave/client-runtime/thread-activity";
-import { createGroupEnvironmentAtoms } from "@weave/client-runtime/state/groups";
+import { createGroupEnvironmentAtoms, fullGroupLists } from "@weave/client-runtime/state/groups";
 import { createEnvironmentRpcSubscriptionAtomFamily } from "@weave/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -22,6 +22,7 @@ export const groupEnvironment = createGroupEnvironmentAtoms(connectionAtomRuntim
 const groupsLive = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "environment-groups",
   tag: WS_METHODS.groupsSubscribe,
+  transform: fullGroupLists,
   idleTtlMs: 0,
 });
 

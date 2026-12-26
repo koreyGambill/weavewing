@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
+import { fullGroupLists } from "@weave/client-runtime/state/groups";
 import {
   createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
@@ -25,6 +26,7 @@ import { environmentShell } from "./shell";
 const groupProjectionLive = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
   label: "mobile:groups:projection",
   tag: WS_METHODS.groupsSubscribe,
+  transform: fullGroupLists,
   idleTtlMs: 0,
 });
 

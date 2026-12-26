@@ -25,7 +25,8 @@ import {
   GroupId,
   GroupOpenGoals,
   GroupImportInput,
-  GroupProjection,
+  GroupStreamItem,
+  GroupSubscribeInput,
 } from "./groups.ts";
 import { GoalLanes } from "./goalLanes.ts";
 import { XwingRestoreResult } from "./xwingOperations.ts";
@@ -2212,8 +2213,8 @@ const WsGroupsGoalLanesRpc = Rpc.make(WS_METHODS.groupsGoalLanes, {
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
 const WsGroupsSubscribeRpc = Rpc.make(WS_METHODS.groupsSubscribe, {
-  payload: Schema.Struct({}),
-  success: GroupProjection,
+  payload: GroupSubscribeInput,
+  success: GroupStreamItem,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
   stream: true,
 });

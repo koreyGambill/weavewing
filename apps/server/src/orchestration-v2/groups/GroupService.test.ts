@@ -26,13 +26,16 @@ import {
   type GoalEvidenceReport,
   type GroupCommand,
   type GroupMembershipActor,
+  GroupProjection as GroupProjectionSchema,
   type GroupProjection,
+  type GroupStreamItem,
   type GroupThreadSource,
   GoalReviewId,
   Group,
   type GoalReviewAnswer,
   type GoalResultFile,
 } from "@weave/contracts";
+import { applyGroupItem } from "@weave/shared/groupChanges";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -4797,5 +4800,294 @@ it.effect("stores and sends of a look only what it changed", () =>
       WHERE event_type = 'goal.checking'
     `;
     assert.equal(listed.length, 0);
+  }).pipe(Effect.provide(layer)),
+);
+
+/** Says for every field how a change of it reaches a client that holds the list. */
+const arrives = {
+  /** In the row, and every event that changes the row names it. */
+  group: {
+    id: "row",
+    name: "row",
+    parentId: "row",
+    homeProject: "row",
+    kind: "row",
+    order: "row",
+    purpose: "row",
+    notes: "row",
+    notesEditedAt: "row",
+    status: "row",
+    statusChangedAt: "row",
+    userResumedAt: "row",
+    statusReason: "row",
+    waitsForGoalId: "row",
+    waitId: "row",
+    leadThread: "row",
+    briefRef: "row",
+    decisions: "row",
+    checks: "row",
+    sourceCheckSnapshots: "row",
+    documentLinks: "row",
+    documentLinkRevision: "row",
+    trackerLinks: "row",
+    reportedSequence: "row, with the goal under evidence",
+    reportedAt: "row, with the goal under evidence",
+    openReviews: "row, with the goal under review",
+    keepChecking: "row, with the goal under checking",
+    confirmed: "row",
+    createdAt: "row",
+    updatedAt: "row",
+  } satisfies Record<keyof Group, string>,
+  membership: {
+    id: "row",
+    groupId: "row",
+    thread: "row, only its id: its title and status come with the thread list",
+    relation: "row",
+    watch: "row",
+    order: "row",
+    addedBy: "row",
+    createdAt: "row",
+    updatedAt: "row",
+  } satisfies Record<keyof GroupMembership, string>,
+  list: {
+    sequence: "every message",
+    groups: "changed and removed rows",
+    memberships: "changed and removed rows",
+  } satisfies Record<keyof GroupProjection, string>,
+};
+
+it("decides for every field of the arcs and goals how its change arrives", () => {
+  const names = (fields: object) => Object.keys(fields).toSorted();
+  assert.deepEqual(names(arrives.group), names(Group.fields));
+  assert.deepEqual(names(arrives.membership), names(GroupMembership.fields));
+  assert.deepEqual(names(arrives.list), names(GroupProjectionSchema.fields));
+});
+
+/** The same numbers on every run. */
+const numbers = (seed: number) => {
+  let state = seed;
+  return (below: number) => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return Math.floor((state / 2 ** 32) * below);
+  };
+};
+
+it.effect("a client that applies changes holds the full list after any series of them", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const threads = [parentThread, memberThread, thirdThread];
+    for (const thread of threads) yield* createThread(thread);
+    const worker = yield* OrchestrationEffectWorkerV2;
+    yield* worker.drain();
+    const service = yield* groupsAsUser;
+    const next = numbers(7);
+    const pick = <A>(from: ReadonlyArray<A>) => from[next(from.length)]!;
+    let serial = 0;
+    const id = () => `00000000-0000-4000-9000-${String(++serial).padStart(12, "0")}`;
+
+    const live = yield* Queue.unbounded<GroupStreamItem>();
+    yield* service.subscribeChanges(undefined).pipe(
+      Stream.runForEach((item) => Queue.offer(live, item)),
+      Effect.forkScoped,
+    );
+    let held = applyGroupItem(null, yield* Queue.take(live))!;
+    let kinds = 0;
+    // Ones that came back after some time away, each from another point.
+    const away: Array<GroupProjection> = [held];
+
+    const step = Effect.fn("groupTest.randomStep")(function* () {
+      const list = yield* service.list();
+      const arcs = list.groups.filter(({ kind }) => kind === "initiative");
+      const goals = list.groups.filter(({ kind }) => kind === "goal");
+      const command = (commands: ReadonlyArray<GroupCommand>, actor?: GroupMembershipActor) =>
+        service.dispatch({ commandId: CommandId.make(id()), commands }, actor);
+      const newArc = (): GroupCommand => ({
+        type: "group.create",
+        groupId: GroupId.make(id()),
+        homeProjectId: projectId,
+        kind: "initiative",
+        name: `Arc ${serial}`,
+      });
+      if (arcs.length < 2) return yield* command([newArc(), newArc()]);
+      const newGoal = (): GroupCommand => ({
+        type: "group.create",
+        groupId: GroupId.make(id()),
+        kind: "goal",
+        name: `Goal ${serial}`,
+        parentId: pick(arcs).id,
+      });
+      if (goals.length < 3) return yield* command([newGoal(), newGoal()]);
+      const goal = pick(goals);
+      const target = { groupId: goal.id };
+      const member = pick(list.memberships.length === 0 ? [undefined] : list.memberships);
+      const other = pick(goals);
+      switch (next(16)) {
+        case 0:
+          return yield* command([newGoal()]);
+        case 1:
+          return yield* command([{ type: "group.rename", ...target, name: `Renamed ${serial}` }]);
+        case 2:
+          return yield* command([{ type: "group.move", ...target, parentId: pick(arcs).id }]);
+        case 3:
+          return yield* command([{ type: "group.delete", groupId: pick([goal, pick(arcs)]).id }]);
+        case 4:
+          return yield* command([
+            { type: "group.add-evidence", ...target, report: { kind: "other", summary: "Done" } },
+          ]);
+        case 5:
+          yield* command([{ type: "membership.add", ...target, threadId: parentThread }]);
+          return yield* command(
+            [
+              {
+                type: "group.offer-review",
+                ...target,
+                reviewId: GoalReviewId.make(id()),
+                offer: { question: "Is it clear?" },
+              },
+            ],
+            { kind: "thread", environmentId, threadId: parentThread },
+          );
+        case 6:
+          return yield* command([
+            { type: "group.set-status", ...target, status: pick(["done", "active"] as const) },
+          ]);
+        case 7:
+          yield* command([{ type: "group.set-status", ...target, status: "done" }]);
+          return yield* command([
+            { type: "group.keep-checking", ...target, ...checking, until: "1970-01-08" },
+          ]);
+        case 8:
+          return yield* command([{ type: "group.stop-checking", ...target }]);
+        case 9:
+          return yield* command([{ type: "group.confirm", ...target }]);
+        case 10:
+          return yield* command([
+            { type: "membership.add", ...target, threadId: pick(threads) },
+            { type: "group.set-notes", groupId: other.id, notes: `Notes ${serial}` },
+          ]);
+        case 11: {
+          const thread = ThreadId.make(`group-random-${id()}`);
+          threads.push(thread);
+          return yield* createThread(thread, projectId, {
+            groupId: goal.id,
+          });
+        }
+        case 12:
+          if (member === undefined) return;
+          return yield* command([
+            {
+              type: "membership.remove",
+              groupId: member.groupId,
+              threadId: member.thread.threadId,
+            },
+          ]);
+        case 13:
+          if (member === undefined) return;
+          return yield* command([
+            {
+              type: "membership.move",
+              groupId: member.groupId,
+              threadId: member.thread.threadId,
+              toGroupId: goal.id,
+            },
+          ]);
+        case 14: {
+          const lead = { groupId: pick(arcs).id, threadId: pick(threads) };
+          return yield* command([
+            { type: "membership.add", ...lead },
+            { type: "group.set-lead", ...lead },
+          ]);
+        }
+        // One transaction creates a goal, fills it and deletes another one.
+        default: {
+          const created = newGoal();
+          return yield* command([
+            created,
+            { type: "membership.add", groupId: created.groupId, threadId: pick(threads) },
+            { type: "group.move", ...target, parentId: pick(arcs).id },
+            { type: "group.delete", groupId: other.id },
+          ]);
+        }
+      }
+    });
+
+    const committed = { steps: 0, refused: 0 };
+    for (let turn = 0; turn < 300; turn++) {
+      const exit = yield* Effect.exit(step());
+      if (Exit.isSuccess(exit)) committed.steps++;
+      else committed.refused++;
+      const full = yield* service.list();
+      while (held.sequence < full.sequence) {
+        const item = yield* Queue.take(live);
+        if ("kind" in item) kinds++;
+        held = applyGroupItem(held, item)!;
+      }
+      assert.deepEqual(held, full, `after step ${turn}`);
+      if (turn % 20 === 0) away.push(held);
+    }
+    const full = yield* service.list();
+    for (const before of away) {
+      const [item] = yield* service
+        .subscribeChanges(before.sequence)
+        .pipe(Stream.take(1), Stream.runCollect);
+      assert.isTrue("kind" in item!, "changes, not the list");
+      assert.deepEqual(applyGroupItem(before, item!), full, `away since ${before.sequence}`);
+    }
+    // The series is worth something only if most of it was accepted and arrived as changes.
+    assert.isAbove(committed.steps, 200);
+    assert.equal(kinds > 200, true);
+    const sql = yield* SqlClient.SqlClient;
+    const events = yield* sql<{ type: string }>`
+      SELECT DISTINCT event_type AS type FROM orchestration_group_events ORDER BY 1`;
+    assert.includeMembers(
+      events.map(({ type }) => type),
+      ["goal.checking", "goal.review", "groups.dispatched", "memberships.inherited"],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("sends the full list when the changes cannot continue what the client holds", () =>
+  Effect.gen(function* () {
+    yield* createProject(projectId);
+    const service = yield* groupsAsUser;
+    const sql = yield* SqlClient.SqlClient;
+    const rename = (n: number) =>
+      service.dispatch({
+        commandId: CommandId.make(`rename-${n}`),
+        commands: [{ type: "group.rename", groupId: first, name: `Name ${n}` }],
+      });
+    yield* service.dispatch({
+      commandId: CommandId.make("create"),
+      commands: [createGroup(first)],
+    });
+    yield* rename(1);
+    yield* rename(2);
+    const full = yield* service.list();
+    const answer = (after: number | undefined) =>
+      service.subscribeChanges(after).pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.map(([item]) => item),
+      );
+    const nothing = { groups: [], memberships: [], removedGroupIds: [], removedMembershipIds: [] };
+    assert.deepEqual(yield* answer(full.sequence), {
+      kind: "changes",
+      afterSequence: full.sequence,
+      sequence: full.sequence,
+      ...nothing,
+    });
+    assert.isTrue("kind" in (yield* answer(1))!);
+    assert.deepEqual(yield* answer(undefined), full);
+    // Ahead of the server, as after its database was restored.
+    assert.deepEqual(yield* answer(full.sequence + 1), full);
+    // An event between them is gone.
+    yield* sql`DELETE FROM orchestration_group_events WHERE sequence = 2`;
+    assert.deepEqual(yield* answer(1), full);
+    assert.isNull(
+      applyGroupItem(
+        { ...full, sequence: 1 },
+        { kind: "changes", afterSequence: 2, sequence: 3, ...nothing },
+      ),
+    );
   }).pipe(Effect.provide(layer)),
 );
