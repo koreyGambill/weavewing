@@ -2,11 +2,11 @@ import { resolveUserMessagePresentation } from "@weave/client-runtime/user-messa
 import {
   composerAnsweredQuestionIds,
   questionCorrectionChains,
+  submittedCorrectionRef,
 } from "@weave/client-runtime/state/thread-questions";
 import {
   isWaitingItemState,
   type ArtifactAnswerContextRecord,
-  type QuestionCorrectionChain,
   type ThreadQuestion,
   type WaitingItemSummary,
 } from "@weave/contracts";
@@ -126,24 +126,6 @@ export function localQuestionAnswers(
   if (records.length === 0) return records;
   const { attribution, sender } = resolveUserMessagePresentation(message);
   return attribution === null && !sender ? records : [];
-}
-
-export function submittedCorrectionRef(
-  record: ArtifactAnswerContextRecord,
-  messageId: string,
-  corrections: ReadonlyMap<string, QuestionCorrectionChain>,
-): string | undefined {
-  const chain = corrections.get(record.questionId);
-  if (
-    chain &&
-    [chain.latest, ...chain.prior].some(
-      (question) =>
-        question.id === record.questionId &&
-        question.prompt === record.question &&
-        question.sentInMessageId === messageId,
-    )
-  )
-    return chain.prior[0]?.id;
 }
 
 export function submittedCorrectionRefs(

@@ -75,6 +75,18 @@ describe("withComposerQuestionRecords", () => {
     expect(composerQuestionRecords(next.context)[0]?.choice).toBe("Redis");
   });
 
+  it("relabels a staged correction in the message without moving its reference", () => {
+    const record = answerOf({ id: "Q2" });
+    const renamed = { ...record, label: "Q1: Which database should the cache use?" };
+    const draft = {
+      text: `Before ${formatComposerContextReference(record)} after`,
+      context: { version: 1 as const, records: [record] },
+    };
+    const next = withComposerQuestionRecords(draft, [renamed])!;
+    expect(next.text).toBe(`Before ${formatComposerContextReference(renamed)} after`);
+    expect(composerQuestionChipId(next.text, next.context)).toBe("Q2");
+  });
+
   it("removes a record's reference and the space beside it", () => {
     const record = answerOf();
     const draft = {

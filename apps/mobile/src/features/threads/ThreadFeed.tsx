@@ -32,6 +32,7 @@ import { collectUnrenderedPlacedSideChats, hasVisibleMessageContent } from "./in
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { DecisionCard } from "./decisions/DecisionCard";
 import { ThreadQuestionChatRows } from "./questions/ThreadQuestionChatRows";
+import { questionIndex } from "./questions/questionIndex";
 import { ThreadTaskChatRows } from "./tasks/ThreadTaskChatRows";
 import { useThreadQuestionsWorkspace, useWaitingCardsEnabled } from "../../state/thread-questions";
 import { useTrackedAnswers } from "../../state/tracked-answers";
@@ -58,6 +59,12 @@ import {
   resolveUserMessagePresentation,
 } from "@weave/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@weave/client-runtime/state/thread-workflows";
+import {
+  composerAnsweredQuestionIds,
+  isThreadQuestionRecord,
+  submittedCorrectionRef,
+  threadQuestionAnswerLabel,
+} from "@weave/client-runtime/state/thread-questions";
 import type { ThreadCheckpointSummary } from "@weave/client-runtime/state/thread-checkpoints";
 import { formatDiffCount } from "@weave/client-runtime/diff-count";
 import type { WorkflowOpening } from "@weave/client-runtime/state/subagentRuntime";
@@ -3008,17 +3015,46 @@ function UserMessageContent(props: UserMessageContentProps) {
     props.linkHandlers,
   );
   const liveText = useLiveThreadLinkLabels(props.text, props.environmentId);
-  const threadIcons = useThreadChipIcons(props.environmentId, liveText, props.context?.records);
+  const messageThread = props.sentMessage.threadRef;
+  const hasLocalAnswer = props.context?.records.some(
+    (record) =>
+      record.kind === "artifact-answer" &&
+      "questionId" in record &&
+      composerAnsweredQuestionIds(messageThread.threadId, [record]).length > 0,
+  );
+  const { workspace } = useThreadQuestionsWorkspace(hasLocalAnswer ? messageThread : null);
+  const corrections = workspace ? questionIndex(workspace.questions).corrections : undefined;
+  const context =
+    props.context && corrections && corrections.size > 0
+      ? {
+          ...props.context,
+          records: props.context.records.map((record) => {
+            if (
+              record.kind !== "artifact-answer" ||
+              !("questionId" in record) ||
+              composerAnsweredQuestionIds(messageThread.threadId, [record]).length === 0
+            )
+              return record;
+            const ref = submittedCorrectionRef(record, props.sentMessage.messageId, corrections);
+            return ref === undefined
+              ? record
+              : { ...record, label: threadQuestionAnswerLabel(record.question, ref) };
+          }),
+        }
+      : props.context;
+  const threadIcons = useThreadChipIcons(props.environmentId, liveText, context?.records);
   const text = replaceComposerContextReferences(liveText, (ref) => {
-    const available = props.context?.records.some((record) => record.contextId === ref.contextId);
-    return `[${ref.label}${available ? "" : " (unavailable)"}](weave-context://v1/${ref.kind}/${ref.contextId})`;
+    const record = context?.records.find((entry) => entry.contextId === ref.contextId);
+    const label =
+      record?.kind === "artifact-answer" && "questionId" in record && isThreadQuestionRecord(record)
+        ? record.label
+        : ref.label;
+    return `[${label}${record ? "" : " (unavailable)"}](weave-context://v1/${ref.kind}/${ref.contextId})`;
   });
   const onLinkPress = (href: string) => {
     const reference = parseComposerContextHref(href);
     if (!reference) return props.linkHandlers.onLinkPress?.(href);
-    const record = props.context?.records.find(
-      (record) => record.contextId === reference.contextId,
-    );
+    const record = context?.records.find((record) => record.contextId === reference.contextId);
     if (openRecord(record)) return;
     setSelected({ contextId: reference.contextId, label: record?.label ?? "Context unavailable" });
   };
@@ -3026,6 +3062,7 @@ function UserMessageContent(props: UserMessageContentProps) {
     <>
       <UserMessageMarkdownContent
         {...props}
+        context={context}
         text={text}
         linkHandlers={{
           ...props.linkHandlers,
@@ -3033,9 +3070,7 @@ function UserMessageContent(props: UserMessageContentProps) {
           fileContextMenu: (href) => {
             const reference = parseComposerContextHref(href);
             if (!reference) return props.linkHandlers.fileContextMenu(href);
-            const record = props.context?.records.find(
-              (item) => item.contextId === reference.contextId,
-            );
+            const record = context?.records.find((item) => item.contextId === reference.contextId);
             return {
               title: record?.label ?? "Context unavailable",
               actions: [
@@ -3048,9 +3083,7 @@ function UserMessageContent(props: UserMessageContentProps) {
             const reference = parseComposerContextHref(href);
             if (!reference) return props.linkHandlers.onFileContextMenuAction(href, actionId);
             if (actionId === "open-context") return onLinkPress(href);
-            const record = props.context?.records.find(
-              (item) => item.contextId === reference.contextId,
-            );
+            const record = context?.records.find((item) => item.contextId === reference.contextId);
             if (actionId === "copy-context" && record) {
               void writeComposerContextClipboard(
                 formatComposerContextReference({
@@ -3071,7 +3104,7 @@ function UserMessageContent(props: UserMessageContentProps) {
           },
           linkCustomization: (href) =>
             withChipIcon(
-              enrichedContextLinkCustomization(href, props.context?.records ?? []) ??
+              enrichedContextLinkCustomization(href, context?.records ?? []) ??
                 props.linkHandlers.linkCustomization?.(href),
               threadIcons.get(href),
             ),
@@ -3081,8 +3114,8 @@ function UserMessageContent(props: UserMessageContentProps) {
         <ComposerContextSheet
           label={selected.label}
           environmentId={props.environmentId}
-          records={props.context?.records}
-          record={props.context?.records.find((record) => record.contextId === selected.contextId)}
+          records={context?.records}
+          record={context?.records.find((record) => record.contextId === selected.contextId)}
           sentMessage={props.sentMessage}
           onClose={() => setSelected(null)}
         />
