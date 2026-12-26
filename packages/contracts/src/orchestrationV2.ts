@@ -186,7 +186,15 @@ export const TurnOrigin = Schema.Union([
     /** Set when an agent or a program wrote the task, not the user. Older servers leave it out. */
     writtenBy: Schema.optionalKey(Schema.Literal("agent")),
   }),
-  Schema.Struct({ kind: Schema.Literal("wake"), detail: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("wake"),
+    detail: Schema.String,
+    /**
+     * The thread whose end the wake waited for, which `detail` names only by its title. Absent for
+     * other wakes and from older servers.
+     */
+    threadId: Schema.optionalKey(ThreadId),
+  }),
   Schema.Struct({ kind: Schema.Literal("system"), event: Schema.String }),
 ]);
 export type TurnOrigin = typeof TurnOrigin.Type;
@@ -540,6 +548,9 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   activeSteeringDuringCompaction: Schema.optional(Schema.Boolean),
   supportsSteeringByInterruptRestart: Schema.Boolean,
   supportsQueuedMessages: Schema.Boolean,
+  // A new turn can first show output of work that ran before its prompt, so output does not prove
+  // that the agent read the prompt.
+  replaysEarlierOutput: Schema.optional(Schema.Boolean),
   terminalStatusQuality: Schema.Literals(["strong", "weak", "none"]),
 });
 export type OrchestrationV2TurnCapabilities = typeof OrchestrationV2TurnCapabilities.Type;
@@ -1058,6 +1069,11 @@ export type OrchestrationV2DelegatedCompletionTaskDeliveryState =
 export const OrchestrationV2DelegatedCompletionTaskDelivery = Schema.Struct({
   state: OrchestrationV2DelegatedCompletionTaskDeliveryState,
   observedByRunId: Schema.NullOr(RunId),
+  /**
+   * With `pending`: the run that was to bring the report failed or was stopped before its agent did
+   * anything. The report stays open, but no wake is on its way, so nothing may wait for one.
+   */
+  startFailed: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2DelegatedCompletionTaskDelivery =
   typeof OrchestrationV2DelegatedCompletionTaskDelivery.Type;
@@ -1170,6 +1186,8 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The provider finished and the turn-end checkpoint is still being captured. */
   checkpointPending: Schema.optionalKey(Schema.Literal(true)),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
+  /** The run whose agent rewound its context, which this one goes on with: the two are one turn. */
+  contextRewindOfRunId: Schema.optional(RunId),
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
@@ -2869,6 +2887,39 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
 
+/**
+ * What clients read of a node: which attempt an item belongs to, the request it waits on, and how a
+ * helper's turn stands. A type of its own, so that reading anything else does not compile.
+ */
+export const OrchestrationV2CompactNode = Schema.Struct({
+  id: NodeId,
+  runId: OrchestrationV2ExecutionNode.fields.runId,
+  parentNodeId: OrchestrationV2ExecutionNode.fields.parentNodeId,
+  rootNodeId: NodeId,
+  kind: OrchestrationV2ExecutionNode.fields.kind,
+  status: OrchestrationV2ExecutionNode.fields.status,
+  /** Absent without a request. */
+  runtimeRequestId: Schema.optionalKey(OrchestrationV2ExecutionNode.fields.runtimeRequestId),
+  /** Both only on root turns. */
+  startedAt: Schema.optionalKey(OrchestrationV2ExecutionNode.fields.startedAt),
+  completedAt: Schema.optionalKey(OrchestrationV2ExecutionNode.fields.completedAt),
+});
+export type OrchestrationV2CompactNode = typeof OrchestrationV2CompactNode.Type;
+
+/** A thread as clients hold it. The server's full one is assignable to it. */
+export type OrchestrationV2ClientThreadProjection = Omit<
+  OrchestrationV2ThreadProjection,
+  "nodes"
+> & {
+  readonly nodes: ReadonlyArray<OrchestrationV2CompactNode>;
+};
+
+/** On the wire, `compactNodes` replaces `nodes`, which is empty then, for clients that opted in. */
+const OrchestrationV2WireThreadProjection = OrchestrationV2ThreadProjection.mapFields((fields) => ({
+  ...fields,
+  compactNodes: Schema.optionalKey(Schema.Array(OrchestrationV2CompactNode)),
+}));
+
 export const OrchestrationV2ThreadTranscript = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
@@ -2891,6 +2942,13 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   blocking: Schema.optional(Schema.Boolean),
   /** Secret and link cards: only the user can answer them, never a coordinating agent. */
   userOnly: Schema.optional(Schema.Boolean),
+  /**
+   * What it asks, in one short line: an approval's purpose, or else its command, or the first
+   * question. Absent for secret and link cards, when nothing was given and from older servers.
+   */
+  action: Schema.optional(Schema.String),
+  /** The questions it asks beyond the first; absent when there are none. */
+  moreQuestions: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;
@@ -3280,6 +3338,12 @@ export const OrchestrationV2ExecutionNodeJson = OrchestrationV2ExecutionNode.map
   }),
 );
 export type OrchestrationV2ExecutionNodeJson = typeof OrchestrationV2ExecutionNodeJson.Type;
+
+export const OrchestrationV2CompactNodeJson = OrchestrationV2CompactNode.mapFields((fields) => ({
+  ...fields,
+  startedAt: Schema.optionalKey(OrchestrationV2ExecutionNodeJson.fields.startedAt),
+  completedAt: Schema.optionalKey(OrchestrationV2ExecutionNodeJson.fields.completedAt),
+}));
 
 export const OrchestrationV2SubagentJson = OrchestrationV2Subagent.mapFields((fields) => ({
   ...fields,
@@ -5273,6 +5337,8 @@ const handoffGroup = Group.mapFields(
     statusReason,
     member: Schema.Boolean,
     purpose: Group.fields.purpose,
+    /** The user cleared its plan, so agents there may not plan it again on their own. */
+    planCleared: Schema.optionalKey(Schema.Literal(true)),
     sourceChecks: Group.fields.checks,
     sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
     decisions: Schema.Array(
@@ -5762,6 +5828,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),
   acceptCompactIds: Schema.optionalKey(Schema.Boolean),
+  /** Nodes come as `compactNodes`, with the fields that clients read. */
+  acceptCompactNodes: Schema.optionalKey(Schema.Boolean),
   acceptTrackedAnswers: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
@@ -5781,12 +5849,17 @@ export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
   latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
 });
 export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDetailSnapshot.Type;
+/** The same as clients hold and save it. */
+export type OrchestrationV2ClientThreadDetailSnapshot = Omit<
+  OrchestrationV2ThreadDetailSnapshot,
+  "projection"
+> & { readonly projection: OrchestrationV2ClientThreadProjection };
 
 /** Keep historyCursor opaque; resume events with afterSequence = snapshotSequence. */
 export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
   Schema.Struct({
     snapshotSequence: NonNegativeInt,
-    projection: OrchestrationV2ThreadProjection,
+    projection: OrchestrationV2WireThreadProjection,
     historyCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
     latestLocalTurnOrdinal: Schema.NullOr(NonNegativeInt),
@@ -5873,7 +5946,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
     Schema.Struct({
       kind: Schema.Literal("snapshot"),
       snapshotSequence: NonNegativeInt,
-      projection: OrchestrationV2ThreadProjection,
+      projection: OrchestrationV2WireThreadProjection,
       historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
       hasMoreHistory: Schema.optionalKey(Schema.Boolean),
       latestLocalTurnOrdinal: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),

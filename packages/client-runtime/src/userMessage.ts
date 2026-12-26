@@ -207,7 +207,7 @@ function senderOriginLabel(
         name: origin.title || "Agent",
       };
     case "scheduled-task":
-      return { label: "Scheduled task", name: origin.title };
+      return { label: "Automation", name: origin.title };
     case "wake": {
       const label = "Agent's own wake";
       return origin.detail ? { label, name: origin.detail } : { label };

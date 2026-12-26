@@ -73,7 +73,7 @@ export function GitCommitSheet(_props: GitCommitSheetProps) {
           accessibilityLabel="Cancel commit"
         />
       }
-      keyboardShouldPersistTaps="handled"
+      keyboardShouldPersistTaps="always"
       keyboardDismissMode="on-drag"
       automaticallyAdjustKeyboardInsets
       contentContainerClassName="px-5 pt-4 gap-5"

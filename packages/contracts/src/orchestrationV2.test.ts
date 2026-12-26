@@ -883,6 +883,12 @@ describe("older client payloads", () => {
     expect(
       decodeDispatchCommand({ ...olderPayload, origin: { kind: "wake", detail: "check" } }),
     ).toMatchObject({ origin: { kind: "wake", detail: "check" } });
+    expect(
+      decodeDispatchCommand({
+        ...olderPayload,
+        origin: { kind: "wake", detail: "check", threadId: "thread:awaited" },
+      }),
+    ).toMatchObject({ origin: { kind: "wake", detail: "check", threadId: "thread:awaited" } });
   });
 
   it("accepts archive requests and reserves transfer receipts for the server", () => {

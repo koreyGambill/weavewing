@@ -4,7 +4,7 @@ import {
   OUTSIDE_PROGRAM_EVENT,
   type TurnOrigin,
 } from "@weave/contracts";
-import { numberedTurnOrigins } from "@weave/shared/messageReactions";
+import { isRestartNotice, numberedTurnOrigins } from "@weave/shared/messageReactions";
 import { blockQuote, quotedAttribute } from "./quotedText.ts";
 
 export type SentMessage = Pick<
@@ -101,25 +101,27 @@ export function helperReportsText(
   return `${lead}\n\n${reports}`;
 }
 
-/** Bounds a parent title, which another agent chose, so it cannot crowd the message it labels. */
-const PARENT_TITLE_MAX_LENGTH = 120;
+const NAMED_TITLE_MAX_LENGTH = 120;
 
-function boundedTitle(title: string): string {
+/** Bounds a title another agent chose, so it cannot crowd the message it labels. */
+export function boundedTitle(title: string): string {
   const characters = Array.from(title);
-  return characters.length <= PARENT_TITLE_MAX_LENGTH
+  return characters.length <= NAMED_TITLE_MAX_LENGTH
     ? title
-    : `${characters.slice(0, PARENT_TITLE_MAX_LENGTH - 1).join("")}…`;
+    : `${characters.slice(0, NAMED_TITLE_MAX_LENGTH - 1).join("")}…`;
 }
 
 export function renderTurnOriginText(
   origin: TurnOrigin,
   text: string,
   receivingEnvironmentId: EnvironmentId | null,
-  index = 1,
+  /** Null where the number would be uncertain, so the message is shown without one. */
+  index: number | null = 1,
   /** The message opens its thread, so an agent that sent it gives the thread its task. */
   opensThread = false,
 ): string {
-  if (numberedTurnOrigins([{ origin, text }]).length === 0) return text;
+  const numbered = numberedTurnOrigins([{ origin, text }]).length > 0;
+  if (!numbered && !isRestartNotice(origin)) return text;
   const event =
     origin.kind === "thread"
       ? origin.event === "message"
@@ -141,11 +143,11 @@ export function renderTurnOriginText(
   const sender = origin.kind === "thread" || origin.kind === "subagent" ? origin : undefined;
   const parent = origin.kind === "thread" ? origin.parent : undefined;
   const attributes = {
-    n: String(index),
+    n: numbered && index !== null ? String(index) : undefined,
     from: origin.kind,
     event,
     title,
-    thread: sender?.threadId,
+    thread: origin.kind === "wake" ? origin.threadId : sender?.threadId,
     environment:
       sender?.environmentId === receivingEnvironmentId ? undefined : sender?.environmentId,
     reply: origin.kind === "thread" ? origin.reply : undefined,

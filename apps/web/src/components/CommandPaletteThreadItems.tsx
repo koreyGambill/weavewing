@@ -15,6 +15,7 @@ import {
 import type { EnvironmentId, ThreadId } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
+import { RotateCwIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
 
 import {
@@ -36,7 +37,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { SidebarThreadSummary } from "../types";
-import { buildThreadActionItems } from "./CommandPalette.logic";
+import { buildThreadActionItems, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
 import { ThreadGlyph } from "./ThreadGlyph";
@@ -190,6 +191,19 @@ function useThreadItems(
   return { threadItems, itemByValue };
 }
 
+/** A row, so the arrow keys and Enter reach it: Tab switches tabs in the search dialog. */
+function buildRetrySearchItem(retry: () => void): CommandPaletteActionItem {
+  return {
+    kind: "action",
+    value: "thread-search:retry",
+    title: "Could not search all messages. Retry",
+    searchTerms: [],
+    icon: <RotateCwIcon className="size-4 text-muted-foreground" />,
+    keepOpen: true,
+    run: async () => retry(),
+  };
+}
+
 /** Matches thread titles locally and retrieves matching messages from connected environments. */
 export function useCommandPaletteThreadItems(input: {
   readonly activeThread: ActiveThread | null;
@@ -299,5 +313,6 @@ export function useCommandPaletteThreadItems(input: {
     threadMessageItems,
     now,
     isSearchPending: messageSearch.isPending,
+    retrySearchItem: messageSearch.failed ? buildRetrySearchItem(messageSearch.retry) : null,
   };
 }

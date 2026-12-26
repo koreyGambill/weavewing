@@ -2,7 +2,7 @@ import DocumentPages, { sanitizeDocumentHtml } from "./DocumentPages";
 import { act, render, stubGlobal, type Screen } from "../../../test/render";
 import { EnvironmentId, ThreadId } from "@weave/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { commands, page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 // Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
@@ -1338,6 +1338,38 @@ describe("document output sanitization", () => {
     expect(doc.images[0]!.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
     expect(doc.querySelector("script,style,iframe,a,[onerror]")).toBeNull();
     expect(html).not.toContain("https://");
+  });
+
+  it.each([true, false])("loads nothing from the network, with markup %s", async (markup) => {
+    const port = await commands.openLocalListener();
+    const at = `http://127.0.0.1:${port}`;
+    await using screen = await render(
+      <DocumentPages
+        name="Untrusted"
+        markup={markup}
+        maxHeight={320}
+        html={`<link rel="stylesheet" href="${at}/sheet">
+          <style>@import url(${at}/import);p{background:url(${at}/background)}</style>
+          <p style="background-image:url(${at}/inline)">Shown</p>
+          <video src="${at}/video" poster="${at}/poster" autoplay preload="auto"></video>
+          <video preload="auto"><source src="${at}/video-source"></video>
+          <audio src="${at}/audio" autoplay preload="auto"></audio>
+          <img src="${at}/image"><img src="data:image/png,x" srcset="${at}/image-set 2x">
+          <picture><source srcset="${at}/picture"><img src="data:image/png,x"></picture>
+          <input type="image" src="${at}/input"><table background="${at}/table"></table>
+          <svg width="9" height="9"><image href="${at}/svg-image" width="9" height="9"/>
+            <image xlink:href="${at}/svg-xlink" width="9" height="9"/>
+            <filter id="f"><feImage href="${at}/svg-filter"/></filter>
+            <use href="${at}/svg-use#x"/><rect width="9" height="9" filter="url(#f)"/></svg>`}
+      />,
+    );
+    const frame = screen.container.querySelector("iframe")!;
+    await vi.waitFor(() =>
+      expect(frame.contentDocument?.querySelector("p")?.textContent).toBe("Shown"),
+    );
+    // The listener does hear this page, so its silence about the document means something.
+    await fetch(`${at}/control`);
+    expect(await commands.closeLocalListener()).toEqual(["GET /control HTTP/1.1"]);
   });
 });
 it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {

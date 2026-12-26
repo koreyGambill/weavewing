@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import {
   CommandId,
   DEFAULT_MODEL,
@@ -12,15 +12,17 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
-  type GroupCommand,
+  TurnItemId,
   type GroupMembershipActor,
 } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
@@ -39,12 +41,13 @@ import { EventSinkV2 } from "../EventSink.ts";
 import * as ProjectStore from "../ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import { makeTestAdapter, type CapturedTurn } from "../testkit/ScriptedSwitchAdapter.ts";
 import * as ThreadManagement from "../ThreadManagementService.ts";
 import * as GoalLookRunner from "./GoalLookRunner.ts";
 import { goalLookThreadId } from "./goalLookThread.ts";
 import * as Groups from "./GroupService.ts";
 import { claimCheckingNews, readOwedCheckingNews } from "./GroupStore.ts";
-import { groupsAsUser } from "./GroupService.testkit.ts";
+import { groupsAsUser, type TestGroupCommand } from "./GroupService.testkit.ts";
 
 const MINUTE = 60_000;
 const instanceId = ProviderInstanceId.make("codex");
@@ -54,6 +57,7 @@ const arcId = GroupId.make("00000000-0000-4000-8000-000000000001");
 const goalId = GroupId.make("00000000-0000-4000-8000-000000000002");
 /** No look needs an agent in these tests, but one that is not awaited must not even open it. */
 let sessionsOpened = 0;
+let codexEnabled = true;
 /** The models Codex lists for the account. */
 let catalog: { readonly slug: string; readonly isDefault?: boolean }[] = [];
 const adapter = {
@@ -70,7 +74,7 @@ const adapter = {
 
 /** The server's data is in `<root>/home/.weave`, the project in `<root>/home/project`. */
 let whileStarting: Effect.Effect<void> = Effect.void;
-const makeLayer = (root: string) => {
+const makeLayer = (root: string, agent?: ProviderAdapter.ProviderAdapterV2["Service"]) => {
   const database = SqlitePersistence.layerMemory;
   const settings = ServerSettings.layerTest();
   const base = Layer.mergeAll(
@@ -84,20 +88,26 @@ const makeLayer = (root: string) => {
     Layer.mock(TicketTracker)({}),
     Layer.mock(ProviderInstanceRegistry)({
       listInstances: Effect.suspend(() => whileStarting).pipe(
-        Effect.as([
-          {
-            instanceId,
-            driverKind: ProviderDriverKind.make("codex"),
-            enabled: true,
-            snapshot: { getSnapshot: Effect.sync(() => ({ models: catalog })) },
-          },
-        ] as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>),
+        Effect.map(
+          () =>
+            [
+              {
+                instanceId,
+                driverKind: ProviderDriverKind.make("codex"),
+                enabled: codexEnabled,
+                snapshot: { getSnapshot: Effect.sync(() => ({ models: catalog })) },
+              },
+            ] as unknown as Effect.Success<ProviderInstanceRegistry["Service"]["listInstances"]>,
+        ),
       ),
     }),
   );
   const orchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "goal-looks" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    {
+      name: "goal-looks",
+      ...(agent ? { runtimePolicyOverride: { cwd: `${root}/home/project` } } : {}),
+    },
+    ProviderAdapterRegistry.layerFromAdapters([agent ?? adapter]),
     { databaseLayer: database, runEffectWorker: false },
   );
   const threads = ThreadManagement.layer.pipe(
@@ -127,7 +137,7 @@ const sweep = Effect.flatMap(GoalLookRunner.GoalLookRunner, (runner) => runner.s
 );
 
 let count = 0;
-const run = Effect.fnUntraced(function* (command: GroupCommand, actor?: GroupMembershipActor) {
+const run = Effect.fnUntraced(function* (command: TestGroupCommand, actor?: GroupMembershipActor) {
   yield* (yield* groupsAsUser).dispatch(
     { commandId: CommandId.make(`goal-looks-${++count}`), commands: [command] },
     actor,
@@ -171,7 +181,10 @@ const feed = Effect.gen(function* () {
 });
 
 /** A finished goal in a project, with the server's trace beside the other logs. */
-const inServer = <A, E, R>(body: (root: string) => Effect.Effect<A, E, R>) =>
+const inServer = <A, E, R>(
+  body: (root: string) => Effect.Effect<A, E, R>,
+  agent?: ProviderAdapter.ProviderAdapterV2["Service"],
+) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const root = yield* fs.realPath(
@@ -230,7 +243,7 @@ const inServer = <A, E, R>(body: (root: string) => Effect.Effect<A, E, R>) =>
       });
       yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
       return yield* body(root);
-    }).pipe(Effect.provide(makeLayer(root)));
+    }).pipe(Effect.provide(makeLayer(root, agent)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 it.effect("does nothing until a user keeps a goal checked", () =>
@@ -436,14 +449,14 @@ it.effect("ends the agent of a look that is over and puts its thread away", () =
       const runner = yield* GoalLookRunner.GoalLookRunner;
       yield* run(watching);
       yield* runner.sweep;
-      yield* run({ type: "group.stop-checking", groupId: goalId });
-      // It has a minute to end its turn itself.
+      // Its answer came too late, and it has a minute to end its turn itself.
+      yield* at(2, 12, 45);
       assert.equal(yield* runner.sweep, MINUTE);
       const { getThreadRecords } = yield* ThreadManagement.ThreadManagementService;
       const [look] = yield* looks;
       const running = ThreadManagement.latestActiveRun(yield* getThreadRecords(look!.id, ["runs"]));
       assert.isDefined(running);
-      yield* at(2, 12, 2);
+      yield* run({ type: "group.stop-checking", groupId: goalId });
       yield* runner.sweep;
       yield* runner.sweep;
       assert.equal((yield* looks)[0]?.archived, 1);
@@ -530,7 +543,7 @@ it.effect("the worker starts no look for a check that ended while it was prepari
       for (const end of [
         { type: "group.stop-checking", groupId: goalId },
         { type: "group.set-status", groupId: goalId, status: "active" },
-      ] satisfies GroupCommand[]) {
+      ] satisfies TestGroupCommand[]) {
         yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
         yield* run(watching);
         const services = yield* Effect.context<Groups.GroupService>();
@@ -566,7 +579,7 @@ it.effect("opens no agent for a look that nobody waits for once its start is car
         [{ type: "group.set-status", groupId: goalId, status: "active" }, agent],
         [{ type: "group.set-status", groupId: goalId, status: "dropped" }, agent],
         [{ type: "group.delete", groupId: goalId }, agent],
-      ] satisfies [GroupCommand, GroupMembershipActor?][]) {
+      ] satisfies [TestGroupCommand, GroupMembershipActor?][]) {
         const known = new Set((yield* looks).map(({ id }) => id));
         yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
         yield* run({ type: "group.stop-checking", groupId: goalId }).pipe(Effect.ignore);
@@ -582,6 +595,156 @@ it.effect("opens no agent for a look that nobody waits for once its start is car
     }),
   ),
 );
+
+const lastAnswer = Effect.gen(function* () {
+  const { pending, answers } = (yield* (yield* Groups.GroupService).goal(goalId))!.keepChecking!;
+  assert.isUndefined(pending);
+  return answers.at(-1)!;
+});
+
+it.effect("says why when the project moved after a look was queued", () =>
+  inServer((root) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const runner = yield* GoalLookRunner.GoalLookRunner;
+      sessionsOpened = 0;
+      yield* run(watching);
+      yield* runner.sweep;
+      yield* sql`UPDATE projection_projects SET workspace_root = ${`${root}/home/nightly`}`;
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.equal(sessionsOpened, 0);
+      yield* runner.sweep;
+      assert.deepInclude(yield* lastAnswer, { verdict: "unsure" });
+      assert.include((yield* lastAnswer).sentence, "another folder");
+    }).pipe(Effect.provide(GoalLookRunner.layer, { local: true })),
+  ),
+);
+
+it.effect("says at once that Codex is off, or that its agent stopped without an answer", () =>
+  inServer(() =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const runner = yield* GoalLookRunner.GoalLookRunner;
+      codexEnabled = false;
+      yield* run(watching);
+      yield* runner.sweep.pipe(Effect.ensuring(Effect.sync(() => (codexEnabled = true))));
+      assert.lengthOf(yield* looks, 0);
+      assert.include((yield* lastAnswer).sentence, "Codex is turned off");
+      for (const [status, reason] of [
+        ["failed", "stopped before it had an answer."],
+        ["completed", "ended without an answer"],
+      ] as const) {
+        yield* run({ type: "group.check-now", groupId: goalId });
+        yield* runner.sweep;
+        yield* sql`UPDATE orchestration_v2_projection_runs
+          SET status = ${status}, payload_json = json_set(payload_json, '$.status', ${status})`;
+        yield* runner.sweep;
+        assert.include((yield* lastAnswer).sentence, reason);
+      }
+      // These were all one day. After three, the user hears of it without an alarm.
+      for (const day of [3, 4]) {
+        yield* at(day, 12);
+        codexEnabled = false;
+        yield* runner.sweep.pipe(Effect.ensuring(Effect.sync(() => (codexEnabled = true))));
+        yield* runner.sweep;
+      }
+      assert.deepEqual(
+        (yield* feed).map(({ title, outcome }) => [title, outcome]),
+        [["Not sure whether “Opening is fast” still holds", "none"]],
+      );
+    }).pipe(Effect.provide(GoalLookRunner.layer, { local: true })),
+  ),
+);
+
+it.effect("names what the provider reported when its agent stopped", () =>
+  inServer(
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* GoalLookRunner.GoalLookRunner;
+        const effects = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* run(watching);
+        yield* runner.sweep;
+        // Until the last attempt, a start that failed is tried again.
+        for (let minute = 1; minute <= 10; minute++) {
+          yield* effects.drain();
+          yield* at(2, 12, minute);
+        }
+        yield* runner.sweep;
+        const { sentence } = yield* lastAnswer;
+        assert.match(sentence, /^The agent stopped before it had an answer: .*session/);
+        assert.notInclude(sentence, "signed in");
+      }).pipe(Effect.provide(GoalLookRunner.layer, { local: true })),
+    {
+      ...adapter,
+      openSession: ({ providerSessionId }) =>
+        Effect.fail(
+          new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver: adapter.driver,
+            providerSessionId,
+          }),
+        ),
+    },
+  ),
+);
+
+it.effect("ends an agent whose check was stopped as it got its task", () => {
+  let stop: Effect.Effect<void> = Effect.void;
+  const steps: string[] = [];
+  const scripted = makeTestAdapter({
+    instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    capabilities: CodexProviderCapabilitiesV2,
+    modelSelection: { instanceId, model: DEFAULT_MODEL },
+    responseByRunOrdinal: {},
+    capturedTurns: Ref.makeUnsafe<ReadonlyArray<CapturedTurn>>([]),
+    holdFirstTurn: Deferred.makeUnsafe<void>(),
+    heldRunningToolCall: { id: TurnItemId.make("item:looking"), toolName: "read" },
+  });
+  const ended = Deferred.makeUnsafe<void>();
+  // It takes the task and then looks on and on.
+  const tireless: typeof scripted = {
+    ...scripted,
+    openSession: (input) =>
+      scripted.openSession(input).pipe(
+        Effect.map((session) => ({
+          ...session,
+          startTurn: (turn) =>
+            stop.pipe(
+              Effect.tap(() => Effect.sync(() => void steps.push("got its task"))),
+              Effect.andThen(session.startTurn(turn)),
+            ),
+          interruptTurn: () =>
+            Effect.sync(() => void steps.push("ended")).pipe(
+              Effect.andThen(Deferred.succeed(ended, undefined)),
+            ),
+        })),
+      ),
+  };
+  return inServer(
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* GoalLookRunner.GoalLookRunner;
+        const effects = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const services = yield* Effect.context<Groups.GroupService>();
+        stop = Effect.suspend(() => {
+          stop = Effect.void;
+          return run({ type: "group.stop-checking", groupId: goalId }).pipe(
+            Effect.provide(services),
+            Effect.orDie,
+          );
+        });
+        yield* run(watching);
+        yield* runner.sweep;
+        yield* effects.drain();
+        yield* Deferred.await(ended);
+        assert.deepEqual(steps, ["got its task", "ended"]);
+        const { getThreadRecords } = yield* ThreadManagement.ThreadManagementService;
+        const { runs } = yield* getThreadRecords((yield* looks)[0]!.id, ["runs"]);
+        assert.equal(runs[0]?.status, "interrupted");
+      }).pipe(Effect.provide(GoalLookRunner.layer, { local: true })),
+    tireless,
+  );
+});
 
 it.effect("cannot tell once the project was moved to another folder", () =>
   inServer((root) =>

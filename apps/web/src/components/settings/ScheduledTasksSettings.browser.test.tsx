@@ -217,7 +217,7 @@ describe("ScheduledTasksSettings", () => {
   it("switches a new automation between running an agent and reviewing threads", async () => {
     setup();
     await using screen = await render(<ScheduledTasksSettings />);
-    await userEvent.click(screen.getByRole("button", { name: "New task" }));
+    await userEvent.click(screen.getByRole("button", { name: "New automation" }));
     const prompt = screen.getByRole("textbox", { name: "Prompt" });
     await expect.element(prompt).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Reviews threads" }));
@@ -273,7 +273,7 @@ describe("ScheduledTasksSettings", () => {
         <ScheduledTasksSettings />
       </RegistryContext.Provider>,
     );
-    const create = screen.getByRole("button", { name: "New task" });
+    const create = screen.getByRole("button", { name: "New automation" });
     await expect.element(create).toBeEnabled();
     await act(() => registry.set(permissions.get(secondaryId)!, false));
     await expect.element(create).toBeDisabled();
@@ -294,7 +294,7 @@ describe("ScheduledTasksSettings", () => {
         <ScheduledTasksSettings />
       </RegistryContext.Provider>,
     );
-    await screen.getByRole("button", { name: "New task" }).click();
+    await screen.getByRole("button", { name: "New automation" }).click();
     await page.getByLabelText("Runs on").click();
     await expect.element(page.getByRole("option", { name: "Secondary" })).toBeVisible();
     await expect.element(page.getByRole("option", { name: "Laptop" })).not.toBeInTheDocument();
@@ -321,7 +321,7 @@ describe("ScheduledTasksSettings", () => {
         page.getByText("You don't have permission to create automations on this environment."),
       )
       .toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Create task" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Create automation" })).toBeDisabled();
     await page.getByLabelText("Runs on").click();
     await expect.element(page.getByRole("option", { name: "Laptop" })).toBeVisible();
     await expect.element(page.getByRole("option", { name: "Secondary" })).toBeVisible();
@@ -337,7 +337,7 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.secondary = true;
     await using screen = await render(<ScheduledTasksSettings />);
-    await screen.getByRole("button", { name: "New task" }).click();
+    await screen.getByRole("button", { name: "New automation" }).click();
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Laptop");
   });
 
@@ -345,7 +345,7 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.connected = false;
     await using screen = await render(<ScheduledTasksSettings />);
-    await expect.element(screen.getByRole("button", { name: "New task" })).toBeDisabled();
+    await expect.element(screen.getByRole("button", { name: "New automation" })).toBeDisabled();
   });
 
   it("keeps a linked task's unsaved edits across a disconnect and reconnect", async () => {
@@ -376,7 +376,7 @@ describe("ScheduledTasksSettings", () => {
     await expect
       .element(screen.getByRole("combobox", { name: "Project" }))
       .toHaveTextContent("Moved project");
-    await userEvent.click(screen.getByRole("button", { name: "Save task" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save automation" }));
     await vi.waitFor(() =>
       expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),
@@ -402,7 +402,7 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(project).toHaveTextContent("Moved project");
     await userEvent.click(project);
     await userEvent.click(page.getByRole("option", { name: "Project", exact: true }));
-    await userEvent.click(screen.getByRole("button", { name: "Save task" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save automation" }));
     await vi.waitFor(() =>
       expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),
@@ -436,7 +436,7 @@ describe("ScheduledTasksSettings", () => {
     setup();
     state.tasksLoaded = false;
     await using screen = await render(<ScheduledTasksSettings taskId={task.id} />);
-    await userEvent.click(page.getByRole("button", { name: "New task" }));
+    await userEvent.click(page.getByRole("button", { name: "New automation" }));
     const dialog = page.getByRole("dialog");
     const name = dialog.getByRole("textbox", { name: "Name" });
     await userEvent.fill(name, "My draft");
@@ -444,7 +444,9 @@ describe("ScheduledTasksSettings", () => {
     state.tasksLoaded = true;
     await screen.rerender(<ScheduledTasksSettings taskId={task.id} />);
 
-    await expect.element(dialog.getByRole("heading", { name: "New task" })).toBeInTheDocument();
+    await expect
+      .element(dialog.getByRole("heading", { name: "New automation" }))
+      .toBeInTheDocument();
     await expect.element(name).toHaveValue("My draft");
   });
 });

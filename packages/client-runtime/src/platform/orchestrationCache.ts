@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  OrchestrationV2CompactNodeJson,
   OrchestrationV2ShellSnapshotJson,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadProjectionJson,
@@ -34,13 +35,19 @@ export const StoredOrchestrationShellSnapshot = Schema.Struct({
   origin: Schema.optionalKey(ShellCacheOrigin),
 });
 
+/** Holds the short nodes. The full ones that earlier versions saved are read as short ones. */
+export const StoredThreadProjection = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
+  ...fields,
+  nodes: Schema.Array(OrchestrationV2CompactNodeJson),
+}));
+
 export const StoredOrchestrationThreadSnapshot = Schema.Struct({
   schemaVersion: Schema.Literal(ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   snapshot: OrchestrationV2ThreadDetailSnapshot.mapFields((fields) => ({
     ...fields,
-    projection: OrchestrationV2ThreadProjectionJson,
+    projection: StoredThreadProjection,
   })),
 });
 

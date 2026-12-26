@@ -27,6 +27,7 @@ import {
   ThreadHandoffAcceptance,
   ThreadId,
   ThreadTransferTarget,
+  TurnItemId,
   type PeerLink,
   type Project,
   type RepositoryIdentity,
@@ -54,6 +55,7 @@ import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { legacyAttachmentMessage } from "../orchestration-v2/testkit/LegacyAttachmentMessage.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -387,6 +389,41 @@ it("counts a sibling repository landed only for its own repository and commits",
   ).toEqual([]);
 });
 
+it.effect("declines an incoming handoff when its new thread ID has an attachment owner", () =>
+  Effect.gen(function* () {
+    const original = yield* Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const arrived = yield* handoff.receive(input, source, origin, "plan");
+      return yield* projections.getThread(arrived.targetThreadId);
+    }).pipe(Effect.provide(layerFor()));
+
+    yield* Effect.gen(function* () {
+      const handoff = yield* ThreadHandoff.ThreadHandoff;
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const before = yield* handoff.check(linked(input), source, origin);
+      expect(before.accepted).toBe(true);
+      const owner = ThreadId.make(original.id.toUpperCase());
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("handoff-owner-created"),
+            type: "thread.created",
+            threadId: owner,
+            occurredAt: original.createdAt,
+            payload: { ...original, id: owner },
+          },
+        ],
+      });
+      const received = yield* handoff.receive(input, source, origin, "plan").pipe(Effect.flip);
+      expect(received.message).toContain("another thread's attachment owner");
+      expect(yield* projections.getThreadShell(original.id)).toBeNull();
+      expect((yield* projections.getThread(owner)).id).toBe(owner);
+    }).pipe(Effect.provide(layerFor()));
+  }),
+);
+
 it.effect("imports portable dialogue once and fences retries to the sending link", () =>
   Effect.gen(function* () {
     const handoff = yield* ThreadHandoff.ThreadHandoff;
@@ -473,7 +510,7 @@ it.effect("cleans the senders a hostile source names, whatever it sent", () =>
       { kind: "system", event: "review\u200b answer" },
       { kind: "scheduled-task", title: `Nightly\u202e${"x".repeat(300)}` },
       { kind: "scheduled-task", title: "Audit", writtenBy: "agent" },
-      { kind: "wake", detail: "Wake\u0007" },
+      { kind: "wake", detail: "Wake\u0007", threadId: ThreadId.make("thread:awaited") },
     ];
     const { targetThreadId } = yield* handoff.receive(
       { ...input, messages: sent.map((origin) => ({ ...input.messages[0], origin })) },
@@ -670,9 +707,12 @@ it.effect("archives only after the linked server accepts the conversation", () =
   // delivery would differ.
   let holds: "sent" | "older" = "older";
   const remoteThread = ThreadId.make("arrived");
+  const threadId = ThreadId.make(`example-${"older-thread-".repeat(7)}source`);
+  const { attachment, context, reference } = legacyAttachmentMessage(threadId);
+  const firstMessage = { ...input.messages[0], text: `Check the ${reference}.` };
   // The thread came from a source that named no senders, and moves on saying so.
   const sentMessages = [
-    { ...input.messages[0], origin: { kind: "system", event: "sender unknown" } },
+    { ...firstMessage, origin: { kind: "system", event: "sender unknown" } },
     input.messages[1],
   ];
   const conversation = {
@@ -758,7 +798,59 @@ it.effect("archives only after the linked server accepts the conversation", () =
   return Effect.gen(function* () {
     const handoff = yield* ThreadHandoff.ThreadHandoff;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const { targetThreadId: threadId } = yield* handoff.receive(input, source, origin, "plan");
+    const sink = yield* EventSink.EventSinkV2;
+    const imported = yield* handoff.receive(
+      { ...input, messages: [firstMessage, input.messages[1]] },
+      source,
+      origin,
+      "plan",
+    );
+    const copied = yield* projections.getThreadProjection(imported.targetThreadId);
+    const at = DateTime.makeUnsafe(now);
+    const ownMessageId = (id: MessageId) => MessageId.make(`${threadId}:${id}`);
+    const fileBinding = { attachments: [attachment], context };
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("source-with-old-attachment"),
+          type: "thread.created",
+          threadId,
+          occurredAt: at,
+          payload: {
+            ...copied.thread,
+            id: threadId,
+            lineage: { ...copied.thread.lineage, rootThreadId: threadId },
+          },
+        },
+        ...copied.messages.map((message, index) => ({
+          id: EventId.make(`source-with-old-attachment:message:${index}`),
+          type: "message.updated" as const,
+          threadId,
+          occurredAt: message.updatedAt,
+          payload: {
+            ...message,
+            id: ownMessageId(message.id),
+            threadId,
+            ...(message.role === "user" ? fileBinding : {}),
+          },
+        })),
+        ...copied.turnItems.map((item, index) => ({
+          id: EventId.make(`source-with-old-attachment:item:${index}`),
+          type: "turn-item.updated" as const,
+          threadId,
+          occurredAt: item.updatedAt,
+          payload: {
+            ...item,
+            id: TurnItemId.make(`source-with-old-attachment:item:${index}`),
+            threadId,
+            ...(item.type === "user_message" ? fileBinding : {}),
+            ...(item.type === "user_message" || item.type === "assistant_message"
+              ? { messageId: ownMessageId(item.messageId) }
+              : {}),
+          },
+        })),
+      ],
+    });
     const { snapshotSequence } = yield* projections.getThreadSnapshot(threadId);
     const request = {
       threadId,
@@ -801,6 +893,11 @@ it.effect("archives only after the linked server accepts the conversation", () =
         },
       },
     ]);
+    const { visibleTurnItems } = yield* projections.getThreadProjection(threadId);
+    expect(visibleTurnItems.find(({ item }) => item.type === "user_message")?.item).toMatchObject({
+      attachments: [attachment],
+      context,
+    });
   }).pipe(Effect.provide(layer));
 });
 

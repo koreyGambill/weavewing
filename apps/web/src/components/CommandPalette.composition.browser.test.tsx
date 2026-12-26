@@ -23,12 +23,18 @@ const scopes = vi.hoisted(() => ({
   composerFocus: undefined as (() => void) | undefined,
   projects: [] as ReadonlyArray<Project>,
   faviconUrl: {},
+  searchFailed: false,
+  searchPending: false,
+  retrySearch: vi.fn(),
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown) => {
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.composerFocus = undefined;
   scopes.projects = [];
+  scopes.searchFailed = false;
+  scopes.searchPending = false;
+  scopes.retrySearch.mockReset();
 };
 const githubAvailable = {
   versionControlSystems: [],
@@ -149,7 +155,9 @@ vi.mock("../state/queries", async (original) => ({
   useThreadSearch: (_environmentIds: unknown, query: string) => ({
     matches: [],
     query,
-    isPending: false,
+    isPending: scopes.searchPending,
+    failed: scopes.searchFailed,
+    retry: scopes.retrySearch,
   }),
 }));
 vi.mock("../state/session", async (original) => ({
@@ -280,6 +288,23 @@ it.each([
   await expect.element(submit).toHaveFocus();
 });
 
+it("opens the folder browser for a path typed as a new project's name", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("New project", { exact: true }).click();
+  await page.getByRole("combobox").fill("/workspace/project");
+  await expect.element(page.getByText(/^This is a folder path/)).toBeVisible();
+  expect(page.getByText(/^Creates /).elements()).toEqual([]);
+  // Neither the button nor the footer still promises to create a project.
+  expect(page.getByText("Create", { exact: true }).elements()).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  // The folder step takes over with the path, and its own button adds or creates the folder.
+  await expect.element(page.getByRole("button", { name: /Add \(/ })).toBeVisible();
+  await expect.element(page.getByRole("combobox")).toHaveValue("/workspace/project");
+  expect(page.getByText(/^This is a folder path/).elements()).toEqual([]);
+});
+
 it("tells screen readers whether a new project will be published", async () => {
   setup(undefined, githubAvailable);
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
@@ -290,6 +315,105 @@ it("tells screen readers whether a new project will be published", async () => {
   await expect.element(option).toHaveAttribute("aria-checked", "false");
   await option.click();
   await expect.element(option).toHaveAttribute("aria-checked", "true");
+});
+
+it.each(["search", "command"] as const)(
+  "offers a failed message search again from the keyboard in the %s dialog",
+  async (mode) => {
+    setup();
+    scopes.searchFailed = true;
+    scopes.retrySearch.mockImplementation(() => {
+      scopes.searchFailed = false;
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() =>
+      mode === "search"
+        ? dispatchCommandPalette({ _tag: "ToggleMode", mode: "search" })
+        : openCommandPalette(),
+    );
+    const input = page.getByRole("combobox");
+    await input.fill("zzqx");
+    const retry = page.getByRole("option", { name: "Could not search all messages. Retry" });
+    await expect.element(retry).toBeVisible();
+    // Enter retries here, so the footer must not promise to open a thread.
+    await expect.element(page.getByText("Open thread")).not.toBeInTheDocument();
+    await expect.element(page.getByText(/^No match/)).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(scopes.retrySearch).toHaveBeenCalledOnce();
+
+    await input.fill("zzqxx");
+    await expect.element(retry).not.toBeInTheDocument();
+    await expect.element(page.getByText(/^No match/)).toBeVisible();
+  },
+);
+
+it("says that messages need three letters while titles match from the first", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "search" }));
+  const hint = page.getByText("Messages are searched from three letters on.");
+  await expect.element(hint).not.toBeInTheDocument();
+  await page.getByRole("combobox").fill("zz");
+  await expect.element(hint).toBeVisible();
+  await expect.element(page.getByText("No matching titles.")).toBeVisible();
+  await page.getByRole("combobox").fill("zzq");
+  await expect.element(hint).not.toBeInTheDocument();
+  await expect.element(page.getByText("No matches.")).toBeVisible();
+});
+
+it.each([
+  { tab: "Threads", key: "1" },
+  { tab: "Projects", key: "2" },
+])("takes the words of an empty $tab search to the commands with Enter", async ({ tab, key }) => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "search" }));
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
+  await userEvent.keyboard(`{Control>}${key}{/Control}`);
+  await expect
+    .element(page.getByRole("tab", { name: tab, exact: true }))
+    .toHaveAttribute("aria-selected", "true");
+  const line = page.getByRole("option", { name: /^Look for/ });
+  await expect.element(page.getByText("No matches.")).toBeVisible();
+  await expect.element(line).not.toBeInTheDocument();
+
+  await page.getByRole("combobox").fill("add project");
+  await expect.element(line).toHaveTextContent('Look for "add project" in commands');
+  await expect.element(page.getByText("No matches.")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(page.getByRole("dialog", { name: "Command palette", exact: true }))
+    .toBeVisible();
+  await expect.element(page.getByRole("combobox")).toHaveValue("add project");
+  await expect.element(page.getByRole("combobox")).toHaveFocus();
+  await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
+});
+
+it("offers the commands below the other messages, and not while a search runs", async () => {
+  setup();
+  scopes.searchPending = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => dispatchCommandPalette({ _tag: "ToggleMode", mode: "search" }));
+  const input = page.getByRole("combobox");
+  const line = page.getByRole("option", { name: /^Look for/ });
+  await input.fill("zzqx");
+  await expect.element(page.getByText("Searching thread messages…")).toBeVisible();
+  await expect.element(line).not.toBeInTheDocument();
+
+  scopes.searchPending = false;
+  await input.fill("zz");
+  await expect.element(line).toBeVisible();
+  const hint = page.getByText("Messages are searched from three letters on.").element();
+  expect(hint.compareDocumentPosition(line.element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+
+  scopes.searchFailed = true;
+  await input.fill("zzqxx");
+  await expect
+    .element(page.getByRole("option").first())
+    .toHaveTextContent("Could not search all messages. Retry");
+  await expect
+    .element(page.getByRole("option").nth(1))
+    .toHaveTextContent('Look for "zzqxx" in commands');
 });
 
 it("keeps the query across search tabs and restores input focus", async () => {
@@ -324,8 +448,16 @@ it("keeps the query across search tabs and restores input focus", async () => {
     .element(page.getByRole("tab", { name: "Projects", exact: true }))
     .toHaveAttribute("aria-selected", "true");
   await page.getByRole("combobox").fill("");
-  await act(() => page.getByRole("button", { name: "Show more ▸" }).element().focus());
+  // Tab switches tabs here, so the arrow keys have to reach the rest of a long list.
+  const eleventh = page.getByRole("option", { name: /Project 9/ });
+  await expect.element(page.getByRole("option", { name: /Project 8/ })).toBeVisible();
+  await expect.element(eleventh).not.toBeInTheDocument();
+  await userEvent.keyboard("{ArrowUp}");
+  await expect
+    .element(page.getByRole("option", { name: "Show more" }))
+    .toHaveAttribute("data-highlighted");
   await userEvent.keyboard("{Enter}");
+  await expect.element(eleventh).toBeVisible();
   await expect.element(page.getByRole("combobox")).toHaveFocus();
   await userEvent.keyboard("{Control>}3{/Control}");
   await expect

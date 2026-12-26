@@ -44,7 +44,7 @@ configuration after the Weave session ends. Configure MCP in that external serve
 Open **Tools** in the composer on web or desktop, or the thread's settings on mobile. Switch a
 server or skill and choose **Restart agent session**. The thread follows environment and project defaults for
 entries you leave alone. Weave's own MCP server stays available. A delegated child in the same
-environment inherits its parent's switches. A scheduled task that starts a new thread uses its
+environment inherits its parent's switches. An automation that starts a new thread uses its
 project's current defaults.
 
 ## Ask an agent to add a server

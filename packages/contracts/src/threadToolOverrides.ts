@@ -69,7 +69,7 @@ export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
     value: "CronCreate",
     estimatedTokens: 1_200,
     label: "CronCreate",
-    description: "Schedule Claude's own recurring prompts instead of Weave scheduled tasks",
+    description: "Schedule Claude's own recurring prompts instead of Weave automations",
     leftOutOnlyWith: "weave-tools",
   },
   {
@@ -90,7 +90,7 @@ export const CLAUDE_REMOVABLE_BUILTIN_TOOLS = [
     value: "RemoteTrigger",
     estimatedTokens: 500,
     label: "RemoteTrigger",
-    description: "Manage claude.ai remote triggers instead of Weave scheduled tasks",
+    description: "Manage claude.ai remote triggers instead of Weave automations",
     leftOutOnlyWith: "weave-tools",
   },
   {

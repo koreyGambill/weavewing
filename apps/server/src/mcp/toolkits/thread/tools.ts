@@ -1,5 +1,6 @@
 import * as ContextRecords from "../../../threadInsights/ContextRecords.ts";
 import * as MonitoringDialogue from "../../../monitoring/MonitoringDialogue.ts";
+import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as NotificationService from "../../../notifications/NotificationService.ts";
 import {
   OrchestratorMcpEnvironmentTarget,
@@ -355,20 +356,27 @@ const {
 } = ChannelPostInput.fields;
 const ChannelPostTool = Tool.make("weave_channel_post", {
   description:
-    "Post a finished report to a named feed. Keep it short. For P0 or P1 alerts that need the human, use weave_notify.",
+    "Post a finished report to a named feed. Keep it short. For P0 or P1 alerts that need the human, use weave_notify. Use html only when a chart, table or picture says it better.",
   parameters: Schema.Struct({
     name: channelName,
     outcome: channelOutcome,
     ...channelReportFields,
+    html: Schema.optionalKey(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512_000)).annotate({
+        description:
+          "Self-contained HTML and CSS shown in place of body, by the html_render rules but without scripts. body is still required: it is the text for notifications, search and other apps. The feed shows the top 360px until the reader expands it.",
+      }),
+    ),
     environmentId: OrchestratorMcpEnvironmentTarget,
   }),
-  success: ChannelPost,
+  success: Schema.Struct({ ...ChannelPost.fields, note: Schema.optionalKey(Schema.String) }),
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     NotificationService.NotificationService,
+    HtmlRender.HtmlRender,
   ],
 })
   .annotate(Tool.Destructive, false)
@@ -401,6 +409,9 @@ const ChannelReadTool = Tool.make("weave_channel_read", {
     name: Schema.optionalKey(ChannelPostInput.fields.name),
     before: ChannelPostsInput.fields.before,
     postId: ChannelPostsInput.fields.postId,
+    answersBefore: Schema.optionalKey(
+      Schema.Int.annotate({ description: "With postId: only answers older than this answer id." }),
+    ),
     unacknowledged: ChannelPostsInput.fields.unacknowledged,
     flagged: ChannelPostsInput.fields.flagged,
     limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 }))),

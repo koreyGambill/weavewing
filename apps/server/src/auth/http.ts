@@ -676,7 +676,7 @@ export const layer = HttpApiBuilder.group(
               session.sessionId,
               args.payload.sessionId,
             );
-            return { revoked };
+            return { revoked, endsConnections: true as const };
           },
           Effect.catchTags({
             ServerAuthForbiddenOperationError: () =>

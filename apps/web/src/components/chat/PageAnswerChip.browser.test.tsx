@@ -42,5 +42,5 @@ it("goes from a sent answer's popup to the page it came from", async () => {
   );
   await userEvent.click(screen.getByRole("button", { name: /Show details$/ }));
   await userEvent.click(page.getByRole("button", { name: "Go to page" }));
-  expect(reveal).toHaveBeenCalledWith("page:thread-page", expect.any(Function));
+  expect(reveal).toHaveBeenCalledWith("page:thread-page", expect.any(Function), true);
 });

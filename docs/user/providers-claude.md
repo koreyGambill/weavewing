@@ -78,7 +78,7 @@ artifact pages from threads, and it uses Weavewing's own tools where Claude Code
   on; with them off, Claude keeps it whatever the list says, because it would have no other way
   to ask.
 - Weavewing notifications, not **PushNotification**.
-- Scheduled tasks, not **CronCreate**, **CronDelete**, **CronList** or **RemoteTrigger**.
+- Automations, not **CronCreate**, **CronDelete**, **CronList** or **RemoteTrigger**.
 - Weavewing worktrees, not **EnterWorktree** or **ExitWorktree**.
 - Weavewing threads, not **SendMessage** or **ListAgents**.
 

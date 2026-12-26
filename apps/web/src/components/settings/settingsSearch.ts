@@ -107,7 +107,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
-  "/settings/scheduled-tasks": msg("Scheduled tasks"),
+  "/settings/scheduled-tasks": msg("Automations"),
   "/settings/source-control": msg("Source control"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -566,6 +566,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment",
     searchTerms: ["beta tab autocomplete suggestions predict next message claude codex ghost text"],
+  },
+  {
+    id: "goal-plans",
+    title: "Planned phases",
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: ["beta goals arcs plan upcoming next phases steps workflow skill"],
   },
   {
     id: "simlock-hosts",
@@ -1145,10 +1152,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "scheduled-tasks",
-    title: "Scheduled tasks",
+    title: "Automations",
     to: "/settings/scheduled-tasks",
     searchTerms: [
-      "automations cron recurring repeat timer reminder webhook review watcher standards rules findings inbox advisory Haiku",
+      "scheduled tasks cron recurring repeat timer reminder webhook review watcher standards rules findings inbox advisory Haiku",
     ],
   },
   {

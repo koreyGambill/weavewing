@@ -674,8 +674,8 @@ function EventTriggerFields(props: {
         {event.saved.event === "run_ended"
           ? "Every counts turn ends across all the threads above; leave it blank to run after every turn. "
           : ""}
-        Cooldown and coalescing apply per thread. Threads this task starts never trigger it. Events
-        over the hourly run limit wait. The run's prompt ends with what happened.
+        Cooldown and coalescing apply per thread. Threads this automation starts never trigger it.
+        Events over the hourly run limit wait. The run's prompt ends with what happened.
       </Text>
       {errors.map((error) => (
         <Text key={error} className="px-4 pb-3 text-sm text-danger-foreground">
@@ -975,7 +975,7 @@ function ReviewSettingsFields(props: {
               title={thread?.title.trim() || `Thread ${threadId}`}
               projectWarning={
                 thread !== undefined && thread.projectId !== props.taskProjectId
-                  ? "Outside this task's project"
+                  ? "Outside this automation's project"
                   : undefined
               }
               disabled={disabled}
@@ -1088,10 +1088,10 @@ export function SettingsScheduledTasksRouteScreen() {
 
   return (
     <SettingsScreen
-      title="Scheduled tasks"
+      title="Automations"
       actions={[
         {
-          accessibilityLabel: "New task",
+          accessibilityLabel: "New automation",
           icon: "plus",
           disabled: visibleEnvironments.length === 0,
           onPress: newTask,
@@ -1136,7 +1136,7 @@ export function SettingsScheduledTasksRouteScreen() {
         ) : (
           <Text className="px-2 text-base text-foreground-muted">
             {availableTargets.length === 0
-              ? "Connect an environment to view and create scheduled tasks."
+              ? "Connect an environment to view and create automations."
               : "No environments match these filters. Change the filter above."}
           </Text>
         )}
@@ -1145,14 +1145,14 @@ export function SettingsScheduledTasksRouteScreen() {
   );
 }
 
-// The "New task" action and takeScheduledTaskNewLink clear the editor before
+// The "New automation" action and takeScheduledTaskNewLink clear the editor before
 // this screen opens, so it starts from the default target.
 export function SettingsScheduledTaskNewRouteScreen() {
-  return <SettingsScheduledTaskEditorScreen title="New scheduled task" />;
+  return <SettingsScheduledTaskEditorScreen title="New automation" />;
 }
 
 export function SettingsScheduledTaskEditRouteScreen() {
-  return <SettingsScheduledTaskEditorScreen title="Edit scheduled task" />;
+  return <SettingsScheduledTaskEditorScreen title="Edit automation" />;
 }
 
 function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }) {
@@ -1207,7 +1207,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
       return;
     }
     if (saving) {
-      Dialog.alert("Saving task", "Wait for the task to finish saving before leaving.");
+      Dialog.alert("Saving automation", "Wait for it to finish saving before leaving.");
       return;
     }
     Dialog.alert("Discard changes?", "Your unsaved changes will be lost.", [
@@ -1313,8 +1313,8 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
         ) : (
           <Text className="px-2 text-base text-foreground-muted">
             {availableTargets.length === 0
-              ? "Connect an environment to create a scheduled task."
-              : "No environments match the current filters. Change the filters to create a task."}
+              ? "Connect an environment to create an automation."
+              : "No environments match the current filters. Change the filters to create an automation."}
           </Text>
         )}
       </ScrollView>
@@ -1596,15 +1596,12 @@ function TaskForm({
       if (draft.task !== null && (!AsyncResult.isSuccess(taskResult) || liveTask === undefined)) {
         Dialog.alert(
           "Current limits unavailable",
-          "Wait for this task's settings to load, then try saving again.",
+          "Wait for this automation's settings to load, then try saving again.",
         );
         return;
       }
       if (!draftOffersLimits({ task: liveTask ?? null })) {
-        Dialog.alert(
-          "Task changed to a review automation",
-          "Reopen the task to see its current settings.",
-        );
+        Dialog.alert("Now a review automation", "Reopen it to see its current settings.");
         return;
       }
       const livePresentation = appAtomRegistry.get(
@@ -1662,7 +1659,7 @@ function TaskForm({
           "Review targets unavailable",
           reviewTargetMetadata.isPending
             ? "Wait for the selected threads to load, then try again."
-            : "Choose target threads in this task's project, or remove the unavailable selections.",
+            : "Choose target threads in this automation's project, or remove the unavailable selections.",
         );
         return;
       }
@@ -1672,23 +1669,20 @@ function TaskForm({
       if (!AsyncResult.isSuccess(taskResult)) {
         Dialog.alert(
           "Current review settings unavailable",
-          "Wait for this task's settings to load, then try saving again.",
+          "Wait for this automation's settings to load, then try saving again.",
         );
         return;
       }
       if (liveTask === undefined) {
-        Dialog.alert("Task no longer exists", "It was deleted after this form opened.");
+        Dialog.alert("Automation no longer exists", "It was deleted after this form opened.");
         return;
       }
       if (liveTask.agent?.type !== "review") {
-        Dialog.alert(
-          "Task is no longer a review automation",
-          "Reopen the task to see its current settings.",
-        );
+        Dialog.alert("No longer a review automation", "Reopen it to see its current settings.");
         return;
       }
       if (liveTask.agent.kind !== draft.review?.saved.kind) {
-        Dialog.alert("Review type changed", "Reopen the task to edit its current review settings.");
+        Dialog.alert("Review type changed", "Reopen it to edit its current review settings.");
         return;
       }
       const livePresentation = appAtomRegistry.get(
@@ -1744,7 +1738,7 @@ function TaskForm({
       (missingCheckout && draftConfiguresRunThread(draft))
     ) {
       Dialog.alert(
-        "Incomplete task",
+        "Incomplete automation",
         draft.review
           ? "Add a name, project, model, and valid schedule."
           : "Add a name, prompt, project, model, valid schedule, and checkout path if needed.",
@@ -1797,7 +1791,7 @@ function TaskForm({
     setSaving(false);
     if (result._tag === "Failure") {
       submissionPending.current = false;
-      failure("Could not save task", result);
+      failure("Could not save automation", result);
       return;
     }
     onSaved();
@@ -1850,7 +1844,7 @@ function TaskForm({
             }}
           />
         </SettingsSection>
-        <SettingsSection title="Task">
+        <SettingsSection title="Automation">
           <FormField
             label="Name"
             disabled={saving}
@@ -2381,8 +2375,8 @@ function TaskForm({
               ) : draft.task?.schedule.type === "interval" &&
                 draft.task.schedule.everyMs < 60_000 ? (
                 <Text className="px-4 pb-3 text-sm text-foreground-muted">
-                  This task previously ran more than once per minute. Saving requires an interval of
-                  at least 1 minute.
+                  This automation previously ran more than once per minute. Saving requires an
+                  interval of at least 1 minute.
                 </Text>
               ) : null}
             </>
@@ -2392,7 +2386,7 @@ function TaskForm({
               Enabled
             </Text>
             <ThemedSwitch
-              accessibilityLabel="Task enabled"
+              accessibilityLabel="Automation enabled"
               disabled={newContextReview}
               value={draft.enabled && !newContextReview}
               onValueChange={(enabled) =>
@@ -2407,7 +2401,7 @@ function TaskForm({
           </View>
           {newContextReview ? (
             <Text className="px-4 pb-3 text-sm text-foreground-muted">
-              Context use reviews start paused. You can resume this task after creating it.
+              Context use reviews start paused. You can resume this one after creating it.
             </Text>
           ) : null}
         </SettingsSection>
@@ -2471,7 +2465,7 @@ function TaskForm({
           (draft.enabled && draft.schedule.mode === "webhook" && webhookDenial !== undefined)
         }
         onPress={() => void save()}
-        label={saving ? "Saving…" : draft.task ? "Save changes" : "Create task"}
+        label={saving ? "Saving…" : draft.task ? "Save changes" : "Create automation"}
       />
     </View>
   );
@@ -2628,7 +2622,7 @@ function EnvironmentTasks({
         : action === "toggle"
           ? await setEnabled({ environmentId, input: { id: task.id, enabled: !task.enabled } })
           : await remove({ environmentId, input: { id: task.id } });
-    failure(`Could not ${action === "toggle" ? "update" : action} task`, result);
+    failure(`Could not ${action === "toggle" ? "update" : action} automation`, result);
   };
 
   return (
@@ -2660,7 +2654,7 @@ function EnvironmentTasks({
         <Text className="p-4 text-base text-foreground-muted">Loading tasks…</Text>
       ) : visibleTasks?.length === 0 ? (
         <Text className="p-4 text-base text-foreground-muted">
-          {projectIds === null ? "No scheduled tasks yet." : "No tasks in this project."}
+          {projectIds === null ? "No automations yet." : "No automations in this project."}
         </Text>
       ) : (
         visibleTasks?.map((task, index) => (
@@ -2742,7 +2736,7 @@ function EnvironmentTasks({
                     },
                   });
                 } else if (action === "delete") {
-                  Dialog.alert("Delete task?", task.title, [
+                  Dialog.alert("Delete automation?", task.title, [
                     { text: "Cancel", style: "cancel" },
                     {
                       text: "Delete",

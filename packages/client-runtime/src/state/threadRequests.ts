@@ -3,7 +3,7 @@ import type {
   EnvironmentId,
   ScopedThreadRef,
   ThreadId,
-  OrchestrationV2ThreadProjection,
+  OrchestrationV2ClientThreadProjection,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2UserInputQuestion,
   ProviderApprovalFullAccessOverride,
@@ -541,7 +541,7 @@ export function makeThreadRequestsResolvedAnnouncer(
   let announced: ReadonlySet<RuntimeRequestId> | null = null;
   return (
     runtimeRequests: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["runtimeRequests"][number], "id" | "status">
+      Pick<OrchestrationV2ClientThreadProjection["runtimeRequests"][number], "id" | "status">
     >,
   ) => {
     const pendingRequestIds = runtimeRequests.flatMap((request) =>
@@ -611,10 +611,10 @@ export function derivePendingThreadRequests(
 
 export function createQuestionHistoryProjector<
   Row extends ThreadStructureVisibleTurnItem =
-    OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+    OrchestrationV2ClientThreadProjection["visibleTurnItems"][number],
 >() {
   type Rows = ReadonlyArray<Row>;
-  type Requests = OrchestrationV2ThreadProjection["runtimeRequests"];
+  type Requests = OrchestrationV2ClientThreadProjection["runtimeRequests"];
   let previousRows: Rows | undefined;
   let previousRequests: Requests | undefined;
   let previousResult: Rows | undefined;

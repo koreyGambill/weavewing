@@ -302,7 +302,7 @@ export class ThreadHandoff extends Context.Service<
       pairedEnvironment?: EnvironmentId,
     ) => Effect.Effect<typeof ThreadTransferTarget.Type, OrchestratorMcpFailure>;
     /**
-     * Runs every check `receive` does, without importing anything. With `workspace`, answers
+     * Checks whether the destination can import the conversation. With `workspace`, answers
      * whether a workspace would be taken, and issues upload links for its blobs. Given a
      * `repository` in place of a project, it first finds this machine's project for it, or
      * registers or clones its checkout under the folder for new projects, and answers with it.
@@ -419,6 +419,7 @@ function ownOrigin(origin: TurnOrigin | undefined, source: EnvironmentId): TurnO
         ...(origin.writtenBy === undefined ? {} : { writtenBy: origin.writtenBy }),
       };
     case "wake":
+      // Its thread id would name nothing on this computer.
       return { kind: "wake", detail: peerText(origin.detail) };
     case "system":
       return peerText(origin.event) === origin.event
@@ -1227,6 +1228,8 @@ const make = Effect.gen(function* () {
         parentId: group.parentId,
         kind: group.kind,
         ...(group.purpose === undefined ? {} : { purpose: group.purpose }),
+        // The plan itself stays: the results that tell what is left of it do not travel.
+        ...(group.plan?.cleared ? { planCleared: true as const } : {}),
         notes: group.notes,
         status: group.status,
         member: members.has(id),
@@ -3284,6 +3287,9 @@ const make = Effect.gen(function* () {
           kind: group.kind,
           order: groupRecords.length,
           ...(group.purpose === undefined ? {} : { purpose: group.purpose }),
+          ...(group.kind === "goal" && group.planCleared
+            ? { plan: { at: now, phases: [], cleared: true } }
+            : {}),
           notes: group.notes,
           notesEditedAt: group.notes === "" ? null : now,
           status: group.status,
@@ -4343,7 +4349,11 @@ const make = Effect.gen(function* () {
           ),
         ],
       })
-      .pipe(Effect.mapError(unavailable));
+      .pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "EventSinkThreadIdConflictError" ? refused(cause.message) : unavailable(),
+        ),
+      );
   });
 
   /** Shows a notice on the thread; a later notice for the same thread replaces it. */

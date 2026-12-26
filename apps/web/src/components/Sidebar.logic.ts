@@ -77,6 +77,23 @@ export function shouldNavigateAfterThreadPark(input: {
   );
 }
 
+/**
+ * Where to go once `current` is put away: the nearest row `canOpen` allows, first below it, then
+ * above. Null leaves the thread open.
+ */
+export function neighbourAfterThreadPark(
+  threadKeys: readonly string[],
+  current: string,
+  canOpen: (threadKey: string) => boolean,
+): string | null {
+  const index = threadKeys.indexOf(current);
+  if (index === -1) return null;
+  return (
+    [...threadKeys.slice(index + 1), ...threadKeys.slice(0, index).toReversed()].find(canOpen) ??
+    null
+  );
+}
+
 export const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
 
 export function resolveSidebarRowAccessibility(input: {

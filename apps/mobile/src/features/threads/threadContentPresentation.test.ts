@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { projectThreadContentPresentation } from "./threadContentPresentation";
+import {
+  projectThreadContentPresentation,
+  threadSyncStatusLabel,
+} from "./threadContentPresentation";
 
 describe("thread content presentation", () => {
   it("renders cached detail while its environment reconnects", () => {
@@ -12,6 +15,12 @@ describe("thread content presentation", () => {
         connectionState: "reconnecting",
       }),
     ).toEqual({ kind: "ready" });
+  });
+
+  it("claims to sync saved messages only while connected", () => {
+    expect(threadSyncStatusLabel("cached", "ready", "connected")).toBe("Syncing messages…");
+    for (const state of ["reconnecting", "offline", "session-expired", "access-removed"] as const)
+      expect(threadSyncStatusLabel("cached", "ready", state)).toBeNull();
   });
 
   it("explains uncached detail while disconnected instead of loading forever", () => {

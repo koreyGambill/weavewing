@@ -55,29 +55,31 @@ import {
 export function ThreadChecklistSheet(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onClose: () => void;
-  readonly onBack?: () => void;
 }) {
+  return (
+    <Sheet title={CHECKLIST_TITLE} onClose={props.onClose}>
+      <ThreadChecklistBody threadRef={props.threadRef} />
+    </Sheet>
+  );
+}
+
+export const CHECKLIST_TITLE = "Personal to-dos";
+
+/**
+ * The checklist without its sheet, for a sheet already on screen to show in place of its own
+ * content: iOS presents no second sheet while the first is still going away.
+ */
+export function ThreadChecklistBody(props: { readonly threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = props.threadRef;
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  return (
-    <Sheet
-      title="Personal to-dos"
-      onClose={props.onClose}
-      {...(props.onBack ? { onBack: props.onBack } : {})}
-    >
-      {canRead ? (
-        <ChecklistContent
-          key={scopedThreadKey(environmentId, threadId)}
-          threadRef={props.threadRef}
-        />
-      ) : (
-        <FitSheet header={null} contentContainerClassName="px-5 pt-2">
-          <Text className="text-sm text-foreground-muted">
-            You need read access to see this checklist.
-          </Text>
-        </FitSheet>
-      )}
-    </Sheet>
+  return canRead ? (
+    <ChecklistContent key={scopedThreadKey(environmentId, threadId)} threadRef={props.threadRef} />
+  ) : (
+    <FitSheet header={null} contentContainerClassName="px-5 pt-2">
+      <Text className="text-sm text-foreground-muted">
+        You need read access to see this checklist.
+      </Text>
+    </FitSheet>
   );
 }
 

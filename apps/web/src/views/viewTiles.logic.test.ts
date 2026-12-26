@@ -121,6 +121,14 @@ describe("view tiles", () => {
     });
   });
 
+  it("reopens an Everything tile as Library on Everything", () => {
+    const tile = viewSurface("links", owner, owner, "links:everything");
+    expect(viewTileTitle("links", "links:everything")).toBe("Everything");
+    const restored = restoreViewSurface(persistViewSurface(tile));
+    expect(restored).toEqual(tile);
+    expect(restored && viewTileTab(restored)).toBe("links:everything");
+  });
+
   it("restores a Work tile whose stored tab disagrees with its id under its id", () => {
     const stored = { id: "view:work-map", kind: "view", viewId: "work-map" };
     const activity = { ...stored, workTab: "work-map:activity" };

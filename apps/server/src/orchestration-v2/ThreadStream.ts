@@ -1,4 +1,6 @@
 import type {
+  OrchestrationV2CompactNode,
+  OrchestrationV2ExecutionNode,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
 } from "@weave/contracts";
@@ -47,11 +49,25 @@ type ThreadSnapshotStreamItem = Extract<
   { readonly kind: "snapshot" }
 >;
 
+const compactNode = (node: OrchestrationV2ExecutionNode): OrchestrationV2CompactNode => ({
+  id: node.id,
+  runId: node.runId,
+  parentNodeId: node.parentNodeId,
+  rootNodeId: node.rootNodeId,
+  kind: node.kind,
+  status: node.status,
+  ...(node.runtimeRequestId === null ? {} : { runtimeRequestId: node.runtimeRequestId }),
+  ...(node.kind === "root_turn"
+    ? { startedAt: node.startedAt, completedAt: node.completedAt }
+    : {}),
+});
+
 export function boundedSnapshotResponseFields(input: {
   readonly bounded: BoundedProjectionResult;
   readonly compactTurnItems: boolean;
   readonly dedupeBodies: boolean;
   readonly compactIds: boolean;
+  readonly compactNodes: boolean;
 }) {
   const { bounded } = input;
   const slimmed = projectProviderTurnsForWire(projectProviderThreadsForWire(bounded.projection));
@@ -63,8 +79,11 @@ export function boundedSnapshotResponseFields(input: {
   // Dedupe keeps shared items one object, which the compaction's identity check needs.
   const projection = input.dedupeBodies ? dedupeSnapshotBodies(capped) : capped;
   const compactProjection = input.compactTurnItems ? omitLocalVisibleTurnItems(projection) : null;
+  const sent = compactProjection ?? projection;
   return {
-    projection: compactProjection ?? projection,
+    projection: input.compactNodes
+      ? { ...sent, nodes: [], compactNodes: sent.nodes.map(compactNode) }
+      : sent,
     historyCursor: bounded.historyCursor,
     hasMoreHistory: bounded.hasMoreHistory,
     latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
@@ -79,6 +98,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly compactTurnItems?: boolean;
   readonly dedupeBodies?: boolean;
   readonly compactIds?: boolean;
+  readonly compactNodes?: boolean;
 }): ThreadSnapshotStreamItem {
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
@@ -92,6 +112,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
       compactTurnItems: input.compactTurnItems === true,
       dedupeBodies: input.dedupeBodies === true,
       compactIds: input.compactIds === true,
+      compactNodes: input.compactNodes === true,
     }),
   };
 }

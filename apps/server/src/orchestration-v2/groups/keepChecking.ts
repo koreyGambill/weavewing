@@ -1,4 +1,5 @@
 import {
+  brokenFinding,
   GoalKeepChecking,
   GroupError,
   GroupId,
@@ -6,6 +7,7 @@ import {
   MAX_GOAL_LOOK_DAYS,
   ProjectId,
   ThreadId,
+  type GoalCheckSeen,
   type GoalLookAnswer,
   type GoalLookVerdict,
   type GoalPendingLook,
@@ -49,6 +51,7 @@ export const GoalCheckingEntry = Schema.Struct({
     "started",
     "stopped",
     "false-alarm",
+    "asked",
     "look-started",
     "look-missed",
     "answered",
@@ -102,11 +105,14 @@ export const isShownChange = (change: CheckingChange) =>
 
 type CheckingCommand = Extract<
   GroupCommand,
-  { type: "group.keep-checking" | "group.stop-checking" | "group.false-alarm" }
+  {
+    type: "group.keep-checking" | "group.stop-checking" | "group.check-now" | "group.false-alarm";
+  }
 >;
 export const isCheckingCommand = (command: GroupCommand): command is CheckingCommand =>
   command.type === "group.keep-checking" ||
   command.type === "group.stop-checking" ||
+  command.type === "group.check-now" ||
   command.type === "group.false-alarm";
 
 export interface CheckingClock {
@@ -204,7 +210,8 @@ function withoutFuture(
 /**
  * What a change of the goal's status leaves of its watch. A look that was under way when the goal
  * was reopened gets a new id and waits, so that nothing found before counts afterwards. It waits an
- * hour from its start, so that finishing a goal again and again does not start a look each time.
+ * hour from its start, so that finishing a goal again and again does not start a look each time. It
+ * is then no longer the look the user asked for and watches.
  */
 export function checkingAfterStatus(
   current: GoalKeepChecking,
@@ -216,7 +223,7 @@ export function checkingAfterStatus(
   if (isDone) return { ...current, resumed: checkingClock(DateTime.makeUnsafe(now)).day };
   const { pending, ...rest } = current;
   if (pending === undefined) return current;
-  const { startedAt, ...waiting } = pending;
+  const { startedAt, asked: _asked, ...waiting } = pending;
   return {
     ...rest,
     pending: {
@@ -270,7 +277,29 @@ function settle(
   };
 }
 
-/** Decides one of the three steps that are the user's alone. */
+const withAnswer = (
+  { answers }: GoalKeepChecking,
+  { look }: GoalPendingLook,
+  said: Omit<GoalLookAnswer, "look">,
+) => [...answers, { ...said, look }].slice(-MAX_GOAL_LOOK_ANSWERS);
+
+const askedLook = (clock: CheckingClock, freshId: () => string): GoalPendingLook => ({
+  id: freshId(),
+  look: "first",
+  day: clock.day,
+  dueAt: clock.now,
+  asked: true,
+});
+
+/** What became of the check the user was looking at, or null while it is the same. */
+function sinceSeen(current: GoalKeepChecking | undefined, seen: GoalCheckSeen | null) {
+  if (current === undefined) return seen === null ? null : "checking-stopped";
+  if (seen === null) return "checking-started";
+  if (seen.id !== current.id) return "checking-restarted";
+  return seen.revision === current.revision ? null : "checking-changed";
+}
+
+/** Decides one of the steps that are the user's alone. */
 export function decideChecking(input: {
   readonly command: CheckingCommand;
   readonly actor: GroupMembershipActor;
@@ -287,6 +316,8 @@ export function decideChecking(input: {
   if (command.type === "group.keep-checking") {
     if (goal.status !== "done") return new GroupError({ reason: "checking-goal-not-done" });
     const { promise, look, results, until } = command;
+    const reason = sinceSeen(current, command.seen);
+    if (reason !== null) return new GroupError({ reason });
     if (until < clock.day) return new GroupError({ reason: "checking-until-past" });
     if (results !== undefined && resultsTarget === undefined)
       return new GroupError({ reason: "checking-results-missing" });
@@ -300,11 +331,13 @@ export function decideChecking(input: {
       current.resultsTarget === resultsTarget &&
       current.projectPath === projectPath;
     if (goesOn && current.until === until) return new GroupError({ reason: "checking-already" });
-    if (goesOn) return { step: "started", after: { ...current, until } };
+    if (goesOn)
+      return { step: "started", after: { ...current, revision: current.revision + 1, until } };
     return {
       step: "started",
       after: {
         id: freshId(),
+        revision: 0,
         promise,
         look,
         goalName: plainLine(goal.name),
@@ -316,20 +349,40 @@ export function decideChecking(input: {
         answers: [],
         days: [],
         falseAlarms: [],
-        pending: { id: freshId(), look: "first", day: clock.day, dueAt: clock.now },
+        pending: askedLook(clock, freshId),
       },
     };
   }
-  if (current === undefined) return new GroupError({ reason: "checking-not-found" });
-  if (command.type === "group.stop-checking") return { step: "stopped", after: null };
+  const reason = sinceSeen(current, command.seen);
+  if (command.type === "group.stop-checking")
+    // Whoever stops this check means it, whatever has changed in it since.
+    return reason === null || reason === "checking-changed"
+      ? { step: "stopped", after: null }
+      : new GroupError({ reason });
+  if (reason !== null || current === undefined)
+    return new GroupError({ reason: reason ?? "checking-not-found" });
+  if (command.type === "group.check-now") {
+    if (goal.status !== "done") return new GroupError({ reason: "checking-goal-not-done" });
+    if (current.state === "paused") return new GroupError({ reason: "checking-not-found" });
+    if (current.pending !== undefined) return new GroupError({ reason: "checking-under-way" });
+    return { step: "asked", after: { ...current, pending: askedLook(clock, freshId) } };
+  }
   if (current.state !== "wrong") return new GroupError({ reason: "checking-not-wrong" });
+  if (brokenFinding(current)?.lookId !== command.finding)
+    return new GroupError({ reason: "checking-new-finding" });
   // A look under way judges without knowing the user's reason, so it no longer counts.
   const { pending: _dropped, ...rest } = current;
   const falseAlarms = [...current.falseAlarms, { at: clock.now, reason: command.reason }];
   const stops = falseAlarms.length >= FALSE_ALARMS;
   return {
     step: "false-alarm",
-    after: { ...rest, falseAlarms, state: stops ? "paused" : "quiet", since: clock.day },
+    after: {
+      ...rest,
+      revision: current.revision + (stops ? 1 : 0),
+      falseAlarms,
+      state: stops ? "paused" : "quiet",
+      since: clock.day,
+    },
   };
 }
 
@@ -359,7 +412,18 @@ export function planLook(
       const start = { ...pending, startedAt: clock.now };
       return { kind: "changed", next: { ...current, pending: start }, start };
     }
-    settled = settle(current, pending, "unsure", clock.now, freshId);
+    const sentence =
+      pending.startedAt === undefined
+        ? "No agent looked in time."
+        : "The agent gave no answer in time.";
+    const answers = withAnswer(current, pending, {
+      lookId: pending.id,
+      at: clock.now,
+      verdict: "unsure",
+      sentence,
+      evidence: [],
+    });
+    settled = settle({ ...current, answers }, pending, "unsure", clock.now, freshId);
   }
   const { next } = settled;
   // A red goal is looked at past the end, so a failure does not just disappear.
@@ -383,7 +447,7 @@ export function recordLookAnswer(
   if (current === undefined || look?.id !== said.lookId || look.startedAt === undefined)
     return { kind: "late" };
   if (isOverLimit(look.startedAt, said.at)) return { kind: "late" };
-  const answers = [...current.answers, { ...said, look: look.look }].slice(-MAX_GOAL_LOOK_ANSWERS);
+  const answers = withAnswer(current, look, said);
   return {
     kind: "recorded",
     ...settle({ ...current, answers }, look, said.verdict, said.at, freshId),

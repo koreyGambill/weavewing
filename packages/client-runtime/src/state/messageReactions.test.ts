@@ -130,6 +130,60 @@ describe("inputMessageReactions", () => {
     ).toBe(0);
   });
 
+  it("answers a rewound turn's messages from the run it goes on in", () => {
+    const first = incoming("first");
+    const second = incoming("second");
+    const summary = {
+      ...incoming("summary", { kind: "system", event: "context rewind" }),
+      runId: RunId.make("continued"),
+    };
+    const runs = [
+      { ...run, inputMessageIds: [first.messageId, second.messageId] },
+      {
+        ...run,
+        id: summary.runId,
+        userMessageId: summary.messageId,
+        contextRewindOfRunId: run.id,
+      },
+    ];
+    const items = [first, second, final("Reading the logs first."), summary];
+    expect(inputMessageReactions(runs, items).size).toBe(0);
+    const closing = {
+      ...final("[react 1:ack 3:ack]\nThe build is red."),
+      id: TurnItemId.make("closing"),
+      runId: summary.runId,
+    };
+    const reactions = inputMessageReactions(runs, [...items, closing]);
+    expect([...reactions].map(([id, { label }]) => [id, label])).toEqual([
+      ["first", "Handled"],
+      ["second", "Told you"],
+      ["summary", "Handled"],
+    ]);
+  });
+
+  it("shows no reactions where an older version dropped a steer from the turn's first run", () => {
+    const first = incoming("first");
+    const dropped = { ...incoming("dropped"), inputIntent: "steer" as const };
+    const later = { ...incoming("later"), runId: RunId.make("continued") };
+    const runs = [
+      { ...run, status: "cancelled" as const, inputMessageIds: [first.messageId] },
+      {
+        ...run,
+        id: later.runId,
+        userMessageId: later.messageId,
+        restartContinuationOfRunId: run.id,
+      },
+    ];
+    // The agent read "dropped" as 2, so this acknowledges a message the list no longer names.
+    const closing = {
+      ...final("[react 2:ack]\nThe build is red."),
+      id: TurnItemId.make("closing"),
+      runId: later.runId,
+    };
+    expect(inputMessageReactions(runs, [first, later, closing]).size).toBe(2);
+    expect(inputMessageReactions(runs, [first, dropped, later, closing]).size).toBe(0);
+  });
+
   it("derives replies only from successful explicit sends in the same run", () => {
     const message = incoming("first");
     const reply = final("");

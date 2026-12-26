@@ -1,6 +1,6 @@
 import type {
   OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ThreadProjection,
+  OrchestrationV2ClientThreadProjection,
 } from "@weave/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@weave/shared/orchestrationV2Timeline";
 
@@ -83,10 +83,10 @@ function interleavePage(
 }
 
 export function mergeOlderHistoryIntoProjection(
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
   olderItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   work?: { readonly anchorId: string; readonly nextCursor: string | null },
-): OrchestrationV2ThreadProjection {
+): OrchestrationV2ClientThreadProjection {
   if (olderItems.length === 0 && work === undefined) {
     return projection;
   }

@@ -684,14 +684,19 @@ it.effect.each([
 );
 
 it.effect.each([
-  { status: "completed", detail: "thread “Price list” finished" },
-  { status: "failed", detail: "thread “Price list” ended (failed)" },
-])("names the thread a wake waited for when it $status", ({ status, detail }) =>
+  { status: "completed", title: "Price list", detail: "thread “Price list” finished" },
+  { status: "failed", title: "Price list", detail: "thread “Price list” ended (failed)" },
+  {
+    status: "completed",
+    title: "x".repeat(500),
+    detail: `thread “${"x".repeat(119)}…” finished`,
+  },
+])("names the thread a wake waited for: $detail", ({ status, title, detail }) =>
   Effect.gen(function* () {
     const f = yield* fixture;
     const sql = yield* SqlClient.SqlClient;
     yield* sql`INSERT INTO orchestration_v2_projection_threads (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
-      VALUES ('thread:child', 'project', 'Price list', 'codex', 'full-access', 'default', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z', '{}')`;
+      VALUES ('thread:child', 'project', ${title}, 'codex', 'full-access', 'default', '1970-01-01T00:00:00Z', '1970-01-01T00:00:00Z', '{}')`;
     yield* sql`INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
       VALUES ('child-run', 'thread:child', 1, 'codex', ${status}, '1970-01-01T00:00:00Z', '{}')`;
     yield* Effect.gen(function* () {
@@ -709,7 +714,11 @@ it.effect.each([
       );
       yield* TestClock.adjust("1 minute");
       yield* f.tick;
-      expect((yield* Ref.get(f.sends))[0]?.origin).toEqual({ kind: "wake", detail });
+      expect((yield* Ref.get(f.sends))[0]?.origin).toEqual({
+        kind: "wake",
+        detail,
+        threadId: "thread:child",
+      });
     }).pipe(Effect.provide(f.layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

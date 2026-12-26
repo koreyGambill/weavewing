@@ -124,6 +124,7 @@ import {
   composerFileNeedsReattach,
   composerDraftHasUserContent,
   composerTargetKey,
+  subscribeComposerDraftClearedElsewhere,
   useComposerDraftStore,
   useComposerQuestionNoteImages,
   useComposerThreadDraft,
@@ -699,6 +700,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useLayoutEffect(() => {
     composerDraftTargetKeyRef.current = composerDraftTargetKey;
   });
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- subscribes to the draft store, which reports text another window took away
+  useEffect(
+    () =>
+      subscribeComposerDraftClearedElsewhere((draftKey) => {
+        if (draftKey !== composerDraftTargetKey || document.visibilityState !== "visible") return;
+        toastManager.add({ type: "info", title: "Sent or cleared in another window" });
+      }),
+    [composerDraftTargetKey],
+  );
   const questionAttachmentTarget =
     pendingUserInputs[0] && activePendingProgress?.activeQuestion
       ? questionAttachmentDraftId(

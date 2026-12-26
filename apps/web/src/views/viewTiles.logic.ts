@@ -65,6 +65,7 @@ const TAB_TILE_KEYS: { readonly [Tab in ViewTab]: string } = {
   "work-map:bitwing": "bitwing",
   "links:links": "links",
   "links:artifacts": "artifacts",
+  "links:everything": "library-everything",
 };
 
 /** Each view's tabs and the one a tile without a known tab shows. */
@@ -160,7 +161,8 @@ export function persistViewSurface({
     tab === "work-map:workmap" ||
     tab === "work-map:initiative" ||
     tab === "work-map:bitwing" ||
-    tab === "links:artifacts"
+    tab === "links:artifacts" ||
+    tab === "links:everything"
       ? TAB_TILE_KEYS[tab]
       : storedViewId(surface.viewId);
   return { ...surface, viewId };
@@ -198,6 +200,7 @@ const TAB_TILE_TITLES: { readonly [Tab in ViewTab]: string } = {
   "work-map:bitwing": "Bitwing",
   "links:links": "Links",
   "links:artifacts": "Artifacts",
+  "links:everything": "Everything",
 };
 
 /** A view tile's name; a Work or Library tile is named for its tab, so several can be told apart. */

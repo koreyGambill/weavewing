@@ -6,9 +6,12 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@weave/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
@@ -23,6 +26,7 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import * as ContextRecords from "../../../threadInsights/ContextRecords.ts";
 import * as Footprints from "../../../threadInsights/InstructionFootprints.ts";
+import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as Invocation from "../../McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -102,6 +106,7 @@ it.effect("defaults to compact context pages and lets callers request full tool 
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(MonitoringDialogue.MonitoringDialogue)({})),
@@ -143,6 +148,46 @@ it.effect("defaults to compact context pages and lets callers request full tool 
       ),
     ),
   ),
+);
+
+const CANCELLED_AFTER_COMMIT = "Cancelled after its commit";
+/** Real notifications, whose caller is cancelled right after the post of that title is stored. */
+const layerNotifications = Layer.effect(
+  NotificationService.NotificationService,
+  Effect.gen(function* () {
+    const service = yield* NotificationService.NotificationService;
+    return NotificationService.NotificationService.of({
+      ...service,
+      postChannel: (post, author, options) =>
+        service
+          .postChannel(post, author, options)
+          .pipe(
+            Effect.tap(() =>
+              post.title === CANCELLED_AFTER_COMMIT ? Effect.interrupt : Effect.void,
+            ),
+          ),
+    });
+  }),
+).pipe(Layer.provide(NotificationService.layer));
+
+/** The pages stored for feed posts and not discarded again. */
+class StoredPages extends Context.Service<StoredPages, Ref.Ref<ReadonlyArray<string>>>()(
+  "weave/mcp/toolkits/thread/handlers.test/StoredPages",
+) {}
+const layerStoredPages = Layer.unwrap(
+  Effect.gen(function* () {
+    const pages = yield* Ref.make<ReadonlyArray<string>>([]);
+    return Layer.merge(
+      Layer.succeed(StoredPages, pages),
+      Layer.mock(HtmlRender.HtmlRender)({
+        storeForFeed: () =>
+          Ref.update(pages, (ids) => [...ids, "page-html"]).pipe(
+            Effect.as({ attachmentId: "page-html", height: 200 }),
+          ),
+        discard: (ids) => Ref.update(pages, (stored) => stored.filter((id) => !ids.includes(id))),
+      }),
+    );
+  }),
 );
 
 it.effect("weave_notify raises from the calling thread and links the thread it names", () =>
@@ -239,6 +284,61 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
       const refused = yield* attempt.pipe(Effect.flip);
       expect(refused.message).toContain('Unknown argument "guidance"');
     }
+    const pages = yield* StoredPages;
+    const page = { name: "reports", title: "Chart", html: "<p>Chart</p>" };
+    const withoutText = yield* channelCall("weave_channel_post", page);
+    expect(JSON.stringify(withoutText.content)).toContain("Pass body too");
+    const fromOutside = yield* outsideCall("full-access", "weave_channel_post", {
+      ...page,
+      body: "Chart as text",
+    });
+    expect(JSON.stringify(fromOutside.content)).toContain("Only agents in this environment");
+    expect(yield* Ref.get(pages)).toEqual([]);
+    // Alerts takes no ordinary report, so the page stored for it goes again.
+    const refusedPost = yield* channelCall("weave_channel_post", {
+      ...page,
+      name: "alerts",
+      body: "Chart as text",
+    });
+    expect(refusedPost.isError).toBe(true);
+    expect(yield* Ref.get(pages)).toEqual([]);
+    const withPage = yield* channelCall("weave_channel_post", {
+      ...page,
+      name: "charts",
+      body: "Chart as text",
+    });
+    expect(withPage.structuredContent).toMatchObject({
+      body: "Chart as text",
+      page: { attachmentId: "page-html", height: 200 },
+    });
+    expect(yield* Ref.get(pages)).toEqual(["page-html"]);
+    expect(withPage.structuredContent).not.toHaveProperty("note");
+    for (const html of ["<script>draw()</script>", '<img src="x" onerror="draw()">']) {
+      const scripted = yield* channelCall("weave_channel_post", {
+        ...page,
+        name: "charts",
+        html,
+        body: "Chart as text",
+      });
+      expect(scripted.isError).not.toBe(true);
+      expect(scripted.structuredContent).toMatchObject({
+        note: expect.stringContaining("without scripts"),
+      });
+    }
+    // Cancelled once its post is stored: the call fails, but the post still shows the page.
+    yield* Ref.set(pages, []);
+    const cancelled = yield* channelCall("weave_channel_post", {
+      ...page,
+      name: "charts",
+      title: CANCELLED_AFTER_COMMIT,
+      body: "Chart as text",
+    }).pipe(Effect.exit);
+    expect(Exit.hasInterrupts(cancelled)).toBe(true);
+    expect((yield* notifications.pageChannelByName("charts", {})).posts[0]?.title).toBe(
+      CANCELLED_AFTER_COMMIT,
+    );
+    expect(yield* Ref.get(pages)).toEqual(["page-html"]);
+
     const body = "Report ".repeat(200);
     const posted = yield* channelCall("weave_channel_post", {
       name: "reports",
@@ -264,8 +364,55 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
     });
     expect(JSON.stringify(recent.structuredContent)).toContain("[Body truncated.");
     expect(JSON.stringify(recent.structuredContent)).not.toContain(body);
+    const { channelId } = (yield* notifications.pageChannelByName("reports", {})).posts[0]!;
+    for (const answer of ["one", "two", "three", "four", "five"]) {
+      yield* notifications.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId,
+          postId: 1,
+          action: { type: "reply", body: `Answer ${answer}` },
+        },
+        { kind: "user", id: "local-user" },
+      );
+    }
+    const answered = JSON.stringify(
+      (yield* channelCall("weave_channel_read", { name: "reports" })).structuredContent,
+    );
+    expect(answered).toContain("[2 earlier answers left out.");
+    expect(answered).toContain("Answer five");
+    expect(answered).not.toContain("Answer two");
     const full = yield* channelCall("weave_channel_read", { name: "reports", postId: 1 });
     expect(JSON.stringify(full.structuredContent)).toContain(body);
+    expect(JSON.stringify(full.structuredContent)).toContain("Answer one");
+
+    for (const letter of ["a", "b", "c", "d", "e"]) {
+      yield* notifications.dispatchChannel(
+        {
+          type: "channel.post-action",
+          channelId,
+          postId: 1,
+          action: { type: "reply", body: letter.repeat(4000) },
+        },
+        { kind: "user", id: "local-user" },
+      );
+    }
+    const answersIn = (result: { readonly structuredContent?: unknown }) => {
+      const text = JSON.stringify(result.structuredContent);
+      return ["a", "b", "c", "d", "e"].filter((letter) => text.includes(letter.repeat(4000)));
+    };
+    const shortened = yield* channelCall("weave_channel_read", { name: "reports" });
+    expect(answersIn(shortened)).toEqual([]);
+    const latest = yield* channelCall("weave_channel_read", { name: "reports", postId: 1 });
+    expect(answersIn(latest)).toEqual(["c", "d", "e"]);
+    const next = /answersBefore (\d+)/.exec(JSON.stringify(latest.structuredContent))?.[1];
+    const earlier = yield* channelCall("weave_channel_read", {
+      name: "reports",
+      postId: 1,
+      answersBefore: Number(next),
+    });
+    expect(answersIn(earlier)).toEqual(["a", "b"]);
+    expect(JSON.stringify(earlier.structuredContent)).toContain("Answer one");
 
     const first = yield* notify({ title: "Lands ran from bash", importance: "important" });
     expect(first.isError).not.toBe(true);
@@ -360,8 +507,9 @@ it.effect("weave_notify raises from the calling thread and links the thread it n
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provideMerge(layerStoredPages),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provideMerge(NotificationService.layer),
+        Layer.provideMerge(layerNotifications),
         Layer.provide(
           Layer.mock(AutomationLimits.AutomationLimits)({
             allowsNotify: (threadId) => Effect.succeed(threadId !== "notify-muted"),

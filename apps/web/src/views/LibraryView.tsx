@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Tabs } from "@base-ui/react/tabs";
 import type { ScopedThreadRef } from "@weave/contracts";
-import { FilesIcon, LinkIcon } from "lucide-react";
+import { FilesIcon, LinkIcon, SearchIcon } from "lucide-react";
 
 import { IndexedThreadLinks } from "../components/library/IndexedThreadLinks";
+import { LibraryEverything } from "../components/library/LibraryEverything";
 import { SideToolEmpty } from "../components/SideToolFrame";
 import { useThreadToolSignals } from "../components/ThreadToolsAttention";
 import { ThreadArtifacts, ThreadLinks } from "../components/ThreadToolViews";
@@ -19,7 +20,7 @@ import { VIEW_TAB_CLASS, VIEW_TAB_LIST_CLASS } from "./viewTabs";
 
 /**
  * One thread's Library: Links gathers what the thread points to, and Artifacts holds what agents
- * wrote for it. The side panel remembers its tab; a tile names its own.
+ * wrote for it. Everything searches all threads of every connected computer. The side panel remembers its tab; a tile names its own.
  */
 export function LibraryView({
   threadRef,
@@ -72,6 +73,14 @@ export function LibraryView({
               </span>
             ) : null}
           </Tabs.Tab>
+          <Tabs.Tab
+            value="links:everything"
+            data-view-tab="links:everything"
+            className={VIEW_TAB_CLASS}
+          >
+            <SearchIcon aria-hidden />
+            Everything
+          </Tabs.Tab>
         </Tabs.List>
       </div>
       <Tabs.Panel
@@ -84,6 +93,8 @@ export function LibraryView({
             threadRef={threadRef}
             followsPanelReveal={host === "panel"}
           />
+        ) : tab === "links:everything" ? (
+          <LibraryEverything threadRef={threadRef} />
         ) : (
           <ThreadArtifacts
             key={`${threadRef.environmentId}:${threadRef.threadId}`}

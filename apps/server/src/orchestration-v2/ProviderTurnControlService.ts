@@ -4,7 +4,11 @@ import { projectComposerContextForProvider } from "@weave/shared/composerContext
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
 import { ThreadWorkspace } from "../threadWorkspace/ThreadWorkspace.ts";
 import { withTrackedAnswerContext } from "../threadWorkspace/trackedAsks.ts";
-import { numberedTurnOrigins } from "@weave/shared/messageReactions";
+import {
+  everyMessage,
+  numberedTurnOrigins,
+  turnInputMessageIds,
+} from "@weave/shared/messageReactions";
 import { waitingApprovals } from "@weave/shared/waitingApprovals";
 import {
   MessageId,
@@ -25,6 +29,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import { readContinuedRuns } from "./continuedRuns.ts";
 import { steeredMessageText } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -458,14 +463,15 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
-          const inputMessageIds = run.inputMessageIds ?? [run.userMessageId];
+          const earlier = yield* readContinuedRuns(run, (fields, filter) =>
+            projections.getThreadRecords(input.threadId, fields, filter),
+          );
+          const inputMessageIds = turnInputMessageIds(run, earlier) ?? [];
           const inputMessages = yield* projections.getMessagesById(input.threadId, inputMessageIds);
-          const originIndex = numberedTurnOrigins(
-            inputMessageIds.flatMap((id) => {
-              const inputMessage = inputMessages.get(id);
-              return inputMessage === undefined ? [] : [inputMessage];
-            }),
-          ).find(({ message: inputMessage }) => inputMessage.id === message.id)?.index;
+          const originIndex =
+            numberedTurnOrigins(
+              everyMessage(inputMessageIds, (id) => inputMessages.get(id)) ?? [],
+            ).find(({ message: inputMessage }) => inputMessage.id === message.id)?.index ?? null;
           const tracked =
             message.context?.trackedAsk || message.context?.discussAnswers?.length
               ? yield* workspaces.recordTrackedMessages(input.threadId, [message], true).pipe(
@@ -484,6 +490,7 @@ export const layer: Layer.Layer<
           const text = projectComposerContextForProvider({
             text: message.text,
             records: message.context?.records ?? [],
+            attachments: message.attachments,
           });
           const provider = loaded.session.value;
           // An approval can open after the send was accepted; this steer would close it unasked.

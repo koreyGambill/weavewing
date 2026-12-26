@@ -53,8 +53,8 @@ import {
 
 function MissingTaskDraft() {
   return (
-    <SettingsScreen title="Scheduled task">
-      <Text className="p-5 text-base text-foreground-muted">Open a scheduled task form first.</Text>
+    <SettingsScreen title="Automation">
+      <Text className="p-5 text-base text-foreground-muted">Open an automation form first.</Text>
     </SettingsScreen>
   );
 }
@@ -577,7 +577,7 @@ function ThreadFilterPicker(props: {
               <Text className="px-1 pb-3 text-sm text-foreground-muted">
                 {editAllowed
                   ? `Watching the most threads allowed (${props.max}). Remove one to add another.`
-                  : "This connection cannot edit scheduled tasks."}
+                  : "This connection cannot edit automations."}
               </Text>
             ) : null}
             {props.includeArchived && (archive.isLoading || archive.error !== null) ? (

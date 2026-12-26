@@ -25,7 +25,8 @@ import {
   GroupId,
   GroupOpenGoals,
   GroupImportInput,
-  GroupProjection,
+  GroupStreamItem,
+  GroupSubscribeInput,
 } from "./groups.ts";
 import { GoalDecisionSources, GoalDecisionSourcesInput } from "./goalDecisionSources.ts";
 import { GoalLanes } from "./goalLanes.ts";
@@ -57,6 +58,7 @@ import {
   LinksSearchInput,
   LinksSearchResult,
 } from "./links.ts";
+import { LibraryError, LibrarySearchInput, LibrarySearchResult } from "./library.ts";
 import {
   ThreadInsights,
   ThreadInsightsGetInput,
@@ -692,6 +694,7 @@ export const WS_METHODS = {
   threadMarksGet: "threadMarks.get",
   linksSearch: "links.search",
   linksOccurrences: "links.occurrences",
+  librarySearch: "library.search",
   threadInsightsGet: "threadInsights.get",
   threadContextGet: "threadInsights.context",
   threadDefaultContextGet: "threadInsights.defaultContext",
@@ -1928,6 +1931,12 @@ const WsLinksOccurrencesRpc = Rpc.make(WS_METHODS.linksOccurrences, {
   error: Schema.Union([LinksError, EnvironmentAuthorizationError]),
 });
 
+const WsLibrarySearchRpc = Rpc.make(WS_METHODS.librarySearch, {
+  payload: LibrarySearchInput,
+  success: LibrarySearchResult,
+  error: Schema.Union([LibraryError, EnvironmentAuthorizationError]),
+});
+
 const WsThreadContextGetRpc = Rpc.make(WS_METHODS.threadContextGet, {
   payload: ThreadContextGetInput,
   success: ThreadContextResult,
@@ -2219,8 +2228,8 @@ const WsGroupsGoalLanesRpc = Rpc.make(WS_METHODS.groupsGoalLanes, {
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
 const WsGroupsSubscribeRpc = Rpc.make(WS_METHODS.groupsSubscribe, {
-  payload: Schema.Struct({}),
-  success: GroupProjection,
+  payload: GroupSubscribeInput,
+  success: GroupStreamItem,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
   stream: true,
 });
@@ -3418,6 +3427,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadMarksGetRpc,
   WsLinksSearchRpc,
   WsLinksOccurrencesRpc,
+  WsLibrarySearchRpc,
   WsThreadInsightsGetRpc,
   WsThreadDefaultContextGetRpc,
   WsThreadDefaultContextItemRpc,

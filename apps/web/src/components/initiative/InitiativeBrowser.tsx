@@ -2,7 +2,7 @@ import { ChevronDownIcon, HistoryIcon, PanelRightOpenIcon, PlusIcon } from "luci
 import type { EnvironmentId, GroupId } from "@weave/contracts";
 import { prioritizeGoalRows } from "@weave/client-runtime/goal-runtime";
 import {
-  goalFinished,
+  goalSettled,
   goalLinkedThreads,
   goalStatusLabel,
   visibleGoalRows,
@@ -353,7 +353,7 @@ function GroupedGoals({
 }) {
   const { initiative, environmentId } = section;
   const [expanded, setExpanded] = useState(focusedGoal);
-  const finished = rows.filter(({ goal }) => goalFinished(goal.status));
+  const finished = rows.filter(({ goal }) => goalSettled(goal));
   const [showFinished, setShowFinished] = useState(
     section.counts.open === 0 || finished.some(({ goal }) => goal.id === focusedGoal),
   );

@@ -5,6 +5,9 @@ also lists the command IDs and defaults available in your version. You can make
 the same edits from **Shortcut reference** in the sidebar. Changes apply to every
 connected environment.
 
+The list leaves out defaults that only work on another kind of computer, such as Mac shortcuts on
+Linux. Search for a command to see all of its shortcuts.
+
 To drop a default shortcut, first give its command another shortcut. To turn a
 command's only shortcut off, set its When condition to `false`.
 
@@ -62,6 +65,9 @@ the query. Ctrl+1, Ctrl+2 and Ctrl+3 select a tab directly. Search starts on the
 current machine when it is connected. Use the machine control to include all
 connected machines. When there is no current connection, search includes all
 connected machines automatically.
+
+When a search finds nothing, choose **Look for "…" in commands** to open the command palette with the
+same words.
 
 Press `mod+p` for commands and actions, including new threads, themes and adding
 projects. Files is available in Search instead of on `mod+p`.
@@ -144,6 +150,12 @@ composer as a thread chip.
 `mod+arrowup` open the previous one. They follow the sidebar's order, so choose **Fixed** under
 the sidebar's View menu to keep each thread in the same place. `mod+arrowup` and `mod+arrowdown`
 leave terminal input alone.
+
+`F8` opens the next thread that needs you: one with an approval, a question, a task or an unseen
+failure. It follows the sidebar's order, starts over at the end, and looks into closed groups, but
+skips what you snoozed or settled. When nothing needs you, it says so. On a Mac whose top row
+controls the brightness and sound, press `Fn+F8`. Change it under **Next Thread That Needs You** in
+Keybindings, or choose **Go to next thread that needs you** in the command palette.
 
 ## Find in a diff
 

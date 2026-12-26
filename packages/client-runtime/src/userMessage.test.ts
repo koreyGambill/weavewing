@@ -385,7 +385,7 @@ describe("senderCardDetails", () => {
         receiver,
         null,
       ),
-    ).toEqual({ label: "Scheduled task", name: "Daily audit", preview: "Check it." });
+    ).toEqual({ label: "Automation", name: "Daily audit", preview: "Check it." });
     expect(
       senderCardDetails({ kind: "wake", detail: "Resume work" }, "Go on.", receiver, null),
     ).toEqual({ label: "Agent's own wake", name: "Resume work", preview: "Go on." });

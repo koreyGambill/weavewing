@@ -39,6 +39,7 @@ import {
   moveSidebarFolders,
   groupSidebarThreadFamilies,
   sidebarFolderExpansionKeys,
+  neighbourAfterThreadPark,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@weave/client-runtime/environment";
 import {
@@ -1863,5 +1864,20 @@ describe("moveSidebarFolders", () => {
     expect(moveSidebarFolders(order, new Set(["b"]), "c", false)).toBeNull();
     expect(moveSidebarFolders(order, new Set(["b", "c"]), "c", true)).toBeNull();
     expect(moveSidebarFolders(order, new Set(["b"]), "missing", true)).toBeNull();
+  });
+});
+
+describe("neighbourAfterThreadPark", () => {
+  const keys = ["a", "b", "c", "d"];
+  const after = (current: string, ...open: string[]) =>
+    neighbourAfterThreadPark(keys, current, (key) => open.includes(key));
+
+  it("takes the nearest row below, then the nearest above, and otherwise stays", () => {
+    expect(after("b", "a", "c", "d")).toBe("c");
+    expect(after("b", "a", "d")).toBe("d");
+    expect(after("d", "a", "b", "c")).toBe("c");
+    expect(after("c", "a", "b")).toBe("b");
+    expect(after("b")).toBeNull();
+    expect(after("elsewhere", "a")).toBeNull();
   });
 });

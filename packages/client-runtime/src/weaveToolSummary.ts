@@ -293,24 +293,24 @@ export function summarizeWeaveToolCalls(
       );
       break;
     case "schedule-list":
-      label = phrase("Listed", "list", `scheduled tasks ${times}`);
+      label = phrase("Listed", "list", `automations ${times}`);
       break;
     case "schedule-update":
       label = phrase(
         "Updated",
         "update",
-        quantity(countEntities(entityIds("scheduledTaskId")), "scheduled task"),
+        quantity(countEntities(entityIds("scheduledTaskId")), "automation"),
       );
       break;
     case "schedule-delete":
       label = phrase(
         "Requested deletion of",
         "delete",
-        quantity(countEntities(entityIds("scheduledTaskId")), "scheduled task"),
+        quantity(countEntities(entityIds("scheduledTaskId")), "automation"),
       );
       break;
     case "schedule-run":
-      label = phrase("Requested", "request", quantity(selected.length, "scheduled task run"));
+      label = phrase("Requested", "request", quantity(selected.length, "automation run"));
       break;
     case "thread-configuration":
       label = phrase("Checked", "check", `thread configuration ${times}`);

@@ -67,6 +67,8 @@ interface World {
   peerCall?: PeerMcpClient.PeerMcpClient["Service"]["call"];
   /** The turn's input messages from other threads, numbered in this order. */
   numbered?: readonly MessageId[];
+  /** The target thread's runs, where a reply reads them. */
+  runs?: readonly OrchestrationV2Run[];
   /** Replaces the wait for an undelivered steer. */
   awaitSteer?: Effect.Effect<void>;
 }
@@ -120,6 +122,7 @@ const threadsFor = (
                 ),
               ]
             : [],
+        runs: world.runs ?? [],
         turnItems: [],
         providerTurns: [],
       })) as never,
@@ -711,6 +714,40 @@ describe("ThreadReplies", () => {
   );
 
   it.effect.each([
+    { link: "contextRewindOfRunId", reactions: "1:ack", closes: true },
+    { link: "contextRewindOfRunId", reactions: "2:ack", closes: false },
+    { link: "restartContinuationOfRunId", reactions: "1:ack", closes: true },
+  ] as const)(
+    "[react $reactions] in a run linked by $link closes the request the turn read first: $closes",
+    ({ closes, link, reactions }) =>
+      Effect.gen(function* () {
+        yield* admit;
+        const summary = MessageId.make("message:replies:summary");
+        const rewound = {
+          ...run("run:replies:rewound", "completed"),
+          userMessageId: request.messageId,
+        };
+        const silent = yield* closedWithoutReply({
+          waits: [
+            {
+              ends: {
+                ...run("run:replies:steered", "completed"),
+                userMessageId: summary,
+                [link]: rewound.id,
+              },
+            },
+          ],
+          runs: [rewound],
+          messageRunId: rewound.id,
+          targetDeleted: false,
+          numbered: [request.messageId, summary],
+          answerText: `[react ${reactions}]\n\nThe build is installed.`,
+        });
+        expect(silent).toBe(closes);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect.each([
     { asked: 1, priorAnswers: [], reply: null },
     { asked: 1, priorAnswers: ["Looking at the build."], reply: null },
     { asked: 2, priorAnswers: [], reply: "finished." },
@@ -851,7 +888,10 @@ describe("ThreadReplies", () => {
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect("replies when the turn that read the message ends, while helpers still run", () =>
+  it.effect.each([
+    { ends: "while helpers still run", held: false, reply: "Yes, go ahead." },
+    { ends: "stopped between a rewind and its continuation", held: true, reply: "was stopped." },
+  ])("replies once when the turn that read the message ends $ends", ({ held, reply }) =>
     Effect.gen(function* () {
       const projectId = ProjectId.make("project:late");
       const lead = ThreadId.make("thread:lead");
@@ -880,6 +920,13 @@ describe("ThreadReplies", () => {
         { id: "own", runId: answering, status: "running" },
       ];
       const delivered = yield* Deferred.make<string>();
+      let replies = 0;
+      const rewound = {
+        ...run(RunId.make("run:rewound"), 4, 20),
+        contextRewindOfRunId: answering,
+      };
+      const closed = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+      let continuation: object = { ...rewound, status: "queued", queueHeld: true };
       const orchestrator = Layer.mock(Orchestrator.OrchestratorV2)({
         getThreadEventSequence: () => Effect.succeed(0),
         restartContinuationPending: () => Effect.succeed(false),
@@ -896,11 +943,14 @@ describe("ThreadReplies", () => {
               modelSelection: { instanceId: "codex", model: "gpt-6-luna" },
               lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
             },
-            runs: [run(answering, 2, 10), run(later, 3, 10_000)],
+            runs: [run(answering, 2, 10), run(later, 3, 10_000), ...(held ? [continuation] : [])],
             subagents,
             providerThreads: [],
             providerTurns: [],
-            turnItems: [],
+            turnItems:
+              held && filter?.turnItemRunId === answering
+                ? [{ type: "run_interrupt_request", runId: answering }]
+                : [],
             messages: [
               { id: asked, runId: answering, role: "user", text: "May I?" },
               answer(answering, "Yes, go ahead."),
@@ -914,7 +964,10 @@ describe("ThreadReplies", () => {
             ),
           } as unknown as OrchestrationV2ThreadProjection),
         dispatch: (command) =>
-          Deferred.succeed(delivered, (command as { readonly text: string }).text).pipe(
+          Effect.sync(() => replies++).pipe(
+            Effect.andThen(
+              Deferred.succeed(delivered, (command as { readonly text: string }).text),
+            ),
             Effect.as({ sequence: 1 } as never),
           ),
       });
@@ -941,13 +994,22 @@ describe("ThreadReplies", () => {
         ),
       );
       yield* Effect.gen(function* () {
-        const replies = yield* ThreadReplies.ThreadReplies;
-        yield* replies.followCommitted(asked);
-        const text = yield* Deferred.await(delivered);
-        expect(text).toBe("Yes, go ahead.");
+        const service = yield* ThreadReplies.ThreadReplies;
+        yield* service.followCommitted(asked);
+        expect(yield* Deferred.await(delivered)).toBe(reply);
+        // The user resumes the queue, and the continuation ends after the asker heard back.
+        continuation = { ...rewound, status: "completed" };
+        yield* Fiber.await(yield* Deferred.await(closed));
+        yield* service.followCommitted(asked);
+        expect(replies).toBe(1);
       }).pipe(
         Effect.provide(layer),
         Effect.provideService(ThreadReplies.ReplyRetrySchedule, Schedule.recurs(0)),
+        Effect.provideService(Statement.CurrentTransformer, (statement, _sql, fiber) =>
+          statement.compile()[0].includes("UPDATE thread_reply_requests SET delivered_at")
+            ? Deferred.succeed(closed, fiber).pipe(Effect.as(statement))
+            : Effect.succeed(statement),
+        ),
       );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );

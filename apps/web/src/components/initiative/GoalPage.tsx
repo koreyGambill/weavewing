@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { goalNoteLead, goalProofLabel, type GoalBrief } from "@weave/client-runtime/goal-brief";
-import { goalReason, type InitiativeGoalRow } from "@weave/client-runtime/goals";
+import { goalFinished, goalReason, type InitiativeGoalRow } from "@weave/client-runtime/goals";
 import { goalCappedFlagThreads, goalFlags } from "@weave/client-runtime/state/thread-flags";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import {
@@ -24,6 +24,7 @@ import { GoalAssignments, ThreadLink } from "./GoalAssignments";
 import { GoalCompletion } from "./GoalCompletion";
 import { GoalDecisions } from "./GoalDecisions";
 import { GoalHistory } from "./GoalHistory";
+import { GoalKeepChecking } from "./GoalKeepChecking";
 import { GoalTimeline } from "./GoalMore";
 import { GoalPhaseList, PhaseDocument } from "./GoalPhaseList";
 import {
@@ -256,6 +257,7 @@ export function GoalPage({
   }
   const page = kept.page;
   const phases = page?.phases ?? [];
+  const planned = page?.planned ?? [];
   const flagIndex = useAtomValue(goalFlagIndexAtom);
   const goalThreadIds = row.assignments.map((assignment) => assignment.link.thread.threadId);
   const flags = goalFlags(flagIndex, environmentId, groupId);
@@ -346,6 +348,7 @@ export function GoalPage({
             statusAt={goal.notesEditedAt}
             reason={goalReason(goal) ? reason : null}
           />
+          <GoalKeepChecking {...{ goal, initiative, environmentId }} />
           {(!brief.closed || brief.asks.length > 0 || openReviewsOf(goal).length > 0) && (
             <GoalYou
               {...{ row, brief, environmentId, everyAsk }}
@@ -416,11 +419,15 @@ export function GoalPage({
           <>
             {page === null ? (
               loading
-            ) : phases.length === 0 && !next ? (
-              <Quiet>No work yet. Phases appear here once an agent works on this goal.</Quiet>
+            ) : phases.length === 0 && planned.length === 0 && !next ? (
+              <Quiet>
+                {goalFinished(goal.status)
+                  ? "No agent's work was recorded for this goal."
+                  : "No work yet. Phases appear here once an agent works on this goal."}
+              </Quiet>
             ) : (
               <GoalPhaseList
-                {...{ phases, next, environmentId }}
+                {...{ phases, planned, next, environmentId }}
                 goalId={groupId}
                 goalDone={goal.status === "done"}
               />
