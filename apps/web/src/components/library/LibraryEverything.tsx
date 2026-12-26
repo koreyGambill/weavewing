@@ -2,9 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { minuteTickMs } from "@weave/client-runtime/clock";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
+  LIBRARY_PAGE_ROWS,
+  libraryRowId,
+  nextLibraryPages,
   type ScopedLibraryEntry,
-  nextLibraryPage,
-  visibleLibraryEntries,
 } from "@weave/client-runtime/state/library";
 import { EnvironmentId, type LibraryKind, type ScopedThreadRef, ThreadId } from "@weave/contracts";
 import { HTML_RENDER_COLUMN_WIDTH } from "@weave/shared/htmlRender";
@@ -45,10 +46,11 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group"
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
-  LIBRARY_PAGE_ROWS,
   type LibraryShow,
   loadMoreLibrary,
+  retryLibrary,
   searchLibrary,
+  showLateLibraryRows,
   stopLibrarySearch,
   useLibrarySearchStore,
 } from "./librarySearchStore";
@@ -69,8 +71,6 @@ const KIND: Record<LibraryKind, { readonly label: string; readonly Icon: LucideI
   file: { label: "File", Icon: FileIcon },
   link: { label: "Link", Icon: LinkIcon },
 };
-
-const rowId = (entry: ScopedLibraryEntry) => `${entry.environmentId} ${entry.key}`;
 
 const threadOf = (entry: ScopedLibraryEntry) => scopeThreadRef(entry.environmentId, entry.threadId);
 
@@ -122,8 +122,7 @@ const listed = (names: ReadonlyArray<string>) => new Intl.ListFormat("en").forma
  * newest first. A result opens over the list, which keeps its text and scroll position.
  */
 export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const { text, focusField, show, opened, answered, pages, waiting, failed } =
-    useLibrarySearchStore();
+  const { text, focusField, show, opened, answered, rows, late, sources } = useLibrarySearchStore();
   const field = useRef<HTMLInputElement>(null);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a command elsewhere asked for the cursor, once the field exists
   useEffect(() => {
@@ -180,11 +179,8 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
     );
   }
 
-  // An environment that dropped out keeps no rows: they could no longer be opened.
-  const reachable = new Map([...pages].filter(([id]) => searched.includes(id)));
-  const entries = visibleLibraryEntries(reachable);
   const settled = answered === `${show}\n${query}` && query === text.trim();
-  const more = settled && nextLibraryPage(reachable) !== null;
+  const more = settled && nextLibraryPages(sources).length > 0;
   const missing = [
     ...(computers.offline.length > 0
       ? [`${listed(computers.offline)} ${computers.offline.length === 1 ? "is" : "are"} offline.`]
@@ -197,13 +193,15 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
       : []),
   ];
   const failedNames = computers.searched
-    .filter(({ environmentId }) => failed.has(environmentId))
+    .filter(({ environmentId }) => sources.get(environmentId)?.status === "failed")
     .map(({ label }) => label);
   // A rare word takes several requests to fill the first rows.
   const looking =
     settled &&
-    ([...reachable.values()].some((page) => page.looking) ||
-      (waiting.size > 0 && entries.length < LIBRARY_PAGE_ROWS));
+    [...sources.values()].some(
+      (source) =>
+        source.looking || (source.status === "waiting" && rows.length < LIBRARY_PAGE_ROWS),
+    );
   const selectShow = (value: unknown) => {
     const next = SHOW.find((entry) => entry.value === value);
     if (next) useLibrarySearchStore.setState({ show: next.value });
@@ -246,11 +244,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
             className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs"
           >
             <span className="min-w-0 flex-1">Could not search {listed(failedNames)}.</span>
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => searchLibrary(query, show, searched, true)}
-            >
+            <Button size="xs" variant="outline" onClick={retryLibrary}>
               Retry
             </Button>
           </div>
@@ -260,7 +254,17 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
             Still looking through older things…
           </p>
         ) : null}
-        {entries.length > 0 ? (
+        {settled && late > 0 ? (
+          <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs">
+            <span role="status" className="min-w-0 flex-1">
+              {late === 1 ? "1 more result has arrived." : `${late} more results have arrived.`}
+            </span>
+            <Button size="xs" variant="outline" onClick={showLateLibraryRows}>
+              Show
+            </Button>
+          </div>
+        ) : null}
+        {rows.length > 0 ? (
           <ul
             aria-label="Results"
             aria-busy={!settled || undefined}
@@ -278,9 +282,9 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
               useLibrarySearchStore.setState({ scrollTop: event.currentTarget.scrollTop })
             }
           >
-            {entries.map((entry) => (
+            {rows.map((entry) => (
               <LibraryRow
-                key={rowId(entry)}
+                key={libraryRowId(entry)}
                 entry={entry}
                 threadRef={threadRef}
                 computer={
@@ -292,7 +296,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
                 }
                 onView={setViewed}
                 onOpenArtifact={() => {
-                  openedFrom.current = rowId(entry);
+                  openedFrom.current = libraryRowId(entry);
                   useLibrarySearchStore.setState({
                     opened: {
                       environmentId: entry.environmentId,
@@ -305,7 +309,7 @@ export function LibraryEverything({ threadRef }: { readonly threadRef: ScopedThr
             ))}
             {more ? <MoreResults onMore={loadMoreLibrary} /> : null}
           </ul>
-        ) : !settled || waiting.size > 0 || looking ? (
+        ) : !settled || looking ? (
           <SideToolEmpty icon={<SearchIcon />}>
             {searched.length === 0 ? "No connected computer can be searched." : "Searching…"}
           </SideToolEmpty>
@@ -532,7 +536,7 @@ function LibraryRow({
         ) : (
           <button
             type="button"
-            data-row={rowId(entry)}
+            data-row={libraryRowId(entry)}
             className="block w-full truncate text-left text-sm leading-5 outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
             onClick={() => void open()}
           >

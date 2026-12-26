@@ -1,7 +1,12 @@
 import {
   addLibraryPage,
-  type LibraryPagesByEnvironment,
-  nextLibraryPage,
+  arrangeLibrary,
+  LIBRARY_PAGE_ROWS,
+  type LibrarySource,
+  type LibrarySources,
+  NEW_LIBRARY_SOURCE,
+  nextLibraryPages,
+  type ScopedLibraryEntry,
 } from "@weave/client-runtime/state/library";
 import { executeAtomQuery } from "@weave/client-runtime/state/runtime";
 import type { EnvironmentId, LibraryKind, LibrarySearchInput } from "@weave/contracts";
@@ -28,12 +33,14 @@ interface LibrarySearchState {
   /** The artifact open over the list, whose place in it is kept. */
   readonly opened: OpenedArtifact | null;
   readonly scrollTop: number;
-  /** The search `pages` answers, as `searchKey` spells it. */
+  /** The search `rows` answers, as `searchKey` spells it; an earlier one's stay until the next has some. */
   readonly answered: string | null;
-  readonly pages: LibraryPagesByEnvironment;
-  /** Environments with a request under way. */
-  readonly waiting: ReadonlySet<EnvironmentId>;
-  readonly failed: ReadonlySet<EnvironmentId>;
+  readonly rows: ReadonlyArray<ScopedLibraryEntry>;
+  /** Rows found since that belong further up. */
+  readonly late: number;
+  /** The search `sources` belongs to. */
+  readonly searched: string | null;
+  readonly sources: LibrarySources;
 }
 
 const EMPTY: LibrarySearchState = {
@@ -43,9 +50,10 @@ const EMPTY: LibrarySearchState = {
   opened: null,
   scrollTop: 0,
   answered: null,
-  pages: new Map(),
-  waiting: new Set(),
-  failed: new Set(),
+  rows: [],
+  late: 0,
+  searched: null,
+  sources: new Map(),
 };
 
 /**
@@ -70,143 +78,179 @@ export function openLibrarySearch() {
 /** Waits before asking again while a server still reads older things; the last one repeats. */
 const ASK_AGAIN_MS = [400, 800, 1_600, 5_000];
 
-/** Rows to fetch from each environment at a time. */
-export const LIBRARY_PAGE_ROWS = 50;
+/** How long the first rows wait for every computer, so a slower one's need not come in above them. */
+const FIRST_ROWS_WITHIN_MS = 300;
 
-/** One search from its first request to the last; an answer counts only while its run is current. */
+/** A search while a view shows it. */
 interface Run {
   readonly key: string;
   readonly input: LibrarySearchInput;
-  readonly controller: AbortController;
+  /** The request under way per environment; only its answer counts. */
+  readonly requests: Map<EnvironmentId, AbortController>;
   /** Environments to be asked again shortly. */
   readonly timers: Map<EnvironmentId, number>;
+  firstRows: number | null;
+  wanted: number;
 }
 
-let current: Run | null = null;
-
-/** Ends the requests under way, here and on the servers. What was found stays for the next visit. */
-export function stopLibrarySearch() {
-  if (current === null) return;
-  current.controller.abort();
-  for (const timer of current.timers.values()) window.clearTimeout(timer);
-  current = null;
-  useLibrarySearchStore.setState({ waiting: new Set() });
-}
+let run: Run | null = null;
 
 const searchKey = (query: string, show: LibraryShow) => `${show}\n${query}`;
 
-const without = <A>(set: ReadonlySet<A>, value: A) => {
-  const next = new Set(set);
-  next.delete(value);
-  return next;
-};
+const setSource = (environmentId: EnvironmentId, change: Partial<LibrarySource>) =>
+  useLibrarySearchStore.setState(({ sources }) => ({
+    sources: new Map(sources).set(environmentId, {
+      ...(sources.get(environmentId) ?? NEW_LIBRARY_SOURCE),
+      ...change,
+    }),
+  }));
 
-/** Fetches pages until `wanted` rows are here: one request may look far back and find few. */
+function cancel(current: Run, environmentId: EnvironmentId) {
+  current.requests.get(environmentId)?.abort();
+  current.requests.delete(environmentId);
+  window.clearTimeout(current.timers.get(environmentId));
+  current.timers.delete(environmentId);
+}
+
+/** Ends the requests under way, here and on the servers. What was found stays for the next visit. */
+export function stopLibrarySearch() {
+  if (run === null) return;
+  const stopped = run;
+  run = null;
+  if (stopped.firstRows !== null) window.clearTimeout(stopped.firstRows);
+  for (const environmentId of stopped.requests.keys()) setSource(environmentId, { status: "idle" });
+  for (const environmentId of useLibrarySearchStore.getState().sources.keys())
+    cancel(stopped, environmentId);
+}
+
 async function request(
-  run: Run,
+  current: Run,
   environmentId: EnvironmentId,
   cursor: string | null,
-  wanted: number,
   asked = 0,
-): Promise<void> {
-  useLibrarySearchStore.setState((state) => ({
-    waiting: new Set(state.waiting).add(environmentId),
-    failed: without(state.failed, environmentId),
-  }));
+) {
+  const controller = new AbortController();
+  current.requests.set(environmentId, controller);
+  setSource(environmentId, { status: "waiting" });
   const result = await executeAtomQuery(
     appAtomRegistry,
     orchestrationEnvironment.librarySearch({
       environmentId,
-      input: { ...run.input, ...(cursor === null ? {} : { cursor }) },
+      input: { ...current.input, ...(cursor === null ? {} : { cursor }) },
     }),
     {
       label: "library search",
       reportFailure: false,
       reportDefect: true,
       refresh: true,
-      signal: run.controller.signal,
+      signal: controller.signal,
     },
   );
-  if (run !== current) return;
-  if (result._tag === "Failure") {
-    useLibrarySearchStore.setState((state) => ({
-      waiting: without(state.waiting, environmentId),
-      failed: new Set(state.failed).add(environmentId),
-    }));
-    return;
+  if (current.requests.get(environmentId) !== controller) return;
+  current.requests.delete(environmentId);
+  if (result._tag === "Failure") setSource(environmentId, { status: "failed" });
+  else {
+    const source = useLibrarySearchStore.getState().sources.get(environmentId)!;
+    setSource(environmentId, addLibraryPage(source, environmentId, result.value, cursor === null));
+    if (result.value.looking)
+      current.timers.set(
+        environmentId,
+        window.setTimeout(
+          () => {
+            current.timers.delete(environmentId);
+            void request(current, environmentId, null, asked + 1);
+          },
+          ASK_AGAIN_MS[Math.min(asked, ASK_AGAIN_MS.length - 1)],
+        ),
+      );
   }
-  const page = result.value;
-  const missing = wanted - page.entries.length;
-  const goesOn = !page.looking && page.nextCursor !== null && missing > 0;
-  useLibrarySearchStore.setState((state) => ({
-    ...(goesOn ? {} : { waiting: without(state.waiting, environmentId) }),
-    answered: run.key,
-    // The earlier search's rows stay until this one's first answer replaces them.
-    pages: addLibraryPage(
-      state.answered === run.key ? state.pages : new Map(),
-      environmentId,
-      page,
-      cursor === null,
-    ),
-  }));
-  if (goesOn) return request(run, environmentId, page.nextCursor, missing);
-  if (page.looking)
-    run.timers.set(
-      environmentId,
-      window.setTimeout(
-        () => {
-          run.timers.delete(environmentId);
-          void request(run, environmentId, null, LIBRARY_PAGE_ROWS, asked + 1);
-        },
-        ASK_AGAIN_MS[Math.min(asked, ASK_AGAIN_MS.length - 1)],
-      ),
-    );
+  goOn(current);
 }
 
-/**
- * Searches the environments that have not answered this search yet, and goes on where a stopped
- * one left off; `again` asks all of them anew.
- */
+/** Shows what is here, and fetches more until there are as many rows as wanted. */
+function goOn(current: Run) {
+  const { answered, rows: earlier, sources } = useLibrarySearchStore.getState();
+  if (sources.size === 0) {
+    useLibrarySearchStore.setState({ answered: null, rows: [], late: 0 });
+    return;
+  }
+  if (answered !== current.key) {
+    const first = [...sources.values()].filter((source) => !source.answered);
+    const waiting = first.filter(({ status }) => status !== "failed").length;
+    if (waiting > 0 && (current.firstRows !== null || first.length === sources.size)) return;
+  }
+  const { rows, late } = arrangeLibrary(sources, answered === current.key ? earlier : []);
+  useLibrarySearchStore.setState({ answered: current.key, rows, late });
+  if (rows.length + late >= current.wanted) return;
+  for (const { environmentId, cursor } of nextLibraryPages(sources))
+    if (!current.requests.has(environmentId)) void request(current, environmentId, cursor);
+}
+
+/** Searches these environments, and goes on where a stopped search of the same words left off. */
 export function searchLibrary(
   query: string,
   show: LibraryShow,
   environmentIds: ReadonlyArray<EnvironmentId>,
-  again = false,
 ) {
   const key = searchKey(query, show);
-  if (current?.key !== key || again) {
+  if (run?.key !== key) {
     stopLibrarySearch();
-    current = {
+    useLibrarySearchStore.setState((state) => ({
+      searched: key,
+      ...(state.searched === key ? {} : { sources: new Map() }),
+      ...(state.answered === key ? {} : { scrollTop: 0 }),
+    }));
+    const current: Run = {
       key,
       input: {
         ...(query === "" ? {} : { query }),
         ...(show === "all" ? {} : { kinds: [show] }),
       },
-      controller: new AbortController(),
+      requests: new Map(),
       timers: new Map(),
+      firstRows: window.setTimeout(() => {
+        current.firstRows = null;
+        goOn(current);
+      }, FIRST_ROWS_WITHIN_MS),
+      wanted: LIBRARY_PAGE_ROWS,
     };
-    useLibrarySearchStore.setState((state) => ({
-      failed: new Set(),
-      ...(state.answered === key && !again ? {} : { scrollTop: 0 }),
-    }));
+    run = current;
   }
-  const run = current;
-  const { answered, pages, waiting, failed } = useLibrarySearchStore.getState();
+  const current = run;
+  // One that dropped out is asked anew once it is back.
+  const { sources } = useLibrarySearchStore.getState();
+  for (const environmentId of sources.keys())
+    if (!environmentIds.includes(environmentId)) cancel(current, environmentId);
+  useLibrarySearchStore.setState({
+    sources: new Map(environmentIds.map((id) => [id, sources.get(id) ?? NEW_LIBRARY_SOURCE])),
+  });
   for (const environmentId of environmentIds) {
-    if (waiting.has(environmentId) || failed.has(environmentId) || run.timers.has(environmentId))
-      continue;
-    const found = answered === key && !again ? pages.get(environmentId) : undefined;
-    if (found === undefined || found.looking)
-      void request(run, environmentId, null, LIBRARY_PAGE_ROWS);
-    else if (found.nextCursor !== null && found.entries.length < LIBRARY_PAGE_ROWS)
-      void request(run, environmentId, found.nextCursor, LIBRARY_PAGE_ROWS - found.entries.length);
+    const { status, answered, looking } = sources.get(environmentId) ?? NEW_LIBRARY_SOURCE;
+    if (status === "idle" && (!answered || looking) && !current.timers.has(environmentId))
+      void request(current, environmentId, null);
   }
+  goOn(current);
+}
+
+/** Asks the environments that failed once more, from where they had got to. */
+export function retryLibrary() {
+  if (run === null) return;
+  for (const [environmentId, source] of useLibrarySearchStore.getState().sources)
+    if (source.status === "failed")
+      void request(run, environmentId, source.looking ? null : source.nextCursor);
 }
 
 export function loadMoreLibrary() {
-  const { answered, pages, waiting, failed } = useLibrarySearchStore.getState();
-  if (current === null || answered !== current.key) return;
-  const next = nextLibraryPage(pages);
-  if (next !== null && !waiting.has(next.environmentId) && !failed.has(next.environmentId))
-    void request(current, next.environmentId, next.cursor, LIBRARY_PAGE_ROWS);
+  if (run === null) return;
+  const { rows, late } = useLibrarySearchStore.getState();
+  run.wanted = rows.length + late + LIBRARY_PAGE_ROWS;
+  goOn(run);
+}
+
+/** Puts the rows that came late in their places, and starts again from the top. */
+export function showLateLibraryRows() {
+  useLibrarySearchStore.setState(({ sources }) => ({
+    ...arrangeLibrary(sources, []),
+    scrollTop: 0,
+  }));
 }

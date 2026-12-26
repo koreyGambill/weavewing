@@ -11,7 +11,6 @@ import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/sha
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import { fileBasename } from "@weave/shared/path";
 import * as Arr from "effect/Array";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -35,16 +34,15 @@ const MAX_TEXT_CHARS = 20_000;
 const READ_CONCURRENCY = 8;
 /** Bound values per lookup, well under SQLite's limit. */
 const LOOKUP_ROWS = 500;
-/** Mentions one query walks back over, matching or not, so none holds a reader for long. */
-const BATCH_ROWS = 5_000;
-/** Matching mentions one query returns at most. */
-const MENTION_ROWS = 1_000;
-/** Batches one request walks before it answers with what it found and where to go on. */
-const BATCHES_PER_REQUEST = 4;
+/** Mentions one request looks back over, matching or not, so it never holds a reader for long. */
+export const MentionsPerRequest = Context.Reference(
+  "weave/threadWorkspace/LibrarySearch/MentionsPerRequest",
+  { defaultValue: () => 5_000 },
+);
+/** Matching mentions looked up per request at most. */
+const MATCH_ROWS = 1_000;
 /** How long a search waits for files still being read before it answers with what it has. */
 const ANSWER_WITHIN = "150 millis";
-/** How long a finished reading also answers a search that was told to ask again. */
-const REUSE_READING_MS = 2_000;
 /** Thread ids worked through before other requests get a turn. */
 const SEGMENT_ROWS = 250;
 
@@ -63,7 +61,7 @@ export class LibrarySearch extends Context.Service<
     /**
      * What agents made or pointed to in any thread the connection may read, newest first, without
      * mentions only a subagent or side chat made. It answers before every file is read, and says so.
-     * A request walks back over a limited number of mentions; its cursor goes on where it stopped.
+     * One request looks back over a limited number of mentions, and the next may repeat a key.
      */
     readonly search: (
       input: LibrarySearchInput,
@@ -114,15 +112,10 @@ const decodeStoredArtifacts = Schema.decodeUnknownEffect(StoredArtifacts);
 
 const Cursor = Schema.fromJsonString(
   Schema.Struct({
-    filter: Schema.String,
-    /** The newest mention when the first page was read, so later ones never shift a page. */
-    asOf: Schema.Number,
-    /** The last document or page returned or passed over. */
-    made: Schema.NullOr(Schema.Struct({ at: Schema.String, key: Schema.String })),
-    /** The last mention returned or passed over. */
-    mention: Schema.NullOr(Schema.Struct({ at: Schema.String, id: Schema.Number })),
-    /** Whether every mention was searched. */
-    mentionsDone: Schema.Boolean,
+    /** Everything newer was returned or passed over, and so were documents and pages of this time. */
+    at: Schema.String,
+    /** The last mention of this time that was. */
+    id: Schema.Number,
   }),
 );
 type Cursor = typeof Cursor.Type;
@@ -188,6 +181,7 @@ const mentionEntry = (mention: Mention, thread: ThreadRow): LibraryEntry => ({
           ...(mention.endLine === null ? {} : { endLine: mention.endLine }),
         },
       }),
+  ...(thread.glyphSeed === null ? {} : { glyphSeed: thread.glyphSeed }),
 });
 
 const likePattern = (query: string) =>
@@ -327,8 +321,8 @@ const make = Effect.gen(function* () {
   /** One at a time: a search joins the reading under way instead of starting its own. */
   const reading = yield* Ref.make<Deferred.Deferred<void, LibraryError> | null>(null);
   let readOnce = false;
-  let answeredEarly = false;
-  let reusableUntil = 0;
+  /** A search was told to ask again, and whether a reading has finished for it since. */
+  let owed: "no" | "reading" | "ready" = "no";
   const scope = yield* Effect.scope;
   const readFiles = Effect.uninterruptible(
     Effect.gen(function* () {
@@ -337,19 +331,11 @@ const make = Effect.gen(function* () {
         current === null ? [null, done] : [current, current],
       );
       if (running !== null) return running;
-      // Reading anew for whoever asks again could leave every answer unfinished.
-      if ((yield* Clock.currentTimeMillis) < reusableUntil) {
-        yield* Ref.set(reading, null);
-        yield* Deferred.succeed(done, undefined);
-        return done;
-      }
       yield* refresh().pipe(
         Effect.andThen(resolveSegments()),
-        Effect.andThen(Clock.currentTimeMillis),
-        Effect.map((now) => {
+        Effect.map(() => {
           readOnce = true;
-          reusableUntil = answeredEarly ? now + REUSE_READING_MS : 0;
-          answeredEarly = false;
+          if (owed === "reading") owed = "ready";
         }),
         Effect.tapCause((cause) =>
           Effect.logWarning("Could not read the library's files.", { cause }),
@@ -365,14 +351,18 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  /** Whether this search's reading finished in time. Later pages go on with what the first one had. */
+  /** Whether a first page has every file. Later pages go on with what the first one had. */
   const filesRead = Effect.fn("LibrarySearch.filesRead")(function* (firstPage: boolean) {
     if (!firstPage && readOnce) return true;
+    // On a slow disk each new reading would come too late again, so the one that was owed counts.
+    const ready = owed === "ready";
     const done = yield* readFiles;
     if (!firstPage) return yield* Effect.as(Deferred.await(done), true);
-    const finished = yield* Deferred.await(done).pipe(Effect.timeoutOption(ANSWER_WITHIN));
-    if (Option.isNone(finished)) answeredEarly = true;
-    return Option.isSome(finished);
+    const inTime = Option.isSome(
+      yield* Deferred.await(done).pipe(Effect.timeoutOption(ANSWER_WITHIN)),
+    );
+    owed = inTime || ready ? "no" : "reading";
+    return inTime || ready;
   });
 
   /** The threads among `ids` that the connection may read. */
@@ -395,11 +385,11 @@ const make = Effect.gen(function* () {
     return new Map(rows.flat().map((row) => [row.id, row]));
   });
 
-  /** Documents and pages after `after`, back to the time `until`. */
+  /** Documents and pages older than `before`, back to `until`: a few more than fit, if there are. */
   const madeItems = Effect.fn("LibrarySearch.madeItems")(function* (
     kinds: ReadonlySet<LibraryKind>,
     query: string,
-    after: Cursor["made"],
+    before: string | null,
     until: string,
     limit: number,
   ) {
@@ -411,18 +401,19 @@ const make = Effect.gen(function* () {
         return threadId === null ||
           !kinds.has(item.kind) ||
           item.at < until ||
-          (after !== null && newestFirst(item, after) <= 0)
+          (before !== null && item.at >= before)
           ? []
           : [{ ...item, threadId }];
       })
       .toSorted(newestFirst);
     const entries: LibraryEntry[] = [];
-    // One more than fits, which tells whether there is a next page.
     for (const chunk of Arr.chunksOf(candidates, LOOKUP_ROWS)) {
       const threads = yield* threadsById(chunk.map(({ threadId }) => threadId));
       for (const item of chunk) {
         const thread = threads.get(item.threadId);
         if (thread === undefined) continue;
+        // A page never ends between two of the same time.
+        if (entries.length > limit && entries.at(-1)?.at !== item.at) return entries;
         const threadTitle = thread.title.toLowerCase();
         if (!words.every((word) => item.text.includes(word) || threadTitle.includes(word)))
           continue;
@@ -437,131 +428,70 @@ const make = Effect.gen(function* () {
           ...(item.artifactId === undefined ? {} : { artifactId: item.artifactId }),
           ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }),
         });
-        if (entries.length > limit) return entries;
       }
     }
     return entries;
   });
 
-  /**
-   * The newest mention of each file or link, newest first, and how far back it looked: null once
-   * that is everything. It walks back from `after` and stops at a full page or its last batch.
-   */
+  /** The matches among the next mentions older than `after`, and the last one looked at if more follow. */
   const mentioned = Effect.fn("LibrarySearch.mentioned")(function* (
     kinds: ReadonlySet<LibraryKind>,
     query: string,
-    asOf: number,
-    after: Cursor["mention"],
-    limit: number,
+    after: Cursor | null,
   ) {
-    const wanted = [
-      ...(kinds.has("picture") || kinds.has("file") ? ["file"] : []),
-      ...(kinds.has("link") ? WEB_KINDS : []),
-    ];
-    const entries: Array<{ readonly entry: LibraryEntry; readonly id: number }> = [];
-    if (wanted.length === 0) return { entries, reached: null };
     const isPicture = sql.or(
       PICTURE_EXTENSIONS.map((extension) => sql`lower(target) LIKE ${`%.${extension}`}`),
     );
-    const filters = [
-      sql.in("kind", wanted),
-      ...(kinds.has("picture") === kinds.has("file") || !wanted.includes("file")
-        ? []
-        : [
-            kinds.has("picture")
-              ? sql`(kind <> 'file' OR ${isPicture})`
-              : sql`(kind <> 'file' OR NOT ${isPicture})`,
-          ]),
-      ...(query === "" ? [] : [sql`lower(target) LIKE ${likePattern(query)} ESCAPE '\\'`]),
+    const wanted = [
+      ...(kinds.has("link") ? [sql.in("kind", WEB_KINDS)] : []),
+      ...(kinds.has("picture") ? [sql`(kind = 'file' AND ${isPicture})`] : []),
+      ...(kinds.has("file") ? [sql`(kind = 'file' AND NOT ${isPicture})`] : []),
     ];
-    const threads = new Map<string, ThreadRow | null>();
-    const lookUp = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
-      const unknown = ids.filter((id) => !threads.has(id));
-      if (unknown.length === 0) return;
-      const found = yield* threadsById(unknown);
-      for (const id of unknown) threads.set(id, found.get(id) ?? null);
-    });
-    const visible = (id: string) => {
-      const thread = threads.get(id);
-      return thread === undefined || thread === null || thread.hidden === 1 ? undefined : thread;
-    };
-    const seen = new Set<string>();
-    let from = after;
-    for (let batch = 0; batch < BATCHES_PER_REQUEST; batch += 1) {
-      const older = [
-        sql`mention_id <= ${asOf}`,
-        ...(from === null ? [] : [sql`(occurred_at, mention_id) < (${from.at}, ${from.id})`]),
-      ];
-      const [end] = yield* sql<{ readonly at: string; readonly id: number }>`
-        SELECT occurred_at AS at, mention_id AS id FROM link_mentions
-        WHERE ${sql.and(older)}
-        ORDER BY occurred_at DESC, mention_id DESC
-        LIMIT 1 OFFSET ${BATCH_ROWS - 1}
-      `.pipe(NodeSqliteClient.readOnly);
-      // Whether a turn was rolled back is looked up for these rows alone, not for every match.
-      const rows = yield* sql<Mention & { readonly gone: number }>`
-        WITH matching AS MATERIALIZED (
-          SELECT * FROM link_mentions
-          WHERE ${sql.and([
-            ...older,
-            ...(end === undefined
-              ? []
-              : [sql`(occurred_at, mention_id) >= (${end.at}, ${end.id})`]),
-            ...filters,
-          ])}
-          ORDER BY occurred_at DESC, mention_id DESC
-          LIMIT ${MENTION_ROWS}
-        )
-        SELECT mention_id AS id, link_key AS key, kind, target, line, end_line AS "endLine",
-          occurred_at AS at, thread_id AS "threadId", message_id AS "messageId",
-          ${unreachableRunMessageCondition(sql, "matching")} AS gone
-        FROM matching
-        ORDER BY occurred_at DESC, mention_id DESC
-      `.pipe(NodeSqliteClient.readOnly);
-      yield* lookUp([...new Set(rows.map((row) => row.threadId))]);
-      const fresh: Mention[] = [];
-      let full = false;
-      for (const row of rows) {
-        if (row.gone === 1 || visible(row.threadId) === undefined || seen.has(row.key)) continue;
-        seen.add(row.key);
-        fresh.push(row);
-        full = entries.length + fresh.length > limit;
-        if (full) break;
-      }
-      // An earlier page already showed what was mentioned again after this page's start.
-      const shown = new Set<string>();
-      if (after !== null && fresh.length > 0) {
-        const later = yield* sql<{ readonly key: string; readonly threadId: string }>`
-          SELECT DISTINCT link_key AS key, thread_id AS "threadId"
-          FROM link_mentions AS mentions
-          WHERE ${sql.in(
-            "link_key",
-            fresh.map((row) => row.key),
-          )}
-            AND mention_id <= ${asOf}
-            AND (occurred_at, mention_id) >= (${after.at}, ${after.id})
-            AND NOT ${unreachableRunMessageCondition(sql, "mentions")}
-        `.pipe(NodeSqliteClient.readOnly);
-        yield* lookUp([...new Set(later.map((row) => row.threadId))]);
-        for (const row of later) if (visible(row.threadId) !== undefined) shown.add(row.key);
-      }
-      for (const row of fresh) {
-        const thread = visible(row.threadId);
-        if (thread === undefined || shown.has(row.key)) continue;
-        entries.push({
-          id: row.id,
-          entry: {
-            ...mentionEntry(row, thread),
-            ...(thread.glyphSeed === null ? {} : { glyphSeed: thread.glyphSeed }),
-          },
-        });
-      }
-      const last = full ? fresh.at(-1) : rows.length === MENTION_ROWS ? rows.at(-1) : end;
-      if (last === undefined) return { entries, reached: null };
-      from = { at: last.at, id: last.id };
-      if (entries.length > limit) break;
+    if (wanted.length === 0) return { found: [], end: null, backfilling: false };
+    const size = yield* MentionsPerRequest;
+    const next = sql`
+      SELECT * FROM link_mentions
+      ${after === null ? sql`` : sql`WHERE (occurred_at, mention_id) < (${after.at}, ${after.id})`}
+      ORDER BY occurred_at DESC, mention_id DESC
+    `;
+    const [rows, [last], backfilling] = yield* sql
+      .withTransaction(
+        Effect.all([
+          sql<Mention & { readonly gone: number }>`
+            WITH looked_at AS MATERIALIZED (${next} LIMIT ${size}),
+            matching AS MATERIALIZED (
+              SELECT * FROM looked_at
+              WHERE ${sql.or(wanted)}
+                ${query === "" ? sql`` : sql`AND lower(target) LIKE ${likePattern(query)} ESCAPE '\\'`}
+              ORDER BY occurred_at DESC, mention_id DESC
+              LIMIT ${MATCH_ROWS}
+            )
+            SELECT mention_id AS id, link_key AS key, kind, target, line, end_line AS "endLine",
+              occurred_at AS at, thread_id AS "threadId", message_id AS "messageId",
+              ${unreachableRunMessageCondition(sql, "matching")} AS gone
+            FROM matching
+            ORDER BY occurred_at DESC, mention_id DESC
+          `,
+          sql<Cursor>`
+            SELECT occurred_at AS at, mention_id AS id FROM (${next} LIMIT 1 OFFSET ${size - 1})
+          `,
+          links.isBackfilling,
+        ]),
+      )
+      .pipe(NodeSqliteClient.readOnly);
+    const threads = yield* threadsById(rows.map((row) => row.threadId));
+    const newest = new Map<string, { readonly entry: LibraryEntry; readonly id: number }>();
+    for (const row of rows) {
+      const thread = threads.get(row.threadId);
+      if (row.gone === 1 || thread === undefined || thread.hidden === 1 || newest.has(row.key))
+        continue;
+      newest.set(row.key, { id: row.id, entry: mentionEntry(row, thread) });
     }
-    return { entries, reached: from };
+    return {
+      found: [...newest.values()],
+      end: (rows.length === MATCH_ROWS ? rows.at(-1) : last) ?? null,
+      backfilling,
+    };
   });
 
   const search: LibrarySearch["Service"]["search"] = Effect.fn("LibrarySearch.search")(
@@ -571,75 +501,48 @@ const make = Effect.gen(function* () {
         input.kinds ?? ["artifact", "page", "picture", "file", "link"],
       );
       const limit = input.limit ?? DEFAULT_LIMIT;
-      const filter = [...[...kinds].toSorted(), query].join("\n");
-      let from: Omit<Cursor, "filter">;
-      if (input.cursor === undefined) {
-        const [newest] = yield* sql<{ readonly id: number | null }>`
-          SELECT MAX(mention_id) AS id FROM link_mentions
-        `.pipe(NodeSqliteClient.readOnly);
-        from = { asOf: newest?.id ?? 0, made: null, mention: null, mentionsDone: false };
-      } else {
-        const decoded = decodeCursor(Buffer.from(input.cursor, "base64url").toString("utf8"));
-        if (Option.isNone(decoded) || decoded.value.filter !== filter)
-          return yield* new LibraryError({ reason: "invalid-cursor" });
-        from = decoded.value;
-      }
       const firstPage = input.cursor === undefined;
+      const from = firstPage
+        ? Option.some(null)
+        : decodeCursor(Buffer.from(input.cursor, "base64url").toString("utf8"));
+      if (Option.isNone(from)) return yield* new LibraryError({ reason: "invalid-cursor" });
+      const after = from.value;
       const wantsMade = kinds.has("artifact") || kinds.has("page");
-      const [finished, { entries: mentions, reached }, backfilling] = yield* Effect.all(
-        [
-          wantsMade ? filesRead(firstPage) : Effect.succeed(true),
-          from.mentionsDone
-            ? Effect.succeed({ entries: [], reached: null })
-            : mentioned(kinds, query, from.asOf, from.mention, limit),
-          firstPage ? links.isBackfilling : Effect.succeed(false),
-        ],
+      const [finished, { found, end, backfilling }] = yield* Effect.all(
+        [wantsMade ? filesRead(firstPage) : Effect.succeed(true), mentioned(kinds, query, after)],
         { concurrency: "unbounded" },
       );
-      // Nothing older than the mentions looked at yet: a later page could still put one before it.
-      const until = reached?.at ?? "";
-      const made = wantsMade ? yield* madeItems(kinds, query, from.made, until, limit) : [];
+      // Only as far back as the mentions: the next ones may belong before anything older.
+      const until = end?.at ?? "";
+      const made = wantsMade ? yield* madeItems(kinds, query, after?.at ?? null, until, limit) : [];
       const entries: LibraryEntry[] = [];
+      let cursor: Cursor | null = null;
       let madeUsed = 0;
-      let mentionsUsed = 0;
-      while (entries.length < limit) {
+      let foundUsed = 0;
+      while (madeUsed < made.length || foundUsed < found.length) {
         const nextMade = made[madeUsed];
-        const nextMention = mentions[mentionsUsed];
-        if (nextMade !== undefined && !(nextMention && nextMention.entry.at > nextMade.at)) {
+        const mention = found[foundUsed];
+        // Of the same time, documents and pages come first, and all of them on one page.
+        if (nextMade !== undefined && !(mention && mention.entry.at > nextMade.at)) {
+          if (entries.length >= limit && nextMade.at !== cursor?.at) break;
           entries.push(nextMade);
           madeUsed += 1;
-        } else if (nextMention !== undefined) {
-          entries.push(nextMention.entry);
-          mentionsUsed += 1;
-        } else break;
+          cursor = { at: nextMade.at, id: Number.MAX_SAFE_INTEGER };
+        } else if (mention !== undefined) {
+          if (entries.length >= limit) break;
+          entries.push(mention.entry);
+          foundUsed += 1;
+          cursor = { at: mention.entry.at, id: mention.id };
+        }
       }
-      const madeLeft = madeUsed < made.length;
-      const mentionsLeft = mentionsUsed < mentions.length;
-      const lastMade = made[madeUsed - 1];
-      const lastMention = mentions[mentionsUsed - 1];
-      const looking = !finished || backfilling;
-      if (!madeLeft && !mentionsLeft && reached === null)
-        return { entries, nextCursor: null, reached: null, looking };
-      const next: Cursor = {
-        filter,
-        asOf: from.asOf,
-        made: !madeLeft
-          ? { at: until, key: "" }
-          : lastMade === undefined
-            ? from.made
-            : { at: lastMade.at, key: lastMade.key },
-        mention: !mentionsLeft
-          ? reached
-          : lastMention === undefined
-            ? from.mention
-            : { at: lastMention.entry.at, id: lastMention.id },
-        mentionsDone: !mentionsLeft && reached === null,
-      };
+      if (madeUsed === made.length && foundUsed === found.length)
+        cursor = end === null ? null : { at: end.at, id: end.id };
       return {
         entries,
-        nextCursor: Buffer.from(encodeCursor(next), "utf8").toString("base64url"),
-        reached: madeLeft || mentionsLeft ? entries.at(-1)!.at : until,
-        looking,
+        nextCursor:
+          cursor === null ? null : Buffer.from(encodeCursor(cursor), "utf8").toString("base64url"),
+        reached: cursor?.at ?? null,
+        looking: firstPage && (!finished || backfilling),
       };
     },
     Effect.catchTags({

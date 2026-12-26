@@ -11,7 +11,7 @@ export const LibrarySearchInput = Schema.Struct({
   query: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
   /** Kinds to include; absent includes every kind. */
   kinds: Schema.optional(Schema.Array(LibraryKind)),
-  /** The previous page's `nextCursor`, with every other field unchanged. */
+  /** The previous page's `nextCursor`, with the same query and kinds. */
   cursor: Schema.optional(Schema.String),
   /** At most 100; 50 when absent. */
   limit: Schema.optional(PositiveInt.check(Schema.isLessThanOrEqualTo(100))),
@@ -41,7 +41,10 @@ export const LibraryEntry = Schema.Struct({
 export type LibraryEntry = typeof LibraryEntry.Type;
 
 export const LibrarySearchResult = Schema.Struct({
-  /** Newest first. A request reads only so far back, so a page may hold few entries or none. */
+  /**
+   * Newest first. A request looks back only so far, so a page may hold few entries or none, and a
+   * later page may repeat a key with an older time.
+   */
   entries: Schema.Array(LibraryEntry),
   /** Where the next page goes on; null once everything was searched. */
   nextCursor: Schema.NullOr(Schema.String),

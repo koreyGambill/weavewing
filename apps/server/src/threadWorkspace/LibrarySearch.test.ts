@@ -126,6 +126,29 @@ const search = (input: LibrarySearchInput = {}) =>
 const titles = (input: LibrarySearchInput = {}) =>
   Effect.map(search(input), ({ entries }) => entries.map(({ kind, title }) => `${kind} ${title}`));
 
+type SearchPage = Effect.Success<ReturnType<typeof search>>;
+
+/** Every page of a search, asked for one after the other. */
+const pagesOf = Effect.fnUntraced(function* (input: LibrarySearchInput = {}) {
+  const pages: SearchPage[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: SearchPage = yield* search({ ...input, ...(cursor === null ? {} : { cursor }) });
+    pages.push(page);
+    assert.notEqual(page.nextCursor, cursor ?? "");
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return pages;
+});
+
+/** What a client is left with: the first, newest entry of each key. */
+const merged = (pages: ReadonlyArray<SearchPage>) => {
+  const newest = new Map<string, string>();
+  for (const { key, at } of pages.flatMap(({ entries }) => entries))
+    if (!newest.has(key)) newest.set(key, `${at} ${key}`);
+  return [...newest.values()];
+};
+
 const seed = Effect.gen(function* () {
   yield* addThread("alpha", { glyphSeed: 7 });
   yield* addThread("beta");
@@ -201,54 +224,106 @@ describe("LibrarySearch", () => {
           2 * n + (n % 3 === 0 ? 0 : 1),
         );
       }
-      const whole = (yield* search({ limit: 100 })).entries.map((entry) => entry.key);
+      const whole = merged([yield* search({ limit: 100 })]);
       assert.equal(whole.length, 24);
-      for (const limit of [1, 2, 5, 7]) {
-        const keys: string[] = [];
-        let cursor: string | null = null;
-        do {
-          const page: Effect.Success<ReturnType<typeof search>> = yield* search({
-            limit,
-            ...(cursor === null ? {} : { cursor }),
-          });
-          keys.push(...page.entries.map((entry) => entry.key));
-          cursor = page.nextCursor;
-        } while (cursor !== null);
-        assert.deepEqual(keys, whole);
-      }
-      const { nextCursor } = yield* search({ limit: 1 });
-      const error = yield* Effect.flip(search({ query: "other", cursor: nextCursor! }));
+      for (const limit of [1, 2, 5, 7]) assert.deepEqual(merged(yield* pagesOf({ limit })), whole);
+      const error = yield* Effect.flip(search({ cursor: "nonsense" }));
       assert.equal(error.reason, "invalid-cursor");
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("lists a file once, at its newest visible mention, on whichever page that is", () =>
+  it.effect("finds what a plain full search finds, however few mentions a request looks at", () =>
     Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
       yield* addThread("alpha");
+      yield* addThread("beta");
       yield* addThread("helper", { subagent: true });
+      yield* addThread("gone", { deleted: true });
+      // A fixed sequence, so a failure repeats.
+      let state = 7;
+      const random = (below: number) => {
+        state = (state * 48_271) % 2_147_483_647;
+        return state % below;
+      };
+      const mentions = Array.from({ length: 300 }, (_, n) => {
+        const name = random(40);
+        return {
+          id: n + 1,
+          thread: ["alpha", "beta", "helper", "gone"][random(4)]!,
+          target: `src/${name % 3 === 0 ? "billing" : "other"}-${name}.${name % 2 ? "ts" : "png"}`,
+          // Few times, so many mentions share one.
+          minute: random(12),
+        };
+      });
+      for (const { id, thread, target, minute } of mentions)
+        yield* sql`INSERT INTO link_mentions ${sql.insert({
+          mention_id: id,
+          message_id: `message-${id}`,
+          thread_id: thread,
+          role: "assistant",
+          ordinal: 0,
+          kind: "file",
+          target,
+          link_key: `file:${target}`,
+          occurred_at: iso(minute),
+        })}`;
+      const pages = Array.from({ length: 15 }, (_, n) => ({ id: n, minute: random(12) }));
+      for (const { id, minute } of pages)
+        yield* addPage(`alpha-${uuid(id)}-html`, `<h1>Billing ${id}</h1>`, minute);
+
+      const plain = (query: string) => {
+        const found = [
+          ...pages.map(({ id, minute }) => ({
+            key: `page:alpha-${uuid(id)}-html`,
+            minute,
+            order: 1_000 + id,
+          })),
+          ...mentions
+            .filter(({ thread, target }) => /alpha|beta/.test(thread) && target.includes(query))
+            .map(({ id, target, minute }) => ({ key: `file:${target}`, minute, order: id })),
+        ].toSorted((left, right) => right.minute - left.minute || right.order - left.order);
+        const keys = new Set<string>();
+        return found
+          .filter(({ key }) => !keys.has(key) && keys.add(key))
+          .map(({ key, minute }) => `${iso(minute)} ${key}`);
+      };
+      for (const query of ["", "billing"])
+        for (const size of [1, 2, 7, 64, 299, 300, 5_000])
+          for (const limit of [1, 10, 100]) {
+            const walked = yield* pagesOf({ query, limit }).pipe(
+              Effect.provideService(LibrarySearch.MentionsPerRequest, size),
+            );
+            assert.deepEqual(merged(walked), plain(query), `${query} ${size} ${limit}`);
+            // Everything newer than `reached` is there already, which is what merging relies on.
+            for (const [index, { reached }] of walked.entries())
+              for (const later of walked.slice(index + 1).flatMap(({ entries }) => entries))
+                assert.isTrue(reached !== null && later.at <= reached);
+          }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("goes on where it was when mentions are added or deleted between two pages", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* addThread("alpha");
       yield* addMention("alpha", "file", "src/often.ts", 9);
-      for (const minute of [8, 6, 4]) yield* addMention("alpha", "file", "src/often.ts", minute);
+      for (const minute of [8, 6]) yield* addMention("alpha", "file", "src/often.ts", minute);
       yield* addMention("alpha", "file", "src/five.ts", 5);
       yield* addMention("alpha", "file", "src/three.ts", 3);
-      // A helper's mention neither lists a file nor moves it up.
-      yield* addMention("helper", "file", "src/three.ts", 10);
-      yield* addMention("helper", "file", "src/hidden.ts", 7);
-      const pages: string[][] = [];
-      let cursor: string | undefined;
-      do {
-        const page: Effect.Success<ReturnType<typeof search>> = yield* search({
-          limit: 1,
-          ...(cursor === undefined ? {} : { cursor }),
-        });
-        pages.push(page.entries.map(({ title, at }) => `${title} ${at}`));
-        cursor = page.nextCursor ?? undefined;
-        // Something newer never shifts a list already begun.
-        if (pages.length === 1) yield* addMention("alpha", "file", "src/five.ts", 11);
-      } while (cursor !== undefined);
-      assert.deepEqual(pages, [
-        [`src/often.ts ${iso(9)}`],
-        [`src/five.ts ${iso(5)}`],
-        [`src/three.ts ${iso(3)}`],
+      const first = yield* search({ limit: 1 });
+      yield* addMention("alpha", "file", "src/five.ts", 11);
+      yield* sql`DELETE FROM link_mentions WHERE occurred_at = ${iso(9)}`;
+      const rest: SearchPage[] = [];
+      let cursor = first.nextCursor;
+      while (cursor !== null) {
+        const page: SearchPage = yield* search({ limit: 1, cursor });
+        rest.push(page);
+        cursor = page.nextCursor;
+      }
+      assert.deepEqual(merged([first, ...rest]), [
+        `${iso(9)} file:src/often.ts`,
+        `${iso(5)} file:src/five.ts`,
+        `${iso(3)} file:src/three.ts`,
       ]);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -330,22 +405,25 @@ describe("LibrarySearch", () => {
       const slow = { on: false };
       const reading = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
-      let listings = 0;
+      const settled = yield* Deferred.make<void>();
+      const listing = { wait: false, started: yield* Deferred.make<void>() };
       yield* (yield* LinkIndex.LinkIndex).catchUp;
       yield* addThread("alpha");
       yield* addPage(`alpha-${uuid(1)}-html`, "<h1>Costs</h1>", 3);
       const files = Layer.succeed(FileSystem.FileSystem, {
         ...fs,
         readDirectory: (path, options) =>
-          Effect.suspend(() => {
-            listings += 1;
-            return fs.readDirectory(path, options);
-          }),
+          listing.wait
+            ? Deferred.succeed(listing.started, undefined).pipe(Effect.andThen(Effect.never))
+            : fs.readDirectory(path, options),
         readFileString: (path, encoding) =>
           (slow.on
             ? Deferred.succeed(reading, undefined).pipe(Effect.andThen(Deferred.await(release)))
             : Effect.void
-          ).pipe(Effect.andThen(fs.readFileString(path, encoding))),
+          ).pipe(
+            Effect.andThen(fs.readFileString(path, encoding)),
+            Effect.tap(() => (slow.on ? Deferred.succeed(settled, undefined) : Effect.void)),
+          ),
       });
       yield* Effect.gen(function* () {
         assert.isFalse((yield* search()).looking);
@@ -360,20 +438,21 @@ describe("LibrarySearch", () => {
           ["Costs"],
         );
         assert.isTrue(partial.looking);
+        // Asked again only an hour later, with a disk as slow as before: the reading that was owed
+        // counts, or no answer would ever be finished.
         yield* Deferred.succeed(release, undefined);
-        const whole = yield* search();
+        yield* Deferred.await(settled);
+        yield* TestClock.adjust("1 hour");
+        listing.wait = true;
+        const again = yield* Effect.forkChild(search());
+        yield* Deferred.await(listing.started);
+        yield* TestClock.adjust("150 millis");
+        const whole = yield* Fiber.join(again);
         assert.deepEqual(
           whole.entries.map(({ title }) => title),
           ["Newer costs", "Costs"],
         );
         assert.isFalse(whole.looking);
-        // Asking again took the reading that had just finished, so slow disks reach an end, too.
-        const before = listings;
-        yield* search();
-        assert.equal(listings, before);
-        yield* TestClock.adjust("2 seconds");
-        yield* search();
-        assert.isAbove(listings, before);
       }).pipe(
         Effect.provide(
           Layer.fresh(LibrarySearch.layer).pipe(
@@ -389,7 +468,7 @@ describe("LibrarySearch", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* addThread("alpha");
-      // One old match under 45,000 newer mentions, which nine queries of 5,000 walk back over.
+      // One old match under 45,000 newer mentions, of which a request looks at 5,000.
       yield* addMention("alpha", "file", "src/rare-old.ts", 1);
       yield* sql`
         WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM counter WHERE n < 45000)
@@ -402,23 +481,12 @@ describe("LibrarySearch", () => {
       yield* addMention("alpha", "file", "src/rare-new.ts", 9);
       yield* addPage(`alpha-${uuid(1)}-html`, "<h1>Rare page, new</h1>", 7);
       yield* addPage(`alpha-${uuid(2)}-html`, "<h1>Rare page, old</h1>", 3);
-      const pages: string[][] = [];
-      let cursor: string | null = null;
-      do {
-        const page: Effect.Success<ReturnType<typeof search>> = yield* search({
-          query: "rare",
-          ...(cursor === null ? {} : { cursor }),
-        });
-        pages.push(page.entries.map(({ title }) => title));
-        // Whoever merges several computers must know what this one can still add.
-        assert.equal(page.reached, page.nextCursor === null ? null : iso(5));
-        cursor = page.nextCursor;
-      } while (cursor !== null);
-      assert.deepEqual(pages, [
-        ["src/rare-new.ts", "Rare page, new"],
-        [],
-        ["Rare page, old", "src/rare-old.ts"],
-      ]);
+      const pages = yield* pagesOf({ query: "rare" });
+      const found = pages.map(({ entries }) => entries.map(({ title }) => title));
+      assert.equal(found.length, 10);
+      assert.deepEqual(found[0], ["src/rare-new.ts", "Rare page, new"]);
+      assert.deepEqual(found.slice(1, -1).flat(), []);
+      assert.deepEqual(found.at(-1), ["Rare page, old", "src/rare-old.ts"]);
     }).pipe(Effect.provide(layerTest)),
   );
 });
