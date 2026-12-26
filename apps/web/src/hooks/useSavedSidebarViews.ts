@@ -90,14 +90,17 @@ const filtersSignature = (filters: SidebarFilters) =>
     filters.arc,
   ]);
 
-const viewSignature = ({ group, folders, density, order, fields }: SidebarViewContent) =>
-  JSON.stringify([
+const viewSignature = (view: SidebarViewContent) => {
+  const { group, folders, density, order, fields, labelHeadings = [] } = view;
+  return JSON.stringify([
     group,
     folders,
     density,
     order,
     SIDEBAR_FIELDS.map((field) => fields[field.id] ?? field[density]),
+    group === "label" ? labelHeadings : [],
   ]);
+};
 
 const setViews = (change: (current: SidebarSavedViews) => SidebarSavedViews) =>
   updateSidebarSetting("sidebarSavedViews", (current) => change(current ?? NONE));
@@ -115,6 +118,7 @@ export function useSavedSidebarViews(input: {
       folders: list.folders,
       density: list.density,
       order: list.order,
+      labelHeadings: list.labelHeadings,
       fields: list.changes[list.density],
     },
     signature: viewSignature,

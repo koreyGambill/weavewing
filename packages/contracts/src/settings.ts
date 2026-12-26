@@ -551,6 +551,8 @@ const SidebarListGroup = LiteralsWithLegacy(
 );
 /** Shows the user's folders around whatever the list is grouped by. */
 const SidebarListFolders = Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true)));
+/** The labels that act as headings when grouped by label, first match first. Empty takes them all. */
+const SidebarLabelHeadings = Schema.optional(Schema.Array(Schema.String));
 const SidebarListDensity = Schema.Literals(["compact", "detailed"]);
 const SidebarListOrder = Schema.Literals(["recency", "fixed"]);
 /** Fields the user turned on or off, by id, where they differ from the density's defaults. */
@@ -564,6 +566,7 @@ export const SidebarList = Schema.Struct({
   order: SidebarListOrder,
   /** Where Fixed puts a thread the user has not placed. */
   newThreads: Schema.Literals(["top", "bottom"]),
+  labelHeadings: SidebarLabelHeadings,
   changes: Schema.Struct({ compact: SidebarFieldChanges, detailed: SidebarFieldChanges }),
 });
 export type SidebarList = typeof SidebarList.Type;
@@ -589,6 +592,7 @@ export const SidebarViewContent = Schema.Struct({
   folders: SidebarListFolders,
   density: SidebarListDensity,
   order: SidebarListOrder,
+  labelHeadings: SidebarLabelHeadings,
   fields: SidebarFieldChanges,
 });
 export type SidebarViewContent = typeof SidebarViewContent.Type;

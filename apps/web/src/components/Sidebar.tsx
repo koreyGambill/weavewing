@@ -791,7 +791,8 @@ function useSidebarThreads(input: {
   readonly projectSections: readonly SidebarProjectSnapshot[] | null;
   // Keeps projects with no active threads, so one the user filtered to or pinned can start one.
   readonly keepEmptyProjects: (group: SidebarProjectSnapshot) => boolean;
-  readonly groupByLabel: boolean;
+  // Set when the list groups by label: the labels to use as headings, in order.
+  readonly labelHeadings: readonly string[] | null;
   // Set when the list groups by another thread property.
   readonly sectionOf:
     | ((thread: EnvironmentThreadShell) => { readonly key: string; readonly label: string })
@@ -829,7 +830,7 @@ function useSidebarThreads(input: {
     remoteSubagentFilter,
     labelFilter,
     initiativeThreadKeys,
-    groupByLabel,
+    labelHeadings,
     sectionOf,
     closedSections,
     environmentScope,
@@ -941,16 +942,20 @@ function useSidebarThreads(input: {
                 : closedSections.has(id);
             return { id, group, ...foldThreads(collapsed, threads) };
           });
-    const derived = groupByLabel
-      ? sectionSidebarThreadLabels(flat, (thread) => thread.tags)
-      : sectionOf === null
-        ? null
-        : sectionSidebarFamilies(families, sectionOf);
+    const derived =
+      labelHeadings !== null
+        ? sectionSidebarThreadLabels(flat, (thread) => thread.tags, labelHeadings)
+        : sectionOf === null
+          ? null
+          : sectionSidebarFamilies(families, sectionOf).map((section) => ({
+              ...section,
+              heading: undefined,
+            }));
     const sections =
-      derived?.map(({ key, label, items }) => ({
+      derived?.map(({ key, label, heading, items }) => ({
         id: scope + key,
-        key,
         label,
+        heading,
         ...foldThreads(closedSections.has(scope + key), items),
       })) ?? [];
     return {
@@ -2250,7 +2255,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     remoteSubagentFilter,
     labelFilter,
     initiativeThreadKeys: initiativeFilterThreadKeys,
-    groupByLabel: groupBy === "label",
+    labelHeadings: groupBy === "label" ? (list.labelHeadings ?? NO_IDS) : null,
     environmentScope,
     threadOrder,
     projectSections: byProject
@@ -5160,6 +5165,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     if (arcManualOrder.length + threadHandOrder.length === 0) keepShownOrder();
                   }}
                   onNewFolder={newFolderProject ? createFolder : undefined}
+                  labels={labels}
                 />
               }
               newThreadDisabled={projects.length === 0 && defaultPlace.place.kind === "none"}
@@ -5468,6 +5474,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         marks: ArcRowMarks = commonPlace,
                         homeArcId?: string,
                         folderDepth: SidebarFolderDepth = 0,
+                        labelHeading?: string | null,
                       ) => {
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
@@ -5501,6 +5508,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             familyDepth={familyDepth}
                             fields={fields}
                             folderDepth={folderDepth}
+                            labelHeading={labelHeading}
                             compact={compactView}
                             homeArcId={homeArcId}
                             onChooseArc={chooseArc}
@@ -5756,6 +5764,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           threads: readonly EnvironmentThreadShell[],
                           containerId: string,
                           parentRow: string | undefined,
+                          labelHeading?: string | null,
                         ) => {
                           const place = commonThreadPlace(threads);
                           for (const thread of threads) {
@@ -5769,6 +5778,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 place,
                                 undefined,
                                 depth,
+                                labelHeading,
                               ),
                             );
                           }
@@ -5817,7 +5827,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               className={heading}
                               name={section.label}
                               count={section.count}
-                              labelAccent={groupBy === "label" && section.key !== "unlabeled"}
+                              labelAccent={section.heading != null}
                               collapsed={section.collapsed}
                               hiddenThreads={section.hiddenThreads}
                               waitingCards={waitingCardsEnvironments}
@@ -5830,6 +5840,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             section.threads,
                             section.id,
                             sidebarThreadGroupRowId(section.id),
+                            section.heading,
                           );
                         }
                         renderRows(body.threads, folderDropId(folderId), folderRow);

@@ -73,6 +73,8 @@ export function useSidebarList() {
         folders: view.folders,
         density: view.density,
         order: view.order,
+        // A view of another grouping has no say in the headings.
+        labelHeadings: view.group === "label" ? view.labelHeadings : current.labelHeadings,
         changes: { ...current.changes, [view.density]: view.fields },
       })),
     isChanged: (id: SidebarFieldId) =>

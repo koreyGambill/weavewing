@@ -1,5 +1,5 @@
 import { EnvironmentAccentEdge } from "../EnvironmentAccent";
-import { ThreadLabelDot, threadLabelStyle } from "./threadLabelAccent";
+import { ThreadLabelDot, ThreadLabelMark, threadLabelStyle } from "./threadLabelAccent";
 import { Badge } from "../ui/badge";
 import { scratchThreadFolder } from "@weave/client-runtime/state/projects";
 import { fileBasename } from "@weave/shared/path";
@@ -271,6 +271,36 @@ function ThreadLabelChips({
         </span>
       ))}
     </span>
+  );
+}
+
+/** The labels a row has beside the one it is listed under, by color; hover or focus names them. */
+function OtherLabelMarks({ labels }: { readonly labels: readonly string[] }) {
+  const text = `Also labeled ${labels.join(", ")}`;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={text}
+            className="inline-flex shrink-0 items-center gap-0.5"
+          />
+        }
+      >
+        {labels.slice(0, 3).map((label) => (
+          <ThreadLabelMark key={label} label={label} />
+        ))}
+        {labels.length > 3 ? (
+          <span className="text-2xs text-sidebar-muted-foreground tabular-nums">
+            +{labels.length - 3}
+          </span>
+        ) : null}
+      </TooltipTrigger>
+      <TooltipPopup side="top" className="max-w-64 break-words">
+        {text}
+      </TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -604,6 +634,8 @@ type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   /** How many open folders it is in. */
   folderDepth: SidebarFolderDepth;
+  /** Set where the list groups by label: the one this row is listed under, null for none. */
+  labelHeading?: string | null | undefined;
   /** What the row shows. */
   fields: SidebarFields;
   /** One short line, with the details beside the title instead of under it. */
@@ -1362,7 +1394,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     props.environmentSilentFor !== null ||
     (need === null && mark !== "blocked" && shouldRecede && !isBusy);
   const arcs = initiatives ?? [];
-  const labels = fields.labels && thread.tags?.length ? thread.tags.join(", ") : null;
+  // The heading already says the label a row is listed under.
+  const otherLabels = (thread.tags ?? []).filter((label) => label !== props.labelHeading);
+  const labels = fields.labels && otherLabels.length > 0 ? otherLabels.join(", ") : null;
   const arcChoice = (named: boolean) =>
     props.homeArcId !== undefined &&
     props.onChooseArc &&
@@ -1393,6 +1427,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const showsMachine = fields.machine || props.marksMachine;
   const icons = (
     <>
+      {props.labelHeading !== undefined && !fields.labels && otherLabels.length > 0 ? (
+        <OtherLabelMarks labels={otherLabels} />
+      ) : null}
       {workingAgentCount > 0 ? <SidebarWorkingAgents count={workingAgentCount} /> : null}
       {diff === null ? null : (
         <span className="shrink-0 font-mono text-xs">

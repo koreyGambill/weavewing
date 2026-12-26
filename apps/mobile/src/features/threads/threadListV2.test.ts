@@ -1902,7 +1902,7 @@ describe("Active threads", () => {
     expect(reopened[1]).toMatchObject({ expanded: true, holdsSelectedThread: false });
   });
 
-  it("lists a thread once per label and gives each copy its own row key", () => {
+  it("lists a thread with several labels once, under its first from A to Z", () => {
     const labeled = makeThread({
       id: ThreadId.make("labeled"),
       title: "Labeled",
@@ -1926,15 +1926,7 @@ describe("Active threads", () => {
     });
     expect(
       grouped.map((item) => (item.type === "v2-thread" ? item.item.thread.id : item.key)),
-    ).toEqual([
-      "v2-group:label:Review",
-      "labeled",
-      "v2-group:label:Unlabeled",
-      "labeled",
-      "v2-group:unlabeled",
-      "untagged",
-    ]);
-    expect(new Set(grouped.map(({ key }) => key)).size).toBe(grouped.length);
+    ).toEqual(["v2-group:label:Review", "labeled", "v2-group:unlabeled", "untagged"]);
   });
 
   it("keeps an explicitly created group visible before adding its first chat", () => {
