@@ -1445,9 +1445,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       {props.environmentDistinction ? (
         <span className="min-w-0 flex-1 basis-14 truncate">{props.environmentDistinction}</span>
       ) : null}
-      {props.environmentSilentFor !== null ? (
-        <span className="shrink-0">No answer for {props.environmentSilentFor}</span>
-      ) : null}
       {compact ? null : (
         <>
           {ownBranch ? <span className="flex min-w-0 flex-1 basis-14">{ownBranch}</span> : null}
@@ -1599,6 +1596,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     </TooltipTrigger>
                     <TooltipPopup side="top">Woke. Dismiss this mark</TooltipPopup>
                   </Tooltip>
+                ) : props.environmentSilentFor !== null ? (
+                  // In the time's place, so the row keeps its height; its age says little by now.
+                  <span className="@max-[11rem]/thread-list:hidden">
+                    No answer for {props.environmentSilentFor}
+                  </span>
                 ) : mark === null || mark === "working" || mark === "needs you" ? (
                   <span className={cn("@max-[11rem]/thread-list:hidden", !fields.time && "hidden")}>
                     <RelativeTimeLabel

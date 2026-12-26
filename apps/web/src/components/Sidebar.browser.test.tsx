@@ -40,6 +40,7 @@ import {
   useEnvironments,
 } from "../state/environments";
 import { useLongSilences } from "../state/silentEnvironments";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { useUiStateStore } from "../uiStateStore";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -776,6 +777,10 @@ describe("sidebar computer filter", () => {
     using stack = new DisposableStack();
     computerFixture(stack, { desktop: false });
     vi.mocked(useLongSilences).mockReturnValue(new Map([[desk, "3d"]]));
+    const drafts = useComposerDraftStore.getState();
+    const deskDraft = scopeThreadRef(desk, deskThreadId);
+    drafts.setPrompt(deskDraft, "Not sent yet");
+    stack.defer(() => drafts.setPrompt(deskDraft, ""));
     stack.defer(() => vi.mocked(useLongSilences).mockRestore());
     await using screen = await render(
       <>
@@ -787,6 +792,10 @@ describe("sidebar computer filter", () => {
       screen.getByText(title).first().element().closest<HTMLElement>("[data-sidebar-row]")!;
     expect(row("Desk thread")).toMatchTextContent(/No answer for 3d/);
     expect(row("Laptop thread")).not.toMatchTextContent(/No answer/);
+    // The mark takes the time's place in the title's line, so it never adds a line to the row.
+    expect(screen.getByText("No answer for 3d").element().closest("div")).toMatchTextContent(
+      /Desk thread/,
+    );
 
     await userEvent.click(row("Laptop thread"), { button: "right" });
     await expect.element(page.getByText("Archive thread")).toBeVisible();
@@ -797,6 +806,11 @@ describe("sidebar computer filter", () => {
     await userEvent.click(page.getByText("Remove Remote WSL from this device…"));
     // Nothing is forgotten until the user confirms.
     await expect.element(page.getByText("Remove Remote WSL from this device?")).toBeVisible();
+    await expect.element(page.getByText(/permanently deletes 1 unsent draft for it/)).toBeVisible();
+    await expect.element(page.getByText(/The threads on that server stay/)).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Remove and delete 1 unsent draft" }))
+      .toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByText("Desk thread").first()).toBeVisible();
   });

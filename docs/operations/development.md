@@ -69,7 +69,8 @@ source must be at most 500 MiB. Larger sources warn
 and dev starts with an empty database. `--no-seed` or `WEAVE_DEV_SEED=0` skips seeding.
 To copy a larger source, or to refresh a seeded worktree, run `vp run migrate-dev-db` with dev
 stopped. Either way the server then adds "(test copy)" to its name, so an app connected to it can
-tell it from the real one. The command may use substantial disk space before pruning. It rebuilds
+tell it from the real one. A worktree seeded before that, or copied by hand, keeps the plain name
+until the command runs again. The command may use substantial disk space before pruning. It rebuilds
 `<worktree>/.weave/userdata/statev2.sqlite` from a read-only snapshot of the live database and keeps
 recent projects and their stopped threads. It drops scheduled tasks, pending work, auth sessions,
 and links to other environments, so the dev server never runs the developer's agents or reaches

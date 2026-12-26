@@ -1,90 +1,81 @@
-import {
-  BearerConnectionTarget,
-  type EnvironmentConnectionPresentation,
-  PrimaryConnectionTarget,
-} from "@weave/client-runtime/connection";
-import { EnvironmentId } from "@weave/contracts";
+import { ConnectionBlockedError, ConnectionTransientError } from "@weave/client-runtime/connection";
 import { describe, expect, it } from "vite-plus/test";
 
-import { longSilences, trackFailing, trackSilence } from "./silentEnvironments";
+import { countFailedTry, readTry, silenceLabels } from "./silentEnvironments";
 
-const HOUR = 60 * 60 * 1000;
-const id = EnvironmentId.make("copy");
-const saved = new Set<string>([id]);
-const target = new BearerConnectionTarget({
-  environmentId: id,
-  label: "Workstation",
-  connectionId: "paired-copy",
-});
-const at = (
-  phase: EnvironmentConnectionPresentation["phase"],
-  error: string | null = null,
-  entry: Partial<{ enabled: boolean; target: PrimaryConnectionTarget }> = {},
-) => [
-  {
-    environmentId: id,
-    connection: { phase, error, traceId: null },
-    entry: { enabled: true, target, ...entry },
-  },
-];
-const failing = at("reconnecting", "No answer.");
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const NONE: ReadonlyMap<string, string> = new Map();
 
-describe("trackSilence", () => {
-  it("keeps the first failure as the start, also after the app restarts", () => {
-    const held = trackSilence({}, failing, saved, 1_000);
-    expect(held).toEqual({ [id]: 1_000 });
-    expect(trackSilence(held, failing, saved, 9_000)).toBe(held);
-    expect(trackSilence(held, at("connecting"), saved, 9_000)).toBe(held);
+type Silence = ReturnType<typeof countFailedTry>;
+/** A try every minute from `from` for `lengthMs`. */
+const failing = (from: number, lengthMs: number, before?: Silence) => {
+  let silence = before;
+  for (let at = from; at <= from + lengthMs; at += MINUTE) silence = countFailedTry(silence, at);
+  return silence!;
+};
+
+describe("readTry", () => {
+  const failed = (
+    reason: ConnectionTransientError["reason"],
+    httpStatus?: number,
+  ): Parameters<typeof readTry>[0] => ({
+    phase: "backoff",
+    lastFailure: new ConnectionTransientError({
+      reason,
+      detail: "Failed.",
+      ...(httpStatus === undefined ? {} : { httpStatus }),
+    }),
   });
 
-  it("does not count this device's own lost network or a first attempt", () => {
-    for (const environments of [at("offline"), at("connecting"), at("reconnecting")])
-      expect(trackSilence({}, environments, saved, 1_000)).toEqual({});
+  it("counts only a try that got nothing back", () => {
+    expect(readTry(failed("network"))).toBe("no answer");
+    expect(readTry(failed("timeout"))).toBe("no answer");
+    // It said "too many requests", or that it is busy: it is there.
+    expect(readTry(failed("too-many-attempts", 429))).toBe("answered");
+    expect(readTry(failed("remote-unavailable"))).toBe("answered");
+    expect(readTry({ phase: "connected", lastFailure: null })).toBe("answered");
   });
 
-  it("ends with any answer, when switched off and when the server is removed", () => {
-    const held = { [id]: 1_000 };
-    for (const environments of [
-      at("connected"),
-      at("session-expired", "Expired."),
-      at("unsupported"),
-      at("reconnecting", "No answer.", { enabled: false }),
-    ])
-      expect(trackSilence(held, environments, saved, 9_000)).toEqual({});
-    expect(trackSilence(held, [], new Set(), 9_000)).toEqual({});
-    // Nothing is dropped while the saved servers still load.
-    expect(trackSilence(held, [], null, 9_000)).toBe(held);
-  });
-
-  it("leaves out the app's own server, which cannot be removed", () => {
-    const own = new PrimaryConnectionTarget({
-      environmentId: id,
-      label: "Workstation",
-      httpBaseUrl: "http://localhost:1",
-      wsBaseUrl: "ws://localhost:1",
-    });
-    const environments = at("reconnecting", "No answer.", { target: own });
-    expect(trackSilence({}, environments, saved, 1_000)).toEqual({});
+  it("takes neither a running try, the device's own lost network nor another server for one", () => {
+    const { lastFailure } = failed("network");
+    expect(readTry({ phase: "connecting", lastFailure })).toBeNull();
+    expect(readTry({ phase: "offline", lastFailure })).toBeNull();
+    const other = new ConnectionBlockedError({ reason: "configuration", detail: "Mismatch." });
+    expect(readTry({ phase: "blocked", lastFailure: other })).toBeNull();
+    const refused = new ConnectionBlockedError({ reason: "authentication", detail: "Refused." });
+    expect(readTry({ phase: "blocked", lastFailure: refused })).toBe("answered");
   });
 });
 
-describe("longSilences", () => {
-  const none = new Set<string>();
-
-  it("names a silence only after hours", () => {
-    const now = trackFailing(none, failing);
-    expect(longSilences({ [id]: 0 }, now, 5 * HOUR).size).toBe(0);
-    expect(longSilences({ [id]: 0 }, now, 7 * HOUR).get(id)).toBe("7h");
-    expect(longSilences({ [id]: 0 }, now, 75 * HOUR).get(id)).toBe("3d");
+describe("silenceLabels", () => {
+  it("marks a server after six hours of failed tries, and says since the first", () => {
+    const five = failing(0, 5 * HOUR);
+    expect(silenceLabels({ box: five }, NONE, 5 * HOUR)).toBe(NONE);
+    const seven = failing(0, 7 * HOUR);
+    expect(silenceLabels({ box: seven }, NONE, 7 * HOUR).get("box")).toBe("7h");
   });
 
-  it("waits for a failure after the app starts, then holds through retries until an answer", () => {
-    // Opening the app after days must not call a server silent before trying it.
-    expect(trackFailing(none, at("connecting"))).toEqual(none);
-    const failed = trackFailing(none, failing);
-    expect(trackFailing(failed, at("connecting"))).toEqual(new Set([id]));
-    expect(trackFailing(failed, at("connected"))).toEqual(none);
-    // Another server took the address, so the saved one is still not answering.
-    expect(trackFailing(none, at("error", "Another server."))).toEqual(new Set([id]));
+  it("does not count the hours a laptop slept", () => {
+    const evening = failing(0, 10 * MINUTE);
+    const morning = failing(9 * HOUR, 10 * MINUTE, evening);
+    expect(silenceLabels({ box: morning }, NONE, 9 * HOUR + 10 * MINUTE)).toBe(NONE);
+  });
+
+  it("shows a mark again only once a try failed after waking up", () => {
+    const evening = failing(0, 7 * HOUR);
+    const woken = 15 * HOUR;
+    expect(silenceLabels({ box: evening }, NONE, woken)).toBe(NONE);
+    const tried = countFailedTry(evening, woken);
+    expect(silenceLabels({ box: tried }, NONE, woken).get("box")).toBe("15h");
+  });
+
+  it("hands back the same labels while none changed, so nothing redraws", () => {
+    expect(silenceLabels({}, NONE, HOUR)).toBe(NONE);
+    const at = 7 * HOUR;
+    const first = silenceLabels({ box: failing(0, at) }, NONE, at);
+    const later = at + MINUTE;
+    expect(silenceLabels({ box: failing(0, later) }, first, later)).toBe(first);
+    expect(silenceLabels({ box: failing(0, at + HOUR) }, first, at + HOUR).get("box")).toBe("8h");
   });
 });
