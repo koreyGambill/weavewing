@@ -2468,7 +2468,9 @@ function OpenCommandPaletteDialog(props: {
     searchTerms: ["next", "waiting", "needs you", "approval", "question", "task", "inbox"],
     icon: <HourglassIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "waiting.next",
-    run: async () => goToNextWaiting(),
+    run: async () => {
+      if (!goToNextWaiting()) openWaitingView();
+    },
   });
 
   if (waitingOnYouVisible) {
