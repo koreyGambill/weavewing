@@ -120,7 +120,7 @@ import {
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
-import { type ThreadFindMatch } from "./threadFind";
+import { type ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";

@@ -243,6 +243,7 @@ import {
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   messageFoldRunId,
+  jumpTargetEntryId,
 } from "../../lib/threadActivity";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { QuestionDismissedRow } from "./questions/QuestionDismissedRow";
@@ -298,6 +299,7 @@ import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-ope
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useV2ItemSupport } from "../../state/v2-item-support";
 import { fileRoutePathSegments, isAbsolutePath } from "../files/filePath";
+import { useThreadFoundEntryId } from "./threadFind";
 import { waitForThreadShell } from "./threadForkNavigation";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
@@ -3900,6 +3902,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // the jump unfolds a run hiding the message and stops following the end, so
   // the committed list holds the target row with end maintenance off.
   const { jumpToEntryId } = props;
+  const foundId = useThreadFoundEntryId(feedThreadKey);
+  const foundEntryId = foundId === null ? null : jumpTargetEntryId(props.feed, foundId);
   const jumpReady = !!jumpToEntryId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToEntryId) {
     setInteractionState((current) => ({ ...current, revealedMessageId: jumpToEntryId }));
@@ -4310,6 +4314,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               iconColor={iconSubtleColor}
             />
           ) : null}
+          {info.item.id === foundEntryId ? (
+            <View
+              pointerEvents="none"
+              testID="thread-find-match"
+              className="absolute inset-y-1 left-1 w-1 rounded-full bg-primary"
+            />
+          ) : null}
           {renderFeedEntry(info, {
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,
@@ -4413,7 +4424,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
             maintainVisibleContentPosition
             data={groupedFeed}
-            extraData={listAppearanceData}
+            extraData={{ ...listAppearanceData, foundEntryId }}
             renderItem={renderItem}
             viewabilityConfig={THREAD_MEDIA_VIEWABILITY_CONFIG}
             keyExtractor={(entry) => entry.id}

@@ -57,7 +57,8 @@ import {
   type ShownOrder,
 } from "@weave/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@weave/shared/paletteSearch";
-import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
+import { findForMessageMatch } from "@weave/client-runtime/state/thread-find";
+import { openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,

@@ -1218,8 +1218,8 @@ export function failedFeedRunIds(
 }
 
 /**
- * The feed entry a jump to `targetId` lands on: the message with that id, or the sent message
- * whose tool call has it, since a flag or a Mark names a sent message by its call. A sent message
+ * The feed entry a jump to `targetId` lands on: the message with that id, or the row whose tool
+ * call or plan has it, since a flag, a Mark or a search names those by their item. A sent message
  * never folds, so a loaded one is always shown.
  */
 export function jumpTargetEntryId(
@@ -1229,7 +1229,9 @@ export function jumpTargetEntryId(
   const target = feed.find(
     (entry) =>
       (entry.type === "message" && entry.id === targetId) ||
-      (entry.type === "sent-message" && entry.itemId === targetId),
+      (entry.type === "sent-message" && entry.itemId === targetId) ||
+      (entry.type === "activity-group" &&
+        entry.activities.some(({ projectedItem }) => projectedItem.item.id === targetId)),
   );
   return target?.id ?? null;
 }

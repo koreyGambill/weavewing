@@ -198,6 +198,7 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { ThreadFindBar } from "./ThreadFindBar";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { composerPlaceholder } from "./composerSendPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -2535,6 +2536,16 @@ function ThreadDetailBody(
           </ComposerPopoverHost>
         </KeyboardStickyView>
       ) : null}
+      {props.draftMode || !showContent ? null : (
+        <ThreadFindBar
+          environmentId={props.environmentId}
+          threadId={props.selectedThread.id}
+          feed={props.selectedThreadFeed}
+          skills={selectedProviderSkills}
+          listRef={listRef}
+          top={barInset}
+        />
+      )}
     </View>
   );
 }
