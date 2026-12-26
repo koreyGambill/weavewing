@@ -846,6 +846,7 @@ export class GroupDecision {
       case "group.answer-review":
       case "group.keep-checking":
       case "group.stop-checking":
+      case "group.check-now":
       case "group.false-alarm":
         // Each stands alone and is decided with more at hand than the goals.
         return new GroupError({ reason: "evidence-conflict" });

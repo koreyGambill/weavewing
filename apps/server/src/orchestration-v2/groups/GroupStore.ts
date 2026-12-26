@@ -1200,7 +1200,10 @@ export const recordCheckingStep = Effect.fn("GroupStore.recordCheckingStep")(fun
           }),
     },
   });
-  return { committed: isShownChange(checkingChange(goal.keepChecking, after)), sequence };
+  // Whoever asked for a step waits to see it, whatever it changed.
+  const isShown =
+    input.command !== undefined || isShownChange(checkingChange(goal.keepChecking, after));
+  return { committed: isShown, sequence };
 });
 
 /** An explicit group start, a goal assigned by a delegating thread, or the initiative of a fork. */

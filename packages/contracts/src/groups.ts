@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   CommandId,
@@ -369,10 +370,16 @@ export const GoalPendingLook = Schema.Struct({
   dueAt: IsoDateTime,
   /** Absent while it waits. */
   startedAt: Schema.optionalKey(IsoDateTime),
+  /** The user asked for this look, so the goal page says that it is under way. */
+  asked: Schema.optionalKey(Schema.Literal(true)),
   /** An agent reopened the goal while this doubt was open, and the user was told. */
   reopened: Schema.optionalKey(Schema.Boolean),
 });
 export type GoalPendingLook = typeof GoalPendingLook.Type;
+
+/** The check that the user was looking at when they decided. The server refuses it for any other. */
+const GoalCheckSeen = Schema.Struct({ id: GoalLookId, revision: NonNegativeInt });
+export type GoalCheckSeen = typeof GoalCheckSeen.Type;
 
 const KeepCheckingFields = {
   /** The one sentence that must stay true. */
@@ -396,6 +403,8 @@ export const MAX_GOAL_LOOK_DAYS = 14;
 export const GoalKeepChecking = Schema.Struct({
   /** New whenever the user starts it over, so nothing from before counts. */
   id: GoalLookId,
+  /** Counts the changes of its settings, and its pause. Nothing else makes a user's edit stale. */
+  revision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
   ...KeepCheckingFields,
   /** The goal's name when the user started this, so that a later rename changes no post about it. */
   goalName: Schema.optionalKey(Schema.String),
@@ -420,6 +429,40 @@ export const GoalKeepChecking = Schema.Struct({
   resumed: Schema.optionalKey(CalendarDate),
 });
 export type GoalKeepChecking = typeof GoalKeepChecking.Type;
+/** Names the check a decision is about, so that the server refuses it for a later one. */
+export const seenCheck = ({ id, revision }: GoalKeepChecking) => ({ id, revision });
+
+/** The answer that shows why a goal is red. */
+export const brokenFinding = ({ answers }: GoalKeepChecking) =>
+  answers.findLast(({ verdict }) => verdict === "wrong");
+
+/** What a watching agent found on a goal that no longer holds, as a message about it carries it. */
+export const GoalLookFinding = Schema.Struct({
+  sentence: GoalLookAnswer.fields.sentence,
+  evidence: GoalLookAnswer.fields.evidence,
+  /** What the user said must stay true. */
+  promise: KeepCheckingFields.promise,
+});
+export type GoalLookFinding = typeof GoalLookFinding.Type;
+
+/** The finding a goal shows now, or undefined while it holds. */
+export function goalLookFinding({
+  status,
+  keepChecking,
+}: {
+  readonly status: string | null;
+  readonly keepChecking?: GoalKeepChecking | undefined;
+}): GoalLookFinding | undefined {
+  if (status !== "done" || keepChecking?.state !== "wrong") return undefined;
+  const found = brokenFinding(keepChecking);
+  return (
+    found && {
+      sentence: found.sentence,
+      evidence: found.evidence,
+      promise: keepChecking.promise,
+    }
+  );
+}
 
 export const Group = Schema.Struct({
   id: GroupId,
@@ -889,19 +932,34 @@ export const GroupCommand = Schema.Union([
     answer: GoalReviewAnswer,
   }),
   /**
-   * From the user alone, like the two below. Starts the daily look at a finished goal. With the
+   * From the user alone, like the three below. Starts the daily look at a finished goal. With the
    * same promise, look and results it only moves the end of a running one; otherwise it starts over.
+   * `seen` is null when the user saw no check.
    */
   Schema.Struct({
     type: Schema.Literal("group.keep-checking"),
     ...GroupTarget,
     ...KeepCheckingFields,
+    seen: Schema.NullOr(GoalCheckSeen),
   }),
-  Schema.Struct({ type: Schema.Literal("group.stop-checking"), ...GroupTarget }),
+  Schema.Struct({
+    type: Schema.Literal("group.stop-checking"),
+    ...GroupTarget,
+    seen: GoalCheckSeen,
+  }),
+  /** Looks at the goal once more without waiting for the daily time. */
+  Schema.Struct({
+    type: Schema.Literal("group.check-now"),
+    ...GroupTarget,
+    seen: GoalCheckSeen,
+  }),
   /** Says that a goal found wrong is well, and why. */
   Schema.Struct({
     type: Schema.Literal("group.false-alarm"),
     ...GroupTarget,
+    seen: GoalCheckSeen,
+    /** The look whose answer the user calls false. */
+    finding: GoalLookId,
     reason: TrimmedNonEmptyString.check(Schema.isMaxLength(280)),
   }),
   Schema.Struct({
@@ -1195,8 +1253,14 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
     "checking-until-past",
     "checking-results-missing",
     "checking-already",
+    "checking-started",
+    "checking-stopped",
+    "checking-restarted",
+    "checking-changed",
+    "checking-new-finding",
     "checking-not-found",
     "checking-not-wrong",
+    "checking-under-way",
     "document-link-conflict",
     "document-link-already-attached",
     "document-link-limit",
@@ -1291,8 +1355,20 @@ export class GroupError extends Schema.TaggedError<GroupError>()("GroupError", {
         return "Choose a results folder or file that exists, by its full path.";
       case "checking-already":
         return "This goal is already being checked.";
+      case "checking-started":
+        return "A check of this goal was started in the meantime, so nothing was changed.";
+      case "checking-stopped":
+        return "This check was stopped in the meantime, so nothing was changed.";
+      case "checking-restarted":
+        return "This check was started over in the meantime, so nothing was changed.";
+      case "checking-changed":
+        return "This check was changed in the meantime, so nothing was changed now.";
+      case "checking-new-finding":
+        return "A newer look has answered in the meantime, so nothing was changed. Read what it found first.";
       case "checking-not-found":
         return "This goal is not being checked.";
+      case "checking-under-way":
+        return "A look at this goal is already under way or waiting.";
       case "checking-not-wrong":
         return "Nothing is reported wrong on this goal now.";
       case "evidence-attachment":

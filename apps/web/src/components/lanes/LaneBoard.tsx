@@ -1,4 +1,5 @@
 import { useAtomMount } from "@effect/atom-react";
+import { goalSettled } from "@weave/client-runtime/goals";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
 import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
@@ -16,7 +17,15 @@ import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
-import { cardSays, laneKey, laneName, LANES, type LaneBoard, type LaneCard } from "./lanes.logic";
+import {
+  cardSays,
+  foldedCards,
+  laneKey,
+  laneName,
+  LANES,
+  type LaneBoard,
+  type LaneCard,
+} from "./lanes.logic";
 import { heldQuestionsAtom } from "./lanesState";
 
 /** Hues that no status uses, so an arc's colour never looks like a warning. */
@@ -65,7 +74,7 @@ const TONE = {
 /** What a card shows whole in its narrowest lane. A card that hides nothing has no tooltip. */
 const SHORT_NAME = 40;
 const SHORT_LINE = 32;
-const MARKED: ReadonlySet<WorkStatus> = new Set(["needs you", "blocked", "paused"]);
+const MARKED: ReadonlySet<WorkStatus> = new Set(["needs you", "broken", "blocked", "paused"]);
 
 function Card({
   card,
@@ -82,7 +91,7 @@ function Card({
   const openAsk = useOpenAsk();
   const ask = firstAsk(line);
   const hue = arcHue(card.hue);
-  const done = goal.status === "done";
+  const done = goalSettled(goal);
   const running = state?.running ?? [];
   const { lastKnown } = card;
   const mark: WorkStatus | null = MARKED.has(line.status)
@@ -296,10 +305,11 @@ function Cards({
   context: CardsContext;
 }) {
   const full = context.full.has(group);
-  const left = cards.length - limit;
+  const folded = foldedCards(cards, limit);
+  const left = cards.length - folded.length;
   return (
     <>
-      {(full ? cards : cards.slice(0, limit)).map((card) => (
+      {(full ? cards : folded).map((card) => (
         <Card key={card.key} card={card} context={context} lanes={lanes} />
       ))}
       {left > 0 && (

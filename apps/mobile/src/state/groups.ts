@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { decisionSourcesVersion } from "@weave/client-runtime/goals";
 import { enabledEnvironmentIds } from "@weave/client-runtime/state/connections";
+import { createGroupEnvironmentAtoms } from "@weave/client-runtime/state/groups";
 import {
   createEnvironmentGuardedRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
@@ -23,6 +24,9 @@ import { connectedEnvironmentIdsAtom } from "./presentation";
 import { environmentSession, sessionHasScope, useEnvironmentScope } from "./session";
 import { environmentShell } from "./shell";
 import { environmentThreadShells } from "./threads";
+
+/** Changes to goals, each on the goal's own computer. */
+export const groupEnvironment = createGroupEnvironmentAtoms(connectionAtomRuntime);
 
 // One subscription per environment, shared by every thread screen that reads it.
 const groupProjectionLive = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {

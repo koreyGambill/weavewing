@@ -29,6 +29,10 @@ import {
   type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
+import { goalBroken, goalFinished, goalSettled, type GoalState } from "./goalState.ts";
+
+export { goalBroken, goalFinished, goalSettled };
+export { repeatableCommandIds } from "./goalState.ts";
 
 export type GoalThread = AssignmentThread;
 
@@ -82,10 +86,6 @@ export function goalStatusLabel(status: string | null) {
 }
 
 /** Goals counted by recorded status, most pressing first; goals without one count as open. */
-export function goalFinished(status: string | null) {
-  return status === "done" || status === "dropped";
-}
-
 export function goalStatusCounts(goals: ReadonlyArray<{ readonly status: string | null }>) {
   const counts = new Map<string | null, number>();
   for (const { status } of goals) counts.set(status, (counts.get(status) ?? 0) + 1);
@@ -169,8 +169,8 @@ export function initiativeGoalTree(groups: readonly Group[], initiative: Group) 
 }
 
 /** How a goal's subgoals at every depth stand. Dropped ones are counted apart, never as done. */
-export function subgoalProgress(subgoals: readonly Pick<Group, "status">[]) {
-  const done = subgoals.filter((goal) => goal.status === "done").length;
+export function subgoalProgress(subgoals: readonly GoalState[]) {
+  const done = subgoals.filter((goal) => goal.status === "done" && !goalBroken(goal)).length;
   const dropped = subgoals.filter((goal) => goal.status === "dropped").length;
   const total = subgoals.length;
   const open = total - done - dropped;
@@ -200,7 +200,7 @@ export function subgoalFinishOffer(
   dismissed: string | null,
 ) {
   if (goalFinished(row.goal.status) || row.subgoals.length === 0) return null;
-  if (!row.subgoals.every((goal) => goalFinished(goal.status))) return null;
+  if (!row.subgoals.every(goalSettled)) return null;
   const signature = row.subgoals
     .map((goal) => `${goal.id}:${goal.status}:${goal.statusChangedAt}`)
     .sort()
@@ -220,7 +220,7 @@ export function visibleGoalRows<R extends Pick<InitiativeGoalRow, "goal" | "requ
   showFinished: boolean,
 ) {
   if (showFinished) return rows.map((row) => ({ row, context: false }));
-  const shows = ({ goal, requests }: R) => !goalFinished(goal.status) || requests.length > 0;
+  const shows = ({ goal, requests }: R) => !goalSettled(goal) || requests.length > 0;
   const byId = new Map(rows.map((row) => [row.goal.id, row]));
   const ancestors = new Set<string>();
   for (const row of rows) {
@@ -616,7 +616,7 @@ export function goalStripCounts(
     }
   >,
 ) {
-  const open = rows.filter((row) => !goalFinished(row.goal.status));
+  const open = rows.filter((row) => !goalSettled(row.goal));
   return {
     incomplete: open.some((row) => row.unavailable.length > 0 || row.unreadable !== null),
     marked: open.filter((row) => row.status.kind === "marked").length,
@@ -629,7 +629,9 @@ export function goalStripCounts(
     ).size,
     open: open.length,
     recorded: goalStatusCounts(
-      open.filter((row) => !UNNAMED_OPEN_STATUSES.has(row.goal.status)).map((row) => row.goal),
+      open
+        .filter(({ goal }) => !goalFinished(goal.status) && !UNNAMED_OPEN_STATUSES.has(goal.status))
+        .map(({ goal }) => goal),
     ),
   };
 }

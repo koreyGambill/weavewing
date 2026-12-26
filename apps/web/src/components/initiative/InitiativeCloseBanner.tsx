@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { goalFinished } from "@weave/client-runtime/goals";
+import { goalSettled } from "@weave/client-runtime/goals";
 import type { EnvironmentId, Group } from "@weave/contracts";
 import * as Schema from "effect/Schema";
 import { CircleCheckIcon } from "lucide-react";
@@ -25,12 +25,12 @@ export function InitiativeCloseBanner({
 }: {
   environmentId: EnvironmentId;
   initiative: Group;
-  goals: readonly Pick<Group, "status" | "trackerLinks">[];
+  goals: readonly Pick<Group, "status" | "keepChecking" | "trackerLinks">[];
 }) {
   const mutation = useGoalMutation(environmentId);
   const canRead = useAtomValue(groupTicketStates.permissionAtom(environmentId));
   const open = initiative.status !== "done";
-  const goalsFinished = goals.every(({ status }) => goalFinished(status));
+  const goalsFinished = goals.every(goalSettled);
   const hasTickets = [initiative, ...goals].some(({ trackerLinks }) =>
     trackerLinks.some(({ target }) => target === "ticket"),
   );

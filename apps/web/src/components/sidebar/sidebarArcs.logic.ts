@@ -1,6 +1,6 @@
 import { collapseWaitingGroups } from "@weave/client-runtime/design-groups";
 import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
-import { initiativeGoalTree } from "@weave/client-runtime/goals";
+import { goalSettled, initiativeGoalTree } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupSidebarThreadFamilies } from "@weave/client-runtime/state/sidebar-grouping";
 import { APPROVAL_KIND_COPY } from "@weave/client-runtime/state/thread-requests";
@@ -417,9 +417,9 @@ export function layoutSidebarArcs<T extends SidebarArcThread>(input: {
         threads,
         elsewhere,
         goals: {
-          done: goals.filter(({ goal }) => goal.status === "done").length,
+          done: goals.filter(({ goal }) => goalSettled(goal)).length,
           total: goals.length,
-          open: goals.flatMap(({ goal }) => (goal.status === "done" ? [] : [goal])),
+          open: goals.flatMap(({ goal }) => (goalSettled(goal) ? [] : [goal])),
         },
       },
     ];

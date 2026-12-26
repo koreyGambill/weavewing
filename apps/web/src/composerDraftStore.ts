@@ -2969,7 +2969,9 @@ export function partializeComposerDraftStoreState(
       ...(draft.pageAnswers.length > 0
         ? { pageAnswers: draft.pageAnswers.map((record) => ({ ...record })) }
         : {}),
-      ...(draft.goals.length > 0 ? { goals: draft.goals.map((record) => ({ ...record })) } : {}),
+      ...(draft.goals.length > 0
+        ? { goals: draft.goals.map((record) => ({ ...record }) as DeepMutable<GoalContextRecord>) }
+        : {}),
       ...(draft.trackedAnswer
         ? {
             trackedAnswer: {

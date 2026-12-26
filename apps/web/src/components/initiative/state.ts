@@ -26,6 +26,7 @@ import { archivedThreadTitles, goalArchiveEnvironments } from "@weave/client-run
 import {
   decisionSourcesVersion,
   initiativeGoalTree,
+  repeatableCommandIds,
   type InitiativeGoalRow,
 } from "@weave/client-runtime/goals";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
@@ -280,15 +281,19 @@ export function useGoalMutation(environmentId: EnvironmentId, requestId?: Comman
   const dispatch = useAtomCommand(groupEnvironment.dispatch);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ids] = useState(() => repeatableCommandIds(() => CommandId.make(randomUUID())));
 
   async function change(...commands: GroupCommand[]) {
     if (!allowed || pending) return false;
-    const commandId = requestId ?? CommandId.make(randomUUID());
+    const commandId = requestId ?? ids.idFor(commands);
     setPending(true);
     setError(null);
     const result = await dispatch({ environmentId, input: { commandId, commands } });
     setPending(false);
-    if (result._tag === "Success") return true;
+    if (result._tag === "Success") {
+      ids.succeeded();
+      return true;
+    }
     const failure = Option.getOrNull(Cause.findErrorOption(result.cause));
     setError(isGroupError(failure) ? failure.message : "Could not save the change.");
     return false;

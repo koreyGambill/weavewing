@@ -316,7 +316,11 @@ it("still reads a goal whose daily check it does not understand", () => {
     createdAt: at,
     updatedAt: at,
   };
-  expect(decodeGroup({ ...goal, keepChecking }).keepChecking).toEqual(keepChecking);
+  // One stored before checks had a version has the first one.
+  expect(decodeGroup({ ...goal, keepChecking }).keepChecking).toEqual({
+    ...keepChecking,
+    revision: 0,
+  });
   const later = decodeGroup({
     ...goal,
     keepChecking: { ...keepChecking, state: "from-a-later-version" },

@@ -707,6 +707,7 @@ export function installFakeEnvironment(
     readonly linksIndex?: boolean;
     /** Advertise the search over every thread, so Everything reads `library.search`. */
     readonly librarySearch?: boolean;
+    readonly goalKeepChecking?: boolean;
     readonly xwingEnvironments?: boolean;
     /** Advertise linked machines and thread handoff, so Continue on another machine is offered. */
     readonly threadHandoff?: boolean;
@@ -745,6 +746,7 @@ export function installFakeEnvironment(
     options?.comments ||
     options?.linksIndex ||
     options?.librarySearch ||
+    options?.goalKeepChecking ||
     options?.xwingEnvironments ||
     options?.threadHandoff ||
     options?.fileAttachmentMaxBytes !== undefined
@@ -772,6 +774,7 @@ export function installFakeEnvironment(
           ...(options.comments ? { comments: true } : {}),
           ...(options.linksIndex ? { linksIndex: true } : {}),
           ...(options.librarySearch ? { librarySearch: true } : {}),
+          ...(options.goalKeepChecking ? { goalKeepChecking: true } : {}),
           ...(options.xwingEnvironments ? { xwingEnvironments: true } : {}),
           ...(options.threadHandoff ? { peerLinks: true, threadHandoff: true } : {}),
         },

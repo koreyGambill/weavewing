@@ -791,6 +791,19 @@ const layerBase: Layer.Layer<
                 };
               }
             }
+            // The last moment at which the end of a check still keeps its agent from starting.
+            if (
+              isGoalLookThread(input.threadId) &&
+              input.events.some(
+                (event) => event.type === "run.updated" && event.payload.status === "running",
+              ) &&
+              input.expectedStatus === "starting" &&
+              !(yield* isLookAwaited(sql, input.threadId))
+            )
+              return {
+                committed: false as const,
+                storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+              };
             if (input.unlessInterruptRequested !== undefined) {
               const { requestId, resultId } = input.unlessInterruptRequested;
               const pending = yield* sql<{ readonly pending: number }>`

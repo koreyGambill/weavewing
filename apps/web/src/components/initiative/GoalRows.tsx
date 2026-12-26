@@ -608,7 +608,7 @@ export function GoalRow({
             <span
               className={cn(
                 "max-w-full shrink-0 wrap-anywhere font-medium select-text",
-                closed ? "text-muted-foreground" : "text-foreground/85",
+                closed && workStatus !== "broken" ? "text-muted-foreground" : "text-foreground/85",
               )}
             >
               {goal.name}
@@ -619,6 +619,11 @@ export function GoalRow({
               {!line.expanded && (
                 <>
                   <ReviewMark environmentId={environmentId} goals={[goal]} goalId={groupId} />
+                  {workStatus === "broken" && (
+                    <Badge size="sm" variant="error">
+                      No longer holds
+                    </Badge>
+                  )}
                   <GoalRequestSummary {...{ status, asks, doubts }} onOpen={openAsk} />
                   {!hideSummary && (
                     <Tooltip>

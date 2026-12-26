@@ -67,7 +67,7 @@ import {
   renderGoalUpdates,
 } from "./GoalUpdates.ts";
 import * as Groups from "./GroupService.ts";
-import { groupsAsUser } from "./GroupService.testkit.ts";
+import { groupsAsUser, type TestGroupCommand } from "./GroupService.testkit.ts";
 import * as QuestionTargets from "./QuestionTargets.ts";
 import { TicketTracker } from "../../ticketTracker/TicketTracker.ts";
 
@@ -1839,12 +1839,12 @@ it.effect("names an outside program and never lets it act as the user", () =>
     const groups = yield* seedCurationGoals();
     const program = { kind: "system", program: "Release bot" } as const;
     let count = 0;
-    const run = (command: GroupCommand, actor: GroupMembershipActor = program) =>
+    const run = (command: TestGroupCommand, actor: GroupMembershipActor = program) =>
       groups.dispatch(
         { commandId: CommandId.make(`program-${++count}`), commands: [command] },
         actor,
       );
-    const refused = (command: GroupCommand) =>
+    const refused = (command: TestGroupCommand) =>
       Effect.map(Effect.flip(run(command)), ({ reason }) => reason);
     yield* run({ type: "membership.add", groupId: third, threadId: thirdThread });
     const saved = yield* groups.list();
@@ -1901,7 +1901,7 @@ it.effect("names an outside program and never lets it act as the user", () =>
       { type: "group.keep-checking", groupId: second, ...checking },
       { type: "group.stop-checking", groupId: second },
       { type: "group.false-alarm", groupId: second, reason: "It is fine." },
-    ] satisfies GroupCommand[])
+    ] satisfies TestGroupCommand[])
       assert.equal(yield* refused(command), "program-not-allowed", command.type);
     assert.equal(
       yield* refused({
@@ -4554,7 +4554,7 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand, actor?: GroupMembershipActor) =>
+    const run = (command: TestGroupCommand, actor?: GroupMembershipActor) =>
       groups.dispatch(
         { commandId: CommandId.make(`checking-${++count}`), commands: [command] },
         actor,
@@ -4619,7 +4619,7 @@ it.effect("keeps checking a finished goal, and hands out each look once", () =>
       // Without its arc, the goal becomes a plain folder.
       [5, second, { type: "group.delete", groupId: fourth }],
       [6, third, { type: "group.delete", groupId: third }],
-    ] satisfies [number, GroupId, GroupCommand][]) {
+    ] satisfies [number, GroupId, TestGroupCommand][]) {
       yield* at(day, 12);
       yield* run({ type: "group.set-status", groupId: goalId, status: "done" });
       yield* run({ ...start, groupId: goalId });
@@ -4648,7 +4648,7 @@ it.effect("keeps a red goal red while an agent reopens and finishes it again", (
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand, actor?: GroupMembershipActor) =>
+    const run = (command: TestGroupCommand, actor?: GroupMembershipActor) =>
       groups.dispatch(
         { commandId: CommandId.make(`reopening-${++count}`), commands: [command] },
         actor,
@@ -4735,7 +4735,7 @@ it.effect("leaves one post when an agent reopens a goal with an open doubt", () 
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand, actor?: GroupMembershipActor) =>
+    const run = (command: TestGroupCommand, actor?: GroupMembershipActor) =>
       groups.dispatch(
         { commandId: CommandId.make(`doubt-${++count}`), commands: [command] },
         actor,
@@ -4791,7 +4791,7 @@ it.effect("runs no look for a goal whose home is another server", () =>
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand) =>
+    const run = (command: TestGroupCommand) =>
       groups.dispatch({
         commandId: CommandId.make(`elsewhere-${++count}`),
         commands: [command],
@@ -4814,7 +4814,7 @@ it.effect("stores and sends of a look only what it changed", () =>
     const groups = yield* seedCurationGoals();
     const sql = yield* SqlClient.SqlClient;
     let count = 0;
-    const run = (command: GroupCommand) =>
+    const run = (command: TestGroupCommand) =>
       groups.dispatch({ commandId: CommandId.make(`small-${++count}`), commands: [command] });
     yield* at(2, 12);
     yield* run({ type: "group.set-status", groupId: second, status: "done" });
