@@ -26,6 +26,7 @@ import {
 } from "./goalRuntime.ts";
 import {
   goalBroken,
+  goalDropText,
   goalFinished,
   goalNeed,
   goalReason,
@@ -583,6 +584,8 @@ export function goalWorkStatusText(
       return `${word}: an agent is on it, but not running`;
     case "working":
       return agents ? `${word}: ${agents}` : word;
+    case "dropped":
+      return goalDropText(row.goal);
     default:
       return word;
   }
@@ -645,7 +648,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const empty = lead === "" && ran === null ? "there is no note yet" : null;
   const line = (text: string, at: string | null = null, quiet = false) => ({ text, at, quiet });
   const current = closed
-    ? line(recorded === "done" ? "Finished" : "Dropped", goal.statusChangedAt)
+    ? line(recorded === "done" ? "Finished" : goalDropText(goal), goal.statusChangedAt)
     : stopped
       ? line(
           halted
@@ -847,7 +850,7 @@ function statusStep(
     case "done":
       return "Finished";
     case "dropped":
-      return "Dropped";
+      return goalDropText(after);
     case "needs_you": {
       const need = goalNeed(after);
       return need ? `Needs you: ${need}` : "Marked as needing you";

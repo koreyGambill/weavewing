@@ -63,6 +63,7 @@ describe("a goal's status", () => {
     ["paused", [], "paused", "Paused"],
     ["done", ["running"], "done", "Done"],
     ["dropped", [], "dropped", "Dropped"],
+    ["dropped", [], "dropped", "Dropped: Nobody uses it", "Nobody uses it"],
   ] as const)(
     "recorded %s with threads %j reads %s",
     (recorded, states, mark, text, reason?: string) => {

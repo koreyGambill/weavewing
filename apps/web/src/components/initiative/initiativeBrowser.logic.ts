@@ -3,9 +3,7 @@ import { assignmentIsLive } from "@weave/client-runtime/goal-runtime";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
   goalFinished,
-  goalNeed,
   goalSettled,
-  goalReason,
   goalStripCounts,
   initiativeGoals,
   sameThread,
@@ -122,8 +120,7 @@ function matchesGoal({ goal, assignments }: InitiativeGoalRow, query: string) {
   return (
     matches(goal.name) ||
     matches(goal.notes) ||
-    matches(goalReason(goal)?.reason) ||
-    matches(goalNeed(goal)) ||
+    matches(goal.statusReason) ||
     goal.trackerLinks.some(
       (link) => matches(link.key) || matches(link.title) || matches(link.url),
     ) ||

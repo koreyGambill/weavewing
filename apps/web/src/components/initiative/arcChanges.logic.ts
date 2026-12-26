@@ -37,7 +37,8 @@ function describe(
   if (before === null) return { kind: "plain", lead: "Added", text: aim ? null : note };
   if (before.status !== after.status || before.statusReason !== after.statusReason) {
     if (after.status === "done") return { kind: "done", lead: "Finished", text: note };
-    if (after.status === "dropped") return { kind: "dropped", lead: "Dropped", text: note };
+    if (after.status === "dropped")
+      return { kind: "dropped", lead: "Dropped", text: after.statusReason ?? note };
     const halted = goalReason(after);
     if (halted) return { kind: halted.status, lead: halted.label, text: halted.reason };
     if (after.status === "blocked" || after.status === "paused")

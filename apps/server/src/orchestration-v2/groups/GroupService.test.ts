@@ -1311,7 +1311,11 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
       commandId: CommandId.make("resume-goal"),
       commands: [{ type: "group.set-status", groupId: goalId, status: "active" }],
     });
-    const setGoal = (id: string, status: "needs_you" | "blocked", reason?: string) =>
+    const setGoal = (
+      id: string,
+      status: "needs_you" | "blocked" | "dropped" | "active",
+      reason?: string,
+    ) =>
       groups.dispatch({
         commandId: CommandId.make(id),
         commands: [
@@ -1332,6 +1336,13 @@ it.effect("keeps a paused or blocked goal open with its reason until it resumes"
     yield* setGoal("block-again", "blocked", "Waiting on the provider");
     yield* setGoal("ask-without-reason", "needs_you");
     assert.equal((yield* goal)?.status, "needs_you");
+    assert.notProperty(yield* goal, "statusReason");
+    yield* setGoal("drop-with-reason", "dropped", "The old checkout is gone");
+    assert.deepInclude(yield* goal, {
+      status: "dropped",
+      statusReason: "The old checkout is gone",
+    });
+    yield* setGoal("reopen-dropped", "active");
     assert.notProperty(yield* goal, "statusReason");
     assert.equal(resumed?.status, "active");
     assert.isString(resumed?.userResumedAt);

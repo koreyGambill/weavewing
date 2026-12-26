@@ -309,6 +309,8 @@ describe("goalBrief", () => {
       assignments: [thread("Deploy", "failed", ago(9))],
     });
     expect(closed.now).toEqual({ text: "Dropped", at: ago(5), quiet: false });
+    const explained = noted(600, { status: "dropped", statusReason: "Nobody uses it" });
+    expect(brief({ goal: explained }).now?.text).toBe("Dropped: Nobody uses it");
     expect(closed.ran).toBeNull();
     expect(closed.note).toMatchObject({ at: ago(600), last: true });
     const fresh = brief({ goal: noted(6, { status: "done", statusChangedAt: ago(5) }) });

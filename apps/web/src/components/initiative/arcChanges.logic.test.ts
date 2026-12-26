@@ -72,6 +72,7 @@ it("tells the newest changes in words, each with its reason or result", () => {
   const passed = { ...labels, checks: [check("passed")] };
   const noted = { ...passed, notes: "Works on both phones now. The margin is 3 mm." };
   const done = { ...noted, status: "done" as const };
+  const dropped = { ...done, status: "dropped" as const, statusReason: "The printer is gone." };
   expect(
     told(
       [
@@ -83,12 +84,14 @@ it("tells the newest changes in words, each with its reason or result", () => {
         [failed, passed],
         [passed, noted],
         [noted, done],
+        [done, dropped],
         [arc, { ...arc, notes: "Pack in half the time." }],
       ],
       10,
     ),
   ).toEqual([
     "Faster packing · Changed its aim",
+    "Print labels · Dropped · The printer is gone.",
     "Print labels · Finished",
     "Print labels · New note · Works on both phones now.",
     "Print labels · A check passed · Prints on Android",
