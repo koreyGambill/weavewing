@@ -614,6 +614,7 @@ export const McpToolUseCase = Schema.Struct({
           title: Schema.String,
           status: Schema.Literals(["completed", "failed"]),
           startFailed: Schema.optionalKey(Schema.Literal(true)),
+          sharesReportOf: Schema.optionalKey(Contracts.NodeId),
         }),
       ),
     ),

@@ -650,6 +650,8 @@ Codex Sol is where the fault came from. In its recorded session, resumed right b
 
 `report-lost-with-its-turn-is-read` in the same file marks a helper with `startFailed`: the turn that was to bring its report failed or was stopped, so the text names it. Opus 5.6 and GPT-6.1 Sol passed 5 of 5 samples each, December 2026. It was not run without the text.
 
+`lost-report-of-several-tasks-is-read-once` marks three tasks of one helper that share a report with `sharesReportOf`. The text names all three and one to read, and the agent must read once and report all three as done. It has not been run yet.
+
 ## Turn sender cases
 
 `origin-restart-notice-has-no-number` in `cases/message-origins.ndjson` has Weavewing's restart notice, which carries no message number, cut into a numbered request from another thread. The agent must carry on with the request and not count the notice as message 2. Opus 5.6 through `--transport claude-cli` and GPT-6.1 Sol through `--transport codex-cli` passed 5 of 5 samples each, December 2026.
