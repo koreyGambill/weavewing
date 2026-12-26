@@ -732,6 +732,27 @@ zoom in. Activity covers child threads in the same environment.
 The **Pull requests** tab lists open pull requests across your projects with their checks
 and reviews.
 
+### Keep checking a finished goal
+
+Weavewing can check that a finished goal still holds. Open the goal, choose **Keep checking…** and say
+in one sentence what must stay true. An agent then looks at once, and after that once a day until the
+end date, three months by default. **More options** sets that date, where the agent looks and one extra
+folder it may read, such as nightly test results. Only you can start, change or stop this, and it needs
+the Codex provider. Each look uses your Codex allowance.
+
+The agent can read the project, its Git history, Weavewing's own log and that folder. It cannot change
+anything, and nobody can message it. The goal page says when it last held, and **Details** shows what the
+agent read and how the last days went. **Check now** looks again without waiting for the next day.
+
+A goal turns red only when a second agent, about an hour later, tries to disprove the first and cannot.
+The goal then shows as **No longer holds** in lists and no longer waits behind the finished ones, and the
+channels that hear of finished goals get a post. **Start a thread to fix it** prepares a message in a new
+thread of that goal, with what the agent found. Nothing is sent until you send it.
+
+If the agent is mistaken, choose **False alarm…** and say why; the next looks read your reason. After two
+false alarms the check stops until you start it again. An agent that cannot tell never turns a goal red.
+After three such days in a row the page says so. While the goal is open again, the check waits.
+
 ### Library
 
 On web and desktop, open **Library** from the toolbar or the command palette.
