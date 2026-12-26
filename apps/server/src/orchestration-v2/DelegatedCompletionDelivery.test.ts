@@ -2803,6 +2803,8 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
     { ending: "completed", joinsLate: true, delivers: ["first", "second"] },
     { ending: "cancelled", joinsLate: true, restart: true, delivers: ["first"] },
     { ending: "cancelled", joinsLate: true, read: true, delivers: [] },
+    { ending: "Stop of a task without a run", joinsLate: true, delivers: ["first"] },
+    { ending: "Stop of a task without a run", joinsLate: true, steered: true, delivers: ["first"] },
     // Its wake was steered into the parent's turn, which ended before the provider accepted it.
     { ending: "cancelled", joinsLate: true, steered: true, delivers: ["first"] },
     {
@@ -2968,7 +2970,13 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
                     payload:
                       ending === "cancelled"
                         ? { ...secondTask, cancelledRunId: secondRun.id }
-                        : { ...secondTask, childThreadId: ThreadId.make(`thread:${key}-gone`) },
+                        : {
+                            ...secondTask,
+                            childThreadId:
+                              ending === "Stop of a task without a run"
+                                ? first.childThreadId
+                                : ThreadId.make(`thread:${key}-gone`),
+                          },
                   },
                 ]),
           ],
@@ -2993,7 +3001,10 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
             observedByRunId: runId,
           });
         const beforeEnding = yield* sink.latestSequence({ threadId });
-        if (ending === "a Stop with no bound child run") {
+        if (
+          ending === "a Stop with no bound child run" ||
+          ending === "Stop of a task without a run"
+        ) {
           yield* orchestrator.dispatch({
             type: "subagent.stop",
             commandId: CommandId.make(`command:${key}-stop`),
@@ -6103,31 +6114,61 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       }).pipe(Effect.scoped),
     );
 
-    it.effect("a held report goes out when the helper starts to wait for an approval", () =>
-      Effect.gen(function* () {
-        const { reactor, observed, newer, reports, held, childThreadId } =
-          yield* holdBehindTurn("held-until-approval");
-        const eventSink = yield* EventSink.EventSinkV2;
-        const now = yield* DateTime.now;
-        yield* reactor.tellDue;
-        assert.deepEqual(yield* reports, [null, null]);
-        yield* observed(
-          eventSink.write({
+    it.effect.each(["the run waits", "only the request shows it"] as const)(
+      "a held report goes out when the helper starts to wait for an approval: %s",
+      (mode) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const key = `held-until-approval-${mode.split(" ")[0]}`;
+          const { reactor, older, newer, reports, held, childThreadId } =
+            yield* holdBehindTurn(key);
+          const now = yield* DateTime.now;
+          yield* reactor.tellDue;
+          assert.deepEqual(yield* reports, [null, null]);
+          const afterSequence = yield* eventSink.latestSequence();
+          const event = {
+            id: EventId.make(`event:${key}`),
+            threadId: childThreadId,
+            runId: newer.id,
+            occurredAt: now,
+          };
+          yield* eventSink.write({
             events: [
-              {
-                id: EventId.make("event:held-until-approval:waiting"),
-                type: "run.updated",
-                threadId: childThreadId,
-                runId: newer.id,
-                occurredAt: now,
-                payload: { ...newer, status: "waiting", startedAt: now },
-              },
+              mode === "the run waits"
+                ? {
+                    ...event,
+                    type: "run.updated",
+                    payload: { ...newer, status: "waiting", startedAt: now },
+                  }
+                : {
+                    ...event,
+                    type: "runtime-request.updated",
+                    payload: {
+                      id: RuntimeRequestId.make(`request:${key}`),
+                      nodeId: newer.rootNodeId!,
+                      providerTurnId: null,
+                      nativeRequestRef: null,
+                      kind: "command",
+                      status: "pending",
+                      responseCapability: {
+                        type: "live",
+                        providerSessionId: ProviderSessionId.make(`session:${key}`),
+                      },
+                      createdAt: now,
+                      resolvedAt: null,
+                    },
+                  },
             ],
-          }),
-        );
-        yield* reactor.tellDue;
-        assert.deepEqual(yield* reports, [held, null]);
-      }).pipe(Effect.scoped),
+          });
+          const stored = yield* eventSink.stream({ afterSequence }).pipe(Stream.runHead);
+          assert.isFalse(
+            yield* orchestrator.delegatedTaskResultPending(childThreadId, older.delegatedTaskId),
+          );
+          yield* reactor.observe(Option.getOrThrow(stored));
+          yield* reactor.tellDue;
+          assert.deepEqual(yield* reports, [held, null]);
+        }).pipe(Effect.scoped),
     );
 
     it.effect("a report whose awaited work was cut off does not wait", () =>
@@ -6275,6 +6316,33 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
         yield* TestClock.adjust("30 minutes");
         assert.lengthOf(yield* interims, 1);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("a newer turn without a text does not hide a held report", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const name = "held-before-silent-turn";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        const reactor = yield* freshStallReactor;
+        yield* turns.command(true);
+        const asked = yield* parentSend({ name, parentThreadId, childThreadId });
+        const afterSequence = yield* eventSink.latestSequence();
+        yield* turns.finish(asked, "WRITTEN");
+        const ended = yield* eventSink
+          .stream({ afterSequence, eventType: "run.updated" })
+          .pipe(Stream.runHead);
+        yield* reactor.observe(Option.getOrThrow(ended));
+        yield* TestClock.adjust("3 minutes");
+        yield* turns.finish(yield* turns.wake("completed"), null);
+        yield* TestClock.adjust("12 minutes");
+        yield* reactor.tellDue;
+        const { messages } = yield* orchestrator.getThreadProjection(parentThreadId);
+        const interim = messages.find(({ id }) => id === interimReportMessageId(asked.id));
+        assert.include(interim?.text, "> WRITTEN");
       }).pipe(Effect.scoped),
     );
 

@@ -181,7 +181,7 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
-import { isStallCurrent, HELD_REPORT_LIMIT_MS } from "./delegatedTaskStall.ts";
+import { HELD_REPORT_LIMIT_MS, isStallCurrent, waitsForUser } from "./delegatedTaskStall.ts";
 import { completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResults.ts";
 import {
   isBufferedProviderNotification,
@@ -1243,8 +1243,7 @@ const reportAgeMs = (writtenAt: DateTime.Utc, now: DateTime.Utc) =>
 
 /**
  * Whether a report that background work held back waits for the turn its helper is in now. That turn
- * often reads what the work produced, so the report would arrive outdated on its own. A turn that
- * waits for an approval can take any time and holds nothing.
+ * often reads what the work produced, so the report would arrive outdated on its own.
  */
 const heldReportWaitsForTurn = (
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -2537,6 +2536,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...options,
       });
     });
+
+  /** `heldReportWaitsForTurn`, except that a turn waiting for the user holds nothing. */
+  const turnHoldsReport = Effect.fnUntraced(function* (
+    childThreadId: ThreadId,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+    reported: OrchestrationV2Run,
+  ) {
+    if (!heldReportWaitsForTurn(runs, reported, yield* DateTime.now)) return false;
+    const { runtimeRequests } = yield* projectionStore.getThreadRecords(
+      childThreadId,
+      ["runtimeRequests"],
+      { runtimeRequestStatuses: ["pending"] },
+    );
+    return !runtimeRequests.some(waitsForUser);
+  });
 
   const completionDeliveryRun = (
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs">,
@@ -17929,7 +17943,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       if (
         options.task.cancelledRunId === undefined &&
-        heldReportWaitsForTurn(options.childRuns, childRun, yield* DateTime.now)
+        (yield* turnHoldsReport(childThreadId, options.childRuns, childRun))
       )
         return;
       if (
@@ -20506,7 +20520,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run.checkpointPending === true ||
           delegatedTaskTerminalStatus(run.status) === null ||
           delegatedTaskAwaitsWork(runs, child) ||
-          heldReportWaitsForTurn(child.runs, run, yield* DateTime.now)
+          (yield* turnHoldsReport(childThreadId, child.runs, run))
         )
           return true;
         return yield* childAwaitsRestartContinuation(runs, run);

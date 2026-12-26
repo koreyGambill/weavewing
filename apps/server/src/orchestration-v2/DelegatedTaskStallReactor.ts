@@ -36,6 +36,7 @@ import {
   isHelperActivity,
   isRunningRun,
   taskLabel,
+  waitsForUser,
 } from "./delegatedTaskStall.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import { delegatedTaskIdForRun } from "./DelegatedTaskQuestionReactor.ts";
@@ -159,7 +160,10 @@ const make = Effect.gen(function* () {
         dueAt: now + HELD_REPORT_LIMIT_MS,
       });
     // Nothing else looks at a held report when the helper's newer turn starts to wait for the user.
-    if (event.type === "run.updated" && event.payload.status === "waiting") {
+    if (
+      (event.type === "run.updated" && event.payload.status === "waiting") ||
+      (event.type === "runtime-request.updated" && waitsForUser(event.payload))
+    ) {
       for (const watch of watches.values())
         if (watch.stall.type === "held" && watch.threadId === event.threadId) watch.dueAt = now;
       yield* Queue.offer(changed, undefined);
@@ -229,12 +233,6 @@ const make = Effect.gen(function* () {
     if (run === undefined || run.completedAt === null || taskId === undefined) return;
     const newer = helper.runs.filter(({ ordinal }) => ordinal > run.ordinal);
     if (
-      newer.some(
-        (next) => next.status === "completed" && next.delegatedTaskId === run.delegatedTaskId,
-      )
-    )
-      return;
-    if (
       !newer.some(isActiveRun) &&
       !helper.providerThreads.some((thread) =>
         backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
@@ -248,7 +246,13 @@ const make = Effect.gen(function* () {
     const messageId = interimReportMessageId(runId);
     const lead = yield* projections.getThreadRecords(leadThreadId, ["subagents", "messages"], {
       subagentIds: [taskId],
-      messageIds: [messageId],
+      // A newer report of the task that has gone out replaces this one.
+      messageIds: [
+        messageId,
+        ...newer.flatMap((next) =>
+          next.delegatedTaskId === run.delegatedTaskId ? [interimReportMessageId(next.id)] : [],
+        ),
+      ],
     });
     const task = lead.subagents.find(({ id }) => id === taskId);
     if (
