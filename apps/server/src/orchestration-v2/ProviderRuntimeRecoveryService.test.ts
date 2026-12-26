@@ -59,6 +59,7 @@ it.effect("expires orphaned runtime requests before command readiness", () => {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getMessagesById: () => Effect.succeed(new Map()),
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
@@ -111,6 +112,7 @@ it.effect("preserves async questions across startup and shutdown", () => {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getMessagesById: () => Effect.succeed(new Map()),
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
@@ -181,6 +183,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -326,6 +329,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -399,6 +403,7 @@ it.effect.each([
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -496,6 +501,7 @@ it.effect("recovery closes a secret card's form but leaves a link card open", ()
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getMessagesById: () => Effect.succeed(new Map()),
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
@@ -537,6 +543,7 @@ it.effect.each([
   "queued",
   "preparing",
   "starting",
+  "starting-compact",
   "starting-other-request",
   "starting-own-request",
   "starting-scheduled",
@@ -553,7 +560,13 @@ it.effect.each([
     : scenario.startsWith("running")
       ? "running"
       : scenario;
-  const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
+  const resent =
+    scenario === "starting" ||
+    scenario === "starting-other-request" ||
+    scenario === "starting-scheduled" ||
+    scenario === "running-delegated";
+  // Stored as starting, so the provider never had it and nothing about the run changes.
+  const unchanged = resent && status === "starting";
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
@@ -685,6 +698,8 @@ it.effect.each([
                   ? { createdBy: "agent", creationSource: "server" }
                   : { createdBy: "user" }),
               ...(scenario === "starting-scheduled" ? { scheduledTaskId: "scheduled-task" } : {}),
+              text: scenario === "starting-compact" ? "/compact" : "Fix the export",
+              attachments: [],
             },
           ]
         : [],
@@ -747,6 +762,7 @@ it.effect.each([
                 ? ([1, 1, 1].map((attemptCount) => ({ attemptCount })) as never)
                 : [],
             ),
+          cancelUnsettled: () => Effect.succeed([]),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
         }),
       ),
@@ -757,7 +773,15 @@ it.effect.each([
     const summary =
       yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
     assert.equal(summary.terminalizedRuns, terminalized ? 1 : 0);
+    assert.deepEqual(
+      written.map((effect) => effect.request),
+      resent ? [{ type: "provider-turn.start", runId }] : [],
+    );
     const command = committedInput;
+    if (unchanged) {
+      assert.isNull(command);
+      return;
+    }
     assert.isNotNull(command);
     if (command === null) return;
     const runEvent = command.events.find((event) => event.type === "run.updated");
@@ -768,10 +792,6 @@ it.effect.each([
       startedAt: scenario === "starting-steered" ? startedAt : null,
     });
     assert.isEmpty(command.effects);
-    assert.deepEqual(
-      written.map((effect) => effect.request),
-      resent ? [{ type: "provider-turn.start", runId }] : [],
-    );
     if (terminalized) {
       assert.equal(
         attemptEvent?.type === "run-attempt.updated" ? attemptEvent.payload.status : null,
@@ -785,6 +805,10 @@ it.effect.each([
       if (!resent) {
         assert.equal(runEvent?.type === "run.updated" ? runEvent.payload.queuePosition : null, 1);
         assert.equal(runEvent?.type === "run.updated" ? runEvent.payload.queueHeld : false, true);
+        assert.equal(
+          runEvent?.type === "run.updated" ? runEvent.payload.heldByRestart : null,
+          status === "running" ? "maybe-received" : "not-sent",
+        );
       }
       if (status === "running") {
         assert.deepInclude(
@@ -895,6 +919,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -1027,6 +1052,7 @@ it.effect("cancels workflow members and child roots without run ids after restar
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getMessagesById: () => Effect.succeed(new Map()),
           getRecoveryThreadIds: () => Effect.succeed([parentThreadId, childThreadId]),
           getRuntimeRecoveryProjection: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
@@ -1193,6 +1219,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -1350,6 +1377,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -1480,6 +1508,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getMessagesById: () => Effect.succeed(new Map()),
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -1640,6 +1669,7 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getMessagesById: () => Effect.succeed(new Map()),
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
@@ -1726,6 +1756,7 @@ it.effect(
           Layer.provide(
             Layer.mergeAll(
               Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getMessagesById: () => Effect.succeed(new Map()),
                 getRecoveryThreadIds: () => Effect.succeed([malformedThreadId, healthyThreadId]),
                 getRuntimeRecoveryProjection: (threadId) =>
                   threadId === malformedThreadId
@@ -1787,6 +1818,7 @@ it.effect("preserves fatal recovery database read failures", () =>
         Layer.provide(
           Layer.mergeAll(
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getMessagesById: () => Effect.succeed(new Map()),
               getRecoveryThreadIds: () =>
                 stage === "list" ? Effect.fail(readError) : Effect.succeed([threadId]),
               getRuntimeRecoveryProjection: () => Effect.fail(readError),

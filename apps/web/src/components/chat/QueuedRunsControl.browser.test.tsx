@@ -16,6 +16,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
+  commands: [] as Array<unknown>,
 }));
 
 vi.mock(import("@weave/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -74,7 +75,10 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => undefined) as never,
+  useAtomCommand: (() => async (input: unknown) => {
+    state.commands.push(input);
+    return { _tag: "Success" };
+  }) as never,
 }));
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
@@ -94,6 +98,7 @@ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
 function setup() {
   state.workflow = null;
+  state.commands = [];
 }
 
 const baseProps = {
@@ -104,6 +109,7 @@ const baseProps = {
   editBlockedReason: null,
   onEditQueuedRun: () => undefined,
   onCancelEdit: () => undefined,
+  takeBack: { blockedReason: null, restore: () => undefined },
   timestampFormat: "locale",
   onOpenThread: () => undefined,
   onImageExpand: () => undefined,
@@ -465,4 +471,77 @@ it("does not re-render while assistant text streams into the thread", async () =
 
   await act(() => registry.set(state.threadState, thread("Hello there", true)));
   expect(renders).toBeGreaterThan(settled);
+});
+
+const heldByRestart = (reason: "not-sent" | "maybe-received", attachments: unknown[] = []) => ({
+  isHeld: true,
+  activeRun: null,
+  canSendNow: true,
+  queuedRuns: [
+    {
+      run: {
+        id: "run:held",
+        userMessageId: "message:held",
+        queueHeld: true,
+        heldByRestart: reason,
+      },
+      text: "Fix the export",
+      attachments,
+      message: {
+        id: "message:held",
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: DateTime.makeUnsafe("2026-10-27T12:00:00.000Z"),
+      },
+    },
+  ],
+});
+
+it.each([
+  ["not-sent", "Weavewing restarted before this was sent."],
+  ["maybe-received", "Weavewing restarted while sending this. The agent may have received it."],
+] as const)("says why a restart holds a message: %s", async (reason, text) => {
+  setup();
+  state.workflow = heldByRestart(reason);
+  await using _screen = await renderQueue();
+  await expect.element(page.getByText(text)).toBeVisible();
+  await expect.element(page.getByText("Paused, not sent")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Send now" }).click();
+  expect(state.commands).toEqual([
+    { environmentId: "environment:test", input: { threadId: "thread:test", runId: "run:held" } },
+  ]);
+});
+
+it("takes a held message back only into a free composer", async () => {
+  setup();
+  state.workflow = heldByRestart("maybe-received");
+  const restore = vi.fn();
+  const screen = await renderQueue({
+    takeBack: { blockedReason: "Send or clear the composer's draft first.", restore },
+  });
+  const takeBack = page.getByRole("button", { name: "Take back" });
+  await takeBack.hover({ force: true });
+  await expect.element(page.getByText("Send or clear the composer's draft first.")).toBeVisible();
+  await takeBack.click({ force: true });
+  expect(state.commands).toHaveLength(0);
+  expect(restore).not.toHaveBeenCalled();
+  await screen.rerender(
+    <QueuedRunsControl {...baseProps} takeBack={{ blockedReason: null, restore }} />,
+  );
+  await takeBack.click();
+  await vi.waitFor(() =>
+    expect(restore).toHaveBeenCalledWith({ text: "Fix the export", context: undefined }),
+  );
+  expect(state.commands).toHaveLength(1);
+});
+
+it("does not take back a message with files, which the composer cannot hold", async () => {
+  setup();
+  state.workflow = heldByRestart("not-sent", [
+    { type: "file", id: "file", name: "notes.txt", mimeType: "text/plain", sizeBytes: 1 },
+  ]);
+  await using _screen = await renderQueue();
+  await page.getByRole("button", { name: "Take back" }).click({ force: true });
+  expect(state.commands).toHaveLength(0);
+  await expect.element(page.getByRole("button", { name: "Send now" })).toBeEnabled();
 });

@@ -1414,6 +1414,11 @@ function worktreeSetupPending(
   );
 }
 
+const releasedRun = ({ heldByRestart: _reason, ...run }: OrchestrationV2Run) => ({
+  ...run,
+  queueHeld: false,
+});
+
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
@@ -4612,7 +4617,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: releasedRun(run),
       })),
     );
   });
@@ -10036,7 +10041,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: held.id,
         providerInstanceId: held.providerInstanceId,
         occurredAt: releasedAt,
-        payload: { ...held, queueHeld: false },
+        payload: releasedRun(held),
       });
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
@@ -15438,7 +15443,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: false },
+        payload: releasedRun(run),
       });
     }
   });
@@ -19639,7 +19644,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...run, queueHeld: false },
+            payload: releasedRun(run),
           });
         }
         if (queued.length === 0) {

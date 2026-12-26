@@ -3034,6 +3034,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               status: "running",
               startedAt: input.startedAt,
               completedAt: null,
+              promptAcknowledged: true,
             },
           });
           yield* rememberRootProviderThread(input.turnInput.providerThread);
@@ -5541,6 +5542,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 status: "running",
                 startedAt: context.startedAt,
                 completedAt: null,
+                promptAcknowledged: true,
                 tokenUsage: {
                   ...codexProviderTurnTokenUsage(payload.tokenUsage, DateTime.formatIso(now)),
                   ...(compactionConfig === undefined

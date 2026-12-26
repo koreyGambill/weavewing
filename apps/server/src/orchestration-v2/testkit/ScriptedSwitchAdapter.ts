@@ -484,7 +484,7 @@ export function makeTestAdapter(input: {
                       nativeId: `native-turn:${turnInput.threadId}:${turnInput.runOrdinal}`,
                       strength: "strong",
                     },
-                    ordinal: turnInput.runOrdinal,
+                    ordinal: turnInput.providerTurnOrdinal,
                     status: terminalStatus,
                     startedAt: eventTime,
                     completedAt: eventTime,

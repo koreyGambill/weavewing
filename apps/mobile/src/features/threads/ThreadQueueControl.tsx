@@ -4,6 +4,7 @@ import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@weave/client-runtime/queued-run-edit";
+import { restartHoldText } from "@weave/client-runtime/state/thread-workflows";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -376,6 +377,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       >
                         {title}
                       </Text>
+                      {restartHoldText(run) === null ? null : (
+                        <Text className="text-xs text-warning-foreground">
+                          {restartHoldText(run)}
+                        </Text>
+                      )}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">

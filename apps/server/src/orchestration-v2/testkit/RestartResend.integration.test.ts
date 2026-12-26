@@ -1,0 +1,493 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import {
+  ChatAttachmentId,
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderTurnId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2Command,
+  type OrchestrationV2ProviderTurn,
+} from "@weave/contracts";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import { checkpointWorkspace } from "@weave/provider-testing/replayWorkspace";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
+import * as EffectWorker from "../EffectWorker.ts";
+import * as EventSink from "../EventSink.ts";
+import * as Orchestrator from "../Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecovery from "../ProviderRuntimeRecoveryService.ts";
+import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
+import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
+import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
+
+const threadId = ThreadId.make("thread:restart-resend");
+const projectId = ProjectId.make("project:restart-resend");
+const model = { ...CLAUDE_MODEL_SELECTION, model: "claude-chosen" };
+const attachment = {
+  type: "image" as const,
+  id: ChatAttachmentId.make("restart-resend-picture"),
+  name: "picture.png",
+  mimeType: "image/png",
+  sizeBytes: 1,
+};
+type Settings = NonNullable<Parameters<typeof ServerSettings.layerTest>[0]>;
+
+/** Servers that run one after another on one database file and share a record of provider prompts. */
+const setUp = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "weave-restart-resend-" });
+  const cwd = yield* checkpointWorkspace("restart-resend");
+  const prompts = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+  const database = SqlitePersistence.layerFromPath(`${stateDir}/state.sqlite`).pipe(
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const server = (options: { readonly settings?: Settings; readonly worker?: boolean } = {}) => {
+    const settings: Settings = { continueThreadsAfterServerUpdate: true, ...options.settings };
+    const runtime = Layer.merge(
+      ProviderReplayHarness.layerWithRegistry(
+        {
+          name: "restart-resend",
+          runtimePolicyOverride: {
+            cwd,
+            approvalPolicy: "never",
+            sandboxPolicy: { type: "readOnly" },
+          },
+        },
+        ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns: prompts,
+          }),
+        ]),
+        {
+          databaseLayer: database,
+          runEffectWorker: options.worker === true,
+          serverSettings: settings,
+        },
+      ),
+      database,
+    );
+    return ProviderRuntimeRecovery.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(runtime, IdAllocator.layer, ServerSettings.layerTest(settings)),
+      ),
+    );
+  };
+  const recover = (trigger: "startup" | "shutdown") =>
+    ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((recovery) =>
+      recovery.reconcile(trigger),
+    );
+  /** Starts a server after the last one ended, and waits until nothing moves by itself. */
+  const start = (settings?: Settings) =>
+    Effect.gen(function* () {
+      yield* recover("startup");
+      yield* waitForIdle(threadId);
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      return yield* read;
+    }).pipe(Effect.provide(server({ worker: true, ...(settings ? { settings } : {}) })));
+  return {
+    server,
+    recover,
+    start,
+    sent: Ref.get(prompts).pipe(Effect.map((turns) => turns.map((turn) => turn.text))),
+    prompts: Ref.get(prompts),
+  };
+});
+
+const read = Orchestrator.OrchestratorV2.use((orchestrator) =>
+  orchestrator.getThreadProjection(threadId),
+);
+const dispatch = (command: OrchestrationV2Command) =>
+  Orchestrator.OrchestratorV2.use((orchestrator) => orchestrator.dispatch(command));
+
+const send = (
+  text: string,
+  options: Partial<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = {},
+) =>
+  dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`restart-resend:${text}`),
+    threadId,
+    messageId: MessageId.make(`restart-resend:${text}`),
+    text,
+    attachments: [],
+    modelSelection: CLAUDE_MODEL_SELECTION,
+    origin: { kind: "user" },
+    createdBy: "user",
+    creationSource: "web",
+    dispatchMode: { type: "start_immediately" },
+    ...options,
+  });
+
+const create = dispatch({
+  type: "thread.create",
+  commandId: CommandId.make("restart-resend:create"),
+  threadId,
+  projectId,
+  title: "Restart resend",
+  modelSelection: CLAUDE_MODEL_SELECTION,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  createdBy: "user",
+  creationSource: "web",
+});
+
+/** What the worker leaves when the process dies while it opens the provider session. */
+const claimStart = SqlClient.SqlClient.use(
+  (sql) => sql`UPDATE orchestration_v2_effect_outbox
+    SET status = 'running', attempt_count = attempt_count + 1
+    WHERE effect_type = 'provider-turn.start' AND status = 'pending'`,
+);
+
+/** What a start commits right before the prompt goes out, and what a provider may record after. */
+const storeRunning = Effect.fn(function* (
+  turn?: Partial<OrchestrationV2ProviderTurn>,
+  output?: "reasoning",
+) {
+  const events = yield* EventSink.EventSinkV2;
+  const projection = yield* read;
+  const run = projection.runs.at(-1)!;
+  const attempt = projection.attempts.find((row) => row.id === run.activeAttemptId)!;
+  const node = projection.nodes.find((row) => row.id === run.rootNodeId)!;
+  const now = yield* DateTime.now;
+  const scope = { threadId, runId: run.id, occurredAt: now };
+  const providerTurnId = ProviderTurnId.make(`turn:${attempt.id}`);
+  const started = { status: "running" as const, startedAt: now };
+  yield* events.write({
+    events: [
+      {
+        ...scope,
+        id: EventId.make(`${attempt.id}:run`),
+        type: "run.updated",
+        payload: { ...run, ...started },
+      },
+      {
+        ...scope,
+        id: EventId.make(`${attempt.id}:attempt`),
+        type: "run-attempt.updated",
+        payload: { ...attempt, ...started },
+      },
+      {
+        ...scope,
+        id: EventId.make(`${attempt.id}:node`),
+        type: "node.updated",
+        payload: { ...node, ...started },
+      },
+      ...(turn === undefined
+        ? []
+        : [
+            {
+              ...scope,
+              id: EventId.make(`${attempt.id}:turn`),
+              type: "provider-turn.updated" as const,
+              payload: {
+                id: providerTurnId,
+                providerThreadId: run.providerThreadId!,
+                nodeId: node.id,
+                runAttemptId: attempt.id,
+                nativeTurnRef: null,
+                ordinal: 1,
+                ...started,
+                completedAt: null,
+                ...turn,
+              },
+            },
+          ]),
+      ...(output === undefined
+        ? []
+        : [
+            {
+              ...scope,
+              id: EventId.make(`${attempt.id}:output`),
+              type: "turn-item.updated" as const,
+              payload: {
+                id: TurnItemId.make(`${attempt.id}:output`),
+                threadId,
+                runId: run.id,
+                nodeId: node.id,
+                providerThreadId: run.providerThreadId,
+                providerTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 150,
+                ...started,
+                title: null,
+                completedAt: null,
+                updatedAt: now,
+                type: output,
+                text: "Let me see",
+                streaming: true,
+              },
+            },
+          ]),
+    ],
+  });
+});
+
+const live = (name: string, test: ReturnType<typeof scoped<void, Error>>) =>
+  it.live(name, () => test);
+const scoped = <A, E>(
+  test: Effect.Effect<A, E, import("effect/Scope").Scope | NodeServices.NodeServices>,
+) => test.pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+describe("a user's message that a restart kept from the agent", () => {
+  live(
+    "goes out once after an orderly shutdown, with its attachment and model",
+    scoped(
+      Effect.gen(function* () {
+        const { server, recover, start, prompts } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("Fix the export", { attachments: [attachment], modelSelection: model });
+          yield* claimStart;
+          yield* recover("shutdown");
+          const stopped = (yield* read).runs[0]!;
+          assert.deepInclude(stopped, { status: "starting", startedAt: null });
+          assert.isUndefined(stopped.queueHeld);
+        }).pipe(Effect.provide(server()));
+
+        assert.equal((yield* start()).runs[0]?.status, "completed");
+        yield* start();
+        const sent = yield* prompts;
+        assert.lengthOf(sent, 1);
+        assert.equal(sent[0]!.text, "Fix the export");
+        assert.equal(sent[0]!.modelSelection.model, "claude-chosen");
+        assert.deepEqual(
+          sent[0]!.attachments.map(({ id }) => id),
+          [attachment.id],
+        );
+      }),
+    ),
+  );
+
+  live(
+    "goes out once after a crash, also when more restarts cut the resend",
+    scoped(
+      Effect.gen(function* () {
+        const { server, recover, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("Fix the export");
+          yield* claimStart;
+        }).pipe(Effect.provide(server()));
+        for (const claimed of [false, true, true]) {
+          yield* recover("startup").pipe(
+            Effect.andThen(claimed ? claimStart : Effect.void),
+            Effect.provide(server()),
+          );
+        }
+        assert.deepEqual(yield* sent, []);
+        assert.equal((yield* start()).runs[0]?.status, "completed");
+        yield* start();
+        assert.deepEqual(yield* sent, ["Fix the export"]);
+      }),
+    ),
+  );
+
+  live(
+    "is held after three resends that a restart cut",
+    scoped(
+      Effect.gen(function* () {
+        const { server, recover, start, sent } = yield* setUp;
+        yield* create.pipe(
+          Effect.andThen(send("Fix the export")),
+          Effect.andThen(claimStart),
+          Effect.provide(server()),
+        );
+        for (let resend = 0; resend < 3; resend += 1) {
+          yield* recover("startup").pipe(Effect.andThen(claimStart), Effect.provide(server()));
+        }
+        assert.deepInclude((yield* start()).runs[0], {
+          status: "queued",
+          queueHeld: true,
+          heldByRestart: "not-sent",
+        });
+        assert.deepEqual(yield* sent, []);
+      }),
+    ),
+  );
+
+  for (const { why, prepare, settings } of [
+    {
+      why: "another message waits",
+      prepare: send("Then the import", { dispatchMode: { type: "queue_after_active" } }),
+    },
+    { why: "the setting is off", settings: { continueThreadsAfterServerUpdate: false } },
+    {
+      why: "the setting is off for its project",
+      settings: {
+        projectSettingsOverrides: { [projectId]: { continueThreadsAfterServerUpdate: false } },
+      },
+    },
+    {
+      why: "its provider was switched off",
+      settings: {
+        projectSettingsOverrides: {
+          [projectId]: {
+            providerInstances: { [CLAUDE_MODEL_SELECTION.instanceId]: { enabled: false } },
+          },
+        },
+      },
+    },
+  ] as ReadonlyArray<{
+    readonly why: string;
+    readonly prepare?: ReturnType<typeof send>;
+    readonly settings?: Settings;
+  }>) {
+    for (const trigger of ["crash", "shutdown"] as const) {
+      live(
+        `is held after a ${trigger} when ${why}`,
+        scoped(
+          Effect.gen(function* () {
+            const { server, recover, start, sent } = yield* setUp;
+            yield* Effect.gen(function* () {
+              yield* create;
+              yield* send("Fix the export");
+              if (prepare) yield* prepare;
+              if (trigger === "shutdown") yield* recover("shutdown");
+            }).pipe(Effect.provide(server(settings ? { settings } : {})));
+            const { runs } = yield* start(settings);
+            assert.isTrue(
+              runs.every(
+                (run) =>
+                  run.status === "queued" &&
+                  run.queueHeld === true &&
+                  run.heldByRestart === "not-sent",
+              ),
+            );
+            assert.deepEqual(yield* sent, []);
+          }),
+        ),
+      );
+    }
+  }
+
+  live(
+    "stays unsent when the user pressed Stop before the restart",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("Fix the export");
+          yield* dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("restart-resend:stop"),
+            threadId,
+          });
+        }).pipe(Effect.provide(server()));
+        yield* start();
+        yield* start();
+        assert.deepEqual(yield* sent, []);
+      }),
+    ),
+  );
+
+  for (const [why, turn] of [
+    ["no turn was recorded", undefined],
+    ["a turn was recorded without a sign of the agent", {}],
+  ] as const) {
+    live(
+      `is held as maybe received when ${why}, and goes out once on Send now`,
+      scoped(
+        Effect.gen(function* () {
+          const { server, start, sent } = yield* setUp;
+          yield* Effect.gen(function* () {
+            yield* create;
+            yield* send("Fix the export");
+            yield* storeRunning(turn);
+          }).pipe(Effect.provide(server()));
+          const held = yield* start();
+          assert.deepInclude(held.runs[0], {
+            status: "queued",
+            queueHeld: true,
+            heldByRestart: "maybe-received",
+          });
+          assert.lengthOf(held.runs, 1);
+          assert.isFalse(held.providerTurns.some((row) => row.status === "running"));
+          yield* start();
+          assert.deepEqual(yield* sent, []);
+
+          yield* Effect.gen(function* () {
+            yield* dispatch({
+              type: "queued-run.start",
+              commandId: CommandId.make("restart-resend:send-now"),
+              threadId,
+              runId: held.runs[0]!.id,
+            });
+            yield* waitForIdle(threadId);
+          }).pipe(Effect.provide(server({ worker: true })));
+          const done = (yield* start()).runs[0]!;
+          assert.equal(done.status, "completed");
+          assert.isUndefined(done.heldByRestart);
+          assert.deepEqual(yield* sent, ["Fix the export"]);
+        }),
+      ),
+    );
+  }
+
+  for (const [sign, turn, output] of [
+    ["the provider acknowledged it", { promptAcknowledged: true }, undefined],
+    ["the agent was thinking", {}, "reasoning"],
+  ] as const) {
+    live(
+      `is not held or sent again when ${sign}`,
+      scoped(
+        Effect.gen(function* () {
+          const { server, start, sent } = yield* setUp;
+          yield* Effect.gen(function* () {
+            yield* create;
+            yield* send("Fix the export");
+            yield* storeRunning(turn, output);
+          }).pipe(Effect.provide(server()));
+          assert.equal((yield* start()).runs[0]?.status, "cancelled");
+          assert.notInclude(yield* sent, "Fix the export");
+        }),
+      ),
+    );
+  }
+
+  live(
+    "never goes out once the user took it back",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("Fix the export");
+          yield* storeRunning();
+        }).pipe(Effect.provide(server()));
+        const held = yield* start();
+        yield* dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("restart-resend:take-back"),
+          threadId,
+          runId: held.runs[0]!.id,
+        }).pipe(Effect.provide(server()));
+        yield* start();
+        assert.deepEqual(yield* sent, []);
+      }),
+    ),
+  );
+});

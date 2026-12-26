@@ -592,6 +592,7 @@ describe("CursorAdapterV2", () => {
             event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
         );
         assert(completedTurn?.type === "provider_turn.updated");
+        assert.isTrue(completedTurn.providerTurn.promptAcknowledged);
         assert.deepInclude(completedTurn.providerTurn.turnTokenUsage, usage);
         assert.deepInclude(completedTurn.providerTurn.tokenUsage, contextFill);
       }

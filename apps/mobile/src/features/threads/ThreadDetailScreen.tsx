@@ -218,6 +218,7 @@ import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
+import { RestartHoldNotice } from "./RestartHoldNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
@@ -2231,6 +2232,21 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
+                    {props.draftMode ||
+                    props.selectedThreadDetailRef === null ||
+                    !props.canOperateThread ? null : (
+                      <RestartHoldNotice
+                        threadRef={props.selectedThreadDetailRef}
+                        threadKey={selectedThreadKey}
+                        composerBlockedReason={
+                          activeUserInputRequestId !== null
+                            ? "Answer or dismiss the question first."
+                            : props.queuedRunEdit !== null
+                              ? "Finish editing the queued message first."
+                              : null
+                        }
+                      />
+                    )}
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}

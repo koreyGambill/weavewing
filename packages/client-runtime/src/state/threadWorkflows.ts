@@ -52,6 +52,24 @@ export interface ThreadQueueWorkflowState {
   readonly canSendNow: boolean;
 }
 
+/** What a message held by a restart says about itself; null for any other hold. */
+export function restartHoldText(run: Pick<Run, "queueHeld" | "heldByRestart">): string | null {
+  if (run.queueHeld !== true || run.heldByRestart === undefined) return null;
+  return run.heldByRestart === "not-sent"
+    ? "Weavewing restarted before this was sent."
+    : "Weavewing restarted while sending this. The agent may have received it.";
+}
+
+/** Why a held message cannot go back to the composer, which holds one draft and no sent files. */
+export function takeBackBlockedReason(input: {
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly composerBlockedReason: string | null;
+}): string | null {
+  return input.attachments.length > 0
+    ? "A message with files can be sent, edited or removed, but not taken back."
+    : input.composerBlockedReason;
+}
+
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
   return projection.runs.findLast((run) => ACTIVE_RUN_STATUSES.has(run.status)) ?? null;
 }

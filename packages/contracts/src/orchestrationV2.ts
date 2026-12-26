@@ -1183,6 +1183,11 @@ export const OrchestrationV2Run = Schema.Struct({
   ),
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /**
+   * Why a restart holds this message: it was never sent, or it was being sent and the agent may have
+   * received it. Absent for any other hold, and meaningless without `queueHeld`.
+   */
+  heldByRestart: Schema.optional(Schema.Literals(["not-sent", "maybe-received"])),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -1837,6 +1842,8 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   ]),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** The provider confirmed the prompt. Absent proves nothing: most adapters record a turn first. */
+  promptAcknowledged: Schema.optional(Schema.Literal(true)),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
   /** Kept when a later update of the turn omits it, like `tokenUsage`. */

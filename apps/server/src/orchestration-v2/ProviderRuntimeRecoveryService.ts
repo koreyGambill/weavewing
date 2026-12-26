@@ -1,9 +1,15 @@
 import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import {
+  resolveProjectProviderInstanceEnabled,
+  type ServerSettings as Settings,
+} from "@weave/contracts/settings";
+import {
   CommandId,
   isProviderNativeSubagentThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type ProviderThreadId,
   type RunAttemptId,
   type OrchestrationV2RestartCancelledBackgroundWork,
@@ -25,6 +31,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   restartContinuationBlocked,
@@ -101,6 +108,17 @@ function unsettledRuns(projection: ProjectionStore.ProjectionRuntimeRecoveryStat
     );
   });
 }
+
+const isUserPrompt = (message: OrchestrationV2ConversationMessage) =>
+  message.createdBy === "user" &&
+  message.scheduledTaskId === undefined &&
+  message.notification === undefined &&
+  message.delegatedCompletion === undefined;
+
+const continuesRun = (run: OrchestrationV2Run) =>
+  run.restartContinuationOfRunId !== undefined ||
+  run.manualContinuationOfRunId !== undefined ||
+  run.usageLimitContinuationOfRunId !== undefined;
 
 function isBackgroundCapableTurnItemType(type: string): boolean {
   return type === "command_execution" || type === "dynamic_tool" || type === "subagent";
@@ -271,15 +289,176 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * The run whose user message may have been lost on its way: its turn is recorded, but nothing
+   * shows that the agent got the prompt.
+   */
+  const findUnconfirmedRun = Effect.fn("ProviderRuntimeRecoveryService.findUnconfirmedRun")(
+    function* (projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
+      const run = projection.runs.find(
+        (candidate) => candidate.status === "running" && !continuesRun(candidate),
+      );
+      if (run === undefined) return undefined;
+      if (
+        projection.providerTurns.some(
+          (turn) => turn.runAttemptId === run.activeAttemptId && turn.promptAcknowledged === true,
+        )
+      )
+        return undefined;
+      const readError = (cause: unknown) =>
+        new ProviderRuntimeRecoveryError({
+          operation: "read-projections",
+          threadId: projection.thread.id,
+          cause,
+        });
+      const message = (yield* projections
+        .getMessagesById(projection.thread.id, [run.userMessageId])
+        .pipe(Effect.mapError(readError))).get(run.userMessageId);
+      if (message === undefined || !isUserPrompt(message) || isNativeMaintenanceCommand(message))
+        return undefined;
+      const received = yield* projections
+        .hasAgentOutput(projection.thread.id, run.id)
+        .pipe(Effect.mapError(readError));
+      return received ? undefined : run;
+    },
+  );
+
+  /** Ends the unconfirmed attempt and gives the run a new one, which its next start can use. */
+  const withFreshAttempt = (
+    projection: ProjectionStore.ProjectionRuntimeRecoveryState,
+    run: OrchestrationV2Run,
+    now: DateTime.Utc,
+  ) => {
+    const attempts = projection.attempts.filter((candidate) => candidate.runId === run.id);
+    const previous = attempts.find((candidate) => candidate.id === run.activeAttemptId);
+    const node = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+    if (previous === undefined || node === undefined) return undefined;
+    const attemptOrdinal = Math.max(...attempts.map((candidate) => candidate.attemptOrdinal)) + 1;
+    const rootNodeId = ids.derive.rootNodeAttempt({ runId: run.id, attemptOrdinal });
+    const attempt = {
+      id: ids.derive.runAttempt({ runId: run.id, attemptOrdinal }),
+      runId: run.id,
+      attemptOrdinal,
+      rootNodeId,
+      providerInstanceId: run.providerInstanceId,
+      providerThreadId: previous.providerThreadId,
+      providerTurnId: null,
+      reason: "provider_recovery" as const,
+      status: "pending" as const,
+      startedAt: null,
+      completedAt: null,
+    };
+    const rootNode = {
+      ...node,
+      id: rootNodeId,
+      rootNodeId,
+      status: "pending" as const,
+      providerTurnId: null,
+      nativeItemRef: null,
+      checkpointScopeId: null,
+      startedAt: null,
+      completedAt: null,
+    };
+    const scope = {
+      threadId: projection.thread.id,
+      runId: run.id,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+    };
+    const ended = { status: "cancelled" as const, completedAt: now };
+    return {
+      projection: {
+        ...projection,
+        attempts: [...projection.attempts, attempt],
+        nodes: [...projection.nodes, rootNode],
+        runs: projection.runs.map((candidate) =>
+          candidate.id === run.id
+            ? {
+                ...run,
+                status: "starting" as const,
+                startedAt: null,
+                activeAttemptId: attempt.id,
+                rootNodeId,
+              }
+            : candidate,
+        ),
+      },
+      events: [
+        ...projection.providerTurns
+          .filter(
+            (turn) => turn.runAttemptId === previous.id && isNonterminalTurnItemStatus(turn.status),
+          )
+          .map((turn) => ({
+            ...scope,
+            type: "provider-turn.updated" as const,
+            nodeId: turn.nodeId,
+            payload: { ...turn, ...ended },
+          })),
+        {
+          ...scope,
+          type: "run-attempt.updated" as const,
+          nodeId: previous.rootNodeId,
+          payload: { ...previous, ...ended },
+        },
+        ...projection.nodes
+          .filter(
+            (candidate) =>
+              candidate.runId === run.id && isNonterminalTurnItemStatus(candidate.status),
+          )
+          .map((candidate) => ({
+            ...scope,
+            type: "node.updated" as const,
+            nodeId: candidate.id,
+            payload: { ...candidate, ...ended },
+          })),
+        ...projection.turnItems
+          .filter(
+            (item) =>
+              item.runId === run.id &&
+              item.type !== "user_message" &&
+              isNonterminalTurnItemStatus(item.status),
+          )
+          .map((item) => ({
+            ...scope,
+            type: "turn-item.updated" as const,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            payload: cancelledItem(item, now),
+          })),
+        {
+          ...scope,
+          type: "run-attempt.created" as const,
+          nodeId: rootNodeId,
+          payload: attempt,
+        },
+        { ...scope, type: "node.updated" as const, nodeId: rootNodeId, payload: rootNode },
+      ],
+    };
+  };
+
   const reconcileProjection = Effect.fn("ProviderRuntimeRecoveryService.reconcileProjection")(
     function* (
       stored: ProjectionStore.ProjectionRuntimeRecoveryState,
       trigger: "startup" | "shutdown",
-      continueAfterRestart: boolean,
+      enabled: Settings | null,
       stoppedThisPass: ReadonlyMap<string, RecoverySession> = new Map(),
     ) {
       const now = yield* DateTime.now;
-      const projection = yield* rewindUnacceptedRuns(stored);
+      const continueAfterRestart =
+        enabled !== null &&
+        resolveProjectSettings(enabled, stored.thread.projectId).settings
+          .continueThreadsAfterServerUpdate;
+      // The server stores "running" before it hands a prompt to a provider, so only a run stored as
+      // starting was certainly never sent. Read before the rewind below, which hides that.
+      const neverSentRunIds = new Set(
+        stored.runs
+          .filter((run) => run.status === "starting" && neverStarted(run))
+          .map((run) => run.id),
+      );
+      const rewound = yield* rewindUnacceptedRuns(stored);
+      const unconfirmedRun = yield* findUnconfirmedRun(rewound);
+      const unconfirmed =
+        unconfirmedRun === undefined ? undefined : withFreshAttempt(rewound, unconfirmedRun, now);
+      const projection = unconfirmed?.projection ?? rewound;
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
       const runsWithAbandonedCaptures: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       for (const run of unsettledRuns(projection)) {
@@ -365,6 +544,9 @@ export const make = Effect.gen(function* () {
           ),
         );
       const events: Array<OrchestrationV2DomainEvent> = [];
+      for (const event of unconfirmed?.events ?? []) {
+        events.push({ ...event, id: yield* allocateEventId() });
+      }
       for (const { checkpointPending: _pending, ...run } of runsWithAbandonedCaptures) {
         events.push({
           id: yield* allocateEventId(),
@@ -449,20 +631,24 @@ export const make = Effect.gen(function* () {
         queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
       );
       const retryableMessageIds = new Set(
-        queuedMessages
-          .filter(
-            (message) =>
-              message.createdBy === "user" &&
-              message.scheduledTaskId === undefined &&
-              message.notification === undefined &&
-              message.delegatedCompletion === undefined,
-          )
-          .map((message) => message.id),
+        queuedMessages.filter(isUserPrompt).map((message) => message.id),
       );
-      // A saved user message the provider never accepted stays available through the held queue.
-      const retryableRuns = unstartedRuns.filter((run) =>
-        retryableMessageIds.has(run.userMessageId),
-      );
+      const userRuns = unstartedRuns.filter((run) => retryableMessageIds.has(run.userMessageId));
+      // Anything else waiting means that the user should see the queue before it moves.
+      const resendableUserRuns =
+        enabled !== null && continueAfterRestart && queuedRuns.length === 0 && userRuns.length === 1
+          ? userRuns.filter(
+              (run) =>
+                neverSentRunIds.has(run.id) &&
+                !continuesRun(run) &&
+                !queuedMessages.some(isNativeMaintenanceCommand) &&
+                resolveProjectProviderInstanceEnabled(
+                  enabled,
+                  projection.thread.projectId,
+                  run.providerInstanceId,
+                ),
+            )
+          : [];
       // Nobody reviews a delegated, agent-sent or scheduled prompt, so it is sent again instead.
       const unattendedRuns = continueAfterRestart
         ? unstartedRuns.filter((run) =>
@@ -478,7 +664,7 @@ export const make = Effect.gen(function* () {
         : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
-      for (const run of unattendedRuns) {
+      for (const run of [...unattendedRuns, ...resendableUserRuns]) {
         if (
           restartContinuationBlocked(projection, run, now, false) ||
           (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
@@ -520,7 +706,11 @@ export const make = Effect.gen(function* () {
           request: { type: "provider-turn.start", runId: run.id },
         });
       }
+      // A saved user message that is not sent again stays available through the held queue.
+      const retryableRuns = userRuns.filter((run) => !resentRuns.includes(run));
       for (const run of resentRuns) {
+        // Writing an unchanged run could undo a start that a server shutting down still stored.
+        if (neverSentRunIds.has(run.id)) continue;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -590,6 +780,7 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...item,
+            nodeId: retryableRuns.find((run) => run.id === item.runId)?.rootNodeId ?? item.nodeId,
             inputIntent: "queued_turn",
             status: "pending",
             startedAt: null,
@@ -620,6 +811,14 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
+            ...(run.queueHeld === true
+              ? {}
+              : {
+                  heldByRestart:
+                    run.status === "queued" || neverSentRunIds.has(run.id)
+                      ? ("not-sent" as const)
+                      : ("maybe-received" as const),
+                }),
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),
           },
         });
@@ -1136,7 +1335,7 @@ export const make = Effect.gen(function* () {
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
     trigger: "startup" | "shutdown",
   ) {
-    const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     const threadIds = yield* projections
       .getRecoveryThreadIds("runtime")
       .pipe(
@@ -1177,10 +1376,6 @@ export const make = Effect.gen(function* () {
             ),
           );
           if (projection === null) continue;
-          const enabled =
-            continueAfterRestart !== null &&
-            resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
-              .continueThreadsAfterServerUpdate;
           const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
           for (const session of projection.providerSessions) {
             if (session.status !== "stopped" && session.status !== "error") {
@@ -1256,11 +1451,9 @@ export const make = Effect.gen(function* () {
               .continueThreadsAfterServerUpdate
           )
             return;
-          const run = restartContinuationRun(
-            yield* rewindUnacceptedRuns(projection),
-            yield* DateTime.now,
-          );
-          if (!run) return;
+          const rewound = yield* rewindUnacceptedRuns(projection);
+          const run = restartContinuationRun(rewound, yield* DateTime.now);
+          if (!run || (yield* findUnconfirmedRun(rewound))?.id === run.id) return;
           const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
           yield* eventSink.writeWithEffects({
             commandId,

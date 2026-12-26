@@ -3,7 +3,11 @@ import { askBeforeDeclining } from "./ApprovalDeclineDialog";
 import { SenderCard } from "./SenderCard";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
-import { deriveThreadQueueWorkflowState } from "@weave/client-runtime/state/thread-workflows";
+import {
+  deriveThreadQueueWorkflowState,
+  restartHoldText,
+  takeBackBlockedReason,
+} from "@weave/client-runtime/state/thread-workflows";
 import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -14,6 +18,7 @@ import type {
   EnvironmentId,
   MessageId,
   RunId,
+  OrchestrationMessageContext,
   ThreadId,
 } from "@weave/contracts";
 import {
@@ -31,6 +36,7 @@ import {
   Clock3Icon,
   MessagesSquareIcon,
   PencilIcon,
+  Undo2Icon,
   XIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
@@ -43,6 +49,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { Button, InlineButton } from "../ui/button";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { TimestampFormat } from "@weave/contracts/settings";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
@@ -54,6 +61,15 @@ export interface EditQueuedRunRequest {
   readonly messageId: MessageId;
   readonly text: string;
   readonly attachments: ReadonlyArray<ContractChatAttachment>;
+}
+
+export interface TakeBackQueuedRun {
+  /** Why the composer cannot take a message now, such as a draft of its own. */
+  readonly blockedReason: string | null;
+  readonly restore: (message: {
+    readonly text: string;
+    readonly context: OrchestrationMessageContext | undefined;
+  }) => void;
 }
 
 // A longer queue shows its first messages and a button that shows the rest.
@@ -94,6 +110,7 @@ export function QueuedRunsControl({
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
+  readonly takeBack: TakeBackQueuedRun;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -144,6 +161,14 @@ export function QueuedRunsControl({
       messageId: run.userMessageId,
       // A stop or a restart holds a message; others can still go out around it.
       held: run.queueHeld === true,
+      restartHold: restartHoldText(run),
+      takeBackBlocked:
+        entry.message?.createdBy === "user"
+          ? takeBackBlockedReason({
+              attachments,
+              composerBlockedReason: props.takeBack.blockedReason,
+            })
+          : undefined,
       freshContext: run.freshContext === true,
       bringsBack: entry.bringsBack,
       switchesProvider: entry.switchesProvider,
@@ -166,6 +191,8 @@ export function QueuedRunsControl({
       runId: null,
       messageId: null,
       held: false,
+      restartHold: null,
+      takeBackBlocked: undefined,
       freshContext: false,
       bringsBack: false,
       switchesProvider: false,
@@ -263,9 +290,17 @@ export function QueuedRunsControl({
       environmentId: props.environmentId,
       input: { threadId: props.threadId, runId },
     });
-    if (messageId !== undefined && result?._tag === "Success")
+    const removed = result?._tag === "Success";
+    if (messageId !== undefined && removed)
       markAnswersUnsent(scopeThreadRef(props.environmentId, props.threadId), messageId);
     setBusyRunId(null);
+    return removed;
+  };
+  // Removed first, so the message can never be sent and wait in the composer at once.
+  const takeBack = async (runId: RunId) => {
+    const entry = queued.find(({ run }) => run.id === runId);
+    if (entry !== undefined && (await remove(runId)))
+      props.takeBack.restore({ text: entry.text, context: entry.context });
   };
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
@@ -295,7 +330,7 @@ export function QueuedRunsControl({
           return (
             <li
               key={item.key}
-              aria-label={`Queued message ${position + 1} of ${items.length}, not sent`}
+              aria-label={`Queued message ${position + 1} of ${items.length}, ${item.restartHold === null ? "not sent" : "paused"}`}
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
@@ -313,8 +348,14 @@ export function QueuedRunsControl({
                 onImageExpand={props.onImageExpand}
               >
                 {item.held && !isEditing ? (
-                  <span className={cn("whitespace-nowrap px-1", workStatusTextClass("needs you"))}>
-                    Paused, not sent
+                  <span
+                    className={cn(
+                      "px-1",
+                      item.restartHold === null ? "whitespace-nowrap" : "basis-full text-end",
+                      workStatusTextClass("needs you"),
+                    )}
+                  >
+                    {item.restartHold ?? "Paused, not sent"}
                   </span>
                 ) : null}
                 {canSendRun(item.freshContext, item.bringsBack) && !isEditing ? (
@@ -341,6 +382,37 @@ export function QueuedRunsControl({
                       <TooltipPopup>{sendNowHint}</TooltipPopup>
                     </Tooltip>
                   </>
+                ) : null}
+                {item.restartHold !== null && item.takeBackBlocked !== undefined && !isEditing ? (
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="flex shrink-0" />}>
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        disabled={busyRunId !== null}
+                        aria-disabled={item.takeBackBlocked !== null || undefined}
+                        aria-description={item.takeBackBlocked ?? undefined}
+                        onClick={() => {
+                          // Touch shows no tooltip, so a press says the reason too.
+                          if (item.takeBackBlocked != null) {
+                            toastManager.add(
+                              stackedThreadToast({
+                                type: "info",
+                                title: "The message stays here",
+                                description: item.takeBackBlocked,
+                              }),
+                            );
+                          } else if (item.runId !== null) void takeBack(item.runId);
+                        }}
+                      >
+                        <Undo2Icon />
+                        Take back
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipPopup>
+                      {item.takeBackBlocked ?? "Move this message back to the composer"}
+                    </TooltipPopup>
+                  </Tooltip>
                 ) : null}
                 {item.pending ? (
                   <span className="flex items-center gap-1 px-1">
@@ -557,7 +629,7 @@ function QueuedMessage(props: {
           ) : null}
         </div>
       )}
-      <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-end gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
             {sender ? (

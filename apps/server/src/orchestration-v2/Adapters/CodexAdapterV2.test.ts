@@ -6449,7 +6449,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.lengthOf(
         harness.events.filter(
           (event) =>
-            event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.status === "running" &&
+            event.providerTurn.promptAcknowledged === true,
         ),
         outcome === "start-fails" ? 1 : 1 + retries,
       );

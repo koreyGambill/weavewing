@@ -99,6 +99,7 @@ import {
   type RunId,
   type ModelSelection,
   type ScheduledTaskMessage,
+  type OrchestrationMessageContext,
   type OrchestrationV2ContextCarry,
   type PreviewAnnotationPayload,
   type ServerProvider,
@@ -401,7 +402,7 @@ import {
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
-import { restoreMessageDraft } from "./chat/queuedMessageEdit";
+import { messageDraftText, restoreMessageDraft } from "./chat/queuedMessageEdit";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -2845,6 +2846,28 @@ export default function ChatView(props: ChatViewProps) {
     if (scopedThreadKey(target) === routeThreadKey) scheduleComposerFocusStable();
   };
   const restoreScheduledMessageStable = useStableCallback(restoreScheduledMessage);
+  const takeBackQueuedMessage = (message: {
+    readonly text: string;
+    readonly context: OrchestrationMessageContext | undefined;
+  }) => {
+    const store = useComposerDraftStore.getState();
+    const draft = store.getComposerDraft(composerDraftTarget);
+    if (composerDraftHasUserContent(draft)) {
+      // Typed while the message was being removed: keep both.
+      store.setPrompt(
+        composerDraftTarget,
+        `${draft?.prompt ?? ""}\n\n${messageDraftText(message)}`,
+      );
+    } else {
+      restoreMessageDraft({
+        target: composerDraftTarget,
+        ...message,
+        trackedAsks: serverProjection?.thread.trackedAsks ?? [],
+      });
+    }
+    scheduleComposerFocusStable();
+  };
+  const takeBackQueuedMessageStable = useStableCallback(takeBackQueuedMessage);
   const scheduledEditBlockedReason =
     pendingUserInputs.length > 0
       ? "Answer or dismiss the question first."
@@ -3427,6 +3450,10 @@ export default function ChatView(props: ChatViewProps) {
         })}
         onEditQueuedRun={queuedRunEdit.beginEdit}
         onCancelEdit={queuedRunEdit.cancelEdit}
+        takeBack={{
+          blockedReason: scheduledEditBlockedReason,
+          restore: takeBackQueuedMessageStable,
+        }}
         timestampFormat={timestampFormat}
         onOpenThread={onOpenRelatedThreadStable}
         onImageExpand={onExpandDraftImage}

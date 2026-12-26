@@ -270,8 +270,16 @@ expectation. Attachments, provider commands, fresh sessions, and restart continu
 separate turns. Native background continuations that collect buffered provider output also run
 separately. Messages sent to an idle thread still start immediately.
 
+If Weavewing restarts right after you sent a message, before the agent got it, the message goes out
+again by itself. That needs **Continue threads after restarts** switched on and nothing else waiting
+in the thread's queue. A message that may have reached the agent is held instead, and so are
+`/compact` and `/logout`.
+
 If you stop the agent or the server restarts, queued messages keep their order and are held.
-Each one is marked **Paused, not sent**. Press **Resume** in an empty composer to continue. For
+A message says why a restart holds it, and that the agent may have received it if that is not certain.
+**Send now** sends it. **Take back** returns it to the composer, which must be empty; a message with
+files can only be sent, edited or removed. A message that you held by stopping the agent is marked
+**Paused, not sent**. Press **Resume** in an empty composer to continue. For
 stopped runs and usage limits, this uses the provider's native continuation without sending a new
 prompt. If the provider
 does not support it, send a message to continue instead. If the original request never reached
