@@ -1,13 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { goalAskDetail, type GoalAsk } from "@weave/client-runtime/goal-brief";
-import { goalSettled } from "@weave/client-runtime/goals";
+import { goalSettled, goalStale } from "@weave/client-runtime/goals";
 import type { EnvironmentId } from "@weave/contracts";
+import { minuteTickMs } from "@weave/client-runtime/clock";
 import { WORK_STATUS } from "@weave/client-runtime/work-status";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ClockIcon } from "lucide-react";
 import { memo, useId, type ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { useThreadQuestionsWorkspace } from "../../state/threadQuestions";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { ArcMarks, ArcName, SidebarNeedLine } from "../sidebar/SidebarArcs";
 import { arcNeedsText } from "../sidebar/sidebarArcs.logic";
 import { Button } from "../ui/button";
@@ -299,6 +301,7 @@ function GoalLine({
     "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress"
   >) {
   const { goal, depth } = row;
+  const stale = goalStale(goal, row.activityAt, minuteTickMs(useNowMinute()));
   return (
     <Row
       {...rowProps}
@@ -306,6 +309,7 @@ function GoalLine({
       label={[
         goal.name,
         WORK_STATUS[status].word.toLowerCase(),
+        ...(stale ? ["stale"] : []),
         ...(openReviewsOf(goal).length > 0 ? [reviewsLabel(openReviewsOf(goal).length)] : []),
       ].join(", ")}
       note={note && <NoteLine note={note} detailed={detailed} />}
@@ -317,6 +321,18 @@ function GoalLine({
         text={goal.name}
         className={cn("line-clamp-2 min-w-0 flex-1", goalSettled(goal) && "text-muted-foreground")}
       />
+      {stale && (
+        <Tooltip>
+          <TooltipTrigger
+            render={<span className="flex h-5 shrink-0 items-center text-muted-foreground" />}
+          >
+            <ClockIcon aria-hidden className="size-3" />
+          </TooltipTrigger>
+          <TooltipPopup className="max-w-80">
+            Not confirmed for 24 hours while the arc had activity
+          </TooltipPopup>
+        </Tooltip>
+      )}
       <ReviewMark environmentId={environmentId} goals={[goal]} goalId={goal.id} />
     </Row>
   );
