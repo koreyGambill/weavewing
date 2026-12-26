@@ -16,6 +16,8 @@ import {
   type GroupId,
   type GroupHistoryInput,
   type GroupHistoryPage,
+  type GroupSearchInput,
+  type GroupSearchResult,
   type GroupOpenGoals,
   type GroupProjection,
   type GroupStreamItem,
@@ -74,6 +76,7 @@ import { changesLead, GroupDecision, refusesProgram, reorganizesGroups } from ".
 import {
   initiativeLeadPredicate,
   readGroupHistory,
+  searchGoalEvidence,
   readGoalInventory,
   readGoal,
   readGoalArc,
@@ -200,6 +203,8 @@ export class GroupService extends Context.Service<
     ) => Effect.Effect<GroupProjection, GroupError>;
     readonly goal: (goalId: GroupId) => Effect.Effect<Group | undefined, GroupError>;
     readonly history: (input: GroupHistoryInput) => Effect.Effect<GroupHistoryPage, GroupError>;
+    /** Goals whose reported evidence holds the text, with one line that says what matched. */
+    readonly search: (input: GroupSearchInput) => Effect.Effect<GroupSearchResult, GroupError>;
     readonly openGoals: (leadThreadId: ThreadId) => Effect.Effect<GroupOpenGoals, GroupError>;
     /** The lead's open goals as a full checkpoint and as the changes since each was curated. */
     readonly goalCurationContext: (
@@ -1141,6 +1146,9 @@ const make = Effect.gen(function* () {
           ),
         })),
       };
+    }, Effect.mapError(storageError)),
+    search: Effect.fn("GroupService.search")(function* (input: GroupSearchInput) {
+      return { hits: yield* searchGoalEvidence(sql, input) };
     }, Effect.mapError(storageError)),
     ticketStates: Effect.fn("GroupService.ticketStates")(function* (initiativeId: GroupId) {
       const { groups } = yield* list();

@@ -294,6 +294,29 @@ function ArcDigest({ view, progress }: { view: ArcView; progress: string }) {
   );
 }
 
+/** A goal found by its evidence, listed apart from its arc, which it names. */
+export function EvidenceLine({
+  line,
+  found,
+  arcName,
+  ...props
+}: { line: ArcLine; found: string; arcName: string; environmentId: EnvironmentId } & Pick<
+  RowProps,
+  "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress"
+>) {
+  return (
+    <GoalLine
+      {...props}
+      {...line}
+      row={{ ...line.row, depth: 0 }}
+      note={null}
+      found={{ line: found, text: found }}
+      arcName={arcName}
+      detailed={false}
+    />
+  );
+}
+
 function GoalLine({
   environmentId,
   row,
@@ -301,6 +324,7 @@ function GoalLine({
   statusText,
   note,
   found,
+  arcName,
   detailed,
   ...rowProps
 }: ArcLine & {
@@ -308,6 +332,8 @@ function GoalLine({
   detailed: boolean;
   /** What a search found that nothing else in the row shows. */
   found?: FoundReason | undefined;
+  /** Named where the goal does not stand under its arc. */
+  arcName?: string;
 } & Pick<RowProps, "id" | "arc" | "tabbable" | "selected" | "onFocusRow" | "onPress">) {
   const { goal, depth } = row;
   const shown = note?.kind === "halted" || note?.kind === "failed" ? note.text : null;
@@ -318,6 +344,7 @@ function GoalLine({
       level={depth + 2}
       label={[
         goal.name,
+        ...(arcName === undefined ? [] : [`in ${arcName}`]),
         WORK_STATUS[status].word.toLowerCase(),
         ...(openReviewsOf(goal).length > 0 ? [reviewsLabel(openReviewsOf(goal).length)] : []),
       ].join(", ")}
@@ -337,6 +364,12 @@ function GoalLine({
         text={goal.name}
         className={cn("line-clamp-2 min-w-0 flex-1", goalSettled(goal) && "text-muted-foreground")}
       />
+      {arcName !== undefined && (
+        <Clip
+          text={arcName}
+          className="max-w-2/5 shrink-0 truncate text-2xs leading-5 text-muted-foreground"
+        />
+      )}
       <ReviewMark environmentId={environmentId} goals={[goal]} goalId={goal.id} />
     </Row>
   );

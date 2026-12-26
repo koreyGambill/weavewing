@@ -14,6 +14,8 @@ import {
   GroupError,
   GroupHistoryInput,
   GroupHistoryPage,
+  GroupSearchInput,
+  GroupSearchResult,
   GroupOpenGoalsInput,
   GroupTicketStates,
   GoalPhases,
@@ -754,6 +756,7 @@ export const WS_METHODS = {
   groupsImport: "groups.import",
   groupsSubscribe: "groups.subscribe",
   groupsHistory: "groups.history",
+  groupsSearch: "groups.search",
   groupsOpenGoals: "groups.openGoals",
   groupsTicketStates: "groups.ticketStates",
   groupsMissingDocuments: "groups.missingDocuments",
@@ -2192,6 +2195,11 @@ const WsGroupsHistoryRpc = Rpc.make(WS_METHODS.groupsHistory, {
   success: GroupHistoryPage,
   error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
 });
+const WsGroupsSearchRpc = Rpc.make(WS_METHODS.groupsSearch, {
+  payload: GroupSearchInput,
+  success: GroupSearchResult,
+  error: Schema.Union([GroupError, EnvironmentAuthorizationError]),
+});
 const WsGroupsOpenGoalsRpc = Rpc.make(WS_METHODS.groupsOpenGoals, {
   payload: GroupOpenGoalsInput,
   success: GroupOpenGoals,
@@ -3499,6 +3507,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGroupsImportRpc,
   WsGroupsSubscribeRpc,
   WsGroupsHistoryRpc,
+  WsGroupsSearchRpc,
   WsGroupsOpenGoalsRpc,
   WsGroupsTicketStatesRpc,
   WsGroupsMissingDocumentsRpc,

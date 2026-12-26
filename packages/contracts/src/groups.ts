@@ -1273,6 +1273,29 @@ export const GroupHistoryEntry = Schema.Struct({
   correctedBySequence: Schema.optionalKey(Schema.NullOr(PositiveInt)),
 });
 
+export const MIN_GROUP_SEARCH_LENGTH = 3;
+export const MAX_GROUP_SEARCH_HITS = 50;
+/** Searches what a goal's history holds and its row does not: the evidence reported on it. */
+export const GroupSearchInput = Schema.Struct({
+  query: TrimmedNonEmptyString.check(
+    Schema.isMinLength(MIN_GROUP_SEARCH_LENGTH),
+    Schema.isMaxLength(200),
+  ),
+});
+export type GroupSearchInput = typeof GroupSearchInput.Type;
+
+/** At most `MAX_GROUP_SEARCH_HITS` goals, the one reported on last first. */
+export const GroupSearchResult = Schema.Struct({
+  hits: Schema.Array(
+    Schema.Struct({
+      goalId: GroupId,
+      /** Names what matched in one line, such as `Evidence: Shipped in 2.4.0.` */
+      line: TrimmedNonEmptyString.check(Schema.isMaxLength(240)),
+    }),
+  ),
+});
+export type GroupSearchResult = typeof GroupSearchResult.Type;
+
 const GoalCheckHistoryRef = Schema.Struct({ goalId: GroupId, checkId: GoalCheckId });
 
 export const GroupHistoryInput = Schema.Struct({

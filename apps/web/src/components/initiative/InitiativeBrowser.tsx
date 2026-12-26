@@ -25,7 +25,9 @@ import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { GoalHistory } from "./GoalHistory";
 import { GoalEditor, GoalRow } from "./GoalRows";
+import { useEvidenceSearch } from "./evidenceSearch";
 import {
+  evidenceRows,
   filterInitiatives,
   initiativeKey,
   recentInitiativeGoals,
@@ -49,6 +51,7 @@ export function useInitiativeBrowserView(sections: readonly InitiativeSection[])
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
   const matches = filterInitiatives(sections, onlyThread, filter, query);
+  const evidence = useEvidenceSearch(query);
   return {
     mode,
     setMode,
@@ -60,6 +63,13 @@ export function useInitiativeBrowserView(sections: readonly InitiativeSection[])
     setSearch,
     query,
     matches,
+    /** Goals only their evidence matches, within the same choices. */
+    evidence: evidenceRows(
+      evidence.hits.length === 0 ? [] : filterInitiatives(sections, onlyThread, filter, ""),
+      matches,
+      evidence.hits,
+    ),
+    searching: evidence.searching,
     /** Whether the arc has a row of its own in this view. */
     listed: (key: string) =>
       mode === "grouped" && matches.some(({ section }) => section.key === key),
@@ -88,7 +98,7 @@ export function InitiativeBrowser({
   empty: ReactNode;
 }) {
   const { mode, setMode, onlyThread, setOnlyThread, filter, setFilter, search, setSearch } = view;
-  const { query, matches } = view;
+  const { query, matches, evidence, searching } = view;
   const [disclosures, setDisclosures] = useState(new Map<string, boolean>());
   const [recentGoal, setRecentGoal] = useState<string>();
   const defaultExpanded = query !== "" || filter !== "all";
@@ -100,15 +110,18 @@ export function InitiativeBrowser({
     loadThreads: disclosures.get(section.key) ?? section.key === initialKey,
   }));
   const recent = mode === "recent" ? recentInitiativeGoals(matches) : [];
-  const revealed = recent.find(
+  const revealed = [...recent, ...evidence].find(
     ({ section, row }) => initiativeKey(section.environmentId, row.goal) === recentGoal,
   );
   useLinkedThreadFamilies(
-    mode === "grouped"
-      ? grouped.flatMap(({ section, loadThreads }) =>
-          loadThreads ? goalLinkedThreads(section.projection, section.initiative) : [],
-        )
-      : (revealed?.row.assignments.map(({ link }) => link.thread) ?? []),
+    [
+      ...(mode === "grouped"
+        ? grouped.flatMap(({ section, loadThreads }) =>
+            loadThreads ? goalLinkedThreads(section.projection, section.initiative) : [],
+          )
+        : []),
+      ...(revealed?.row.assignments.map(({ link }) => link.thread) ?? []),
+    ],
     threads,
     scope.live,
   );
@@ -199,7 +212,9 @@ export function InitiativeBrowser({
           <SideToolEmpty>{empty}</SideToolEmpty>
         ) : mode === "recent" ? (
           recent.length === 0 ? (
-            <SideToolEmpty>No matching goals.</SideToolEmpty>
+            evidence.length === 0 && (
+              <SideToolEmpty>{searching ? "Searching…" : "No matching goals."}</SideToolEmpty>
+            )
           ) : (
             <ul aria-label="Recent goals" className="divide-y divide-border">
               {recent.map(({ section, row, found }) => {
@@ -230,11 +245,15 @@ export function InitiativeBrowser({
             </ul>
           )
         ) : grouped.length === 0 ? (
-          <SideToolEmpty>
-            {onlyThread && !query && filter === "all"
-              ? "This thread has no linked arcs."
-              : "No matching arcs."}
-          </SideToolEmpty>
+          evidence.length === 0 && (
+            <SideToolEmpty>
+              {searching
+                ? "Searching…"
+                : onlyThread && !query && filter === "all"
+                  ? "This thread has no linked arcs."
+                  : "No matching arcs."}
+            </SideToolEmpty>
+          )
         ) : (
           <ul aria-label="Arcs" className="divide-y divide-border">
             {grouped.map(({ section, rows, reasons, expanded, loadThreads }) => (
@@ -264,6 +283,33 @@ export function InitiativeBrowser({
               </li>
             ))}
           </ul>
+        )}
+        {evidence.length > 0 && (
+          <section aria-label="Found in evidence">
+            <p className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">
+              Found in evidence
+            </p>
+            <ul className="divide-y divide-border">
+              {evidence.map(({ section, row, line }) => {
+                const key = initiativeKey(section.environmentId, row.goal);
+                return (
+                  <GoalRow
+                    key={key}
+                    row={row}
+                    initiative={section.initiative}
+                    environmentId={section.environmentId}
+                    threads={threads}
+                    line={{
+                      found: line,
+                      expanded: recentGoal === key,
+                      onToggle: () => setRecentGoal(recentGoal === key ? undefined : key),
+                      attribution: section.initiative.name,
+                    }}
+                  />
+                );
+              })}
+            </ul>
+          </section>
         )}
       </div>
     </>

@@ -1707,6 +1707,84 @@ it.effect(
     }),
 );
 
+it.effect("adds goals found by their evidence below, for the text that stands there now", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true, nested: true });
+    const asked: string[] = [];
+    const answers = new Map<string, (line: string | null) => void>();
+    using _search = answerRpc(WS_METHODS.groupsSearch, ({ query }: { readonly query: string }) =>
+      Effect.promise(async () => {
+        asked.push(query);
+        const line = await new Promise<string | null>((resolve) => answers.set(query, resolve));
+        return { hits: line === null ? [] : [{ goalId: fixture.firstId, line }] };
+      }),
+    );
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      const search = arcPage().getByRole("searchbox", { name: "Search arcs and goals" });
+      const status = (text: string) => arcPage().getByText(text, { exact: true });
+      const answer = async (query: string, line: string | null) => {
+        await vi.waitFor(() => expect(asked).toContain(query));
+        await act(() => answers.get(query)!(line));
+      };
+
+      await search.fill("2.");
+      await expect.element(status("No matching arcs.")).toBeVisible();
+      await userEvent.type(search, "4.0");
+      await expect.element(status("Searching…")).toBeVisible();
+      await expect.element(status("No matching arcs.")).not.toBeInTheDocument();
+      await vi.waitFor(() => expect(asked).toEqual(["2.4.0"]));
+
+      // The answer to the earlier text comes after the later text's, and changes nothing.
+      await search.fill("2.4.1");
+      await answer("2.4.1", "Evidence: Shipped in 2.4.1.");
+      const found = arcRow("First goal");
+      await expect.element(found).toHaveAccessibleDescription("Evidence: Shipped in 2.4.1.");
+      await answer("2.4.0", "Evidence: Shipped in 2.4.0.");
+      await expect.element(found).toHaveAccessibleDescription("Evidence: Shipped in 2.4.1.");
+      expect(arcLines()).toEqual(["First goal | Improve navigation | Evidence: Shipped in 2.4.1."]);
+      await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+      await found.click();
+      await expect.element(arcHeading("First goal")).toBeVisible();
+      await expect.element(found).toHaveAttribute("aria-selected", "true");
+
+      // What the browser finds itself stays first, and is not listed twice.
+      await search.fill("sub b");
+      await expect.element(arcRow("Sub B")).toBeVisible();
+      const before = arcLines();
+      await answer("sub b", "Evidence: Sub B was built.");
+      await expect.element(status("Found in evidence")).toBeVisible();
+      expect(arcLines().slice(0, before.length)).toEqual(before);
+      expect(arcLines()).toHaveLength(before.length + 1);
+      await search.fill("first goal");
+      await answer("first goal", "Evidence: First goal was built.");
+      await expect.element(status("Found in evidence")).not.toBeInTheDocument();
+
+      await search.fill("nowhere");
+      await answer("nowhere", null);
+      await expect.element(status("No matching arcs.")).toBeVisible();
+    });
+  }),
+);
+
+it.effect("keeps to what the browser finds with a server that cannot search evidence", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true, nested: true });
+    using _search = answerRpc(WS_METHODS.groupsSearch, () =>
+      Effect.die("Unknown request tag: groups.search"),
+    );
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      const search = arcPage().getByRole("searchbox", { name: "Search arcs and goals" });
+      await search.fill("sub a");
+      await expect.element(arcRow("Sub A")).toBeVisible();
+      await search.fill("nowhere");
+      await expect.element(arcPage().getByText("No matching arcs.", { exact: true })).toBeVisible();
+      expect(page.getByRole("alert").elements()).toEqual([]);
+    });
+  }),
+);
+
 it.effect("counts a goal's other questions in the list and lists them all once it is open", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ requests: true, crowded: true });

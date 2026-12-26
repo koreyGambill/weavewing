@@ -1,6 +1,8 @@
+import { searchExcerpt, searchLine } from "@weave/shared/searchExcerpt";
 import {
   goalStatusTakesReason,
   type EnvironmentId,
+  type GroupId,
   type Group,
   type GroupProjection,
   type ScopedThreadRef,
@@ -129,23 +131,13 @@ export interface FoundReason {
   readonly text: string;
 }
 
-const EXCERPT_LEAD = 9;
-
-/** One line of `text` that starts shortly before the match, so a cut end still shows it. */
-function excerptAt(text: string, query: string) {
-  const line = text.replace(/\s+/g, " ").trim();
-  const start = line.toLowerCase().indexOf(query) - EXCERPT_LEAD;
-  const word = start > 0 ? line.indexOf(" ", start - 1) + 1 : 0;
-  return word > 0 && word <= start + EXCERPT_LEAD ? `…${line.slice(word)}` : line;
-}
-
 /** Null for a goal found by its name, undefined for one that was not found. */
 function goalFoundBy(
   { goal, assignments }: InitiativeGoalRow,
   query: string,
 ): FoundReason | null | undefined {
   const has = (text?: string | null) =>
-    text?.replace(/\s+/g, " ").toLowerCase().includes(query) === true;
+    text != null && searchLine(text).toLowerCase().includes(query);
   if (has(goal.name)) return null;
   const members = assignments.flatMap(({ relation, shell }) =>
     relation === "member" && shell ? [shell] : [],
@@ -169,18 +161,19 @@ function goalFoundBy(
     if (has(title)) return { line: `Check: ${title}`, text: title };
     if (has(revision)) return { line: `Check: ${title}, revision ${revision}`, text: revision! };
     const text = [summary, reason, url].find(has);
-    if (text) return { line: `Check: ${title}, ${excerptAt(text, query)}`, text };
+    if (text) return { line: `Check: ${title}, ${searchExcerpt(text, query)}`, text };
   }
   for (const decision of goal.decisions ?? []) {
     if (decision.withdrawn) continue;
     const { choice, rationale, alternative, reconsiderWhen } = decision;
     if (has(choice)) return { line: `Decision: ${choice}`, text: choice };
     const text = [rationale, alternative, reconsiderWhen].find(has);
-    if (text) return { line: `Decision: ${choice}, ${excerptAt(text, query)}`, text };
+    if (text) return { line: `Decision: ${choice}, ${searchExcerpt(text, query)}`, text };
   }
   if (goalStatusTakesReason(goal.status) && goal.statusReason && has(goal.statusReason))
-    return { line: `Reason: ${excerptAt(goal.statusReason, query)}`, text: goal.statusReason };
-  if (has(goal.notes)) return { line: `Note: ${excerptAt(goal.notes, query)}`, text: goal.notes };
+    return { line: `Reason: ${searchExcerpt(goal.statusReason, query)}`, text: goal.statusReason };
+  if (has(goal.notes))
+    return { line: `Note: ${searchExcerpt(goal.notes, query)}`, text: goal.notes };
   const thread = members.find((shell) => has(shell.title));
   return thread && { line: `Thread: ${thread.title}`, text: thread.title };
 }
@@ -212,6 +205,29 @@ export function filterInitiatives(
     if (rows.length === 0 && (!nameMatches || (filter === "finished" && !section.closed)))
       return [];
     return [{ section, rows, reasons }];
+  });
+}
+
+/** The goals only their evidence matches, in the servers' order, to list below the others. */
+export function evidenceRows(
+  within: readonly { section: InitiativeSection; rows: readonly InitiativeGoalRow[] }[],
+  shown: readonly { section: InitiativeSection; rows: readonly InitiativeGoalRow[] }[],
+  hits: readonly { environmentId: EnvironmentId; goalId: GroupId; line: string }[],
+) {
+  const id = ({ environmentId }: InitiativeSection, { goal }: InitiativeGoalRow) =>
+    `${environmentId}:${goal.id}`;
+  const already = new Set(
+    shown.flatMap(({ section, rows }) => rows.map((row) => id(section, row))),
+  );
+  const known = new Map(
+    within.flatMap(({ section, rows }) =>
+      rows.map((row) => [id(section, row), { section, row }] as const),
+    ),
+  );
+  return hits.flatMap(({ environmentId, goalId, line }) => {
+    const key = `${environmentId}:${goalId}`;
+    const found = already.has(key) ? undefined : known.get(key);
+    return found ? [{ ...found, line }] : [];
   });
 }
 

@@ -19,7 +19,7 @@ import { settingsScopeEnvironmentLabels } from "../settings/settingsScopeAxis";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { WorkStatusMark } from "../WorkStatusMark";
-import { ArcBranch, arcRowId } from "./ArcList";
+import { ArcBranch, arcRowId, EvidenceLine } from "./ArcList";
 import {
   arcGone,
   emptyMessage,
@@ -32,7 +32,8 @@ import { ArcSummary } from "./ArcSummary";
 import { backToArcList, pushArcPlace } from "./arcHistory";
 import { createArcViews, keepArcViews, listedGoals, type ArcView } from "./arcView.logic";
 import { GoalRow } from "./GoalRows";
-import { filterInitiatives, type InitiativeSection } from "./initiativeBrowser.logic";
+import { useEvidenceSearch } from "./evidenceSearch";
+import { evidenceRows, filterInitiatives, type InitiativeSection } from "./initiativeBrowser.logic";
 import {
   useGoalRequestScope,
   useInitiativesEnabled,
@@ -169,16 +170,30 @@ function ArcPanes({
   const detail = place !== null && (place.view.kind !== "list" || chosen === undefined);
 
   const query = search.trim().toLowerCase();
+  const found = query === "" ? null : filterInitiatives(arcs, false, "all", query);
   /** The goals to list of each arc the search finds, and why; null while nothing is searched. */
   const matching =
-    query === ""
-      ? null
-      : new Map(
-          filterInitiatives(arcs, false, "all", query).map(({ section, rows, reasons }) => [
-            section.key,
-            { goals: new Set<string>(rows.map(({ goal }) => goal.id)), reasons },
-          ]),
-        );
+    found &&
+    new Map(
+      found.map(({ section, rows, reasons }) => [
+        section.key,
+        { goals: new Set<string>(rows.map(({ goal }) => goal.id)), reasons },
+      ]),
+    );
+  const evidence = useEvidenceSearch(query);
+  const evidenceLines = evidenceRows(
+    arcs.map((section) => ({ section, rows: section.rows })),
+    found ?? [],
+    evidence.hits,
+  ).flatMap(({ section, row, line }) => {
+    const shown = views
+      .find((view) => view.section.key === section.key)
+      ?.lines.find((candidate) => candidate.row.goal.id === row.goal.id);
+    return shown
+      ? [{ section, line: shown, found: line, id: arcRowId(section.key, row.goal.id) }]
+      : [];
+  });
+  const evidenceIds = new Set(evidenceLines.map(({ id }) => id));
   const matches =
     matching === null ? views : views.filter(({ section }) => matching.has(section.key));
   const listed = [
@@ -191,8 +206,13 @@ function ArcPanes({
     narrow === true && !detail && (query === "" || key === chosen?.key);
   /** Whether its side shows; the form that adds a goal opens over the list too. */
   const summed = detail || narrow === false || addsGoal;
-  const selectedIn = (key: string) => (key === chosen?.key ? (chosenGoal?.goal.id ?? "arc") : null);
+  const chosenId = chosen && chosenGoal ? arcRowId(chosen.key, chosenGoal.goal.id) : null;
+  // A goal found by its evidence stays in its place below when it is chosen.
+  const chosenBelow = chosenId !== null && evidenceIds.has(chosenId);
+  const selectedIn = (key: string) =>
+    key === chosen?.key && !chosenBelow ? (chosenGoal?.goal.id ?? "arc") : null;
   function hasRow(row: string) {
+    if (evidenceIds.has(row)) return true;
     const view = listed.find(({ section }) => row.startsWith(section.key));
     if (!view) return false;
     const { key, rows } = view.section;
@@ -206,15 +226,17 @@ function ArcPanes({
       selected: selectedIn(key),
     }).has(line);
   }
-  const chosenRow =
-    chosen && listed.some(({ section }) => section.key === chosen.key)
+  const chosenRow = chosenBelow
+    ? chosenId
+    : chosen && listed.some(({ section }) => section.key === chosen.key)
       ? arcRowId(chosen.key, isOpen(chosen.key) ? (chosenGoal?.goal.id ?? "") : "")
       : null;
   // A row can leave while it has focus, as when its goal finishes. Tab must still reach the list.
   const tabRow =
     focusedRow !== null && hasRow(focusedRow)
       ? focusedRow
-      : (chosenRow ?? (listed[0] ? arcRowId(listed[0].section.key) : null));
+      : (chosenRow ??
+        (listed[0] ? arcRowId(listed[0].section.key) : (evidenceLines[0]?.id ?? null)));
   useLinkedThreadFamilies(
     listed.flatMap(({ section }) =>
       folds.get(section.key) === true
@@ -451,10 +473,37 @@ function ArcPanes({
                 />
               </div>
             ))}
+            {evidenceLines.length > 0 && (
+              <>
+                <p
+                  aria-hidden
+                  className="px-2.5 pt-4 pb-1 text-xs leading-5 font-semibold text-muted-foreground"
+                >
+                  Found in evidence
+                </p>
+                {evidenceLines.map(({ section, line, found, id }) => (
+                  <EvidenceLine
+                    key={id}
+                    {...{ id, line, found }}
+                    arc={section.key}
+                    arcName={section.initiative.name}
+                    environmentId={section.environmentId}
+                    selected={chosenId === id}
+                    tabbable={tabRow === id}
+                    onFocusRow={focused}
+                    onPress={() => pressGoal(section, line.row.goal.id)}
+                  />
+                ))}
+              </>
+            )}
           </div>
-          {listed.length === 0 && (
+          {listed.length === 0 && evidenceLines.length === 0 && (
             <p role="status" className="px-2.5 py-1 text-sm text-muted-foreground">
-              {query === "" ? emptyMessage(connected) : "No matching arcs."}
+              {query === ""
+                ? emptyMessage(connected)
+                : evidence.searching
+                  ? "Searching…"
+                  : "No matching arcs."}
             </p>
           )}
           {environments.map((environment) => {
