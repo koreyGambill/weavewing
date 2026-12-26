@@ -116,7 +116,38 @@ when somebody was using the app, and they go to an outside service if you export
 
 The desktop app sends these and its other spans to its own primary server, whichever server a thread
 runs on. On Windows with an extra WSL backend that is the Windows server, so look in the trace file of
-the Windows home, not the one in WSL. The phone app doesn't record them.
+the Windows home, not the one in WSL.
+
+#### Waits in the phone app
+
+Off by default. Turn it on for one environment under Settings > Diagnostics, with "Record how fast the
+phone responds" (`recordPhoneTimings`). The phone app then records three kinds of span while a thread of
+that environment is open:
+
+- `mobile.thread.open`: from the navigation that opened a thread until its messages are laid out, or
+  until the server answered for a thread without messages. `weave.loaded` is `snapshot` when the server
+  sent the latest part of the thread anew and `resumed` when it sent only what was missed. The messages
+  can come from the phone's saved copy, so the span can end before the server answers.
+- `mobile.input.slow`: at least 100 ms from the end of a touch to the next drawing, as React Native
+  reports it. The end of a scroll counts as a touch too. Work that a gesture handler starts outside
+  React Native's touch events isn't included.
+- `mobile.frame.long`: at least 200 ms in which the app's JavaScript was busy without a break.
+
+They are measured only while the app is in front, the thread is on screen and its environment is
+connected. The app sends each one at once, over that connection and only to that environment, at most
+ten of a kind per minute. It keeps none, so what can't be sent is lost.
+
+The spans are in the environment's trace file, with `service.name` set to `weave-mobile`. They hold a
+kind, a time, a length and how the thread was loaded, and nothing else: no text, title, thread id, path
+or version of the app. The server refuses a message with any other field, dates it with its own clock,
+and reads the setting again right before it writes. Unlike other spans, these and the request that
+brought them are never part of a trace or metrics export.
+
+The times can still be matched to a thread: the same file holds the server's own spans, and those for
+`orchestration.subscribeThread` name the thread that was opened around then. What these spans add to
+what the server already knew is when the screen was touched or the app was busy, and how fast the
+phone was. If you turn the setting off and soon on again, a delayed message measured before or in
+between can still be written.
 
 ### Metrics
 

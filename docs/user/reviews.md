@@ -83,7 +83,8 @@ your correction** to read your exact message, or open **Answer history** to
 see who recorded each earlier answer.
 
 Questions also show under **Questions** above the composer, where
-**Answer all drafted** queues every draft. The hourglass under the composer opens
+**Add 3 answers to message** puts every draft in your message box. The button also stands above
+the composer while you have answers that are not in your message yet. The hourglass under the composer opens
 a quick look above your draft, with the same tabs as the panel. Open flags add a
 small dot to the hourglass rather than to its number, and a thread with nothing
 else waiting opens on **Flagged**. **Open in panel** opens the selected tab in
@@ -98,7 +99,9 @@ another message since then. The count stops at **99+ turns ago**. Questions whos
 stopped come first and read **Blocks thread**, and questions you set aside fold
 under **Set aside**. The thread filter shows **This thread** when Collaboration opens,
 and switches to **All threads** or to another thread. Expand a question to read and answer it in place. Choose **Show Q4 in chat**
-for a question numbered Q4 to find the original exchange. Answering in
+for a question numbered Q4 to find the original exchange. A link to a question opens its
+card in Collaboration at once when that part of the chat isn't loaded. When the question no longer waits, it
+says so and shows your answer or what became of it. Answering in
 Collaboration puts the answer in the originating thread’s composer and opens
 that thread if needed.
 J and K move between rows, 1 to 9 choose an option, and N snoozes until you reopen. **Answer N**

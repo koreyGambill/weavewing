@@ -22,6 +22,7 @@ import {
   isThreadEnvironmentLocked,
   recallCheckoutIsRepo,
   rememberCheckoutIsRepo,
+  turnBlockedOnUser,
 } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@weave/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
@@ -171,6 +172,29 @@ describe("deriveComposerSendState", () => {
     expect(state.trimmedPrompt).toBe("yoo  waddup");
     expect(state.expiredTerminalContextCount).toBe(1);
     expect(state.hasSendableContent).toBe(true);
+  });
+});
+
+describe("turnBlockedOnUser", () => {
+  const projection = (type: "live" | "message", runAttemptId: string, status = "pending") =>
+    ({
+      attempts: [
+        { id: "attempt:1", runId: "run:1" },
+        { id: "attempt:2", runId: "run:2" },
+      ],
+      providerTurns: [{ id: "turn", runAttemptId }],
+      runtimeRequests: [
+        { kind: "user_input", status, providerTurnId: "turn", responseCapability: { type } },
+      ],
+    }) as unknown as Parameters<typeof turnBlockedOnUser>[0];
+
+  it.each([
+    { name: "a live question", input: projection("live", "attempt:2"), blocked: true },
+    { name: "one the agent works past", input: projection("message", "attempt:2"), blocked: false },
+    { name: "one of an earlier turn", input: projection("live", "attempt:1"), blocked: false },
+    { name: "an answered one", input: projection("live", "attempt:2", "resolved"), blocked: false },
+  ])("$name: $blocked", ({ input, blocked }) => {
+    expect(turnBlockedOnUser(input, "run:2")).toBe(blocked);
   });
 });
 

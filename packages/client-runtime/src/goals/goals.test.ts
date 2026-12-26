@@ -983,6 +983,17 @@ describe("nested goals", () => {
       ["G6", false],
     ]);
     expect(names(true)).toEqual(rows.map(({ goal }) => [goal.name, false]));
+    // A question on a finished goal still waits, so its goal and those above it show.
+    const asking = rows.map((row) =>
+      row.goal.name === "G5" ? { ...row, requests: [asked] } : row,
+    );
+    expect(visibleGoalRows(asking, false).map(({ row }) => row.goal.name)).toEqual([
+      "G2",
+      "G3",
+      "G4",
+      "G5",
+      "G6",
+    ]);
   });
 
   it("looks at each group once, however many arcs and goals ask for their tree", () => {

@@ -46,6 +46,7 @@ import { formatCpuTime } from "./ResourceTelemetryDiagnostics.logic";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { PhoneTimingsSettings } from "./PhoneTimingsSettings";
 import { TelemetryExportSettings } from "./TelemetryExportSettings";
 
 const NUMBER_FORMAT = new Intl.NumberFormat();
@@ -1316,7 +1317,12 @@ function DiagnosticsSettingsBody() {
           <EmptyRows label={isInitialLoading ? "Loading span names..." : "No spans found."} />
         )}
       </SettingsSection>
-      {exportFormEnvironmentId === environmentId && <TelemetryExportSettings />}
+      {exportFormEnvironmentId === environmentId && (
+        <>
+          <PhoneTimingsSettings />
+          <TelemetryExportSettings />
+        </>
+      )}
     </SettingsPageContainer>
   );
 }

@@ -9,6 +9,7 @@ import {
   goalStops,
   goalWorkStatus,
   questionAsk,
+  taskAsk,
   threadFamily,
   threadIndex,
   type GoalAsk,
@@ -151,7 +152,7 @@ export function threadAsks(
       assignments: threads.map((shell) => {
         const thread = { environmentId: shell.environmentId, threadId: shell.id };
         const state = assignmentState(shell);
-        const link = { id: scopedThreadKey(thread), thread };
+        const link = { id: scopedThreadKey(thread), thread, createdAt: shell.createdAt };
         return {
           relation: "member",
           link,
@@ -210,7 +211,7 @@ function waitingAsks(
   const unlisted = tasks + answers - open.filter(({ kind }) => kind === "task").length;
   return [
     ...open.flatMap((item) => {
-      if (item.kind === "task") return [plainAsk(shell, item.key, item.title, item.since)];
+      if (item.kind === "task") return [taskAsk(shell, item)];
       // A tag names a group of the question's own computer.
       const about = item.targetGroupId && groupKey(shell.environmentId, item.targetGroupId);
       return about && known.has(about) ? [] : [questionAsk(goalRequest(shell, item))];

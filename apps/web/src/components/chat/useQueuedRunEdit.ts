@@ -25,10 +25,11 @@ import {
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
-import type { RefObject } from "react";
+import { useEffect, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
   queuedRunEditDraftId,
+  storedQueuedRunEditRunId,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -68,6 +69,7 @@ import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   discardQueuedEditDraft,
+  messageDraftText,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
   restoreMessageDraft,
@@ -90,6 +92,10 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   registry: appAtomRegistry,
   label: "web-queued-run-edits",
 });
+
+// Threads whose stored edit was looked for since this page loaded. Later, a stored edit without an
+// open one belongs to another window.
+const resumedThreadKeys = new Set<string>();
 
 export function useQueuedRunEditTarget(threadRef: ScopedThreadRef | null) {
   const edit = useAtomValue(queuedRunEdits.atom)[threadRef ? scopedThreadKey(threadRef) : ""];
@@ -284,19 +290,22 @@ export function useQueuedRunEdit(input: {
     else discardQueuedEditDraft(target);
   };
 
-  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
+  const openEdit = (request: EditQueuedRunRequest, draft: "from-message" | "stored") => {
     if (activeThreadId === null) return;
     if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const context = serverProjection?.messages.find(
       (message) => message.id === request.messageId,
     )?.context;
-    const text = restoreMessageDraft({
-      target,
-      text: request.text,
-      context,
-      trackedAsks: serverProjection?.thread.trackedAsks ?? [],
-    });
+    const text =
+      draft === "stored"
+        ? messageDraftText({ text: request.text, context })
+        : restoreMessageDraft({
+            target,
+            text: request.text,
+            context,
+            trackedAsks: serverProjection?.thread.trackedAsks ?? [],
+          });
     const threadRef = { environmentId, threadId: activeThreadId };
     queuedRunEdits.begin(
       editKey,
@@ -347,8 +356,36 @@ export function useQueuedRunEdit(input: {
         },
       },
     );
+  };
+  const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
+    openEdit(request, "from-message");
     focusComposerSoon();
   });
+  // Open edits live in memory and their drafts in storage, so a reload leaves only the draft.
+  const resumeStoredEdit = useStableCallback((structure: ThreadStructure) => {
+    if (resumedThreadKeys.has(editKey)) return;
+    const runId = editing === null ? storedQueuedRunEditRunId(routeThreadRef) : null;
+    if (runId === null) {
+      resumedThreadKeys.add(editKey);
+      return;
+    }
+    // A thread loads in steps. Without its message, a saved edit would drop the attachments.
+    const run = structure.runs.find((candidate) => candidate.id === runId);
+    const message = structure.messages.find((candidate) => candidate.id === run?.userMessageId);
+    if (run === undefined || message === undefined) return;
+    resumedThreadKeys.add(editKey);
+    openEdit(
+      { runId, messageId: message.id, text: message.text, attachments: message.attachments },
+      "stored",
+    );
+    // The composer took focus while it was still empty, which leaves the caret before the text.
+    if (document.activeElement?.closest('[data-workspace-area="composer"]')) focusComposerSoon();
+  });
+  const loadedStructure = activeThreadId === null ? null : serverProjection;
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- reopens an edit left in browser storage by a reload, once the thread has loaded its message
+  useEffect(() => {
+    if (loadedStructure !== null) resumeStoredEdit(loadedStructure);
+  }, [loadedStructure, resumeStoredEdit]);
   const cancelEdit = useStableCallback(() => {
     if (editing === null) return;
     clearEditDraft(editing.runId);

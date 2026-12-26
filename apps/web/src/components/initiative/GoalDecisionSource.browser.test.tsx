@@ -21,9 +21,9 @@ vi.mock(import("./state"), async (original) => ({
   ...(await original()),
   useDecisionBasis: sources.basis,
 }));
-vi.mock(import("../questions/questionReveal"), async (original) => ({
+vi.mock(import("../questions/openThreadQuestions"), async (original) => ({
   ...(await original()),
-  revealQuestionInChat: reveal.question,
+  openQuestionCard: reveal.question,
 }));
 
 const environmentId = EnvironmentId.make("local");
@@ -99,7 +99,11 @@ it("opens the cited message and question from the keyboard on the source thread'
   screen.getByRole("link", { name: "Q3" }).element().focus();
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
-    expect(reveal.question).toHaveBeenCalledWith(`${environmentId}:${sourceThread}`, "Q3"),
+    expect(reveal.question).toHaveBeenCalledWith(
+      { environmentId, threadId: sourceThread },
+      "Q3",
+      true,
+    ),
   );
 });
 

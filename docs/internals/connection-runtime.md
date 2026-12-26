@@ -91,6 +91,18 @@ when held rows can resume, it ends the request 3 seconds after the socket is
 ready. A proxy that drops `/api` without an answer then does not hold the
 connect for the HTTP timeout.
 
+An open thread with a saved copy is asked for as soon as the socket is open, before
+the config arrives. Every other socket subscription and command, sending messages
+included, waits for the config. `mayAskBeforeConfig` in
+[model.ts](../../packages/client-runtime/src/connection/model.ts) decides it by two
+conditions: the public descriptor, read over HTTP before the socket opens, named this
+environment, and the socket goes to the same scheme, host and port. Saved tokens, SSH,
+tailcat, the local desktop server and web sessions all read that descriptor, so they
+qualify; a socket at another address waits. The descriptor identifies an environment; it
+does not authenticate it. This check therefore only decides timing and must not be used
+to grant access. Nothing the server answers early is applied until the supervisor
+publishes the session, and a connection that fails first is withdrawn with its answers.
+
 Each environment synchronizes at its own time, so a thread list that follows every
 snapshot moves once per environment on each cold start and resume. Mobile lists read
 [steady shells](../../packages/client-runtime/src/state/steadyShells.ts): an

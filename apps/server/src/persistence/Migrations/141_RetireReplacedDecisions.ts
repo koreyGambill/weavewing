@@ -15,6 +15,7 @@ export default Effect.gen(function* () {
         MIN(number) AS by_number
       FROM decisions
       WHERE state IN ('confirmed', 'replaced', 'withdrawn', 'expired')
+        AND json_valid(payload_json)
         AND json_extract(payload_json, '$.replaces') IS NOT NULL
       GROUP BY replaced_number
     )
@@ -30,6 +31,7 @@ export default Effect.gen(function* () {
         '$.updatedAt', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
       )
     WHERE state IN ('confirmed', 'expired', 'withdrawn')
+      AND json_valid(payload_json)
       AND number IN (SELECT replaced_number FROM successors)
   `;
 });

@@ -8,6 +8,7 @@ import {
   type GoalCheck,
   type Group,
   type ThreadQuestion,
+  type WaitingItemSummary,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -18,17 +19,21 @@ import {
   goalBrief,
   goalHiddenAsksLabel,
   goalLeadingAsks,
+  goalAsks,
+  goalLineAsk,
   goalLeadingChecks,
   goalNoteLead,
   goalProofLabel,
   goalTimeline,
+  goalWorkStatus,
+  goalWorkStatusText,
   goalsAsks,
   goalsAsksLabel,
   type GoalBriefRow,
   type GoalBriefThread,
 } from "./goalBrief.ts";
 import type { GoalRequest } from "./goalRequests.ts";
-import type { AssignmentState } from "./goalRuntime.ts";
+import { goalRuntime, type AssignmentState } from "./goalRuntime.ts";
 import { goalStatus } from "./goals.ts";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -78,7 +83,11 @@ const thread = (
   relation,
   state,
   at,
-  link: { id: title, thread: { environmentId, threadId: ThreadId.make(title) } },
+  link: {
+    id: title,
+    thread: { environmentId, threadId: ThreadId.make(title) },
+    createdAt: ago(9000),
+  },
   shell: { title },
   ...(startedAt === null ? {} : { live: { latestRun: { startedAt } as never } }),
 });
@@ -164,6 +173,46 @@ describe("goalNoteLead", () => {
     ["  \n ", ""],
   ])("reads %j as %j", (notes, lead) => {
     expect(goalNoteLead(notes)).toBe(lead);
+  });
+});
+
+describe("a goal whose helper the user stopped", () => {
+  const stoppedAt = ago(12);
+  const cut: GoalBriefRow["assignments"][number] = {
+    ...thread("cut", "interrupted", ago(10)),
+    shell: {
+      title: "cut",
+      lineage: {
+        parentThreadId: ThreadId.make("lead"),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("lead"),
+      },
+      latestRunStoppedByUserAt: stoppedAt,
+    },
+  };
+  const says = (cutThread: typeof cut) => {
+    const assignments = [cutThread];
+    const shown = row({ assignments });
+    const status = goalWorkStatus(shown, { threads: [], live: new Set([environmentId]) });
+    return goalWorkStatusText({ ...shown, runtime: goalRuntime(assignments) }, status);
+  };
+
+  it("says so in its status, unless the helper is elsewhere or joined later", () => {
+    expect(says(cut)).toBe("Stopped by you");
+    const idle = "Open, nobody is working on it";
+    expect(says({ ...cut, link: { ...cut.link, createdAt: ago(11) } })).toBe(idle);
+    const there = { ...cut.link.thread, environmentId: EnvironmentId.make("env-2") };
+    expect(says({ ...cut, link: { ...cut.link, thread: there } })).toBe(idle);
+  });
+
+  it("says so on its page below what the note still claims", () => {
+    const shown = brief({
+      goal: goal({ notes: "Being built.", notesEditedAt: ago(20) }),
+      assignments: [cut],
+    });
+    expect(shown.now).toEqual({ text: "Stopped by you", at: stoppedAt, quiet: false });
+    expect(shown.ran).toBeNull();
+    expect(shown.note?.text).toBe("Being built.");
   });
 });
 
@@ -312,6 +361,47 @@ describe("goalBrief", () => {
     expect(now).toMatchObject({ text: "Waiting on you" });
     const done = brief({ goal: goal({ status: "done" }), assignments }, threads);
     expect(done.asks).toEqual([]);
+  });
+
+  it("names, counts and opens the first of the same asks in a goal's line", () => {
+    const away = EnvironmentId.make("env-2");
+    const elsewhere = { environmentId: away, threadId: ThreadId.make("Far") };
+    const assignments = [
+      thread("Near", "needs approval", ago(1)),
+      { ...thread("Far", "running"), link: { id: "Far", thread: elsewhere, createdAt: ago(9000) } },
+    ];
+    const far = { ...shell("Far", "approval", { minutes: 9 }), environmentId: away };
+    const threads = [shell("Near", "approval", { minutes: 5 }), far];
+    const everywhere = { threads, live: new Set([environmentId, away]) };
+    const asks = goalAsks(row({ assignments, requests: [question] }), everywhere);
+    expect(goalLineAsk(asks)).toMatchObject({
+      text: "Far wants your approval",
+      more: 2,
+      ask: { requestId: "request-Far", thread: { environmentId: away, threadId: "Far" } },
+    });
+    expect(goalLineAsk(asks.slice(2))).toMatchObject({ text: `Q1 ${question.title}`, more: 0 });
+    expect(goalLineAsk([])).toBeNull();
+  });
+
+  it("asks the open tasks of the goal's threads and their helpers, where cards are on", () => {
+    const task = (key: string, state = "open") =>
+      ({ kind: "task", ref: "T1", key, title: `Do ${key}`, state }) as WaitingItemSummary;
+    const threads = [
+      { ...shell("Builder", null), waiting: [task("t1"), task("t2", "done")] },
+      { ...shell("Helper", null, { parent: "Builder" }), waiting: [task("t3")] },
+      { ...shell("Stranger", null), waiting: [task("t4")] },
+    ];
+    const assignments = [thread("Builder", "completed")];
+    const on = { assignments, questionsOn: [environmentId] };
+    const { asks, status } = brief(on, threads);
+    expect(asks).toMatchObject([
+      { kind: "task", taskId: "t1", rowKey: "env-1:Builder:tasks:t1" },
+      { kind: "task", taskId: "t3", rowKey: "env-1:Helper:tasks:t3" },
+    ]);
+    expect(status).toBe("needs you");
+    expect(goalsAsksLabel(asks, false)).toBe("2 tasks for you");
+    expect(brief({ ...on, questionsOn: [] }, threads).asks).toEqual([]);
+    expect(brief({ ...on, goal: goal({ status: "done" }) }, threads).asks).toEqual([]);
   });
 
   it("puts the newest question that stops its thread first, and names what a fold hides", () => {

@@ -2,7 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { assignmentSections, assignmentStateLabel } from "@weave/client-runtime/goal-runtime";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
-import { goalWorkStatus, goalWorkStatusText } from "@weave/client-runtime/goal-brief";
+import {
+  GOAL_ASK_ACTION,
+  goalAsks,
+  goalWorkStatus,
+  goalWorkStatusText,
+} from "@weave/client-runtime/goal-brief";
 import { assignmentWorkStatus, WORK_STATUS } from "@weave/client-runtime/work-status";
 import {
   DECISION_WITHOUT_WORDS,
@@ -46,6 +51,7 @@ import { requestThreadMessageJump } from "../threadMessageJump";
 import { useDismissThenOpenThread } from "../useDismissThenOpenThread";
 import { WORK_STATUS_TEXT_CLASS, WorkStatusMark } from "../WorkStatusMark";
 import {
+  goalAskTarget,
   MobileGoalAnswers,
   MobileGoalTimeline,
   type OpenGoalThread as OpenThread,
@@ -293,56 +299,77 @@ function GoalLine(props: {
 }) {
   const { row } = props;
   const detail = goalLineDetail(row);
-  const status = goalWorkStatus(row, { threads: props.threads, live: useLiveShellEnvironments() });
+  const context = { threads: props.threads, live: useLiveShellEnvironments() };
+  const status = goalWorkStatus(row, context);
+  // An opened goal lists everything it asks.
+  const [ask] = props.expanded ? [] : goalAsks(row, context);
   const progress = row.subgoals.length > 0 ? subgoalProgress(row.subgoals) : null;
   return (
     <View className={cn(props.separator && "border-t border-border-subtle")}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded: props.expanded }}
-        accessibilityLabel={`${row.goal.name}, ${
-          props.context ? "finished, shown for its open parts" : goalWorkStatusText(row, status)
-        }`}
-        className={cn(
-          "min-h-11 flex-row items-center gap-2 py-2 pr-3 active:bg-subtle",
-          props.context && "opacity-60",
-        )}
-        style={{ paddingLeft: 12 + Math.min(row.depth, MAX_INDENT_DEPTH) * 14 }}
-        onPress={props.onToggle}
-      >
-        <WorkStatusMark status={status} />
-        <View className="min-w-0 flex-1 gap-0.5">
-          <Text className="text-sm text-foreground" numberOfLines={props.expanded ? undefined : 1}>
-            {row.goal.name}
-          </Text>
-          {/* An opened goal answers in full below, so its summary would only repeat it. */}
-          {!props.expanded && (
-            <Text className={cn("text-xs", TONE_CLASS[detail.tone])} numberOfLines={1}>
-              {detail.halt ? <Text className={TONE_CLASS.muted}>{`${detail.halt} · `}</Text> : null}
-              {detail.text}
-              {detail.at ? (
-                <>
-                  {" · "}
-                  <RelativeTime timestamp={detail.at} />
-                </>
-              ) : null}
-            </Text>
+      <View className="flex-row items-center">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: props.expanded }}
+          accessibilityLabel={`${row.goal.name}, ${
+            props.context ? "finished, shown for its open parts" : goalWorkStatusText(row, status)
+          }`}
+          className={cn(
+            "min-h-11 min-w-0 flex-1 flex-row items-center gap-2 py-2 pr-3 active:bg-subtle",
+            props.context && "opacity-60",
           )}
-        </View>
-        {progress && !props.expanded ? (
-          <Text
-            className="shrink-0 text-xs text-foreground-muted"
-            accessibilityLabel={progress.detail}
+          style={{ paddingLeft: 12 + Math.min(row.depth, MAX_INDENT_DEPTH) * 14 }}
+          onPress={props.onToggle}
+        >
+          <WorkStatusMark status={status} />
+          <View className="min-w-0 flex-1 gap-0.5">
+            <Text
+              className="text-sm text-foreground"
+              numberOfLines={props.expanded ? undefined : 1}
+            >
+              {row.goal.name}
+            </Text>
+            {/* An opened goal answers in full below, so its summary would only repeat it. */}
+            {!props.expanded && (
+              <Text className={cn("text-xs", TONE_CLASS[detail.tone])} numberOfLines={1}>
+                {detail.halt ? (
+                  <Text className={TONE_CLASS.muted}>{`${detail.halt} · `}</Text>
+                ) : null}
+                {detail.text}
+                {detail.at ? (
+                  <>
+                    {" · "}
+                    <RelativeTime timestamp={detail.at} />
+                  </>
+                ) : null}
+              </Text>
+            )}
+          </View>
+          {progress && !props.expanded ? (
+            <Text
+              className="shrink-0 text-xs text-foreground-muted"
+              accessibilityLabel={progress.detail}
+            >
+              {progress.label}
+            </Text>
+          ) : null}
+          <SymbolView
+            name={props.expanded ? "chevron.down" : "chevron.right"}
+            size={12}
+            tintColorClassName="accent-icon-muted"
+          />
+        </Pressable>
+        {ask ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${GOAL_ASK_ACTION[ask.kind]}: ${ask.text}`}
+            accessibilityHint={ask.kind === "question" ? "Opens the question" : "Opens the thread"}
+            className="min-h-11 justify-center px-3 active:bg-subtle"
+            onPress={() => props.openThread(ask.thread, goalAskTarget(ask))}
           >
-            {progress.label}
-          </Text>
+            <Text className="text-sm text-warning-foreground">{GOAL_ASK_ACTION[ask.kind]}</Text>
+          </Pressable>
         ) : null}
-        <SymbolView
-          name={props.expanded ? "chevron.down" : "chevron.right"}
-          size={12}
-          tintColorClassName="accent-icon-muted"
-        />
-      </Pressable>
+      </View>
       {props.expanded ? (
         <GoalDetails
           row={row}

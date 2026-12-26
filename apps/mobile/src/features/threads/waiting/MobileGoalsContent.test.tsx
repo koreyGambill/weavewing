@@ -299,12 +299,41 @@ describe("MobileGoalsSheet", () => {
       { id: goalId, groupId: goalId, thread, relation: "member" },
     ] as never);
     try {
-      sheet.expandGoal();
+      const approval = [thread, { kind: "approval", id: "request-2" }];
       harness.opened = [];
+      sheet.press("Review");
+      expect(harness.opened).toEqual([approval]);
+      sheet.expandGoal();
       sheet.press("Writer wants your approval");
-      expect(harness.opened).toEqual([[thread, { kind: "approval", id: "request-2" }]]);
+      expect(harness.opened).toEqual([approval, approval]);
     } finally {
       harness.threads = threads;
+      sheet.unmount();
+    }
+  });
+
+  it("opens the exact task a goal's thread waits on", () => {
+    const threads = harness.threads;
+    const thread = { environmentId, threadId: ThreadId.make("writer") };
+    harness.cardsOn = [environmentId];
+    harness.threads = [
+      {
+        ...(threads[0] as object),
+        waiting: [
+          { kind: "task", ref: "T1", key: "task-1", title: "Rotate the key", state: "open" },
+        ],
+      },
+    ];
+    harness.opened = [];
+    const sheet = render({}, [
+      { id: goalId, groupId: goalId, thread, relation: "member" },
+    ] as never);
+    try {
+      sheet.press("Open");
+      expect(harness.opened).toEqual([[thread, { kind: "task", id: "task-1" }]]);
+    } finally {
+      harness.threads = threads;
+      harness.cardsOn = [];
       sheet.unmount();
     }
   });

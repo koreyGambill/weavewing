@@ -35,6 +35,7 @@ import {
   type ServerProvider,
   type ScopedProjectRef,
   type ScopedThreadRef,
+  RunId,
   ThreadId,
   GroupThreadSource,
   SnapShotSource,
@@ -2051,6 +2052,15 @@ export function queuedRunEditDraftId(threadRef: ScopedThreadRef, runId: string):
   return DraftId.make(
     `${QUEUED_RUN_EDIT_DRAFT_PREFIX}${scopedThreadKey(threadRef)}:${encodeURIComponent(runId)}`,
   );
+}
+
+/** The queued message whose unsaved edit this browser still stores for a thread. */
+export function storedQueuedRunEditRunId(threadRef: ScopedThreadRef): RunId | null {
+  const prefix = queuedRunEditDraftId(threadRef, "");
+  const stored = Object.entries(useComposerDraftStore.getState().draftsByThreadKey).find(
+    ([key, draft]) => key.startsWith(prefix) && composerDraftHasUserContent(draft),
+  );
+  return stored ? RunId.make(decodeURIComponent(stored[0].slice(prefix.length))) : null;
 }
 
 function queuedRunEditThreadId(draftId: string): ThreadId | null {
@@ -5379,27 +5389,40 @@ export function clearBackgroundDraftSubmissionByRef(threadRef: ScopedThreadRef):
   });
 }
 
+/** The keys of every draft that belongs to an environment: new threads, replies and question notes. */
+function environmentDraftKeys(
+  state: Pick<
+    ComposerDraftStoreState,
+    | "draftsByThreadKey"
+    | "draftThreadsByThreadKey"
+    | "logicalProjectDraftThreadKeyByLogicalProjectKey"
+  >,
+  environmentId: EnvironmentId,
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const [threadKey, draftThread] of Object.entries(state.draftThreadsByThreadKey))
+    if (draftThread.environmentId === environmentId) keys.add(threadKey);
+  for (const threadKey of Object.keys(state.draftsByThreadKey))
+    if (parseScopedThreadKey(threadKey)?.environmentId === environmentId) keys.add(threadKey);
+  for (const [logicalProjectKey, threadKey] of Object.entries(
+    state.logicalProjectDraftThreadKeyByLogicalProjectKey,
+  ))
+    if (parseScopedProjectKey(logicalProjectKey)?.environmentId === environmentId)
+      keys.add(threadKey);
+  return keys;
+}
+
+/** How many drafts with something in them `clearComposerDraftsEnvironment` would delete. */
+export function countUnsentDrafts(environmentId: EnvironmentId): number {
+  const state = useComposerDraftStore.getState();
+  return [...environmentDraftKeys(state, environmentId)].filter((key) =>
+    composerDraftHasUserContent(state.draftsByThreadKey[key]),
+  ).length;
+}
+
 export function clearComposerDraftsEnvironment(environmentId: EnvironmentId): void {
   useComposerDraftStore.setState((state) => {
-    const removedThreadKeys = new Set<string>();
-
-    for (const [threadKey, draftThread] of Object.entries(state.draftThreadsByThreadKey)) {
-      if (draftThread.environmentId === environmentId) {
-        removedThreadKeys.add(threadKey);
-      }
-    }
-    for (const threadKey of Object.keys(state.draftsByThreadKey)) {
-      if (parseScopedThreadKey(threadKey)?.environmentId === environmentId) {
-        removedThreadKeys.add(threadKey);
-      }
-    }
-    for (const [logicalProjectKey, threadKey] of Object.entries(
-      state.logicalProjectDraftThreadKeyByLogicalProjectKey,
-    )) {
-      if (parseScopedProjectKey(logicalProjectKey)?.environmentId === environmentId) {
-        removedThreadKeys.add(threadKey);
-      }
-    }
+    const removedThreadKeys = environmentDraftKeys(state, environmentId);
 
     const nextLogicalMappings = Object.fromEntries(
       Object.entries(state.logicalProjectDraftThreadKeyByLogicalProjectKey).filter(

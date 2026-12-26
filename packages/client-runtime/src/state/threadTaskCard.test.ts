@@ -1,7 +1,7 @@
 import { MessageId } from "@weave/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { taskCardOutcome, taskCardStatus } from "./taskCard.logic";
+import { taskCardOutcome, taskCardStatus } from "./threadTaskCard.ts";
 
 describe("taskCardStatus", () => {
   it("tells the user's own close from the agent's record", () => {

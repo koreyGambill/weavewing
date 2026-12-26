@@ -91,7 +91,7 @@ export function syncWaitingItemDiscusses(
   dropDiscusses(draftKey, (record) => !keptIds.has(record.contextId));
 }
 
-/** Takes every Discuss reference of one kind out of the draft. */
-export function removeWaitingItemDiscusses(draftKey: string, itemKind: ItemKind) {
-  dropDiscusses(draftKey, (record) => record.itemKind === itemKind);
+/** Takes every Discuss reference, to questions and tasks alike, out of the draft. */
+export function removeWaitingItemDiscusses(draftKey: string) {
+  dropDiscusses(draftKey, () => true);
 }

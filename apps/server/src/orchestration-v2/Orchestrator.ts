@@ -1026,6 +1026,7 @@ function delegatedTasksStopEffect(command: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
   readonly reason?: string | undefined;
+  readonly byUserAt?: DateTime.Utc | undefined;
 }): PendingOrchestrationEffectV2 {
   return {
     id: `effect:${command.commandId}:delegated-tasks.stop`,
@@ -1034,6 +1035,7 @@ function delegatedTasksStopEffect(command: {
     request: {
       type: "delegated-tasks.stop",
       ...(command.reason === undefined ? {} : { reason: command.reason }),
+      ...(command.byUserAt === undefined ? {} : { byUserAt: command.byUserAt }),
     },
   };
 }
@@ -13805,6 +13807,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.decision === "discuss"
           ? ("cancelled" as const)
           : ("completed" as const);
+      const declinedByUser =
+        approvalTurnItem?.type === "approval_request" &&
+        command.byUser === true &&
+        (command.decision === "decline" || command.decision === "cancel");
       const replies: string[] = [];
       if (
         runtimeRequest.responseCapability.type === "message" &&
@@ -13942,6 +13948,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             messageId,
             inputIntent: "steer",
             text: command.feedback,
+            ...(declinedByUser ? { declinedRequestId: command.requestId } : {}),
             attachments: [],
             createdBy: "user",
             creationSource: "server",
@@ -14013,11 +14020,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
                 }
               : {}),
+            ...(declinedByUser
+              ? {
+                  declinedByUser,
+                  ...(command.feedback === undefined ? {} : { declineNote: command.feedback }),
+                }
+              : {}),
             status: resolvedNodeStatus,
             completedAt: now,
             updatedAt: now,
           },
         });
+      }
+      // Approving exactly what the user refused ends their refusal. When either request does not name
+      // its folder and arguments, or the approval covers a broader pattern, the refusal stays: a new
+      // agent then asks once more, which is safer than dropping a refusal that still holds.
+      if (
+        approvalTurnItem?.type === "approval_request" &&
+        approvalTurnItem.exactAction !== undefined &&
+        command.byUser === true &&
+        resolvedNodeStatus === "completed"
+      ) {
+        const { turnItems } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["turnItems"], {
+            turnItemTypes: ["approval_request"],
+          })
+          .pipe(mapDispatchError(command));
+        for (const item of turnItems) {
+          if (
+            item.type !== "approval_request" ||
+            item.declinedByUser !== true ||
+            item.requestKind !== approvalTurnItem.requestKind ||
+            item.exactAction !== approvalTurnItem.exactAction
+          )
+            continue;
+          yield* emitEvent({
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            ...(item.runId === null ? {} : { runId: item.runId }),
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            occurredAt: now,
+            payload: { ...item, declinedByUser: false, updatedAt: now },
+          });
+        }
       }
       if (runtimeRequest.responseCapability.type === "message") {
         if (resolvedNodeStatus === "cancelled") return;
@@ -15413,10 +15458,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
-  const runInterruptReason = Effect.fnUntraced(function* (
+  const runInterruptRequest = Effect.fnUntraced(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "thread.background-work.settle" }
+      { readonly type: "run.interrupt" | "thread.background-work.settle" | "thread.stop" }
     >,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     runId: RunId,
@@ -15428,14 +15473,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const pending = (yield* Ref.get(events))
       .flatMap((event) => (event.type === "turn-item.updated" ? [event.payload] : []))
       .findLast(isRequest);
-    if (pending !== undefined) return pending.message;
+    if (pending !== undefined) return pending;
     const { turnItems } = yield* projectionStore
       .getThreadRecords(command.threadId, ["turnItems"], {
         turnItemTypes: ["run_interrupt_request"],
         turnItemRunIds: [runId],
       })
       .pipe(mapDispatchError(command));
-    return turnItems.find(isRequest)?.message;
+    return turnItems.find(isRequest);
   });
 
   // A successful Stop may have no terminal event to ingest: the session or
@@ -15447,6 +15492,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >;
     readonly projection: Pick<
       OrchestrationV2ThreadProjection,
+      | "thread"
       | "runs"
       | "attempts"
       | "nodes"
@@ -15603,11 +15649,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason:
             (input.command.type === "thread.background-work.settle"
               ? input.command.reason
-              : undefined) ?? (yield* runInterruptReason(input.command, input.events, run.id)),
+              : undefined) ??
+            (yield* runInterruptRequest(input.command, input.events, run.id))?.message,
           completedAt: input.now,
         }),
       });
     }
+    if (input.command.byUserAt !== undefined)
+      yield* markStoppedRun({ ...input, thread: input.projection.thread, run });
     const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } = run;
     yield* emitEvent({
       ...base,
@@ -15646,7 +15695,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const markStoppedRun = Effect.fnUntraced(function* (input: {
     readonly command: Extract<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "thread.stop" }
+      { readonly type: "run.interrupt" | "thread.background-work.settle" | "thread.stop" }
     >;
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly thread: OrchestrationV2AppThread;
@@ -15658,12 +15707,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const pendingItems = (yield* Ref.get(events)).flatMap((event) =>
       event.type === "turn-item.updated" ? [event.payload] : [],
     );
-    if (
-      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request") ||
-      (yield* stopReachedRun(command, thread.id, run.id))
-    ) {
+    const recorded = yield* runInterruptRequest(command, events, run.id);
+    // The user's word is added to someone else's stop only while the turn it is about still runs.
+    if (recorded && (recorded.byUserAt || command.byUserAt === undefined || !isActiveRun(run)))
       return;
-    }
     yield* emit(
       events,
       command,
@@ -15691,6 +15738,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         type: "run_interrupt_request",
         message: command.reason ?? RunExecutionService.USER_STOP_REASON,
+        ...(command.byUserAt === undefined ? {} : { byUserAt: command.byUserAt }),
       },
     });
   });
@@ -16311,6 +16359,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
 
     const emitEvent = emit(events, command);
+    // An interrupt that Weavewing or an agent adds later leaves the user's own stop as it was.
+    const recorded = yield* runInterruptRequest(command, events, run.id);
+    const asked = recorded?.byUserAt
+      ? { reason: recorded.message, byUserAt: recorded.byUserAt }
+      : command;
     const interruptRequestItem: OrchestrationV2TurnItem = {
       id: idAllocator.derive.runSignalTurnItem({
         runId: run.id,
@@ -16330,7 +16383,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completedAt: now,
       updatedAt: now,
       type: "run_interrupt_request",
-      message: command.reason ?? RunExecutionService.USER_STOP_REASON,
+      message: asked.reason ?? RunExecutionService.USER_STOP_REASON,
+      ...(asked.byUserAt === undefined ? {} : { byUserAt: asked.byUserAt }),
     };
 
     const otherProviderInterrupts: Array<PendingOrchestrationEffectV2> = [];
@@ -17059,6 +17113,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: target.id,
             holdQueue: true,
             ...(command.reason === undefined ? {} : { reason: command.reason }),
+            ...(command.byUserAt === undefined ? {} : { byUserAt: command.byUserAt }),
           },
           interruptEvents,
           interruptEffects,
@@ -20021,8 +20076,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // dispatchWithReceiptEffect owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (
-    command: OrchestrationV2ServerCommand,
+    sent: OrchestrationV2ServerCommand,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
+    // The user's stop counts from here, however long it takes to reach each helper.
+    const command =
+      (sent.type === "thread.stop" ||
+        sent.type === "run.interrupt" ||
+        sent.type === "thread.background-work.settle") &&
+      sent.byUser === true
+        ? { ...sent, byUserAt: sent.byUserAt ?? (yield* DateTime.now) }
+        : sent;
     // Capture commits under the source thread lock.
     if (command.type === "thread.fork" || command.type === "thread.merge_back") {
       yield* awaitSourceCheckpoint(command.sourceThreadId, command.sourcePoint);
@@ -20290,6 +20353,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // A running job keeps a finished child open, so settling is tried again once the last one is gone.
   // Some providers clear the job before they start the turn it wakes, which settling would cut off.
   const providerThreadsWithJobs = new Set<string>();
+  const pendingJobSettles = new Map<ThreadId, EventId>();
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-thread.updated" })
     .pipe(
@@ -20299,17 +20363,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !IdAllocator.isDelegatedTaskThread(event.threadId)
         )
           return false;
-        if ((event.payload.pendingBackgroundTasks ?? []).length === 0)
-          return providerThreadsWithJobs.delete(event.payload.id);
+        if ((event.payload.pendingBackgroundTasks ?? []).length === 0) {
+          if (!providerThreadsWithJobs.delete(event.payload.id)) return false;
+          pendingJobSettles.set(event.threadId, event.id);
+          return true;
+        }
         providerThreadsWithJobs.add(event.payload.id);
+        pendingJobSettles.delete(event.threadId);
         return false;
       }),
       Stream.runForEach(({ event }) =>
-        dispatchWithReceipt({
-          type: "thread.delegate.settle",
-          commandId: CommandId.make(`command:system:jobs-ended:${event.id}`),
-          threadId: event.threadId,
-          basis: "delivery",
+        Effect.suspend(() => {
+          if (pendingJobSettles.get(event.threadId) !== event.id) return Effect.void;
+          pendingJobSettles.delete(event.threadId);
+          return dispatchWithReceipt({
+            type: "thread.delegate.settle",
+            commandId: CommandId.make(`command:system:jobs-ended:${event.id}`),
+            threadId: event.threadId,
+            basis: "delivery",
+          }).pipe(Effect.asVoid);
         }).pipe(Effect.delay("30 seconds"), Effect.ignore({ log: true }), Effect.forkScoped),
       ),
       Effect.forkScoped,

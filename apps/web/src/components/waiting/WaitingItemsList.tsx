@@ -29,7 +29,7 @@ import {
   useQuestionsInComposer,
 } from "../questions/questionComposer";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
-import { revealQuestionInChat, revealTaskInChat } from "../questions/questionReveal";
+import { revealTaskInChat } from "../questions/questionReveal";
 import { QuestionStatusBadge } from "../questions/QuestionStatusBadge";
 import { HelpButton } from "../questions/ThreadCardShell";
 import { Button } from "../ui/button";
@@ -39,7 +39,11 @@ import { WAITING_KIND_ICON } from "./waitingKindIcon";
 import { TurnAgeLabel, TURN_AGE_ROW_SLOT } from "./TurnAgeLabel";
 import type { WaitingDisplayItem } from "@weave/client-runtime/design-groups";
 import { WAITING_KIND_HEADING } from "./waitingStrip.logic";
-import { openThreadQuestions, openWaitingTile } from "../questions/openThreadQuestions";
+import {
+  openQuestionCard,
+  openThreadQuestions,
+  openWaitingTile,
+} from "../questions/openThreadQuestions";
 
 // Module-level, so React calls it once as the list opens and never refocuses it on a render.
 // Opening the list hands it the keyboard, so Tab walks its rows.
@@ -172,8 +176,7 @@ function WaitingItemRow({
       : item.title;
   const threadKey = scopedThreadKey(threadRef);
   const show = () => {
-    if (item.kind === "question")
-      revealQuestionInChat(threadKey, item.key, () => openWaitingTile(threadRef));
+    if (item.kind === "question") openQuestionCard(threadRef, item.key);
     else
       revealTaskInChat(threadKey, item.ref, () =>
         openThreadQuestions(threadRef, false, { tab: "tasks" }),

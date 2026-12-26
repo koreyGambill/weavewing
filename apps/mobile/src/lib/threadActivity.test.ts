@@ -32,6 +32,7 @@ import {
   createThreadFeedCache,
   deriveThreadFeedPresentation,
   questionIdsOfActivityGroup,
+  taskRefsOfActivityGroup,
   jumpTargetEntryId,
   messageFoldRunId,
   type ThreadFeedCache,
@@ -168,6 +169,39 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   ]);
   expect(presented[2]).toMatchObject({ activities: [{ projectedItem: { item } }] });
 });
+
+it.each(["showAll", "zen"] as const)(
+  "gives filed user tasks their own row outside the settled run's fold in %s",
+  (toolCallVisibility) => {
+    const write = (id: string, filedTasks: ReadonlyArray<string>, ordinal: number) =>
+      ({
+        ...base(id, "2026-08-29T00:00:00.000Z", ordinal),
+        type: "dynamic_tool",
+        status: "completed",
+        toolName: "mcp__weave__list_update",
+        input: {},
+        output: { filedTasks },
+      }) as OrchestrationV2TurnItem;
+    const presented = deriveThreadFeedPresentation(
+      buildThreadFeed([
+        projected(userMessage(), 0),
+        projected(command(), 1),
+        projected(write("filed", ["T1", "T2"], 2), 2),
+        projected(write("own-list", [], 3), 3),
+        projected(assistantMessage(), 4),
+      ]),
+      null,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    const groups = presented.flatMap((entry) => (entry.type === "activity-group" ? [entry] : []));
+    expect(groups.map(taskRefsOfActivityGroup)).toEqual([["T1", "T2"]]);
+  },
+);
 
 it("gives a recorded decision its own row that stays out of the settled run's fold", () => {
   const record = (id: string, status: "completed" | "failed", ordinal: number) =>

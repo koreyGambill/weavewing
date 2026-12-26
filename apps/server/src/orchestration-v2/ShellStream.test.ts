@@ -885,13 +885,18 @@ it.effect("plans how a returning client catches up", () =>
       readonly known: boolean;
       readonly payloadBytes?: number;
       readonly prunedThrough?: number;
+      readonly retainedSequenceCount?: number;
     }) =>
       planShellResume(
         {
           latestApplicationSequence: Effect.succeed(20_000),
           prunedThroughSequence: Effect.succeed(input.prunedThrough ?? 0),
           getReplayStats: () =>
-            Effect.succeed({ eventCount: 1, rawPayloadBytes: input.payloadBytes ?? 1 }),
+            Effect.succeed({
+              eventCount: 1,
+              retainedSequenceCount: input.retainedSequenceCount ?? 20_000 - input.cursor,
+              rawPayloadBytes: input.payloadBytes ?? 1,
+            }),
           recentChangesSince: () =>
             Effect.succeed(input.known ? { changes: [], through: 20_000 } : null),
         },
@@ -903,6 +908,7 @@ it.effect("plans how a returning client catches up", () =>
       yield* Effect.all({
         nothingMissed: plan({ cursor: 20_000, known: false }),
         shortGap: plan({ cursor: 19_000, known }),
+        shortGapWithMissingRow: plan({ cursor: 19_000, known, retainedSequenceCount: 999 }),
         longGap: plan({ cursor: 3_283, known }),
         longGapUnknown: plan({ cursor: 3_283, known: false }),
         shortGapWithHugeEvents: plan({ cursor: 19_500, known, payloadBytes: 9 * 1024 * 1024 }),
@@ -912,6 +918,7 @@ it.effect("plans how a returning client catches up", () =>
       {
         nothingMissed: "replay",
         shortGap: "replay",
+        shortGapWithMissingRow: "full list",
         longGap: "changes",
         longGapUnknown: "full list",
         shortGapWithHugeEvents: "changes",

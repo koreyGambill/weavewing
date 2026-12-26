@@ -32,6 +32,7 @@ import { collectUnrenderedPlacedSideChats, hasVisibleMessageContent } from "./in
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/shell";
 import { DecisionCard } from "./decisions/DecisionCard";
 import { ThreadQuestionChatRows } from "./questions/ThreadQuestionChatRows";
+import { ThreadTaskChatRows } from "./tasks/ThreadTaskChatRows";
 import { useThreadQuestionsWorkspace, useWaitingCardsEnabled } from "../../state/thread-questions";
 import { useTrackedAnswers } from "../../state/tracked-answers";
 import { TrackedAnswerReplyDetails } from "./waiting/TrackedAnswerReplyDetails";
@@ -88,6 +89,7 @@ import {
   formatComposerContextReference,
 } from "@weave/shared/composerContextReferences";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
+import { useThreadShownTiming } from "../../lib/phoneTimings";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import { sentContextOverview } from "../../lib/sentContextOverview";
 import {
@@ -235,6 +237,7 @@ import {
   isContextHandoffActivityGroup,
   decisionIdOfActivityGroup,
   questionIdsOfActivityGroup,
+  taskRefsOfActivityGroup,
   isLinkRequestActivityGroup,
   isSecretRequestActivityGroup,
   type ThreadFeedEntry,
@@ -2164,6 +2167,18 @@ function renderFeedEntry(
     );
   }
 
+  const taskRefs = entry.type === "activity-group" ? taskRefsOfActivityGroup(entry) : [];
+  if (taskRefs.length > 0 && props.decisionToolRow !== true) {
+    return (
+      <ThreadTaskChatRows
+        threadRef={scopeThreadRef(props.environmentId, props.threadId)}
+        taskRefs={taskRefs}
+        workspaceRoot={props.workspaceRoot ?? null}
+        renderToolRow={() => renderFeedEntry(info, { ...props, decisionToolRow: true })}
+      />
+    );
+  }
+
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
     const label = entry.activities[0]!.summary;
     const item = entry.activities[0]!.projectedItem.item;
@@ -3904,6 +3919,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   });
   // LegendList hides rows until it has scrolled to the end, but not its header.
   const settling = groupedFeed.length > 0 && loadedListKey !== feedThreadKey;
+  useThreadShownTiming(feedThreadKey, groupedFeed.length > 0 && !settling);
   const historyPrefetch = useThreadHistoryPrefetch({
     threadKey: feedThreadKey,
     controls: props.historyControls,

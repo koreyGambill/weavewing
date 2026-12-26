@@ -8,12 +8,12 @@ import { useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
-import { requestConfirmDialog } from "~/confirmDialog";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { type EnvironmentPresentation, usePrimaryEnvironmentId } from "~/state/environments";
 import { usePreferredEnvironmentId } from "~/state/preferredEnvironment";
 import { useEnvironmentScope } from "~/state/session";
 import { useNowMinute } from "~/hooks/useNowMinute";
+import { useLongSilences } from "~/state/silentEnvironments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../../ui/toast";
 import { AddRouteDialog } from "../AddRouteDialog";
@@ -39,6 +39,7 @@ import { EnvironmentMap } from "./EnvironmentMap";
 import { RemoteAccessSection } from "./RemoteAccessSection";
 import { TrustedTogether } from "./TrustedTogether";
 import { type ReachServer, useReachModel } from "./useReachModel";
+import { useRemoveEnvironment } from "./useRemoveEnvironment";
 import { type SquareChangeState, useSquareChange } from "./useSquareChange";
 import { WslBackendSettings } from "./WslBackendSettings";
 
@@ -132,6 +133,7 @@ function OtherServerRow({
   onSetEnabled,
   onRemove,
   onAddRoute,
+  silentFor,
 }: {
   readonly model: ReachModel;
   readonly server: ReachServer;
@@ -140,6 +142,7 @@ function OtherServerRow({
   readonly onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   readonly onRemove: (environment: EnvironmentPresentation) => void;
   readonly onAddRoute: (environment: EnvironmentPresentation) => void;
+  readonly silentFor: string | null;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -150,6 +153,7 @@ function OtherServerRow({
       onSetEnabled={onSetEnabled}
       onRemove={onRemove}
       onAddRoute={onAddRoute}
+      silentFor={silentFor}
       access={
         <ServerAccessToggle
           model={model}
@@ -181,47 +185,27 @@ function OtherServers({
   readonly title: string;
   readonly preferredEnvironmentId: EnvironmentId | null;
 }) {
-  const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
+  const { removingId, requestRemove } = useRemoveEnvironment();
+  const silences = useLongSilences();
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
   });
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
-  const [removingId, setRemovingId] = useState<EnvironmentId | null>(null);
   const savedEnvironments = allServers
     .map((server) => server.environment)
     .filter((environment) => environment.entry.target._tag !== "PrimaryConnectionTarget");
-  const fail = (title: string, result: Parameters<typeof squashAtomCommandFailure>[0]) => {
-    const error = squashAtomCommandFailure(result);
-    toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title,
-        description: error instanceof Error ? error.message : String(error),
-      }),
-    );
-  };
   const setEnabled = async (environmentId: EnvironmentId, enabled: boolean) => {
     const result = await setEnvironmentEnabled({ environmentId, enabled });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      fail(`Could not switch it ${enabled ? "on" : "off"}`, result);
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: `Could not switch it ${enabled ? "on" : "off"}`,
+          description: error instanceof Error ? error.message : String(error),
+        }),
+      );
     }
-  };
-  const remove = async (environment: EnvironmentPresentation) => {
-    setRemovingId(environment.environmentId);
-    const result = await removeEnvironment(environment.environmentId);
-    setRemovingId(null);
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      fail("Could not remove it", result);
-    }
-  };
-  const requestRemove = async (environment: EnvironmentPresentation) => {
-    const { environmentId } = environment;
-    const named = allServers.find((server) => server.input.environmentId === environmentId);
-    const confirmed = await (requestConfirmDialog(
-      `Remove ${named?.input.label ?? environment.label} from this device?\nThis forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
-      { variant: "destructive" },
-    ) ?? Promise.resolve(false));
-    if (confirmed) await remove(environment);
   };
   // The server that served this page comes first; on desktop it sits under This computer.
   const visible = servers
@@ -256,7 +240,10 @@ function OtherServers({
               change={change}
               removingEnvironmentId={removingId}
               onSetEnabled={(environmentId, enabled) => void setEnabled(environmentId, enabled)}
-              onRemove={(environment) => void requestRemove(environment)}
+              onRemove={({ environmentId }) =>
+                void requestRemove(environmentId, server.input.label)
+              }
+              silentFor={silences.get(server.input.environmentId) ?? null}
               onAddRoute={setRouteTarget}
             />
           ),

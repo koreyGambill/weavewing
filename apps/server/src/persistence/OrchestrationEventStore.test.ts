@@ -25,7 +25,11 @@ import {
   LiveStreamBufferError,
 } from "../orchestration-v2/LiveStreamBudget.ts";
 import { PersistenceDecodeError } from "./Errors.ts";
-import { toShellApplicationEvent } from "../orchestration-v2/ShellStream.ts";
+import {
+  loadShellUnlessResumable,
+  planShellResume,
+  toShellApplicationEvent,
+} from "../orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 const isPersistenceDecodeError = Schema.is(PersistenceDecodeError);
@@ -392,7 +396,7 @@ layer("OrchestrationEventStore", (it) => {
       );
     }),
   );
-  it.effect("measures only a bounded thread replay before decoding its payloads", () =>
+  it.effect("measures bounded replay and refuses an application log gap", () =>
     Effect.gen(function* () {
       const store = yield* OrchestrationEventStore.OrchestrationEventStore;
       const sql = yield* SqlClient.SqlClient;
@@ -458,9 +462,21 @@ layer("OrchestrationEventStore", (it) => {
         yield* store.getReplayStats({ afterSequence: baseline, throughSequence: head }),
         {
           eventCount: 3,
+          retainedSequenceCount: 4,
           rawPayloadBytes:
             Buffer.byteLength(unicodePayload) + 2 * Buffer.byteLength(oversizedPayload),
         },
+      );
+      assert.deepEqual(yield* planShellResume(store, baseline), { kind: "replay", through: later });
+      yield* sql`DELETE FROM orchestration_events WHERE sequence = ${head}`;
+      const snapshot = { projects: [] };
+      assert.deepEqual(
+        yield* loadShellUnlessResumable({
+          events: store,
+          resumeFrom: baseline,
+          loadSnapshot: Effect.succeed(snapshot),
+        }),
+        snapshot,
       );
     }),
   );

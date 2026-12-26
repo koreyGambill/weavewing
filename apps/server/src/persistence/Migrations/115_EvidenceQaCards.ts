@@ -31,7 +31,8 @@ export default Effect.gen(function* () {
       UNION ALL
       SELECT up.landing_id, json_extract(t.payload_json, '$.lineage.parentThreadId'), up.depth + 1
       FROM up JOIN orchestration_v2_projection_threads t ON t.thread_id = up.thread_id
-      WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+      WHERE json_valid(t.payload_json)
+        AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
         AND json_extract(t.payload_json, '$.lineage.parentThreadId') IS NOT NULL
         AND up.depth < 16)
     UPDATE evidence_landings SET qa_thread_id = (
@@ -51,9 +52,9 @@ export default Effect.gen(function* () {
           ORDER BY l.landed_at, l.landing_id, coalesce(c.key, 0)) AS ref
       FROM evidence_qa q
       JOIN evidence_landings l ON l.landing_id = q.landing_id
-      LEFT JOIN json_each(l.record_json, '$.changes') c
-        ON json_extract(c.value, '$.id') = q.change_id
-      WHERE q.ref IS NULL)
+      LEFT JOIN json_each(CASE WHEN json_valid(l.record_json) THEN l.record_json END, '$.changes') c
+        ON CASE WHEN json_valid(c.value) THEN json_extract(c.value, '$.id') = q.change_id END
+      WHERE q.ref IS NULL AND json_valid(l.record_json))
     UPDATE evidence_qa SET ref = (
       SELECT ref FROM numbered
       WHERE numbered.landing_id = evidence_qa.landing_id AND numbered.change_id = evidence_qa.change_id)
