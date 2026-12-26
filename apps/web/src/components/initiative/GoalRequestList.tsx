@@ -9,6 +9,8 @@ import { requestQuestionReveal } from "../questions/questionReveal";
 import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
 import { noteArcPlace } from "./arcHistory";
 import type { GoalRequest, GoalUnavailableLink } from "@weave/client-runtime/goal-requests";
+import { goalLineAsk, type GoalAsk } from "@weave/client-runtime/goal-brief";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { goalStatus } from "@weave/client-runtime/goals";
 
 type Status = ReturnType<typeof goalStatus>;
@@ -88,28 +90,39 @@ export function useOpenGoalRequest() {
 }
 
 /**
- * The short text after a goal's name: the first question tagged with it, or for a goal marked needs
- * you with nothing tagged waiting, that plain fact or why it can't be checked. Null otherwise.
+ * The short text after a goal's name: the first thing it asks, or for a goal marked needs you that
+ * asks nothing, that plain fact or why it can't be checked. Null otherwise.
  */
 export function GoalRequestSummary({
   status,
-  requests,
+  asks,
   doubts,
+  onOpen,
 }: {
   status: Status;
-  requests: readonly GoalRequest[];
+  asks: readonly GoalAsk[];
   doubts: Doubts;
+  onOpen: (ask: GoalAsk) => void;
 }) {
   const reasons = useGoalDoubts(doubts);
-  const [first] = requests;
-  if (first)
+  const line = goalLineAsk(asks);
+  if (line)
     return (
-      <span className="min-w-0 truncate text-xs text-warning-foreground">
-        {`${first.ref} ${first.title}`}
-        {requests.length > 1 && (
-          <span className="text-muted-foreground">{` · +${requests.length - 1} more`}</span>
-        )}
-      </span>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              className="max-w-max min-w-0 grow basis-32 cursor-pointer truncate rounded-sm text-start text-xs text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              onClick={() => onOpen(line.ask)}
+            />
+          }
+        >
+          {line.text}
+          {line.more > 0 && ` +${line.more}`}
+        </TooltipTrigger>
+        <TooltipPopup className="max-w-80 break-words">{line.text}</TooltipPopup>
+      </Tooltip>
     );
   if (status.kind !== "marked") return null;
   return (

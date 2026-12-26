@@ -151,7 +151,8 @@ export function listedGoals(
 const same = <T>(a: readonly T[], b: readonly T[], equal: (a: T, b: T) => boolean) =>
   a.length === b.length && a.every((item, index) => equal(item, b[index]!));
 
-const sameAsk = (a: GoalAsk, b: GoalAsk) => a.id === b.id && a.text === b.text && a.at === b.at;
+/** Also by what it opens: an approval can follow another under the same words. */
+const sameAsk = (a: GoalAsk, b: GoalAsk) => Equal.equals(a, b);
 
 function sameNote(a: GoalNote | null, b: GoalNote | null) {
   if (a?.kind === "ask" && b?.kind === "ask") return same(a.asks, b.asks, sameAsk);

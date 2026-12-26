@@ -301,6 +301,7 @@ export interface ThreadDetailScreenProps {
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
   /** The thread's Collaboration sheet, opened from below the composer or the header. */
   readonly waitingSheetOpen?: boolean;
+  readonly waitingSheetTaskId?: string | null;
   readonly onWaitingSheetOpenChange?: (open: boolean) => void;
   /** The thread's "Questions" sheet, opened from the header. */
   readonly questionsSheetOpen?: boolean;
@@ -2106,6 +2107,7 @@ function ThreadDetailBody(
                       <ThreadWaitingStrip
                         threadRef={props.selectedThreadDetailRef}
                         open={props.waitingSheetOpen === true}
+                        openTaskId={props.waitingSheetTaskId ?? null}
                         onOpenChange={(open) => props.onWaitingSheetOpenChange?.(open)}
                         questionRows={questionRows}
                         workspaceRoot={props.threadCwd}

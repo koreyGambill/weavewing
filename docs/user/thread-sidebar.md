@@ -501,6 +501,8 @@ Closing an arc that has unfinished goals or open questions says how many and ask
 Beside the list, an arc shows its aim, how many goals are done and the last five changes. What is asked
 for the arc itself or by one of its threads, and belongs to no goal, shows there too. **More** holds its
 threads, decisions, documents, tracker links, related arcs and history, and you add goals beside it.
+In the lists and on a lane's card, choose the amber line under a goal to go straight to what it waits for:
+its question, approval or task. When several things wait, it opens the first and counts the rest.
 Choose a goal to open it instead. **Answer** opens the question in its thread, next to the message box,
 and your browser's Back button returns to the goal.
 
