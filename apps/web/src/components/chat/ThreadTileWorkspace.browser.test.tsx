@@ -1453,6 +1453,20 @@ it("keeps a compact window drag target beside the scrolling Electron tab strip",
   expect(viewport.clientWidth).toBeGreaterThan(2 * drag.getBoundingClientRect().width);
 });
 
+it("leaves room for the urgent alert banner below tabs that share the Electron title bar", async () => {
+  using _bridge = stubGlobal("desktopBridge", {});
+  await using _fixture = await setup(true, false, false, [], true);
+  const draft = page.getByRole("textbox", { name: "Conversation draft" });
+  await expect.element(draft).toBeVisible();
+  const box = () => draft.element().closest("[data-tile-content]")!.getBoundingClientRect();
+  const before = box();
+  const { style } = document.documentElement;
+  using _row = { [Symbol.dispose]: () => void style.removeProperty("--urgent-alert-row") };
+  style.setProperty("--urgent-alert-row", "66px");
+  expect(box().top).toBeCloseTo(before.top + 66, 0);
+  expect(box().bottom).toBeCloseTo(before.bottom, 0);
+});
+
 it("scrolls overflowing tabs and jumps to a hidden tab from the numbered list", async () => {
   await using fixture = await setup(true);
   const tile = overflowTile(fixture);
