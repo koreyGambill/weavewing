@@ -86,7 +86,7 @@ function Card({
     ? line.status
     : says.tone === "work"
       ? "working"
-      : null;
+      : (says.mark ?? null);
   const above = context.arcs ? arc.name : parent?.name;
   const covered =
     lanes && span !== null && span.from !== span.to

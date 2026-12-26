@@ -4,6 +4,7 @@ import type {
   GoalCheckTestReport,
   Group,
   GroupHistoryPage,
+  GroupMembership,
   ScopedThreadRef,
   ThreadQuestion,
 } from "@weave/contracts";
@@ -21,7 +22,14 @@ import {
   type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
-import { goalFinished, goalReason, goalStale, type InitiativeGoalRow } from "./goals.ts";
+import {
+  goalFinished,
+  goalReason,
+  goalStale,
+  goalStop,
+  type GoalStopShell,
+  type InitiativeGoalRow,
+} from "./goals.ts";
 import { WORK_STATUS, type WorkStatus } from "./workStatus.ts";
 
 export type GoalAsk =
@@ -75,8 +83,8 @@ export type GoalBriefThread = Pick<
   };
 
 type Assignment = Pick<InitiativeGoalRow["assignments"][number], "relation" | "state" | "at"> & {
-  readonly link: { readonly id: string; readonly thread: ScopedThreadRef };
-  readonly shell: { readonly title: string } | undefined;
+  readonly link: Pick<GroupMembership, "createdAt" | "thread"> & { readonly id: string };
+  readonly shell: (GoalStopShell & { readonly title: string }) | undefined;
   readonly live?:
     | Partial<Pick<EnvironmentThreadShell, "latestRun" | "pendingSubagentRequest">>
     | undefined;
@@ -447,14 +455,14 @@ function activeWorkers(workers: readonly GoalWorker[]) {
 }
 
 function standing(
-  { goal, status }: Pick<GoalBriefRow, "goal" | "status">,
+  { goal, status, assignments }: Pick<GoalBriefRow, "goal" | "status" | "assignments">,
   asks: readonly GoalAsk[],
   [first]: readonly GoalWorker[],
 ): WorkStatus {
   if (goal.status === "done" || goal.status === "dropped") return goal.status;
   if (asks.length > 0 || status.kind === "marked") return "needs you";
   if (goal.status === "blocked" || goal.status === "paused") return goal.status;
-  if (first === undefined) return "open";
+  if (first === undefined) return goalStop({ goal, assignments }) ? "paused" : "open";
   return WORKING_STATES.has(first.state) ? "working" : "waiting";
 }
 
@@ -469,7 +477,7 @@ export function goalWorkStatus(
 
 /** A goal's status in words, for its mark's tooltip and name. */
 export function goalWorkStatusText(
-  row: Pick<InitiativeGoalRow, "goal" | "status" | "runtime">,
+  row: Pick<InitiativeGoalRow, "goal" | "status" | "runtime"> & Pick<GoalBriefRow, "assignments">,
   status: WorkStatus,
 ) {
   const { word } = WORK_STATUS[status];
@@ -488,7 +496,7 @@ export function goalWorkStatusText(
     }
     case "blocked":
     case "paused":
-      return halted ? `${word}: ${halted.reason}` : word;
+      return halted ? `${word}: ${halted.reason}` : (goalStop(row)?.text ?? word);
     case "open":
       return row.runtime.unknown > 0
         ? `${word}, and nobody is known to be working on it`
@@ -529,6 +537,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const notedAt = goal.notesEditedAt;
   const halted = goalReason(goal);
   const stopped = recorded === "blocked" || recorded === "paused";
+  const stop = threads.length > 0 ? null : goalStop(row);
   const later = workers.filter((worker) => {
     const at = outdatesAt(worker);
     return at !== null && (lead === "" || notedAt === null || Date.parse(at) > Date.parse(notedAt));
@@ -544,7 +553,7 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
   const haltedAfter =
     stopped && ended !== undefined && time(goal.statusChangedAt) >= time(ended.at);
   const ran =
-    closed || ended === undefined || haltedAfter
+    closed || ended === undefined || haltedAfter || stop
       ? null
       : {
           title: ended.title,
@@ -573,7 +582,9 @@ export function goalBrief(row: GoalBriefRow, context: GoalBriefContext) {
           : line(unknown, null, true)
         : unknown === null && asks.some(({ kind }) => kind !== "question")
           ? line("Waiting on you")
-          : line(unknown ?? sentence(["Nothing is running", archived, empty]), null, true);
+          : stop
+            ? line(stop.text, stop.at)
+            : line(unknown ?? sentence(["Nothing is running", archived, empty]), null, true);
   const age = notedAt === null ? 0 : context.now - Date.parse(notedAt);
   const overtaken = later.length > 0 || goalStale(goal, row.activityAt, context.now);
   // Unless something runs, no note describes now, so it reads as the last one with its age.

@@ -22,13 +22,15 @@ import {
   goalNoteLead,
   goalProofLabel,
   goalTimeline,
+  goalWorkStatus,
+  goalWorkStatusText,
   goalsAsks,
   goalsAsksLabel,
   type GoalBriefRow,
   type GoalBriefThread,
 } from "./goalBrief.ts";
 import type { GoalRequest } from "./goalRequests.ts";
-import type { AssignmentState } from "./goalRuntime.ts";
+import { goalRuntime, type AssignmentState } from "./goalRuntime.ts";
 import { goalStatus } from "./goals.ts";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -78,7 +80,11 @@ const thread = (
   relation,
   state,
   at,
-  link: { id: title, thread: { environmentId, threadId: ThreadId.make(title) } },
+  link: {
+    id: title,
+    thread: { environmentId, threadId: ThreadId.make(title) },
+    createdAt: ago(9000),
+  },
   shell: { title },
   ...(startedAt === null ? {} : { live: { latestRun: { startedAt } as never } }),
 });
@@ -164,6 +170,46 @@ describe("goalNoteLead", () => {
     ["  \n ", ""],
   ])("reads %j as %j", (notes, lead) => {
     expect(goalNoteLead(notes)).toBe(lead);
+  });
+});
+
+describe("a goal whose helper the user stopped", () => {
+  const stoppedAt = ago(12);
+  const cut: GoalBriefRow["assignments"][number] = {
+    ...thread("cut", "interrupted", ago(10)),
+    shell: {
+      title: "cut",
+      lineage: {
+        parentThreadId: ThreadId.make("lead"),
+        relationshipToParent: "subagent",
+        rootThreadId: ThreadId.make("lead"),
+      },
+      latestRunStoppedByUserAt: stoppedAt,
+    },
+  };
+  const says = (cutThread: typeof cut) => {
+    const assignments = [cutThread];
+    const shown = row({ assignments });
+    const status = goalWorkStatus(shown, { threads: [], live: new Set([environmentId]) });
+    return goalWorkStatusText({ ...shown, runtime: goalRuntime(assignments) }, status);
+  };
+
+  it("says so in its status, unless the helper is elsewhere or joined later", () => {
+    expect(says(cut)).toBe("Stopped by you");
+    const idle = "Open, nobody is working on it";
+    expect(says({ ...cut, link: { ...cut.link, createdAt: ago(11) } })).toBe(idle);
+    const there = { ...cut.link.thread, environmentId: EnvironmentId.make("env-2") };
+    expect(says({ ...cut, link: { ...cut.link, thread: there } })).toBe(idle);
+  });
+
+  it("says so on its page below what the note still claims", () => {
+    const shown = brief({
+      goal: goal({ notes: "Being built.", notesEditedAt: ago(20) }),
+      assignments: [cut],
+    });
+    expect(shown.now).toEqual({ text: "Stopped by you", at: stoppedAt, quiet: false });
+    expect(shown.ran).toBeNull();
+    expect(shown.note?.text).toBe("Being built.");
   });
 });
 

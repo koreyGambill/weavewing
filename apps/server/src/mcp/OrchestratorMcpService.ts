@@ -16,6 +16,7 @@ import { senderParent } from "../orchestration-v2/senderParent.ts";
 import { renderTicketLink, shownTrackerLinks } from "../orchestration-v2/groups/ticketReminder.ts";
 import { renderWaitingGoals } from "../orchestration-v2/groups/waitingGoals.ts";
 import { GoalPictures, identifyReviewFiles } from "../orchestration-v2/groups/GoalPictures.ts";
+import { GoalLanes } from "../orchestration-v2/groups/GoalLanes.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
@@ -1660,6 +1661,8 @@ const make = Effect.gen(function* () {
       failure("orchestration_error", "Arcs, goals and folders are unavailable."),
     ),
   );
+  // Optional like the groups themselves.
+  const goalLanes = yield* Effect.serviceOption(GoalLanes);
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -4661,12 +4664,20 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(threadManagementFailure));
         if (goal === undefined)
           return yield* failure("invalid_request", "The goal was not found in this environment.");
+        const standing = yield* service
+          .goalStanding(goal)
+          .pipe(Effect.mapError(threadManagementFailure));
+        const lanes = Option.isSome(goalLanes)
+          ? yield* goalLanes.value.read.pipe(Effect.mapError(threadManagementFailure))
+          : undefined;
+        const stoppedAt = lanes?.goals.find(({ goalId }) => goalId === goal.id)?.stoppedAt;
         return {
           groups: [summarizeGroup(goal)],
           ...(goal.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
-          standing: yield* service
-            .goalStanding(goal)
-            .pipe(Effect.mapError(threadManagementFailure)),
+          standing:
+            stoppedAt === undefined
+              ? standing
+              : `The user stopped its helpers at ${stoppedAt}. Nobody has gone on since.\n${standing}`,
           notes: goal.notes,
           ...shownTrackerLinks(goal),
           decisions: goal.decisions ?? [],

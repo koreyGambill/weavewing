@@ -1104,7 +1104,7 @@ it.effect(
       const reported = (yield* groups.list()).groups;
       assert.notEqual(reported.find(({ id }) => id === goalId)?.reportedSequence, undefined);
       assert.deepEqual(
-        reported.map(({ reportedSequence: _reported, ...group }) => group),
+        reported.map(({ reportedSequence: _reported, reportedAt: _at, ...group }) => group),
         [...projection.groups],
       );
       const latest = yield* groups.history({ initiativeId: first, evidenceFor, limit: 1 });
@@ -3169,6 +3169,7 @@ it.effect("moves a goal and its subgoals to another initiative with everything t
       const {
         updatedAt: _updatedAt,
         reportedSequence: _reported,
+        reportedAt: _at,
         ...group
       } = projection.groups.find((g) => g.id === id)!;
       return group;
@@ -3755,6 +3756,7 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
     ]);
     const goal = (yield* groups.goal(goalId))!;
     assert.equal(goal.purpose, "Exports should open in Excel.");
+    assert.isString(goal.reportedAt);
     assert.equal(
       yield* groups.goalStanding(goal),
       [
