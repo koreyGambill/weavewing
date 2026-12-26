@@ -384,6 +384,10 @@ it.each(["card", "chat"] as const)(
     });
     await using row = await renderCard(answered, place);
     expect(row.byLabel("Mock: Calm")).toBeNull();
+    if (place === "card")
+      expect(
+        row.byLabel("Q1: Which header should we ship?. Received by the agent · Bold")?.textContent,
+      ).toContain("Received by the agent · Bold");
     await act(async () =>
       row.container.querySelector<HTMLElement>('[aria-label^="Q1: Which header"]')?.click(),
     );

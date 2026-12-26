@@ -461,12 +461,17 @@ function QuestionCard(props: {
     );
 
   if (outcome !== null) {
+    // A pill beside Reopen would leave a phone no room for the question, so its words go below it.
+    const inlineStatus =
+      question.state === "answered" && correction === undefined
+        ? [QUESTION_STATUS_LABELS[status], outcome].filter(Boolean).join(" · ")
+        : outcome;
     return (
       <View className="gap-2 rounded-2xl border border-border bg-card-alt px-3.5 py-2.5">
         <View className={correction ? "gap-2" : "flex-row items-center gap-2"}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${original.id}: ${question.prompt}. ${outcome}${unsentNote ? `. Unsent note: ${unsentNote}` : ""}`}
+            accessibilityLabel={`${original.id}: ${question.prompt}. ${inlineStatus}${unsentNote ? `. Unsent note: ${unsentNote}` : ""}`}
             accessibilityHint={expanded ? "Shows one line" : "Shows the whole question"}
             accessibilityState={{ expanded }}
             onPress={() => setExpanded((current) => !current)}
@@ -484,12 +489,12 @@ function QuestionCard(props: {
               </Text>
               {question.prompt}
             </Text>
-            {outcome ? (
+            {inlineStatus ? (
               <Text
                 numberOfLines={expanded || correction !== undefined ? undefined : 1}
                 className="font-sans text-xs text-foreground-muted"
               >
-                {outcome}
+                {inlineStatus}
               </Text>
             ) : null}
             {unsentNote ? (
@@ -503,7 +508,9 @@ function QuestionCard(props: {
             ) : null}
           </Pressable>
           <View className="flex-row flex-wrap items-center justify-between gap-2">
-            {question.state === "answered" ? <StatusBadge status={status} /> : null}
+            {question.state === "answered" && correction !== undefined ? (
+              <StatusBadge status={status} />
+            ) : null}
             {reopenable ? (
               <Button
                 label="Reopen"

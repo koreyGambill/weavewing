@@ -97,7 +97,7 @@ function QuestionChatRow(props: {
           tintColorClassName="accent-foreground-muted"
         />
         <Text
-          numberOfLines={expanded ? undefined : 1}
+          numberOfLines={expanded ? undefined : 2}
           className="min-w-0 flex-1 font-weave-medium text-sm text-foreground"
         >
           <Text className="font-weave-bold text-foreground-muted">
