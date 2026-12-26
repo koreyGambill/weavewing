@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -9,7 +10,7 @@ import {
   ThreadId,
   type LinkTileDestination,
   type SavedTileViewNode,
-  type ScopedThreadRef,
+  ScopedThreadRef,
 } from "@weave/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -817,6 +818,8 @@ function normalizeReveal(reveal: { readonly line?: unknown; readonly endLine?: u
   return { line, endLine: line !== null && endLine !== null && endLine > line ? endLine : null };
 }
 
+const isThreadRef = Schema.is(ScopedThreadRef);
+
 export function migratePersistedRightPanelState(persistedState: unknown): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
@@ -852,6 +855,11 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       viewIds.add(view.id);
                       return [view];
                     }
+                    if (surface.kind === "related-thread")
+                      return isThreadRef(surface.threadRef) &&
+                        surface.id === `related-thread:${scopedThreadKey(surface.threadRef)}`
+                        ? [surface]
+                        : [];
                     if (surface.kind === "notes")
                       return validAreaId(surface.id, "notes") ? [surface] : [];
                     if (surface.kind === "questions")
@@ -1858,13 +1866,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                     threadKey,
                     {
                       ...threadState,
-                      surfaces: threadState.surfaces
-                        .filter((surface) => surface.kind !== "related-thread")
-                        .map((surface) =>
-                          surface.kind === "view"
-                            ? persistViewSurface(surface)
-                            : withoutReveal(surface),
-                        ),
+                      surfaces: threadState.surfaces.map((surface) =>
+                        surface.kind === "view"
+                          ? persistViewSurface(surface)
+                          : withoutReveal(surface),
+                      ),
                     },
                   ],
                 ],
