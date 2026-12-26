@@ -54,6 +54,9 @@ function accessible(props: Accessible) {
 }
 
 vi.mock("../../../components/ui/Menu", () => ({ Menu: () => null }));
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: {}, actions: {} }),
+}));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   View: (props: Accessible) => {

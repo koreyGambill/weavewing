@@ -22,7 +22,7 @@ import {
 } from "@weave/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Keyboard, Pressable, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
@@ -39,6 +39,7 @@ import {
 } from "../../../state/thread-questions";
 import { useAtomCommand } from "../../../state/use-atom-command";
 import { composerDraftsLoadedAtom } from "../../../state/use-composer-drafts";
+import { useChatFormField } from "../chatFormField";
 import { QuestionText } from "../PendingUserInputCard";
 import {
   QUESTION_STATUS_LABELS,
@@ -372,6 +373,7 @@ function QuestionCard(props: {
   const waiting = threadQuestionAnswerable(question);
   const editable = waiting && status !== "sent";
   const usable = canAct && !busy && editable;
+  const form = useChatFormField(editable);
   const hasDraft = chosenOptionIds.length > 0 || notes.trim() !== "";
   const outcome = closedQuestionOutcome(question);
   // What was typed and refused stays readable once the question closed under it.
@@ -446,7 +448,8 @@ function QuestionCard(props: {
     setError(null);
     const latest = questionAfterSave(question, props.revision, await flush());
     setBusy(false);
-    if (latest !== null) addQuestionResponseToComposer(threadRef, latest);
+    // The message box waits below the keyboard, and shows the chip once the keyboard closes.
+    if (latest !== null && addQuestionResponseToComposer(threadRef, latest)) Keyboard.dismiss();
   };
 
   const reopenable = question.state === "answered" || question.state === "withdrawn";
@@ -601,7 +604,11 @@ function QuestionCard(props: {
         setPendingNotes(next);
         edit({ notes: next }, NOTE_SAVE_DELAY_MS);
       }}
-      onBlur={() => void flush()}
+      onFocus={form.field.onFocus}
+      onBlur={() => {
+        form.field.onBlur();
+        void flush();
+      }}
     />
   );
   const carryNote =
@@ -646,7 +653,7 @@ function QuestionCard(props: {
     </Text>
   ) : null;
   const actions = (
-    <View className="flex-row gap-2">
+    <View className="flex-row gap-2" {...form.actions}>
       <View className="flex-1">
         {deferred ? (
           <Button

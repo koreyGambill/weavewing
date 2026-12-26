@@ -81,3 +81,5 @@ export function useChatFormField(open: boolean) {
     actions: { ref: actionsRef, onLayout: () => revealActions() },
   };
 }
+
+export type ChatFormField = ReturnType<typeof useChatFormField>;

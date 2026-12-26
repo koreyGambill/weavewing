@@ -35,11 +35,17 @@ const harness = vi.hoisted(() => ({
   setText: vi.fn((_key: string, _text: string) => {}),
   update: vi.fn(async (_input: unknown): Promise<unknown> => undefined),
   inComposer: new Map<string, "answer" | "discuss">(),
+  formField: { onFocus: vi.fn(), onBlur: vi.fn() },
+  dismissKeyboard: vi.fn(),
   addResponse: vi.fn((_ref: unknown, _question: ThreadQuestion) => true),
   removeResponse: vi.fn((_ref: unknown, _id: string) => {}),
 }));
 
+vi.mock("../chatFormField", () => ({
+  useChatFormField: () => ({ field: harness.formField, actions: {} }),
+}));
 vi.mock("react-native", () => ({
+  Keyboard: { dismiss: harness.dismissKeyboard },
   Pressable: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -59,8 +65,8 @@ vi.mock("@effect/atom-react", async () => {
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: (props: { accessibilityLabel: string }) => (
-    <textarea aria-label={props.accessibilityLabel} />
+  AppTextInput: (props: { accessibilityLabel: string; onFocus?: () => void }) => (
+    <textarea aria-label={props.accessibilityLabel} onFocus={props.onFocus} />
   ),
 }));
 vi.mock("../../../components/ui/Menu", () => ({
@@ -193,6 +199,8 @@ function setup(input: {
   harness.insert.mockClear();
   harness.setText.mockClear();
   harness.addResponse.mockClear();
+  harness.formField.onFocus.mockClear();
+  harness.dismissKeyboard.mockClear();
   harness.removeResponse.mockClear();
   harness.inComposer = new Map(input.inComposer === true ? [["Q1", "answer"]] : []);
 }
@@ -434,6 +442,20 @@ it("adds a note-only answer to a choice question as its answer and stays on the 
   expect(harness.addResponse).toHaveBeenCalledOnce();
   expect(harness.addResponse.mock.calls[0]?.[1]).toMatchObject({ id: "Q1", answer: noteOnly });
   expect(harness.insert).not.toHaveBeenCalled();
+});
+
+it("tells the chat when the note takes the keyboard, and closes the keyboard once added", async () => {
+  setup({ canAct: true, draftText: null, options: choices, answer: noteOnly });
+  await using card = await framed();
+  await act(async () =>
+    card.container
+      .querySelector("textarea")
+      ?.dispatchEvent(new FocusEvent("focusin", { bubbles: true })),
+  );
+  expect(harness.formField.onFocus).toHaveBeenCalledOnce();
+  expect(harness.dismissKeyboard).not.toHaveBeenCalled();
+  await act(async () => card.button("Add to message")?.click());
+  expect(harness.dismissKeyboard).toHaveBeenCalledOnce();
 });
 
 it("turns Add to message into Cancel once added, which only takes the chip out", async () => {
