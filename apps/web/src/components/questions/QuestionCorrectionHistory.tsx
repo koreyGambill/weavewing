@@ -19,27 +19,28 @@ export function QuestionCorrectionHistory({
 }) {
   const source = (question: ThreadQuestion, label: string, messageId: string | undefined) =>
     messageId === undefined ? null : (
-      <InlineButton
-        tone="muted"
-        onClick={() => {
-          const reveal = () => revealItemReference(threadRef, { label: question.id, messageId });
-          if (openInThread === undefined) reveal();
-          else openInThread(reveal);
-        }}
-      >
-        {label}
-      </InlineButton>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <InlineButton
+          tone="muted"
+          onClick={() => {
+            const reveal = () => revealItemReference(threadRef, { label: question.id, messageId });
+            if (openInThread === undefined) reveal();
+            else openInThread(reveal);
+          }}
+        >
+          {label}
+        </InlineButton>
+        {question.correctionSourceHasAttachments === true ? (
+          <span className="text-muted-foreground">Source includes attachments or context</span>
+        ) : null}
+      </div>
     );
   const { latest, prior } = correction;
-  const latestLabel = latest.answeredBy === "user" ? "Show your answer" : "Show your correction";
+  const latestLabel = latest.answeredBy === "user" ? "Show your answer" : "Show source message";
   const latestSource = latest.settledFromMessageId ?? latest.sentInMessageId;
   return (
     <div className="space-y-2 text-xs">
-      {latest.state === "answered" && latestSource !== undefined ? (
-        <p className="flex flex-wrap items-baseline gap-2">
-          {source(latest, latestLabel, latestSource)}
-        </p>
-      ) : null}
+      {latest.state === "answered" ? source(latest, latestLabel, latestSource) : null}
       <details>
         <summary className="cursor-pointer text-muted-foreground">Answer history</summary>
         <ol className="mt-2 space-y-2">

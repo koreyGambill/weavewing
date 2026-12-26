@@ -514,6 +514,7 @@ it("acts on the latest correction while showing answer history on Q1", async () 
     answeredBy: "agent",
     answer: { chosenOptionIds: ["memory"], notes: "Agent interpretation", submittedAt: at },
     settledFromMessageId: MessageId.make("exact-source"),
+    correctionSourceHasAttachments: true,
   };
   const questions = [
     original,
@@ -523,10 +524,13 @@ it("acts on the latest correction while showing answer history on Q1", async () 
   const mapQuestions = vi.spyOn(questions, "map");
   harness.workspace = { ...harness.workspace, questions };
   harness.update.mockClear();
+  harness.update.mockResolvedValue(AsyncResult.success(undefined));
   harness.jump.mockClear();
   await using card = await renderCard(false, {}, ["Q1", "Q2", "Q3"]);
   expect(mapQuestions).toHaveBeenCalledTimes(1);
   expect(card.text().match(/Which cache should we keep\?/g)).toHaveLength(1);
+  expect(card.text()).toContain("Source includes attachments or context");
+  expect(card.button("Show source message")).toBeDefined();
   expect(card.button("Reopen")?.getAttribute("aria-label")).toBe("Reopen Q1");
   await act(async () => card.button("Reopen")!.click());
   expect(harness.update).toHaveBeenCalledWith(

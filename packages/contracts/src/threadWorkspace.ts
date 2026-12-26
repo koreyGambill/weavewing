@@ -262,6 +262,8 @@ export const ThreadQuestion = Schema.Struct({
   discussedInMessageId: Schema.optional(MessageId),
   /** The user message an agent recorded this answer from; cleared when the question reopens. */
   settledFromMessageId: Schema.optional(MessageId),
+  /** The source of a recorded correction also carried attachments or composer context. */
+  correctionSourceHasAttachments: Schema.optionalKey(Schema.Literal(true)),
   /**
    * How a deferred question the user snoozed comes back. Absent on a plain deferral, which waits
    * for the user to reopen it; a client that does not know it shows a deferred question.
