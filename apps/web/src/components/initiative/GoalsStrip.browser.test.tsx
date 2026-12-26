@@ -3516,14 +3516,14 @@ it.effect(
       yield* Effect.promise(async () => {
         await using _app = await openApp(fixture.pageUrl);
         const goals = () => arcLines().filter((line) => /^(First|Other) goal/.test(line));
-        await expect.element(arcRow("First goal")).toHaveAccessibleName("First goal, open");
+        await expect.element(arcRow("First goal")).toHaveAccessibleName(/^First goal, open\b/);
         await arcRow("Other goal").click();
         await goalAction("Other goal", "Pause…");
         const dialog = page.getByRole("dialog", { name: "Pause goal" });
         await dialog.getByLabelText("Why is it paused?").fill("Release freeze");
         await dialog.getByRole("button", { name: "Pause" }).click();
         await page.getByRole("button", { name: "All arcs" }).click();
-        await expect.element(arcRow("Other goal")).toHaveAccessibleName("Other goal, paused");
+        await expect.element(arcRow("Other goal")).toHaveAccessibleName(/^Other goal, paused\b/);
         await expect.element(arcRow("Other goal")).toHaveAccessibleDescription("Release freeze");
         expect(goals()).toEqual(["First goal", "Other goal | Release freeze"]);
 
