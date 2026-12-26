@@ -135,7 +135,8 @@ const linkedHandoffSender = Effect.fn("ThreadToolkit.linkedHandoffSender")(funct
   if (client?.linked !== true || client.senderThread === undefined || linkOrigin === undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
-      message: "Only a linked environment can send a thread handoff.",
+      message:
+        "Only a linked environment can send a thread handoff, and only as the environment it linked as. Link it again if its identity changed.",
     });
   }
   return {

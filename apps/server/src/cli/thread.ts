@@ -384,32 +384,54 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   return match;
 });
 
-/** Every item on a timeline view, oldest first. */
-const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
+/**
+ * The newest item on a timeline view that `matches`, reading back from the end. A page that
+ * reaches an item of a run `mayHold` rejects is the last one read.
+ */
+const findNewestItem = Effect.fn("cli.thread.findNewestItem")(function* (
   tools: ThreadTools,
-  threadId: ThreadId,
-  view: "messages" | "activity",
+  input: {
+    readonly threadId: ThreadId;
+    readonly view: "messages" | "activity";
+    readonly matches: (item: OrchestratorMcpThreadTimelineItem) => boolean;
+    readonly mayHold: (runId: RunId) => boolean;
+  },
 ) {
-  const items: Array<OrchestratorMcpThreadTimelineItem> = [];
-  let afterPosition: number | undefined;
-  let page: OrchestratorMcpThreadReadResult;
-  do {
-    page = yield* tools.call(
+  let beforePosition: number | null = Number.MAX_SAFE_INTEGER;
+  while (beforePosition !== null) {
+    const page: OrchestratorMcpThreadReadResult = yield* tools.call(
       "weave_thread_read",
       {
-        threadId,
-        view,
+        threadId: input.threadId,
+        view: input.view,
         limit: READ_PAGE_LIMIT,
         maxCharsPerItem: READ_ITEM_MAX_CHARS,
         runLimit: 1,
-        ...(afterPosition === undefined ? {} : { afterPosition }),
+        beforePosition,
       },
       OrchestratorMcpThreadReadResult,
     );
-    items.push(...page.items);
-    afterPosition = page.nextPosition ?? undefined;
-  } while (page.hasMore && afterPosition !== undefined);
-  return { thread: page.thread, items };
+    const item = page.items.findLast(input.matches);
+    if (item !== undefined) return item;
+    if (page.items.some(({ runId }) => runId !== null && !input.mayHold(runId))) return undefined;
+    beforePosition = page.earlierPosition ?? null;
+  }
+  return undefined;
+});
+
+/** The runs after `runId`, or undefined when it is too old for one read to list them all. */
+const laterRuns = Effect.fn("cli.thread.laterRuns")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  runId: RunId,
+) {
+  const { recentRuns } = yield* tools.call(
+    "weave_thread_read",
+    { threadId, limit: 1, runLimit: 50 },
+    OrchestratorMcpThreadReadResult,
+  );
+  const own = recentRuns.find((run) => run.runId === runId);
+  return own === undefined ? undefined : recentRuns.filter((run) => run.ordinal > own.ordinal);
 });
 
 /**
@@ -499,18 +521,20 @@ const readFullText = Effect.fn("cli.thread.readFullText")(function* (
 });
 
 /** The run's last assistant message, or its last error when it did not complete. */
-const runResultText = Effect.fn("cli.thread.runResultText")(function* (
+export const runResultText = Effect.fn("cli.thread.runResultText")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
   runId: RunId,
   type: "assistant_message" | "error",
 ) {
-  const { items } = yield* readTimeline(
-    tools,
+  const later = yield* laterRuns(tools, threadId, runId);
+  const item = yield* findNewestItem(tools, {
     threadId,
-    type === "assistant_message" ? "messages" : "activity",
-  );
-  const item = items.findLast((candidate) => candidate.runId === runId && candidate.type === type);
+    view: type === "assistant_message" ? "messages" : "activity",
+    matches: (candidate) => candidate.runId === runId && candidate.type === type,
+    mayHold: (id) =>
+      later === undefined || id === runId || later.some((candidate) => candidate.runId === id),
+  });
   return item === undefined ? null : yield* readFullText(tools, threadId, item);
 });
 
@@ -549,20 +573,17 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
   threadId: ThreadId,
   runId: RunId,
 ) {
-  const { recentRuns } = yield* tools.call(
-    "weave_thread_read",
-    { threadId, limit: 1, runLimit: 50 },
-    OrchestratorMcpThreadReadResult,
-  );
-  const own = recentRuns.find((run) => run.runId === runId);
-  if (own === undefined) return { later: [], sent: true };
-  const later = recentRuns.filter((run) => run.ordinal > own.ordinal);
+  const later = yield* laterRuns(tools, threadId, runId);
+  if (later === undefined) return { later: [], sent: true };
   if (later.length === 0) return { later, sent: false };
-  const { items } = yield* readTimeline(tools, threadId, "messages");
-  const sent = items.some(
-    (item) => item.type === "user_message" && later.some((run) => run.runId === item.runId),
-  );
-  return { later, sent };
+  const isLater = (id: RunId | null) => later.some((run) => run.runId === id);
+  const message = yield* findNewestItem(tools, {
+    threadId,
+    view: "messages",
+    matches: (item) => item.type === "user_message" && isLater(item.runId),
+    mayHold: isLater,
+  });
+  return { later, sent: message !== undefined };
 });
 
 /**

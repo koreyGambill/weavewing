@@ -34,6 +34,26 @@ const userAuthored = (sql: SqlClient.SqlClient) => sql`m.role = 'user'
     -- Stored messages from retired guest links are not the user's own.
     AND json_extract(m.payload_json, '$.context.guest') IS NULL`;
 
+/** The messages `m` the user wrote whose turn started and was not rewound. */
+const deliveredFrom = (sql: SqlClient.SqlClient) => sql`
+    FROM orchestration_v2_projection_messages m
+    JOIN orchestration_v2_projection_runs own
+      ON own.run_id = m.run_id AND own.thread_id = m.thread_id
+    -- A queued message merged into another queued run reaches the agent as that run's input.
+    LEFT JOIN orchestration_v2_projection_runs merged
+      ON merged.run_id = json_extract(own.payload_json, '$.mergedIntoRunId')
+        AND merged.thread_id = m.thread_id
+        AND m.message_id IN (
+          SELECT value FROM json_each(merged.payload_json, '$.inputMessageIds'))
+    JOIN orchestration_v2_projection_runs run
+      ON run.run_id = coalesce(merged.run_id, own.run_id) AND run.thread_id = m.thread_id
+    WHERE ${userAuthored(sql)}
+      AND json_extract(m.payload_json, '$.creationSource') IN ('web', 'mobile')
+      AND (merged.run_id IS NOT NULL OR json_extract(own.payload_json, '$.mergedIntoRunId') IS NULL)
+      AND run.status NOT IN ('rolled_back', 'queued')
+      AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+      AND NOT ${isIdleCompactionMessage(sql, "m")}`;
+
 /** A message the user wrote in a client, as `deliveredUserMessage` reads it. */
 export interface DeliveredUserMessage {
   readonly text: string;
@@ -58,26 +78,72 @@ export const deliveredUserMessage = Effect.fnUntraced(function* (
         OR json_extract(m.payload_json, '$.context.trackedAsk') IS NOT NULL
         OR json_extract(m.payload_json, '$.context.discussAnswers') IS NOT NULL
         OR json_extract(m.payload_json, '$.context.sideChatRefresh') IS NOT NULL) AS attached
-    FROM orchestration_v2_projection_messages m
-    JOIN orchestration_v2_projection_runs own
-      ON own.run_id = m.run_id AND own.thread_id = m.thread_id
-    -- A queued message merged into another queued run reaches the agent as that run's input.
-    LEFT JOIN orchestration_v2_projection_runs merged
-      ON merged.run_id = json_extract(own.payload_json, '$.mergedIntoRunId')
-        AND merged.thread_id = m.thread_id
-        AND m.message_id IN (
-          SELECT value FROM json_each(merged.payload_json, '$.inputMessageIds'))
-    JOIN orchestration_v2_projection_runs run
-      ON run.run_id = coalesce(merged.run_id, own.run_id) AND run.thread_id = m.thread_id
-    WHERE m.thread_id = ${threadId} AND m.message_id = ${messageId} AND ${userAuthored(sql)}
-      AND json_extract(m.payload_json, '$.creationSource') IN ('web', 'mobile')
-      AND (merged.run_id IS NOT NULL OR json_extract(own.payload_json, '$.mergedIntoRunId') IS NULL)
-      AND run.status NOT IN ('rolled_back', 'queued')
-      AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
-      AND NOT ${isIdleCompactionMessage(sql, "m")}
+    ${deliveredFrom(sql)} AND m.thread_id = ${threadId} AND m.message_id = ${messageId}
   `;
   if (row === undefined || typeof row.text !== "string") return null;
   return { text: row.text, attached: row.attached !== 0 } satisfies DeliveredUserMessage;
+});
+
+export type CitedMessage = { readonly threadId: ThreadId } & (
+  | {
+      readonly author: "user";
+      /** When the agent had it: the later of its sending and the start of the turn that took it. */
+      readonly receivedAt: string;
+      readonly text: string;
+      /** The stored JSON of its references and its attachments. */
+      readonly context: string | null;
+      readonly attachments: string | null;
+    }
+  /** `unknown` is a message that was rewound or never reached the agent. */
+  | { readonly author: "other" | "unknown" }
+);
+
+/** Who wrote the messages that agents named as the user's, by ID. One that is gone is left out. */
+export const citedMessages = Effect.fnUntraced(function* (messageIds: ReadonlySet<MessageId>) {
+  const sql = yield* SqlClient.SqlClient;
+  if (messageIds.size === 0) return new Map<MessageId, CitedMessage>();
+  const cited = sql`m.message_id IN ${sql.in([...messageIds])}`;
+  const rows = yield* sql<{
+    readonly id: MessageId;
+    readonly threadId: ThreadId;
+    readonly authored: number;
+    readonly sentAt: string;
+    readonly startedAt: string | null;
+    readonly text: string | null;
+    readonly context: string | null;
+    readonly attachments: string | null;
+  }>`
+    WITH delivered AS (
+      SELECT m.message_id, json_extract(run.payload_json, '$.startedAt') AS started_at
+      ${deliveredFrom(sql)} AND ${cited}
+    )
+    SELECT m.message_id AS id, m.thread_id AS "threadId", (${userAuthored(sql)}) AS authored,
+      m.created_at AS "sentAt", delivered.started_at AS "startedAt",
+      json_extract(m.payload_json, '$.text') AS text,
+      json_extract(m.payload_json, '$.context') AS context,
+      json_extract(m.payload_json, '$.attachments') AS attachments
+    FROM orchestration_v2_projection_messages m
+    LEFT JOIN delivered ON delivered.message_id = m.message_id
+    WHERE ${cited}
+  `;
+  return new Map(
+    rows.map(
+      ({
+        id,
+        threadId,
+        authored,
+        sentAt,
+        startedAt,
+        text,
+        ...stored
+      }): [MessageId, CitedMessage] => {
+        if (authored !== 1) return [id, { threadId, author: "other" }];
+        if (startedAt === null || text === null) return [id, { threadId, author: "unknown" }];
+        const receivedAt = Date.parse(sentAt) > Date.parse(startedAt) ? sentAt : startedAt;
+        return [id, { threadId, author: "user", receivedAt, text, ...stored }];
+      },
+    ),
+  );
 });
 
 /**

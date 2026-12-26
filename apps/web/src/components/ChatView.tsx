@@ -37,6 +37,7 @@ import {
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
+  turnBlockedOnUser,
 } from "./ChatView.logic";
 import { usePullRequestDraftThread } from "./chat/usePullRequestDraftThread";
 import { usePullRequestLinking } from "../hooks/usePullRequestLinking";
@@ -4094,6 +4095,11 @@ export default function ChatView(props: ChatViewProps) {
                   isWorking={isWorking}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
+                  turnBlockedOnUser={
+                    turnBlockedOnUser(serverProjection, activeActivityRun?.runId) ||
+                    // A secret request has no runtime request; the shell carries it.
+                    activeThreadShell?.source.pendingRuntimeRequest?.userOnly === true
+                  }
                   awaitingUser={
                     activePendingApproval !== null
                       ? "approval"

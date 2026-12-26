@@ -11,6 +11,7 @@ import {
   type DragEvent,
   memo,
   type KeyboardEvent as ReactKeyboardEvent,
+  type KeyboardEvent,
   type MouseEvent,
   type RefObject,
   useEffect,
@@ -84,14 +85,23 @@ export function SidebarNeedLine({
   className,
 }: {
   need: SidebarNeed;
-  /** Under a heading, goes to what the line asks. A row opens its thread itself. */
+  /** Goes to what the line asks, without pressing the row around it. */
   onOpen?: (() => void) | undefined;
   className?: string | undefined;
 }) {
   const Line = onOpen ? "button" : "span";
   return (
     <Line
-      {...(onOpen ? { type: "button" as const, onClick: onOpen } : {})}
+      {...(onOpen
+        ? {
+            type: "button" as const,
+            onClick: (event: MouseEvent) => {
+              event.stopPropagation();
+              onOpen();
+            },
+            onKeyDown: (event: KeyboardEvent) => event.stopPropagation(),
+          }
+        : {})}
       className={cn(
         "flex min-w-0 items-baseline gap-1.5 text-xs leading-4",
         onOpen &&

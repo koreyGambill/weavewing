@@ -390,7 +390,7 @@ describe("senderCardDetails", () => {
       senderCardDetails({ kind: "wake", detail: "Resume work" }, "Go on.", receiver, null),
     ).toEqual({ label: "Wake", name: "Resume work", preview: "Go on." });
     expect(senderCardDetails({ kind: "system", event: "agent API" }, " ", receiver, null)).toEqual({
-      label: "Weavewing · agent API",
+      label: "Program outside Weavewing",
       preview: "",
     });
   });

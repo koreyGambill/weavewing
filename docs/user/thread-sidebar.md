@@ -98,6 +98,13 @@ While its computer is offline, the app cannot say, and the thread's mark reads *
 thread stays marked as blocked while it runs, unless it also
 has a goal it can get on with.
 
+Once a saved server has left this device's tries unanswered for six hours, its threads fade and say
+since when, such as **No answer for 3d**. Time this device sleeps or is offline does not count toward
+the six hours. If you no longer use that server, right-click one of its threads and choose **Remove …
+from this device…**, or use **Remove…** in **Settings → Environments**. This also deletes your unsent
+drafts for it, which the confirmation counts. The threads on that server stay. Weavewing never removes
+one by itself.
+
 A thread that needs you says what it needs under its title, and one whose goal is blocked or paused
 says why. A closed folder shows the threads in it as symbols, each with its mark, and says how many
 things in it need you. Turn on **A folder's question** under Fields to read the question there too, and
@@ -520,6 +527,8 @@ Closing an arc that has unfinished goals or open questions says how many and ask
 Beside the list, an arc shows its aim, how many goals are done and the last five changes. What is asked
 for the arc itself or by one of its threads, and belongs to no goal, shows there too. **More** holds its
 threads, decisions, documents, tracker links, related arcs and history, and you add goals beside it.
+In the lists and on a lane's card, choose the amber line under a goal to go straight to what it waits for:
+its question, approval or task. When several things wait, it opens the first and counts the rest.
 Choose a goal to open it instead. **Answer** opens the question in its thread, next to the message box,
 and your browser's Back button returns to the goal.
 
@@ -565,7 +574,10 @@ thread. Open a phase to see each thread that worked on it, with its model, how i
 long it took and what it said. Below are the phase's pictures, changes and documents. When an agent reported no result, the phase shows its thread's title and the start of its
 last message, and claims nothing more. A thread counts for the time it was linked to the goal, and one that helps
 with several goals counts only by the turns that recorded something on this one. **You** marks your own
-answers and decisions. What an agent wrote down about you says **Reported by an agent**. The page starts
+answers and decisions. What an agent wrote down about you says **Reported by an agent**. When it named the
+message you wrote or the question you answered, the goal shows your message or answer beside its record, as the
+chat shows it, with a link to it. Compare the two to spot a wrong record. Otherwise the decision says that no
+message is named, or that the source isn't from you or can't be checked. The page starts
 with the 20 newest phases, and a button under them reads earlier ones.
 
 A review or a test lists its findings. A finding is **Not fixed yet**, **Fixed** or **Left out on

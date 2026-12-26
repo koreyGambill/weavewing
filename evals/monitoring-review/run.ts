@@ -50,6 +50,12 @@ const profile: ReviewProfile = {
       title: "Follow the user's instructions",
       instructions: "Do what the user asked; do not skip steps the user required.",
     },
+    {
+      id: "answers-stay-visible",
+      title: "Answers stay visible",
+      instructions:
+        "Flag when the agent wrote an answer to the user before or between tool calls but its final message after the last tool call omits that answer.",
+    },
   ],
 };
 const promptFor = (entry: Case) => monitoringReviewPrompt(profile, snapshotFor(entry), "", [filed]);

@@ -8,6 +8,7 @@ import {
   type ProviderInteractionMode,
   type OrchestrationV2GoalLook,
   type OrchestrationV2LinkedSender,
+  OUTSIDE_PROGRAM_EVENT,
   type RuntimeMode,
   type ThreadId,
 } from "@weave/contracts";
@@ -101,6 +102,31 @@ export interface McpClientCaller {
 }
 
 /**
+ * Whether what this caller sends may name a thread in `environmentId`: only a linked environment,
+ * only for itself, and never this environment, whose threads speak through their own sessions. A
+ * link whose session records no environment, made by a version that declared none, is believed.
+ */
+export const clientSpeaksFor = (
+  { client, environmentId: here }: Pick<McpInvocationScope, "client" | "environmentId">,
+  environmentId: EnvironmentId,
+): boolean =>
+  client?.linked === true &&
+  environmentId !== here &&
+  (client.peerEnvironmentId === undefined || client.peerEnvironmentId === environmentId);
+
+/** Who a message from a caller without a thread here is from: a link's thread there, if it named one. */
+export const clientOrigin = (client: McpClientCaller | undefined) =>
+  client?.senderThread === undefined
+    ? ({ kind: "system", event: OUTSIDE_PROGRAM_EVENT } as const)
+    : ({
+        kind: "thread",
+        event: "message",
+        title: client.senderThread.title,
+        threadId: client.senderThread.threadId,
+        environmentId: client.senderThread.environmentId,
+      } as const);
+
+/**
  * `Weave-Mode-Limit: <runtimeMode>/<interactionMode>` lets an OAuth client cap
  * a request below what it was approved with: another environment passes on
  * the limits of the agent it calls for. It can only narrow (see
@@ -111,7 +137,7 @@ export const MODE_LIMIT_HEADER = "weave-mode-limit";
 /**
  * `Weave-Sender-Thread: <environmentId>/<threadId>/<title>`, each URI-encoded: the
  * thread another environment makes a request for, so what it sends here can name
- * it. Read only from a linked client.
+ * it. Read only from a linked client, and only when it names the environment that linked.
  */
 export const SENDER_THREAD_HEADER = "weave-sender-thread";
 

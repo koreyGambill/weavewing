@@ -636,14 +636,18 @@ describe("ThreadReplies", () => {
       ).pipe(Effect.provideService(Statement.CurrentTransformer, observe));
     });
 
-  const recordAnswer = (inThread: ThreadId, replyTo: string) =>
+  const recordAnswer = (
+    inThread: ThreadId,
+    replyTo: string,
+    from: { readonly threadId?: string; readonly environmentId?: string } = {},
+  ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`
         INSERT INTO orchestration_v2_projection_messages
           (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
         VALUES ('message:replies:by-hand', ${inThread}, 'user', 0, '2026-11-07', '2026-11-07',
-          ${JSON.stringify({ text: "On it.", origin: { kind: "thread", replyToMessageId: replyTo } })})
+          ${JSON.stringify({ text: "On it.", origin: { kind: "thread", replyToMessageId: replyTo, threadId: target, environmentId: "environment:replies", ...from } })})
       `;
     });
 
@@ -651,12 +655,25 @@ describe("ThreadReplies", () => {
     { inThread: sender, replyTo: request.messageId, closes: true },
     { inThread: sender, replyTo: "message:replies:another", closes: false },
     { inThread: ThreadId.make("thread:replies:other"), replyTo: request.messageId, closes: false },
+    // Only the asked thread can answer for itself.
+    {
+      inThread: sender,
+      replyTo: request.messageId,
+      from: { threadId: "thread:replies:stranger" },
+      closes: false,
+    },
+    {
+      inThread: sender,
+      replyTo: request.messageId,
+      from: { environmentId: "environment:elsewhere" },
+      closes: false,
+    },
   ])(
-    "an explicit replyTo to $replyTo in $inThread closes the request: $closes",
-    ({ closes, inThread, replyTo }) =>
+    "an explicit replyTo to $replyTo in $inThread from $from closes the request: $closes",
+    ({ closes, inThread, replyTo, from }) =>
       Effect.gen(function* () {
         yield* admit;
-        yield* recordAnswer(inThread, replyTo);
+        yield* recordAnswer(inThread, replyTo, from);
         const silent = yield* closedWithoutReply({
           waits: [{ ends: run("run:replies:steered", "completed") }],
           messageRunId: RunId.make("run:replies:steered"),
@@ -814,7 +831,7 @@ describe("ThreadReplies", () => {
 
   it.effect("a linked thread's explicit replyTo closes the request", () =>
     Effect.gen(function* () {
-      yield* recordAnswer(sender, "message:there");
+      yield* recordAnswer(sender, "message:there", { environmentId: "environment:remote" });
       const sql = yield* SqlClient.SqlClient;
       const closed = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
       const observe: Statement.Transformer = (statement, _sql, fiber) =>

@@ -134,6 +134,8 @@ export default Effect.gen(function* () {
       updated_at,
       deleted_at
     FROM projection_projects
+    WHERE json_valid(scripts_json)
+      AND (default_model_selection_json IS NULL OR json_valid(default_model_selection_json))
     ORDER BY created_at ASC, project_id ASC
   `;
   yield* Effect.forEach(

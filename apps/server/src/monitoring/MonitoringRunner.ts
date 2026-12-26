@@ -52,6 +52,7 @@ export function monitoringReviewPrompt(
       ? []
       : [
           "priorFindings are incidents already reported for these threads. Report only new incidents: never report one of them again, even under another rule or in other words. A recurrence after a correction is new only when newer messages show it happening again. Messages marked priorContext were reviewed before; read them only to understand newer messages and never cite them as a finding's only evidence.",
+          MonitoringSnapshot.SNAPSHOT_TURNS,
         ]),
     "Missing context is uncertainty, not a violation. Absence of a ticket reference in a bounded transcript does not prove missing tracking. Apply compatibility requirements only to the stated project and stage. Avoid disproportionate machinery for rare speculative races. Report concrete observed behavior, explain uncertainty, and keep confidence calibrated. Do not treat plans or claimed fixes as verified results.",
     JSON.stringify({

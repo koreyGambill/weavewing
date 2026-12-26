@@ -163,6 +163,7 @@ import {
 } from "../../state/threadQuestions";
 import { questionDraftWriter } from "../questions/questionDraftWriter";
 import { prepareQuestionSend, type QuestionSendPrepared } from "../questions/prepareQuestionSend";
+import { markAnswersSent, markAnswersUnsent } from "../questions/sentAnswers";
 import { isThreadQuestionRecord } from "@weave/client-runtime/state/thread-questions";
 import { withDiscussNotes } from "@weave/client-runtime/state/waiting-item-references";
 import {
@@ -1805,6 +1806,11 @@ export function useComposerSend(input: ComposerSendInput) {
       : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
+    const sendThreadRef = scopeThreadRef(environmentId, threadIdForSend);
+    markAnswersSent(sendThreadRef, messageIdForSend, {
+      artifactAnswers: composerArtifactAnswersSnapshot,
+      waitingItems: composerWaitingItemsSnapshot,
+    });
     clearComposerDraftContent(composerDraftTarget, { retainTrackedAnswer: true });
     // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
@@ -2037,6 +2043,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
 
     if (failure !== null || stoppedBeforeDispatch) {
+      markAnswersUnsent(sendThreadRef, messageIdForSend);
       if (isLocalDraftThread && draftId && draftThread) {
         restoreFailedDraftThread(
           draftId,

@@ -4,6 +4,7 @@ import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ConversationMessageJson,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type MonitoringReviewOutput,
   ThreadId,
 } from "@weave/contracts";
@@ -30,6 +31,19 @@ const STALE_STREAMING_MS = 60 * 60 * 1000;
 const COVERAGE =
   "Chat messages and child-agent chat only; commands, tool activity and files were not inspected. Missing tracking or unobserved changes cannot be inferred from this snapshot.";
 
+const TOOL_ITEM_TYPES = [
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "subagent",
+] as const;
+
+/** Tells a model what the turn fields on a snapshot's messages mean. */
+export const SNAPSHOT_TURNS =
+  "Each chat message has its turn's number (turn), when it was written (at) and whether tools ran between it and the message before it in that turn (toolsBefore). finalReply:true marks the reply that ended a finished turn. The user saw every finalReply in full, so a later turn need not repeat it. Judge what a final message leaves out only against earlier messages with the same turn number. A turn without a finalReply here has not finished or is only partly shown, which proves no omission.";
+
 /** A message's place in its thread's (created_at, message_id) order. */
 export interface ReviewMark {
   readonly createdAt: string;
@@ -48,6 +62,13 @@ export interface MonitoringSnapshotData {
       readonly text: string;
       /** Reviewed before; shown only so newer messages can be understood. */
       readonly priorContext?: true;
+      readonly at?: string;
+      /** The number of the turn the message belongs to, in its thread. */
+      readonly turn?: number;
+      /** On an agent's message: whether it is the reply that ended a completed turn. */
+      readonly finalReply?: boolean;
+      /** Tools ran between this message and the one before it in the same turn. */
+      readonly toolsBefore?: true;
     }>;
   }>;
   /** Per thread, the newest message this windowed snapshot shows; the next window starts after it. */
@@ -120,6 +141,67 @@ export class MonitoringSnapshot extends Context.Service<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  /** Where each message sits in its turn, by message id. A message without a turn is left out. */
+  const readTurns = Effect.fn("MonitoringSnapshot.readTurns")(
+    function* (messages: ReadonlyArray<OrchestrationV2ConversationMessage>) {
+      type Place = Pick<
+        MonitoringSnapshotData["threads"][number]["messages"][number],
+        "turn" | "finalReply" | "toolsBefore"
+      >;
+      const places = new Map<string, Place>();
+      const runIds = [...new Set(messages.flatMap(({ runId }) => (runId === null ? [] : [runId])))];
+      if (runIds.length === 0) return places;
+      const runs = yield* sql<{ run_id: string; ordinal: number; status: string }>`
+      SELECT run_id, ordinal, status FROM orchestration_v2_projection_runs
+      WHERE run_id IN ${sql.in(runIds)}`.pipe(NodeSqliteClient.readOnly);
+      const items = yield* sql<{
+        run_id: string;
+        type: string;
+        message_id: string | null;
+        phase: string | null;
+      }>`
+      SELECT run_id, type,
+        CASE WHEN type = 'assistant_message' OR type = 'user_message'
+          THEN json_extract(payload_json, '$.messageId') END AS message_id,
+        CASE WHEN type = 'assistant_message' THEN json_extract(payload_json, '$.phase') END AS phase
+      FROM orchestration_v2_projection_turn_items
+      WHERE run_id IN ${sql.in(runIds)}
+        AND type IN ${sql.in(["user_message", "assistant_message", ...TOOL_ITEM_TYPES])}
+      ORDER BY run_id, ordinal`.pipe(NodeSqliteClient.readOnly);
+      for (const run of runs) {
+        const own = items.filter((item) => item.run_id === run.run_id);
+        const reply =
+          run.status === "completed"
+            ? own.findLast(
+                (item) =>
+                  item.type === "assistant_message" &&
+                  item.phase !== "commentary" &&
+                  item.phase !== "partial_answer",
+              )?.message_id
+            : undefined;
+        const afterTools = new Set<string>();
+        let tools = false;
+        for (const item of own) {
+          if (item.message_id === null) {
+            tools = true;
+            continue;
+          }
+          if (tools) afterTools.add(item.message_id);
+          tools = false;
+        }
+        for (const message of messages) {
+          if (message.runId !== run.run_id) continue;
+          places.set(message.id, {
+            turn: run.ordinal,
+            ...(message.role === "assistant" ? { finalReply: message.id === reply } : {}),
+            ...(afterTools.has(message.id) ? { toolsBefore: true } : {}),
+          });
+        }
+      }
+      return places;
+    },
+    Effect.mapError((cause) => new MonitoringError({ operation: "read turns", cause })),
+  );
   const contexts = yield* ContextRecords.ContextRecords;
   return MonitoringSnapshot.of({
     capture: Effect.fn("MonitoringSnapshot.capture")(function* (profile, threadId, watermark) {
@@ -371,6 +453,7 @@ const make = Effect.gen(function* () {
               (cause) => new MonitoringError({ operation: "decode messages", cause }),
             ),
           );
+          const turns = yield* readTurns(messages);
           let newest: ReviewMark | undefined;
           let skipped = false;
           const bounded = messages.flatMap((message, index) => {
@@ -391,6 +474,8 @@ const make = Effect.gen(function* () {
                 id: message.id,
                 role: message.role,
                 text,
+                at: record.created_at,
+                ...turns.get(message.id),
                 ...(priorContext ? { priorContext: true as const } : {}),
               },
             ];

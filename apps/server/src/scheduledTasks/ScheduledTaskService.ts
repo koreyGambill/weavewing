@@ -1892,7 +1892,11 @@ export const layer = Layer.effect(
             ? { kind: "user" as const }
             : reason !== null || active.wake === true
               ? { kind: "wake" as const, detail: reason ?? active.title }
-              : { kind: "scheduled-task" as const, title: active.title };
+              : {
+                  kind: "scheduled-task" as const,
+                  title: active.title,
+                  ...(active.createdBy === "agent" ? { writtenBy: "agent" as const } : {}),
+                };
         const body = webhook?.prompt ?? active.prompt + (eventFire?.prompt ?? "");
         // Only a run that starts its own thread gets the preface: a bound thread is a conversation
         // the user is in. A prompt already at the send limit goes without it rather than failing.

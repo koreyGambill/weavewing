@@ -243,7 +243,10 @@ const withModeLimit = (
 
 const decodeSenderThread = Schema.decodeUnknownOption(OrchestrationV2LinkedSender);
 
-/** Records the thread a linked environment calls for; a malformed header only loses the name. */
+/**
+ * Records the thread a linked environment calls for; a malformed header, or one naming another
+ * environment, only loses the name.
+ */
 const withSenderThread = (
   invocation: McpInvocationContext.McpInvocationScope,
   request: HttpServerRequest.HttpServerRequest,
@@ -264,7 +267,8 @@ const withSenderThread = (
   } catch {
     return invocation;
   }
-  return Option.isNone(decoded)
+  return Option.isNone(decoded) ||
+    !McpInvocationContext.clientSpeaksFor(invocation, decoded.value.environmentId)
     ? invocation
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };

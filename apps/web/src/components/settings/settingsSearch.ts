@@ -305,7 +305,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/maintenance",
     scope: "environment-defaults",
     searchTerms: [
-      "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
+      "disk space storage clear cache delete old browser artifacts screenshots captures rotated logs cleanup retention",
     ],
   },
   {
@@ -319,7 +319,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "project-overview",
     title: "Project overview",
     to: "/settings/projects",
-    searchTerms: ["name icon emoji image checkout remove delete"],
+    searchTerms: ["rename name icon emoji image checkout remove delete"],
   },
   {
     id: "default-model",
@@ -342,14 +342,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "project-defaults",
     searchTerms: [
-      "new thread default runtime mode supervised approvals auto accept edits full access",
+      "new thread default runtime mode supervised approvals auto accept edits full access sandbox yolo",
     ],
   },
   {
     id: "color-scheme",
     title: "Color scheme",
     to: "/settings/appearance",
-    searchTerms: ["appearance light dark system mode"],
+    searchTerms: ["appearance light dark night system mode"],
     targetId: "appearance",
   },
   {
@@ -371,7 +371,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "setting-glass-opacity",
     title: "Glass opacity",
     to: "/settings/appearance",
-    searchTerms: ["transparent transparency solid menus dialogs composer"],
+    searchTerms: ["transparent transparency blur solid menus dialogs composer"],
   },
   {
     id: "diff-color-scheme",
@@ -409,6 +409,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "panel-animations",
     title: "Panel animations",
     to: "/settings/appearance",
+    searchTerms: ["reduce motion slide speed"],
   },
   {
     id: "environment-identification",
@@ -421,7 +422,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "interface-font",
     title: "Interface font",
     to: "/settings/appearance",
-    searchTerms: ["typography family size system sans"],
+    searchTerms: ["typography family text size bigger smaller system sans"],
   },
   {
     id: "prompt-font",
@@ -571,7 +572,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Suggest next prompt",
     to: "/settings/labs",
     scope: "environment",
-    searchTerms: ["beta tab autocomplete predict next message claude codex ghost text"],
+    searchTerms: ["beta tab autocomplete suggestions predict next message claude codex ghost text"],
   },
   {
     id: "simlock-hosts",
@@ -724,7 +725,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "thread-notifications",
     title: "Thread notifications",
     to: "/settings/general",
-    searchTerms: ["notification sound alert completion input approval desktop"],
+    searchTerms: ["notification sound mute push alert completion input approval desktop"],
   },
   {
     id: "thread-glyph-alerts",
@@ -818,7 +819,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "send-shortcut",
     title: "Send shortcut",
     to: "/settings/chat",
-    searchTerms: ["enter return command ctrl multiline prompt new line composer"],
+    searchTerms: [
+      "enter to send return command ctrl shift multiline prompt new line newline composer",
+    ],
   },
   {
     id: "follow-up-behavior",
@@ -1041,6 +1044,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["telemetry analytics usage data tracking legal opt out"],
   },
   {
+    id: "phone-timings",
+    title: "Record how fast the phone responds",
+    to: "/settings/diagnostics",
+    targetId: "phone-timings",
+    scope: "environment",
+    searchTerms: ["phone app mobile performance speed waits slow taps timings"],
+  },
+  {
     id: "telemetry-export",
     title: "OpenTelemetry export",
     to: "/settings/diagnostics",
@@ -1052,7 +1063,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "diagnostics",
     title: "Diagnostics",
     to: "/settings/maintenance",
-    searchTerms: ["logs traces processes resource history failures spans cpu memory"],
+    searchTerms: ["debug logs traces processes resource history failures spans cpu memory"],
   },
   {
     id: "open-source-licenses",
@@ -1143,7 +1154,9 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "scheduled-tasks",
     title: "Scheduled tasks",
     to: "/settings/scheduled-tasks",
-    searchTerms: ["automations review watcher standards rules findings inbox advisory Haiku"],
+    searchTerms: [
+      "automations cron recurring repeat timer reminder webhook review watcher standards rules findings inbox advisory Haiku",
+    ],
   },
   {
     id: "tools-skills",
@@ -1412,7 +1425,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "privacy",
     title: "Privacy",
     to: "/settings/privacy",
-    searchTerms: ["outbound data sign out everyone else sessions"],
+    searchTerms: ["outbound data sign out log out logout everyone else sessions"],
   },
   {
     id: "what-weavewing-sends",
@@ -1426,7 +1439,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Pair a device or add a computer",
     to: "/settings/connections",
     searchTerms: [
-      "pair pairing phone tablet browser mobile qr code link computer address ssh share access connect",
+      "pair pairing expired second another phone tablet browser mobile qr code link computer address ssh share access connect",
     ],
   },
   {
