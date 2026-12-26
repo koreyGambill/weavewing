@@ -2220,6 +2220,10 @@ it("an unfolded message that shrinks again leaves the reader following the next 
   await using _app = await openTimelineAtEnd([thread]);
   await page.getByRole("button", { name: "Show full message" }).click();
   await vi.waitFor(() => expect(timelineFromEnd()).toBeGreaterThan(1_000));
+  // A busy browser keeps the page tall for some frames after the list has laid out less.
+  const leftover = document.createElement("div");
+  leftover.style.height = `${timelineScroller().scrollHeight}px`;
+  timelineScroller().append(leftover);
   const long = thread.items.find((item) => item.id === "shrinking-fold-user-5")!;
   await act(() =>
     emitThreadEvent(thread.id, {
@@ -2228,6 +2232,12 @@ it("an unfolded message that shrinks again leaves the reader following the next 
     }),
   );
   await expect.element(page.getByText("Shorter now", { exact: true })).toBeVisible();
+  let laidOut = 0;
+  await vi.waitFor(() => {
+    laidOut += 1;
+    expect(laidOut).toBeGreaterThan(5);
+  });
+  leftover.remove();
   await expectSettledAtEnd();
   const grow = await startAnswer(thread.id);
   await grow(20, 40, 60);
