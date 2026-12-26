@@ -23,12 +23,22 @@ import {
   HttpRouter,
   HttpServerResponse,
 } from "effect/http";
+import * as HttpApi from "effect/http-api/HttpApi";
+import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OFFLINE_HTML_CSP } from "@weave/shared/weavewingOutbound";
 import { ASSET_ROUTE_PREFIX } from "./assets/AssetAccess.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "./assets/AttachmentUpload.ts";
 import * as HandoffBlobs from "./peer/HandoffBlobs.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import * as DocumentText from "./provider/DocumentText.ts";
+import * as NativeAppIconResolver from "./assets/NativeAppIconResolver.ts";
+import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
+import * as SourceControlDrivers from "./sourceControl/builtInDrivers.ts";
+import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
+import * as ScheduledTaskService from "./scheduledTasks/ScheduledTaskService.ts";
+import * as WebhookRoute from "./scheduledTasks/webhookRoute.ts";
 import { openMediaFile } from "./assets/MediaFile.ts";
 
 import {
@@ -37,7 +47,7 @@ import {
   injectMcpAppThemeBootstrap,
   MCP_APP_MAX_HTML_BYTES,
 } from "@weave/shared/mcpApp";
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@weave/contracts";
+import { EnvironmentHttpApi, ORCHESTRATION_PROTOCOL_HEADER } from "@weave/contracts";
 
 import * as ServerConfig from "./config.ts";
 
@@ -154,8 +164,12 @@ describe("browser API CORS", () => {
   });
 });
 
-describe("handoff blob uploads", () => {
-  it.effect("never logs an upload link's token, even with request logging on", () =>
+class WebhookLogTestApi extends HttpApi.make("environment").add(
+  EnvironmentHttpApi.groups.webhooks,
+) {}
+
+describe("credential-bearing paths", () => {
+  it.effect("keeps path credentials out of the request log", () =>
     Effect.gen(function* () {
       const lines: Array<string> = [];
       const logger = Logger.map(Logger.formatJson, (line) => {
@@ -163,6 +177,17 @@ describe("handoff blob uploads", () => {
       });
       const layerRoutes = Layer.mergeAll(
         ServerHttp.layerHandoffBlobUploadRoute,
+        ServerHttp.layerHandoffBlobDownloadRoute,
+        ServerHttp.layerAttachmentUploadRoute,
+        ServerHttp.layerAssetRoute,
+        HttpApiBuilder.layer(WebhookLogTestApi).pipe(
+          Layer.provide(WebhookRoute.layer),
+          Layer.provide(
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+              admitWebhook: () => Effect.succeed({ _tag: "not_found" }),
+            }),
+          ),
+        ),
         Layer.effectDiscard(
           Effect.gen(function* () {
             const router = yield* HttpRouter.HttpRouter;
@@ -174,8 +199,30 @@ describe("handoff blob uploads", () => {
         HttpRouter.serve(layerRoutes, { disableListenLog: true }).pipe(
           Layer.provideMerge(NodeHttpServer.layerTest),
           Layer.provideMerge(HandoffBlobs.layer),
+          Layer.provide(Layer.mock(DocumentText.DocumentText)({})),
+          Layer.provide(Layer.mock(NativeAppIconResolver.NativeAppIconResolver)({})),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(Orchestrator.OrchestratorV2)({}),
+              Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+              Layer.succeed(SourceControlDrivers.SourceControlDrivers, []),
+              Layer.mock(WorkspacePaths.WorkspacePaths)({}),
+            ),
+          ),
           Layer.provide(AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "weave-handoff-route-" })),
+          Layer.provide(
+            Layer.effect(
+              ServerConfig.ServerConfig,
+              Effect.map(ServerConfig.ServerConfig, (config) => ({
+                ...config,
+                logWebSocketEvents: true,
+              })),
+            ).pipe(
+              Layer.provide(
+                ServerConfig.layerTest(process.cwd(), { prefix: "weave-credential-routes-" }),
+              ),
+            ),
+          ),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           Layer.provide(Logger.layer([logger], { mergeWithExisting: false })),
         ),
@@ -199,10 +246,35 @@ describe("handoff blob uploads", () => {
       expect((yield* post(issued.relativeUrl, body)).status).toBe(204);
       expect((yield* post(issued.relativeUrl, body)).status).toBe(409);
       expect((yield* post(`${issued.relativeUrl}x`, body)).status).toBe(404);
-      expect((yield* client.execute(HttpClientRequest.get("/logged"))).status).toBe(204);
+      for (const [method, pathFor] of [
+        ...(["GET", "POST", "PUT", "PATCH"] as const).map(
+          (method) => [method, (token: string) => `/api/hooks/fake-hook-id/${token}`] as const,
+        ),
+        ["POST", (token: string) => `${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/${token}`],
+        ["GET", (token: string) => `${ASSET_ROUTE_PREFIX}/${token}/sample.png`],
+        ["POST", (token: string) => `${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/${token}`],
+        ["GET", (token: string) => `${HandoffBlobs.HANDOFF_BLOB_ROUTE_PREFIX}/${token}`],
+      ] as const) {
+        const fakeToken = `fake-credential-${method}-${lines.length}`;
+        const response = yield* client.execute(HttpClientRequest.make(method)(pathFor(fakeToken)));
+        expect(response.status).toBe(404);
+        expect(
+          lines.some((line) => line.includes(fakeToken)),
+          pathFor("redacted"),
+        ).toBe(false);
+      }
+      const queryToken = "fake-query-token";
+      expect(
+        (yield* client.execute(HttpClientRequest.get(`/logged?wsTicket=${queryToken}`))).status,
+      ).toBe(204);
 
       expect(lines.some((line) => line.includes("/logged"))).toBe(true);
-      for (const secret of [payload!, signature!]) {
+      expect(
+        lines.some(
+          (line) => line.includes("Sent webhook response") && line.includes("fake-hook-id"),
+        ),
+      ).toBe(true);
+      for (const secret of [payload!, signature!, queryToken]) {
         expect(lines.filter((line) => line.includes(secret))).toEqual([]);
       }
     }).pipe(Effect.scoped),
