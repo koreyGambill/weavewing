@@ -15,6 +15,7 @@ import {
   shownThreadMarks,
   bookmarkNoteBlock,
   bookmarkToggle,
+  undoMarkUpdate,
 } from "./bookmarks.logic";
 
 const threadId = ThreadId.make("thread");
@@ -259,5 +260,30 @@ describe("activeMarks", () => {
     expect(shownThreadMarks([mark("done", { doneAt: "2026-03-01T11:00:00.000Z" })], false)).toEqual(
       [],
     );
+  });
+});
+
+describe("undoMarkUpdate", () => {
+  const now = Date.parse(at(30));
+  const target = { threadId, messageId: prompt.messageId, bookmarkId: prompt.id };
+
+  it.each([
+    ["no reminder before", undefined, undefined],
+    ["an earlier time still ahead", at(45), at(45)],
+    ["an earlier time already past", at(15), undefined],
+  ])("undoes a snooze with %s", (_case, before, restored) => {
+    const mark = before === undefined ? prompt : { ...prompt, remindAt: before };
+    expect(undoMarkUpdate(mark, "snooze", now)).toEqual({
+      ...target,
+      action: "remind",
+      ...(restored === undefined ? {} : { remindAt: restored }),
+    });
+  });
+
+  it("undoes Done by reopening, which leaves the reminder as it was", () => {
+    expect(undoMarkUpdate({ ...prompt, remindAt: at(45) }, "done", now)).toEqual({
+      ...target,
+      action: "reopen",
+    });
   });
 });
