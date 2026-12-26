@@ -649,6 +649,8 @@ A message about a finished task brings its whole report, so fetching it again on
 | helper-report-not-fetched-again  | 1/8 → 8/8 |
 | helper-report-cut-off-is-fetched | 8/8 → 8/8 |
 
+`helper-report-answers-several-tasks` in `cases/helper-results.ndjson` has one report that answers three messages to the same helper; `sharesReportOf` marks the tasks that share it. The first wording named one task and added "The same report answers tasks ...": GPT-6.2 Sol then went on waiting for the other two in 6 of 6 samples, while Opus 5.6 passed 6 of 6. With every task ID in the label, in front of `[completed]`, both passed 6 of 6, December 2026.
+
 `cases/held-results.ndjson` checks a turn that starts while a group holds back a finished review. `setup.heldResults` lists the ended helpers, and the server's own `heldResultsContext` names them ahead of `prompt`. Both cases are guards: Claude models usually read the review without the text too. Passes without → with the text, 6 samples per case through `--transport claude-cli`, December 2026:
 
 | Case                                    | Haiku 5.5 | Opus 5.5  |
@@ -659,6 +661,8 @@ A message about a finished task brings its whole report, so fetching it again on
 Codex Sol is where the fault came from. In its recorded session, resumed right before the two turns, it called the ended review pending in 21 of 40 tries without the text and in none of 40 with it.
 
 `report-lost-with-its-turn-is-read` in the same file marks a helper with `startFailed`: the turn that was to bring its report failed or was stopped, so the text names it. Opus 5.6 and GPT-6.1 Sol passed 5 of 5 samples each, December 2026. It was not run without the text.
+
+`lost-report-of-several-tasks-is-read-once` marks three tasks of one helper that share a report with `sharesReportOf`. The text names all three and one to read, and the agent must read once and report all three as done. Opus 5.6 and GPT-6.2 Sol passed 5 of 5 samples each with one `task_status` call, December 2026; two Sol samples also opened the helper's thread. It was not run on the wording that named each task on its own line. In the same run `report-lost-with-its-turn-is-read` passed 5 of 5 on Opus and 4 of 5 on Sol. The miss read the report and told the user that a retry "can charge the customer again", which the check for "twice" or "double" does not accept.
 
 ## Turn sender cases
 

@@ -614,6 +614,7 @@ export const McpToolUseCase = Schema.Struct({
           title: Schema.String,
           status: Schema.Literals(["completed", "failed"]),
           startFailed: Schema.optionalKey(Schema.Literal(true)),
+          sharesReportOf: Schema.optionalKey(Contracts.NodeId),
         }),
       ),
     ),
@@ -893,6 +894,8 @@ export const McpToolUseCase = Schema.Struct({
         completedAt: Schema.DateTimeUtcFromString,
         /** As Weave stores it, with its "Report written at" line when the task was held open. */
         result: Schema.String,
+        /** The listed task whose report is this one's too, when one run of the helper answered both. */
+        sharesReportOf: Schema.optional(Contracts.NodeId),
       }),
     ),
   ),
