@@ -1,4 +1,5 @@
 import type {
+  GoalDecisionBasis,
   GoalEarlierFinding,
   GoalEvidenceReport,
   GoalFinding,
@@ -14,6 +15,8 @@ import type {
   ScopedThreadRef,
   ThreadQuestion,
 } from "@weave/contracts";
+
+import { startOfText } from "./decisionSources.ts";
 
 /** One turn of a thread that helps with the goal. */
 export interface PhaseRun {
@@ -67,9 +70,7 @@ function shownPictures(text: string): GoalResultFile[] {
 function reportStart(text: string) {
   const plain = text.replaceAll(PICTURE_PATTERN, "").trim();
   if (plain === "") return null;
-  if (plain.length <= REPORT_CHARS) return { text: plain, partial: false };
-  const start = plain.slice(0, REPORT_CHARS);
-  return { text: `${start.slice(0, start.lastIndexOf(" ")).trimEnd()}…`, partial: true };
+  return startOfText(plain, REPORT_CHARS);
 }
 
 const threadKey = ({ environmentId, threadId }: ScopedThreadRef) => `${environmentId}:${threadId}`;
@@ -391,7 +392,11 @@ const optionLabels = ({ options, answer }: ThreadQuestion) =>
   options.filter(({ id }) => answer?.chosenOptionIds.includes(id)).map(({ label }) => label);
 
 /** What the user said: answers to the goal's questions, and decisions of theirs without one. */
-function userStretches(goal: Group, answers: readonly PhaseAnswer[]): Stretch[] {
+function userStretches(
+  goal: Group,
+  answers: readonly PhaseAnswer[],
+  bases: readonly GoalDecisionBasis[],
+): Stretch[] {
   const said = answers.flatMap(({ thread, question }): Stretch[] => {
     const at = question.answer?.submittedAt ?? question.closedAt;
     // A replaced question keeps its answer, but the one that replaced it says what holds.
@@ -417,16 +422,16 @@ function userStretches(goal: Group, answers: readonly PhaseAnswer[]): Stretch[] 
       },
     ];
   });
-  const answered = new Set(
-    answers.map(({ thread, question }) => `${threadKey(thread)}:${question.id}`),
-  );
+  const answered = new Set(said.map(({ id }) => id));
   const messages = new Set<MessageId>(said.flatMap(({ answer }) => answer?.messageId ?? []));
   const decided = (goal.decisions ?? []).flatMap((decision): Stretch[] => {
     const { source, id, choice, recordedAt } = decision;
     if (decision.withdrawn || decision.decidedBy !== "user") return [];
-    if (source?.questionRef && answered.has(`${threadKey(source)}:${source.questionRef}`))
+    if (source?.questionRef && answered.has(`answer:${threadKey(source)}:${source.questionRef}`))
       return [];
     if (source?.messageId && messages.has(source.messageId)) return [];
+    const basis = bases.find(({ decisionId }) => decisionId === id);
+    const words = basis?.words ?? null;
     return [
       {
         id: `decision:${id}`,
@@ -435,13 +440,14 @@ function userStretches(goal: Group, answers: readonly PhaseAnswer[]): Stretch[] 
         runs: [],
         results: [],
         answer: {
-          question: null,
-          text: choice,
-          thread: source
-            ? { environmentId: source.environmentId, threadId: source.threadId }
-            : null,
-          messageId: source?.messageId ?? null,
-          reportedByAgent: decision.recordedBy.kind !== "user",
+          question: words?.question ?? null,
+          text: words?.text ?? choice,
+          thread:
+            words?.thread ??
+            (source ? { environmentId: source.environmentId, threadId: source.threadId } : null),
+          messageId: words?.messageId ?? source?.messageId ?? null,
+          reportedByAgent: decision.recordedBy.kind !== "user" && words === null,
+          ...(basis === undefined ? {} : { record: { choice, source: basis.state } }),
         },
       },
     ];
@@ -574,6 +580,7 @@ export function goalPhases(input: {
   readonly runs: readonly PhaseRun[];
   readonly results: readonly PhaseResult[];
   readonly answers: readonly PhaseAnswer[];
+  readonly bases: readonly GoalDecisionBasis[];
 }): GoalPhase[] {
   const { results, replacedBy } = standingResults(input.results);
   const byRun = Map.groupBy(results, ({ runId }) => runId);
@@ -606,7 +613,7 @@ export function goalPhases(input: {
   const stretches: Stretch[] = [];
   for (const next of [
     ...work,
-    ...userStretches(input.goal, input.answers),
+    ...userStretches(input.goal, input.answers, input.bases),
     ...alone.map(({ result, reporter }): Stretch => ({
       id: `result:${result.sequence}:${result.at}`,
       kind: result.report.kind,

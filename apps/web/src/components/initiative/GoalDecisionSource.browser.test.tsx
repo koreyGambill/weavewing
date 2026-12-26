@@ -1,9 +1,11 @@
 import {
   EnvironmentId,
   GoalDecisionId,
+  GroupId,
   MessageId,
   ThreadId,
   type GoalDecision,
+  type GoalDecisionBasis,
 } from "@weave/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -13,6 +15,11 @@ import { render } from "../../../test/render";
 import { GoalDecisionRecord } from "./GoalDecisions";
 
 const reveal = vi.hoisted(() => ({ question: vi.fn() }));
+const sources = vi.hoisted(() => ({ basis: vi.fn() }));
+vi.mock(import("./state"), async (original) => ({
+  ...(await original()),
+  useDecisionBasis: sources.basis,
+}));
 vi.mock(import("../questions/questionReveal"), async (original) => ({
   ...(await original()),
   revealQuestionInChat: reveal.question,
@@ -118,4 +125,41 @@ it("names a cited source in a thread the reader cannot open without linking it",
   const row = screen.getByText(/Decision source/).element().parentElement!;
   expect(row.textContent).toBe("Decision source · Q3 · Source message · Thread unavailable");
   expect(row.querySelector("a")).toBeNull();
+});
+
+it("shows the user's own words beside an agent's record, or says that none back it", async () => {
+  const goal = { environmentId, goalId: GroupId.make("00000000-0000-4000-8000-000000000003") };
+  const messageId = MessageId.make("source-user-0");
+  const record = decision({ messageId });
+  const basis = { decisionId: record.id, version: record.version };
+  const answer: GoalDecisionBasis = {
+    ...basis,
+    state: "yours",
+    words: {
+      question: null,
+      text: "No, keep the wide layout",
+      partial: false,
+      thread: { environmentId, threadId: sourceThread },
+      messageId,
+    },
+  };
+  sources.basis.mockReturnValue(answer);
+  await using screen = await render(
+    <GoalDecisionRecord record={record} threads={threads} goal={goal} />,
+  );
+  await expect.element(screen.getByRole("blockquote")).toHaveTextContent(answer.words!.text);
+  await expect.element(screen.getByText(record.choice)).toBeVisible();
+  const { hash } = messageRevealNavigation(environmentId, sourceThread, messageId);
+  await expect
+    .element(screen.getByRole("link", { name: "Go to the message" }))
+    .toHaveAttribute("href", `/${environmentId}/${sourceThread}#${hash}`);
+  expect(screen.getByRole("link", { name: "Source message" }).query()).toBeNull();
+
+  sources.basis.mockReturnValue({ ...basis, state: "not_yours", words: null });
+  await screen.rerender(<GoalDecisionRecord record={record} threads={threads} goal={goal} />);
+  await expect
+    .element(screen.getByText("The source named for this decision isn't from you."))
+    .toBeVisible();
+  expect(screen.getByRole("blockquote").query()).toBeNull();
+  sources.basis.mockReset();
 });

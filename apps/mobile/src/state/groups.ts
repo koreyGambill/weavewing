@@ -8,6 +8,7 @@ import {
   AuthOrchestrationReadScope,
   WS_METHODS,
   type EnvironmentId,
+  type Group,
   type GroupId,
   type GroupProjection,
 } from "@weave/contracts";
@@ -64,6 +65,25 @@ export function useGroupHistory(environmentId: EnvironmentId, initiativeId: Grou
   return useEnvironmentQuery(
     canRead ? groupHistory({ environmentId, input: { initiativeId, limit: 100 } }) : null,
   ).data;
+}
+
+const goalDecisionSources = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "mobile:groups:goal-decision-sources",
+  tag: WS_METHODS.groupsGoalDecisionSources,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  refreshTrigger: ({ environmentId }) => groupProjectionLive({ environmentId, input: {} }),
+});
+
+/** What stands behind a goal's decisions that agents recorded as the user's, once it is read. */
+export function useGoalDecisionSources(environmentId: EnvironmentId, goal: Group) {
+  const canRead = useAtomValue(goalDecisionSources.permissionAtom(environmentId));
+  const reported = goal.decisions?.some(
+    ({ decidedBy, recordedBy }) => decidedBy === "user" && recordedBy.kind !== "user",
+  );
+  return useEnvironmentQuery(
+    canRead && reported ? goalDecisionSources({ environmentId, input: { goalId: goal.id } }) : null,
+  ).data?.decisions;
 }
 
 /** Enabled environments whose thread shells reflect the server now; goal state trusts only these. */

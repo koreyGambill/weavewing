@@ -79,7 +79,7 @@ const result = (
   report: { kind: "implementation", summary: "Built it", ...report },
 });
 const phases = (input: Partial<Parameters<typeof goalPhases>[0]>) =>
-  goalPhases({ goal, runs: [], results: [], answers: [], ...input });
+  goalPhases({ goal, runs: [], results: [], answers: [], bases: [], ...input });
 const shape = (input: Partial<Parameters<typeof goalPhases>[0]>) =>
   phases(input).map(({ kind, contributors }) => [
     kind,
@@ -645,6 +645,30 @@ describe("goalPhases", () => {
         ["Choice 1", true],
       ],
     );
+    const words = { question: null, text: "No, blue", partial: false, thread: ref("b") };
+    const messageId = MessageId.make("said");
+    // The record stays beside the user's words, so that a wrong one shows.
+    assert.deepEqual(
+      phases({
+        goal: { ...goal, decisions: [decision(1, byAgent)] },
+        bases: [
+          {
+            decisionId: decision(1, byAgent).id,
+            version: 1,
+            state: "yours",
+            words: { ...words, messageId },
+          },
+        ],
+      })[0]!.answer,
+      {
+        question: null,
+        text: "No, blue",
+        thread: ref("b"),
+        messageId,
+        reportedByAgent: false,
+        record: { choice: "Choice 1", source: "yours" },
+      },
+    );
   });
 
   it("says what is recorded as built, landed, released and installed", () => {
@@ -736,6 +760,14 @@ describe("goalPhases", () => {
         answers: [{ thread: ref("a"), question }],
       }).map(({ answer }) => answer?.text),
       ["Choice 2", "Green\nA dark one"],
+    );
+    // An unanswered question says nothing, so the decision that names it still shows.
+    assert.deepEqual(
+      phases({
+        goal: { ...goal, decisions: [decision(1, "Q1")] },
+        answers: [{ thread: ref("a"), question: { ...question, state: "open" } }],
+      }).map(({ answer }) => answer?.text),
+      ["Choice 1"],
     );
   });
 

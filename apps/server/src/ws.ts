@@ -2138,6 +2138,7 @@ export const layerWsRpc = (
         [WS_METHODS.groupsTicketStates]: ({ initiativeId }) => groups.ticketStates(initiativeId),
         [WS_METHODS.groupsMissingDocuments]: ({ groupId }) => groups.missingDocuments(groupId),
         [WS_METHODS.groupsGoalPhases]: (input) => goalPhases.read(input),
+        [WS_METHODS.groupsGoalDecisionSources]: (input) => goalPhases.decisionSources(input),
         [WS_METHODS.groupsGoalLanes]: () => goalLanes.read,
         [WS_METHODS.groupsGoalReviews]: ({ goalId }) => groups.reviews(goalId),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>

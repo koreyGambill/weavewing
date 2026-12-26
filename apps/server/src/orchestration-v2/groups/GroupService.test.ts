@@ -3990,6 +3990,34 @@ it.effect("reads a goal's phases from the turns that were for it", () =>
         ),
       );
     yield* dispatch("goal-open", [{ type: "group.set-status", groupId: goalId, status: "active" }]);
+    yield* dispatch(
+      "cited-decision",
+      [
+        {
+          type: "group.record-decision",
+          groupId: goalId,
+          decisionId: GoalDecisionId.make("00000000-0000-4000-8000-000000000019"),
+          expectedVersion: 0,
+          decision: {
+            kind: "product",
+            choice: "Ship it",
+            rationale: "The user chose it",
+            decidedBy: "user",
+            source: { environmentId, threadId: parentThread, questionRef: "Q1" },
+          },
+        },
+      ],
+      as(thirdThread),
+    );
+    const cited = phases
+      .decisionSources({ goalId })
+      .pipe(
+        Effect.map(({ decisions }) => decisions.map(({ state, words }) => [state, words?.text])),
+      );
+    assert.deepEqual(yield* cited, [["yours", "Yes"]]);
+    yield* deletion(parentThread, yield* at(0));
+    assert.deepEqual(yield* cited, [["unavailable", undefined]]);
+    yield* deletion(parentThread, null);
     yield* settle("late-fix");
     assert.equal(yield* stateOf, "not_fixed");
     const again = yield* dispatch("goal-done-again", [

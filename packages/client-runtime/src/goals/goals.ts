@@ -1,6 +1,7 @@
 import {
   goalStatusNeedsReason,
   type EnvironmentId,
+  type GoalDecisionSourceState,
   type Group,
   type GroupMembership,
   type GroupProjection,
@@ -699,3 +700,10 @@ export function openGoalsByThread(
   openGoalsByThreadCache.set(projection, result);
   return result;
 }
+
+/** Said where an agent recorded a decision as the user's and no words of theirs back it. */
+export const DECISION_WITHOUT_WORDS: Record<Exclude<GoalDecisionSourceState, "yours">, string> = {
+  unnamed: "No message from you is named for this decision.",
+  not_yours: "The source named for this decision isn't from you.",
+  unavailable: "The source named for this decision can't be checked.",
+};

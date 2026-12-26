@@ -80,6 +80,27 @@ export const deliveredUserMessage = Effect.fnUntraced(function* (
   return { text: row.text, attached: row.attached !== 0 } satisfies DeliveredUserMessage;
 });
 
+export type CitedMessage =
+  | { readonly author: "user"; readonly text: string; readonly context: string | null }
+  /** `unknown` is a message that is gone, was rewound or never reached the agent. */
+  | { readonly author: "other" | "unknown" };
+
+/** Who wrote a message that an agent named as the user's, and its text where the user did. */
+export const citedMessage = Effect.fnUntraced(function* (threadId: ThreadId, messageId: MessageId) {
+  const sql = yield* SqlClient.SqlClient;
+  const [row] = yield* sql<{ readonly authored: number; readonly context: string | null }>`
+    SELECT (${userAuthored(sql)}) AS authored, json_extract(m.payload_json, '$.context') AS context
+    FROM orchestration_v2_projection_messages m
+    WHERE m.thread_id = ${threadId} AND m.message_id = ${messageId}
+  `;
+  if (row === undefined) return { author: "unknown" } satisfies CitedMessage;
+  if (row.authored !== 1) return { author: "other" } satisfies CitedMessage;
+  const delivered = yield* deliveredUserMessage(threadId, messageId);
+  return delivered === null
+    ? ({ author: "unknown" } satisfies CitedMessage)
+    : ({ author: "user", text: delivered.text, context: row.context } satisfies CitedMessage);
+});
+
 /**
  * The user-authored input message of the thread's current run, as the per-turn waiting line reads
  * it, or null. Agents may record the user's outcome of a waiting item only from this message.

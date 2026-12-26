@@ -7,7 +7,9 @@ import {
   GroupError,
   WS_METHODS,
   type EnvironmentId,
+  type GoalDecision,
   type GroupCommand,
+  type GroupId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
@@ -116,6 +118,50 @@ export const goalPhasesQuery = createEnvironmentGuardedRpcQueryAtomFamily(connec
   refreshTrigger: ({ environmentId, input }) =>
     goalPhasesVersionAtom(JSON.stringify([environmentId, input.goalId])),
 });
+
+const goalDecisionsVersionAtom = Atom.family((key: string) => {
+  const [environmentId, goalId] = JSON.parse(key) as [EnvironmentId, string];
+  return Atom.make((get) => {
+    const projection = AsyncResult.getOrElse(
+      get(groupProjectionQueryAtom(environmentId)),
+      () => null,
+    );
+    const decisions = projection?.groups.find(({ id }) => id === goalId)?.decisions ?? [];
+    return JSON.stringify(decisions.map(({ id, version }) => [id, version]));
+  });
+});
+
+/** What stands behind a goal's decisions that agents recorded as the user's. */
+const goalDecisionSourcesQuery = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "groups:goal-decision-sources",
+  tag: WS_METHODS.groupsGoalDecisionSources,
+  staleTimeMs: 0,
+  idleTtlMs: 0,
+  refreshTrigger: ({ environmentId, input }) =>
+    goalDecisionsVersionAtom(JSON.stringify([environmentId, input.goalId])),
+});
+
+/** What stands behind this version of a decision; null until read, or where nothing needs to. */
+export function useDecisionBasis(
+  goal: { readonly environmentId: EnvironmentId; readonly goalId: GroupId } | undefined,
+  { id, version, decidedBy, recordedBy }: GoalDecision,
+) {
+  const canRead = useAtomValue(
+    goalDecisionSourcesQuery.permissionAtom(goal?.environmentId ?? null),
+  );
+  const reported = decidedBy === "user" && recordedBy.kind !== "user";
+  const { data } = useEnvironmentQuery(
+    goal && canRead && reported
+      ? goalDecisionSourcesQuery({
+          environmentId: goal.environmentId,
+          input: { goalId: goal.goalId },
+        })
+      : null,
+  );
+  return (
+    data?.decisions.find((basis) => basis.decisionId === id && basis.version === version) ?? null
+  );
+}
 
 export const groupTicketStates = createEnvironmentGuardedRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "groups:ticket-states",

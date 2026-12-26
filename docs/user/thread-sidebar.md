@@ -539,7 +539,10 @@ thread. Open a phase to see each thread that worked on it, with its model, how i
 long it took and what it said. Below are the phase's pictures, changes and documents. When an agent reported no result, the phase shows its thread's title and the start of its
 last message, and claims nothing more. A thread counts for the time it was linked to the goal, and one that helps
 with several goals counts only by the turns that recorded something on this one. **You** marks your own
-answers and decisions. What an agent wrote down about you says **Reported by an agent**. The page starts
+answers and decisions. What an agent wrote down about you says **Reported by an agent**. When it named the
+message you wrote or the question you answered, the goal shows your own words beside its record, with a
+link to them. Compare the two to spot a wrong record. Otherwise the decision says that no message is named,
+or that the source isn't from you or can't be checked. Passages you quoted are left out. The page starts
 with the 20 newest phases, and a button under them reads earlier ones.
 
 A review or a test lists its findings. A finding is **Not fixed yet**, **Fixed** or **Left out on

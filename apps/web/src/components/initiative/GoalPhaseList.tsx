@@ -5,6 +5,7 @@ import type {
   GoalPhaseKind,
   ScopedThreadRef,
 } from "@weave/contracts";
+import { DECISION_WITHOUT_WORDS } from "@weave/client-runtime/goals";
 import { formatModelSlugName } from "@weave/shared/model";
 import {
   CheckIcon,
@@ -79,7 +80,7 @@ const TONE: Record<PhaseTone, { node: string; text: string }> = {
   quiet: { node: "bg-muted text-muted-foreground", text: "text-muted-foreground" },
 };
 
-const goalLinkClass =
+export const goalLinkClass =
   "cursor-pointer rounded-sm text-foreground underline decoration-border underline-offset-3 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 type Contributor = GoalPhase["contributors"][number];
@@ -611,11 +612,20 @@ function PhaseBody({
           <div className="max-w-[62ch] wrap-anywhere">
             <p className="text-xs text-muted-foreground">Reported by an agent</p>
             <p className="whitespace-pre-line">{answer.text}</p>
+            {answer.record && answer.record.source !== "yours" && (
+              <p>{DECISION_WITHOUT_WORDS[answer.record.source]}</p>
+            )}
           </div>
         ) : (
           <blockquote className="max-w-[62ch] border-s-3 border-warning ps-3 whitespace-pre-line wrap-anywhere">
             {answer.text}
           </blockquote>
+        )}
+        {!answer.reportedByAgent && answer.record && (
+          <div className="max-w-[62ch] wrap-anywhere">
+            <p className="text-xs text-muted-foreground">An agent recorded this as</p>
+            <p className="whitespace-pre-line">{answer.record.choice}</p>
+          </div>
         )}
         {answer.thread && (
           <p className="text-xs">

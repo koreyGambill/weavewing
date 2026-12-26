@@ -4,10 +4,13 @@ import {
   MAX_GOAL_DECISIONS,
   type EnvironmentId,
   type GoalDecision,
+  type GoalDecisionBasis,
   type GoalDecisionInput,
   type Group,
+  type GroupId,
   type ScopedThreadRef,
 } from "@weave/contracts";
+import { DECISION_WITHOUT_WORDS } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { useRouter } from "@tanstack/react-router";
 import { useState } from "react";
@@ -26,8 +29,9 @@ import { useSideToolPreferences } from "../SideToolFrame";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadLink } from "./GoalAssignments";
 import { recordGoalDecision } from "./GoalDecisions.logic";
+import { goalLinkClass } from "./GoalPhaseList";
 import { MessageRevealLink } from "./RecordingTurnLink";
-import { useGoalMutation } from "./state";
+import { useDecisionBasis, useGoalMutation } from "./state";
 
 const kinds = { product: "Product", design: "Design", engineering: "Engineering" };
 const attribution = { user: "User", agent: "Agent" };
@@ -97,7 +101,10 @@ function QuestionSourceLink({
 function DecisionSource({
   source,
   threads,
+  messageShown,
 }: {
+  /** The words above already link to the message. */
+  messageShown: boolean;
   source: NonNullable<GoalDecision["source"]>;
   threads: ThreadNames;
 }) {
@@ -116,7 +123,7 @@ function DecisionSource({
           <span aria-hidden>·</span>{" "}
         </>
       )}
-      {messageId && (
+      {messageId && !messageShown && (
         <>
           <MessageRevealLink
             thread={thread}
@@ -133,17 +140,51 @@ function DecisionSource({
   );
 }
 
+/** The user's own words behind a decision that an agent recorded as theirs, or that none are known. */
+function DecisionBasis({ basis }: { basis: GoalDecisionBasis }) {
+  if (basis.state !== "yours") return <p>{DECISION_WITHOUT_WORDS[basis.state]}</p>;
+  if (basis.words === null) return null;
+  const { question, text, thread, messageId } = basis.words;
+  return (
+    <figure className="space-y-1">
+      <figcaption className="text-muted-foreground">
+        Your words
+        {messageId && (
+          <>
+            {" · "}
+            <span className={goalLinkClass}>
+              <MessageRevealLink
+                thread={thread}
+                messageId={messageId}
+                tooltip="Shows the message in its thread"
+              >
+                Go to the message
+              </MessageRevealLink>
+            </span>
+          </>
+        )}
+      </figcaption>
+      {question && <p className="text-muted-foreground">{question}</p>}
+      <blockquote className="border-s-3 border-border ps-3 whitespace-pre-line">{text}</blockquote>
+    </figure>
+  );
+}
+
 export function GoalDecisionRecord({
   record,
   threads,
+  goal,
   relative = false,
 }: {
   record: GoalDecision;
+  /** Looks up what the decision rests on. Left out for a version that no longer holds. */
+  goal?: { environmentId: EnvironmentId; goalId: GroupId };
   threads: ThreadNames;
   /** Shows its age, as a timeline does, instead of the exact time. */
   relative?: boolean;
 }) {
   const utc = useSideToolPreferences((state) => state.utc);
+  const basis = useDecisionBasis(goal, record);
   const date = new Date(record.recordedAt);
   return (
     <div className="min-w-0 space-y-1 wrap-anywhere text-xs text-foreground">
@@ -169,6 +210,7 @@ export function GoalDecisionRecord({
         </Tooltip>
       </p>
       <p className="font-medium whitespace-pre-wrap">{record.choice}</p>
+      {basis && <DecisionBasis basis={basis} />}
       <dl className="space-y-1">
         {fields.map(
           ([key, label]) =>
@@ -204,7 +246,11 @@ export function GoalDecisionRecord({
           <div className="text-muted-foreground">
             <dt className="inline">Decision source · </dt>
             <dd className="inline">
-              <DecisionSource source={record.source} threads={threads} />
+              <DecisionSource
+                source={record.source}
+                threads={threads}
+                messageShown={basis?.words?.messageId === record.source.messageId}
+              />
             </dd>
           </div>
         )}
@@ -259,7 +305,12 @@ export function GoalDecisions({
         <ul className="divide-y divide-border empty:hidden">
           {records.map((record) => (
             <li key={record.id} className="space-y-1 py-2 wrap-anywhere">
-              <GoalDecisionRecord record={record} threads={threads} relative />
+              <GoalDecisionRecord
+                record={record}
+                threads={threads}
+                goal={{ environmentId, goalId: goal.id }}
+                relative
+              />
               {mutation.allowed && !draft && (
                 <div className="flex gap-1">
                   <Button
