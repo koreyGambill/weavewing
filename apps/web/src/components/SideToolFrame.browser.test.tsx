@@ -854,6 +854,61 @@ it("starts a link's sources again when the filter changes", async () => {
   ).toEqual(new Set([undefined]));
 });
 
+it("shows a link nobody named once, across the room of its missing title", async () => {
+  const thread = threadWithHistory("unnamed-link", 1);
+  const target = "https://example.test/build/guide";
+  using _search = answerRpc(WS_METHODS.linksSearch, () =>
+    Effect.succeed({
+      entries: [indexedEntry(thread.id, "guide", target, { kind: "web", label: target })],
+      nextCursor: null,
+      indexing: false,
+    }),
+  );
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread], { linksIndex: true });
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 340 }));
+  const link = panel.getByRole("link", { name: "example.test/build/guide" });
+  await expect.element(link).toHaveAttribute("href", target);
+  const row = link.element().closest("tr")!;
+  const cell = link.element().closest("td")!.getBoundingClientRect();
+  const state = row.querySelector('[data-column="state"]')!.getBoundingClientRect();
+  expect(row.textContent!.split("example.test")).toHaveLength(2);
+  expect(cell.width).toBeGreaterThan(340 * 0.45);
+  expect(state.left).toBeCloseTo(cell.right, 0);
+  // Whole, not cut to its two ends.
+  expect(link.element().querySelector("[data-overflow]")).toBeNull();
+
+  // Narrower, the scope tabs fold into a menu.
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 560 }));
+  await userEvent.click(panel.getByRole("tab", { name: "All threads" }));
+  const everyThread = panel.getByRole("table", { name: "Links in all threads" });
+  await vi.waitFor(() =>
+    expect(everyThread.getByRole("row").nth(1).element().textContent).toContain(thread.title),
+  );
+});
+
+it("gives a delegated thread without a role the room of its missing title", async () => {
+  const thread = threadWithHistory("delegating", 1);
+  const plain = { ...threadWithHistory("plain-child", 1), subagentOf: thread.id };
+  const reviewer = {
+    ...threadWithHistory("review-child", 1),
+    subagentOf: thread.id,
+    shell: { delegateRole: "review" as const, branch: "review-branch" },
+  };
+  using _marks = answerRpc(WS_METHODS.threadMarksGet, () => Effect.succeed([]));
+  const { stack } = await mountTools([thread, plain, reviewer]);
+  await using _app = stack;
+  const panel = await showIndexedLinks();
+  const cellOf = (title: string) =>
+    panel.getByRole("link", { name: title, exact: true }).element().closest("td")!;
+  await expect.element(panel.getByRole("link", { name: plain.title, exact: true })).toBeVisible();
+  expect(cellOf(plain.title).colSpan).toBe(2);
+  expect(cellOf(reviewer.title).colSpan).toBe(1);
+  expect(cellOf(reviewer.title).nextElementSibling!.textContent).toBe("review");
+});
+
 it("opens another thread's file through its source thread", async () => {
   const thread = threadWithHistory("indexed-files", 1);
   const source = threadWithHistory("file-source", 1);

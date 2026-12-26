@@ -808,6 +808,15 @@ function indexedLinkRow(
               getClientSettings().linkTileDestination,
             )
       : null;
+  // A link nobody named has only its address, which then stands alone.
+  const unnamed =
+    !file &&
+    !ticket &&
+    !annotation?.description &&
+    (annotation === undefined || annotation.name === entry.target);
+  const shownLabel = unnamed
+    ? label.replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, "")
+    : label;
   const link = file ? (
     <div className="flex min-w-0 items-center gap-1.5">
       <PierreEntryIcon
@@ -842,10 +851,10 @@ function indexedLinkRow(
     </span>
   ) : inWorkspace ? (
     <PullRequestToolLink href={entry.target} threadRef={threadRef}>
-      {label}
+      {shownLabel}
     </PullRequestToolLink>
   ) : (
-    <ExternalToolLink href={entry.target}>{label}</ExternalToolLink>
+    <ExternalToolLink href={entry.target}>{shownLabel}</ExternalToolLink>
   );
   const mentions = `${entry.occurrenceCount} ${entry.occurrenceCount === 1 ? "mention" : "mentions"}${
     entry.threadCount > 1 ? ` in ${entry.threadCount} threads` : ""
@@ -870,8 +879,16 @@ function indexedLinkRow(
     kind,
     service,
     label,
-    link,
-    title,
+    link:
+      unnamed && showThread ? (
+        <>
+          {link}
+          <div className="truncate text-muted-foreground">{source.threadTitle}</div>
+        </>
+      ) : (
+        link
+      ),
+    title: unnamed ? undefined : title,
     added: entry.lastSeenAt,
     state: context.canReadSources ? (
       <Button
