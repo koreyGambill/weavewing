@@ -20290,6 +20290,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // A running job keeps a finished child open, so settling is tried again once the last one is gone.
   // Some providers clear the job before they start the turn it wakes, which settling would cut off.
   const providerThreadsWithJobs = new Set<string>();
+  const pendingJobSettles = new Map<ThreadId, EventId>();
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-thread.updated" })
     .pipe(
@@ -20299,17 +20300,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !IdAllocator.isDelegatedTaskThread(event.threadId)
         )
           return false;
-        if ((event.payload.pendingBackgroundTasks ?? []).length === 0)
-          return providerThreadsWithJobs.delete(event.payload.id);
+        if ((event.payload.pendingBackgroundTasks ?? []).length === 0) {
+          if (!providerThreadsWithJobs.delete(event.payload.id)) return false;
+          pendingJobSettles.set(event.threadId, event.id);
+          return true;
+        }
         providerThreadsWithJobs.add(event.payload.id);
+        pendingJobSettles.delete(event.threadId);
         return false;
       }),
       Stream.runForEach(({ event }) =>
-        dispatchWithReceipt({
-          type: "thread.delegate.settle",
-          commandId: CommandId.make(`command:system:jobs-ended:${event.id}`),
-          threadId: event.threadId,
-          basis: "delivery",
+        Effect.suspend(() => {
+          if (pendingJobSettles.get(event.threadId) !== event.id) return Effect.void;
+          pendingJobSettles.delete(event.threadId);
+          return dispatchWithReceipt({
+            type: "thread.delegate.settle",
+            commandId: CommandId.make(`command:system:jobs-ended:${event.id}`),
+            threadId: event.threadId,
+            basis: "delivery",
+          }).pipe(Effect.asVoid);
         }).pipe(Effect.delay("30 seconds"), Effect.ignore({ log: true }), Effect.forkScoped),
       ),
       Effect.forkScoped,

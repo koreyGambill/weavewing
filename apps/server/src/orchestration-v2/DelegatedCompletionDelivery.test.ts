@@ -4859,16 +4859,16 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           ],
         });
       });
-      const command = Effect.fnUntraced(function* (running: boolean, awaited = true) {
+      const command = Effect.fnUntraced(function* (running: boolean, awaited = true, job = "gate") {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const now = yield* DateTime.now;
         const parent = yield* orchestrator.getThreadProjection(parentThreadId);
         yield* sink.write({
-          commandId: reconcileCommandId(`${name}-command-${running}`),
+          commandId: reconcileCommandId(`${name}-command-${job}-${running}`),
           events: [
             {
-              id: EventId.make(`event:${name}:command:${running}`),
+              id: EventId.make(`event:${name}:command:${job}:${running}`),
               type: "provider-thread.updated",
               threadId: childThreadId,
               driver,
@@ -4881,7 +4881,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                 pendingBackgroundTasks: running
                   ? [
                       {
-                        taskId: "gate",
+                        taskId: job,
                         kind: "command" as const,
                         ...(awaited ? { awaited } : {}),
                       },
@@ -4998,6 +4998,33 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           const shell = yield* orchestrator.getThreadShell(childThreadId);
           assert.equal(shell?.settledOverride, "settled");
         }),
+    );
+
+    it.effect("gives the last job its own grace period before settling a finished child", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const name = "delegated-task:successive-job-grace";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const turns = childTurns(name, parentThreadId, child.childThreadId);
+        const sequence = yield* sink.latestSequence();
+        yield* turns.command(true, false);
+        yield* turns.command(false);
+        yield* TestClock.adjust("20 seconds");
+        yield* turns.command(true, false, "second-job");
+        yield* turns.command(false, false, "second-job");
+        yield* TestClock.adjust("10 seconds");
+        assert.isNull((yield* orchestrator.getThreadShell(child.childThreadId))?.settledOverride);
+        yield* TestClock.adjust("20 seconds");
+        yield* sink.stream({ threadId: child.childThreadId, afterSequence: sequence }).pipe(
+          Stream.filter(({ event }) => event.type === "thread.settled"),
+          Stream.runHead,
+        );
+        assert.equal(
+          (yield* orchestrator.getThreadShell(child.childThreadId))?.settledOverride,
+          "settled",
+        );
+      }),
     );
 
     it.effect("keeps a finished child unsettled while a job it does not wait for still runs", () =>
