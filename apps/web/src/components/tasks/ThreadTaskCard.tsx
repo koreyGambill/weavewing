@@ -4,7 +4,7 @@ import { LIST_ITEM_NOTE_MAX_LENGTH, type ListItem, type ScopedThreadRef } from "
 import { type ReactNode, useRef, useState } from "react";
 
 import { threadTaskUpdate } from "../../state/threadQuestions";
-import { useLiveLinkStates } from "../../state/threadWorkspace";
+import { useLinkStates } from "../../state/threadWorkspace";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { threadTaskElementId } from "../questions/questionReveal";
@@ -68,7 +68,7 @@ export function ThreadTaskCard({
   // Where focus goes once the card changes shape under the button that was pressed.
   const focusNext = useRef<"line" | "card" | "reason" | null>(null);
   const [reason, setReason] = useState<string | null>(null);
-  const { states: linkStates } = useLiveLinkStates(threadRef, [task]);
+  const { stateOf } = useLinkStates(threadRef, [task]);
   const status = taskCardStatus(task, inComposer);
   const waiting = task.state === "open";
   const usable = canAct && !busy;
@@ -164,9 +164,7 @@ export function ThreadTaskCard({
   }
 
   const userDismissed = task.state === "dropped" && task.settledBy !== "agent";
-  const linkLabels = task.links.map(
-    (link) => linkStates.find((state) => state.target === link.target)?.label ?? link.target,
-  );
+  const linkLabels = task.links.map((link) => stateOf(link.target)?.label ?? link.target);
   const noteLabel = task.settledBy === "agent" ? "Agent's note" : "Your note";
 
   return (

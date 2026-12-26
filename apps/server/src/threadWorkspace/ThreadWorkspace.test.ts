@@ -30,6 +30,7 @@ import {
   type ThreadWorkspaceError,
   THREAD_FLAG_COPY_MAX_LENGTH,
   ThreadWorkspace as ThreadWorkspaceSchema,
+  type TicketData,
 } from "@weave/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
@@ -132,6 +133,7 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
   });
   let closed = false;
   let staleClosed = false;
+  const lastKnown = new Map<string, TicketData>();
   let laneStatus: OrchestrationV2Run["status"] = "running";
   const sends: ThreadManagement.ThreadManagementSendInput[] = [];
   const mirror = { waiting: [] as ReadonlyArray<WaitingItemSummary> };
@@ -183,18 +185,20 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
           : Effect.fail(new GroupError({ reason: "group-not-found" })),
     }),
     Layer.succeed(TicketTracker.TicketTracker, {
-      isClosed: () => Effect.succeed(closed),
-      get: (key, fresh) =>
+      isClosed: (key) => hooks.beforeTicket(key).pipe(Effect.map(() => closed)),
+      lastKnown: (key) => Effect.sync(() => lastKnown.get(key) ?? null),
+      get: (key) =>
         hooks.beforeTicket(key).pipe(
           Effect.map(() => {
-            if (fresh) staleClosed = false;
-            return {
+            const ticket = {
               key,
               title: "Sample ticket",
               stage: closed || staleClosed ? "closed" : "active",
               terminal: closed || staleClosed,
               url: "https://example.com/ticket",
             };
+            lastKnown.set(key, ticket);
+            return ticket;
           }),
         ),
     }),
@@ -884,8 +888,14 @@ it.effect("requires handed_off while a ticket is open and reads its live state",
       { by: "user" },
     );
     const listed = h.service.listRead({ threadId }).pipe(Effect.map(([entry]) => entry?.items[0]));
+    const saved = h.service.get({ threadId }).pipe(Effect.map(({ items }) => items[0]));
+    // Nothing was looked up yet, and the workspace does not go and ask.
+    expect((yield* saved)?.linkStates).toBeUndefined();
     expect((yield* listed)?.linkStates?.[0]?.state).toBe("open");
+    const remembered = [{ target: "BW-1", state: "open", label: "active", title: "Sample ticket" }];
+    expect((yield* saved)?.linkStates).toMatchObject(remembered);
     h.closeTicket();
+    expect((yield* saved)?.linkStates).toMatchObject(remembered);
     expect(yield* listed).toMatchObject({
       state: "handed_off",
       linkStates: [{ state: "closed", title: "Sample ticket" }],

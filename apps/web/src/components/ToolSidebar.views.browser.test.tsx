@@ -603,7 +603,13 @@ it("says linked tickets could not be checked when only the saved todos load", as
 });
 
 it("lists a thread's tickets in Library while the tracker is still being asked about them", async () => {
-  const thread = threadWithHistory("library-links-pending", 1);
+  const history = threadWithHistory("library-links-pending", 1);
+  const thread = {
+    ...history,
+    items: history.items.map((item) =>
+      item.type === "assistant_message" ? { ...item, text: "BW-77 is related." } : item,
+    ),
+  };
   const release = Deferred.makeUnsafe<void>();
   using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
     Effect.succeed({
@@ -632,7 +638,11 @@ it("lists a thread's tickets in Library while the tracker is still being asked a
   await act(() => useThreadContextSidebarStore.getState().show("links"));
   const library = screen.getByRole("region", { name: "Library", exact: true });
   await expect.element(library.getByText("BW-1", { exact: true })).toBeVisible();
-  await expect.element(library.getByText("Checking…")).toBeVisible();
+  await expect.element(library.getByText("BW-77", { exact: true })).toBeVisible();
+  // Only the checklist's own ticket is looked up; a mentioned one never gets a state.
+  const row = (key: string) => library.getByRole("row", { name: new RegExp(`^${key}\\b`) });
+  await expect.element(row("BW-1").getByText("Checking…")).toBeVisible();
+  await expect.element(row("BW-77").getByText("Unavailable")).toBeVisible();
   Deferred.doneUnsafe(release, Effect.void);
   await expect.element(library.getByText("Shipped")).toBeVisible();
   await expect.element(library.getByText("Sample ticket")).toBeVisible();

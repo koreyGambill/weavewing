@@ -658,9 +658,9 @@ const filedCount = (
       item.owner === "you" &&
       before.items.find((entry) => entry.id === item.id)?.owner !== "you",
   ).length;
-/** The tickets a list write has looked up, and the workspace it read before it did. */
+/** Whether each ticket a list write has looked up is closed, and the workspace it read before. */
 interface CheckedTickets {
-  readonly found: ReadonlyMap<string, TicketData | null>;
+  readonly closed: ReadonlyMap<string, boolean | null>;
   readonly before?: Workspace;
 }
 /** A list write reached tickets it has not looked up yet; nothing was saved. */
@@ -1032,27 +1032,24 @@ const make = Effect.gen(function* () {
     );
     return yield* submittedAnswers(yield* write(workspace));
   });
-  const enrich = Effect.fn("ThreadWorkspace.enrich")(function* (
-    workspace: Workspace,
-    ticketOf: (key: string) => Effect.Effect<TicketData | null> = tracker.get,
-  ) {
+  const ticketState = (link: ListItem["links"][number], ticket: TicketData | null) => ({
+    ...link,
+    state:
+      ticket === null
+        ? ("unknown" as const)
+        : ticket.terminal === true
+          ? ("closed" as const)
+          : ("open" as const),
+    label: ticket?.stage ?? "Unavailable",
+    ...(ticket ? { url: ticket.url, title: ticket.title } : {}),
+  });
+  const enrich = Effect.fn("ThreadWorkspace.enrich")(function* (workspace: Workspace) {
     const items = yield* Effect.forEach(workspace.items, (item) =>
       Effect.gen(function* () {
         const linkStates = yield* Effect.forEach(item.links, (link) =>
           Effect.gen(function* () {
             if (link.type === "ticket") {
-              const ticket = yield* ticketOf(link.target);
-              return {
-                ...link,
-                state:
-                  ticket === null
-                    ? ("unknown" as const)
-                    : ticket.terminal === true
-                      ? ("closed" as const)
-                      : ("open" as const),
-                label: ticket?.stage ?? "Unavailable",
-                ...(ticket ? { url: ticket.url, title: ticket.title } : {}),
-              };
+              return ticketState(link, yield* tracker.get(link.target));
             }
             if (link.type === "thread") {
               const lane = yield* orchestrator
@@ -1118,15 +1115,22 @@ const make = Effect.gen(function* () {
     );
     const unchecked = newlyDone.flatMap((item) =>
       item.links.flatMap((link) =>
-        link.type === "ticket" && !tickets.found.has(link.target) ? [link.target] : [],
+        link.type === "ticket" && !tickets.closed.has(link.target) ? [link.target] : [],
       ),
     );
     if (unchecked.length > 0)
       return yield* new TicketsUnchecked({ keys: [...new Set(unchecked)], before: current });
-    const live = yield* enrich({ ...next, items: newlyDone }, (key) =>
-      Effect.succeed(tickets.found.get(key) ?? null),
+    const openTicket = newlyDone.some((item) =>
+      item.links.some((link) => link.type === "ticket" && tickets.closed.get(link.target) !== true),
     );
-    if (live.items.some(listItemNeedsHandoff))
+    const lanes = yield* enrich({
+      ...next,
+      items: newlyDone.map((item) => ({
+        ...item,
+        links: item.links.filter((link) => link.type === "thread"),
+      })),
+    });
+    if (openTicket || lanes.items.some(listItemNeedsHandoff))
       return yield* invalid(
         "An open or unavailable ticket or lane cannot be done. Use handed_off.",
       );
@@ -1148,17 +1152,16 @@ const make = Effect.gen(function* () {
             TicketsUnchecked: ({ keys, before }) =>
               Effect.forEach(
                 keys,
-                (key) =>
-                  tracker.get(key, true).pipe(Effect.map((ticket) => [key, ticket] as const)),
+                (key) => tracker.isClosed(key).pipe(Effect.map((closed) => [key, closed] as const)),
                 { concurrency: 2 },
               ).pipe(
-                Effect.flatMap((found) =>
-                  run({ found: new Map([...tickets.found, ...found]), before }),
+                Effect.flatMap((closed) =>
+                  run({ closed: new Map([...tickets.closed, ...closed]), before }),
                 ),
               ),
           }),
         );
-      return run({ found: new Map() });
+      return run({ closed: new Map() });
     };
   // The message an agent relayed a task's outcome from, named only when it is the one user message
   // since the task was filed; a late relay could otherwise point at a later, unrelated message.
@@ -1448,11 +1451,32 @@ const make = Effect.gen(function* () {
     const sentNotes = questionSentNotes(records.messages, records.runs, records.accepted);
     return { ...workspace, sentNotes, ...freshness };
   }, lock.withPermit);
-  // Items come as saved. Their live link states wait on the ticket tracker, so only `listRead`
-  // looks them up, and a slow tracker holds back no question or artifact.
+  // Clients that do not ask `listRead` for live link states show what this server last learned.
+  const withKnownTickets = Effect.fn("ThreadWorkspace.withKnownTickets")(function* (
+    workspace: Workspace,
+  ) {
+    const items = yield* Effect.forEach(workspace.items, (item) =>
+      Effect.forEach(
+        item.links.filter((link) => link.type === "ticket"),
+        (link) =>
+          tracker
+            .lastKnown(link.target)
+            .pipe(Effect.map((ticket) => (ticket === null ? [] : [ticketState(link, ticket)]))),
+      ).pipe(
+        Effect.map((states) => {
+          const linkStates = states.flat();
+          return linkStates.length === 0 ? item : { ...item, linkStates };
+        }),
+      ),
+    );
+    return { ...workspace, items };
+  });
+  // Live link states wait on the ticket tracker, so only `listRead` looks them up, and a slow
+  // tracker holds back no question or artifact.
   const get = Effect.fn("ThreadWorkspace.get")(function* (input: ThreadWorkspaceGetInput) {
     yield* requireThread(input.threadId);
-    if (input.briefOnly !== true) return withoutCopies(yield* snapshot(input));
+    if (input.briefOnly !== true)
+      return withoutCopies(yield* withKnownTickets(yield* snapshot(input)));
     // Files are replaced atomically, so a read-only load sees one whole saved revision.
     const stored = yield* load(input.threadId, "read_only");
     return withoutCopies({ ...stored, ...(yield* briefFreshness(stored, input)) });

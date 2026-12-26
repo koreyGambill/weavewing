@@ -399,8 +399,9 @@ export const ThreadWorkspaceGetInput = Schema.Struct({
   includeBriefSource: Schema.optionalKey(Schema.Boolean),
   /**
    * Reads the brief and its freshness without waiting on other workspace reads or writes. Every
-   * other field is returned as saved, so questions carry no sent notes. Items carry no live link
-   * states either way; servers before this one added them to a full read.
+   * other field is returned as saved, so questions carry no sent notes. A full read adds
+   * the link states of tickets this server remembers, which can be out of date; `threadWorkspace.listRead`
+   * looks them up.
    */
   briefOnly: Schema.optionalKey(Schema.Boolean),
 });

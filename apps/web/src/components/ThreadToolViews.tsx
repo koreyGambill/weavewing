@@ -78,7 +78,7 @@ import {
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
 import { threadMarksGet } from "../state/threadMarks";
-import { threadWorkspaceGet, useLiveLinkStates } from "../state/threadWorkspace";
+import { threadWorkspaceGet, useLinkStates } from "../state/threadWorkspace";
 import { useXwingEnvironmentsSupport } from "../state/xwingEnvironments";
 import { talkedWithThreads, withDelegates } from "../threadContextSidebar";
 import { useThreadContextSidebarStore } from "../threadContextSidebarStore";
@@ -337,7 +337,7 @@ export function useThreadLinkRows(
         })
       : null,
   );
-  const liveLinks = useLiveLinkStates(threadRef, workspace.data?.items ?? []);
+  const linkStates = useLinkStates(threadRef, workspace.data?.items ?? []);
   const project = useProject(
     shell ? { environmentId: threadRef.environmentId, projectId: shell.projectId } : null,
   );
@@ -472,9 +472,7 @@ export function useThreadLinkRows(
   }
   const linkRows: LinkRow[] = [
     ...tickets.map(({ key: ticket, mentionedAt }): LinkRow => {
-      const state = liveLinks.states.find(
-        (link) => link.type === "ticket" && link.target === ticket,
-      );
+      const state = linkStates.stateOf(ticket);
       const url = state?.url;
       return {
         key: `ticket:${ticket}`,
@@ -497,7 +495,7 @@ export function useThreadLinkRows(
               state?.state === "closed" ? "success" : state?.state === "open" ? "info" : "outline"
             }
           >
-            {state?.label ?? (liveLinks.checking ? "Checking…" : "Unavailable")}
+            {state?.label ?? (linkStates.checking(ticket) ? "Checking…" : "Unavailable")}
           </Badge>
         ),
         search: [state?.title, state?.label, state?.url],

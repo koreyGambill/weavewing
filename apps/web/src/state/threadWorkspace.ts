@@ -5,12 +5,11 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@weave/contracts";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import type { AtomRegistry } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
-  queryUpdatedAt,
 } from "@weave/client-runtime/state/runtime";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useEnvironmentQuery } from "./query";
@@ -33,35 +32,32 @@ export const threadListSavedRead = createEnvironmentRpcQueryAtomFamily(connectio
   tag: WS_METHODS.threadListRead,
   ...queryOptions,
 });
-/** The list with its links' live states, read again after each read of the workspace. */
-const threadLinkStatesRead = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
-  label: "list:read-link-states",
-  tag: WS_METHODS.threadListRead,
-  refreshTrigger: ({ environmentId, input: { threadId } }) =>
-    threadId === undefined
-      ? undefined
-      : Atom.map(threadWorkspaceGet({ environmentId, input: { threadId } }), queryUpdatedAt),
-  ...queryOptions,
-});
 /**
- * The live states of the links on `items`, which the workspace is shown without: the ticket tracker
- * answers for them and can be slow. Reads nothing while no item links anything.
+ * The states of the links on `items`, from the live list the Checklist polls. The workspace carries
+ * only what the server remembers of a ticket, which stands in until the live answer. Reads nothing
+ * while no item links anything.
  */
-export function useLiveLinkStates(
+export function useLinkStates(
   threadRef: ScopedThreadRef,
-  items: ReadonlyArray<Pick<ListItem, "links">>,
+  items: ReadonlyArray<Pick<ListItem, "links" | "linkStates">>,
 ) {
   const query = useEnvironmentQuery(
     items.some((item) => item.links.length > 0)
-      ? threadLinkStatesRead({
+      ? threadListRead({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId, all: true },
         })
       : null,
   );
+  const live = query.data?.[0]?.items ?? [];
+  const states = [...live, ...items].flatMap((item) => item.linkStates ?? []);
   return {
-    states: query.data?.[0]?.items.flatMap((item) => item.linkStates ?? []) ?? [],
-    checking: query.isPending && query.data === null,
+    stateOf: (target: string) => states.find((state) => state.target === target),
+    /** Whether a lookup of this link is still to answer; one no item links is never looked up. */
+    checking: (target: string) =>
+      query.error === null &&
+      items.some((item) => item.links.some((link) => link.target === target)) &&
+      !states.some((state) => state.target === target),
   };
 }
 /**
