@@ -139,6 +139,7 @@ const threadsFor = (
               });
         }),
       ),
+    hasReceipt: () => Effect.succeed(false),
     dispatch: (command) =>
       Effect.gen(function* () {
         if (world.crashAfterReplyCommit !== undefined) {

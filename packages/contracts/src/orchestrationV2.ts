@@ -3911,6 +3911,8 @@ export const OrchestrationV2MessageDispatchCommand = Schema.Struct({
   /** Skip this scheduled check-in unless the main thread is idle with at most one worker. */
   idleCheckin: Schema.optional(Schema.Boolean),
   advisoryOnly: Schema.optional(Schema.Boolean),
+  /** Refuse the message when the thread is archived or deleted by the time it is recorded. */
+  onlyIfOpen: Schema.optional(Schema.Boolean),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /** Start a new provider session without the thread's earlier context. Never steers. */
@@ -5950,6 +5952,8 @@ export const OrchestrationV2AskThreadsInput = Schema.Struct({
   text: TrimmedNonEmptyString,
   /** Made once per message, so a second try reaches only the threads that did not get it. */
   requestId: Schema.String.check(Schema.isPattern(/^[\w-]{1,64}$/)),
+  /** The app the user wrote it in; `web` when left out. */
+  creationSource: Schema.optional(Schema.Literals(["web", "mobile"])),
 });
 export type OrchestrationV2AskThreadsInput = typeof OrchestrationV2AskThreadsInput.Type;
 

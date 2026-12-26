@@ -164,6 +164,7 @@ export function withCreationProvenance(
         replyThreadId: _replyThreadId,
         idleCheckin: _idleCheckin,
         advisoryOnly: _advisoryOnly,
+        onlyIfOpen: _onlyIfOpen,
         ...rest
       } = command;
       return { ...rest, ...messageAuthor(command.origin, provenance) };

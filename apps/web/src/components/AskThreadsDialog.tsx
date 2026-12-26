@@ -109,6 +109,7 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
         threadIds: recipients.map((thread) => thread.id),
         text: text.trim(),
         requestId,
+        creationSource: "web",
       },
     });
     setSending(false);

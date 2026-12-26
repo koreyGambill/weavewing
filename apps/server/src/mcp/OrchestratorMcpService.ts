@@ -3302,7 +3302,8 @@ const make = Effect.gen(function* () {
         commandId: stableCommandId({
           scope,
           requestKey: key,
-          operation: "thread-send",
+          // Apart from single sends, whose caller may choose any key.
+          operation: collectedMessageId === undefined ? "thread-send" : "thread-ask",
         }),
         threadId: input.threadId,
         ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
@@ -5796,7 +5797,7 @@ const make = Effect.gen(function* () {
       const sendAt = (threadId: ThreadId) =>
         sendToOne(
           scope,
-          { ...single, threadId, clientRequestId: `${key}:${threadId}` },
+          { ...single, threadId, clientRequestId: `${encodeURIComponent(key)}:${threadId}` },
           ThreadReplies.collectedMessageId(collection, threadId),
         ).pipe(
           // Whole, so what is stored when the caller goes away is what gets followed.

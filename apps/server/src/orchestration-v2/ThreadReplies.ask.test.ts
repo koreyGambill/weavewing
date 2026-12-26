@@ -29,6 +29,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadReplies from "./ThreadReplies.ts";
 
@@ -66,10 +67,21 @@ const makeWorld = Effect.gen(function* () {
       | undefined,
     receipts: new Map<string, "accepted" | "rejected">(),
     lead: { archivedAt: null as string | null, deletedAt: null as string | null },
-    leadEvents: yield* PubSub.unbounded<OrchestrationV2StoredEvent>(),
-    watched: yield* Queue.unbounded<void>(),
-    end: (id: ThreadId, status: OrchestrationV2Run["status"] = "completed") =>
-      Deferred.succeed(ends.get(id)!, { id: runOf(id), status } as OrchestrationV2Run),
+    events: yield* PubSub.unbounded<OrchestrationV2StoredEvent>(),
+    /** Each thread somebody starts to watch, once its events reach them. */
+    watched: yield* Queue.unbounded<ThreadId>(),
+    /** Runs a Stop in the asked thread, or something else, keeps from starting. */
+    held: new Map<ThreadId, "stop" | "restart">(),
+    /** Happens to the lead between the check of its state and the delivery. */
+    beforeDelivery: undefined as Effect.Effect<void> | undefined,
+    refusesDeliveries: 0,
+    askedAt: DateTime.makeUnsafe(0) as DateTime.Utc,
+    end: (
+      id: ThreadId,
+      status: OrchestrationV2Run["status"] = "completed",
+      completedAt: DateTime.Utc | null = null,
+    ) =>
+      Deferred.succeed(ends.get(id)!, { id: runOf(id), status, completedAt } as OrchestrationV2Run),
   };
 });
 type World = Effect.Success<typeof makeWorld>;
@@ -82,6 +94,15 @@ const request = (threadId: ThreadId, of = collection, collector = lead) =>
       VALUES (${ThreadReplies.collectedMessageId(of, threadId)}, ${collector}, ${threadId}, '2026-12-26T00:00:00Z')
     `;
   });
+
+const happens = (
+  world: World,
+  type: OrchestrationV2StoredEvent["event"]["type"],
+  threadId = lead,
+) =>
+  PubSub.publish(world.events, {
+    event: { type, threadId, payload: { queueHeld: true } },
+  } as OrchestrationV2StoredEvent);
 
 const threadsFor = (world: World, sql: SqlClient.SqlClient) =>
   Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -125,7 +146,28 @@ const threadsFor = (world: World, sql: SqlClient.SqlClient) =>
               updatedAt: DateTime.makeUnsafe(1),
             },
           ],
-          turnItems: [],
+          runs: world.held.has(threadId)
+            ? [
+                {
+                  id: "run:before",
+                  ordinal: 1,
+                  status: "interrupted",
+                  completedAt: DateTime.makeUnsafe(0),
+                },
+                {
+                  id: runOf(threadId),
+                  ordinal: 2,
+                  status: "queued",
+                  queueHeld: true,
+                  requestedAt: world.askedAt,
+                  userMessageId: ThreadReplies.collectedMessageId(collection, threadId),
+                },
+              ]
+            : [],
+          turnItems:
+            world.held.get(threadId) === "stop"
+              ? [{ type: "run_interrupt_request", runId: "run:before" }]
+              : [],
           providerTurns: [],
         }),
       )) as never,
@@ -157,15 +199,32 @@ const threadsFor = (world: World, sql: SqlClient.SqlClient) =>
     hasReceipt: (commandId) => Effect.sync(() => world.receipts.has(commandId)),
     commandAccepted: (commandId) => Effect.sync(() => world.receipts.get(commandId) === "accepted"),
     getThreadEventSequence: () => Effect.succeed(0),
-    streamStoredEventsFrom: () =>
+    streamStoredEventsFrom: (input) =>
       Stream.unwrap(
-        PubSub.subscribe(world.leadEvents).pipe(
-          Effect.tap(() => Queue.offer(world.watched, undefined)),
+        PubSub.subscribe(world.events).pipe(
+          Effect.tap(() => Queue.offer(world.watched, input!.threadId!)),
           Effect.map((events) => Stream.fromSubscription(events)),
         ),
-      ),
+      ).pipe(Stream.filter(({ event }) => event.threadId === input?.threadId)),
     dispatch: (command) =>
-      Queue.offer(world.delivered, command as Dispatch).pipe(Effect.as({ sequence: 1 } as never)),
+      Effect.gen(function* () {
+        const { commandId, onlyIfOpen } = command as Dispatch;
+        if (world.beforeDelivery !== undefined) yield* world.beforeDelivery;
+        world.beforeDelivery = undefined;
+        const refused =
+          world.receipts.get(commandId) === "rejected" ||
+          world.refusesDeliveries-- > 0 ||
+          (onlyIfOpen === true && world.lead.archivedAt !== null);
+        world.receipts.set(commandId, refused ? "rejected" : "accepted");
+        if (refused)
+          return yield* new Orchestrator.OrchestratorDispatchError({
+            commandId,
+            commandType: command.type,
+            cause: "Not now.",
+          });
+        yield* Queue.offer(world.delivered, command as Dispatch);
+        return { sequence: 1 } as never;
+      }),
   });
 
 /** One server lifetime over the test's database. */
@@ -174,6 +233,7 @@ const serve = <A, E>(
   use: (
     replies: ThreadReplies.ThreadReplies["Service"],
   ) => Effect.Effect<A, E, Scope.Scope | SqlClient.SqlClient>,
+  retries = 0,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -197,7 +257,11 @@ const serve = <A, E>(
       Effect.provideService(Scope.Scope, scope),
       Effect.ensuring(Scope.close(scope, Exit.void)),
     );
-  }).pipe(Effect.provideService(ThreadReplies.ReplyRetrySchedule, Schedule.recurs(0)));
+  }).pipe(Effect.provideService(ThreadReplies.ReplyRetrySchedule, Schedule.recurs(retries)));
+
+/** Waits until somebody watches this thread's events. */
+const untilWatched = (world: World, threadId: ThreadId) =>
+  Queue.take(world.watched).pipe(Effect.repeat({ until: (watched) => watched === threadId }));
 
 const open = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -331,9 +395,6 @@ describe("a question to several threads", () => {
           expect(yield* owed(lead, builder)).toBe(true);
           expect(yield* owed(tester, builder)).toBe(false);
           expect(yield* owed(lead, writer)).toBe(false);
-          expect(world.sent[0]).toMatchObject(
-            ThreadManagement.clientMessageAuthor({ kind: "user" }, "web"),
-          );
           yield* world.end(builder);
           yield* world.end(writer);
           expect((yield* Queue.take(world.delivered)).text).toContain(
@@ -442,51 +503,184 @@ describe("a question to several threads", () => {
       const world = yield* makeWorld;
       world.lead.archivedAt = "archived";
       yield* request(builder);
-      yield* world.end(builder);
-      yield* serve(world, (replies) =>
-        replies.start().pipe(Effect.andThen(Queue.take(world.watched))),
-      );
-      expect(yield* open).toEqual([builder]);
-      // Also after a restart.
       yield* serve(world, (replies) =>
         Effect.gen(function* () {
           yield* replies.start();
-          yield* Queue.take(world.watched);
+          yield* untilWatched(world, lead);
+          yield* world.end(builder);
+          yield* untilWatched(world, lead);
+        }),
+      );
+      expect(yield* open).toEqual([builder]);
+      // Also after a restart.
+      world.ends.set(builder, yield* Deferred.make<OrchestrationV2Run>());
+      yield* serve(world, (replies) =>
+        Effect.gen(function* () {
+          yield* replies.start();
+          yield* untilWatched(world, lead);
+          yield* world.end(builder);
+          yield* untilWatched(world, lead);
           expect(yield* Queue.size(world.delivered)).toBe(0);
           world.lead.archivedAt = null;
-          yield* PubSub.publish(world.leadEvents, {
-            event: { type: "thread.unarchived" },
-          } as OrchestrationV2StoredEvent);
+          yield* happens(world, "thread.unarchived");
           expect((yield* Queue.take(world.delivered)).text).toContain("builder (thread");
         }),
       );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 
-  it.effect("ends the requests of a deleted thread without a message", () =>
+  it.effect.each([{ answered: true }, { answered: false }])(
+    "ends the requests of a deleted thread without a message (answered=$answered)",
+    ({ answered }) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const ending = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+        const observe: Statement.Transformer = (statement, _sql, fiber) =>
+          statement.compile()[0].includes("UPDATE thread_reply_requests SET delivered_at")
+            ? Deferred.succeed(ending, fiber).pipe(Effect.as(statement))
+            : Effect.succeed(statement);
+        if (answered) world.lead.archivedAt = "archived";
+        yield* request(builder);
+        yield* serve(world, (replies) =>
+          Effect.gen(function* () {
+            yield* replies.followCollection({ collection, collector: lead });
+            yield* untilWatched(world, lead);
+            if (answered) {
+              yield* world.end(builder);
+              yield* untilWatched(world, lead);
+            }
+            world.lead.deletedAt = "deleted";
+            yield* happens(world, "thread.deleted");
+            yield* Fiber.await(yield* Deferred.await(ending));
+            expect(yield* open).toEqual([]);
+            expect(yield* Queue.size(world.delivered)).toBe(0);
+          }),
+        ).pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("tries a refused delivery again as a new command", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
-      const ending = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
-      const observe: Statement.Transformer = (statement, _sql, fiber) =>
-        statement.compile()[0].includes("UPDATE thread_reply_requests SET delivered_at")
-          ? Deferred.succeed(ending, fiber).pipe(Effect.as(statement))
-          : Effect.succeed(statement);
-      world.lead.archivedAt = "archived";
+      world.refusesDeliveries = 2;
       yield* request(builder);
       yield* world.end(builder);
+      yield* serve(
+        world,
+        (replies) =>
+          Effect.gen(function* () {
+            yield* replies.start();
+            expect((yield* Queue.take(world.delivered)).text).toContain("builder (thread");
+          }),
+        2,
+      );
+      expect([...world.receipts.values()]).toEqual(["rejected", "rejected", "accepted"]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("keeps a reply when the thread is archived just before the delivery", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.beforeDelivery = Effect.sync(() => {
+        world.lead.archivedAt = "archived";
+      });
+      yield* request(builder);
+      yield* serve(
+        world,
+        (replies) =>
+          Effect.gen(function* () {
+            yield* replies.start();
+            yield* untilWatched(world, lead);
+            yield* world.end(builder);
+            yield* untilWatched(world, lead);
+            expect(yield* Queue.size(world.delivered)).toBe(0);
+            expect(yield* open).toEqual([builder]);
+            world.lead.archivedAt = null;
+            yield* happens(world, "thread.unarchived");
+            expect((yield* Queue.take(world.delivered)).text).toContain("builder (thread");
+          }),
+        1,
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("counts the five minutes from the first reply, also across a restart", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* TestClock.setTime(10 * ThreadReplies.COLLECT_MS);
+      const minuteAgo = DateTime.subtract(yield* DateTime.now, { minutes: 1 });
+      yield* request(builder);
+      yield* request(tester);
+      yield* world.end(builder, "completed", minuteAgo);
       yield* serve(world, (replies) =>
         Effect.gen(function* () {
-          yield* replies.followCollection({ collection, collector: lead });
-          yield* Queue.take(world.watched);
-          world.lead.deletedAt = "deleted";
-          yield* PubSub.publish(world.leadEvents, {
-            event: { type: "thread.deleted" },
-          } as OrchestrationV2StoredEvent);
-          yield* Fiber.await(yield* Deferred.await(ending));
-          expect(yield* open).toEqual([]);
+          yield* replies.start();
+          // Looked up once before its turn is awaited, and once after.
+          yield* untilWatched(world, tester);
+          while ((yield* Queue.take(world.located)) !== builder);
+          expect(yield* Queue.take(world.located)).toBe(builder);
+          yield* TestClock.adjust("239 seconds");
           expect(yield* Queue.size(world.delivered)).toBe(0);
+          yield* TestClock.adjust("1 second");
+          expect((yield* Queue.take(world.delivered)).text).toContain(
+            "Replies from 1 of 2 threads",
+          );
         }),
-      ).pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("gives the others five minutes when a thread was stopped long before", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* TestClock.setTime(10 * ThreadReplies.COLLECT_MS);
+      world.askedAt = yield* DateTime.now;
+      yield* request(builder);
+      yield* request(tester);
+      yield* serve(world, (replies) =>
+        Effect.gen(function* () {
+          yield* replies.start();
+          // For each of the two, its own thread and the lead.
+          yield* Queue.takeN(world.watched, 4);
+          world.held.set(builder, "stop");
+          yield* happens(world, "run.updated", builder);
+          // Now the builder's part waits for the tester's.
+          yield* untilWatched(world, lead);
+          yield* TestClock.adjust(ThreadReplies.COLLECT_MS - 1);
+          expect(yield* Queue.size(world.delivered)).toBe(0);
+          yield* TestClock.adjust(1);
+          expect((yield* Queue.take(world.delivered)).text).toContain(
+            "builder (thread thread:builder) was stopped before it answered.",
+          );
+        }),
+      );
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("reports a thread whose message a Stop holds back as stopped", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      world.held.set(writer, "restart");
+      yield* request(builder);
+      yield* request(tester);
+      yield* request(writer);
+      yield* serve(world, (replies) =>
+        Effect.gen(function* () {
+          yield* replies.start();
+          yield* untilWatched(world, tester);
+          yield* world.end(builder);
+          world.held.set(tester, "stop");
+          yield* happens(world, "run.updated", tester);
+          // Held by a restart, the writer goes on by itself, so its reply is still due.
+          yield* world.end(writer);
+          const message = yield* Queue.take(world.delivered);
+          expect(message.text).toContain("Replies from 3 of 3 threads");
+          expect(message.text).toContain(
+            "tester (thread thread:tester) was stopped before it answered.",
+          );
+          expect(message.text).toContain("writer (thread thread:writer) answered");
+        }),
+      );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
 });

@@ -429,6 +429,7 @@ const makeLaptop = Effect.fn(function* (
           Effect.succeed({
             thread: liveThreadShell(threadId, { runtimeMode: "full-access" }),
           } as never),
+        hasReceipt: () => Effect.succeed(false),
         ...threadsHere,
       }),
     ),
@@ -498,6 +499,7 @@ const makeLaptop = Effect.fn(function* (
           Layer.provide(
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadRecords: origin.getThreadRecords,
+              hasReceipt: () => Effect.succeed(false),
               dispatch: (command) =>
                 origin.dispatch(command).pipe(Effect.tap(() => afterRecovered)),
             }),
@@ -586,6 +588,16 @@ it.effect("one send reaches several threads here and collects their answers", ()
       [builder, true],
       [tester, true],
     ]);
+    // A single send may use any key, also one that reads like a part of the question.
+    const collected = sends.map(({ commandId }) => commandId);
+    for (const clientRequestId of [`ask:${builder}`, `ask:${tester}`])
+      yield* a.call(sender, "weave_thread_send", {
+        threadId: builder,
+        message: "Something else.",
+        clientRequestId,
+      });
+    const single = sends.splice(2).map(({ commandId }) => commandId);
+    expect(new Set([...collected, ...single]).size).toBe(4);
     // What the commit of each message records.
     for (const send of sends)
       yield* a.sql`

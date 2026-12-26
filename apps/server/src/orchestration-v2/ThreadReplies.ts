@@ -3,6 +3,7 @@ import {
   numberedTurnOrigins,
   parseAssistantReactions,
 } from "@weave/shared/messageReactions";
+import { latestExecutedRun } from "@weave/shared/orchestrationV2ThreadError";
 import { senderParent } from "./senderParent.ts";
 import {
   CommandId,
@@ -52,6 +53,8 @@ const REPLY_TEXT_LIMIT = 8_000;
 const COLLECTED_TEXT_LIMIT = 40_000;
 /** How long the first reply to a question for several threads waits for the others. */
 export const COLLECT_MS = 5 * 60 * 1_000;
+/** How long an overdue reply still waits, so all that came in while the server was down go together. */
+const OVERDUE_MS = 5 * 1_000;
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 
 /** How a follower retries a failed read or delivery; tests step it by hand. */
@@ -134,7 +137,9 @@ export const collectedMessageId = (collection: string, target: ThreadId) =>
 const collectionOf = (messageId: MessageId) =>
   /^message:thread-ask:([^:]+:[^:]+):[^:]+$/.exec(messageId)?.[1];
 
-type Ended = { readonly run: OrchestrationV2Run } | { readonly gone: string };
+type Ended =
+  | { readonly run: OrchestrationV2Run }
+  | { readonly gone: string; readonly at?: DateTime.Utc | null | undefined };
 
 export const replyMessageId = (requestMessageId: MessageId) =>
   MessageId.make(`message:thread-reply:${requestMessageId}`);
@@ -163,9 +168,11 @@ const make = Effect.gen(function* () {
     const target = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
       messageIds: [request.messageId],
     });
-    if (target.thread.deletedAt !== null) return { gone: "was deleted before it replied" } as const;
+    if (target.thread.deletedAt !== null)
+      return { gone: "was deleted before it replied", at: target.thread.deletedAt } as const;
     const message = target.messages.find((candidate) => candidate.id === request.messageId);
-    if (message === undefined) return { gone: "never received the message" } as const;
+    if (message === undefined)
+      return { gone: "never received the message", at: undefined } as const;
     return {
       projectId: target.thread.projectId,
       runId: message.runId,
@@ -234,6 +241,15 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** `id`, or a new one for each time it was refused: a refused command keeps its receipt. */
+  const untriedCommandId = Effect.fn("ThreadReplies.untriedCommandId")(function* (id: string) {
+    for (let attempt = 1; ; attempt++) {
+      const commandId = CommandId.make(attempt === 1 ? id : `${id}:${attempt}`);
+      if (!(yield* threads.hasReceipt(commandId)) || (yield* threads.commandAccepted(commandId)))
+        return commandId;
+    }
+  });
+
   const deliver = Effect.fn("ThreadReplies.deliver")(function* (
     request: ThreadReplyRequest,
     ended: Ended,
@@ -279,7 +295,7 @@ const make = Effect.gen(function* () {
     });
     yield* threads.dispatch({
       type: "message.dispatch",
-      commandId: CommandId.make(`server:thread-reply:${request.messageId}`),
+      commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
       threadId: request.senderThreadId,
       messageId: replyMessageId(request.messageId),
       origin: {
@@ -328,7 +344,7 @@ const make = Effect.gen(function* () {
   const awaitEnd = Effect.fn("ThreadReplies.awaitEnd")(function* (request: ThreadReplyRequest) {
     while (true) {
       const located = yield* locate(request);
-      if (located.gone !== undefined) return { gone: located.gone };
+      if (located.gone !== undefined) return { gone: located.gone, at: located.at };
       const waited = yield* threads
         .waitForThread({
           projectId: located.projectId,
@@ -474,7 +490,9 @@ const make = Effect.gen(function* () {
     const first = batch[0]!.stored.messageId;
     yield* threads.dispatch({
       type: "message.dispatch",
-      commandId: CommandId.make(`server:thread-reply:${first}`),
+      commandId: yield* untriedCommandId(`server:thread-reply:${first}`),
+      // Archived since the check above, it is refused here and waits like any other.
+      onlyIfOpen: true,
       threadId: collector,
       messageId: replyMessageId(first),
       origin: { kind: "system", event: "collected replies" },
@@ -502,12 +520,16 @@ const make = Effect.gen(function* () {
     return "done" as const;
   }, collecting.withPermits(1));
 
-  /** Returns once the thread is out of the archive, or deleted. */
-  const awaitOpened = Effect.fn("ThreadReplies.awaitOpened")(function* (threadId: ThreadId) {
+  /** Returns once the thread is deleted, or `until` says it is open for a reply. */
+  const awaitDeleted = Effect.fn("ThreadReplies.awaitDeleted")(function* (
+    threadId: ThreadId,
+    until: "deleted" | "deleted or opened" = "deleted",
+  ) {
     while (true) {
       const afterSequence = yield* threads.getThreadEventSequence(threadId);
       const { thread } = yield* threads.getThreadRecords(threadId, []);
-      if (thread.archivedAt === null || thread.deletedAt !== null) return;
+      if (thread.deletedAt !== null) return;
+      if (until === "deleted or opened" && thread.archivedAt === null) return;
       yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
         Stream.filter(
           ({ event }) => event.type === "thread.unarchived" || event.type === "thread.deleted",
@@ -517,24 +539,77 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /**
-   * Follows one of several threads asked the same question. Its reply waits up to `COLLECT_MS` for
-   * the others, so they arrive together and a thread that never answers holds nobody up.
-   */
-  const collect = Effect.fn("ThreadReplies.collect")(function* (request: ThreadReplyRequest) {
-    ended.set(request.messageId, yield* awaitEnd(request));
-    let whole = true;
+  /** Returns once a Stop holds the message back, so nothing reads it unless someone resumes it. */
+  const awaitStopped = Effect.fn("ThreadReplies.awaitStopped")(function* (
+    request: ThreadReplyRequest,
+  ) {
+    const threadId = request.targetThreadId;
     while (true) {
-      const outcome = yield* passOn(request, whole).pipe(Effect.retry(retry));
-      if (outcome === "done") break;
-      if (outcome === "archived") yield* awaitOpened(request.senderThreadId);
-      else {
-        yield* Effect.sleep(COLLECT_MS);
-        whole = false;
-      }
+      const afterSequence = yield* threads.getThreadEventSequence(threadId);
+      const { runs, turnItems } = yield* threads.getThreadRecords(threadId, ["runs", "turnItems"], {
+        turnItemTypes: ["run_interrupt_request"],
+      });
+      const last = latestExecutedRun(runs);
+      const held = runs.find(
+        (run) =>
+          run.userMessageId === request.messageId &&
+          run.status === "queued" &&
+          run.queueHeld === true,
+      );
+      // A failure or a restart holds messages too, but lets them go again by itself.
+      if (held !== undefined && turnItems.some((item) => item.runId === last?.id))
+        return {
+          gone: "was stopped before it answered",
+          // The Stop can be older than the message.
+          at: DateTime.max(held.requestedAt, last?.completedAt ?? held.requestedAt),
+        } as const;
+      yield* threads
+        .streamStoredEventsFrom({ threadId, afterSequence, eventType: "run.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) => event.type === "run.updated" && event.payload.queueHeld === true,
+          ),
+          Stream.runHead,
+        );
     }
-    ended.delete(request.messageId);
   });
+
+  /**
+   * Follows one of several threads asked the same question. Its reply waits for the others up to
+   * `COLLECT_MS` after it was given, so they arrive together and nobody is held up for long.
+   */
+  const collect = Effect.fn("ThreadReplies.collect")(
+    function* (request: ThreadReplyRequest) {
+      const deleted = awaitDeleted(request.senderThreadId).pipe(Effect.as(undefined));
+      const end: Ended | undefined = yield* Effect.raceAllFirst([
+        awaitEnd(request),
+        awaitStopped(request),
+        deleted,
+      ]);
+      if (end === undefined) return yield* markDelivered(request);
+      ended.set(request.messageId, end);
+      const now = yield* DateTime.now;
+      const at = ("run" in end ? end.run.completedAt : end.at) ?? now;
+      const passedOnAt = DateTime.toEpochMillis(at) + COLLECT_MS;
+      let whole = true;
+      while (true) {
+        const outcome = yield* passOn(request, whole).pipe(Effect.retry(retry));
+        if (outcome === "done") return;
+        if (outcome === "archived")
+          yield* awaitDeleted(request.senderThreadId, "deleted or opened");
+        else {
+          const left = passedOnAt - DateTime.toEpochMillis(yield* DateTime.now);
+          yield* deleted.pipe(Effect.timeoutOption(Math.max(left, OVERDUE_MS)));
+          whole = false;
+        }
+      }
+    },
+    (effect, request) =>
+      Effect.ensuring(
+        effect,
+        Effect.sync(() => ended.delete(request.messageId)),
+      ),
+  );
 
   const remoteCall = <S extends Schema.Decoder<unknown>>(
     remote: RemoteRequest,
@@ -573,7 +648,7 @@ const make = Effect.gen(function* () {
       return yield* markDelivered(request);
     yield* threads.dispatch({
       type: "message.dispatch",
-      commandId: CommandId.make(`server:thread-reply:${request.messageId}`),
+      commandId: yield* untriedCommandId(`server:thread-reply:${request.messageId}`),
       threadId: request.senderThreadId,
       messageId: replyMessageId(request.messageId),
       origin: {
@@ -885,18 +960,10 @@ const make = Effect.gen(function* () {
         const shell = yield* threads.getThreadShell(threadId);
         if (shell === null || shell.deletedAt !== null) return false;
         const messageId = collectedMessageId(collection, threadId);
-        // A refused command keeps its receipt, so trying the thread again takes a new one.
-        let attempt = 1;
-        const commandId = () => CommandId.make(`command:${messageId}:${attempt}`);
-        while (
-          (yield* threads.hasReceipt(commandId())) &&
-          !(yield* threads.commandAccepted(commandId()))
-        )
-          attempt++;
         yield* threads.sendToThread({
-          ...ThreadManagement.clientMessageAuthor({ kind: "user" }, "web"),
+          ...ThreadManagement.clientMessageAuthor({ kind: "user" }, input.creationSource ?? "web"),
           projectId: shell.projectId,
-          commandId: commandId(),
+          commandId: yield* untriedCommandId(`command:${messageId}`),
           threadId,
           messageId,
           replyRequested: true,

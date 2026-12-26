@@ -474,7 +474,8 @@ delegated; the thread sends a later result itself.
 result says what became of each. If the first thread cannot take the message, nobody gets it.
 Their replies wait for each other for up to five minutes and arrive as one message; later ones
 follow in another. An asked thread answers with the last text of its turn: a send with `replyTo`
-is refused while its reply is due, because it would wake the asker separately. Replies for an
+is refused while its reply is due, because it would wake the asker separately. A thread
+stopped before it read the message counts as stopped, also if it is resumed later. Replies for an
 archived thread wait until it is opened again; deleting it ends them. The sender's own
 delegated children still report completion one by one.
 
