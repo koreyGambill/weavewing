@@ -4,6 +4,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { Dialog, DialogPopup, DialogHeader, DialogTitle } from "../ui/dialog";
 import { useTileResizeGesture } from "./useTileResizeGesture";
+import { LeaderKeySign } from "./LeaderKeySign";
+import { focusThreadDraft } from "../../lib/sideChatPane";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useTileLayoutMotion } from "./useTileLayoutMotion";
 import { bindTilePinch } from "./tilePinch";
 import {
@@ -1198,6 +1201,41 @@ export function ThreadTileWorkspace(props: {
         : after.focusedGroupId,
     );
   };
+  const offerConversationBack = (before: ThreadTileLayout) => {
+    const { threadRef } = props;
+    const { focusedGroupId, root } = currentLayout();
+    const choosing = getTileGroups(root).some(
+      (group) => group.id === focusedGroupId && isNewTab(group.activeTabId),
+    );
+    const newTab = shortcut("workspace.tile.newTab");
+    const areaKey = TILE_AREAS.find((area) => area.label === "Main chat")?.key;
+    const id = toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title: "Main chat closed",
+        ...(areaKey && choosing
+          ? { description: `To open it yourself, press ${areaKey.toUpperCase()}.` }
+          : newTab && areaKey
+            ? {
+                description: `To open it yourself, press ${newTab}, then ${areaKey.toUpperCase()}.`,
+              }
+            : {}),
+        actionProps: {
+          children: "Reopen",
+          onClick: () => {
+            toastManager.close(id);
+            useRightPanelStore
+              .getState()
+              .applyTileAction(threadRef, { type: "reopen-conversation", before });
+            focusThreadDraft(threadRef);
+          },
+        },
+        data: { threadRef },
+      }),
+    );
+  };
+  const leaderSignTile =
+    visibleGroups.find((group) => group.id === layout.focusedGroupId) ?? visibleGroups[0];
   const openNewTab = (groupId: string) => {
     apply({ type: "new-tab", groupId, tabId: newTabId(randomUUID()) });
     fillNewTab(groupId);
@@ -1514,7 +1552,11 @@ export function ThreadTileWorkspace(props: {
       },
       "workspace.tile.closeTab": () => {
         const group = currentGroup();
-        if (group) closeTab(group.activeTabId);
+        if (!group) return;
+        const before = currentLayout();
+        closeTab(group.activeTabId);
+        // One key after the leader is easily pressed by accident, and no single key undoes it.
+        if (group.activeTabId === CONVERSATION_TAB_ID) offerConversationBack(before);
       },
       "workspace.tile.closeAllTabs": () => {
         const group = currentGroup();
@@ -3412,6 +3454,15 @@ export function ThreadTileWorkspace(props: {
               })}
             </div>
           ))}
+          {leaderSignTile && (
+            <LeaderKeySign
+              rect={leaderSignTile.rect}
+              keybindings={props.panels.keybindings}
+              ownsKeys={() =>
+                ownsTileInput(rootRef.current, document.activeElement, props.overlay === true)
+              }
+            />
+          )}
           {gestureResize && (
             <div
               className="fixed inset-0 z-50 cursor-move touch-none select-none"
