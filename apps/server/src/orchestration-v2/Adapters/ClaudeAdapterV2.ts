@@ -5032,8 +5032,8 @@ const CLAUDE_MCP_ELICITATION_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   {
     decision: "acceptForSession",
     label: "Always allow this session",
-    allows: "Allows this app to ask for exactly this again without asking you.",
-    lasts: sessionGrantLasts(),
+    allows: "Approves the same message from this app again without asking you.",
+    lasts: sessionGrantLasts("this session closes"),
   },
   { decision: "accept", label: "Approve" },
 ];

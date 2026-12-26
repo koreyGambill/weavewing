@@ -235,7 +235,10 @@ export function ApprovalCard({
       ) : null}
       {answerable && discussNote === null
         ? approvalGrantNotes(approval).map(({ label, text }) => (
-            <p key={label} className="text-xs text-muted-foreground select-text wrap-anywhere">
+            <p
+              key={label}
+              className="max-h-40 overflow-auto text-xs text-muted-foreground select-text wrap-anywhere [scrollbar-width:thin]"
+            >
               <span className="font-medium">{label}:</span> {text}
             </p>
           ))

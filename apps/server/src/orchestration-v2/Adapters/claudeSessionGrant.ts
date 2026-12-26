@@ -1,11 +1,17 @@
 import type { PermissionUpdate } from "@anthropic-ai/claude-agent-sdk";
 
 const MAX_SHOWN = 300;
-const MAX_RULES = 4;
 
-/** Rule text can come from the command an agent wrote, so it is shown as one plain, bounded line. */
+/**
+ * Rule text can come from the command an agent wrote, so it is shown as one plain, bounded line
+ * that cannot close its own quotes or hide behind characters that draw nothing.
+ */
 const shown = (text: string) => {
-  const line = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+  const line = text
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\s]+/gu, " ")
+    .replace(/[“”„‟]/gu, '"')
+    .trim();
+  if (line === "") return "(invisible characters)";
   const characters = Array.from(line);
   return characters.length > MAX_SHOWN ? `${characters.slice(0, MAX_SHOWN - 1).join("")}…` : line;
 };
@@ -17,12 +23,24 @@ const FILE_TOOLS: Readonly<Record<string, { readonly every: string; readonly som
   Read: { every: "reading every file", some: "reading files that match" },
 };
 
+type Rule = { readonly toolName: string; readonly ruleContent?: string };
+
+const isShell = ({ toolName }: Rule) => toolName === "Bash" || toolName === "PowerShell";
+const coversEverything = ({ ruleContent }: Rule) =>
+  /^\s*$|^[\s:]*\*[\s:*]*$/u.test(ruleContent ?? "");
+
+/** Orders rules so that the widest is read first: every command, a whole tool, a pattern, one command. */
+function ruleWidth(rule: Rule): number {
+  if (coversEverything(rule)) return isShell(rule) ? 0 : 1;
+  return isShell(rule) && !rule.ruleContent?.includes("*") ? 3 : 2;
+}
+
 /** What one of Claude's allow rules covers, to follow "Allows". */
-function ruleScope(rule: { readonly toolName: string; readonly ruleContent?: string }): string {
+function ruleScope(rule: Rule): string {
   const { toolName } = rule;
   const content = rule.ruleContent?.trim() ?? "";
-  const everything = content === "" || content === "*" || content === ":*";
-  if (toolName === "Bash" || toolName === "PowerShell") {
+  const everything = coversEverything(rule);
+  if (isShell(rule)) {
     if (everything) return `every ${toolName === "Bash" ? "shell" : "PowerShell"} command`;
     const prefix = /^(.*?)(?::\*| \*)$/su.exec(content)?.[1];
     if (prefix !== undefined && !prefix.includes("*"))
@@ -46,7 +64,8 @@ function ruleScope(rule: { readonly toolName: string; readonly ruleContent?: str
 }
 
 const MODES: Readonly<Record<string, string>> = {
-  acceptEdits: "Claude then edits files without asking.",
+  acceptEdits:
+    "Claude then edits files and runs file commands such as rm and mv in its folders without asking.",
   auto: "An automatic review then decides instead of asking you.",
   bypassPermissions: "Claude then does everything without asking.",
   default: "Claude then asks as in its standard mode.",
@@ -59,12 +78,12 @@ const MODES: Readonly<Record<string, string>> = {
  * sent, and names any it cannot describe, so the card never promises less than is granted.
  */
 export function describeClaudeSessionGrant(updates: ReadonlyArray<PermissionUpdate>): string {
-  const scopes: string[] = [];
+  const rules: Rule[] = [];
   const sentences: string[] = [];
   let unknown = false;
   for (const update of updates) {
     if (update.type === "addRules" && update.behavior === "allow") {
-      scopes.push(...update.rules.map(ruleScope));
+      rules.push(...update.rules);
     } else if (update.type === "setMode") {
       sentences.push(
         Object.hasOwn(MODES, update.mode)
@@ -72,19 +91,15 @@ export function describeClaudeSessionGrant(updates: ReadonlyArray<PermissionUpda
           : `Switches Claude's permission mode to ${quoted(update.mode)}.`,
       );
     } else if (update.type === "addDirectories") {
+      if (update.directories.length === 0) continue;
       sentences.push(
         `Gives Claude access to ${update.directories.length === 1 ? "the folder" : "the folders"} ${update.directories.map(quoted).join(", ")}.`,
       );
     } else unknown = true;
   }
-  const unique = [...new Set(scopes)];
-  if (unique.length > 0) {
-    const listed = unique.slice(0, MAX_RULES);
-    const more = unique.length - listed.length;
-    sentences.unshift(
-      `Allows ${listed.join("; ")}${more > 0 ? `; and ${more} more ${more === 1 ? "rule" : "rules"}` : ""}.`,
-    );
-  }
+  const widestFirst = rules.toSorted((left, right) => ruleWidth(left) - ruleWidth(right));
+  const scopes = [...new Set(widestFirst.map(ruleScope))];
+  if (scopes.length > 0) sentences.unshift(`Allows ${scopes.join("; ")}.`);
   if (unknown) sentences.push("Makes other permission changes Claude suggests.");
-  return sentences.join(" ");
+  return sentences.join(" ") || "Allows what Claude suggests here, which it does not name.";
 }

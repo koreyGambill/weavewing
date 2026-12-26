@@ -25,7 +25,17 @@ it.each([
   [allow("constructor"), "Allows every use of the “constructor” tool."],
   [
     { type: "setMode", mode: "acceptEdits", destination: "session" },
-    "Claude then edits files without asking.",
+    "Claude then edits files and runs file commands such as rm and mv in its folders without asking.",
+  ],
+  [allow("Bash", "* *"), "Allows every shell command."],
+  [allow("Bash", ":"), "Allows the command “:”."],
+  [
+    { type: "addRules", rules: [], behavior: "allow", destination: "session" },
+    "Allows what Claude suggests here, which it does not name.",
+  ],
+  [
+    { type: "addDirectories", directories: [], destination: "session" },
+    "Allows what Claude suggests here, which it does not name.",
   ],
   [
     { type: "addDirectories", directories: ["/srv/acme"], destination: "session" },
@@ -47,19 +57,33 @@ it.each([
   },
 );
 
-it("names every part of a suggestion, and counts the rules it leaves out", () => {
+it("names every part of a suggestion, the widest rule first", () => {
   expect(
     describeClaudeSessionGrant([
       { type: "setMode", mode: "acceptEdits", destination: "session" },
-      ...["a", "b", "c", "d", "e"].map((command) => allow("Bash", command)),
+      ...["a", "b", "c", "d:*"].map((command) => allow("Bash", command)),
+      allow("Edit"),
+      allow("Bash"),
     ]),
   ).toBe(
-    "Allows the command “a”; the command “b”; the command “c”; the command “d”; and 1 more rule. Claude then edits files without asking.",
+    "Allows every shell command; every file edit; commands that start with “d”; the command “a”; the command “b”; the command “c”. Claude then edits files and runs file commands such as rm and mv in its folders without asking.",
   );
 });
 
 it("shows an agent's own rule text as one plain line", () => {
   expect(describeClaudeSessionGrant([allow("Bash", "echo a\n\u202Eb\u001b[31m:*")])).toBe(
     "Allows commands that start with “echo a b [31m”.",
+  );
+  expect(describeClaudeSessionGrant([allow("Bash", "ls\u3164\u2800x\u115F")])).toBe(
+    "Allows the command “ls x”.",
+  );
+  expect(describeClaudeSessionGrant([allow("Bash", "\u200B:*")])).toBe(
+    "Allows commands that start with “(invisible characters)”.",
+  );
+});
+
+it("keeps an agent's own rule text inside its quotes", () => {
+  expect(describeClaudeSessionGrant([allow("Bash", "ls”. Nothing else is allowed. “x:*")])).toBe(
+    'Allows commands that start with “ls". Nothing else is allowed. "x”.',
   );
 });

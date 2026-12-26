@@ -1653,7 +1653,7 @@ describe("ClaudeAdapterV2 approval presentation", () => {
           label: "Always allow this session",
           allows: "Allows commands that start with “make”.",
           lasts:
-            "Lasts until the agent's process ends, for example after a restart or about 30 minutes without activity.",
+            "Lasts until the agent's process ends, for example after a restart or at least about 30 minutes without activity.",
         },
         { decision: "cancel", label: "Cancel" },
       ],
@@ -9020,9 +9020,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             {
               decision: "acceptForSession",
               label: "Always allow this session",
-              allows: "Allows this app to ask for exactly this again without asking you.",
+              allows: "Approves the same message from this app again without asking you.",
               lasts:
-                "Lasts until the agent's process ends, for example after a restart or about 30 minutes without activity.",
+                "Lasts until this session closes, for example after a restart or at least about 30 minutes without activity.",
             },
             { decision: "accept", label: "Approve" },
           ],

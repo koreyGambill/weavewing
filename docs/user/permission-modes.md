@@ -34,9 +34,11 @@ ACP agents that can decline once offer **Discuss**.
 **Always allow this session** covers more than the one request. For Claude, Codex and Pi, the card says
 what it allows and when that ends. For Claude, it is the rule Claude suggests, or every use of the tool when it
 suggests none. For Codex, it is every command, or every file change, in that thread. The permission
-ends with the agent's process, for example after a restart or a longer pause. For other providers,
-the card says nothing where Weavewing doesn't know. Afterwards the request reads **Always allowed**
-in the conversation; hover it to see what it covers.
+ends with the agent's process, for example after a restart or a longer pause. Changing the thread's
+permissions ends Codex's sooner, but Codex may still repeat exactly what you allowed. Other ACP agents
+offer **Always allow** only when they support it, and decide themselves what it covers and for how long.
+Afterwards the request reads **Always allowed** in the conversation; hover or open it to see what it
+covers.
 
 Sending a message to steer or restart the agent declines the request it is waiting on, so Weavewing
 asks first. Choose **Send and decline**, **Queue message** to keep the request waiting and send when

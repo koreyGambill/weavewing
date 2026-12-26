@@ -2,10 +2,10 @@
 export const PROVIDER_SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /**
- * When a grant kept in the agent's process ends, for the approval card. `earlier` names what else
- * ends it, to follow "until".
+ * When a grant kept in the agent's process ends, for the approval card. `end` follows "until".
+ * Background work keeps an idle process longer, so the pause is a minimum.
  */
-export function sessionGrantLasts(earlier?: string): string {
+export function sessionGrantLasts(end = "the agent's process ends"): string {
   const minutes = Math.round(PROVIDER_SESSION_IDLE_TIMEOUT_MS / 60_000);
-  return `Lasts until ${earlier === undefined ? "" : `${earlier} or `}the agent's process ends, for example after a restart or about ${minutes} minutes without activity.`;
+  return `Lasts until ${end}, for example after a restart or at least about ${minutes} minutes without activity.`;
 }

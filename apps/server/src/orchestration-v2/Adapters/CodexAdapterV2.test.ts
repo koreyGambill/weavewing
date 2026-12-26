@@ -5039,12 +5039,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               (entry) => entry.type === "approval_request" && entry.requestId === request.id,
             );
           // Weavewing answers every later request of this kind, so the card must not promise less.
+          const grant =
+            item?.type === "approval_request"
+              ? item.options?.find((option) => option.decision === "acceptForSession")
+              : undefined;
           assert.equal(
-            item?.type === "approval_request" &&
-              item.options?.find((option) => option.decision === "acceptForSession")?.allows,
+            grant?.allows,
             kind === "command"
               ? "Allows every command and network request Codex asks about in this thread."
               : "Allows every file change Codex asks about in this thread.",
+          );
+          // Codex got acceptForSession too, and Weavewing cannot take that back.
+          assert.include(
+            grant?.lasts,
+            kind === "command"
+              ? "Codex may still repeat exactly the same command or network request without asking."
+              : "Codex may still change the same files again without asking.",
           );
           yield* harness.runtime.respondToRuntimeRequest({ requestId: request.id, decision });
         });

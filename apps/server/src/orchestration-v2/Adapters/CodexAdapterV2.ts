@@ -693,17 +693,19 @@ function codexApprovalDecision(decision: ProviderApprovalDecision) {
 
 type SessionApprovalKind = ProviderRequestKind | "computer-use";
 
-const CODEX_GRANT_LASTS = sessionGrantLasts("you change the thread's permissions");
+/** A permission change ends Weavewing's own allowance; what Codex remembers itself can outlast it. */
+const codexGrantLasts = (remembered: string) =>
+  `${sessionGrantLasts()} Changing the thread's permissions ends it sooner, but Codex may still ${remembered} without asking.`;
 
 /** What "Always allow this session" allows, by what sessionAllowance then stops asking about. */
 const CODEX_SESSION_GRANTS = {
   command: withSessionGrant({
     allows: "Allows every command and network request Codex asks about in this thread.",
-    lasts: CODEX_GRANT_LASTS,
+    lasts: codexGrantLasts("repeat exactly the same command or network request"),
   }),
   "file-change": withSessionGrant({
     allows: "Allows every file change Codex asks about in this thread.",
-    lasts: CODEX_GRANT_LASTS,
+    lasts: codexGrantLasts("change the same files again"),
   }),
   // Codex keeps this one itself, and does not say when it ends.
   permissions: withSessionGrant({ allows: "Allows the access asked for here in this thread." }),
@@ -6744,7 +6746,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ? withSessionGrant(
                       {
                         allows: "Allows Codex to control any app it permits in this thread.",
-                        lasts: CODEX_GRANT_LASTS,
+                        lasts: codexGrantLasts("control the same app"),
                       },
                       described.options,
                     )
