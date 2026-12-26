@@ -316,19 +316,21 @@ export const make = Effect.gen(function* () {
           acceptedAt: now,
           event: planned.success,
         };
-        const changesDefaults =
-          command.type === "project.create"
+        const defaults =
+          command.type !== "project.delete" &&
+          (command.type === "project.create"
             ? projectCreateHasDefaults(command)
-            : command.type === "project.meta.update" &&
-              (command.defaultModelSelection !== undefined ||
-                command.scripts !== undefined ||
-                command.defaultThreadEnvMode !== undefined ||
-                command.autoPull !== undefined);
-        const { receipt } = yield* changesDefaults
+            : command.defaultModelSelection !== undefined ||
+              command.scripts !== undefined ||
+              command.defaultThreadEnvMode !== undefined ||
+              command.autoPull !== undefined)
+            ? command
+            : undefined;
+        const { receipt } = yield* defaults !== undefined
           ? serverSettings.withProjectDefaultsWrite(
               projectId,
               command.commandId,
-              command,
+              defaults,
               (writeDefaults: Effect.Effect<void, ServerSettingsError>) =>
                 eventSink.commitProjectCommand({ ...accepted, writeDefaults }),
             )
