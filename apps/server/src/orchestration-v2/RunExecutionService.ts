@@ -1022,8 +1022,9 @@ export const layer: Layer.Layer<
       input: RunBaselineInput,
     ) {
       // Side chats share the parent's worktree; a snapshot would capture the parent's edits.
-      // Comment answerers have no tools, so they change nothing.
+      // Comment answerers and looks-only threads change nothing, and must not write to the repository.
       if (
+        input.appThread.looksOnly !== undefined ||
         input.appThread.lineage.sideChat === true ||
         input.appThread.lineage.commentAnswerer === true
       )

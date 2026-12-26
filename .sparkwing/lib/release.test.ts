@@ -270,7 +270,7 @@ esac
     const result = CP.spawnSync(process.execPath, [
       Path.join(import.meta.dirname, "release-mac.ts"),
       "--worktree", home, "--commit", "a".repeat(40), "--version", "0.1.0", "--run", "run-transfer",
-      "--evidence", Path.join(home, "evidence"), "--host", "probe-host",
+      "--evidence", Path.join(home, "evidence"), "--assets", Path.join(home, "stage/assets"), "--host", "probe-host",
     ], {
       env: { HOME: home, PATH: `${home}:${Path.dirname(process.execPath)}:/usr/bin:/bin`, ARCHIVE_STATE: archiveState },
       encoding: "utf8",
@@ -327,6 +327,22 @@ test("promotion checksums reject missing assets, duplicates and modified bytes",
   }
 });
 
+test("three-platform evidence retains manifests and hashes without packaged builds", async () => {
+  using root = FS.mkdtempDisposableSync(Path.join(OS.tmpdir(), "weavewing-retention-"));
+  const evidence = Path.join(root.path, "evidence");
+  const dir = Path.join(root.path, "stage");
+  FS.mkdirSync(dir);
+  const names = expectedAssets("0.1.0", Release.PLATFORMS);
+  for (const name of names) FS.writeFileSync(Path.join(dir, name), name);
+  await Release.recordReleaseInventory(dir, evidence, names);
+  assert.deepEqual(FS.readdirSync(evidence).sort(), ["artifacts.json", "assets"]);
+  assert.deepEqual(FS.readdirSync(Path.join(evidence, "assets")).sort(),
+    ["SHA256SUMS", "latest-linux.yml", "latest-mac.yml", "latest.yml", "release-metadata.json"]);
+  assert.deepEqual(JSON.parse(FS.readFileSync(Path.join(evidence, "artifacts.json"), "utf8")),
+    await Release.assetInventory(dir, [...names, "SHA256SUMS"]));
+  await verifyChecksums(dir, names, FS.readFileSync(Path.join(evidence, "assets/SHA256SUMS"), "utf8"));
+});
+
 test("promotion enforces channel CI policy and commit-bound checksums", async () => {
   const root = FS.mkdtempSync(Path.join(OS.tmpdir(), "weavewing-promote-"));
   try {
@@ -336,11 +352,15 @@ test("promotion enforces channel CI policy and commit-bound checksums", async ()
     FS.mkdirSync(downloaded);
     const sums = (bytes: string) => `${Crypto.createHash("sha256").update(bytes).digest("hex")}  app.zip\n`;
     FS.writeFileSync(Path.join(local, "release.json"), JSON.stringify({ repository: "koreyGambill/weavewing", tag: "weavewing-v1.0.0", target: "abc123", ci: "passed", draft: true }));
-    FS.writeFileSync(Path.join(local, "assets/app.zip"), "original");
-    FS.writeFileSync(Path.join(local, "assets/SHA256SUMS"), sums("original"));
+    FS.writeFileSync(Path.join(downloaded, "app.zip"), "original");
+    await Release.recordReleaseInventory(downloaded, local, ["app.zip"]);
+    assert.deepEqual(FS.readdirSync(Path.join(local, "assets")), ["SHA256SUMS"]);
     FS.writeFileSync(Path.join(downloaded, "app.zip"), "replaced");
     FS.writeFileSync(Path.join(downloaded, "SHA256SUMS"), sums("replaced"));
     await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123"), /Checksum|SHA256SUMS/);
+    FS.writeFileSync(Path.join(local, "assets/SHA256SUMS"), sums("replaced"));
+    await assert.rejects(Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123"), /inventory/);
+    FS.writeFileSync(Path.join(local, "assets/SHA256SUMS"), sums("original"));
     FS.writeFileSync(Path.join(downloaded, "app.zip"), "original");
     FS.writeFileSync(Path.join(downloaded, "SHA256SUMS"), sums("original"));
     await Release.verifyPromotionAssets(downloaded, ["app.zip"], local, "weavewing-v1.0.0", "abc123");
@@ -375,7 +395,9 @@ test("stable promotion with Apple signing configured needs a Developer ID receip
     const draft = async (name: string, bytes: string, signed: boolean, channel = "stable") => {
       const evidence = await macBuild(root, name, bytes, signed, "1.0.0");
       await Release.recordMacSigning(Path.join(evidence, "mac-proof.json"), Path.join(evidence, "assets"), "1.0.0", receipts);
-      FS.writeFileSync(Path.join(evidence, "assets/SHA256SUMS"), (await Release.assetInventory(Path.join(evidence, "assets"), names)).map((asset) => `${asset.sha256}  ${asset.name}\n`).join(""));
+      const inventory = await Release.assetInventory(Path.join(evidence, "assets"), names);
+      FS.writeFileSync(Path.join(evidence, "assets/SHA256SUMS"), inventory.map((asset) => `${asset.sha256}  ${asset.name}\n`).join(""));
+      FS.writeFileSync(Path.join(evidence, "artifacts.json"), JSON.stringify(await Release.assetInventory(Path.join(evidence, "assets"), [...names, "SHA256SUMS"])));
       FS.writeFileSync(Path.join(evidence, "release.json"), JSON.stringify({ repository: "koreyGambill/weavewing", tag: "weavewing-v1.0.0", target: "abc123", channel, ci: "passed", draft: true }));
       return evidence;
     };

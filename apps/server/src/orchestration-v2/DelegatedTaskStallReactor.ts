@@ -4,6 +4,7 @@ import {
   isProviderNativeSubagentThread,
   MessageId,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
   ProviderRequestKind,
   type RunId,
   type ThreadId,
@@ -29,6 +30,7 @@ import {
   stallText,
   taskLabel,
 } from "./delegatedTaskStall.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import { delegatedTaskIdForRun } from "./DelegatedTaskQuestionReactor.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -46,8 +48,8 @@ interface Watch {
   readonly runId: RunId | undefined;
   readonly stall: DelegatedTaskStall;
   /** What it waits to do, or what was recorded last, by kind only: the rest can hold secrets. */
-  readonly action: string;
-  readonly since: DateTime.Utc;
+  action: string;
+  since: DateTime.Utc;
   /** On the monotonic clock; infinite once handled. */
   dueAt: number;
   attempts: number;
@@ -71,6 +73,7 @@ export class DelegatedTaskStallReactor extends Context.Service<
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const commandOutput = yield* CommandOutputHub.CommandOutputHub;
   // In memory only: a server stop ends every turn and approval these describe.
   const watches = new Map<string, Watch>();
   /** Threads of a provider's own subagents, whose events are their helper's activity too. */
@@ -149,6 +152,37 @@ const make = Effect.gen(function* () {
       });
   });
 
+  /** What a stalled task's group holds back. A result counts as read once `task_status` has answered. */
+  const heldGroupText = Effect.fn("DelegatedTaskStallReactor.heldGroupText")(function* (
+    leadThreadId: ThreadId,
+    task: OrchestrationV2Subagent,
+  ) {
+    if (task.completionGroup === undefined || task.runId === null) return "";
+    const { subagents } = yield* projections.getThreadRecords(leadThreadId, ["subagents"], {
+      subagentRunIds: [task.runId],
+    });
+    const others = subagents.filter(
+      (other) =>
+        other.id !== task.id &&
+        other.origin === "app_owned" &&
+        other.completionGroup === task.completionGroup,
+    );
+    const running = others.some(({ status }) => isOrchestrationV2WorkActive(status));
+    const finished = others.filter(
+      ({ status, completionDelivery }) =>
+        !isOrchestrationV2WorkActive(status) && completionDelivery?.state === "pending",
+    );
+    if (!running && finished.length === 0) return "";
+    const names = finished.map((other) => `${taskLabel(other)} (taskId ${other.id})`.trim());
+    return [
+      " Its group reports only once all its tasks end.",
+      names.length === 0
+        ? ""
+        : ` Already finished: ${names.join(", ")}. Read each result now with task_status. Once it has answered, the group's report may leave that result out.`,
+      running ? " Results of the group's other tasks wait too once they finish." : "",
+    ].join("");
+  });
+
   const tell = Effect.fn("DelegatedTaskStallReactor.tell")(function* (key: string, watch: Watch) {
     watch.attempts += 1;
     const { stall } = watch;
@@ -176,15 +210,16 @@ const make = Effect.gen(function* () {
       lead.messages.some(({ id }) => id === messageId)
     )
       return;
+    const held = yield* heldGroupText(leadThreadId, task);
     const name = `Delegated task${taskLabel(task)}`;
-    const text = stallText({
+    const text = `${stallText({
       name,
       taskId,
       type: stall.type,
       threadId: watch.threadId,
       action: watch.action,
       since: `${DateTime.formatIso(watch.since).slice(11, 16)} UTC`,
-    });
+    })}${held}`;
     // Sending checks that the stall is still current, and so does the start of a queued message.
     yield* engine.dispatch({
       type: "message.dispatch",
@@ -206,12 +241,27 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** Live output is no event, so a silence that is due first asks when a command last printed. */
+  const heardPrinting = Effect.fnUntraced(function* (watch: Watch, now: number) {
+    if (watch.stall.type !== "silence") return;
+    const natives = [...nativeOwners.keys()].filter(
+      (id) => nativeOwners.get(id) === watch.threadId,
+    );
+    const at = yield* commandOutput.lastPrintedAt([watch.threadId, ...natives]);
+    if (at <= DateTime.toEpochMillis(watch.since)) return;
+    watch.since = DateTime.makeUnsafe(at);
+    watch.action = "command output";
+    const dueAt = now + SILENCE_MS - ((yield* Clock.currentTimeMillis) - at);
+    if (dueAt > now) watch.dueAt = dueAt;
+  });
+
   const tellDue = Effect.gen(function* () {
     const now = yield* monotonicMs;
     const due = [...watches].filter(([, watch]) => watch.dueAt <= now);
     for (const [, watch] of due) watch.dueAt = Infinity;
+    yield* Effect.forEach(due, ([, watch]) => heardPrinting(watch, now), { discard: true });
     yield* Effect.forEach(
-      due,
+      due.filter(([, watch]) => watch.dueAt === Infinity),
       ([key, watch]) =>
         slots.withPermit(tell(key, watch)).pipe(
           Effect.catchCause((cause) =>

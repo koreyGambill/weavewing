@@ -285,10 +285,21 @@ function OpenPrAnchor({ url }: { url: string }) {
 }
 
 /** Clicks `element`, returning whether the app prevented the click's default. */
-async function clickPrevented(element: Element, init: MouseEventInit = {}) {
+async function clickPrevented(element: Element, container: HTMLElement, init: MouseEventInit = {}) {
   const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+  let prevented: boolean | undefined;
+  // On React's root, so it runs after the app's handlers even when they stop the event. Left
+  // alone, the browser would open the link in a real tab.
+  container.addEventListener(
+    "click",
+    (click) => {
+      prevented = click.defaultPrevented;
+      click.preventDefault();
+    },
+    { once: true },
+  );
   await act(() => element.dispatchEvent(event));
-  return event.defaultPrevented;
+  return prevented;
 }
 
 it.each(["shiftKey", "altKey", "metaKey", "ctrlKey"])(
@@ -302,7 +313,7 @@ it.each(["shiftKey", "altKey", "metaKey", "ctrlKey"])(
       </AppAtomRegistryProvider>,
     );
     const link = screen.getByRole("link", { name: "Pull request" }).element();
-    expect(await clickPrevented(link, { [modifier]: true })).toBe(false);
+    expect(await clickPrevented(link, screen.container, { [modifier]: true })).toBe(false);
     expect(state.openLink).not.toHaveBeenCalled();
     expect(tileGroups().flatMap((group) => group.tabs)).not.toContain(pullRequestId);
   },
@@ -366,7 +377,8 @@ it("leaves a Work pull request link a web link with no thread open", async () =>
       </WorkPullRequestLink>
     </AppAtomRegistryProvider>,
   );
-  expect(await clickPrevented(screen.getByRole("link", { name: "#1" }).element())).toBe(false);
+  const link = screen.getByRole("link", { name: "#1" }).element();
+  expect(await clickPrevented(link, screen.container)).toBe(false);
   expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });
 

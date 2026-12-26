@@ -27,6 +27,7 @@ import {
 } from "./groups.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
@@ -676,6 +677,7 @@ const GroupWithoutAttachments = Group.mapFields(
     documentLinks: _links,
     documentLinkRevision: _revision,
     sourceCheckSnapshots: _snapshots,
+    keepChecking: _keepChecking,
     ...fields
   }) => fields,
 );
@@ -732,6 +734,11 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
   /** What is wanted and what is so far recorded, told apart in words. */
   standing: Schema.optionalKey(Schema.String),
   notes: Schema.optionalKey(Group.fields.notes),
+  /** One goal's newest ticket links, and how many older ones are left out. */
+  trackerLinks: Schema.optionalKey(
+    Schema.Array(GroupTrackerLinkInput.mapFields(Struct.omit(["id", "target"]))),
+  ),
+  trackerLinksLeftOut: Schema.optionalKey(NonNegativeInt),
   decisions: Group.fields.decisions,
   checks: Group.fields.checks,
   sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
@@ -818,6 +825,12 @@ export type OrchestratorMcpGoalReviewInput = typeof OrchestratorMcpGoalReviewInp
 export const OrchestratorMcpGoalReviewResult = Schema.Struct({ reviewId: GoalReviewId });
 export type OrchestratorMcpGoalReviewResult = typeof OrchestratorMcpGoalReviewResult.Type;
 
+/** Without an `id` the server makes one. */
+const AgentTrackerLink = Schema.Struct({
+  ...GroupTrackerLinkInput.fields,
+  id: Schema.optionalKey(GroupTrackerLinkInput.fields.id),
+});
+
 export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
   Schema.Struct({
     ...ThreadGroupUpdateFields,
@@ -853,7 +866,12 @@ export const OrchestratorMcpThreadGroupUpdateInput = Schema.Union([
     name: GoalName,
     purpose: Schema.optionalKey(Purpose),
     notes: Schema.optionalKey(GoalNotes),
-    trackerLink: Schema.optionalKey(GroupTrackerLinkInput),
+    trackerLink: Schema.optionalKey(AgentTrackerLink),
+  }),
+  Schema.Struct({
+    ...GroupUpdateFields,
+    action: Schema.Literal("link_ticket"),
+    trackerLink: AgentTrackerLink,
   }),
   Schema.Struct({
     ...GroupUpdateFields,
@@ -984,6 +1002,8 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   thread: OrchestratorMcpThreadDetail,
   recentRuns: Schema.Array(OrchestratorMcpThreadRun),
   items: Schema.Array(OrchestratorMcpThreadTimelineItem),
+  /** What Weavewing adds to a helper's report when it hands it to the lead. */
+  note: Schema.optional(Schema.String),
   nextPosition: Schema.NullOr(NonNegativeInt),
   hasMore: Schema.Boolean,
   /** null when nothing is older than the page. Missing from peers that only read forward. */
@@ -1031,6 +1051,8 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   reply: Schema.optional(Schema.Boolean),
   /** Why an `auto` send waits: the approval the user has not answered there. */
   waitingApproval: Schema.optional(Schema.String),
+  /** What a send that could have steered waits for instead. */
+  queuedUntil: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 

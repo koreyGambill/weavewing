@@ -51,6 +51,18 @@ export const readOnly = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect
     restore(Effect.provideService(effect, ReadOnly, restore)),
   );
 
+/** Set beside `ReadOnly`, so an inner `readOnly` keeps it. */
+const NeverWriter = Context.Reference<boolean>("@weave/shared/nodeSqliteClient/NeverWriter", {
+  defaultValue: () => false,
+});
+
+/**
+ * `readOnly` for work that must not be able to write. Without a reader connection, where `readOnly`
+ * falls back to the writer, its statements fail.
+ */
+export const strictlyReadOnly = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  readOnly(Effect.provideService(effect, NeverWriter, true));
+
 interface Acquired {
   readonly connection: "writer" | "reader";
   readonly lockWaitMs: number;
@@ -1014,6 +1026,12 @@ const make = Effect.fn("makeWithDatabase")(function* (
     lock: semaphore,
     connection,
   }));
+  const noReader = Effect.fail(
+    failedWith(
+      { message: "No read-only connection is available for a read-only call." },
+      "execute",
+    ),
+  );
   let activeWriter: ConnectionOwner | undefined;
   // Callers must run route uninterruptibly and pass `claimed` a finalizer that runs `release` once.
   // Waits use the caller's `restore`, not readOnly's, which may have been captured outside a mask.
@@ -1022,8 +1040,9 @@ const make = Effect.fn("makeWithDatabase")(function* (
     restore: typeof Effect.interruptible,
   ) =>
     Effect.withFiber((fiber): Effect.Effect<Target, SqlError> => {
+      const withoutReader = Context.get(fiber.context, NeverWriter) ? noReader : writer;
       if (readers.length === 0 || readerPool.unavailable || !Context.get(fiber.context, ReadOnly)) {
-        return writer;
+        return withoutReader;
       }
       const claim = Effect.andThen(
         restore(readerAdmission.take(1)),
@@ -1062,7 +1081,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
             Effect.provideService(reader.acquire, ReadOnly, restore),
             (readerConnection) =>
               readerConnection === undefined
-                ? writer
+                ? withoutReader
                 : Effect.succeed<Target>({
                     name: "reader",
                     lock: reader.lock,

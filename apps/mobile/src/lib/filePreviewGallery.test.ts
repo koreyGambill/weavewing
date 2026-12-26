@@ -25,7 +25,12 @@ describe("image preview groups", () => {
     "keeps one entry per image through upload and delivery (file: %s)",
     (fileBacked) => {
       const environmentId = EnvironmentId.make("test");
-      const context = { environmentId, threadId: ThreadId.make("thread"), workspaceRoot: null };
+      const context = {
+        environmentId,
+        mediaEnvironmentId: environmentId,
+        threadId: ThreadId.make("thread"),
+        workspaceRoot: null,
+      };
       const attachments: DraftComposerAttachment[] = ["a", "b"].map((id) => ({
         id,
         type: "image",

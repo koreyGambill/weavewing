@@ -304,6 +304,7 @@ it.effect("rejects a metadata-only response when the screenshot is saved", () =>
 const layerRecordingTools = (calls: Array<unknown>) => {
   const RecordingToolkit = Toolkit.make(
     OrchestratorToolkit.tools.delegate_task,
+    OrchestratorToolkit.tools.weave_thread_group_update,
     OrchestratorToolkit.tools.weave_thread_list,
     OrchestratorToolkit.tools.weave_thread_read,
     OrchestratorToolkit.tools.weave_thread_wait,
@@ -324,6 +325,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
     RecordingToolkit,
     McpToolAccess.toLayer(RecordingToolkit, {
       delegate_task: record,
+      weave_thread_group_update: record,
       weave_thread_list: record,
       weave_thread_read: record,
       weave_thread_wait: record,
@@ -701,6 +703,32 @@ it.effect("answers a pre-rename t3_ tool name as its weave_ tool", () => {
     expect(server.tools.map(({ tool }) => tool.name)).toContain("t3_thread_read");
     expect(McpHttpServer.isLegacyToolAlias("t3_thread_read")).toBe(true);
     expect(McpHttpServer.isLegacyToolAlias("weave_thread_read")).toBe(false);
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
+it.effect("refuses a goal argument its action would drop, naming the actions that take it", () => {
+  const calls: Array<unknown> = [];
+  const groupId = "22e6c2f0-3a86-4a6f-8f5f-0a4c7a1c2b10";
+  const trackerLink = { id: groupId, tracker: "bitwing", target: "ticket", key: "BW-1" };
+  const update = (input: Record<string, unknown>) =>
+    callTool("weave_thread_group_update", { groupId, ...input });
+  const created = { action: "create_goal", initiativeId: groupId, name: "Refunds" };
+  return Effect.gen(function* () {
+    const linked = yield* Effect.flip(update({ action: "add", trackerLink }));
+    const started = yield* Effect.flip(update({ ...created, status: "active", reason: "Now" }));
+    expect(calls).toEqual([]);
+    expect(linked.message).toContain(
+      'Nothing was changed. "add" does not take "trackerLink"; use it with create_goal or link_ticket.',
+    );
+    expect(started.message).toContain('does not take "status"; use it with set_status.');
+    expect(started.message).toContain('does not take "reason"; use it with set_status.');
+
+    yield* update({ ...created, trackerLink });
+    yield* update({ action: "add", relation: "member", trackerLink: null });
+    expect(calls).toEqual([
+      { groupId, ...created, trackerLink },
+      { groupId, action: "add", relation: "member" },
+    ]);
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
@@ -1608,6 +1636,7 @@ it.effect("hides tools for links and refuses another environment while the beta 
   Effect.scoped(
     Effect.gen(function* () {
       const token = "linksToken";
+      let looksOnly = false;
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: token,
@@ -1650,7 +1679,12 @@ it.effect("hides tools for links and refuses another environment while the beta 
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-            resolve: (presented) => Effect.succeed(presented === token ? scope : undefined),
+            resolve: (presented) =>
+              Effect.sync(() =>
+                presented === token
+                  ? { ...scope, thread: { ...scope.thread, looksOnly } }
+                  : undefined,
+              ),
           }),
         ),
       );
@@ -1721,6 +1755,14 @@ it.effect("hides tools for links and refuses another environment while the beta 
       expect(yield* ranIn(elsewhere)).toMatchObject({
         isError: true,
         content: [{ text: expect.stringContaining("cannot reach linked environments") }],
+      });
+
+      // A looks-only thread stays on this machine even while links are on, reading tools included.
+      looksOnly = true;
+      expect(yield* listed()).toEqual(["where"]);
+      expect(yield* ranIn(elsewhere)).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringContaining("Linked environments is off on this machine") }],
       });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

@@ -1,16 +1,25 @@
+// @effect-diagnostics nodeBuiltinImport:off -- the layers below need the home folder's path before an effect runs.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type ManagedPolicySummary,
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
   ThreadId,
 } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
@@ -32,6 +41,7 @@ function makeThread(input: {
   readonly now: DateTime.Utc;
   readonly worktreePath: string | null;
   readonly runtimeMode?: RuntimeMode;
+  readonly looksOnly?: OrchestrationV2AppThread["looksOnly"];
 }): OrchestrationV2AppThread {
   const threadId = ThreadId.make("thread:runtime-policy");
   return {
@@ -46,6 +56,7 @@ function makeThread(input: {
     interactionMode: "default",
     branch: null,
     worktreePath: input.worktreePath,
+    ...(input.looksOnly === undefined ? {} : { looksOnly: input.looksOnly }),
     activeProviderThreadId: null,
     lineage: {
       parentThreadId: null,
@@ -63,6 +74,7 @@ function makeThread(input: {
   };
 }
 
+const claudeInstanceId = ProviderInstanceId.make("claude-work");
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
@@ -71,6 +83,9 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(
+      instanceId === claudeInstanceId ? "claudeAgent" : instanceId,
+    ),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -78,9 +93,13 @@ const providerInstanceFor = (instanceId: ProviderInstanceId) =>
     },
   }) as ProviderInstance;
 
+const homeFolder = NodePath.join(NodeFS.realpathSync(NodeOS.tmpdir()), "weave-policy/people/me");
+
 const layerWithPolicy = (policy?: ManagedPolicySummary) =>
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(ServerSettings.layerTest({}, policy)),
+    Layer.provideMerge(NodeServices.layer),
+    Layer.provide(Layer.succeed(HostProcess.HomeDirectory, homeFolder)),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
@@ -156,6 +175,70 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
     }),
+  );
+
+  it.effect("runs a looks-only thread read-only, and only on providers it can hold to that", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const resolve = (instanceId: ProviderInstanceId) =>
+        policy.resolve({
+          thread: {
+            ...makeThread({
+              now,
+              worktreePath: "/work",
+              looksOnly: { readablePaths: ["/evidence"] },
+            }),
+            interactionMode: "plan",
+          },
+          modelSelection: { instanceId, model: "test-model" },
+        });
+      for (const instanceId of [providerInstanceId, claudeInstanceId]) {
+        assert.deepEqual(yield* resolve(instanceId), {
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: "/work",
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly", networkAccess: false },
+          disableNativeSubagents: true,
+          looksOnly: true,
+          readOnlyRoots: ["/evidence"],
+        });
+      }
+      for (const instanceId of [grokInstanceId, ProviderInstanceId.make("devReplay")]) {
+        const refused = yield* resolve(instanceId).pipe(Effect.flip);
+        assert.nestedInclude(refused, { _tag: "RuntimePolicyLooksOnlyError", reason: "provider" });
+      }
+    }),
+  );
+
+  it.effect("refuses a looks-only workspace that is or holds the home folder", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const fs = yield* FileSystem.FileSystem;
+      const now = yield* DateTime.now;
+      const folder = yield* fs.makeTempDirectoryScoped({ prefix: "weave-policy-link-" });
+      const link = NodePath.join(folder, "link");
+      yield* fs.makeDirectory(homeFolder, { recursive: true });
+      yield* fs.symlink(NodePath.dirname(homeFolder), link);
+      const resolve = (worktreePath: string, instanceId: ProviderInstanceId) =>
+        policy.resolve({
+          thread: makeThread({ now, worktreePath, looksOnly: { readablePaths: [] } }),
+          modelSelection: { instanceId, model: "test-model" },
+        });
+      for (const instanceId of [providerInstanceId, claudeInstanceId]) {
+        for (const workspace of [homeFolder, NodePath.dirname(homeFolder), "/", link]) {
+          const refused = yield* resolve(workspace, instanceId).pipe(Effect.flip);
+          assert.nestedInclude(refused, {
+            _tag: "RuntimePolicyLooksOnlyError",
+            reason: "home-folder",
+          });
+        }
+        const project = NodePath.join(homeFolder, "project");
+        assert.equal((yield* resolve(project, instanceId)).cwd, project);
+        assert.equal((yield* resolve(`${homeFolder}-other`, instanceId)).looksOnly, true);
+      }
+    }).pipe(Effect.scoped),
   );
 });
 

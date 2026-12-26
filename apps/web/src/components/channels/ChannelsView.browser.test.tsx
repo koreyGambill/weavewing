@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
+  GroupId,
   ThreadId,
   WS_METHODS,
   type Channel,
@@ -31,6 +32,7 @@ import {
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
+import { arcSection } from "../initiative/arcSection";
 import { openChannels, useChannelSelection } from "./channelNavigation";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -894,6 +896,29 @@ it("opens an event post's thread in a tile beside the main chat, never outside",
   expect(mounted.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/feed-host`);
   expect(opened).not.toHaveBeenCalled();
   expect(page.getByRole("dialog").query()).toBeNull();
+});
+
+it("opens the goal and the agent's thread from news of a goal's daily check", async () => {
+  const arcId = GroupId.make("00000000-0000-4000-8000-0000000000a1");
+  const groupId = GroupId.make("00000000-0000-4000-8000-0000000000a2");
+  const news = post(1, {
+    title: "An agent dropped “Opening is fast” while it was red",
+    outcome: "warn",
+    goalCheck: { subject: "Opening is fast", groupId, arcId, threadId: "performance-lead" },
+  });
+  const mounted = await mountFeed([feed], [news], undefined, [
+    { ...threadWithHistory("performance-lead", 1), title: "Performance lead" },
+  ]);
+  await using _app = mounted.stack;
+  await expect.element(mounted.feed.getByText("Goal check")).toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Agent’s thread" }).click();
+  await expect.element(page.getByRole("tab", { name: "Performance lead" })).toBeVisible();
+  await mounted.feed.getByRole("button", { name: "Opening is fast", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(useToolSidebarStore.getState().arc).toBe(
+      arcSection(ENVIRONMENT_ID, arcId, { kind: "goal", id: groupId }),
+    ),
+  );
 });
 
 it("turns Only this thread off when no thread sits beside the Feed", async () => {

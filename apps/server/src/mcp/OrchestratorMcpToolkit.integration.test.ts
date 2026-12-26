@@ -16,6 +16,7 @@ import {
   GroupHistoryEntry,
   GroupHistoryPage,
   GroupId,
+  GroupTrackerLinkId,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -27,6 +28,7 @@ import { groupsAsUser } from "../orchestration-v2/groups/GroupService.testkit.ts
 import * as NotificationService from "../notifications/NotificationService.ts";
 import * as HostProcess from "@weave/shared/HostProcess";
 import { quotedText } from "@weave/provider-core/server/quotedText";
+import { NO_TOOL_USE_NOTE } from "@weave/provider-core/server/subagentProjection";
 import { renderTurnOriginText } from "@weave/provider-core/server/turnOriginText";
 import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/DevelopmentEnvironmentLifecycle.ts";
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
@@ -38,7 +40,6 @@ import {
   CommandId,
   GoalCheckId,
   EnvironmentId,
-  GroupTrackerLinkId,
   isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
@@ -243,7 +244,7 @@ const delegatedTaskStatusTranscriptFile = new URL(
 );
 
 const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTranscript")(
-  function* (followupResult: string) {
+  function* (followupResult: string, toolUse: boolean) {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(NodeURL.fileURLToPath(delegatedTaskStatusTranscriptFile));
     let updatedText = text
@@ -273,6 +274,8 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
             },
             prompt === delegatedPrompt ? prompt : quotedText(prompt),
             environmentId,
+            1,
+            prompt === delegatedPrompt,
           ),
         ),
       );
@@ -283,7 +286,11 @@ const readDelegatedTaskStatusTranscript = Effect.fn("readDelegatedTaskStatusTran
     // replaying the exit would kill the shared process and fail the parent run.
     return {
       ...transcript,
-      entries: transcript.entries.filter((entry) => entry.type !== "runtime_exit"),
+      entries: transcript.entries.filter(
+        (entry) =>
+          entry.type !== "runtime_exit" &&
+          (toolUse || !JSON.stringify(entry).includes('"commandExecution"')),
+      ),
     };
   },
   Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -378,10 +385,17 @@ describe("orchestrator MCP toolkit", () => {
     { label: "identical", result: delegatedResult, latestSummary: null },
     { label: "emoji", result: "😀", latestSummary: "😀" },
     { label: "long", result: longFollowupResult, latestSummary: longFollowupResult },
-  ])("reports $label child results", ({ label, result, latestSummary }) =>
+    {
+      label: "tool-free",
+      result: queuedFollowupResult,
+      latestSummary: queuedFollowupResult,
+      toolUse: false,
+    },
+  ])("reports $label child results", ({ label, result, latestSummary, toolUse = true }) =>
     Effect.gen(function* () {
+      const noted = (text: string) => (toolUse ? text : `${text}${NO_TOOL_USE_NOTE}`);
       const cwd = yield* checkpointWorkspace("delegated-task-status");
-      const rawTranscript = yield* readDelegatedTaskStatusTranscript(result);
+      const rawTranscript = yield* readDelegatedTaskStatusTranscript(result, toolUse);
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(rawTranscript, cwd),
       );
@@ -1547,6 +1561,41 @@ describe("orchestrator MCP toolkit", () => {
 
           const withoutQuestions = yield* invoke("weave_thread_group_update", resume);
           expect(withoutQuestions.structuredContent).not.toHaveProperty("restoredQuestions");
+          expect(withoutQuestions.structuredContent).not.toHaveProperty("waitingGoals");
+          const waitingId = "b7d8635c-43f1-44f4-9cbd-29d0748eae41";
+          const waitingGoal = yield* invoke("weave_thread_group_update", {
+            action: "create_goal",
+            groupId: waitingId,
+            initiativeId: groupId,
+            name: "Publish the report",
+          });
+          expect(waitingGoal.isError).not.toBe(true);
+          const waits = yield* invoke("weave_thread_group_update", {
+            action: "set_status",
+            groupId: waitingId,
+            status: "blocked",
+            reason: "Waits for the user's word on slow requests.",
+            waitsForGoalId: goalId,
+          });
+          expect(waits.isError).not.toBe(true);
+          expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          const reopened = yield* invoke("weave_thread_group_update", resume);
+          expect(reopened.structuredContent).toMatchObject({
+            waitingGoals: expect.stringContaining(`"Publish the report" (${waitingId})`),
+          });
+          const again = yield* invoke("weave_thread_group_update", resume);
+          expect(again.structuredContent).not.toHaveProperty("waitingGoals");
+          const block = { ...pause, status: "blocked", reason: "The bank has not answered." };
+          expect((yield* invoke("weave_thread_group_update", block)).isError).not.toBe(true);
+          const afterWait = yield* invoke("weave_thread_group_update", {
+            action: "wait_over",
+            groupId: goalId,
+          });
+          expect(afterWait.structuredContent).toHaveProperty("waitingGoals");
+          yield* groups.dispatch({
+            commandId: CommandId.make("delete-waiting-goal"),
+            commands: [{ type: "group.delete", groupId: GroupId.make(waitingId) }],
+          });
           expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
           const questionScope: McpInvocationContext.McpInvocationScope = {
             ...invocation,
@@ -1650,21 +1699,131 @@ describe("orchestrator MCP toolkit", () => {
             })).isError,
           ).not.toBe(true);
           expect((yield* invoke("weave_thread_group_update", pause)).isError).not.toBe(true);
+          const trackerLink = {
+            id: GroupTrackerLinkId.make("7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b11"),
+            tracker: "bitwing",
+            target: "ticket" as const,
+            key: "BW-1",
+          };
           yield* groups.dispatch({
             commandId: CommandId.make("link-goal-ticket"),
+            commands: [{ type: "group.add-tracker-link", groupId: goalId, link: trackerLink }],
+          });
+          const ticket = (key: string, id: string) => ({
+            action: "link_ticket",
+            groupId: goalId,
+            trackerLink: { ...trackerLink, id, key, tracker: "Bitwing" },
+          });
+          const linkTicket = ticket("BW-2", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b12");
+          const onArc = yield* invoke("weave_thread_group_update", { ...linkTicket, groupId });
+          expect(onArc.isError).toBe(true);
+          const project = { ...linkTicket.trackerLink, target: "project" };
+          const onProject = yield* invoke("weave_thread_group_update", {
+            ...linkTicket,
+            trackerLink: project,
+          });
+          expect(JSON.stringify(onProject.content)).toContain("takes only a trackerLink");
+          const unlinked = {
+            ...ticket("BW-8", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b28"),
+            clientRequestId: "link-then-remove",
+          };
+          yield* invoke("weave_thread_group_update", unlinked);
+          yield* groups.dispatch({
+            commandId: CommandId.make("remove-linked-ticket"),
             commands: [
               {
-                type: "group.add-tracker-link",
+                type: "group.remove-tracker-link",
                 groupId: goalId,
-                link: {
-                  id: GroupTrackerLinkId.make("7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b11"),
-                  tracker: "bitwing",
-                  target: "ticket",
-                  key: "BW-1",
-                },
+                linkId: GroupTrackerLinkId.make(unlinked.trackerLink.id),
               },
             ],
           });
+          const relinkedLater = yield* invoke("weave_thread_group_update", unlinked);
+          expect(relinkedLater.structuredContent).toMatchObject({
+            ticketLink: "BW-8 is not linked to this goal now.",
+          });
+          const linked = yield* invoke("weave_thread_group_update", linkTicket);
+          expect(linked.isError).not.toBe(true);
+          expect(linked.structuredContent).not.toHaveProperty("ticketLink");
+          const relinked = yield* invoke(
+            "weave_thread_group_update",
+            ticket("BW-1", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b13"),
+          );
+          expect(relinked.isError).not.toBe(true);
+          expect(relinked.structuredContent).toMatchObject({
+            ticketLink: "BW-1 was already linked to this goal. Nothing more to do.",
+          });
+          const linkedKeys = (yield* groups.list()).groups.flatMap((group) =>
+            group.trackerLinks.map(({ key }) => key),
+          );
+          expect(linkedKeys).toEqual(["BW-1", "BW-2"]);
+          const withoutId = (key: string, clientRequestId?: string) =>
+            invoke("weave_thread_group_update", {
+              action: "link_ticket",
+              groupId: goalId,
+              trackerLink: { tracker: "bitwing", target: "ticket", key },
+              ...(clientRequestId === undefined ? {} : { clientRequestId }),
+            });
+          const linkedOnce = yield* withoutId("BW-9", "link-without-id");
+          expect(linkedOnce.isError).not.toBe(true);
+          expect(linkedOnce.structuredContent).not.toHaveProperty("ticketLink");
+          // The repeat is the same request, so it answers from its receipt.
+          expect((yield* withoutId("BW-9", "link-without-id")).structuredContent).toEqual(
+            linkedOnce.structuredContent,
+          );
+          expect((yield* withoutId("BW-9")).structuredContent).toMatchObject({
+            ticketLink: "BW-9 was already linked to this goal. Nothing more to do.",
+          });
+          expect((yield* withoutId("BW-10")).structuredContent).not.toHaveProperty("ticketLink");
+          const linkedGoal = {
+            action: "create_goal",
+            groupId: "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b40",
+            initiativeId: groupId,
+            name: "Goal with a ticket",
+            trackerLink: { tracker: "bitwing", target: "ticket", key: "BW-11" },
+            clientRequestId: "create-with-ticket",
+          };
+          const createdGoal = yield* invoke("weave_thread_group_update", linkedGoal);
+          expect(createdGoal.isError).not.toBe(true);
+          expect(
+            (yield* invoke("weave_thread_group_update", linkedGoal)).structuredContent,
+          ).toEqual(createdGoal.structuredContent);
+          const allLinks = (yield* groups.list()).groups.flatMap((group) => group.trackerLinks);
+          expect(allLinks.map(({ key }) => key)).toEqual([
+            "BW-1",
+            "BW-2",
+            "BW-9",
+            "BW-10",
+            "BW-11",
+          ]);
+          expect(new Set(allLinks.map(({ id }) => id)).size).toBe(5);
+          const { trackerLink: detailed } = ticket("BW-7", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b27");
+          const extra = { title: "Trace slow requests", url: "https://tickets.example/BW-7" };
+          yield* groups.dispatch({
+            commandId: CommandId.make("link-more-tickets"),
+            commands: [3, 4, 5, 6].map((number) => ({
+              type: "group.add-tracker-link" as const,
+              groupId: goalId,
+              link: {
+                ...trackerLink,
+                id: GroupTrackerLinkId.make(`7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b2${number}`),
+                key: `BW-${number}`,
+              },
+            })),
+          });
+          yield* invoke("weave_thread_group_update", {
+            ...linkTicket,
+            trackerLink: { ...detailed, ...extra },
+          });
+          const { structuredContent: withLinks } = yield* invoke("weave_group_list", { goalId });
+          expect(withLinks).toMatchObject({ trackerLinksLeftOut: 4 });
+          expect(withLinks).toHaveProperty("trackerLinks", [
+            { tracker: "Bitwing", key: "BW-7", ...extra },
+            ...[6, 5, 4, 3].map((number) => ({ tracker: "bitwing", key: `BW-${number}` })),
+          ]);
+          expect(
+            JSON.stringify((yield* invoke("weave_group_list", {})).structuredContent),
+          ).not.toContain("BW-7");
           const done = yield* invoke("weave_thread_group_update", finish);
           expect(done.isError).not.toBe(true);
           const retriedDone = yield* invoke("weave_thread_group_update", finish);
@@ -1992,6 +2151,10 @@ describe("orchestrator MCP toolkit", () => {
           expect((yield* invoke("weave_group_list", { groupId }, linkedInvocation)).isError).toBe(
             true,
           );
+          const anotherTicket = ticket("BW-3", "7f4c1f0a-6f2b-4a52-9a36-0d6f1f3a5b14");
+          expect(
+            (yield* invoke("weave_thread_group_update", anotherTicket, linkedInvocation)).isError,
+          ).toBe(true);
           expect(
             (yield* invoke("weave_thread_group_update", attach, linkedInvocation)).isError,
           ).toBe(true);
@@ -2392,7 +2555,7 @@ describe("orchestrator MCP toolkit", () => {
         ).pipe(Effect.orDie);
         expect(delegated).toMatchObject({
           status: "completed",
-          summary: delegatedResult,
+          summary: noted(delegatedResult),
           providerInstanceId: codexInstanceId,
           hasPendingChildRuns: false,
           latestTerminalRunId: delegated.childRunId,
@@ -2609,7 +2772,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(pendingStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
-          summary: delegatedResult,
+          summary: noted(delegatedResult),
           resultContextTransferId: delegated.resultContextTransferId,
           hasPendingChildRuns: true,
           latestTerminalRunId: delegated.childRunId,
@@ -2699,7 +2862,7 @@ describe("orchestrator MCP toolkit", () => {
           finishedParent.subagents.find((task) => task.id === followupTasks[1]!.id),
         ).toMatchObject({
           status: "completed",
-          result,
+          result: noted(result),
         });
         expect(
           finishedParent.contextTransfers.filter(
@@ -2721,7 +2884,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(finalStatus).toMatchObject({
           childRunId: delegated.childRunId,
           status: "completed",
-          summary: delegatedResult,
+          summary: noted(delegatedResult),
           resultContextTransferId: delegated.resultContextTransferId,
           hasPendingChildRuns: false,
           latestTerminalRunId: queuedFollowup.runId,
@@ -2854,6 +3017,7 @@ describe("orchestrator MCP toolkit", () => {
         expect(read.isError).not.toBe(true);
         expect(transferReads.length).toBeGreaterThan(0);
         const firstPage = yield* decodeThreadRead(read.structuredContent);
+        expect(firstPage.note).toBe(toolUse ? undefined : NO_TOOL_USE_NOTE.trim());
         const finalItem = firstPage.items.find((item) => item.text === result.slice(0, 500));
         expect(finalItem).toBeDefined();
         if (result.length > 500) {
@@ -2885,7 +3049,7 @@ describe("orchestrator MCP toolkit", () => {
         }
         expect(text).toBe(result);
         // The acknowledgement reads the task and its spawning run by id, not the parent's history.
-        expect(acknowledgementReads.length).toBeGreaterThan(0);
+        expect(acknowledgementReads.length > 0).toBe(result.length <= 500);
         expect(
           acknowledgementReads.filter(
             (query) =>
@@ -2900,7 +3064,8 @@ describe("orchestrator MCP toolkit", () => {
         expect(
           afterRead.subagents.find((task) => task.id === queuedFollowup.taskId)?.completionDelivery
             ?.state,
-        ).toBe("acknowledged");
+          // Read in parts, no page showed the whole answer.
+        ).toBe(result.length > 500 ? "claimed" : "acknowledged");
 
         if (label === "distinct") {
           const stoppedEdit = yield* invoke(

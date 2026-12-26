@@ -338,6 +338,18 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
     });
     assert.isTrue(sideChat.targetThread.lineage.sideChat);
     assert.equal(sideChat.targetThread.runtimeMode, "full-access");
+    const lookingSource = makeSourceProjection(sourceRun);
+    for (const options of [{}, { sideChat: true }]) {
+      const looking = yield* planFork(
+        sourceRun,
+        {
+          ...lookingSource,
+          thread: { ...lookingSource.thread, looksOnly: { readablePaths: ["/evidence"] } },
+        },
+        options,
+      );
+      assert.deepEqual(looking.targetThread.looksOnly, { readablePaths: ["/evidence"] });
+    }
     for (const runtimeMode of [
       "approval-required",
       "auto-accept-edits",

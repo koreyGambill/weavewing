@@ -22,6 +22,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  GroupId,
 } from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -35,6 +36,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
 
@@ -43,6 +45,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@weave/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@weave/provider-core/server/McpProviderSessions";
+import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2916,6 +2919,119 @@ it.effect(
             mcpConfigs,
             capabilities: ExclusiveCapabilities,
           }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 gives a looks-only thread no user servers or acting tools",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        const goalLook = {
+          goalId: GroupId.make("00000000-0000-4000-8000-000000000001"),
+          lookId: "L1",
+        };
+        const open = Effect.fnUntraced(function* (name: string, looksOnly: boolean) {
+          const threadId = ThreadId.make(`thread-provider-session-manager-${name}`);
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          const created = yield* makeThreadCreatedEvent({ idAllocator, threadId, now });
+          yield* eventSink.write({
+            events: [
+              looksOnly
+                ? {
+                    ...created,
+                    payload: {
+                      ...created.payload,
+                      looksOnly: { readablePaths: ["/evidence"] },
+                      lineage: { ...created.payload.lineage, goalLook },
+                    },
+                  }
+                : created,
+            ],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          const config = (yield* Ref.get(mcpConfigs)).at(-1);
+          const scope = yield* registry.resolve(
+            config?.authorizationHeader.replace(/^Bearer\s+/, "") ?? "",
+          );
+          return {
+            servers: config?.tools?.servers.map((server) => server.name),
+            looksOnly: scope?.thread.looksOnly,
+            goalLook: scope?.thread.goalLook,
+            readable: config?.looksOnly,
+            acting: ["preview", "device", "questions"].filter((capability) =>
+              scope?.capabilities.has(capability as McpInvocationContext.McpCapability),
+            ),
+          };
+        });
+        assert.deepEqual(yield* open("ordinary", false), {
+          servers: ["user-server"],
+          looksOnly: false,
+          goalLook: undefined,
+          readable: undefined,
+          acting: ["preview", "questions"],
+        });
+        const looking = {
+          servers: [],
+          looksOnly: true,
+          goalLook,
+          readable: { cwd: runtimePolicy.cwd, readablePaths: ["/evidence"] },
+          acting: [],
+        };
+        assert.deepEqual(yield* open("looks-only", true), looking);
+
+        // A row that cannot be read says nothing about the mark, so nothing opens on a guess.
+        const threadId = ThreadId.make("thread-provider-session-manager-unreadable");
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{}'
+        WHERE thread_id = ${threadId}`;
+        const opened = (yield* Ref.get(mcpConfigs)).length;
+        const refused = yield* manager
+          .open({
+            threadId,
+            providerSessionId: yield* idAllocator.allocate.providerSession({
+              providerInstanceId: modelSelection.instanceId,
+              threadId,
+            }),
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.flip);
+        assert.equal(refused._tag, "ProviderSessionOpenError");
+        assert.lengthOf(yield* Ref.get(mcpConfigs), opened);
+      });
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+            serverSettingsLayer: ServerSettings.layerTest({
+              waitingCardsEnabled: true,
+              mcpServers: {
+                "user-server": {
+                  transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+                },
+              },
+            }),
+          }).pipe(Layer.provideMerge(layerTestDatabase)),
         ),
       );
     }),

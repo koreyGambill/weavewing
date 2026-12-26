@@ -84,6 +84,7 @@ import {
   ProviderAdapterContextRewindRefusal,
   ProviderAdapterContextRewindRefusedError,
 } from "@weave/provider-core/server/ProviderAdapter";
+import { isGoalLookThread } from "./groups/goalLookThread.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import {
   CONTEXT_REWIND_SUMMARY_ORIGIN,
@@ -154,6 +155,9 @@ export function withCreationProvenance(
     }
     case "thread.merge_back":
       return { ...command, ...provenance };
+    case "queued-message.promote-to-steer":
+    case "queued-run.edit":
+      return { ...command, byUser: provenance.createdBy === "user" };
     case "delegated_task.request": {
       const { developmentEnvironment: _developmentEnvironment, ...rest } = command;
       return { ...rest, ...provenance };
@@ -679,6 +683,7 @@ export interface ThreadManagementServiceShape {
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
+  readonly toolUseNote: Orchestrator.OrchestratorV2["Service"]["toolUseNote"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
@@ -1032,10 +1037,12 @@ const make = Effect.gen(function* () {
       ),
       Effect.map((threads) =>
         threads
-          .filter((thread) =>
-            input.includeSubagents
-              ? thread.lineage.sideChat !== true
-              : isListedThreadLineage(thread.lineage) && !isDelegatedAppThread(thread),
+          .filter(
+            (thread) =>
+              !isGoalLookThread(thread.id) &&
+              (input.includeSubagents
+                ? thread.lineage.sideChat !== true
+                : isListedThreadLineage(thread.lineage) && !isDelegatedAppThread(thread)),
           )
           .toSorted(
             (left, right) =>
@@ -1288,7 +1295,7 @@ const make = Effect.gen(function* () {
     const trackBackground = (thread: OrchestrationV2ThreadProjection["providerThreads"][number]) =>
       track(
         `background:${thread.id}`,
-        backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [], { awaitUnmarked: true }),
+        backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
       );
     // The evaluation owns the span; the wait scope owns its continuation fibers.
     const watchContinuation = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
@@ -2401,6 +2408,7 @@ const make = Effect.gen(function* () {
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
+    toolUseNote: orchestrator.toolUseNote,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,

@@ -6,6 +6,7 @@ import {
   PreviewAutomationUnavailableError,
   type ProviderInstanceId,
   type ProviderInteractionMode,
+  type OrchestrationV2GoalLook,
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
   type ThreadId,
@@ -32,12 +33,37 @@ export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 /** The one tool a Post-to-feeds client may call. */
 export const FEED_POST_TOOL = "weave_channel_post";
 
+/**
+ * The Weave tools a looks-only thread may call; any other, one added later included, is refused.
+ * Their database access is read-only, but a tool that saves files, starts a program or contacts
+ * another machine does not belong here. What they return can be private, such as other threads.
+ */
+export const LOOKS_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "artifact_list",
+  "artifact_read",
+  "guide",
+  "thread_brief_read",
+  "thread_record_read",
+  "tool_search",
+  "weave_channel_read",
+  "weave_group_list",
+  "weave_thread_list",
+  "weave_thread_search",
+]);
+
+/** The one tool a look at a goal may call, and no other thread sees. It records that look's answer. */
+export const GOAL_LOOK_TOOL = "report_goal_look";
+
 export interface McpThreadCaller {
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
+  /** The thread may look but not touch, so `McpHttpServer` lets it call only `LOOKS_ONLY_TOOLS`. */
+  readonly looksOnly?: boolean;
+  /** The one look at a goal this thread was started for. It may then call only `GOAL_LOOK_TOOL`. */
+  readonly goalLook?: OrchestrationV2GoalLook | undefined;
 }
 
 export interface McpClientCaller {

@@ -90,8 +90,11 @@ import {
   layoutTicketReminder,
   listGroupLayout,
   replayGroupLayout,
+  storedTrackerLink,
 } from "./groupLayout.ts";
 import { renderGoalCurationContext } from "../../apps/server/src/orchestration-v2/groups/goalCurationContext.ts";
+import { renderTicketLink } from "../../apps/server/src/orchestration-v2/groups/ticketReminder.ts";
+import { renderWaitingGoals } from "../../apps/server/src/orchestration-v2/groups/waitingGoals.ts";
 import {
   inputHeading,
   loneMessageText,
@@ -100,6 +103,7 @@ import {
 } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { stallText } from "../../apps/server/src/orchestration-v2/delegatedTaskStall.ts";
 import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestration-v2/Orchestrator.ts";
+import { heldResultsContext } from "../../apps/server/src/orchestration-v2/heldResults.ts";
 import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
 import {
@@ -181,6 +185,7 @@ import {
   CHILD_PULL_REQUEST_REPORT_NEXT,
   PullRequestsToolkit,
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
+import { ArgumentRefusal } from "../../apps/server/src/mcp/argumentRefusal.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
@@ -596,6 +601,16 @@ export const McpToolUseCase = Schema.Struct({
         ),
         subjects: Schema.optionalKey(Schema.Array(Schema.String)),
       }),
+    ),
+    /** Ended helpers whose results wait for their group, named ahead of `prompt`. */
+    heldResults: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          id: Contracts.NodeId,
+          title: Schema.String,
+          status: Schema.Literals(["completed", "failed"]),
+        }),
+      ),
     ),
     briefUpkeep: Schema.optional(
       Schema.Struct({
@@ -1039,6 +1054,7 @@ const STRICT_WEAVE_TOOLS = new Set([
   "override_update",
   "override_end",
 ]);
+const decodeTrackerLink = Schema.decodeUnknownSync(Contracts.GroupTrackerLinkInput);
 const strictInputDecoders = new Map(
   weaveSourceTools
     .filter((tool) => STRICT_WEAVE_TOOLS.has(tool.name))
@@ -1099,7 +1115,7 @@ const onlyForLinkedServers = enabledWhen(McpInvocationContext.onlyForLinkedServe
 // Weave lists the question tools only to sessions the Waiting-on-you cards setting grants them.
 // Weave lists context_rewind to Claude sessions and context_rewind_turn to Codex sessions whose
 // provider setting turns rewind on.
-const visibleWeave = (options: {
+export const visibleWeave = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
   readonly questionTools?: boolean;
@@ -2285,6 +2301,9 @@ export const buildMessages = (sample: Sample, options?: { readonly historyInject
     testCase.setup.phaseReport === undefined
       ? ""
       : renderPhaseReportContext(testCase.setup.phaseReport.goals, testCase.setup.phaseReport),
+    heldResultsContext(
+      (testCase.setup.heldResults ?? []).map((task) => ({ ...task, prompt: "", result: null })),
+    ),
     testCase.setup.briefUpkeep === undefined
       ? ""
       : briefUpkeepNote(testCase.setup.briefUpkeep, testCase.setup.briefUpkeep.snapshot),
@@ -2315,7 +2334,13 @@ export const buildMessages = (sample: Sample, options?: { readonly historyInject
   const tagged =
     testCase.origin === undefined || batched
       ? withContext
-      : renderTurnOriginText(testCase.origin, withContext, receivingEnvironmentId);
+      : renderTurnOriginText(
+          testCase.origin,
+          withContext,
+          receivingEnvironmentId,
+          1,
+          (testCase.setup.priorTurns ?? []).length === 0,
+        );
   const prompt = Effect.runSync(
     providerMessageTextWithAttachmentPaths({
       text: tagged,
@@ -2440,6 +2465,9 @@ const recordUntilOnCalendar = (until: string) => {
  * future `until` (a real calendar day for a record), and `replaces` naming a decision in force.
  */
 const weaveRefusal = (sample: Sample, name: string, input: unknown): string | undefined => {
+  const tool = weaveSourceTools.find((candidate) => candidate.name === name);
+  const dropped = tool && isRecord(input) && Context.get(tool.annotations, ArgumentRefusal)(input);
+  if (dropped) return `Invalid parameters for ${name}: ${dropped}`;
   const decode = strictInputDecoders.get(name);
   if (decode === undefined) return undefined;
   const decoded = decode(input);
@@ -2624,9 +2652,9 @@ export const weaveDefault = (
     case "task_cancel":
       return { taskId: input.taskId, status: "cancel_requested" };
     case "link_pull_request": {
-      const alreadyLinked = sample.linked.has(pr().url);
+      const ticketLink = sample.linked.has(pr().url);
       sample.linked.add(pr().url);
-      return { ...pr(), alreadyLinked };
+      return { ...pr(), ticketLink };
     }
     case "link_pull_requests": {
       const urls = Array.isArray(input.urls) ? input.urls.map(valueText) : [];
@@ -2644,7 +2672,7 @@ export const weaveDefault = (
         }));
       return {
         linked: byRepository(fresh),
-        alreadyLinked: byRepository(targets.filter((pr) => !fresh.includes(pr))),
+        ticketLink: byRepository(targets.filter((pr) => !fresh.includes(pr))),
         linkedCount: targets.length,
         ...(invalidUrls.length > 0 ? { invalidUrls } : {}),
       };
@@ -3181,13 +3209,30 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         : toolResult(call.id, listed);
     }
     if (name === "weave_thread_group_update") {
+      const { groups: before } = replayGroupLayout(layout, sample.groupUpdates);
       const { failure, ...after } = replayGroupLayout(layout, [...sample.groupUpdates, input]);
       if (failure !== undefined) return failed(failure);
       sample.groupUpdates.push(input);
       const ticketReminder = layoutTicketReminder(layout, after, input);
+      const ticketLink =
+        input.action === "link_ticket"
+          ? renderTicketLink(
+              after.groups,
+              GroupId.make(String(input.groupId)),
+              // The replay above already accepted this input.
+              decodeTrackerLink(storedTrackerLink(input.trackerLink as { key: string })),
+            )
+          : "";
+      const waitingGoals = renderWaitingGoals(
+        before,
+        after.groups,
+        GroupId.make(String(input.groupId)),
+      );
       return toolResult(call.id, {
         sequence: sample.groupUpdates.length,
         ...(ticketReminder === "" ? {} : { ticketReminder }),
+        ...(ticketLink === "" ? {} : { ticketLink }),
+        ...(waitingGoals === "" ? {} : { waitingGoals }),
       });
     }
   }

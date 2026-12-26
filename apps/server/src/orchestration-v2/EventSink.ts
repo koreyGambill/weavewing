@@ -47,7 +47,12 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
-import { recordThreadGroupChanges, type GroupCreationMembership } from "./groups/GroupStore.ts";
+import { isGoalLookThread } from "./groups/goalLookThread.ts";
+import {
+  isLookAwaited,
+  recordThreadGroupChanges,
+  type GroupCreationMembership,
+} from "./groups/GroupStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -87,6 +92,15 @@ export class EventSinkRunNotRunningError extends Schema.TaggedError<EventSinkRun
 ) {
   override get message(): string {
     return `Run ${this.runId} stopped running before command ${this.commandId} committed.`;
+  }
+}
+
+export class EventSinkGoalLookOverError extends Schema.TaggedError<EventSinkGoalLookOverError>()(
+  "EventSinkGoalLookOverError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return "Nobody waits for this look at a goal any more.";
   }
 }
 
@@ -276,7 +290,11 @@ export interface EventSinkV2Shape {
       readonly committed: boolean;
       readonly cancelledEffectCount: number;
     },
-    EventSinkV2Error | EventSinkRunNotRunningError | EventSinkProviderSwitchStaleError | GroupError
+    | EventSinkV2Error
+    | EventSinkRunNotRunningError
+    | EventSinkGoalLookOverError
+    | EventSinkProviderSwitchStaleError
+    | GroupError
   >;
   readonly commitRejectedCommand: (input: {
     readonly commandId: CommandId;
@@ -944,6 +962,14 @@ const layerBase: Layer.Layer<
               return yield* new EventSinkRunNotRunningError({ commandId: input.commandId, runId });
             }
           }
+
+          // The user or an agent can stop the check or reopen the goal while a look is prepared.
+          if (
+            input.commandType === "message.dispatch" &&
+            isGoalLookThread(input.threadId) &&
+            !(yield* isLookAwaited(sql, input.threadId))
+          )
+            return yield* new EventSinkGoalLookOverError(input);
 
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.

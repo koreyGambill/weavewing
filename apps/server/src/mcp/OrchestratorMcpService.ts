@@ -10,12 +10,17 @@ import type {
   OrchestratorMcpGoalReviewResult,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- link ids are derived synchronously.
+import * as NodeCrypto from "node:crypto";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
+import { renderTicketLink, shownTrackerLinks } from "../orchestration-v2/groups/ticketReminder.ts";
+import { renderWaitingGoals } from "../orchestration-v2/groups/waitingGoals.ts";
 import { GoalPictures, identifyReviewFiles } from "../orchestration-v2/groups/GoalPictures.ts";
 import * as GroupService from "../orchestration-v2/groups/GroupService.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
 import {
   GoalFinding,
+  GroupTrackerLinkId,
   GoalReviewOfferCommand,
   GoalReviewWithdrawCommand,
   GoalFindingUpdate,
@@ -931,24 +936,38 @@ function pageIncludesTerminalTaskResult(input: {
 }): boolean {
   const transfer = taskResultTransfer(input.parentThreadId, input.target, input.task);
   if (transfer === undefined) return false;
-  const run =
+  const resultRun =
     transfer.sourcePoint.runId === undefined
       ? delegatedTaskRun(input.target, input.task)
       : input.target.runs.find((run) => run.id === transfer.sourcePoint.runId);
-  if (run === undefined || !isTerminalTaskStatus(taskStatusForRun(run))) return false;
+  if (resultRun === undefined || !isTerminalTaskStatus(taskStatusForRun(resultRun))) return false;
 
-  const result = subagentResultForRun(input.target, run);
-  if (result.messageId === null && result.turnItemId === null) return false;
-
-  return input.items.some((item) => {
-    if (item.sourceThreadId !== input.target.thread.id) return false;
-    const matchesResult =
-      (result.turnItemId !== null && item.itemId === result.turnItemId) ||
-      (result.messageId !== null &&
-        item.type === "assistant_message" &&
-        item.messageId === result.messageId);
-    return matchesResult && item.text !== null && !item.textTruncated;
-  });
+  // The page must show every answer the result holds, not only the latest.
+  const runIds = new Set(
+    transfer.reportedRunIds?.length ? transfer.reportedRunIds : [resultRun.id],
+  );
+  const runs = input.target.runs.filter((run) => runIds.has(run.id));
+  const shows = (result: ReturnType<typeof subagentResultForRun>) =>
+    input.items.some((item) => {
+      if (item.sourceThreadId !== input.target.thread.id) return false;
+      const matchesResult =
+        (result.turnItemId !== null && item.itemId === result.turnItemId) ||
+        (result.messageId !== null &&
+          item.type === "assistant_message" &&
+          item.messageId === result.messageId);
+      return matchesResult && item.text !== null && !item.textTruncated;
+    });
+  return (
+    runs.length === runIds.size &&
+    runs.every((run) => {
+      // A failed run's result is its error, with the text it wrote before.
+      const written = subagentResultForRun(input.target, { ...run, status: "completed" });
+      return (
+        shows(subagentResultForRun(input.target, run)) &&
+        (written.messageId === null || shows(written))
+      );
+    })
+  );
 }
 
 function latestTerminalResultRun(
@@ -1021,6 +1040,14 @@ function stableCommandId(input: {
       stablePart(input.requestKey),
       ...(input.index === undefined ? [] : [String(input.index)]),
     ].join(":"),
+  );
+}
+
+/** The same request makes the same id, so a repeated call matches its receipt. */
+function stableTrackerLinkId(commandId: CommandId): GroupTrackerLinkId {
+  const hex = NodeCrypto.createHash("sha256").update(commandId).digest("hex");
+  return GroupTrackerLinkId.make(
+    `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(12, 15)}-8${hex.slice(15, 18)}-${hex.slice(18, 30)}`,
   );
 }
 
@@ -2465,9 +2492,12 @@ const make = Effect.gen(function* () {
       taskWorkState === "result_available" &&
       taskResultRun !== undefined &&
       subagentResultForRun(childProjection, taskResultRun).text === SUBAGENT_NO_RESULT;
-    // After an empty last turn the task records an earlier turn's report, so none is missing yet.
+    // The recorded result can hold earlier turns' answers too, so the last turn's alone is partial.
     const awaitsRecord =
-      wroteNothing &&
+      task.result === null &&
+      taskWorkState === "result_available" &&
+      taskRunStatus === "completed" &&
+      taskResultRun !== undefined &&
       (followupRuns ?? childControls.runs).some(
         (run) => run.ordinal < taskResultRun.ordinal && !monitorRunIds.has(run.id),
       );
@@ -2614,8 +2644,10 @@ const make = Effect.gen(function* () {
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
         ? result
         : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
+    // Before the task records its result, this answer can lack an earlier report.
     if (
       acknowledgeTerminal &&
+      task.result !== null &&
       isTerminalTaskStatus(status) &&
       task.completionDelivery?.state !== "acknowledged" &&
       task.completionDelivery?.state !== "disposed"
@@ -4618,6 +4650,7 @@ const make = Effect.gen(function* () {
             .goalStanding(goal)
             .pipe(Effect.mapError(threadManagementFailure)),
           notes: goal.notes,
+          ...shownTrackerLinks(goal),
           decisions: goal.decisions ?? [],
           checks: goal.checks ?? [],
           ...(goal.sourceCheckSnapshots?.length && {
@@ -4730,6 +4763,15 @@ const make = Effect.gen(function* () {
     updateThreadGroup: Effect.fn("OrchestratorMcpService.updateThreadGroup")(
       function* (scope, input) {
         const service = yield* requireGroups;
+        const commandId = stableCommandId({
+          scope,
+          requestKey: yield* requestKey(input.clientRequestId),
+          operation: "thread-group-update",
+        });
+        const withLinkId = <Link extends { readonly id?: GroupTrackerLinkId }>(link: Link) => ({
+          ...link,
+          id: link.id ?? stableTrackerLinkId(commandId),
+        });
         const commands: GroupCommand[] = [];
         let keepFiles: GroupService.GoalFiles["keep"];
         const groupId = input.groupId;
@@ -4737,6 +4779,7 @@ const make = Effect.gen(function* () {
         if (
           input.action === "create_goal" ||
           input.action === "create_initiative" ||
+          input.action === "link_ticket" ||
           input.action === "create_group" ||
           input.action === "move" ||
           input.action === "rename" ||
@@ -4802,9 +4845,25 @@ const make = Effect.gen(function* () {
               if (input.notes !== undefined)
                 commands.push({ type: "group.set-notes", groupId, notes: input.notes });
               if (input.trackerLink !== undefined)
-                commands.push({ type: "group.add-tracker-link", groupId, link: input.trackerLink });
+                commands.push({
+                  type: "group.add-tracker-link",
+                  groupId,
+                  link: withLinkId(input.trackerLink),
+                });
               break;
             }
+            case "link_ticket":
+              if (input.trackerLink.target !== "ticket")
+                return yield* failure(
+                  "invalid_request",
+                  'link_ticket takes only a trackerLink with target "ticket".',
+                );
+              commands.push({
+                type: "group.add-tracker-link",
+                groupId,
+                link: withLinkId(input.trackerLink),
+              });
+              break;
             case "create_group":
             case "create_initiative": {
               const leadThreadId =
@@ -5182,11 +5241,6 @@ const make = Effect.gen(function* () {
               break;
           }
         }
-        const commandId = stableCommandId({
-          scope,
-          requestKey: yield* requestKey(input.clientRequestId),
-          operation: "thread-group-update",
-        });
         const actor =
           scope.thread === undefined
             ? { kind: "system" as const, program: programName(scope) }
@@ -5201,12 +5255,16 @@ const make = Effect.gen(function* () {
           scope.capabilities.has("questions")
             ? scope.thread?.threadId
             : undefined;
+        const reopens =
+          input.action === "wait_over" ||
+          (input.action === "set_status" && input.status === "active");
+        const before = reopens
+          ? (yield* service.list().pipe(Effect.mapError(threadManagementFailure))).groups
+          : [];
         const wasPaused =
           resumeThreadId !== undefined &&
-          (yield* service.list().pipe(Effect.mapError(threadManagementFailure))).groups.some(
-            (group) => group.id === groupId && group.status === "paused",
-          );
-        const result = yield* service
+          before.some((group) => group.id === groupId && group.status === "paused");
+        const dispatched = yield* service
           .dispatch(
             { commandId, commands },
             actor,
@@ -5236,8 +5294,30 @@ const make = Effect.gen(function* () {
                 ),
               ),
             );
-          return ticketReminder === "" ? result : { ...result, ticketReminder };
+          return ticketReminder === "" ? dispatched : { ...dispatched, ticketReminder };
         }
+        if (input.action === "link_ticket") {
+          const trackerLink = withLinkId(input.trackerLink);
+          const ticketLink = yield* service.list().pipe(
+            Effect.map(({ groups }) => renderTicketLink(groups, groupId, trackerLink)),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read a goal's ticket links", { cause }).pipe(
+                Effect.as(""),
+              ),
+            ),
+          );
+          return ticketLink === "" ? dispatched : { ...dispatched, ticketLink };
+        }
+        if (!reopens) return dispatched;
+        const waitingGoals = yield* service.list().pipe(
+          Effect.map(({ groups }) => renderWaitingGoals(before, groups, groupId)),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read the goals that wait for a reopened goal", {
+              cause,
+            }).pipe(Effect.as("")),
+          ),
+        );
+        const result = waitingGoals === "" ? dispatched : { ...dispatched, waitingGoals };
         if (!wasPaused || resumeThreadId === undefined) return result;
         // Read the committed state: a retry of an earlier resume changes nothing.
         const restoredQuestions = yield* Effect.all([
@@ -5430,13 +5510,43 @@ const make = Effect.gen(function* () {
               target,
               returnedRunIds,
             );
-      // A read past the end of an item's text shows the agent nothing to acknowledge.
-      const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
-      if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
+      const reply = page.findLast(
+        ({ item, sourceThreadId }) =>
+          item.type === "assistant_message" && sourceThreadId === target.thread.id,
+      )?.item;
+      const replyRun = isDelegatedAppThread(target.thread)
+        ? target.runs.find((run) => run.id === reply?.runId && run.status === "completed")
+        : undefined;
+      // Read before the result is acknowledged, so a failure here cannot lose the report.
+      const note =
+        replyRun === undefined
+          ? ""
+          : yield* Effect.gen(function* () {
+              const records = yield* threadManagement.getThreadRecords(
+                target.thread.id,
+                ["messages", "turnItems"],
+                {
+                  messageRoles: ["assistant"],
+                  messageRunIds: [replyRun.id],
+                  turnItemRunIds: [replyRun.id],
+                  turnItemTypes: ["assistant_message"],
+                },
+              );
+              const final = subagentResultForRun({ ...target, ...records }, replyRun);
+              return final.turnItemId === reply?.id
+                ? yield* threadManagement.toolUseNote(target.thread.id, "completed", final.text)
+                : "";
+            }).pipe(Effect.mapError(threadManagementFailure));
+      // A read that starts inside an item's text does not show the whole answer.
+      const startsInside = input.itemId !== undefined && (input.textOffset ?? 0) > 0;
+      if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !startsInside) {
         for (const task of tasks) {
           const transfer = taskResultTransfer(parent.thread.id, target, task);
           const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
-          const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
+          const resultRunIds = [
+            ...(transfer?.reportedRunIds ?? []),
+            ...(resultRunId === undefined ? [] : [resultRunId]),
+          ];
           const resultRecords = yield* threadManagement
             .getThreadRecords(target.thread.id, ["messages", "turnItems"], {
               messageRoles: ["assistant"],
@@ -5468,6 +5578,7 @@ const make = Effect.gen(function* () {
         thread,
         recentRuns,
         items,
+        ...(note === "" ? {} : { note: note.trim() }),
         nextPosition: items.at(-1)?.position ?? null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         earlierPosition: timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null,
@@ -5588,27 +5699,28 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
-      const waitingApproval =
-        mode === "auto" && result.delivery === "queued"
-          ? yield* threadManagement
-              .getThreadRecords(input.threadId, ["runtimeRequests", "turnItems"], {
-                turnItemTypes: ["approval_request"],
-                turnItemStatuses: ["waiting"],
-              })
-              .pipe(
-                Effect.map(({ runtimeRequests, turnItems }) => {
-                  const request = waitingApprovals(runtimeRequests)[0];
-                  if (request === undefined) return undefined;
-                  const item = turnItems.find(
-                    (candidate) =>
-                      candidate.type === "approval_request" && candidate.requestId === request.id,
-                  );
-                  return `Not steered: the agent there is waiting for the user to let it ${approvalSummary(item?.type === "approval_request" ? item : undefined)}. It reads this message after that turn.`;
-                }),
-                // The message is sent; only its explanation is missing.
-                Effect.orElseSucceed(() => undefined),
-              )
-          : undefined;
+      const queuedNotSteered =
+        (mode === "auto" || mode === "steer") && result.delivery === "queued";
+      const waitingApproval = queuedNotSteered
+        ? yield* threadManagement
+            .getThreadRecords(input.threadId, ["runtimeRequests", "turnItems"], {
+              turnItemTypes: ["approval_request"],
+              turnItemStatuses: ["waiting"],
+            })
+            .pipe(
+              Effect.map(({ runtimeRequests, turnItems }) => {
+                const request = waitingApprovals(runtimeRequests)[0];
+                if (request === undefined) return undefined;
+                const item = turnItems.find(
+                  (candidate) =>
+                    candidate.type === "approval_request" && candidate.requestId === request.id,
+                );
+                return `Not steered: the agent there is waiting for the user to let it ${approvalSummary(item?.type === "approval_request" ? item : undefined)}.`;
+              }),
+              // The message is sent; only its explanation is missing.
+              Effect.orElseSucceed(() => undefined),
+            )
+        : undefined;
       const followedReply = Option.isSome(replies)
         ? yield* replies.value.followCommitted(messageId)
         : false;
@@ -5627,6 +5739,16 @@ const make = Effect.gen(function* () {
         delivery: result.delivery,
         reply,
         ...(waitingApproval === undefined ? {} : { waitingApproval }),
+        ...(queuedNotSteered
+          ? {
+              queuedUntil:
+                result.run.queueHeld === true
+                  ? "Not read until the paused queue there resumes."
+                  : waitingApproval === undefined
+                    ? "Not read before the running turn ends. If that is too late, send it again with `restart`, which interrupts that turn; this copy stays queued."
+                    : "Not read before the running turn ends, which waits for the user. `restart` fails until the user answers.",
+            }
+          : {}),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {

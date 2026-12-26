@@ -671,8 +671,8 @@ it.effect.each([
     scratchProjectId,
     {
       pendingBackgroundTasks: [
-        { taskId: "tests", kind: "command", description: "Run tests" },
-        { taskId: "dev-server", kind: "command", awaited: false },
+        { taskId: "tests", kind: "command", description: "Run tests", awaited: true },
+        { taskId: "dev-server", kind: "command" },
       ],
       work: [
         { kind: "shell", label: "Run tests (id tests)", id: "tests", awaited: true },
@@ -687,7 +687,7 @@ it.effect.each([
     "completed",
     scratchProjectId,
     {
-      pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command", awaited: false }],
+      pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command" }],
       work: [{ kind: "shell", label: "dev-server", id: "dev-server" }],
     },
     false,
@@ -797,7 +797,10 @@ it.effect.each([
                   processLossCount: trigger === "shutdown" ? 0 : 1,
                 },
               ]
-            : [],
+            : // Its unawaited job kept the finished helper open until the restart ended it.
+              delegated
+              ? [{ type: "delegated-tasks.settle", scope: "delivery" }]
+              : [],
         );
         assert.lengthOf(commits, 1);
         const events = commits[0]!.events;

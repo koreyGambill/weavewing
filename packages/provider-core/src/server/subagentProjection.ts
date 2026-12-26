@@ -187,6 +187,10 @@ export function makeSubagentConversationArtifacts(input: {
 /** What a delegated task records when its turn completed with no text, or with only a reaction. */
 export const SUBAGENT_NO_RESULT = "Child task ended without a result.";
 
+/** What it records instead when its first turn only acknowledged the task. */
+export const SUBAGENT_NEVER_STARTED =
+  "The helper never started: it only acknowledged its task. Send it again, or do it yourself.";
+
 /** A delegated result, led by a note when the provider reported running another model than requested. */
 export function withExecutedModelNote(
   result: string,
@@ -261,7 +265,31 @@ export const taskResultText = (
 export const subagentEndedWithoutResult = (status: string, result: string | null): boolean =>
   status === "completed" &&
   result !== null &&
-  subagentReportText(result, status) === SUBAGENT_NO_RESULT;
+  [SUBAGENT_NO_RESULT, SUBAGENT_NEVER_STARTED].includes(subagentReportText(result, status));
+
+/** Tells the parent that a report may not be the last word: a helper can forget to mark a job. */
+export function unawaitedJobsNote(
+  providerThreads: ReadonlyArray<
+    Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
+  >,
+): string {
+  const jobs = providerThreads
+    .flatMap((thread) => thread.pendingBackgroundTasks ?? [])
+    .filter((task) => !backgroundWorkHoldsCompletion([task])).length;
+  if (jobs === 0) return "";
+  const running =
+    jobs === 1
+      ? "1 background job of this helper is"
+      : `${jobs} background jobs of this helper are`;
+  return `\n\nNote from Weavewing: ${running} still running and not marked as awaited. If the helper answers again, you get that answer too.`;
+}
+
+/**
+ * Tells the parent that nothing shows how a helper reached its report. It speaks of what was
+ * recorded, because an agent can use tools without reporting them.
+ */
+export const NO_TOOL_USE_NOTE =
+  "\n\nNote from Weavewing: no command, file change or other tool use was recorded for this helper in this task.";
 
 /** A child completion always carries a report or explains that none was supplied. */
 export function subagentReportText(text: string, status = "completed"): string {
@@ -406,7 +434,7 @@ export function delegatedTaskProgress(projection: {
   const children =
     projection.subagents.some(subagentHoldsCompletion) ||
     projection.providerThreads.some((thread) =>
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [], { awaitUnmarked: true }),
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
   const resultRun = workRuns
     .filter((run) => terminal(run) && (run.startedAt !== null || run.ordinal === 1))

@@ -70,7 +70,8 @@ and `thread/fork` config, with the provider-session token in an
 Code Mode yields a script after about 30 seconds, so the model polls a blocking
 `weave_thread_wait` or `delegate_task` with `mode: "wait"`, resending its context
 on each poll. The second entry makes both direct tool calls, like Codex's own
-wait tools. Codex reports calls as `<server>.<tool>`, so
+wait tools. The `weave_direct_tools` context entry says so, because some models
+otherwise search Code Mode only and report the tools missing. Codex reports calls as `<server>.<tool>`, so
 `packages/shared/src/weaveMcpToolPresentation.ts` must resolve both server names.
 Tool display and pending-work detection depend on it.
 
@@ -302,6 +303,12 @@ active work, a finished turn waiting for children, and an available result. The
 task remains nonterminal until its known work finishes. Its published `summary`
 and result transfer then remain stable across later follow-ups.
 
+The summary holds every answer of the task, oldest first, so a report is not lost when a queued message
+follows it. A run the child started for itself, such as a wake from its own background work, replaces
+the interim answer of the run that began the work. Most wakes do not record that run, so when several
+runs could have begun it, both answers stay. Reading the child's thread acknowledges the result only
+when one page shows every answer from its start, and a failed run's error together with its text.
+
 Every task's result is sent to the parent, with the time the task finished. If the
 child's other work held the task open for more than a minute after its report, the
 result also starts with the time the report was written. Results of one parent run
@@ -441,7 +448,9 @@ Sends a message to any ordinary or delegated thread in the environment:
 - `auto` starts an idle thread, steers a fully active turn, or queues behind a
   turn that is not yet steerable;
 - `queue` creates a separate follow-up run after active work;
-- `steer` requires a steerable active provider turn; and
+- `steer` requires a steerable active provider turn. On Claude and Cursor, whose steering cancels
+  running tools, `steer` and `auto` queue the message instead. `queuedUntil` in the result says what
+  it waits for. An agent can promote a queued message there only if the user wrote it; and
 - `restart` requires an active provider turn and uses the orchestrator's
   interrupt-and-restart path. On a provider that can stop a turn and queue
   messages but not restart a turn with new input, it stops the turn and queues
@@ -451,10 +460,15 @@ Sends a message to any ordinary or delegated thread in the environment:
   or the turn or the new message is `/compact` or `/logout`.
 
 An agent's send never closes an approval the user has not answered. Where a steer would close it,
-because the provider stops the pending tool or restarts the turn, `auto` queues and names the
-approval in `waitingApproval`, and `steer` fails with `thread_not_sendable`. `restart` always fails
+because the provider restarts the turn, `auto` queues and names the approval in `waitingApproval`,
+and `steer` fails with `thread_not_sendable`. On Claude and Cursor both queue and name it. `restart` always fails
 while an approval waits. The same holds for a `/goal` command that would stop the turn. A
 refusal is final: a send to a linked environment is not retried after one.
+
+A send that asks for a reply gets the final answer of the turn that read it, as soon as that turn
+ends. Nothing is sent when that turn already answered with `replyTo` or acknowledged the message. A
+turn that failed or was stopped is reported as such. The reply does not wait for work the turn
+delegated; the thread sends a later result itself.
 
 The target runtime and interaction modes may not be broader than the caller's.
 Stable command and message IDs are derived from `clientRequestId` for

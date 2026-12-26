@@ -633,6 +633,9 @@ const pruneLeadGroups = Effect.fn("pruneLeadGroups")(function* (lead: LeadFixtur
     WHERE ${otherThread("$.addedBy")}`;
   yield* sql`UPDATE orchestration_group_projection SET payload_json = json_set(payload_json, '$.leadThread', NULL)
     WHERE kind = 'goal' AND json_extract(payload_json, '$.leadThread') IS NOT NULL`;
+  // A copy must not start agents that look at the real goals.
+  yield* sql`UPDATE orchestration_group_projection
+    SET payload_json = json_remove(payload_json, '$.keepChecking')`;
 });
 
 const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (

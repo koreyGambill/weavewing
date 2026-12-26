@@ -275,6 +275,13 @@ const OrchestrationV2ContextRewind = Schema.Struct({
   createdAt: IsoDateTime,
 });
 
+/** The one look a hidden session is for. */
+const OrchestrationV2GoalLook = Schema.Struct({
+  goalId: GroupId,
+  lookId: TrimmedNonEmptyString,
+});
+export type OrchestrationV2GoalLook = typeof OrchestrationV2GoalLook.Type;
+
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
@@ -286,16 +293,19 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   comment: Schema.optionalKey(Schema.Struct({ commentId: CommentId })),
   /** A hidden, tool-less session that gives comments their quick answers. */
   commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
+  /** A hidden session that takes one look at a finished goal. */
+  goalLook: Schema.optionalKey(OrchestrationV2GoalLook),
   /** Preserved for hiding rebuild forks saved by older servers. */
   commentBase: Schema.optionalKey(Schema.Struct({ baseId: CommentBaseId })),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
-/** Subagents, side chats and comment answerers live inside other views, never in thread lists. */
+/** Subagents, side chats and the server's own sessions live inside other views, never in thread lists. */
 export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage): boolean =>
   lineage.relationshipToParent !== "subagent" &&
   lineage.sideChat !== true &&
-  lineage.commentAnswerer !== true;
+  lineage.commentAnswerer !== true &&
+  lineage.goalLook === undefined;
 
 /** Whether `other` is `self`'s subagent or delegated task; `otherEnvironmentId` defaults to `self`'s. */
 export const isChildThread = (
@@ -461,6 +471,8 @@ export const OrchestrationV2ContextTransfer = Schema.Struct({
   sourceThreadId: ThreadId,
   targetThreadId: ThreadId,
   sourcePoint: OrchestrationV2ContextSourcePoint,
+  /** For a `subagent_result`: every run whose answer the parent was told, oldest first. */
+  reportedRunIds: Schema.optional(Schema.Array(RunId)),
   basePoint: Schema.NullOr(OrchestrationV2ContextSourcePoint),
   sourceProviderInstanceId: Schema.NullOr(ProviderInstanceId),
   sourceTokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
@@ -750,6 +762,12 @@ export const OrchestrationV2ContextCarry = Schema.Union([
 ]);
 export type OrchestrationV2ContextCarry = typeof OrchestrationV2ContextCarry.Type;
 
+export const OrchestrationV2LooksOnly = Schema.Struct({
+  /** Absolute folders and files it may read beside its workspace. Only Codex can use them. */
+  readablePaths: Schema.Array(TrimmedNonEmptyString),
+});
+export type OrchestrationV2LooksOnly = typeof OrchestrationV2LooksOnly.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -783,6 +801,12 @@ export const OrchestrationV2AppThread = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   /** Set on a delegated child when its parent named a role. */
   delegateRole: Schema.optional(OrchestrationV2DelegateRole),
+  /**
+   * The thread may look but not touch: its turns run read-only and it may call only Weave's reading
+   * tools. The server sets this when it creates the thread; nothing clears it, and forks and
+   * subagents inherit it.
+   */
+  looksOnly: Schema.optionalKey(OrchestrationV2LooksOnly),
   lineage: OrchestrationV2AppThreadLineage,
   contextRewind: Schema.optionalKey(OrchestrationV2ContextRewind),
   contextSplit: Schema.optionalKey(
@@ -1980,6 +2004,8 @@ export const OrchestrationV2Notification = Schema.Struct({
   outcome: OrchestrationV2NotificationOutcome,
   summary: TrimmedNonEmptyString,
   detail: Schema.optional(Schema.String),
+  /** The run that began the finished work, when the provider's adapter knows it. */
+  startedByRunId: Schema.optional(RunId),
 });
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
 
@@ -3959,6 +3985,10 @@ export const OrchestrationV2Command = Schema.Union([
     toolOverrides: Schema.optionalKey(ThreadToolOverrides),
     /** Only the server sets this, for a hidden session that answers comments. */
     commentAnswerer: Schema.optionalKey(Schema.Literal(true)),
+    /** Only the server sets this, for a thread that may look but not touch. */
+    looksOnly: Schema.optionalKey(OrchestrationV2LooksOnly),
+    /** Only the server sets this, with `looksOnly`, for a hidden session that looks at a goal. */
+    goalLook: Schema.optionalKey(OrchestrationV2GoalLook),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -4302,6 +4332,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     queuedRunId: RunId,
     targetRunId: RunId,
+    /** Set by the server for a promotion from the user's client; a value sent here is replaced. */
+    byUser: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),
@@ -4336,6 +4368,8 @@ export const OrchestrationV2Command = Schema.Union([
     text: Schema.String,
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+    /** Set by the server for an edit from the user's client; a value sent here is replaced. */
+    byUser: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),

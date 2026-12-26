@@ -47,6 +47,27 @@ export function runsWithProviderTurn(
   );
 }
 
+/** The runs that took one of these messages, and the runs those were merged into. */
+export function runsOfMessages(
+  messages: ReadonlyArray<Pick<Message, "id">>,
+  runs: ReadonlyArray<Run>,
+): ReadonlyArray<RunId> {
+  const messageIds = new Set(messages.map((message) => message.id));
+  const byId = new Map(runs.map((run) => [run.id, run]));
+  const found = new Set<RunId>();
+  for (const run of runs) {
+    if (![run.userMessageId, ...(run.inputMessageIds ?? [])].some((id) => messageIds.has(id))) {
+      continue;
+    }
+    let next: Run | undefined = run;
+    while (next !== undefined && !found.has(next.id)) {
+      found.add(next.id);
+      next = next.mergedIntoRunId === undefined ? undefined : byId.get(next.mergedIntoRunId);
+    }
+  }
+  return [...found];
+}
+
 type Reach = "none" | "sent" | "received";
 
 const isQuestionReference = (

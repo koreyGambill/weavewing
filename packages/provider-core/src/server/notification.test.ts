@@ -50,6 +50,19 @@ describe("backgroundWorkNotification", () => {
     );
   });
 
+  it("records the run that began the work only when all of it came from one run", () => {
+    const [one, two] = [RunId.make("run:one"), RunId.make("run:two")];
+    const startedBy = (...runIds: ReadonlyArray<RunId | null | undefined>) =>
+      backgroundWorkNotification(
+        runIds.map((runId) => ({ kind: "command" as const, outcome: "completed" as const, runId })),
+      )?.startedByRunId;
+    assert.equal(startedBy(one), one);
+    assert.equal(startedBy(one, one), one);
+    assert.isUndefined(startedBy(one, two));
+    assert.isUndefined(startedBy(one, undefined));
+    assert.isUndefined(startedBy(null));
+  });
+
   it("names every piece of work that ended together, without opening one of them", () => {
     const notification = backgroundWorkNotification([
       { kind: "subagent", label: "Agent B", outcome: "cancelled", childThreadId },

@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  MessageId,
   NodeId,
   type OrchestratorMcpThreadReadResult,
   type OrchestrationV2ThreadProjection,
@@ -17,6 +18,7 @@ import * as DevelopmentEnvironmentLifecycle from "../developmentEnvironments/Dev
 import * as DevelopmentEnvironments from "../developmentEnvironments/DevelopmentEnvironments.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
@@ -25,6 +27,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { ProjectionStoreReadError } from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -330,6 +333,211 @@ it("readThread preserves caller access errors and prefers activity-run status ov
       .pipe(Effect.flip);
     expect(missingCaller.code).toBe("orchestration_error");
     expect(missingCaller.message).toContain(`Unable to read thread ${parentThreadId}:`);
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it.each([
+  { shown: "only the last answer", first: 1, cut: false, acknowledged: 0 },
+  { shown: "the report cut short", first: 0, cut: true, acknowledged: 0 },
+  { shown: "every answer", first: 0, cut: false, acknowledged: 1 },
+  { shown: "all of a lone answer", kind: "lone", acknowledged: 1 },
+  { shown: "a lone answer from its middle on", kind: "lone", textOffset: 40, acknowledged: 0 },
+  {
+    shown: "only the error of a failed run",
+    kind: "failed",
+    first: 1,
+    note: false,
+    acknowledged: 0,
+  },
+  { shown: "a failed run's text and error", kind: "failed", note: false, acknowledged: 1 },
+  { shown: "only an interim message", kind: "interim", note: false, acknowledged: 0 },
+  {
+    shown: "a lone answer whose note cannot be read",
+    kind: "lone",
+    noteFails: true,
+    acknowledged: 0,
+  },
+])("a page showing $shown acknowledges the result $acknowledged times", async (input) => {
+  const page = {
+    kind: "combined",
+    first: 0,
+    cut: false,
+    textOffset: undefined,
+    note: true,
+    noteFails: false,
+    ...input,
+  };
+  const reportText = "The report. ".repeat(80);
+  const runs = [
+    makeRun({ id: childRunId, ordinal: 1, status: "completed" }),
+    makeRun({ id: activeRunId, ordinal: 2, status: "completed" }),
+  ];
+  if (page.kind !== "combined") runs.pop();
+  if (page.kind === "failed") runs[0]!.status = "failed";
+  const answers = runs.map((_run, index) => ({
+    id: TurnItemId.make(`answer-${index}`),
+    type: "assistant_message",
+    messageId: MessageId.make(`answer-${index}`),
+    runId: runs[index]!.id,
+    ordinal: index,
+    status: "completed",
+    title: null,
+    text: index === 0 ? reportText : "Noted.",
+    updatedAt: now,
+  }));
+  if (page.kind === "interim")
+    answers.push({
+      ...answers[0]!,
+      id: TurnItemId.make("final"),
+      messageId: MessageId.make("final"),
+      ordinal: 1,
+    });
+  const error = {
+    id: TurnItemId.make("error"),
+    type: "error",
+    runId: childRunId,
+    ordinal: 5,
+    status: "failed",
+    title: null,
+    failure: { class: "unknown", message: "Connection lost", code: null, retryable: false },
+    updatedAt: now,
+  };
+  const items = [...answers, ...(page.kind === "failed" ? [error] : [])];
+  const messages = answers.map((item) => ({
+    id: item.messageId,
+    runId: item.runId,
+    role: "assistant",
+    text: item.text,
+    createdAt: now,
+    updatedAt: now,
+  }));
+  const task = {
+    id: taskId,
+    threadId: parentThreadId,
+    origin: "app_owned",
+    childThreadId,
+    driver: codexDriver,
+    providerInstanceId: parentInstanceId,
+    status: "completed",
+    result: `${reportText}\n\nLater answer:\n\nNoted.`,
+    completionDelivery: { state: "claimed", observedByRunId: null },
+  };
+  const base = { visibleTurnItems: [], providerTurns: [], runtimeRequests: [], updatedAt: now };
+  const thread = baseThread({
+    threadId: parentThreadId,
+    title: "Parent",
+    instanceId: parentInstanceId,
+    model: "gpt-5.4",
+  });
+  const parent = { ...base, thread, runs: [], messages: [], turnItems: [], subagents: [task] };
+  const child = {
+    ...base,
+    thread: {
+      ...thread,
+      id: childThreadId,
+      title: "Child",
+      forkedFrom: { type: "node", nodeId: taskId },
+      lineage: {
+        parentThreadId,
+        relationshipToParent: "subagent",
+        rootThreadId: parentThreadId,
+      },
+    },
+    runs,
+    messages,
+    turnItems: answers,
+    subagents: [],
+    providerThreads: [],
+    contextTransfers: [
+      {
+        id: "transfer",
+        type: "subagent_result",
+        sourceThreadId: childThreadId,
+        targetThreadId: parentThreadId,
+        sourcePoint: { runId: runs.at(-1)!.id },
+        reportedRunIds: runs.map((run) => run.id),
+      },
+    ],
+  };
+  const records = (threadId: ThreadId, runIds?: ReadonlyArray<RunId | null>) =>
+    Effect.succeed(
+      (threadId === parentThreadId
+        ? parent
+        : {
+            ...child,
+            messages: messages.filter((row) => runIds?.includes(row.runId) ?? true),
+            turnItems: items.filter((row) => runIds?.includes(row.runId) ?? true),
+          }) as unknown as OrchestrationV2ThreadProjection,
+    );
+  const dispatched: Array<string> = [];
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          toolUseNote: () =>
+            page.noteFails
+              ? Effect.fail(
+                  new ProjectionStoreReadError({ threadId: childThreadId, cause: "unreadable" }),
+                )
+              : Effect.succeed("\n\nNo tool use."),
+          getTimelinePage: () =>
+            Effect.succeed({
+              items: items
+                .slice(page.first, page.kind === "interim" ? 1 : undefined)
+                .map((item, position) => ({
+                  position,
+                  visibility: "visible",
+                  sourceThreadId: childThreadId,
+                  sourceItemId: item.id,
+                  item,
+                })) as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              totalItems: items.length,
+              hasMore: false,
+              hasEarlier: page.first > 0,
+            }),
+          getThreadRecords: (threadId, _fields, filter) =>
+            records(threadId, filter?.turnItemRunIds),
+          getProjectThreadRecords: ({ threadId }) => records(threadId),
+          getThreadShell: () =>
+            Effect.succeed(child.thread as unknown as OrchestrationV2ThreadShell),
+          delegatedTaskResultPending: () => Effect.succeed(false),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.type);
+              return {} as never;
+            }),
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+        }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const read = yield* service
+      .readThread(makeScope(), {
+        threadId: childThreadId,
+        ...(page.cut ? {} : { maxCharsPerItem: 5_000 }),
+        ...(page.textOffset === undefined
+          ? {}
+          : { itemId: answers[0]!.id, textOffset: page.textOffset }),
+      })
+      .pipe(Effect.exit);
+    expect(Exit.isFailure(read)).toBe(page.noteFails);
+    if (Exit.isSuccess(read)) expect(read.value.note).toBe(page.note ? "No tool use." : undefined);
+    expect(
+      dispatched.filter((type) => type === "delegated_task.completion-delivery.acknowledge"),
+    ).toHaveLength(page.acknowledged);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
@@ -937,6 +1145,9 @@ it("taskStatus returns task.providerInstanceId rather than the driver kind", asy
 it("readThread and sendToThread reach threads in other projects", async () => {
   let parentShell: OrchestrationV2ThreadShell | null = null;
   const sentOrigins: Array<unknown> = [];
+  let delivery = "started";
+  let queueHeld = false;
+  let requests: ReadonlyArray<unknown> = [];
   let parentRuns: ReadonlyArray<unknown> = [
     makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
   ];
@@ -991,7 +1202,8 @@ it("readThread and sendToThread reach threads in other projects", async () => {
         },
       ],
       providerTurns: [],
-      runtimeRequests: [],
+      turnItems: [],
+      runtimeRequests: requests,
       messages: [],
       contextTransfers: [],
       subagents: [],
@@ -1034,8 +1246,8 @@ it("readThread and sendToThread reach threads in other projects", async () => {
           sendToThread: (input) => {
             sentOrigins.push(input.origin);
             return Effect.succeed({
-              run: { id: "run-foreign", status: "queued" },
-              delivery: "started",
+              run: { id: "run-foreign", status: "queued", queueHeld },
+              delivery,
             } as unknown as ThreadManagementService.ThreadManagementSendResult);
           },
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
@@ -1080,6 +1292,36 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     });
     expect(sent.threadId).toBe(foreignThreadId);
     expect(sentOrigins[0]).not.toHaveProperty("relationship");
+    expect(sent).not.toHaveProperty("queuedUntil");
+    delivery = "queued";
+    const waitsFor = (mode: "auto" | "steer" | "queue") =>
+      service
+        .sendToThread(makeScope(), { threadId: foreignThreadId, message: "hi", mode })
+        .pipe(Effect.map((result) => result.queuedUntil));
+    for (const mode of ["auto", "steer"] as const) {
+      queueHeld = false;
+      requests = [];
+      expect(yield* waitsFor(mode)).toBe(
+        "Not read before the running turn ends. If that is too late, send it again with `restart`, which interrupts that turn; this copy stays queued.",
+      );
+      requests = [
+        {
+          id: "request-approval",
+          status: "pending",
+          kind: "command",
+          responseCapability: { type: "live" },
+        },
+      ];
+      expect(yield* waitsFor(mode)).toBe(
+        "Not read before the running turn ends, which waits for the user. `restart` fails until the user answers.",
+      );
+      queueHeld = true;
+      expect(yield* waitsFor(mode)).toBe("Not read until the paused queue there resumes.");
+    }
+    // Only a send that could have steered needs to hear that it did not.
+    expect(yield* waitsFor("queue")).toBeUndefined();
+    delivery = "started";
+    sentOrigins.splice(1);
     // A delegated child's send names the receiver as its parent, which an idle child's missing shell cannot.
     Object.assign(parentProjection.thread, {
       delegatedFrom: { environmentId, threadId: foreignThreadId, title: "Foreign" },

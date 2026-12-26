@@ -3604,6 +3604,7 @@ it.effect("queued-message commands read a long thread's history without walking 
     const edited = yield* observed(
       orchestrator.dispatch({
         type: "queued-run.edit",
+        byUser: true,
         commandId: CommandId.make("edit:long-history-reads"),
         threadId,
         runId: queuedRun.id,

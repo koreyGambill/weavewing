@@ -11,6 +11,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -27,6 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as DelegatedTaskStallReactor from "./DelegatedTaskStallReactor.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -44,13 +47,17 @@ const adapter = {
   openSession: () => Effect.die("No provider process needed"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
-const layerServices = Layer.mergeAll(
-  layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
-  ProviderReplayHarness.layerWithRegistry(
-    { name: "delegated-task-stall" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+const layerServices = CommandOutputHub.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerDatabase,
+      ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "delegated-task-stall" },
+        ProviderAdapterRegistry.layerFromAdapters([adapter]),
+        { databaseLayer: layerDatabase, runEffectWorker: false },
+      ),
+    ),
   ),
 );
 const layerTest = DelegatedTaskStallReactor.layer.pipe(Layer.provideMerge(layerServices));
@@ -66,6 +73,7 @@ const parentThreadId = ThreadId.make("thread:lead");
 const setup = Effect.fn("test.setup")(function* (
   titles: ReadonlyArray<string>,
   completionWake: "always" | "settled_only" = "always",
+  completionGroup?: string,
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -137,6 +145,7 @@ const setup = Effect.fn("test.setup")(function* (
       task: `Work on ${title}`,
       title,
       completionWake,
+      ...(completionGroup === undefined ? {} : { completionGroup }),
       modelSelection,
       runtimeMode: "approval-required",
       interactionMode: "default",
@@ -239,6 +248,27 @@ const setup = Effect.fn("test.setup")(function* (
     });
   });
 
+  /** Codex counts tokens each time its model looks after a running command, about once a minute. */
+  const countTokens = Effect.fn("test.countTokens")(function* (helper: Helper) {
+    const at = yield* base(helper.threadId);
+    yield* send({
+      ...at,
+      type: "provider-turn.updated",
+      runId: helper.run.id,
+      payload: {
+        id: ProviderTurnId.make(`provider-turn:${helper.threadId}`),
+        providerThreadId: ProviderThreadId.make(`provider-thread:${helper.threadId}`),
+        nodeId: helper.run.rootNodeId!,
+        runAttemptId: null,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running",
+        startedAt: at.occurredAt,
+        completedAt: null,
+      },
+    });
+  });
+
   /** The texts the lead still has to read. */
   const unread = Effect.gen(function* () {
     const { runs, messages } = yield* projections.getThreadRecords(parentThreadId, [
@@ -275,7 +305,25 @@ const setup = Effect.fn("test.setup")(function* (
       .map((id) => messages.find((message) => message.id === id)!.text);
   });
 
+  /** Ends a helper's turn and returns the tasks its lead is now due to hear about. */
+  const finish = Effect.fn("test.finish")(function* (helper: Helper) {
+    const afterSequence = yield* eventSink.latestSequence();
+    yield* runUpdate(helper.run, "completed");
+    yield* eventSink.stream({ afterSequence, eventType: "subagent.updated" }).pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "subagent.updated" &&
+          event.payload.id === helper.task.id &&
+          event.payload.status === "completed",
+      ),
+      Stream.runHead,
+    );
+    const { runs } = yield* projections.getThreadRecords(parentThreadId, ["runs"]);
+    return runs.find(({ id }) => id === parentRun.id)?.delegatedCompletion?.delivery?.taskIds ?? [];
+  });
+
   return {
+    finish,
     orchestrator,
     eventSink,
     reactor,
@@ -285,6 +333,7 @@ const setup = Effect.fn("test.setup")(function* (
     runUpdate,
     approval,
     command,
+    countTokens,
     unread,
     pass,
     finishLeadTurn,
@@ -413,6 +462,79 @@ it.effect("tells the lead once per silence, and not when the helper is active ag
     const read = yield* finishLeadTurn;
     assert.equal(read.length, 1);
     assert.include(read[0], "since 00:58 UTC");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not take a provider's bookkeeping for a sign of life", () =>
+  Effect.gen(function* () {
+    const { helpers, command, countTokens, unread, pass, finishLeadTurn } = yield* setup(["Quiet"]);
+    const quiet = helpers[0]!;
+    yield* command(quiet, "sleep 1500");
+    yield* pass("14 minutes");
+    yield* countTokens(quiet);
+    yield* pass("30 seconds");
+    yield* pass("30 seconds");
+    assert.include((yield* unread)[0]!.text, "since 00:00 UTC");
+    // Nor does it take the message back while the lead is busy.
+    yield* countTokens(quiet);
+    assert.equal((yield* finishLeadTurn).length, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not call a helper silent while its command prints", () =>
+  Effect.gen(function* () {
+    const { helpers, command, unread, pass } = yield* setup(["Builds"]);
+    const builds = helpers[0]!;
+    const output = yield* CommandOutputHub.CommandOutputHub;
+    yield* command(builds, "make build");
+    yield* pass("14 minutes");
+    yield* output.append({
+      threadId: builds.threadId,
+      itemId: TurnItemId.make(`item:command:${builds.threadId}`),
+      chunk: "[ 40%] Building\n",
+    });
+    yield* pass("14 minutes");
+    assert.isEmpty(yield* unread);
+    yield* pass("30 seconds");
+    yield* pass("30 seconds");
+    assert.include((yield* unread)[0]!.text, "since 00:14 UTC");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("names the finished results a stalled helper's group holds, and sends none twice", () =>
+  Effect.gen(function* () {
+    const { helpers, approval, command, finish, orchestrator, unread, pass } = yield* setup(
+      ["Stuck", "Docs", "Tills"],
+      "always",
+      "checks",
+    );
+    const [stuck, docs, tills] = helpers as [Helper, Helper, Helper];
+    assert.isEmpty(yield* finish(docs));
+    yield* approval(stuck, "request:stuck", "npm test");
+    yield* pass("30 seconds");
+    const waiting = (yield* unread)[0]!.text;
+    assert.include(waiting, `Already finished: "Docs" (taskId ${docs.task.id}). Read each`);
+    assert.notInclude(waiting, "Tills");
+    assert.include(waiting, "other tasks wait too");
+
+    yield* approval(stuck, "request:stuck", "npm test", "resolved");
+    // The read that task_status makes.
+    yield* orchestrator.dispatch({
+      type: "delegated_task.completion-delivery.acknowledge",
+      commandId: CommandId.make("read-docs"),
+      parentThreadId,
+      taskId: docs.task.id,
+      observedByRunId: docs.task.runId,
+    });
+    assert.isEmpty(yield* finish(tills));
+    yield* command(stuck, "make load");
+    yield* pass("15 minutes");
+    const silent = (yield* unread).at(-1)!.text;
+    assert.include(silent, `Already finished: "Tills" (taskId ${tills.task.id}). Read each`);
+    assert.notInclude(silent, "Docs");
+    assert.notInclude(silent, "wait too");
+
+    assert.sameMembers([...(yield* finish(stuck))], [stuck.task.id, tills.task.id]);
   }).pipe(Effect.provide(layerTest)),
 );
 

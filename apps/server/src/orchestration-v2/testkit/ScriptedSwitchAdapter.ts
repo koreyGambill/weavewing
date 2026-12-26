@@ -50,6 +50,8 @@ export interface CapturedTurn {
   /** How many sessions had closed when the turn started. */
   readonly closedSessionsAtStart?: number;
   readonly runtimeMode?: RuntimeMode;
+  /** Recorded for looks-only threads. */
+  readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 }
 
 export function unimplemented(driver: ProviderDriverKind, detail: string) {
@@ -385,6 +387,9 @@ export function makeTestAdapter(input: {
                     : { toolOverrides: turnInput.appThread.toolOverrides }),
                   ...(closedSessionsAtStart === undefined ? {} : { closedSessionsAtStart }),
                   runtimeMode: turnInput.runtimePolicy.runtimeMode,
+                  ...(turnInput.appThread.looksOnly !== undefined
+                    ? { runtimePolicy: turnInput.runtimePolicy }
+                    : {}),
                   ...(turnInput.nativeThreadHasTurns === undefined
                     ? {}
                     : { nativeThreadHasTurns: turnInput.nativeThreadHasTurns }),

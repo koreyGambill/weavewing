@@ -555,7 +555,7 @@ it.effect.each([
           ];
     let providerThreads =
       settling === "background drained"
-        ? [{ pendingBackgroundTasks: [{ taskId: "fixture", kind: "command" }] }]
+        ? [{ pendingBackgroundTasks: [{ taskId: "fixture", kind: "command", awaited: true }] }]
         : [];
     const eventType =
       settling === "background drained"

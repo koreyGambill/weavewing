@@ -306,6 +306,7 @@ import {
 } from "./ThreadMarkdownImage";
 import { RemoteMediaGate } from "./RemoteMediaGate";
 import { loadPendingRemoteMedia, useRemoteMediaImageSource } from "./remoteMediaConsent";
+import { useThreadMediaEnvironment } from "./useThreadMediaEnvironment";
 import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -3595,8 +3596,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       void openPullRequest(presentation.href);
     }
   };
+  const mediaEnvironmentId = useThreadMediaEnvironment(props.environmentId, props.detailRef);
   const resolveImageSource = useRemoteMediaImageSource(
-    props.environmentId,
+    mediaEnvironmentId,
     useMarkdownImageSource({
       environmentId: props.environmentId,
       threadId: props.threadId,
@@ -3697,7 +3699,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       return (
         <RemoteMediaGate
           key={image.href}
-          environmentId={props.environmentId}
+          environmentId={mediaEnvironmentId}
           uri={"uri" in media.source ? media.source.uri : null}
           kind="video"
         >
@@ -3742,7 +3744,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const imageSource = classifyMarkdownImageSource(image.href, props.workspaceRoot ?? null);
     if (imageSource._tag === "Direct") {
       return (
-        <RemoteMediaGate environmentId={props.environmentId} uri={imageSource.uri} kind="image">
+        <RemoteMediaGate environmentId={mediaEnvironmentId} uri={imageSource.uri} kind="image">
           <ThreadMarkdownImageView
             uri={normalizeNativeMarkdownUrl(imageSource.uri)}
             sourceKey={imageSource.uri}
@@ -4252,6 +4254,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       layout={disclosureLayout}
     >
       <MessageImageGalleryScope
+        detailRef={props.detailRef}
         entry={info.item}
         environmentId={props.environmentId}
         threadId={props.threadId}
@@ -4521,14 +4524,21 @@ function MessageImageGalleryScope(props: {
   entry: ThreadFeedRow;
   environmentId: EnvironmentId;
   threadId: ThreadId;
+  detailRef: ScopedThreadRef | null;
   workspaceRoot: string | null | undefined;
   children: ReactNode;
 }) {
   const { entry, environmentId, threadId, workspaceRoot } = props;
+  const mediaEnvironmentId = useThreadMediaEnvironment(environmentId, props.detailRef);
   const images =
     entry.type === "message"
       ? [
-          ...messageImageGallery(entry.message, { environmentId, threadId, workspaceRoot }),
+          ...messageImageGallery(entry.message, {
+            environmentId,
+            mediaEnvironmentId,
+            threadId,
+            workspaceRoot,
+          }),
           ...composerImageGallery(entry.pendingMessage?.attachments ?? [], environmentId),
         ]
       : [];

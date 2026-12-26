@@ -68,6 +68,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
+import { makeSubagentConversationArtifacts } from "@weave/provider-core/server/subagentProjection";
 import * as ProviderContinuationRequests from "@weave/provider-core/server/ProviderContinuationRequests";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
@@ -1619,6 +1620,32 @@ const runEvent = (input: {
   },
 });
 
+/** A tool step of a helper, outside any of its turns. */
+const toolUseEvent = (threadId: ThreadId, now: DateTime.Utc, input = "npm test") => ({
+  id: EventId.make(`event:${threadId}:tool`),
+  type: "turn-item.updated" as const,
+  threadId,
+  occurredAt: now,
+  payload: {
+    id: TurnItemId.make(`item:${threadId}:tool`),
+    type: "command_execution" as const,
+    threadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "completed" as const,
+    title: null,
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+    input,
+  },
+});
+
 const seedRestartCancelledChild = (input: {
   readonly parentThreadId: ThreadId;
   readonly projectId: ProjectId;
@@ -1633,6 +1660,8 @@ const seedRestartCancelledChild = (input: {
   readonly runStatus?: "cancelled" | "completed" | "failed" | "running";
   readonly lostWork?: OrchestrationV2Run["restartCancelledBackgroundWork"];
   readonly title?: string;
+  /** Helpers have used a tool unless a test says otherwise. */
+  readonly toolUse?: false;
   readonly now: DateTime.Utc;
 }) =>
   Effect.gen(function* () {
@@ -1712,6 +1741,7 @@ const seedRestartCancelledChild = (input: {
             updatedAt: input.now,
           },
         },
+        ...(input.toolUse === false ? [] : [toolUseEvent(childThreadId, input.now)]),
       ],
     });
     const childRun = runEvent({
@@ -2761,15 +2791,17 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
     { ending: "a Stop with no bound child run", delivers: ["first"] },
     { ending: "cancelled", delivers: ["first"] },
     { ending: "failed", delivers: ["first", "second"] },
+    { ending: "failed", read: true, delivers: ["second"] },
   ] as const)(
-    "releases a held result when the group's last task ends $ending",
-    ({ ending, delivers }) =>
+    "releases a held result the lead has not read when the group's last task ends: $ending, $read",
+    ({ ending, delivers, ...options }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const now = yield* DateTime.now;
-        const key = `group-ending-${ending.split(" ")[0]}`;
+        const read = "read" in options;
+        const key = `group-ending-${ending.split(" ")[0]}-${read}`;
         const threadId = ThreadId.make(`thread:${key}`);
         const projectId = ProjectId.make(`project:${key}`);
         const runId = RunId.make(`run:${key}`);
@@ -2892,6 +2924,14 @@ it.layer(layerContinuationWorkerTest)("delegate groups", (it) => {
           held.subagents.find((task) => task.id === first.taskId)?.completionDelivery?.state,
           "pending",
         );
+        if (read)
+          yield* orchestrator.dispatch({
+            type: "delegated_task.completion-delivery.acknowledge",
+            commandId: CommandId.make(`command:${key}-read`),
+            parentThreadId: threadId,
+            taskId: first.taskId,
+            observedByRunId: runId,
+          });
         const beforeEnding = yield* sink.latestSequence({ threadId });
         if (ending === "a Stop with no bound child run") {
           yield* orchestrator.dispatch({
@@ -4819,7 +4859,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           ],
         });
       });
-      const command = Effect.fnUntraced(function* (running: boolean) {
+      const command = Effect.fnUntraced(function* (running: boolean, awaited = true) {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const now = yield* DateTime.now;
@@ -4839,15 +4879,151 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                 id: ProviderThreadId.make(`provider-thread:${name}-child`),
                 appThreadId: childThreadId,
                 pendingBackgroundTasks: running
-                  ? [{ taskId: "gate", kind: "command" as const }]
+                  ? [
+                      {
+                        taskId: "gate",
+                        kind: "command" as const,
+                        ...(awaited ? { awaited } : {}),
+                      },
+                    ]
                   : [],
               },
             },
           ],
         });
       });
-      return { finish, command };
+      /** Starts the turn that the end of a background command wakes the child for. */
+      const wake = Effect.fnUntraced(function* (
+        ended: "completed" | "failed" | "cancelled" = "completed",
+      ) {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const messageId = MessageId.make(`message:${name}-command-ended`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          origin: { kind: "user" },
+          createdBy: "agent",
+          creationSource: "provider",
+          commandId: CommandId.make(`command:${name}-command-ended`),
+          threadId: childThreadId,
+          messageId,
+          text: "Background activity updated",
+          notification: {
+            source: { kind: "command" },
+            outcome: ended,
+            summary: `Background command "Run tests" ${ended}`,
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        return (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+          (run) => run.userMessageId === messageId,
+        )!;
+      });
+      return { finish, command, wake };
     };
+
+    it.effect.each([
+      { name: "writes nothing", text: null, ended: "completed" },
+      { name: "only reacts", text: "[react 1:ack]", ended: "completed" },
+      { name: "had stopped it", text: null, ended: "cancelled" },
+    ] as const)(
+      "tells the parent nothing when a job ends after the report and the child $name",
+      ({ text, ended }) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const name = `empty-wake-${ended}-${text === null ? "silent" : "reaction"}`;
+          const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+          const turns = childTurns(name, parentThreadId, child.childThreadId);
+          const run = yield* turns.wake(ended);
+          yield* turns.finish(run, text);
+          yield* orchestrator.recoverDelegatedTasks;
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          const task = parent.subagents.find((row) => row.id === run.delegatedTaskId);
+          assert.equal(task?.status, "completed");
+          assert.equal(task?.completionDelivery?.state, "disposed");
+          assert.isNull(parent.runs[0]!.delegatedCompletion?.delivery ?? null);
+        }),
+    );
+
+    it.effect.each(["alone", "merged behind other input"] as const)(
+      "names a job that failed when the child says nothing about it (%s)",
+      (wake) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const name = `silent-failure-${wake.replaceAll(" ", "-")}`;
+          const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+          const turns = childTurns(name, parentThreadId, child.childThreadId);
+          const run = yield* turns.wake("failed");
+          const other = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs[0]!;
+          const merged = {
+            ...run,
+            userMessageId: other.userMessageId,
+            inputMessageIds: [other.userMessageId, run.userMessageId],
+          };
+          yield* turns.finish(wake === "alone" ? run : merged, "[react 1:ack]");
+          yield* orchestrator.recoverDelegatedTasks;
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          const task = parent.subagents.find((row) => row.id === run.delegatedTaskId);
+          assert.equal(
+            task?.result,
+            'Note from Weavewing: Background command "Run tests" failed. The helper said nothing about it.',
+          );
+          assert.equal(task?.completionDelivery?.state, "claimed");
+        }),
+    );
+
+    it.effect.each(["silent wake", "no wake"] as const)(
+      "settles a finished child some time after its last job ends (%s)",
+      (ending) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const name = `delegated-task:jobs-ended-${ending.replace(" ", "-")}`;
+          const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+          const { childThreadId } = child;
+          const turns = childTurns(name, parentThreadId, childThreadId);
+          const afterSequence = yield* sink.latestSequence();
+          yield* turns.command(true, false);
+          if (ending === "silent wake") {
+            yield* turns.finish(yield* turns.wake(), null);
+            yield* orchestrator.recoverDelegatedTasks;
+          }
+          assert.isNull((yield* orchestrator.getThreadShell(childThreadId))?.settledOverride);
+          yield* turns.command(false);
+          yield* sink.stream({ threadId: childThreadId, afterSequence }).pipe(
+            Stream.filter(({ event }) => event.type === "thread.settled"),
+            Stream.runHead,
+            Effect.raceFirst(Effect.forever(TestClock.adjust("30 seconds"))),
+          );
+          const shell = yield* orchestrator.getThreadShell(childThreadId);
+          assert.equal(shell?.settledOverride, "settled");
+        }),
+    );
+
+    it.effect("keeps a finished child unsettled while a job it does not wait for still runs", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const name = "running-job-unsettled";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const turns = childTurns(name, parentThreadId, child.childThreadId);
+        const settle = (attempt: string) =>
+          orchestrator
+            .dispatch({
+              type: "thread.delegate.settle",
+              commandId: CommandId.make(`command:${name}-${attempt}`),
+              threadId: child.childThreadId,
+              basis: "delivery",
+            })
+            .pipe(
+              Effect.andThen(orchestrator.getThreadShell(child.childThreadId)),
+              Effect.map((shell) => shell?.settledOverride),
+            );
+        yield* turns.command(true, false);
+        assert.isNull(yield* settle("running"));
+        yield* turns.command(false);
+        assert.equal(yield* settle("ended"), "settled");
+      }),
+    );
 
     const startParentRun = Effect.fnUntraced(function* (name: string, parentThreadId: ThreadId) {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4884,6 +5060,34 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       });
       return run.id;
     });
+
+    it.effect("reports while a job it does not wait for runs, and again when that job ends", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const name = "unmarked-job";
+        const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        const tasks = Effect.gen(function* () {
+          yield* orchestrator.recoverDelegatedTasks;
+          const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+          return subagents.flatMap((task) =>
+            task.childThreadId === childThreadId && task.id !== child.taskId ? [task.result] : [],
+          );
+        });
+        const asked = yield* parentSend({ name, parentThreadId, childThreadId });
+        yield* turns.command(true, false);
+        yield* turns.finish(asked, "REPORT");
+        const report =
+          "REPORT\n\nNote from Weavewing: 1 background job of this helper is still running and not marked as awaited. If the helper answers again, you get that answer too.";
+        assert.deepEqual(yield* tasks, [report]);
+
+        const woken = yield* turns.wake();
+        yield* turns.command(false);
+        yield* turns.finish(woken, "THE JOB FAILED");
+        assert.deepEqual(yield* tasks, [report, "THE JOB FAILED"]);
+      }),
+    );
 
     it.effect("reports an original task's latest turn after a restart tagged an older one", () =>
       Effect.gen(function* () {
@@ -5019,6 +5223,371 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }),
     );
 
+    // One child turn as each provider records it: what asked for it, then what it wrote.
+    const taskTurn = Effect.fnUntraced(function* (input: {
+      readonly name: string;
+      readonly childThreadId: ThreadId;
+      readonly ordinal: number;
+      readonly provider: "claude" | "codex" | "replay";
+      readonly asked: "another thread" | "the user" | "its own background work";
+      readonly answer: string;
+      readonly status?: "completed" | "failed";
+      /** The run whose sub-helper finished. */
+      readonly startedByRun?: RunId;
+      /** The run whose background command finished. */
+      readonly commandOf?: RunId;
+      readonly restartOf?: RunId;
+    }) {
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const { childThreadId, provider } = input;
+      const key = `${input.name}:${input.ordinal}`;
+      const run = runEvent({
+        threadId: childThreadId,
+        runId: RunId.make(`run:${key}`),
+        ordinal: input.ordinal,
+        status: input.status ?? "completed",
+        now,
+      }).payload;
+      const says = (part: string, role: "user" | "assistant", text: string, ordinal: number) =>
+        makeSubagentConversationArtifacts({
+          messageId: MessageId.make(`message:${key}:${part}`),
+          turnItemId: TurnItemId.make(`item:${key}:${part}`),
+          threadId: childThreadId,
+          rootNodeId: NodeId.make(`node:${key}`),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          role,
+          text,
+          ordinal,
+          now,
+        });
+      const written = [
+        // Codex and Claude say what they are doing before they answer.
+        ...(provider === "replay"
+          ? []
+          : [says("progress", "assistant", "Looking.", input.ordinal * 10)]),
+        says("answer", "assistant", input.answer, input.ordinal * 10 + 1),
+      ];
+      const asked = says("asked", "user", "Message", input.ordinal * 10 - 1).message;
+      yield* sink.write({
+        commandId: reconcileCommandId(`${key}-turn`),
+        events: [
+          {
+            id: EventId.make(`event:${key}:asked`),
+            type: "message.updated",
+            threadId: childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              ...asked,
+              runId: run.id,
+              createdBy: input.asked === "the user" ? "user" : "agent",
+              ...(input.asked === "another thread"
+                ? { senderThreadId: ThreadId.make(`thread:${input.name}-other`) }
+                : {}),
+              ...(input.startedByRun === undefined
+                ? {}
+                : {
+                    delegatedCompletion: {
+                      parentRunId: input.startedByRun,
+                      generation: 1,
+                      taskIds: [NodeId.make(`node:${key}-sub-helper`)],
+                    },
+                  }),
+              ...(input.asked === "its own background work"
+                ? {
+                    notification: {
+                      source: { kind: "background_task" as const },
+                      outcome: "updated" as const,
+                      summary: "Background activity updated",
+                      ...(input.commandOf === undefined ? {} : { startedByRunId: input.commandOf }),
+                    },
+                  }
+                : {}),
+            },
+          },
+          ...written.flatMap(({ message, turnItem }, index) => [
+            {
+              id: EventId.make(`event:${key}:message:${index}`),
+              type: "message.updated" as const,
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...message, runId: run.id },
+            },
+            {
+              id: EventId.make(`event:${key}:item:${index}`),
+              type: "turn-item.updated" as const,
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                ...turnItem,
+                runId: run.id,
+                ...(provider === "codex" && turnItem.type === "assistant_message"
+                  ? {
+                      phase:
+                        index === written.length - 1
+                          ? ("final_answer" as const)
+                          : ("commentary" as const),
+                    }
+                  : {}),
+              },
+            },
+          ]),
+          {
+            id: EventId.make(`event:${key}:ended`),
+            type: "run.created",
+            threadId: childThreadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              ...run,
+              startedAt: now,
+              completedAt: now,
+              ...(input.restartOf === undefined
+                ? {}
+                : { restartContinuationOfRunId: input.restartOf }),
+            },
+          },
+        ],
+      });
+      return { run, at: DateTime.formatIso(now) };
+    });
+
+    it.effect.each([
+      { provider: "claude", last: "Noted.", expected: ["REPORT", "Noted."] },
+      { provider: "codex", last: "Noted.", expected: ["REPORT", "Noted."] },
+      { provider: "replay", last: "Noted.", expected: ["REPORT", "Noted."] },
+      { provider: "replay", last: "[react 1:ack]", expected: ["REPORT"] },
+    ] as const)(
+      "gives the lead a $provider helper's report when a message after it is answered with $last",
+      ({ provider, last, expected }) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const name = `late-message-${provider}-${expected.length}`;
+          const { parentThreadId, child } = yield* seedFinishedChildWithIdleParent(name);
+          const { childThreadId } = child;
+          const turns = childTurns(name, parentThreadId, childThreadId);
+          const task = (id: NodeId) =>
+            orchestrator
+              .getThreadProjection(parentThreadId)
+              .pipe(Effect.map(({ subagents }) => subagents.find((row) => row.id === id)!));
+          const first = (yield* task(child.taskId)).result;
+          // The lead's own follow-up starts a task of its own.
+          yield* turns.command(true);
+          const followUp = yield* parentSend({ name, parentThreadId, childThreadId });
+          yield* turns.finish(followUp, "REPORT");
+          const late = yield* taskTurn({
+            name,
+            childThreadId,
+            ordinal: followUp.ordinal + 1,
+            provider,
+            asked: "another thread",
+            answer: last,
+          });
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            commandId: reconcileCommandId(`${name}-tagged`),
+            events: [
+              {
+                id: EventId.make(`event:${name}:tagged`),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: late.run.id,
+                occurredAt: now,
+                payload: {
+                  ...late.run,
+                  startedAt: now,
+                  completedAt: now,
+                  delegatedTaskId: followUp.delegatedTaskId,
+                },
+              },
+            ],
+          });
+          yield* turns.command(false);
+          yield* orchestrator.recoverDelegatedTasks;
+          const settled = yield* task(followUp.delegatedTaskId!);
+          assert.equal(
+            settled.result,
+            expected.length === 1
+              ? "REPORT"
+              : `REPORT\n\nLater answer, written at ${late.at}:\n\nNoted.`,
+          );
+          assert.equal(settled.completionDelivery?.state, "claimed");
+          // What the lead was told before is neither changed nor told again.
+          assert.equal((yield* task(child.taskId)).result, first);
+          const transfers = (yield* orchestrator.getThreadProjection(childThreadId))
+            .contextTransfers;
+          assert.deepEqual(
+            transfers.find((transfer) => transfer.sourcePoint.runId === late.run.id)
+              ?.reportedRunIds,
+            expected.length === 1 ? [followUp.id] : [followUp.id, late.run.id],
+          );
+        }),
+    );
+
+    it.effect(
+      "keeps every answer in order, and only a self-started run replaces the one before",
+      () =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const now = yield* DateTime.now;
+          const name = "answers-in-order";
+          const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+          const projectId = ProjectId.make(`project:${name}`);
+          const parentRunId = RunId.make(`run:${name}-parent`);
+          const rootNodeId = NodeId.make(`node:${name}-parent`);
+          yield* seedParentWithTerminalTask({
+            threadId: parentThreadId,
+            projectId,
+            runId: parentRunId,
+            rootNodeId,
+            taskId: NodeId.make(`node:${name}-seed`),
+            deliveryState: "acknowledged",
+            parentRunStatus: "completed",
+            now,
+          });
+          const child = yield* seedRestartCancelledChild({
+            parentThreadId,
+            projectId,
+            parentRunId,
+            rootNodeId,
+            name: `${name}-child`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "running",
+            now,
+          });
+          const { childThreadId } = child;
+          const turns = childTurns(name, parentThreadId, childThreadId);
+          yield* turns.command(true);
+          const first = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+          yield* turns.finish(first, "Tests are running.");
+          const turn = (
+            ordinal: number,
+            asked: Parameters<typeof taskTurn>[0]["asked"],
+            answer: string,
+            status?: "failed",
+          ) =>
+            taskTurn({
+              name,
+              childThreadId,
+              ordinal,
+              provider: "claude",
+              asked,
+              answer,
+              ...(status === undefined ? {} : { status }),
+            });
+          yield* turn(2, "its own background work", "REPORT");
+          const { at } = yield* turn(3, "another thread", "Answer one.");
+          yield* turn(4, "the user", "Answer two.");
+          yield* turns.command(false);
+          yield* orchestrator.recoverDelegatedTasks;
+          const settled = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+            (row) => row.id === child.taskId,
+          )!;
+          assert.equal(
+            settled.result,
+            [
+              "REPORT",
+              `Later answer, written at ${at}:`,
+              "Answer one.",
+              `Later answer, written at ${at}:`,
+              "Answer two.",
+            ].join("\n\n"),
+          );
+        }),
+    );
+
+    it.effect.each([
+      { wake: "of unknown origin", expected: ["Tests are running.", "Noted.", "REPORT"] },
+      { wake: "for the first run's sub-helper", expected: ["Noted.", "REPORT"] },
+      { wake: "for the first run's own command", expected: ["Noted.", "REPORT"] },
+      {
+        wake: "for a command of another task",
+        expected: ["Tests are running.", "Noted.", "REPORT"],
+      },
+      { wake: "continuing the first run after a restart", expected: ["Noted.", "REPORT"] },
+    ] as const)("a run $wake replaces no other run's answer in between", ({ wake, expected }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const now = yield* DateTime.now;
+        const name = `wake-${expected.length}-${wake.length}`;
+        const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+        const projectId = ProjectId.make(`project:${name}`);
+        const parentRunId = RunId.make(`run:${name}-parent`);
+        const rootNodeId = NodeId.make(`node:${name}-parent`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make(`node:${name}-seed`),
+          deliveryState: "acknowledged",
+          parentRunStatus: "completed",
+          now,
+        });
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `${name}-child`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "running",
+          now,
+        });
+        const { childThreadId } = child;
+        const turns = childTurns(name, parentThreadId, childThreadId);
+        yield* turns.command(true);
+        const first = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        yield* turns.finish(first, "Tests are running.");
+        const turn = (
+          ordinal: number,
+          asked: Parameters<typeof taskTurn>[0]["asked"],
+          answer: string,
+          origin: Partial<Parameters<typeof taskTurn>[0]> = {},
+        ) =>
+          taskTurn({
+            name,
+            childThreadId,
+            ordinal,
+            provider: "claude",
+            asked,
+            answer,
+            ...origin,
+          });
+        yield* turn(2, "another thread", "Noted.");
+        yield* turn(
+          3,
+          "its own background work",
+          "REPORT",
+          wake === "for the first run's sub-helper"
+            ? { startedByRun: first.id }
+            : wake === "for the first run's own command"
+              ? { commandOf: first.id }
+              : wake === "for a command of another task"
+                ? { commandOf: RunId.make("run:elsewhere") }
+                : wake === "continuing the first run after a restart"
+                  ? { restartOf: first.id }
+                  : {},
+        );
+        yield* turns.command(false);
+        yield* orchestrator.recoverDelegatedTasks;
+        const { result } = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (row) => row.id === child.taskId,
+        )!;
+        assert.deepEqual(result?.split(/\n\n(?:Later answer, written at [^\n]+:\n\n)?/u), [
+          ...expected,
+        ]);
+      }),
+    );
+
     it.effect("a continuation that writes nothing keeps the report its cut run wrote", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5058,17 +5627,18 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       { origin: "first task", text: "[react 1:ack]", ended: true },
       { origin: "first task", text: null, ended: true },
       { origin: "first task", text: "[react 1:ack]", page: "Retry chart", ended: false },
+      { origin: "first task", text: "[react 1:ack]", tool: "Read", ended: true },
       { origin: "follow-up", reply: "expected" as const, text: "[react 1:ack]", ended: true },
       { origin: "follow-up", reply: "not expected" as const, text: "[react 1:ack]", ended: false },
       { origin: "follow-up", reply: "not expected" as const, text: null, ended: false },
     ])(
       "tells the parent when a task ends without a result: %j",
-      ({ origin, reply, text, page, ended }) =>
+      ({ origin, reply, text, page, tool, ended }) =>
         Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const eventSink = yield* EventSink.EventSinkV2;
           const now = yield* DateTime.now;
-          const name = `no-result-${origin}-${reply}-${text}-${page}`;
+          const name = `no-result-${origin}-${reply}-${text}-${page}-${tool}`;
           const parentThreadId = ThreadId.make(`thread:${name}`);
           const projectId = ProjectId.make(`project:${name}`);
           const parentRunId = RunId.make(`run:${name}`);
@@ -5118,13 +5688,14 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             completionWake: "always",
             continuationPending: false,
             runStatus: "completed",
+            toolUse: false,
             now,
           });
           let taskId = child.taskId;
           if (origin === "first task") {
             const events = answer(child.childThreadId, child.childRunId);
             if (events.length > 0) yield* eventSink.write({ events });
-            if (page !== undefined)
+            if ((page ?? tool) !== undefined)
               yield* eventSink.write({
                 events: [
                   {
@@ -5149,9 +5720,11 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                       startedAt: now,
                       completedAt: now,
                       updatedAt: now,
-                      toolName: "mcp__weave__html_render",
+                      toolName: tool ?? "mcp__weave__html_render",
                       input: {},
-                      output: { htmlRender: { attachmentId: "page", title: page, height: 300 } },
+                      output: tool ?? {
+                        htmlRender: { attachmentId: "page", title: page, height: 300 },
+                      },
                     },
                   },
                 ],
@@ -5203,12 +5776,70 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           const wake = Orchestrator.delegatedCompletionWakeDetail([taskId], [task]);
           assert.equal(wake.includes(`(${taskId}) [ended without a result]`), ended, wake);
           assert.equal(wake.includes(`(${taskId}) [completed]`), !ended, wake);
+          // Only a first turn that did nothing but acknowledge its task never started.
+          assert.equal(
+            wake.includes("The helper never started"),
+            origin === "first task" && text !== null && page === undefined && tool === undefined,
+            wake,
+          );
+          // There is no report whose origin the parent could doubt.
+          assert.notInclude(wake, "tool use was recorded");
           if (page !== undefined)
             assert.include(
               wake,
               `- page "${page}". Open it: weave_thread_read with threadId ${child.childThreadId} and itemId item:page`,
             );
         }),
+    );
+
+    it.effect.each([
+      { helper: "used no tool", tool: undefined, noted: true },
+      { helper: "only had its workspace prepared", tool: "Preparing workspace", noted: true },
+      { helper: "used a tool outside this turn", tool: "npm run tills", noted: false },
+    ])("says under a report whether tool use was recorded: $helper", ({ helper, tool, noted }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const name = `tool-use-${helper.replaceAll(" ", "-")}`;
+        const parentThreadId = ThreadId.make(`thread:${name}`);
+        const projectId = ProjectId.make(`project:${name}`);
+        const parentRunId = RunId.make(`run:${name}`);
+        const rootNodeId = NodeId.make(`node:${name}`);
+        yield* seedParentWithTerminalTask({
+          threadId: parentThreadId,
+          projectId,
+          runId: parentRunId,
+          rootNodeId,
+          taskId: NodeId.make(`node:seed-${name}`),
+          deliveryState: "acknowledged",
+          now,
+        });
+        const { taskId, childThreadId } = yield* seedRestartCancelledChild({
+          parentThreadId,
+          projectId,
+          parentRunId,
+          rootNodeId,
+          name: `child-${name}`,
+          completionWake: "always",
+          continuationPending: false,
+          runStatus: "running",
+          toolUse: false,
+          now,
+        });
+        if (tool !== undefined)
+          yield* eventSink.write({ events: [toolUseEvent(childThreadId, now, tool)] });
+        const run = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+        yield* childTurns(name, parentThreadId, childThreadId).finish(run, "3 of 3 pass.");
+        yield* orchestrator.recoverDelegatedTasks;
+        const { subagents } = yield* orchestrator.getThreadProjection(parentThreadId);
+        assert.equal(
+          subagents.find((task) => task.id === taskId)?.result,
+          noted
+            ? "3 of 3 pass.\n\nNote from Weavewing: no command, file change or other tool use was recorded for this helper in this task."
+            : "3 of 3 pass.",
+        );
+      }),
     );
 
     it.effect("a follow-up's untagged wake that writes nothing keeps the follow-up's report", () =>
@@ -6077,6 +6708,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               source: { kind: "command" },
               outcome: "completed",
               summary: 'Command "sleep 90" finished',
+              startedByRunId: followupRun.id,
             },
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
@@ -6516,8 +7148,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             });
           if (outcome === "backgroundHeld") {
             yield* writeChildRoster("held", [
-              { taskId: "background-tests", kind: "command" },
-              { taskId: "dev-server", kind: "command", awaited: false },
+              { taskId: "background-tests", kind: "command", awaited: true },
+              { taskId: "dev-server", kind: "command" },
             ]);
           }
           if (cancelled) {
@@ -6744,7 +7376,10 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           );
           const followup = finished.subagents.find((task) => task.id === run.delegatedTaskId)!;
           if (outcome === "backgroundHeld") {
-            assert.equal(followup.result, "The background tests passed.");
+            assert.equal(
+              followup.result,
+              "The background tests passed.\n\nNote from Weavewing: 1 background job of this helper is still running and not marked as awaited. If the helper answers again, you get that answer too.",
+            );
           }
           assert.equal(followup.originalTaskId, child.taskId);
           if (outcome === "overlapping") {
@@ -8478,6 +9113,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         });
 
         const beforeEnd = yield* sink.latestSequence();
+        yield* sink.write({ events: [toolUseEvent(blocked.childThreadId, now)] });
         yield* sink.write({ events: [blockerEvent(true)] });
         yield* sink.write({
           events: [
@@ -8553,7 +9189,7 @@ it.layer(layerTest)("delegated tasks across a server restart", (it) => {
         assert.equal(
           finished?.result,
           blocker === "a background command"
-            ? "The gate is running; I will push when it passes."
+            ? "The gate is running; I will push when it passes.\n\nNote from Weavewing: 1 background job of this helper is still running and not marked as awaited. If the helper answers again, you get that answer too."
             : "Both fixes are pushed.",
         );
         assert.notEqual(finished?.completionDelivery?.state, "disposed");

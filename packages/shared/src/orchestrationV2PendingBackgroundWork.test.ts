@@ -8,25 +8,13 @@ import {
 
 describe("backgroundWorkHoldsCompletion", () => {
   it.each([
-    ["a dev server", false, [{ taskId: "dev", kind: "command" }], false],
-    ["a dev server's watchdog monitor", false, [{ taskId: "watch", kind: "monitor" }], false],
-    [
-      "a command the agent waits on",
-      true,
-      [{ taskId: "tests", kind: "command", awaited: true }],
-      false,
-    ],
-    ["a subagent", true, [{ taskId: "review", kind: "subagent" }], false],
-    ["a delegated command", true, [{ taskId: "tests", kind: "command" }], true],
-    ["a delegated monitor", true, [{ taskId: "watch", kind: "monitor" }], true],
-    [
-      "a detached delegated server",
-      false,
-      [{ taskId: "dev", kind: "command", awaited: false }],
-      true,
-    ],
-  ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks, awaitUnmarked) => {
-    expect(backgroundWorkHoldsCompletion(tasks, { awaitUnmarked })).toBe(holds);
+    ["a dev server", false, [{ taskId: "dev", kind: "command" }]],
+    ["a dev server's watchdog monitor", false, [{ taskId: "watch", kind: "monitor" }]],
+    ["a command the agent waits on", true, [{ taskId: "tests", kind: "command", awaited: true }]],
+    ["a subagent", true, [{ taskId: "review", kind: "subagent" }]],
+    ["a detached server", false, [{ taskId: "dev", kind: "command", awaited: false }]],
+  ] as const)("with %s pending, holds completion: %s", (_case, holds, tasks) => {
+    expect(backgroundWorkHoldsCompletion(tasks)).toBe(holds);
   });
 });
 

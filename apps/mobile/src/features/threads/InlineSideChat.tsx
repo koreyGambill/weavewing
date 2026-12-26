@@ -94,6 +94,7 @@ import {
 } from "../../state/use-composer-drafts";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { loadPendingRemoteMedia, useRemoteMediaImageSource } from "./remoteMediaConsent";
+import { useThreadMediaEnvironment } from "./useThreadMediaEnvironment";
 import {
   canRefreshSideChatContext,
   collectInlineSideChatSourceMessages,
@@ -292,7 +293,9 @@ function InlineSideChatConversation(props: {
   const childThreadKey = scopedThreadKey(environmentId, child.id);
   const openLinkedThread = useOpenLinkedThread();
   const markdownStyles = useMarkdownPreviewStyles();
-  const resolveImageSource = useRemoteMediaImageSource(environmentId);
+  const resolveImageSource = useRemoteMediaImageSource(
+    useThreadMediaEnvironment(environmentId, childRef),
+  );
 
   const threadState = useEnvironmentThread(environmentId, child.id);
   const detail = Option.getOrNull(threadState.data);

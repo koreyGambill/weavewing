@@ -95,6 +95,7 @@ export function resolveMessageDispatchIntent(
   projection: OrchestrationV2ThreadProjection,
   requestedMode: MessageDispatchMode,
   deliveryIntent?: "auto" | "steer" | "restart",
+  sentByUser = true,
 ): MessageDispatchMode {
   const mode = resolveDeliveryIntent(projection, requestedMode, deliveryIntent);
   if (mode.type !== "steer_active") return mode;
@@ -109,6 +110,8 @@ export function resolveMessageDispatchIntent(
     target === undefined || !isActiveRun(target)
       ? undefined
       : providerTurnCapabilities(projection, target);
+  // Such a steer cancels the turn's tool calls in the user's name and can cut its reply in two.
+  if (!sentByUser && turns?.activeSteeringInterruptsTools) return { type: "queue_after_active" };
   return turns !== undefined &&
     !turns.supportsActiveSteering &&
     !(turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart) &&

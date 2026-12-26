@@ -1,5 +1,6 @@
 import {
   isOrchestrationV2WorkActive,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2NotificationSource,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -96,9 +97,16 @@ export const isStallCurrent = Effect.fn("delegatedTaskStall.isStallCurrent")(fun
   return true;
 });
 
-/** A user opening or renaming the thread says nothing about the helper. */
-export const isHelperActivity = (event: { readonly type: string }) =>
-  !event.type.startsWith("thread.");
+const HELPER_EVENTS = /^(run|plan|subagent|runtime-request)\./;
+const BOOKKEEPING_ITEMS = /^(user_message|notification|checkpoint)$/;
+/**
+ * Whether the helper itself did or said something. The rest is bookkeeping: Codex counts tokens
+ * about once a minute while a command runs, and a user may open or rename the thread.
+ */
+export const isHelperActivity = (event: OrchestrationV2DomainEvent) =>
+  event.type === "turn-item.updated"
+    ? !BOOKKEEPING_ITEMS.test(event.payload.type)
+    : HELPER_EVENTS.test(event.type);
 
 const cleaned = (text: string) =>
   text

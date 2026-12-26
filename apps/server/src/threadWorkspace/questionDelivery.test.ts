@@ -19,6 +19,7 @@ import {
   questionDeliveries,
   questionDiscussions,
   questionSentNotes,
+  runsOfMessages,
   runsWithProviderTurn,
 } from "./questionDelivery.ts";
 
@@ -113,6 +114,35 @@ describe("runsWithProviderTurn", () => {
         [{ runAttemptId: RunAttemptId.make("a3") }, { runAttemptId: null }],
       ),
     ]).toEqual(["r2"]);
+  });
+});
+
+describe("runsOfMessages", () => {
+  const run = (id: string, userMessageId: string, extra: Partial<OrchestrationV2Run> = {}) =>
+    ({
+      id: RunId.make(id),
+      status: "completed",
+      userMessageId: MessageId.make(userMessageId),
+      ...extra,
+    }) as OrchestrationV2Run;
+
+  it("finds the runs a message started or joined, and where they were merged, even in a circle", () => {
+    const runs = [
+      run("unrelated", "other"),
+      run("started", "asked"),
+      run("joined", "other", { inputMessageIds: [MessageId.make("asked")] }),
+      run("queued", "asked", { mergedIntoRunId: RunId.make("steered") }),
+      run("steered", "other", { mergedIntoRunId: RunId.make("last") }),
+      run("last", "other", { mergedIntoRunId: RunId.make("queued") }),
+    ];
+    expect(runsOfMessages([{ id: MessageId.make("asked") }], runs)).toEqual([
+      "started",
+      "joined",
+      "queued",
+      "steered",
+      "last",
+    ]);
+    expect(runsOfMessages([], runs)).toEqual([]);
   });
 });
 

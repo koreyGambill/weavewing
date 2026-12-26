@@ -7,9 +7,9 @@ import { assertNoNodeTracing } from "./release-mac-signing.ts";
 import { APPLE_SIGNING_SECRETS, macCleanup, macHost, macStartup, normalizeArtifacts, recordMacSigning, releaseInputs } from "./release.ts";
 
 assertNoNodeTracing(process.env);
-const { values } = parseArgs({ options: Object.fromEntries(["worktree", "commit", "version", "channel", "run", "evidence", "host"].map((name) => [name, { type: "string" as const }])) });
-const { worktree, commit, version, run: runId, evidence } = values;
-if (!worktree || !commit || !version || !runId || !evidence || !/^[a-zA-Z0-9_-]+$/.test(runId) || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("Invalid Mac build inputs");
+const { values } = parseArgs({ options: Object.fromEntries(["worktree", "commit", "version", "channel", "run", "evidence", "assets", "host"].map((name) => [name, { type: "string" as const }])) });
+const { worktree, commit, version, run: runId, evidence, assets } = values;
+if (!worktree || !commit || !version || !runId || !evidence || !assets || !/^[a-zA-Z0-9_-]+$/.test(runId) || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("Invalid Mac build inputs");
 const { channel } = releaseInputs(version, "mac", values.channel);
 const host = macHost(values.host);
 const remote = `weavewing-release/${runId}`;
@@ -61,15 +61,17 @@ trap - EXIT`], { stdio: ["pipe", "inherit", "inherit"] });
 if (buildMayRun)
   throw new Error(`Lost the SSH connection to ${host} while the Mac build may still be running. The remote build removes its credentials and source when it exits. The next run can reclaim ~/${remote} after its process exits.`, { cause: failure });
 try {
-  FS.mkdirSync(Path.join(evidence, "assets"), { recursive: true });
-  run("scp", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", `${host}:${remote}/assets/*`, Path.join(evidence, "assets/")]);
-  normalizeArtifacts(Path.join(evidence, "assets"), "mac", version, channel);
+  FS.mkdirSync(assets, { recursive: true });
+  run("scp", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", `${host}:${remote}/assets/*`, assets]);
+  normalizeArtifacts(assets, "mac", version, channel);
+  const metadata = Path.join(Path.dirname(assets), "build-metadata", "mac");
+  if (FS.existsSync(metadata)) FS.cpSync(metadata, Path.join(evidence, "build-metadata", "mac"), { recursive: true });
   FS.rmSync(Path.join(evidence, "mac-proof.json"), { force: true });
   for (const file of ["mac-proof.json", "mac-gatekeeper.txt"])
     if (CP.spawnSync("ssh", [...ssh, `test -f ~/${remote}/${file}`], { stdio: "ignore" }).status === 0)
       run("scp", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", `${host}:${remote}/${file}`, Path.join(evidence, file)]);
   // A successful build must leave a proof covering the copied bytes; drafts look its result up by their hashes.
-  if (!failure) console.log(`macOS signing: ${await recordMacSigning(Path.join(evidence, "mac-proof.json"), Path.join(evidence, "assets"), version)}`);
+  if (!failure) console.log(`macOS signing: ${await recordMacSigning(Path.join(evidence, "mac-proof.json"), assets, version)}`);
 } catch (error) {
   failure ??= error;
 }

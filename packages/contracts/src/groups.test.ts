@@ -285,3 +285,42 @@ it("requires an explicit host Markdown path for external attachments", () => {
   expect(valid("https://example.test/Design.md")).toBe(false);
   expect(valid("/synthetic/Design.txt")).toBe(false);
 });
+
+it("still reads a goal whose daily check it does not understand", () => {
+  const at = "2026-12-02T12:00:00.000Z";
+  const keepChecking = {
+    id: "watch",
+    promise: "It stays fast.",
+    look: "The nightly results",
+    until: "2027-03-01",
+    state: "quiet",
+    since: "2026-12-02",
+    answers: [],
+    days: [],
+    falseAlarms: [],
+  };
+  const goal = {
+    id: groupId,
+    name: "Goal",
+    parentId: null,
+    homeProject: { environmentId: "environment", projectId: "project" },
+    kind: "goal",
+    order: 0,
+    notes: "",
+    notesEditedAt: null,
+    status: "done",
+    statusChangedAt: null,
+    leadThread: null,
+    briefRef: null,
+    trackerLinks: [],
+    createdAt: at,
+    updatedAt: at,
+  };
+  expect(decodeGroup({ ...goal, keepChecking }).keepChecking).toEqual(keepChecking);
+  const later = decodeGroup({
+    ...goal,
+    keepChecking: { ...keepChecking, state: "from-a-later-version" },
+  });
+  expect(later.name).toBe("Goal");
+  expect(later.keepChecking).toBeUndefined();
+});

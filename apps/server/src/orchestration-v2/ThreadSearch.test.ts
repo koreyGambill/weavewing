@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  GroupId,
   MessageId,
   NodeId,
   ProjectId,
@@ -10,6 +11,7 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2GoalLook,
   type ThreadLinkedPullRequest,
 } from "@weave/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -73,6 +75,7 @@ const thread = (
     readonly deletedAt?: DateTime.Utc;
     readonly subagentOf?: ThreadId;
     readonly sideChatOf?: ThreadId;
+    readonly goalLook?: OrchestrationV2GoalLook;
     readonly title?: string;
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
@@ -112,7 +115,12 @@ const thread = (
             rootThreadId: overrides.sideChatOf,
             sideChat: true,
           }
-        : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        : {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: threadId,
+            ...(overrides.goalLook === undefined ? {} : { goalLook: overrides.goalLook }),
+          },
     forkedFrom: null,
     createdAt: at(0),
     updatedAt: at(0),
@@ -507,9 +515,16 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       const parent = ThreadId.make("thread:tokens-parent");
       const subagent = ThreadId.make("thread:tokens-subagent");
       const sideChat = ThreadId.make("thread:tokens-side-chat");
+      const look = ThreadId.make("goal-look:1");
+      const goalId = GroupId.make("00000000-0000-4000-8000-000000000001");
       yield* createProject(project);
       yield* Effect.forEach(
         [
+          thread(look, project, {
+            goalLook: { goalId, lookId: "1" },
+            title: "A look at ThreadSearchService",
+          }),
+          message(look, "look", "assistant", "ThreadSearchService still holds"),
           thread(parent, project),
           message(parent, "parent", "user", "Rename ThreadSearchService before shipping"),
           thread(subagent, project, { subagentOf: parent }),

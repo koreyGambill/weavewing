@@ -4,14 +4,18 @@ import {
   ModelSelection,
   OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RuntimeMode,
   ThreadId,
 } from "@weave/contracts";
+import * as HostProcess from "@weave/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -53,9 +57,22 @@ export class RuntimePolicyAboveCeilingError extends Schema.TaggedError<RuntimePo
 
 export const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
+/** A looks-only thread that Weavewing cannot hold to reading its workspace. */
+export class RuntimePolicyLooksOnlyError extends Schema.TaggedError<RuntimePolicyLooksOnlyError>()(
+  "RuntimePolicyLooksOnlyError",
+  { threadId: ThreadId, reason: Schema.Literals(["provider", "home-folder"]) },
+) {
+  override get message(): string {
+    return this.reason === "provider"
+      ? "This thread may only look, and Weavewing can enforce that with Codex and Claude only. Switch it to one of them to continue."
+      : "This thread may only look at its workspace, and that holds your home folder. Give it a project folder to continue.";
+  }
+}
+
 export const RuntimePolicyV2Error = Schema.Union([
   RuntimePolicyResolveError,
   RuntimePolicyAboveCeilingError,
+  RuntimePolicyLooksOnlyError,
 ]);
 export type RuntimePolicyV2Error = typeof RuntimePolicyV2Error.Type;
 
@@ -78,12 +95,33 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
   "weave/orchestration-v2/RuntimePolicy/RuntimePolicyV2",
 ) {}
 
+/** The drivers whose adapters hold a looks-only thread to reading. Any other is refused. */
+const LOOKS_ONLY_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set([
+  ProviderDriverKind.make("codex"),
+  ProviderDriverKind.make("claudeAgent"),
+]);
+
+/** The modes a person or agent picks for a looks-only thread change nothing about its turns. */
+const looksOnlyPolicy = (thread: OrchestrationV2AppThread) =>
+  thread.looksOnly === undefined
+    ? {}
+    : ({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+        disableNativeSubagents: true,
+        looksOnly: true,
+        readOnlyRoots: thread.looksOnly.readablePaths,
+      } as const satisfies Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>);
+
 export const layer: Layer.Layer<RuntimePolicyV2> = Layer.succeed(RuntimePolicyV2, {
   resolve: Effect.fn("RuntimePolicyV2.resolve")(function (input) {
     return Effect.succeed({
       runtimeMode: input.thread.runtimeMode,
       interactionMode: input.thread.interactionMode,
       cwd: input.thread.worktreePath,
+      ...looksOnlyPolicy(input.thread),
     });
   }),
 });
@@ -143,18 +181,38 @@ export const layerFromProjectStore: Layer.Layer<
   | ProjectStore.ProjectStoreV2
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ServerSettings.ServerSettingsService
+  | FileSystem.FileSystem
+  | Path.Path
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const homeFolder = yield* HostProcess.HomeDirectory;
+    const resolved = (folder: string) =>
+      fs.realPath(folder).pipe(Effect.orElseSucceed(() => path.resolve(folder)));
+    /** Whether `folder` is the home folder or contains it, links followed. */
+    const holdsHomeFolder = Effect.fn("RuntimePolicyV2.holdsHomeFolder")(function* (
+      folder: string,
+    ) {
+      const inside = path.relative(yield* resolved(folder), yield* resolved(homeFolder));
+      return !path.isAbsolute(inside) && inside.split(path.sep)[0] !== "..";
+    });
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
-        yield* refuseAboveCeiling(managedPolicy, input.thread);
+        const looksOnly = input.thread.looksOnly !== undefined;
+        if (!looksOnly) yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
+        if (looksOnly && (instance === undefined || !LOOKS_ONLY_DRIVERS.has(instance.driverKind)))
+          return yield* new RuntimePolicyLooksOnlyError({
+            threadId: input.thread.id,
+            reason: "provider",
+          });
         const supportedRuntimeModes =
           instance === undefined
             ? undefined
@@ -184,11 +242,17 @@ export const layerFromProjectStore: Layer.Layer<
               }),
             ),
           ));
+        if (looksOnly && (yield* holdsHomeFolder(cwd)))
+          return yield* new RuntimePolicyLooksOnlyError({
+            threadId: input.thread.id,
+            reason: "home-folder",
+          });
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          ...looksOnlyPolicy(input.thread),
         });
       }),
     });

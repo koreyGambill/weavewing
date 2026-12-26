@@ -1,4 +1,4 @@
-import { ProviderInstanceId, ThreadId } from "@weave/contracts";
+import { type OrchestrationV2GoalLook, ProviderInstanceId, ThreadId } from "@weave/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -20,6 +20,8 @@ export interface McpCredentialRequest {
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
+  readonly looksOnly?: McpProviderSession.McpProviderSessionConfig["looksOnly"];
+  readonly goalLook?: OrchestrationV2GoalLook | undefined;
 }
 
 export interface McpIssuedCredential {
@@ -133,6 +135,8 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerSessionId,
           providerInstanceId: ProviderInstanceId.make(request.providerInstanceId),
           subagent: request.subagent === true,
+          looksOnly: request.looksOnly !== undefined,
+          ...(request.goalLook === undefined ? {} : { goalLook: request.goalLook }),
         },
         client: undefined,
         capabilities: new Set<McpInvocationContext.McpCapability>([
@@ -159,6 +163,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           authorizationHeader: `Bearer ${rawToken}`,
           browserToolsAvailable: scope.capabilities.has("preview"),
           capabilities: scope.capabilities,
+          ...(request.looksOnly === undefined ? {} : { looksOnly: request.looksOnly }),
         },
       };
     },

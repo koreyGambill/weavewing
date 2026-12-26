@@ -164,6 +164,8 @@ const make = Effect.gen(function* () {
       if (projection.thread.titleRegeneration?.requestId !== input.requestId) {
         return { status: "stale" as const };
       }
+      // Writing a title runs the provider outside this thread's lock, with the thread's text.
+      if (projection.thread.looksOnly !== undefined) return { status: "unchanged" as const };
 
       const project = yield* projects.get(projection.thread.projectId);
       if (Option.isNone(project)) {

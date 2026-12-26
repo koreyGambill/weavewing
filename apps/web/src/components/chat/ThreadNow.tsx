@@ -57,7 +57,8 @@ function ThreadNowLine({
   );
 }
 
-function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
+/** Shown for a moment while a thread syncs. MessagesTimeline gives it a place that moves no row. */
+export function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
   return (
     <div className={lineClassName} role="status" data-composer-sync-status={phase}>
       <RefreshCwIcon aria-hidden />
@@ -67,26 +68,23 @@ function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
 }
 
 /**
- * What the thread is doing now, at the end of the timeline: what needs you, background work,
- * the sync status while messages load, then the goal.
+ * What the thread is doing now, at the end of the timeline: what needs you, background work, then
+ * the goal.
  */
 export function ThreadNow({
   attention,
   work,
-  syncPhase,
   goal,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
-  readonly syncPhase: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
     <>
       {attention ? <ThreadNowLine item={attention} announce /> : null}
       {work ? <ThreadNowLine item={work} /> : null}
-      {syncPhase ? <ThreadSyncLine phase={syncPhase} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );

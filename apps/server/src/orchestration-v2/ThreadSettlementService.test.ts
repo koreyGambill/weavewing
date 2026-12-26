@@ -139,8 +139,8 @@ function persistedLink(
 describe("isAutoSettlementCandidate", () => {
   it.each([
     [null, undefined, true],
-    ["subagent", undefined, false],
-    ["subagent", false, true],
+    ["subagent", undefined, true],
+    ["subagent", true, false],
   ] as const)(
     "settles %s with background await %s: %s",
     (relationshipToParent, awaited, settles) => {

@@ -44,6 +44,7 @@ import "~/index.css";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { ChangedFilesCard } from "./ChangedFilesTree";
+import { ThreadSyncLine } from "./ThreadNow";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { ThreadTimeline } from "./ThreadTimeline";
 import { ContextArchiveRow } from "./ContextArchiveRow";
@@ -373,6 +374,7 @@ interface PaintedRows {
  */
 function recordPaintedRows(listRef: TimelineProps["listRef"]) {
   const frames: PaintedRows[] = [];
+  const waiting = new Map<() => void, number>();
   let recording = true;
   const recordFrame = (viewport: HTMLElement) => {
     let shown = false;
@@ -383,6 +385,7 @@ function recordPaintedRows(listRef: TimelineProps["listRef"]) {
         changes.disconnect();
         for (const entry of entries) boxes.set(entry.target, entry.boundingClientRect);
         if (recording && shown) frames.push(describePaintedRows(viewport, boxes));
+        for (const [resolve, count] of waiting) if (frames.length >= count) resolve();
       },
       { root: viewport },
     );
@@ -407,6 +410,9 @@ function recordPaintedRows(listRef: TimelineProps["listRef"]) {
   requestAnimationFrame(record);
   return {
     frames,
+    /** Resolves after `count` more frames. Pages share one drawing process, so a rate says nothing. */
+    next: (count: number) =>
+      new Promise<void>((resolve) => void waiting.set(resolve, frames.length + count)),
     [Symbol.dispose]: () => {
       recording = false;
     },
@@ -754,7 +760,8 @@ describe("MessagesTimeline work rows", () => {
       window.addEventListener("message", onMessage);
     });
     function Preview() {
-      const [height, setHeight] = useState(1437);
+      // Not the page's own height, so waiting for that waits for its first report.
+      const [height, setHeight] = useState(1450);
       return (
         <div style={{ height }}>
           <HtmlRenderDocument
@@ -787,8 +794,14 @@ describe("MessagesTimeline work rows", () => {
     );
     const viewport = props.listRef.current!.getScrollableNode()!;
     const frame = screen.getByTitle("Tall preview").element() as HTMLIFrameElement;
+    const row = frame.closest("[data-timeline-row-id]")!;
     await vi.waitFor(() => {
       expect(frame.clientHeight).toBe(1437);
+      // The list measures a row a moment after it changes, and moves the end then.
+      expect(props.listRef.current!.getState().sizeAtIndex(0)).toBeCloseTo(
+        row.getBoundingClientRect().height,
+        0,
+      );
       expect(viewport.scrollTop).toBeGreaterThan(0);
       expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
     });
@@ -1313,10 +1326,32 @@ describe("MessagesTimeline messages", () => {
     await using _screen = await renderElement(
       <MessagesTimeline {...props} timelineEntries={entries} />,
     );
-    await vi.waitFor(() => expect(painted.frames.length).toBeGreaterThan(20));
+    await painted.next(21);
 
     expect(document.querySelector('[data-user-message-collapsed="true"]')).not.toBeNull();
     expect(painted.frames.filter(({ unfolded }) => unfolded > 0)).toEqual([]);
+    expect(outOfPlace(painted.frames)).toEqual([]);
+  });
+
+  it("moves no row while a sync line comes and goes", async () => {
+    setup();
+    const props = { ...baseProps(), contentInsetEndAdjustment: 200 };
+    const entries = Array.from({ length: 20 }, (_, index) =>
+      message(lines(6), index % 2 ? { role: "assistant" } : {}, `synced-${index}`),
+    );
+    const timeline = (syncStatus: ReactNode) => (
+      <MessagesTimeline {...props} timelineEntries={entries} syncStatus={syncStatus} />
+    );
+    using painted = recordPaintedRows(props.listRef);
+    await using screen = await renderElement(timeline(null));
+    await painted.next(6);
+    for (const status of [<ThreadSyncLine key="sync" phase="syncing" />, null]) {
+      await screen.rerender(timeline(status));
+      expect(screen.container.querySelector("[data-composer-sync-status]") !== null).toBe(
+        status !== null,
+      );
+      await painted.next(6);
+    }
     expect(outOfPlace(painted.frames)).toEqual([]);
   });
 
@@ -1347,31 +1382,30 @@ describe("MessagesTimeline messages", () => {
 
   // The list must not show its rows while a message can still fold and leave a gap above it.
   it.each(
-    [600, 850, 1200].flatMap((height) => [
-      { height, mixes: "made-up", messages: ROTATED_MESSAGE_MIXES },
-      { height, mixes: "recorded", messages: RECORDED_MESSAGE_MIXES },
-    ]),
+    [600, 850, 1200].flatMap((height) =>
+      Object.entries({
+        "made-up": ROTATED_MESSAGE_MIXES,
+        recorded: RECORDED_MESSAGE_MIXES,
+      }).flatMap(([source, mixes]) =>
+        mixes.map((lineCounts, index) => ({ height, mix: `${source} mix ${index}`, lineCounts })),
+      ),
+    ),
   )(
-    "shows every row in place from the first frame, $mixes mixes in a view $height px high",
-    async ({ height, messages }) => {
+    "shows every row in place from the first frame, $mix in a view $height px high",
+    async ({ height, lineCounts }) => {
       setup();
-      const failed: unknown[] = [];
-      for (const [mix, lineCounts] of messages.entries()) {
-        const props = baseProps();
-        const entries = lineCounts.map((count, index) =>
-          message(lines(Math.abs(count)), count < 0 ? { role: "assistant" } : {}, `mixed-${index}`),
-        );
-        using painted = recordPaintedRows(props.listRef);
-        await using _screen = await renderElement(
-          <div style={{ height, display: "flex", flexDirection: "column" }}>
-            <MessagesTimeline {...props} timelineEntries={entries} />
-          </div>,
-        );
-        await vi.waitFor(() => expect(painted.frames.length).toBeGreaterThan(12));
-        const wrong = outOfPlace(painted.frames);
-        if (wrong.length > 0) failed.push({ mix, first: wrong[0] });
-      }
-      expect(failed).toEqual([]);
+      const props = baseProps();
+      const entries = lineCounts.map((count, index) =>
+        message(lines(Math.abs(count)), count < 0 ? { role: "assistant" } : {}, `mixed-${index}`),
+      );
+      using painted = recordPaintedRows(props.listRef);
+      await using _screen = await renderElement(
+        <div style={{ height, display: "flex", flexDirection: "column" }}>
+          <MessagesTimeline {...props} timelineEntries={entries} />
+        </div>,
+      );
+      await painted.next(13);
+      expect(outOfPlace(painted.frames)).toEqual([]);
     },
   );
 
@@ -1471,7 +1505,7 @@ describe("MessagesTimeline messages", () => {
         }}
       />,
     );
-    await vi.waitFor(() => expect(painted.frames.length).toBeGreaterThan(12));
+    await painted.next(13);
     expect(screen.text()).toContain("Check everything");
     expect(screen.button("Show full script").checkVisibility()).toBe(folded);
     expect(outOfPlace(painted.frames)).toEqual([]);
@@ -1528,6 +1562,8 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(headings()[0]).toBe(headingFor("First turn"));
       expect(headings().at(-1)).toBe(headingFor("Last turn"));
+      // Legend keeps rows transparent and undoes scrolls until its initial scroll settles.
+      expect(headings()[0]!.checkVisibility({ opacityProperty: true })).toBe(true);
     });
 
     await expectHeadingInView("First turn", "Turn 1:");
@@ -1590,6 +1626,9 @@ describe("MessagesTimeline messages", () => {
           .map((strip) => strip.dataset.inView),
       ).toEqual(["true", "true"]);
       expect(screen.button("Previous turn")).not.toBeDisabled();
+      // Legend keeps rows transparent and undoes scrolls until its initial scroll settles.
+      const row = viewport.querySelector("[data-timeline-row-id]");
+      expect(row?.checkVisibility({ opacityProperty: true })).toBe(true);
     });
 
     expect(screen.button("Next turn")).toBeDisabled();

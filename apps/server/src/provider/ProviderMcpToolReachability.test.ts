@@ -69,6 +69,7 @@ import {
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
+import { GroupService } from "../orchestration-v2/groups/GroupService.ts";
 import { McpServerRequests } from "../orchestration-v2/McpServerRequests.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
@@ -128,6 +129,7 @@ const NON_ACP_DRIVERS = new Set(["codex", "claudeAgent", "cursor", "pi", "openco
 
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(McpServerRequests)({}),
+  Layer.mock(GroupService)({}),
   Layer.mock(ThreadRecord)({}),
   Layer.mock(Decisions.Decisions)({}),
   Layer.mock(MonitoringDialogue)({}),

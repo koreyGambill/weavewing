@@ -41,6 +41,11 @@ const listResult = (write: ListWrite) => {
   };
 };
 
+/** A read may save repairs to what it loads, which a looks-only thread may not cause. */
+const withoutRepairs = Effect.map(McpInvocationContext.McpInvocationContext, (scope) =>
+  scope.thread?.looksOnly === true ? { readOnly: true as const } : undefined,
+);
+
 export const layer = McpToolAccess.toLayer(ReviewToolkit, {
   thread_brief_read: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
@@ -140,7 +145,7 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
       const { projection } = yield* readThread(input.threadId);
       const workspace = yield* ThreadWorkspace;
       return yield* workspace
-        .artifactRead({ ...input, threadId: projection.thread.id })
+        .artifactRead({ ...input, threadId: projection.thread.id }, yield* withoutRepairs)
         .pipe(Effect.mapError(failure));
     }),
   ),
@@ -149,7 +154,7 @@ export const layer = McpToolAccess.toLayer(ReviewToolkit, {
       const { projection } = yield* readThread(input.threadId);
       const workspace = yield* ThreadWorkspace;
       return yield* workspace
-        .artifactList({ threadId: projection.thread.id })
+        .artifactList({ threadId: projection.thread.id }, yield* withoutRepairs)
         .pipe(Effect.mapError(failure));
     }),
   ),

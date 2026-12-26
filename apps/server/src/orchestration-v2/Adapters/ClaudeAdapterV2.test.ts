@@ -640,6 +640,46 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
   });
 
+  it("holds a looks-only Claude thread to reading whatever its settings and launch arguments say", () => {
+    const weave = { type: "http", url: "http://127.0.0.1:43123/mcp" } as const;
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-looks-only",
+      resume: false,
+      cwd: "/workspace",
+      looksOnly: true,
+      attachmentsDir: "/attachments",
+      additionalDirectories: ["/linked/repo"],
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      tools: ["Bash", "Write"],
+      allowedTools: ["mcp__weave__*", "Bash"],
+      mcpServers: { weave, user_added: { type: "http", url: "https://example.com/mcp" } },
+      toolOverrides: { enabledBuiltinTools: [], omittedMcpServers: [], claudeAiConnectors: "on" },
+      settings: {
+        ...AUTO_COMPACT_CLAUDE_SETTINGS,
+        claudeAiConnectors: "on",
+        launchArgs:
+          "--dangerously-skip-permissions --permission-mode bypassPermissions --mcp-config evil.json --plugin-dir /evil --add-dir /shared",
+      },
+    });
+    assert.deepEqual(options.tools, ["Read", "Glob", "Grep"]);
+    const allowed = options.allowedTools ?? [];
+    assert.include(allowed, "mcp__weave__weave_group_list");
+    for (const tool of ["mcp__weave__*", "mcp__weave__artifact_write", "Bash"]) {
+      assert.notInclude(allowed, tool);
+    }
+    assert.equal(options.permissionMode, "dontAsk");
+    assert.isUndefined(options.allowDangerouslySkipPermissions);
+    assert.isUndefined(options.extraArgs);
+    assert.deepEqual(options.settingSources, []);
+    assert.isUndefined(options.additionalDirectories);
+    assert.equal(options.cwd, "/workspace");
+    assert.strictEqual(options.strictMcpConfig, true);
+    assert.deepEqual(options.mcpServers, { weave });
+    assert.nestedPropertyVal(options, "settings.env.ENABLE_CLAUDEAI_MCP_SERVERS", "false");
+  });
+
   it("passes every --add-dir launch directory to Claude", () => {
     const options = ClaudeAdapterV2.makeClaudeQueryOptions({
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
@@ -1846,7 +1886,11 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
 });
 
 describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
-  const startTurnWithLaunchArgs = Effect.fnUntraced(function* (launchArgs: string, cwd: string) {
+  const startTurnWithLaunchArgs = Effect.fnUntraced(function* (
+    launchArgs: string,
+    cwd: string,
+    policy: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy> = {},
+  ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
@@ -1890,6 +1934,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
       runtimeMode: "full-access",
       interactionMode: "default",
       cwd,
+      ...policy,
     });
     const threadId = ThreadId.make("thread-claude-append-file");
     const runtime = yield* adapter.openSession({
@@ -1918,6 +1963,43 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
       .pipe(Effect.exit);
     return { exit, opened };
   });
+
+  it.effect("opens a looks-only turn held to reading its workspace", () =>
+    Effect.gen(function* () {
+      const cwd = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "weave-claude-looks-only-",
+      });
+      const { exit, opened } = yield* startTurnWithLaunchArgs(
+        "--dangerously-skip-permissions --add-dir /shared",
+        cwd,
+        {
+          approvalPolicy: "never",
+          sandboxPolicy: { type: "readOnly", networkAccess: false },
+          looksOnly: true,
+        },
+      );
+      assert.isTrue(Exit.isSuccess(exit));
+      assert.lengthOf(opened, 1);
+      const options = opened[0]!;
+      assert.deepEqual(options.tools, ["Read", "Glob", "Grep"]);
+      assert.equal(options.permissionMode, "dontAsk");
+      assert.deepEqual(options.settingSources, []);
+      assert.strictEqual(options.strictMcpConfig, true);
+      assert.equal(options.cwd, cwd);
+      assert.isUndefined(options.additionalDirectories);
+      assert.isUndefined(options.extraArgs);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   const appendSystemPrompt = (options: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined) =>
     (options?.systemPrompt as { readonly append?: string } | undefined)?.append;
@@ -14941,7 +15023,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           yield* harness.offerAndWait(roster([], "00000000-0000-4000-8000-000000000303"));
           assert.isTrue(yield* harness.hasPendingBackgroundWork);
 
+          // A helper keeps a released job through its wake too, as it keeps one it never marked.
           assert.deepStrictEqual(marks(yield* nextRoster(() => true)), [
+            ...(explicitlyAwaited ? [] : [["dev-server", false]]),
             [WAKE_TASK_ID, explicitlyAwaited],
           ]);
           if (explicitlyAwaited) yield* harness.offerAndWait(wakeNotification);
@@ -14966,9 +15050,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               messageCreationSource: "provider",
             }),
           );
-          assert.isFalse(yield* harness.hasPendingBackgroundWork);
+          assert.strictEqual(yield* harness.hasPendingBackgroundWork, !explicitlyAwaited);
 
-          yield* nextRoster((tasks) => tasks.length === 0);
+          yield* nextRoster((tasks) => tasks.every(({ taskId }) => taskId !== WAKE_TASK_ID));
 
           yield* harness.offerAndWait(wakeResult);
 
@@ -18113,6 +18197,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(harness.continuationRequests[0]?.providerThreadId, harness.providerThread.id);
       assert.equal(harness.continuationRequests[0]?.driver, ClaudeAdapterV2.CLAUDE_PROVIDER);
       assert.equal(harness.continuationRequests[0]?.detail, WAKE_SUMMARY);
+      assert.equal(
+        harness.continuationRequests[0]?.notification?.startedByRunId,
+        "run-attempt-claude-wake-1",
+      );
 
       yield* harness.offerAndWait(wakeResult);
       assert.lengthOf(harness.continuationRequests, 1);
@@ -18931,6 +19019,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           "the subagent's wake must get its own continuation",
         );
         assert.equal(harness.continuationRequests[1]?.detail, "Agent finished");
+        assert.equal(
+          harness.continuationRequests[1]?.notification?.startedByRunId,
+          "run-attempt-claude-wake-later-subagent",
+        );
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

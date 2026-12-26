@@ -2370,6 +2370,10 @@ const make = Effect.gen(function* () {
           // A destination without handoff blobs takes the conversation inline, under smaller caps.
           const inline = resolved.capabilities.threadHandoffWorkspace !== true;
           let { snapshotSequence, projection } = yield* snapshotOf(input.threadId);
+          // The destination would start the thread without the mark, and so with writing tools.
+          if (projection.thread.looksOnly !== undefined) {
+            return yield* refused("This thread may only look, so it stays on this machine.");
+          }
           const documentLinks = yield* sourceDocuments(here, input.threadId);
           const carryGroups = !inline && resolved.capabilities.threadHandoffDocuments === true;
           const carryCheckSnapshots =
