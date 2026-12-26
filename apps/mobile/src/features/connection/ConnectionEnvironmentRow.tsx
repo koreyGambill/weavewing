@@ -22,6 +22,7 @@ import { cn } from "../../lib/cn";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
 import { environmentPresentations } from "../../state/presentation";
+import { retryAttemptLabel } from "./connectionTone";
 import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
@@ -68,6 +69,7 @@ export function ConnectionEnvironmentRow(props: {
     props.environment.environmentId,
     presentation,
   );
+  const retryLabel = retryAttemptLabel(connectionState);
   const enabled = props.environment.isEnabled && !unsupported;
   const sessionExpired = enabled && props.environment.connectionState === "session-expired";
   const statusLabel = connectionStatusLabel(props.environment);
@@ -136,11 +138,9 @@ export function ConnectionEnvironmentRow(props: {
           {diagnosis ? (
             <>
               <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
-              {connectionState.attempt > 0 ? (
-                <Text className="text-xs text-foreground-muted">
-                  {`Retrying · attempt ${connectionState.attempt}`}
-                </Text>
-              ) : null}
+              {retryLabel === null ? null : (
+                <Text className="text-xs text-foreground-muted">{retryLabel}</Text>
+              )}
             </>
           ) : statusLabel ? (
             <Text

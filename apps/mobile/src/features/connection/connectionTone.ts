@@ -1,3 +1,4 @@
+import type { SupervisorConnectionState } from "@weave/client-runtime/connection";
 import type { StatusTone } from "../../components/StatusPill";
 import type { RemoteClientConnectionState } from "../../lib/connection";
 
@@ -52,4 +53,13 @@ export function connectionTone(state: RemoteClientConnectionState): StatusTone {
         textClassName: "text-foreground-secondary",
       };
   }
+}
+
+/** Which retry is running or due; null once a refusal stopped them, however many came before. */
+export function retryAttemptLabel(
+  state: Pick<SupervisorConnectionState, "phase" | "attempt">,
+): string | null {
+  return state.phase === "blocked" || state.attempt === 0
+    ? null
+    : `Retrying · attempt ${state.attempt}`;
 }
