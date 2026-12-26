@@ -6,6 +6,7 @@ import {
   GoalDecisionSource,
   GoalEvidenceReport,
   GoalFindingState,
+  GoalPlannedPhase,
   GoalReviewId,
   GoalStatus,
   GoalStatusReason,
@@ -716,7 +717,7 @@ export type OrchestratorMcpGroupListInput = typeof OrchestratorMcpGroupListInput
 export const OrchestratorMcpGroupListResult = Schema.Struct({
   groups: Schema.Array(GroupSummary),
   history: Schema.optionalKey(
-    GroupHistoryPage.mapFields((fields) => ({
+    GroupHistoryPage.mapFields(({ goalPlans: _goalPlans, ...fields }) => ({
       ...fields,
       entries: Schema.Array(
         GroupHistoryEntry.mapFields((entry) => ({
@@ -757,6 +758,8 @@ export const OrchestratorMcpGroupListResult = Schema.Struct({
   decisions: Group.fields.decisions,
   checks: Group.fields.checks,
   sourceCheckSnapshots: Group.fields.sourceCheckSnapshots,
+  /** One goal's planned phases without a result. */
+  planned: Schema.optionalKey(Schema.Array(GoalPlannedPhase)),
   /** Only for a blocked goal. */
   whenWaitIsOver: Schema.optionalKey(Schema.String),
 });
@@ -837,6 +840,20 @@ export const OrchestratorMcpGoalReviewInput = Schema.Struct({
   reviewId: Schema.optionalKey(Schema.String),
 });
 export type OrchestratorMcpGoalReviewInput = typeof OrchestratorMcpGoalReviewInput.Type;
+/** The server checks lengths; plain strings keep the advertised schema small. */
+export const OrchestratorMcpGoalPlanInput = Schema.Struct({
+  goalId: GroupId,
+  phases: Schema.Array(Schema.Struct({ ...GoalPlannedPhase.fields, name: Schema.String })),
+  decidedBy: Schema.optionalKey(Schema.Literal("user")),
+});
+export type OrchestratorMcpGoalPlanInput = typeof OrchestratorMcpGoalPlanInput.Type;
+export const OrchestratorMcpGoalPlanResult = Schema.Struct({
+  planned: Schema.Array(GoalPlannedPhase),
+  /** The names of the plan this one took the place of. */
+  replaced: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type OrchestratorMcpGoalPlanResult = typeof OrchestratorMcpGoalPlanResult.Type;
+
 export const OrchestratorMcpGoalReviewResult = Schema.Struct({ reviewId: GoalReviewId });
 export type OrchestratorMcpGoalReviewResult = typeof OrchestratorMcpGoalReviewResult.Type;
 

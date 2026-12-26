@@ -322,5 +322,6 @@ it("goes from an answer chip's popup to its question card", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
   await userEvent.click(screen.getByRole("button", { name: /Show and edit the answer$/ }));
   await userEvent.click(page.getByRole("button", { name: "Go to Q1" }));
-  expect(reveal).toHaveBeenCalledWith("Q1", expect.any(Function));
+  // The question shows at once in its own list, so the chat loads nothing for it.
+  expect(reveal).toHaveBeenCalledWith("Q1", expect.any(Function), false);
 });

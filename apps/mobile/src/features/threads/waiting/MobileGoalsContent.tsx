@@ -398,6 +398,7 @@ function GoalDetails(props: {
     <View className="gap-1 px-3 pb-3">
       <MobileGoalAnswers
         row={row}
+        environmentId={props.environmentId}
         threads={props.threads}
         openFlags={flags.filter(({ flag }) => flag.state === "open").length}
         openThread={props.openThread}

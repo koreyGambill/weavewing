@@ -13,6 +13,7 @@ export type EnvironmentConnectionPhase =
   | "connected"
   | "error"
   | "session-expired"
+  | "access-removed"
   | "unsupported";
 
 export interface EnvironmentConnectionPresentation {
@@ -64,11 +65,18 @@ export function presentConnectionState(
             ? "unsupported"
             : state.lastFailure?.reason === "session-expired"
               ? "session-expired"
-              : "error",
+              : state.lastFailure?.reason === "access-removed"
+                ? "access-removed"
+                : "error",
         error: state.lastFailure?.message ?? null,
         traceId: state.lastFailure?.traceId ?? null,
       };
   }
+}
+
+/** Only pairing this device with a new code can reconnect it. */
+export function connectionNeedsPairing(phase: EnvironmentConnectionPhase): boolean {
+  return phase === "session-expired" || phase === "access-removed";
 }
 
 export function connectionStatusText(connection: EnvironmentConnectionPresentation): string {
@@ -89,6 +97,8 @@ export function connectionStatusText(connection: EnvironmentConnectionPresentati
       return "Client not supported";
     case "session-expired":
       return "Session expired";
+    case "access-removed":
+      return "Access removed";
     case "error":
       return connection.error
         ? `Connection failed. Reason: ${connection.error}`

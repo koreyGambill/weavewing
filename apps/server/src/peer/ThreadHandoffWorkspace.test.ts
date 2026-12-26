@@ -71,6 +71,7 @@ import * as DevelopmentEnvironments from "../developmentEnvironments/Development
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../http.ts";
+import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
 import * as WorktreeMcpService from "../mcp/WorktreeMcpService.ts";
@@ -760,6 +761,7 @@ const serveBox = (
       ),
     );
     const tools = McpHttpServer.layerThreadToolkit.pipe(
+      Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ContextRecords.ContextRecords)({}),
@@ -4450,6 +4452,11 @@ it.layer(
           order: i,
           notes: i === 0 ? notes : "",
           notesEditedAt: i === 0 ? now : null,
+          // The user cleared the plan of the first; the paused one has a plan that stays behind.
+          ...(i === 0 ? { plan: { at: now, phases: [], cleared: true } } : {}),
+          ...(i === 1
+            ? { plan: { at: now, phases: [{ name: "Build", kind: "implementation" }] } }
+            : {}),
           status,
           statusChangedAt: status === null ? null : now,
           leadThread: i === 0 ? thread : null,
@@ -5078,6 +5085,8 @@ it.layer(
           threadId: moved.targetThreadId,
         };
         assert.isUndefined(active.checks);
+        assert.deepEqual(active.plan, { at: active.createdAt, phases: [], cleared: true });
+        assert.isUndefined(groups.find(({ name }) => name === "Paused")?.plan);
         assert.deepEqual(active.sourceCheckSnapshots, [
           ...priorSnapshots.slice(1).map((snapshot) => ({
             ...snapshot,
@@ -5114,6 +5123,7 @@ it.layer(
                 ),
                 Layer.provide(Layer.mock(NotificationService.NotificationService)({})),
                 Layer.provide(Layer.mock(TicketTracker.TicketTracker)({})),
+                Layer.provide(ServerSettings.layerTest()),
               ),
             ),
             Layer.provide(Layer.succeedContext(reopened)),

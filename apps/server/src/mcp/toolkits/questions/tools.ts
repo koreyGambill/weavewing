@@ -127,6 +127,7 @@ export const QuestionToolkit = Toolkit.make(
       state: Schema.String,
       targetGroupId: Schema.optional(Schema.NullOr(Schema.String)),
       replaced: Schema.optional(Schema.String),
+      note: Schema.optional(Schema.String),
     }),
   })
     .annotate(Tool.Readonly, true)

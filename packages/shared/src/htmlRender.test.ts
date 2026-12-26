@@ -254,7 +254,7 @@ describe("readHtmlRenderAnswerRequest", () => {
 });
 
 describe("readHtmlRenderImageRequest", () => {
-  it("accepts http(s) and inline image URLs in an open-image notification", () => {
+  it("accepts only embedded images in an open-image notification", () => {
     const image = (params: unknown) => ({
       jsonrpc: "2.0",
       method: "weave/notifications/open-image",
@@ -263,25 +263,31 @@ describe("readHtmlRenderImageRequest", () => {
     expect(
       readHtmlRenderImageRequest(image({ src: "data:image/png;base64,AA", name: " Chart " })),
     ).toEqual({ images: [{ src: "data:image/png;base64,AA", name: "Chart" }], index: 0 });
-    expect(readHtmlRenderImageRequest(image({ src: "https://example.com/a.png" }))).toEqual({
-      images: [{ src: "https://example.com/a.png", name: "Image" }],
+    expect(readHtmlRenderImageRequest(image({ src: "data:image/png;base64,YQ==" }))).toEqual({
+      images: [{ src: "data:image/png;base64,YQ==", name: "Image" }],
       index: 0,
     });
     const boundaryImage = readHtmlRenderImageRequest(
-      image({ src: "https://example.com/a.png", name: "a".repeat(199) + "😀" }),
+      image({ src: "data:image/png;base64,YQ==", name: "a".repeat(199) + "😀" }),
     );
     expect(boundaryImage?.images[0]?.name.isWellFormed()).toBe(true);
     expect(boundaryImage?.images[0]?.name).toBe("a".repeat(199));
     expect(readHtmlRenderImageRequest(image({ src: "javascript:alert(1)" }))).toBeUndefined();
+    expect(readHtmlRenderImageRequest(image({ src: "https://example.com/a.png" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "data:text/html,<p>" }))).toBeUndefined();
     expect(readHtmlRenderImageRequest(image({ src: "blob:null/1" }))).toBeUndefined();
   });
 
   it("keeps the page's other images, dropping unsafe ones, around the clicked image", () => {
-    const b = { src: "https://example.com/b.png", name: "B" };
+    const b = { src: "data:image/png;base64,Yg==", name: "B" };
     const params = {
       ...b,
-      images: [{ src: "https://example.com/a.png", name: "A" }, { src: "blob:null/1" }, b, null],
+      images: [
+        { src: "data:image/png;base64,YQ==", name: "A" },
+        { src: "https://example.com/c.png" },
+        b,
+        null,
+      ],
       index: 2,
     };
     const request = (overrides: object) =>
@@ -291,7 +297,7 @@ describe("readHtmlRenderImageRequest", () => {
         params: { ...params, ...overrides },
       });
     expect(request({})).toEqual({
-      images: [{ src: "https://example.com/a.png", name: "A" }, b],
+      images: [{ src: "data:image/png;base64,YQ==", name: "A" }, b],
       index: 1,
     });
     // An index that does not point at the clicked image falls back to that image alone.

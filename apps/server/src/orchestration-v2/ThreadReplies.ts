@@ -1,7 +1,9 @@
 import {
+  everyMessage,
   isReactionOnlyAssistantText,
   numberedTurnOrigins,
   parseAssistantReactions,
+  turnInputMessageIds,
 } from "@weave/shared/messageReactions";
 import { latestExecutedRun } from "@weave/shared/orchestrationV2ThreadError";
 import { senderParent } from "./senderParent.ts";
@@ -43,6 +45,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { forkParked } from "../serverActivation.ts";
+import { readContinuedRuns } from "./continuedRuns.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -237,13 +240,18 @@ const make = Effect.gen(function* () {
     request: ThreadReplyRequest,
     run: OrchestrationV2Run,
   ) {
-    const ids = run.inputMessageIds ?? [run.userMessageId];
-    const { messages } = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
+    const earlier = yield* readContinuedRuns(run, (fields, filter) =>
+      threads.getThreadRecords(request.targetThreadId, fields, filter),
+    );
+    const ids = turnInputMessageIds(run, earlier);
+    if (ids === undefined) return undefined;
+    const records = yield* threads.getThreadRecords(request.targetThreadId, ["messages"], {
       messageIds: ids,
     });
-    return numberedTurnOrigins(
-      ids.flatMap((id) => messages.find((message) => message.id === id) ?? []),
-    ).find(({ message }) => message.id === request.messageId)?.index;
+    const messages = everyMessage(ids, (id) => records.messages.find((row) => row.id === id));
+    if (messages === undefined) return undefined;
+    return numberedTurnOrigins(messages).find(({ message }) => message.id === request.messageId)
+      ?.index;
   });
 
   const markDelivered = (request: ThreadReplyRequest) =>

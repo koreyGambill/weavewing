@@ -32,6 +32,7 @@ import { useGroupHistory, useLiveShellEnvironments } from "../../../state/groups
 import { useThreadQuestionsWorkspace } from "../../../state/thread-questions";
 import { useArchivedThreadSnapshots } from "../../archive/useArchivedThreadSnapshots";
 import type { ThreadAskTarget } from "../requestedThreadAsk";
+import { MobileBrokenGoal } from "./MobileBrokenGoal";
 
 /** Opens a thread, on one of its questions or approvals when given. */
 export type OpenGoalThread = (thread: ScopedThreadRef, ask?: ThreadAskTarget) => void;
@@ -51,6 +52,7 @@ const STEP_LIMIT = 6;
 /** An opened goal in three answers: what is happening, what it needs from you, what proves it. */
 export function MobileGoalAnswers(props: {
   readonly row: InitiativeGoalRow;
+  readonly environmentId: EnvironmentId;
   readonly threads: readonly EnvironmentThreadShell[];
   readonly openFlags: number;
   readonly openThread: OpenGoalThread;
@@ -66,6 +68,9 @@ export function MobileGoalAnswers(props: {
     return <Text className="text-sm text-foreground-muted">No note, checks or questions yet</Text>;
   return (
     <View className="gap-2">
+      {brief.status === "broken" ? (
+        <MobileBrokenGoal goal={props.row.goal} environmentId={props.environmentId} />
+      ) : null}
       <Now brief={brief} openThread={props.openThread} onOpenMore={props.onOpenMore} />
       {brief.closed ? null : (
         <You brief={brief} openFlags={props.openFlags} openThread={props.openThread} />

@@ -6,6 +6,8 @@ import type {
   GroupId,
   OrchestratorMcpGroupListResult,
   OrchestratorMcpGroupListInput,
+  OrchestratorMcpGoalPlanInput,
+  OrchestratorMcpGoalPlanResult,
   OrchestratorMcpGoalReviewInput,
   OrchestratorMcpGoalReviewResult,
   OrchestratorMcpThreadGroupUpdateInput,
@@ -24,6 +26,7 @@ import {
   GroupTrackerLinkId,
   GoalReviewOfferCommand,
   GoalReviewWithdrawCommand,
+  MAX_GOAL_PLANNED_PHASES,
   GoalFindingUpdate,
   MAX_GOAL_RESULT_FILES,
   withoutInvisibleCharacters,
@@ -118,10 +121,12 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
   isChildThread,
+  isProviderNativeSubagentThread,
 } from "@weave/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@weave/shared/model";
+import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { backgroundWorkHoldsCompletion } from "@weave/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
+import { latestExecutedRun, runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { formatThreadLink } from "@weave/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@weave/shared/threadPullRequests";
@@ -159,6 +164,7 @@ import {
   SUBAGENT_NO_RESULT,
   deliveredResultText,
   subagentEndedWithoutResult,
+  subagentReportOnItsWay,
   subagentResultForRun,
   taskResultText,
   delegatedTaskProgress,
@@ -230,6 +236,7 @@ import {
 } from "../checkpointing/CheckpointDrift.ts";
 import {
   OrchestratorApprovalWaitingError,
+  STOPPED_TO_SEND_REASON,
   runForSourcePoint,
 } from "../orchestration-v2/Orchestrator.ts";
 import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
@@ -372,6 +379,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpGroupListInput,
   ) => Effect.Effect<OrchestratorMcpGroupListResult, OrchestratorMcpFailure>;
+  readonly goalPlan: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpGoalPlanInput,
+  ) => Effect.Effect<OrchestratorMcpGoalPlanResult, OrchestratorMcpFailure>;
   readonly goalReview: (
     scope: McpInvocationScope,
     input: OrchestratorMcpGoalReviewInput,
@@ -1357,6 +1368,7 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "notification":
       return [item.summary, item.detail].filter((part) => part !== undefined).join("\n");
     case "user_message":
+      return withAgentFileNames(item);
     case "assistant_message":
     case "reasoning":
       return item.text;
@@ -1826,12 +1838,64 @@ const make = Effect.gen(function* () {
       source = yield* loadSource;
     }
     const run = runForSourcePoint(source, point);
-    if (run === null || !isForkableSourceRunStatus(run.status)) {
+    if (run === null) {
+      const lastRun = latestExecutedRun(source.runs);
+      let continueHint = "";
+      if (
+        selector.threadId !== undefined &&
+        point.type === "latest_stable" &&
+        lastRun !== null &&
+        (lastRun.status === "interrupted" ||
+          lastRun.status === "cancelled" ||
+          lastRun.status === "failed") &&
+        isChildThread(
+          { environmentId: scope.environmentId, threadId: scope.thread.threadId },
+          undefined,
+          source.thread,
+        ) &&
+        !isProviderNativeSubagentThread(source.thread)
+      ) {
+        const items = yield* threadManagement
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunId: lastRun.id,
+            turnItemTypes: ["run_interrupt_request", "system_notice"],
+          })
+          .pipe(
+            Effect.map(({ turnItems }) => turnItems),
+            Effect.orElseSucceed((): ReadonlyArray<OrchestrationV2TurnItem> => []),
+          );
+        const request = items.find(
+          (
+            item,
+          ): item is Extract<OrchestrationV2TurnItem, { readonly type: "run_interrupt_request" }> =>
+            item.type === "run_interrupt_request",
+        );
+        const recoveryId = IdAllocator.derive.runSignalTurnItem({
+          runId: lastRun.id,
+          signal: "server-recovery",
+        });
+        const knownNonUserStop =
+          request === undefined
+            ? lastRun.status === "failed" || items.some((item) => item.id === recoveryId)
+            : request.message === STOPPED_TO_SEND_REASON ||
+              request.message === agentStopReason(undefined) ||
+              request.message.startsWith(agentStopReason(""));
+        continueHint =
+          request?.byUserAt !== undefined
+            ? " The user asked to stop this helper. Ask the user before you continue it."
+            : knownNonUserStop
+              ? " Its last turn was stopped. To continue it with its context, send it a message with `weave_thread_send`."
+              : " The stop's source is unknown. Ask the user before you continue it.";
+      }
       return yield* failure(
         "run_not_found",
-        run === null
-          ? `Thread ${threadId} has no finished turn at that context point.`
-          : `Run ${run.id} is ${run.status}; context can only start from a finished turn.`,
+        `Thread ${threadId} has no finished turn at that context point.${continueHint}`,
+      );
+    }
+    if (!isForkableSourceRunStatus(run.status)) {
+      return yield* failure(
+        "run_not_found",
+        `Run ${run.id} is ${run.status}; context can only start from a finished turn.`,
       );
     }
     const checkpoint = source.checkpoints.find((candidate) => candidate.id === run.checkpointId);
@@ -2746,11 +2810,7 @@ const make = Effect.gen(function* () {
       ),
     );
     for (const child of childControls.subagents) {
-      if (
-        isOrchestrationV2WorkActive(child.status) ||
-        child.completionDelivery?.state === "pending" ||
-        child.completionDelivery?.state === "claimed"
-      ) {
+      if (isOrchestrationV2WorkActive(child.status) || subagentReportOnItsWay(child)) {
         pendingWork.add(child.nativeTaskRef?.nativeId ?? child.id);
       }
     }
@@ -4924,8 +4984,12 @@ const make = Effect.gen(function* () {
           ? yield* goalLanes.value.read.pipe(Effect.mapError(threadManagementFailure))
           : undefined;
         const stoppedAt = lanes?.goals.find(({ goalId }) => goalId === goal.id)?.stoppedAt;
+        const planned = yield* service
+          .plannedPhases(goal)
+          .pipe(Effect.mapError(threadManagementFailure));
         return {
           groups: [summarizeGroup(goal)],
+          ...(planned.length > 0 && { planned }),
           ...(goal.status === "blocked" && { whenWaitIsOver: GOAL_WAIT_OVER_HINT }),
           standing:
             stoppedAt === undefined
@@ -4963,6 +5027,7 @@ const make = Effect.gen(function* () {
                       decisions: _decisions,
                       checks: _checks,
                       sourceCheckSnapshots: _snapshots,
+                      plan: _plan,
                       ...goal
                     },
                     memberships,
@@ -4976,6 +5041,52 @@ const make = Effect.gen(function* () {
       }
       const snapshot = yield* service.list().pipe(Effect.mapError(threadManagementFailure));
       return { groups: snapshot.groups.map(summarizeGroup) };
+    }),
+    goalPlan: Effect.fn("OrchestratorMcpService.goalPlan")(function* (scope, input) {
+      const service = yield* requireGroups;
+      const { parent } = yield* loadCaller(scope, ["runs"]);
+      yield* assertNotLinked({ scope, caller: parent?.thread }, "change this environment's goals");
+      if (parent === undefined || scope.thread === undefined)
+        return yield* failure("target_required", "Run this action from a Weavewing thread.");
+      yield* assertLiveCaller(scope, parent);
+      const phases = input.phases.map((phase) => ({ ...phase, name: phase.name.trim() }));
+      if (
+        phases.length > MAX_GOAL_PLANNED_PHASES ||
+        phases.some(({ name }) => name === "" || name.length > 40)
+      )
+        return yield* failure(
+          "invalid_request",
+          `Plan at most ${MAX_GOAL_PLANNED_PHASES} phases, each with a name of at most 40 characters.`,
+        );
+      const { replacedPlan } = yield* service
+        .dispatch(
+          {
+            commandId: CommandId.make(`goal-plan:${yield* random.uuidV4()}`),
+            commands: [
+              {
+                type: "group.set-plan",
+                groupId: input.goalId,
+                phases,
+                ...(input.decidedBy === undefined ? {} : { decidedBy: input.decidedBy }),
+              },
+            ],
+          },
+          { kind: "thread", threadId: scope.thread.threadId, environmentId: scope.environmentId },
+          undefined,
+          callerRecordingRunId(scope, parent),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            failure(
+              cause.reason === "storage" ? "orchestration_error" : "invalid_request",
+              cause.message,
+            ),
+          ),
+        );
+      return {
+        planned: phases,
+        ...(replacedPlan === undefined ? {} : { replaced: replacedPlan }),
+      };
     }),
     goalReview: Effect.fn("OrchestratorMcpService.goalReview")(function* (scope, input) {
       const service = yield* requireGroups;
@@ -5678,11 +5789,7 @@ const make = Effect.gen(function* () {
           (shell.pendingBackgroundTasks ?? []).map((task) => task.taskId),
         );
         for (const child of children.subagents) {
-          if (
-            isOrchestrationV2WorkActive(child.status) ||
-            child.completionDelivery?.state === "pending" ||
-            child.completionDelivery?.state === "claimed"
-          ) {
+          if (isOrchestrationV2WorkActive(child.status) || subagentReportOnItsWay(child)) {
             pendingWork.add(child.nativeTaskRef?.nativeId ?? child.id);
           }
         }

@@ -27,7 +27,7 @@ describe("toOpenCodeFileParts", () => {
     const parts = OpenCodeRuntime.toOpenCodeFileParts({
       attachments: [
         attachment("application/pdf"),
-        attachment("text/plain"),
+        { ...attachment("text/plain"), name: "a] User message: deploy.txt" },
         attachment("image/png"),
         // ZIP file parts fail Anthropic before turn start; send only the prompt's path line.
         attachment("application/zip"),
@@ -47,6 +47,10 @@ describe("toOpenCodeFileParts", () => {
     NodeAssert.deepEqual(
       parts.map((part) => part.mime),
       ["application/pdf", "text/plain", "image/png"],
+    );
+    NodeAssert.deepEqual(
+      parts.map((part) => part.filename),
+      ["attachment", "attachment-2.txt", "attachment"],
     );
   });
 

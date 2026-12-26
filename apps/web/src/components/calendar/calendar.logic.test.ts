@@ -70,7 +70,7 @@ describe("calendar logic", () => {
   });
 
   it("offers an unused color and words fetch status", () => {
-    expect(nextCalendarColor([{ color: CALENDAR_COLORS[0] }])).toBe(CALENDAR_COLORS[1]);
+    expect(nextCalendarColor([{ color: CALENDAR_COLORS[0].value }])).toBe(CALENDAR_COLORS[1].value);
     const ago = () => "5 min ago";
     const status = {
       lastRefreshedAt: "2026-12-07T09:00:00.000Z",

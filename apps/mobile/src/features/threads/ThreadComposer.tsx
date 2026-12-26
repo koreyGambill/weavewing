@@ -518,6 +518,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const { themeVariables: materialTheme } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const composerSurface = materialTheme["--color-composer-surface"];
+  const screenColor = materialTheme["--color-screen"];
   const navigation = useNavigation();
   const foregroundColor = useUniwindTheme()["--color-foreground"];
   const bodyText = useComposerTextRole();
@@ -1120,12 +1121,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     >
       {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
       <View
-        className={
-          Platform.OS === "android"
-            ? "hidden"
-            : "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
-        }
+        className={Platform.OS === "android" ? "hidden" : "absolute inset-0"}
         pointerEvents="none"
+        // Theme colors with an opacity class paint nothing in a native gradient.
+        style={{
+          experimental_backgroundImage: `linear-gradient(to bottom, ${themeColorWithAlpha(screenColor, 0)} 0%, ${themeColorWithAlpha(screenColor, 0.95)} 55%)`,
+        }}
       />
       <Animated.View
         className="relative w-full self-center"

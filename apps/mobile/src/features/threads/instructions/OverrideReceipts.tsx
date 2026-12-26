@@ -27,6 +27,7 @@ import * as Dialog from "../../../components/ui/Dialog";
 import { Sheet } from "../../../components/ui/Sheet";
 import { useThreadShell } from "../../../state/entities";
 import { serverEnvironment } from "../../../state/server";
+import { useEnvironmentPresentation } from "../../../state/presentation";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
 import {
@@ -196,6 +197,10 @@ function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThre
         })
       : null,
   );
+  // The connection pill already explains a failed read while the computer is unreachable.
+  const connected =
+    useEnvironmentPresentation(environmentId).presentation?.connection.phase === "connected";
+  const failed = connected && query.error !== null;
   const canAcknowledge = useAtomValue(
     serverEnvironment.updateNotifications.permissionAtom(environmentId),
   );
@@ -233,7 +238,7 @@ function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThre
 
   return (
     <>
-      {canRead && (receipts.length > 0 || before !== undefined || next !== null || query.error) ? (
+      {canRead && (receipts.length > 0 || before !== undefined || next !== null || failed) ? (
         <ReceiptsBlock
           receipts={receipts}
           summary={summary}
@@ -244,7 +249,7 @@ function PendingOverrideReceipts({ threadRef }: { readonly threadRef: ScopedThre
           acknowledging={acknowledging || query.isPending}
           onNewer={before === undefined ? undefined : () => setCursors(cursors.slice(0, -1))}
           onOlder={next === null ? undefined : () => setCursors([...cursors, next])}
-          error={query.error ? "Could not load override changes." : null}
+          error={failed ? "Could not load override changes." : null}
           onRetry={query.refresh}
         />
       ) : null}

@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   ClaudeSettings,
   CommandId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -213,7 +214,13 @@ const runRewindScenario = (options: { readonly continuationBlocked: boolean }) =
       );
       yield* orchestrator.dispatch({
         type: "message.dispatch",
-        origin: { kind: "user" },
+        origin: {
+          kind: "thread",
+          event: "message",
+          threadId: ThreadId.make("thread:lead"),
+          environmentId: EnvironmentId.make("environment:lead"),
+          title: "Lead",
+        },
         commandId: CommandId.make("first"),
         threadId,
         messageId: MessageId.make("first"),
@@ -368,6 +375,10 @@ it.effect(
       assert.include(continued, "were removed from your context");
       assert.include(continued, summary);
       assert.notInclude(continued, "Then summarize the owners.");
+      // Claude still holds the first message as number 1, so the summary takes the next number.
+      assert.match(offeredText(offers[0]), /<weave_origin n=\\"1\\" from=\\"thread\\"/);
+      assert.match(continued, /<weave_origin n=\\"2\\" from=\\"system\\"/);
+      assert.equal(continuation?.contextRewindOfRunId, queued.runs[0]?.id);
     }),
 );
 

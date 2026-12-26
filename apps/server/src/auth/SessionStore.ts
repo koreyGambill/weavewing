@@ -159,6 +159,8 @@ export class SessionTokenRevokedError extends Schema.TaggedError<SessionTokenRev
   {
     sessionId: AuthSessionId,
     revokedAt: Schema.DateTimeUtc,
+    /** Set only when someone removed a session that still worked; see `accessRemoval`. */
+    accessRemoved: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
@@ -249,6 +251,8 @@ export class WebSocketSessionRevokedError extends Schema.TaggedError<WebSocketSe
   {
     sessionId: AuthSessionId,
     revokedAt: Schema.DateTimeUtc,
+    /** Set only when someone removed a session that still worked; see `accessRemoval`. */
+    accessRemoved: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {
   override get message(): string {
@@ -571,6 +575,8 @@ const make = Effect.gen(function* () {
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32),
   );
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
+  /** How many connections wait for each session's end: the main one, live pictures and speech. */
+  const openConnections = new Map<AuthSessionId, number>();
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
@@ -846,6 +852,28 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /**
+   * Whether a revoked session's device may be told that its access was removed. Not when the
+   * session had already expired, as when signing out other clients sweeps up old ones, nor when a
+   * new sign-in took its place. A failed lookup leaves it untold.
+   */
+  const accessRemoval = (
+    session: Pick<AuthSessions.AuthSessionRecord, "sessionId" | "method" | "expiresAt">,
+    revokedAt: DateTime.Utc,
+  ): Effect.Effect<{ readonly accessRemoved?: true }> =>
+    revokedAt.epochMilliseconds >= session.expiresAt.epochMilliseconds
+      ? Effect.succeed({})
+      : authSessions
+          .wasReplaced({ sessionId: session.sessionId, method: session.method, revokedAt })
+          .pipe(
+            Effect.map((replaced) => (replaced ? {} : { accessRemoved: true as const })),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not tell a removed session from a replaced one.", {
+                cause,
+              }).pipe(Effect.as({})),
+            ),
+          );
+
   const verify: SessionStore["Service"]["verify"] = Effect.fn("SessionStore.verify")(
     function* (token) {
       if (devAuth?.matches(token)) {
@@ -864,6 +892,7 @@ const make = Effect.gen(function* () {
           return yield* new SessionTokenRevokedError({
             sessionId: devAuth.sessionId,
             revokedAt: row.value.revokedAt,
+            ...(yield* accessRemoval(row.value, row.value.revokedAt)),
           });
         }
         const observedAt = yield* DateTime.now;
@@ -921,6 +950,7 @@ const make = Effect.gen(function* () {
         return yield* new SessionTokenRevokedError({
           sessionId: claims.sid,
           revokedAt: row.value.revokedAt,
+          ...(yield* accessRemoval(row.value, row.value.revokedAt)),
         });
       }
       // An extending session's row carries its current expiry; the signed claim keeps the issued one.
@@ -1099,6 +1129,7 @@ const make = Effect.gen(function* () {
       return yield* new WebSocketSessionRevokedError({
         sessionId: claims.sid,
         revokedAt: row.value.revokedAt,
+        ...(yield* accessRemoval(row.value, row.value.revokedAt)),
       });
     }
     if (row.value.expiresAt.epochMilliseconds <= observedAt.epochMilliseconds) {
@@ -1158,14 +1189,14 @@ const make = Effect.gen(function* () {
           revokedAt,
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
-      if (revoked) {
-        yield* Ref.update(connectedSessionsRef, (current) => {
-          const next = new Map(current);
-          next.delete(sessionId);
-          return next;
-        });
-        yield* emitRemoved(sessionId);
-      }
+      yield* Ref.update(connectedSessionsRef, (current) => {
+        const next = new Map(current);
+        next.delete(sessionId);
+        return next;
+      });
+      // Even when it was revoked before: another process may have done that in the database, and
+      // the connections open here only end once they hear of it.
+      yield* emitRemoved(sessionId);
       return revoked;
     },
   );
@@ -1224,23 +1255,15 @@ const make = Effect.gen(function* () {
           (cause) => new OtherSessionsRevocationError({ currentSessionId: sessionId, cause }),
         ),
       );
-    if (revokedSessionIds.length > 0) {
-      yield* Ref.update(connectedSessionsRef, (current) => {
-        const next = new Map(current);
-        for (const revokedSessionId of revokedSessionIds) {
-          next.delete(revokedSessionId);
-        }
-        return next;
-      });
-      yield* Effect.forEach(
-        revokedSessionIds,
-        (revokedSessionId) => emitRemoved(revokedSessionId),
-        {
-          concurrency: "unbounded",
-          discard: true,
-        },
-      );
-    }
+    // Also those with a connection here that another process had revoked in the database before.
+    const ended = new Set([...revokedSessionIds, ...openConnections.keys()]);
+    ended.delete(sessionId);
+    yield* Ref.update(connectedSessionsRef, (current) => {
+      const next = new Map(current);
+      for (const endedSessionId of ended) next.delete(endedSessionId);
+      return next;
+    });
+    yield* Effect.forEach(ended, emitRemoved, { concurrency: "unbounded", discard: true });
     return revokedSessionIds.length;
   });
 
@@ -1252,6 +1275,17 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         // Subscribe before reading: revocation can race with the WebSocket upgrade.
         const subscription = yield* PubSub.subscribe(changesPubSub);
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            openConnections.set(sessionId, (openConnections.get(sessionId) ?? 0) + 1),
+          ),
+          () =>
+            Effect.sync(() => {
+              const left = (openConnections.get(sessionId) ?? 1) - 1;
+              if (left === 0) openConnections.delete(sessionId);
+              else openConnections.set(sessionId, left);
+            }),
+        );
         const readRow = (id: AuthSessionId) =>
           authSessions
             .getById({ sessionId: id })

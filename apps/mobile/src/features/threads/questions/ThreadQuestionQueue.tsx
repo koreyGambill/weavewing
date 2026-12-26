@@ -184,7 +184,8 @@ export function ThreadQuestionQueue(props: {
             <ScrollView
               className="flex-1"
               contentInsetAdjustmentBehavior="never"
-              keyboardShouldPersistTaps="handled"
+              keyboardShouldPersistTaps="always"
+              keyboardDismissMode="interactive"
               contentContainerStyle={{ gap: 12, paddingHorizontal: 16, paddingVertical: 12 }}
             >
               {body}

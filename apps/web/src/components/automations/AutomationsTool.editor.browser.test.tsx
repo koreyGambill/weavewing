@@ -191,7 +191,7 @@ it.each(ENTRY_POINTS)(
     setup([]);
     await using screen = await render(<AutomationsTool threadRef={null} />);
     await userEvent.click(screen.getByRole("button", { name: entry }));
-    await expect.element(editor().getByRole("heading", { name: "New task" })).toBeVisible();
+    await expect.element(editor().getByRole("heading", { name: "New automation" })).toBeVisible();
     if (entry === "New automation: Every N turns") {
       await expect.element(editor().getByRole("spinbutton", { name: /^Every/ })).toHaveValue(5);
     }
@@ -202,7 +202,7 @@ it("opens a new automation's editor from New without a Settings scope", async ()
   setup([existing]);
   await using screen = await render(<AutomationsTool threadRef={null} />);
   await userEvent.click(screen.getByRole("button", { name: "New", exact: true }));
-  await expect.element(editor().getByRole("heading", { name: "New task" })).toBeVisible();
+  await expect.element(editor().getByRole("heading", { name: "New automation" })).toBeVisible();
 });
 
 it("edits and saves an automation without a Settings scope", async () => {
@@ -213,7 +213,7 @@ it("edits and saves an automation without a Settings scope", async () => {
   const name = editor().getByRole("textbox", { name: "Name" });
   await expect.element(name).toHaveValue("Review issues");
   await userEvent.fill(name, "Review stale issues");
-  await userEvent.click(editor().getByRole("button", { name: "Save task" }));
+  await userEvent.click(editor().getByRole("button", { name: "Save automation" }));
   await vi.waitFor(() =>
     expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
@@ -235,7 +235,7 @@ it("saves a turn-ended automation that runs at a context percent", async () => {
   await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
   await userEvent.fill(editor().getByRole("spinbutton", { name: /^Every/ }), "");
   await userEvent.fill(editor().getByRole("spinbutton", { name: /^At context/ }), "80");
-  await userEvent.click(editor().getByRole("button", { name: "Save task" }));
+  await userEvent.click(editor().getByRole("button", { name: "Save automation" }));
   await vi.waitFor(() =>
     expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
@@ -275,7 +275,7 @@ it("saves an event automation that runs in the thread that triggered it", async 
   await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
   await userEvent.click(editor().getByRole("combobox", { name: "Destination" }));
   await userEvent.click(page.getByRole("option", { name: "The thread that triggered the run" }));
-  await userEvent.click(editor().getByRole("button", { name: "Save task" }));
+  await userEvent.click(editor().getByRole("button", { name: "Save automation" }));
   await vi.waitFor(() =>
     expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
@@ -301,7 +301,7 @@ it("saves a turn-ended automation that skips runs after a tool call", async () =
     editor().getByRole("textbox", { name: "Skip if this tool was used" }),
     " question_ask ",
   );
-  await userEvent.click(editor().getByRole("button", { name: "Save task" }));
+  await userEvent.click(editor().getByRole("button", { name: "Save automation" }));
   await vi.waitFor(() =>
     expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
@@ -344,7 +344,7 @@ it.each(TEMPLATE_CASES)(
     await using screen = await render(<AutomationsTool threadRef={null} />);
     await userEvent.click(screen.getByRole("button", { name: "New from template" }));
     await userEvent.click(page.getByRole("menuitem", { name: template }));
-    await expect.element(editor().getByRole("heading", { name: "New task" })).toBeVisible();
+    await expect.element(editor().getByRole("heading", { name: "New automation" })).toBeVisible();
     await expect.element(editor().getByRole("textbox", { name: "Name" })).toHaveValue(template);
     for (const field of fields) {
       await expect
@@ -354,7 +354,7 @@ it.each(TEMPLATE_CASES)(
     await expect
       .element(editor().getByRole("combobox", { name: "Destination" }))
       .toHaveTextContent("The thread that triggered the run");
-    await userEvent.click(editor().getByRole("button", { name: "Create task" }));
+    await userEvent.click(editor().getByRole("button", { name: "Create automation" }));
     await vi.waitFor(() =>
       expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),
@@ -407,7 +407,7 @@ it("fills the channel routing template, marks a missing channel inline, and save
   await using screen = await render(<AutomationsTool threadRef={null} />);
   await userEvent.click(screen.getByRole("button", { name: "New from template" }));
   await userEvent.click(page.getByRole("menuitem", { name: "Route channel posts" }));
-  await userEvent.click(editor().getByRole("button", { name: "Create task" }));
+  await userEvent.click(editor().getByRole("button", { name: "Create automation" }));
   expect(state.upsert).not.toHaveBeenCalled();
   const channel = editor().getByRole("combobox", { name: "When a post arrives in" });
   await expect.element(channel).toHaveFocus();
@@ -423,7 +423,7 @@ it("fills the channel routing template, marks a missing channel inline, and save
     .element(page.getByRole("option", { name: "The thread that triggered the run" }))
     .not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
-  await userEvent.click(editor().getByRole("button", { name: "Create task" }));
+  await userEvent.click(editor().getByRole("button", { name: "Create automation" }));
   await vi.waitFor(() =>
     expect(state.upsert).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),

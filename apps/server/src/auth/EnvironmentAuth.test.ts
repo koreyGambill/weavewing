@@ -798,6 +798,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           const sessions = yield* SessionStore.SessionStore;
           const expiring = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
           const revoked = yield* serverAuth.issueSession();
+          yield* TestClock.adjust(Duration.minutes(1));
           yield* sessions.revoke(revoked.sessionId);
           yield* TestClock.adjust(Duration.minutes(10));
           const fromAddress = (token: string, remoteAddress: string) =>
@@ -824,17 +825,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
 
           const refused: Array<string> = [];
           for (let i = 0; i < 6; i++) refused.push(yield* outcome(revoked.token, "192.0.2.41"));
-          expect(refused).toEqual([...Array(5).fill("invalid_credential"), "backoff"]);
+          expect(refused).toEqual([...Array(5).fill("revoked_credential"), "backoff"]);
         }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
-    it.effect("reports an expired session only for a signed, known, unrevoked credential", () =>
+    it.effect("names an expired or revoked session only for a signed, known credential", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const sessions = yield* SessionStore.SessionStore;
         const expiring = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
         const revoked = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
-        yield* sessions.revoke(revoked.sessionId);
         const removed = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
         const sql = yield* SqlClient.SqlClient;
         yield* sql`DELETE FROM auth_sessions WHERE session_id = ${removed.sessionId}`;
@@ -853,12 +853,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
             .pipe(Effect.map(({ token }) => token));
         const expiringTicket = yield* ticket(expiring.sessionId);
         const revokedTicket = yield* ticket(revoked.sessionId);
+        const sweptUp = yield* serverAuth.issueSession({ ttl: Duration.minutes(5) });
+        const replaced = yield* serverAuth.issueSession();
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* sessions.revoke(revoked.sessionId);
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* sessions.issue({
+          method: "bearer-access-token",
+          replaceSessionId: replaced.sessionId,
+        });
+        const outlived = yield* serverAuth.issueSession();
+        yield* TestClock.adjust(Duration.minutes(1));
+        const replacement = yield* sessions.issue({
+          method: "bearer-access-token",
+          replaceSessionId: outlived.sessionId,
+        });
+        // As a cleanup of old rows might, taking the replacement first.
+        yield* sql`DELETE FROM auth_sessions WHERE session_id = ${replacement.sessionId}`;
         const shortTicket = (yield* sessions.issueWebSocketToken(expiring.sessionId)).token;
         // Same session id and an already-past exp, under the genuine token's signature.
         const [payload, signature] = expiring.token.split(".");
         const claims = JSON.parse(Buffer.from(payload ?? "", "base64url").toString("utf8"));
         const forged = `${Buffer.from(JSON.stringify({ ...claims, exp: 1 })).toString("base64url")}.${signature}`;
         yield* TestClock.adjust(Duration.minutes(10));
+        // Expired by now, as when the user signs out every other client.
+        yield* sessions.revoke(sweptUp.sessionId);
 
         const reason = <A, R>(
           effect: Effect.Effect<
@@ -900,9 +919,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           http: {
             expired: yield* http(expiring.token),
             forged: yield* http(forged),
+            forgedRevoked: yield* http(`${revoked.token.split(".")[0]}.${signature}`),
             badSignature: yield* http(`${payload}.${"A".repeat(signature?.length ?? 43)}`),
             revoked: yield* http(revoked.token),
             removedRow: yield* http(removed.token),
+            revokedAfterExpiry: yield* http(sweptUp.token),
+            replacedBySignIn: yield* http(replaced.token),
+            replacementDeleted: yield* http(outlived.token),
             // The session check runs before the proof check; whether that should hold is open.
             dpopBoundWithoutProof: yield* http(dpopBound.token),
             foreignOriginCookie: yield* reason(
@@ -925,18 +948,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           http: {
             expired: "expired_credential",
             forged: "invalid_credential",
+            forgedRevoked: "invalid_credential",
             badSignature: "invalid_credential",
-            revoked: "invalid_credential",
+            revoked: "revoked_credential",
             removedRow: "invalid_credential",
+            revokedAfterExpiry: "invalid_credential",
+            replacedBySignIn: "invalid_credential",
+            replacementDeleted: "invalid_credential",
             dpopBoundWithoutProof: "expired_credential",
             foreignOriginCookie: "invalid_credential",
           },
           upgrade: {
             expiredBearer: "expired_credential",
             forgedBearer: "invalid_credential",
-            revokedBearer: "invalid_credential",
+            revokedBearer: "revoked_credential",
             expiredSessionTicket: "expired_credential",
-            revokedSessionTicket: "invalid_credential",
+            revokedSessionTicket: "revoked_credential",
             // A ticket is minted per connection; its own expiry says nothing about the session.
             expiredTicket: "invalid_credential",
           },

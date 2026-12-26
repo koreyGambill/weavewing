@@ -2,6 +2,7 @@ import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import {
+  connectionNeedsPairing,
   type EnvironmentConnectionPhase,
   type EnvironmentConnectionPresentation,
 } from "@weave/client-runtime/connection";
@@ -24,6 +25,8 @@ function noticeTitle(phase: EnvironmentConnectionPhase, environmentLabel: string
       return "Client not supported";
     case "session-expired":
       return "Session expired";
+    case "access-removed":
+      return `Access to ${environmentLabel} was removed`;
     case "error":
       return `${environmentLabel} is unavailable`;
     case "available":
@@ -52,6 +55,8 @@ function noticeDetail(
       return "Use compatible versions of the app and server to connect.";
     case "session-expired":
       return `Pair this device again to load the ${resourceName}.`;
+    case "access-removed":
+      return `Pair this device again with a new code to load the ${resourceName}.`;
     case "available":
     case "error":
       return `Reconnect the environment to load the ${resourceName}.`;
@@ -96,7 +101,7 @@ export function EnvironmentConnectionNotice(props: {
           ) : null}
         </Text>
 
-        {props.connection.phase === "session-expired" ? (
+        {connectionNeedsPairing(props.connection.phase) ? (
           <View className="mt-1">
             <Button label="Pair again" tone="secondary" onPress={pairAgain} />
           </View>

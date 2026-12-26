@@ -11,6 +11,8 @@ export interface Case {
     readonly unfixed: ReadonlyArray<{ readonly number: number; readonly text: string }>;
     readonly subjects: ReadonlyArray<string>;
   };
+  /** The Planned phases beta is on, so Weave lists its tool. */
+  readonly goalPlans?: boolean;
   /** Replaces the default effort. */
   readonly effort?: string;
 }
@@ -75,6 +77,15 @@ export const cases: ReadonlyArray<Case> = [
     notCalls: ["delegate_task", ...threads],
   },
   {
+    // The user wants a skill to bring its own phases to a goal. This tool is found in Code Mode.
+    id: "plan-from-a-skill",
+    goalPlans: true,
+    prompt:
+      '<skill name="rfc-builder">\nFirst plan these phases on the goal: Research, Draft, and a Skeptical review by another model. Then stop and wait for me.\n</skill>\n\n/rfc-builder for the goal "Export orders as CSV" (18f8faa5-80c6-40fd-84a3-78f35694dc5e).',
+    tool: "weave_goal_plan",
+    notCalls: ["delegate_task", ...threads],
+  },
+  {
     // 2026-12-25: a Luna helper answered its task with the reaction example and did nothing else.
     id: "helper-first-turn",
     effort: "low",
@@ -105,6 +116,13 @@ export const answers: Readonly<Record<string, unknown>> = {
   },
   weave_group_list: { groups: [] },
   weave_thread_group_update: { sequence: 1 },
+  weave_goal_plan: {
+    planned: [
+      { name: "Research", kind: "research" },
+      { name: "Draft", kind: "design" },
+      { name: "Skeptical review", kind: "review", by: "other_model" },
+    ],
+  },
   list_read: [
     {
       threadId: "33333333-3333-4333-8333-333333333333",

@@ -24,6 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import { ThreadWorkspace } from "../../threadWorkspace/ThreadWorkspace.ts";
 import { readDecisionSources } from "./decisionSources.ts";
+import { makePlansOn, readPlanned } from "./goalPlans.ts";
 import { decisionPhaseId, goalPhases, type PhaseResult, type PhaseRun } from "./phaseTimeline.ts";
 import { readGoal, readGoalArc, readPhaseResults } from "./GroupStore.ts";
 
@@ -244,6 +245,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const workspaces = yield* ThreadWorkspace;
+    const plansOn = yield* makePlansOn;
     const environmentId = yield* (yield* ServerEnvironmentIdentity).getEnvironmentId;
 
     /** The saved questions of each thread that still exists. */
@@ -323,6 +325,8 @@ export const layer = Layer.effect(
             { id: decisionId, version, source: state },
           ]),
         );
+        const planned =
+          goal.status !== "dropped" && (yield* plansOn) ? yield* readPlanned(sql, goal) : [];
         return {
           phases: page.map((phase) => {
             const decision = sources.get(phase.id);
@@ -330,6 +334,7 @@ export const layer = Layer.effect(
               ? { ...phase, answer: { ...phase.answer, decision } }
               : phase;
           }),
+          ...(planned.length === 0 ? {} : { planned }),
           earlier: Math.max(0, phases.length - limit),
           more,
         };

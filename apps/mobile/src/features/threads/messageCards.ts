@@ -7,7 +7,7 @@ import type { EnvironmentConnectionPhase } from "@weave/client-runtime/connectio
 import { nonUserMessageOrigin } from "@weave/client-runtime/user-message";
 import type {
   MessageId,
-  OrchestrationV2ExecutionNode,
+  OrchestrationV2CompactNode,
   OrchestrationV2ProjectedTurnItem,
   TurnOrigin,
 } from "@weave/contracts";
@@ -49,13 +49,13 @@ type ReactionRun = Parameters<typeof buildMessageRows>[0][number];
 export function createMessageReactionReader() {
   let previous: {
     readonly runs: ReadonlyArray<ReactionRun>;
-    readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode>;
+    readonly nodes: ReadonlyArray<OrchestrationV2CompactNode>;
     readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
     readonly reactions: ReadonlyMap<MessageId, InputMessageReaction>;
   } | null = null;
   return (
     runs: ReadonlyArray<ReactionRun>,
-    nodes: ReadonlyArray<OrchestrationV2ExecutionNode>,
+    nodes: ReadonlyArray<OrchestrationV2CompactNode>,
     rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
   ): ReadonlyMap<MessageId, InputMessageReaction> => {
     if (

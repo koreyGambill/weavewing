@@ -7,6 +7,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as GoalLanes from "./GoalLanes.ts";
 
 const environmentId = EnvironmentId.make("here");
@@ -14,6 +15,7 @@ const layer = GoalLanes.layer.pipe(
   Layer.provide(
     Layer.succeed(ServerEnvironmentIdentity, { getEnvironmentId: Effect.succeed(environmentId) }),
   ),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 const idOf = (id: number) => `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`;
@@ -29,9 +31,16 @@ const json = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 it.effect("reads every goal's lane and topmost threads at once", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const plan = {
+      at: at(8),
+      phases: [
+        { name: "Build", kind: "implementation" },
+        { name: "Land", kind: "landing" },
+      ],
+    };
     const group = (id: string, parentId: string | null, status: string | null = "active") =>
       sql`INSERT INTO orchestration_group_projection (group_id, payload_json) VALUES (${id},
-        ${json({ id, kind: parentId === null ? "initiative" : "goal", parentId, status })})`;
+        ${json({ id, kind: parentId === null ? "initiative" : "goal", parentId, status, plan })})`;
     const thread = (
       id: string,
       parent: string | null = null,
@@ -127,7 +136,21 @@ it.effect("reads every goal's lane and topmost threads at once", () =>
     // Said in the arc the goal has left, whose history its page no longer reads.
     yield* report(10, ARC, MOVED, "lead:1", "landing");
 
-    const { goals } = yield* (yield* GoalLanes.GoalLanes).read;
+    const lanes = yield* GoalLanes.GoalLanes;
+    const off = yield* lanes.read;
+    assert.notInclude(json(off), "planned");
+    yield* (yield* ServerSettings.ServerSettingsService).updateSettings({ goalPlansEnabled: true });
+    const { goals } = yield* lanes.read;
+    assert.deepEqual(
+      goals.map(({ planned, ...goal }) => [goal, planned?.map(({ name }) => name)]),
+      // One landed in its present arc and one in the arc it left. Neither lane follows the plan.
+      off.goals.map((goal, index) => [
+        goal,
+        [["Build", "Land"], ["Build"], undefined, ["Build"], ...Array(4).fill(["Build", "Land"])][
+          index
+        ],
+      ]),
+    );
     assert.deepEqual<unknown>(
       goals.map(({ goalId, lanes, running, roots }) => [goalId, lanes, running, roots.toSorted()]),
       [

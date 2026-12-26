@@ -64,6 +64,7 @@ import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as HtmlRender from "../../htmlRender/HtmlRender.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as ThreadWorkspace from "../../threadWorkspace/ThreadWorkspace.ts";
 import * as ThreadMarks from "../../threadWorkspace/ThreadMarks.ts";
@@ -108,6 +109,7 @@ const decodeThreadSearchResult = Schema.decodeUnknownEffect(
 );
 
 const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
+  Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
   Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
   Layer.provide(Layer.mock(MonitoringDialogue.MonitoringDialogue)({})),
   Layer.provide(Layer.mock(NotificationService.NotificationService)({})),
@@ -1319,6 +1321,7 @@ it.effect("search names the calling thread, so an agent can tell its own match a
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
         Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
         Layer.provide(Layer.mock(MonitoringDialogue.MonitoringDialogue)({})),
         Layer.provide(Layer.mock(NotificationService.NotificationService)({})),
@@ -1563,6 +1566,7 @@ it.effect.each([
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
         Layer.provide(Layer.mock(ContextRecords.ContextRecords)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
@@ -1609,6 +1613,7 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(Layer.mock(HtmlRender.HtmlRender)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
