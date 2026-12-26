@@ -77,6 +77,14 @@ it("joins only the lanes that share a card, and puts what needs someone first", 
   expect(countsText(board)).toBe("1 design, 3 build, 1 review, 1 landed, 1 without a stage");
 });
 
+it("puts a finished goal that no longer holds above the other finished ones", () => {
+  const board = laneBoard([
+    card("well", ["done"]),
+    card("broken", ["done"], { note: { kind: "broken" } }),
+  ]);
+  expect(keys(board.blocks.at(-1)!.columns[0]!.cards)).toEqual(["broken", "well"]);
+});
+
 it("says what stops a goal, else who is on it, else what came last", () => {
   const running = [{ threadId: "a", kind: "review" }] as unknown as GoalLaneState["running"];
   const last = { kind: "review", result: "failed", at, reported: true } as const;
@@ -88,6 +96,10 @@ it("says what stops a goal, else who is on it, else what came last", () => {
   });
   expect(says({ running, last })).toEqual({ tone: "work", text: "Being reviewed" });
   expect(says({ last })).toEqual({ tone: "bad", text: "Review found problems", at });
+  expect(says({ status: "done", note: { kind: "broken" }, last })).toEqual({
+    tone: "bad",
+    text: "No longer holds",
+  });
   const text = (kind: "landing" | "implementation", reported: boolean) =>
     says({ last: { kind, at, reported } }).text;
   expect(text("landing", true)).toBe("Landing reported without a result");

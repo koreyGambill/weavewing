@@ -128,12 +128,17 @@ export function arcCards(
 const URGENCY: Partial<Record<WorkStatus, number>> = { "needs you": 0, blocked: 1, working: 2 };
 const finishedAt = ({ goal }: LaneCard) => goal.statusChangedAt ?? goal.updatedAt;
 
-/** What needs someone first, and otherwise the order the arc keeps, so that cards hold still. */
+const broken = ({ line }: LaneCard) => Number(line.note?.kind === "broken");
+
+/**
+ * What needs someone first, and otherwise the order the arc keeps, so that cards hold still. Among
+ * the finished ones, a goal that no longer holds comes first, so that it never folds away.
+ */
 function sortCards(cards: readonly LaneCard[]) {
   const rank = ({ line }: LaneCard) => URGENCY[line.status] ?? 3;
   return cards.toSorted((a, b) =>
     goalFinished(a.goal.status) && goalFinished(b.goal.status)
-      ? finishedAt(b).localeCompare(finishedAt(a))
+      ? broken(b) - broken(a) || finishedAt(b).localeCompare(finishedAt(a))
       : rank(a) - rank(b),
   );
 }
@@ -277,6 +282,7 @@ export function cardSays({
   }
   if (note?.kind === "halted")
     return { tone: status === "blocked" ? "bad" : "quiet", text: note.text };
+  if (note?.kind === "broken") return { tone: "bad", text: "No longer holds" };
   if (goal.status === "done")
     return { tone: "quiet", text: "Done", at: goal.statusChangedAt ?? goal.updatedAt };
   const running = state?.running ?? [];

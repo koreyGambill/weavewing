@@ -14,6 +14,7 @@ import { ThreadGlyph } from "../ThreadGlyph";
 import { ThreadOpenLink } from "../ThreadOpenLink";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { BrokenMark } from "../initiative/GoalKeepChecking";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
 import { cardSays, laneKey, laneName, LANES, type LaneBoard, type LaneCard } from "./lanes.logic";
 import { heldQuestionsAtom } from "./lanesState";
@@ -79,7 +80,8 @@ function Card({
   const { goal, arc, parent, line, state, span, apart, environmentId } = card;
   const says = cardSays(card);
   const hue = arcHue(card.hue);
-  const done = goal.status === "done";
+  const broken = line.note?.kind === "broken";
+  const done = goal.status === "done" && !broken;
   const running = state?.running ?? [];
   const { lastKnown } = card;
   const mark: WorkStatus | null = MARKED.has(line.status)
@@ -141,9 +143,13 @@ function Card({
         </TooltipPopup>
       </Tooltip>
       <div className={cn("flex min-w-0 items-start gap-1.5 text-xs leading-4", TONE[says.tone])}>
-        {mark && (
+        {(mark || broken) && (
           <span className="flex h-4 shrink-0 items-center">
-            <WorkStatusMark status={mark} text={WORK_STATUS[mark].word} size="xs" decorative />
+            {mark ? (
+              <WorkStatusMark status={mark} text={WORK_STATUS[mark].word} size="xs" decorative />
+            ) : (
+              <BrokenMark className="size-3" />
+            )}
           </span>
         )}
         {/* Above the card's own press. It waits for nobody, so it moves and colours nothing here. */}

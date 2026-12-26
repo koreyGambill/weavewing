@@ -66,6 +66,8 @@ import { goalBrief, goalWorkStatus, goalWorkStatusText } from "@weave/client-run
 import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import { WorkStatusMark, workStatusTextClass } from "../../components/WorkStatusMark";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
+import { isFoundWrong } from "../../components/initiative/arcView.logic";
+import { BrokenMark } from "../../components/initiative/GoalKeepChecking";
 import { ReviewMark } from "../../components/initiative/ReviewMark";
 import { initiativeGoals } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
@@ -558,6 +560,8 @@ function ThreadMark({ thread }: { thread: WorkmapThread }) {
 interface GoalStanding {
   readonly status: WorkStatus;
   readonly text: string;
+  /** Finished, but the daily check found that it no longer holds. */
+  readonly broken: boolean;
 }
 /** By work item key. */
 type GoalStandings = ReadonlyMap<string, GoalStanding>;
@@ -566,13 +570,17 @@ type GoalStandings = ReadonlyMap<string, GoalStanding>;
 function goalStandings({ projection, environmentId, arc, threads, scope }: ArcInput) {
   return initiativeGoals(projection, environmentId, arc, threads, scope).map((row) => {
     const status = goalWorkStatus(row, { threads, live: scope.live });
-    return [`goal:${row.goal.id}`, { status, text: goalWorkStatusText(row, status) }] as const;
+    return [
+      `goal:${row.goal.id}`,
+      { status, text: goalWorkStatusText(row, status), broken: isFoundWrong(row.goal) },
+    ] as const;
   });
 }
 
 /** A goal's mark beside its name on the map. */
 function WorkItemMark({ item, standings }: { item: WorkmapWorkItem; standings: GoalStandings }) {
   const standing = standings.get(item.key);
+  if (standing?.broken) return <BrokenMark className="size-3" />;
   return (
     <WorkStatusMark status={standing?.status ?? item.status} text={standing?.text} size="xs" />
   );
@@ -936,7 +944,7 @@ function GoalRow({
   ...activityProps
 }: ActivityProps & {
   item: GoalRowModel;
-  standing: { readonly status: WorkStatus; readonly text: string } | undefined;
+  standing: GoalStanding | undefined;
   environmentId: InitiativeRowModel["environmentId"];
   initiativeId: GroupId;
 }) {
@@ -998,7 +1006,11 @@ function GoalRow({
         {!open && checks.some((entry) => entry.status === "failed") && (
           <span className="text-destructive">Check failed</span>
         )}
-        {standing ? (
+        {standing?.broken ? (
+          <span className="flex items-center gap-1.5 text-error-foreground">
+            <BrokenMark /> <span aria-hidden>No longer holds</span>
+          </span>
+        ) : standing ? (
           <span className={cn("flex items-center gap-1.5", workStatusTextClass(standing.status))}>
             <WorkStatusMark status={standing.status} text={standing.text} />
             <span aria-hidden>{WORK_STATUS[standing.status].word}</span>

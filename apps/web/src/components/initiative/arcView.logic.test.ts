@@ -159,6 +159,21 @@ it("sets a goal apart by its question, then its hold-up, then its failed check",
   ]);
 });
 
+it("lists a finished goal that no longer holds, until it is open again", () => {
+  const keepChecking = { state: "wrong" } as NonNullable<Group["keepChecking"]>;
+  const goals = (status: Group["status"]) => [
+    group(1, null),
+    group(2, 1),
+    group(3, 1, { status, keepChecking }),
+    group(4, 1, { status: "done", keepChecking: { ...keepChecking, state: "unsure" } }),
+  ];
+  const [red] = viewsOf(goals("done"));
+  expect(red!.lines.map(({ note }) => note)).toEqual([null, { kind: "broken" }, null]);
+  expect(listed(red!)).toEqual(["Goal 2", "Goal 3"]);
+  const [open] = viewsOf(goals("active"));
+  expect(open!.lines[1]!.note).toBeNull();
+});
+
 it("lists what a search finds with the goals above it", () => {
   const [view] = viewsOf([group(1, null), group(2, 1), group(3, 2), group(4, 3), group(5, 1)]);
   expect(listed(view!, { matching: new Set([idOf(4)]) })).toEqual(["Goal 2", "Goal 3", "Goal 4"]);
