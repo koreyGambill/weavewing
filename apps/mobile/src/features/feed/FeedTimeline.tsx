@@ -345,6 +345,13 @@ function TimelineList({
                 <Text selectable className="font-weave-medium">
                   {post.title}
                 </Text>
+                {post.reminder && openThread ? (
+                  <SavedMessage
+                    environmentId={environmentId}
+                    threadId={openThread}
+                    excerpt={post.reminder.excerpt}
+                  />
+                ) : null}
                 {post.body ? <FeedPostBody body={post.body} collapsed={long && !full} /> : null}
                 {long ? (
                   <Button
@@ -378,10 +385,16 @@ function TimelineList({
                   ) : null}
                   {openThread ? (
                     <Button
-                      label="Open thread"
+                      label={post.reminder ? "Open message" : "Open thread"}
                       size="compact"
                       tone="text"
-                      onPress={() => onThread({ environmentId, threadId: openThread })}
+                      onPress={() =>
+                        onThread({
+                          environmentId,
+                          threadId: openThread,
+                          ...(post.reminder ? { messageId: post.reminder.messageId } : {}),
+                        })
+                      }
                     />
                   ) : null}
                   {canManage ? (
@@ -416,6 +429,29 @@ function useFeedNow(posts: readonly ChannelPost[]) {
   // Each pass moves the deadline to the next later snooze, so this settles.
   if (now !== floor) setFloor(now);
   return now;
+}
+
+/** The message a due reminder is about: its thread and how it starts. */
+function SavedMessage({
+  environmentId,
+  threadId,
+  excerpt,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly excerpt: string | undefined;
+}) {
+  const shell = useThreadShell(scopeThreadRef(environmentId, threadId));
+  return (
+    <View>
+      {shell ? (
+        <Text className="text-sm text-foreground-secondary" numberOfLines={1}>
+          {shell.title}
+        </Text>
+      ) : null}
+      {excerpt ? <Text numberOfLines={2}>{excerpt}</Text> : null}
+    </View>
+  );
 }
 
 function PostMetadata({

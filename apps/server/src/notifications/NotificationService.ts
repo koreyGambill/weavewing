@@ -931,6 +931,14 @@ const make = Effect.gen(function* () {
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
+      ...(source.kind === "bookmark"
+        ? {
+            reminder: {
+              messageId: source.messageId,
+              ...(source.excerpt === undefined ? {} : { excerpt: source.excerpt }),
+            },
+          }
+        : {}),
       id: row.channel_sequence,
       channelId: row.channel_id,
       title: row.title,

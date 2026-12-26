@@ -112,14 +112,17 @@ export function InboxItemRow(props: {
   };
   const severity =
     notification.severity === "info" ? null : INBOX_SEVERITY_LABEL[notification.severity];
+  const preview =
+    notification.source.kind === "bookmark" ? notification.source.excerpt : notification.body;
   const spoken = [
     unread ? "Unread" : null,
     severity,
     notification.title,
+    notification.source.kind === "bookmark" ? notification.source.excerpt : undefined,
     source,
     item.environmentLabel,
   ]
-    .filter((part) => part !== null)
+    .filter((part) => part != null)
     .join(", ");
 
   return (
@@ -147,9 +150,9 @@ export function InboxItemRow(props: {
             >
               {notification.title}
             </Text>
-            {notification.body !== undefined && !props.expanded ? (
+            {preview !== undefined && !props.expanded ? (
               <Text className="font-sans text-xs text-foreground-muted" numberOfLines={2}>
-                {notification.body}
+                {preview}
               </Text>
             ) : null}
             <View className="flex-row flex-wrap items-center gap-x-1">
