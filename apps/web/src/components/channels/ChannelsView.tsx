@@ -1260,7 +1260,8 @@ const PostMessage = memo(function PostMessage({
               </Tooltip>
             ) : null}
             {machineLabel ? (
-              <span className="inline-flex min-w-0 items-center gap-1">
+              // Takes only what the sender leaves: who wrote matters more than where.
+              <span className="inline-flex max-w-max min-w-3 flex-1 items-center gap-1">
                 <MonitorIcon aria-hidden className="size-3 shrink-0" />
                 <span className="truncate">{machineLabel}</span>
               </span>
@@ -1443,34 +1444,6 @@ const PostMessage = memo(function PostMessage({
             reminder={post.reminder}
           />
         ) : null}
-        {inlineAlertActions ? (
-          <div className="my-1 flex flex-wrap gap-1">
-            {needsAck ? (
-              <Button
-                size="sm-pill"
-                variant="contrast-outline"
-                onClick={() => void action({ type: "acknowledge" })}
-              >
-                <CheckIcon aria-hidden />
-                Acknowledge
-              </Button>
-            ) : null}
-            {snoozed || overrideAlert ? null : (
-              <Menu
-                onOpenChange={(open) => {
-                  if (open) refreshPresets();
-                }}
-              >
-                <MenuTrigger render={<Button size="sm-pill" variant="outline" />}>
-                  <ClockIcon aria-hidden />
-                  Snooze
-                  <ChevronDownIcon aria-hidden />
-                </MenuTrigger>
-                <MenuPopup>{snoozeItems}</MenuPopup>
-              </Menu>
-            )}
-          </div>
-        ) : null}
         {post.page && !pageFailed ? (
           <ChannelPostPage
             environmentId={environmentId}
@@ -1528,6 +1501,34 @@ const PostMessage = memo(function PostMessage({
           </div>
         ) : post.link ? (
           <div className="text-xs text-muted-foreground">{post.linkLabel ?? post.link}</div>
+        ) : null}
+        {inlineAlertActions ? (
+          <div className="mt-1.5 mb-1 flex flex-wrap gap-1">
+            {needsAck ? (
+              <Button
+                size="sm-pill"
+                variant="contrast-outline"
+                onClick={() => void action({ type: "acknowledge" })}
+              >
+                <CheckIcon aria-hidden />
+                Acknowledge
+              </Button>
+            ) : null}
+            {snoozed || overrideAlert ? null : (
+              <Menu
+                onOpenChange={(open) => {
+                  if (open) refreshPresets();
+                }}
+              >
+                <MenuTrigger render={<Button size="sm-pill" variant="outline" />}>
+                  <ClockIcon aria-hidden className="hidden @min-[340px]/side-tool:block" />
+                  Snooze
+                  <ChevronDownIcon aria-hidden />
+                </MenuTrigger>
+                <MenuPopup>{snoozeItems}</MenuPopup>
+              </Menu>
+            )}
+          </div>
         ) : null}
         {needsAck && canWrite && !post.alert ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-warning-foreground">
