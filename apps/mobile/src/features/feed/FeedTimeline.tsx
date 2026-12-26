@@ -11,6 +11,7 @@ import {
   type EnvironmentId,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { listenerPausedText, listenerWithoutFolderText } from "@weave/shared/feedListenerNotice";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -397,10 +398,63 @@ function TimelineList({
         className="gap-2 bg-sheet px-4 pt-3"
         style={{ paddingBottom: Math.max(insets.bottom, 16) }}
       >
+        <ListenerNotices
+          channel={channel}
+          environmentId={environmentId}
+          canManage={canManage}
+          onThread={onThread}
+        />
         {gap ? <Button label="New posts, back to latest" onPress={latest} /> : null}
         {controls}
       </View>
     </View>
+  );
+}
+
+/** Says why messages wait for the thread that listens here, and offers the way on. */
+function ListenerNotices({
+  channel,
+  environmentId,
+  canManage,
+  onThread,
+}: Pick<TimelineProps, "channel" | "environmentId" | "canManage" | "onThread">) {
+  const { listenerPausedAfter, listenerWithoutFolder } = channel;
+  const thread =
+    listenerWithoutFolder === undefined
+      ? null
+      : scopeThreadRef(environmentId, ThreadId.make(listenerWithoutFolder));
+  const title = useThreadShell(thread)?.title;
+  return (
+    <>
+      {thread ? (
+        <View className="gap-1">
+          <Text className="text-sm text-warning-foreground">
+            {listenerWithoutFolderText(title)}
+          </Text>
+          <Button label="Open thread" size="compact" onPress={() => onThread(thread)} />
+        </View>
+      ) : null}
+      {listenerPausedAfter === undefined ? null : (
+        <View className="gap-1">
+          <Text className="text-sm text-warning-foreground">
+            {listenerPausedText(listenerPausedAfter)}
+            {canManage ? null : " You can let it go on in the desktop app."}
+          </Text>
+          {canManage ? (
+            <Button
+              label="Let it go on"
+              size="compact"
+              onPress={() =>
+                void updateFeed(environmentId, {
+                  type: "channel.resume-listener",
+                  channelId: channel.id,
+                })
+              }
+            />
+          ) : null}
+        </View>
+      )}
+    </>
   );
 }
 

@@ -388,7 +388,8 @@ else the thread writes reaches the feed.
 
 After 10 messages without you, the thread pauses and the feed says so. A thread that listens to
 several feeds also pauses in all of them after 20 messages without you in any. New messages wait:
-choose **Let it go on**, or write in the feed, and the thread gets them, up to 20 in one run.
+choose **Let it go on**, or write in the feed, and the thread gets them, up to 20 in one run. The
+phone app shows the pause too, with the same choice if the phone may make changes.
 
 Not every message may wake the thread:
 

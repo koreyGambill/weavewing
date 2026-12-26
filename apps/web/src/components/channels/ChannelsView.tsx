@@ -25,7 +25,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
-  MAX_LISTENER_MESSAGES,
   ThreadId,
   type ChannelDispatchInput,
   type ChannelPost,
@@ -95,6 +94,7 @@ import { ChannelPostPage } from "./ChannelPostPage";
 import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
 import { FeedLinkDialog } from "./FeedLinkDialog";
 import { feedNameAtom } from "./feedListener";
+import { listenerPausedText, listenerWithoutFolderText } from "@weave/shared/feedListenerNotice";
 import { addressesFeedName } from "@weave/shared/feedAddress";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import {
@@ -651,12 +651,7 @@ function ChannelFeed({
             className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs text-warning-foreground"
           >
             <span className="min-w-40 flex-1">
-              The listening thread paused after {soleEntry.channel.listenerPausedAfter} messages
-              without you
-              {soleEntry.channel.listenerPausedAfter > MAX_LISTENER_MESSAGES
-                ? " in all its feeds"
-                : ""}
-              . New ones wait for it.
+              {listenerPausedText(soleEntry.channel.listenerPausedAfter)}
             </span>
             {access.get(soleEntry.environmentId)?.write ? (
               <Button
@@ -1015,7 +1010,6 @@ function ChannelPostTarget({
   );
 }
 
-// Takes channel fields rather than the entry, which each channel list update replaces.
 /** Says why messages wait when only the owner can help: the listening thread has no folder. */
 function ListenerWithoutFolder({
   environmentId,
@@ -1026,15 +1020,13 @@ function ListenerWithoutFolder({
 }) {
   const openThread = useOpenThread();
   const thread = scopeThreadRef(environmentId, threadId);
-  const title = useThreadShell(thread)?.title ?? "The listening thread";
+  const title = useThreadShell(thread)?.title;
   return (
     <div
       role="status"
       className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs text-warning-foreground"
     >
-      <span className="min-w-40 flex-1">
-        Messages wait. {title} can’t start, because its folder could not be set up.
-      </span>
+      <span className="min-w-40 flex-1">{listenerWithoutFolderText(title)}</span>
       <Button size="sm-pill" variant="contrast-outline" onClick={() => openThread(thread)}>
         Open thread
       </Button>
@@ -1042,6 +1034,7 @@ function ListenerWithoutFolder({
   );
 }
 
+// Takes channel fields rather than the entry, which each channel list update replaces.
 const PostMessage = memo(function PostMessage({
   environmentId,
   machineLabel,
