@@ -90,7 +90,7 @@ export function useTimelineHistorySearch<Row>(input: {
       timer: setTimeout(() => {
         loadingToastRef.current.id = toastManager.add({
           type: "loading",
-          title: "Loading earlier turns…",
+          title: "Loading earlier…",
         });
       }, LOADING_TOAST_DELAY_MS),
     };
