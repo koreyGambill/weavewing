@@ -53,6 +53,29 @@ export function addLibraryPage(
   };
 }
 
+/**
+ * Puts a newer first page on top of the pages already here, which go on from their own cursor. Null
+ * when more was made since than the page holds, so that something between them is missing.
+ */
+export function refreshLibraryPages(
+  source: LibrarySource,
+  environmentId: EnvironmentId,
+  page: LibrarySearchResult,
+): LibrarySource | null {
+  const { reached, looking } = page;
+  const newestKnown = source.entries[0]?.at;
+  if (!looking && (reached === null || newestKnown === undefined))
+    return addLibraryPage(source, environmentId, page, true);
+  if (!looking && newestKnown! < reached!) return null;
+  const fresh = page.entries.map((entry) => ({ ...entry, environmentId }));
+  const keys = new Set(fresh.map(({ key }) => key));
+  // What the page covers and no longer lists is gone.
+  const kept = source.entries.filter(
+    (entry) => !keys.has(entry.key) && (looking || reached === null || entry.at <= reached),
+  );
+  return { ...source, status: "idle", entries: [...fresh, ...kept].sort(inOrder) };
+}
+
 interface Place {
   readonly at: string;
   readonly environmentId: EnvironmentId;
