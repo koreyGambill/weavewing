@@ -2164,9 +2164,8 @@ const make = Effect.gen(function* () {
     return `${target.protocol ?? "http"}://localhost:${target.port}${path.startsWith("/") || path === "" ? path : `/${path}`}`;
   };
 
-  /** A pending dialog also leaves the probe unanswered, but its script is waiting, not stuck. */
   const leaveBusyPage = (tab: ServerTab, cdp: CDPSession, budgetMs?: number) =>
-    tab.dialog ? Promise.resolve() : ServerBrowserPage.stopUnresponsiveScript(cdp, budgetMs);
+    ServerBrowserPage.stopUnresponsiveScript(cdp, () => Boolean(tab.dialog), budgetMs);
 
   const navigate = async (
     tab: ServerTab,
@@ -2890,6 +2889,7 @@ const make = Effect.gen(function* () {
           tab.cdp,
           input as PreviewAutomationEvaluateInput,
           request.timeoutMs,
+          () => Boolean(tab.dialog),
         );
       case "waitFor":
         return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);

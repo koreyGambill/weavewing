@@ -548,6 +548,15 @@ describe("server browser element refs", () => {
     expect(result).toBe(1);
   });
 
+  it("ends an endless script at its timeout and answers the next call", async () => {
+    await page.setContent("<title>Ready</title>");
+    await expect(
+      ServerBrowserPage.evaluate(cdp, { expression: "for (;;) {}" }, 100),
+    ).rejects.toMatchObject({ tag: "PreviewAutomationTimeoutError" });
+    const next = await ServerBrowserPage.evaluate(cdp, { expression: "document.title" }, 10_000);
+    expect(next).toBe("Ready");
+  });
+
   it("does not rerun an expression whose SyntaxError is thrown at runtime", async () => {
     const evaluation = ServerBrowserPage.evaluate(
       cdp,
@@ -920,12 +929,43 @@ describe("server browser click", () => {
 });
 
 describe("server browser evaluate", () => {
+  it.each([
+    { page: "still answers", answers: true, dialog: false, terminated: false },
+    { page: "waits for a dialog", answers: false, dialog: true, terminated: false },
+    { page: "is stuck in a script", answers: false, dialog: false, terminated: true },
+  ])("at its timeout, a page that $page has its script ended: $terminated", async (row) => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn((method: string, params?: { expression: string }) =>
+        method === "Runtime.evaluate" && !(row.answers && params?.expression === "0")
+          ? new Promise(() => {})
+          : Promise.resolve({}),
+      );
+      const cdp = { send } as unknown as CDPSession;
+      const evaluation = ServerBrowserPage.evaluate(
+        cdp,
+        { expression: "never" },
+        10,
+        () => row.dialog,
+      );
+      const rejected = expect(evaluation).rejects.toMatchObject({
+        tag: "PreviewAutomationTimeoutError",
+      });
+      await vi.runAllTimersAsync();
+      await rejected;
+      const methods = send.mock.calls.map(([method]) => method);
+      expect(methods.includes("Runtime.terminateExecution")).toBe(row.terminated);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not retry a parse error that arrives after the timeout", async () => {
     vi.useFakeTimers();
     try {
       const classic = Promise.withResolvers<unknown>();
-      const send = vi.fn((method: string) =>
-        method === "Runtime.evaluate" ? classic.promise : Promise.resolve({}),
+      const send = vi.fn((_method: string, params?: { expression: string }) =>
+        params?.expression === "0" ? Promise.resolve({}) : classic.promise,
       );
       const cdp = { send } as unknown as CDPSession;
       const evaluation = ServerBrowserPage.evaluate(cdp, { expression: "await 0; 1" }, 10);
@@ -943,10 +983,7 @@ describe("server browser evaluate", () => {
         },
       });
       await classic.promise;
-      expect(send.mock.calls.map(([method]) => method)).toEqual([
-        "Runtime.evaluate",
-        "Runtime.terminateExecution",
-      ]);
+      expect(send.mock.calls.map(([, params]) => params?.expression)).toEqual(["await 0; 1", "0"]);
     } finally {
       vi.useRealTimers();
     }
@@ -1005,7 +1042,7 @@ describe("server browser type", () => {
 describe("server browser unresponsive script", () => {
   it("leaves a page that answers alone", async () => {
     const send = vi.fn(async (_method: string) => ({}));
-    await ServerBrowserPage.stopUnresponsiveScript({ send } as unknown as CDPSession);
+    await ServerBrowserPage.stopUnresponsiveScript({ send } as unknown as CDPSession, () => false);
     expect(send.mock.calls.map(([method]) => method)).toEqual(["Runtime.evaluate"]);
   });
 });
