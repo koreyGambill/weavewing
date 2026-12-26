@@ -79,6 +79,21 @@ it("searches command names and configured keys while keeping aliases together", 
   expect(onOpenChange).toHaveBeenCalledWith(false, expect.anything());
 });
 
+it("lists a Mac's default on Linux only when searched for", async () => {
+  setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using screen = await render(<ShortcutReferenceDialog open onOpenChange={vi.fn()} />, {
+    router: false,
+  });
+  const entries = screen.getByRole("button", { name: /^Edit shortcut for Tool Sidebar: Toggle:/ });
+  await expect.element(entries).toHaveAccessibleName(/Ctrl\+Alt\+Shift\+B$/);
+  await userEvent.fill(
+    screen.getByRole("textbox", { name: "Search shortcuts" }),
+    "toolSidebar.toggle",
+  );
+  await vi.waitFor(() => expect(entries.elements()).toHaveLength(2));
+});
+
 it("records a new shortcut in place and saves it to every connected environment", async () => {
   setup();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
