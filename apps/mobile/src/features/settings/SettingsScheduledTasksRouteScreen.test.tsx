@@ -511,7 +511,7 @@ describe("run history", () => {
     mocks.capabilities = { automations: true };
     deliverTask({ ...deliveredTask(), wake: true });
     renderTaskList();
-    expect(container.textContent).toContain("No scheduled tasks yet.");
+    expect(container.textContent).toContain("No automations yet.");
   });
 
   it("closes and forgets the sheet when the environment loses run history", () => {
@@ -576,7 +576,7 @@ describe("webhook deliveries", () => {
     expect(container.textContent).toContain("No requests yet.");
     const webhook = deliveredTask();
     act(() => deliverTask({ ...webhook, projectId: ProjectId.make("moved") }));
-    expect(container.textContent).toContain("No tasks in this project.");
+    expect(container.textContent).toContain("No automations in this project.");
     expect(container.textContent).not.toContain("No requests yet.");
     act(() => deliverTask(webhook));
     expect(container.textContent).not.toContain("No requests yet.");
@@ -659,7 +659,7 @@ describe("event trigger creation", () => {
     act(() => button("Select Event").click());
     act(() => lastButton("Select When a thread settles").click());
     act(() => button("Select Moved project").click());
-    await act(async () => button("Create task").click());
+    await act(async () => button("Create automation").click());
     expect(mocks.alert).not.toHaveBeenCalled();
     expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
       environmentId: "environment",
@@ -684,7 +684,7 @@ describe("event trigger creation", () => {
     expect(offersEvent()).toBe(true);
     act(() => button("Select Event").click());
     mocks.capabilities = {};
-    await act(async () => button("Create task").click());
+    await act(async () => button("Create automation").click());
     expect(mocks.upsert).not.toHaveBeenCalled();
     expect(mocks.alert).toHaveBeenCalledWith(
       "Event triggers are not available here",
@@ -741,7 +741,7 @@ describe("event trigger creation", () => {
       button("Select Moved project").click();
       lastButton("Select Project").click();
     });
-    await act(async () => button("Create task").click());
+    await act(async () => button("Create automation").click());
     expect(mocks.alert).not.toHaveBeenCalled();
     expect(mocks.upsert).toHaveBeenCalledExactlyOnceWith({
       environmentId: "environment",
@@ -766,7 +766,7 @@ describe("event trigger creation", () => {
         ?.projectIds,
     ).toEqual(["project", "moved"]);
     mocks.capabilities = { eventTriggers: true };
-    await act(async () => button("Create task").click());
+    await act(async () => button("Create automation").click());
     expect(mocks.upsert).not.toHaveBeenCalled();
     expect(mocks.alert).toHaveBeenCalledWith("One trigger project only", expect.any(String));
   });
@@ -1360,7 +1360,7 @@ describe("review settings", () => {
       });
       expect(container.textContent).not.toContain("Select Project checkout");
       expect(container.textContent).not.toContain("Runs per hour");
-      await act(async () => button("Create task").click());
+      await act(async () => button("Create automation").click());
       expect(mocks.alert).not.toHaveBeenCalled();
       const input = mocks.upsert.mock.lastCall?.[0].input;
       expect(input).toMatchObject({
@@ -1396,7 +1396,7 @@ describe("review settings", () => {
     it("refuses a review whose first rule is still blank", async () => {
       startNewTask();
       act(() => button("Select Reviews threads").click());
-      await act(async () => button("Create task").click());
+      await act(async () => button("Create automation").click());
       expect(mocks.upsert).not.toHaveBeenCalled();
       expect(mocks.alert).toHaveBeenCalledWith(
         "Invalid review settings",
@@ -1413,7 +1413,7 @@ describe("review settings", () => {
         if (loss === "capabilities") mocks.capabilities = {};
         else if (loss === "connected") mocks.connected = false;
         else mocks.canOperate = false;
-        await act(async () => button("Create task").click());
+        await act(async () => button("Create automation").click());
         expect(mocks.upsert).not.toHaveBeenCalled();
         if (loss !== "operate access")
           expect(mocks.alert).toHaveBeenCalledWith(
@@ -1429,7 +1429,7 @@ describe("review settings", () => {
       act(() => setReview(fillRule));
       act(() => button("Select Runs an agent").click());
       expect(container.textContent).toContain("Select Project checkout");
-      await act(async () => button("Create task").click());
+      await act(async () => button("Create automation").click());
       expect(mocks.alert).not.toHaveBeenCalled();
       const input = mocks.upsert.mock.lastCall?.[0].input;
       expect(input).toMatchObject({ prompt: "Prompt", enabled: false });
@@ -1469,7 +1469,7 @@ describe("review settings", () => {
       act(() => setReview((review) => ({ ...fillRule(review), threadIds: [threadId] })));
       act(() => button("Select Moved project").click());
       expect(container.textContent).toContain("Outside this task's project");
-      await act(async () => button("Create task").click());
+      await act(async () => button("Create automation").click());
       expect(mocks.upsert).not.toHaveBeenCalled();
       expect(mocks.alert).toHaveBeenCalledWith("Review targets unavailable", expect.any(String));
     });
@@ -1485,7 +1485,7 @@ describe("review settings", () => {
       act(() => button("On webhook").click());
       act(() => button("Select Reviews threads").click());
       act(() => setReview(fillRule));
-      await act(async () => button("Create task").click());
+      await act(async () => button("Create automation").click());
       expect(mocks.alert).not.toHaveBeenCalled();
       expect(mocks.upsert.mock.lastCall?.[0].input).toMatchObject({
         prompt: "Read-only review",
@@ -1505,7 +1505,7 @@ describe("review settings", () => {
       act(() => button("Select Reviews threads").click());
       act(() => button("On webhook").click());
       act(() => button("Select Runs an agent").click());
-      await act(async () => button("Create task").click());
+      await act(async () => button("Create automation").click());
       expect(mocks.alert).not.toHaveBeenCalled();
       const input = mocks.upsert.mock.lastCall?.[0].input;
       expect(input).toMatchObject({
@@ -1546,7 +1546,7 @@ describe("review settings", () => {
           </RegistryContext.Provider>,
         ),
       );
-      await act(async () => button("Create task").click());
+      await act(async () => button("Create automation").click());
       expect(mocks.alert).not.toHaveBeenCalled();
       expect(mocks.threadLinkMetadata).toHaveBeenLastCalledWith({
         environmentId: "environment",

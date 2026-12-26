@@ -2534,7 +2534,7 @@ describe("MessagesTimeline automation prompts", () => {
   it("leaves ordinary user messages as full bubbles", async () => {
     setup();
     await using screen = await renderTimeline([message(AUTOMATION_PROMPT)]);
-    expect(screen.buttons(/^Scheduled task/)).toHaveLength(0);
+    expect(screen.buttons(/^Automation/)).toHaveLength(0);
     expect(screen.text()).toContain("Label every new issue and close duplicates.");
   });
 
@@ -2547,7 +2547,7 @@ describe("MessagesTimeline automation prompts", () => {
       activeFindMatch: { entryId: "entry-message-1", runId: null, occurrence: 0 },
     });
     await expect
-      .element(screen.getByRole("button", { name: /^Scheduled task Automation:/ }))
+      .element(screen.getByRole("button", { name: /^Automation Automation:/ }))
       .toHaveAttribute("aria-expanded", "true");
     const { range } = collectThreadFindRanges(screen.container, "duplicates")[0]!;
     const details = screen.container.querySelector("[data-thread-find-text]")!;

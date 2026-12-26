@@ -1093,7 +1093,7 @@ const make = Effect.gen(function* () {
         WHERE enabled = 1 AND thread_id IS NOT NULL
       `.pipe(NodeSqliteClient.readOnly);
       if (scheduled.some((task) => threadIds.includes(task.threadId)))
-        return "thread has a scheduled task";
+        return "thread has an automation";
       return null;
     });
     const worktreePathReason = Effect.fn("StorageCleanup.worktreePathReason")(function* (

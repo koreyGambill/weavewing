@@ -368,7 +368,7 @@ Choose **Create channel** to add a channel where you have permission. Channels
 with the same name on different machines stay separate. **Filter posts** narrows
 the current channel. Choose **Display** and then **Show UTC** to compare timestamps.
 
-Scheduled tasks alert after two consecutive failed runs. Each failure episode
+Automations alert after two consecutive failed runs. Each failure episode
 raises one alert. While an urgent alert awaits acknowledgment, **Open Feed** in
 the headline takes you to the alert. Dismissing the headline leaves the alert
 unacknowledged. The headline returns if the number awaiting acknowledgment rises.
