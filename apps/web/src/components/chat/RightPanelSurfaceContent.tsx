@@ -11,7 +11,6 @@ import type {
 import { scopedThreadKey } from "@weave/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import SideChatPane from "./SideChatPane";
-import ChatView from "../ChatView";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { WorkspaceStripControlsHost, WorkspaceTitlebarHost } from "../WorkspaceTitlebar";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -29,6 +28,7 @@ import { WaitingTool } from "../questions/WaitingTool";
 import { APP_BASE_NAME } from "~/branding";
 import { ViewTile } from "./ViewTile";
 import { RelatedThreadBanner } from "./RelatedThreadBanner";
+import { RelatedThreadChat } from "./RelatedThreadChat";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -262,12 +262,7 @@ export function RightPanelSurfaceContent(props: {
               <WorkspaceTitlebarHost value={null}>
                 <WorkspaceStripControlsHost value={null}>
                   <ComposerHandleContext value={null}>
-                    <ChatView
-                      environmentId={surface.threadRef.environmentId}
-                      threadId={surface.threadRef.threadId}
-                      routeKind="server"
-                      reserveTitleBarControlInset={false}
-                    />
+                    <RelatedThreadChat threadRef={surface.threadRef} />
                   </ComposerHandleContext>
                 </WorkspaceStripControlsHost>
               </WorkspaceTitlebarHost>
