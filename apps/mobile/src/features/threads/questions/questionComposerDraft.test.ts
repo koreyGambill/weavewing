@@ -15,6 +15,7 @@ import { waitingItemDiscussRecord } from "@weave/client-runtime/state/waiting-it
 import { describe, expect, it } from "vite-plus/test";
 
 import { referencedComposerContext } from "../../../lib/composerContext";
+import { leftOutAnswers } from "./leftOutAnswers";
 import {
   composerQuestionChipId,
   composerQuestionRecords,
@@ -41,6 +42,30 @@ const question = (overrides: Partial<ThreadQuestion> = {}): ThreadQuestion => ({
 
 const answerOf = (overrides: Partial<ThreadQuestion> = {}) =>
   threadQuestionAnswerRecord("thread-1", question(overrides))!;
+
+it("offers only unchanged answers left out of an acknowledged message", () => {
+  const left = answerOf();
+  const queued = answerOf({ id: "Q2" });
+  const carried = answerOf({ id: "Q3" });
+  const edited = answerOf({ id: "Q4" });
+  const newPick = answerOf({ id: "Q5" });
+  const input = {
+    threadId: "thread-1",
+    submitted: true,
+    atSend: [left, queued, carried, edited],
+    current: [left, queued, carried, { ...edited, note: "Changed" }, newPick],
+    pendingContexts: [{ version: 1 as const, records: [queued] }],
+    deliveredContexts: [{ version: 1 as const, records: [carried] }],
+  };
+  expect(leftOutAnswers(input)).toEqual([left]);
+  expect(leftOutAnswers({ ...input, submitted: false })).toEqual([]);
+  expect(
+    leftOutAnswers({
+      ...input,
+      pendingContexts: [...input.pendingContexts, { version: 1, records: [left] }],
+    }),
+  ).toEqual([]);
+});
 
 const mention: ComposerContextRecord = {
   version: 1,
