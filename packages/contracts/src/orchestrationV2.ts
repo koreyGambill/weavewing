@@ -2928,6 +2928,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** The latest executed run's first-request cache score, when the provider reported both counts. */
   cacheOutcome: Schema.optionalKey(OrchestrationV2CacheOutcome),
   latestRunStopRequested: Schema.optional(Schema.Boolean),
+  /** The user's own stop reached the latest run before it ended. */
+  latestRunStoppedByUser: Schema.optional(Schema.Boolean),
   /** The latest completed run ended with reactions and no visible body. Absent from older servers. */
   latestRunReactionOnly: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */

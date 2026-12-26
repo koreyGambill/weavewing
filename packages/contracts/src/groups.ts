@@ -458,6 +458,8 @@ export const Group = Schema.Struct({
   trackerLinks: Schema.Array(GroupTrackerLink).check(Schema.isMaxLength(MAX_GROUP_TRACKER_LINKS)),
   /** Changes with every report on the goal, so an open page knows to read its phases again. */
   reportedSequence: Schema.optionalKey(NonNegativeInt),
+  /** When an agent last reported work on it. */
+  reportedAt: Schema.optionalKey(IsoDateTime),
   /** Offers for the user's eye that nobody has answered. They never wait for the user. */
   openReviews: Schema.optionalKey(Schema.Array(OpenGoalReview)),
   /**

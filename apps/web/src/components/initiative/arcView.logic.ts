@@ -9,6 +9,7 @@ import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
   goalFinished,
   goalReason,
+  goalStop,
   initiativeRequests,
   visibleGoalRows,
   type InitiativeGoalRow,
@@ -50,8 +51,11 @@ export interface ArcView {
 /** Goals that stand out: one that asks, then one that is held up, then one that failed a check. */
 function goalNote(row: InitiativeGoalRow, status: WorkStatus, asks: readonly GoalAsk[]) {
   if (asks.length > 0 || status === "needs you") return { kind: "ask", asks } as const;
-  const halted = status === "blocked" || status === "paused" ? goalReason(row.goal) : null;
-  if (halted) return { kind: "halted", text: halted.reason } as const;
+  const halted =
+    status === "blocked" || status === "paused"
+      ? (goalReason(row.goal)?.reason ?? goalStop(row)?.text)
+      : undefined;
+  if (halted) return { kind: "halted", text: halted } as const;
   const [failed, ...more] = goalFinished(row.goal.status)
     ? []
     : (row.goal.checks ?? []).filter((check) => !check.withdrawn && check.status === "failed");

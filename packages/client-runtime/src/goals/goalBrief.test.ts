@@ -22,13 +22,15 @@ import {
   goalNoteLead,
   goalProofLabel,
   goalTimeline,
+  goalWorkStatus,
+  goalWorkStatusText,
   goalsAsks,
   goalsAsksLabel,
   type GoalBriefRow,
   type GoalBriefThread,
 } from "./goalBrief.ts";
 import type { GoalRequest } from "./goalRequests.ts";
-import type { AssignmentState } from "./goalRuntime.ts";
+import { goalRuntime, type AssignmentState } from "./goalRuntime.ts";
 import { goalStatus } from "./goals.ts";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -164,6 +166,71 @@ describe("goalNoteLead", () => {
     ["  \n ", ""],
   ])("reads %j as %j", (notes, lead) => {
     expect(goalNoteLead(notes)).toBe(lead);
+  });
+});
+
+describe("a goal whose helpers the user stopped", () => {
+  const helper = (
+    title: string,
+    state: AssignmentState,
+    minutes: number,
+    over: { stopped?: boolean; lead?: boolean } = {},
+  ) => ({
+    ...thread(title, state, ago(minutes)),
+    shell: {
+      title,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: over.lead ? null : ("subagent" as const),
+        rootThreadId: ThreadId.make(title),
+      },
+      ...(over.stopped ? { latestRunStoppedByUser: true } : {}),
+    },
+  });
+  const cut = helper("cut", "interrupted", 10, { stopped: true });
+  const says = (assignments: GoalBriefRow["assignments"], over: Partial<Group> = {}) => {
+    const shown = row({ goal: goal(over), assignments });
+    const status = goalWorkStatus(shown, { threads: [], live: new Set([environmentId]) });
+    return goalWorkStatusText({ ...shown, runtime: goalRuntime(assignments) }, status);
+  };
+  const stopped = "Stopped by you";
+  const idle = "Open, nobody is working on it";
+
+  it.each([
+    ["its helper was cut", [cut], {}, stopped],
+    ["another ended before", [cut, helper("done", "completed", 11)], {}, stopped],
+    [
+      "another just finished as the stop came",
+      [cut, helper("finished", "completed", 9, { stopped: true })],
+      {},
+      stopped,
+    ],
+    ["its lead answered since", [cut, helper("lead", "completed", 9, { lead: true })], {}, stopped],
+    ["another went on after", [cut, helper("later", "completed", 9)], {}, idle],
+    ["an agent cancelled it", [helper("cancelled", "interrupted", 10)], {}, idle],
+    [
+      "only finished helpers were marked",
+      [helper("old", "completed", 10, { stopped: true })],
+      {},
+      idle,
+    ],
+    ["work was reported since", [cut], { reportedAt: ago(9) }, idle],
+    ["work was reported before", [cut], { reportedAt: ago(11) }, stopped],
+    ["a helper works again", [cut, helper("again", "running", 1)], {}, "Working: 1 running"],
+    ["it is paused itself", [cut], { status: "paused", statusReason: "Later" }, "Paused: Later"],
+  ] satisfies [string, GoalBriefRow["assignments"], Partial<Group>, string][])(
+    "%s",
+    (_, assignments, over, expected) => expect(says(assignments, over)).toBe(expected),
+  );
+
+  it("says so on its page above what the note still claims", () => {
+    const shown = brief({
+      goal: goal({ notes: "Being built.", notesEditedAt: ago(20) }),
+      assignments: [cut],
+    });
+    expect(shown.now).toEqual({ text: stopped, at: ago(10), quiet: false });
+    expect(shown.ran).toBeNull();
+    expect(shown.note?.text).toBe("Being built.");
   });
 });
 

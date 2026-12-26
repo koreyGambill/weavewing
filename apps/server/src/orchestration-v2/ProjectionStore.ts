@@ -135,6 +135,7 @@ import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
 import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
+import { FORCE_STOP_REASON, stoppedByUser, USER_STOP_REASON } from "./stopReasons.ts";
 import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
 import {
   isFoldableWorkItem,
@@ -1436,7 +1437,7 @@ type ShellThreadRow = {
   readonly prior_cache_model: string | null;
   readonly cache_compacted: number;
   readonly latest_run_reply_text: string | null;
-  readonly latest_run_stop_requested: number;
+  readonly latest_run_stop_requested: number | null;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -2261,6 +2262,18 @@ export function threadShellFromProjection(
       projection.turnItems.some(
         (item) => item.runId === latestRun.id && item.type === "run_interrupt_request",
       ),
+    ...(latestRun != null &&
+    projection.turnItems.some(
+      (item) =>
+        item.runId === latestRun.id &&
+        item.type === "run_interrupt_request" &&
+        (item.message === USER_STOP_REASON || item.message === FORCE_STOP_REASON) &&
+        item.startedAt !== null &&
+        (latestRun.completedAt === null ||
+          DateTime.toEpochMillis(item.startedAt) <= DateTime.toEpochMillis(latestRun.completedAt)),
+    )
+      ? { latestRunStoppedByUser: true }
+      : {}),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
@@ -2426,6 +2439,7 @@ type ShellThreadState = {
   readonly cacheOutcome: OrchestrationV2ThreadShell["cacheOutcome"];
   readonly latestRunReactionOnly: boolean;
   readonly latestRunStopRequested: boolean;
+  readonly latestRunStoppedByUser: boolean;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -2631,6 +2645,7 @@ function shellFromState(input: {
     ...(input.state.cacheOutcome === undefined ? {} : { cacheOutcome: input.state.cacheOutcome }),
     latestRunReactionOnly: input.state.latestRunReactionOnly,
     latestRunStopRequested: input.state.latestRunStopRequested,
+    ...(input.state.latestRunStoppedByUser ? { latestRunStoppedByUser: true } : {}),
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -9468,11 +9483,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ORDER BY reply.ordinal DESC, reply.turn_item_id DESC
                 LIMIT 1
               ) END AS latest_run_reply_text,
-              EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items stop_request
-                WHERE stop_request.thread_id = t.thread_id AND stop_request.run_id = presented.run_id
-                  AND stop_request.type = 'run_interrupt_request'
-              ) AS latest_run_stop_requested,
+              ${stoppedByUser(sql, "presented")} AS latest_run_stop_requested,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
@@ -10317,7 +10328,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           row.latest_run_completed_at === null
             ? null
             : DateTime.makeUnsafe(row.latest_run_completed_at);
-        let latestRunStopRequested = row.latest_run_stop_requested === 1;
+        let latestRunStopRequested = row.latest_run_stop_requested !== null;
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
         if (row.blocking_run_id !== null && row.blocking_failure_payload_json !== null) {
           const blockingFailure = yield* decodeTurnItemPayload(
@@ -10408,6 +10419,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 : yield* decodeReplyText(row.latest_run_reply_text),
             ),
           latestRunStopRequested,
+          latestRunStoppedByUser:
+            row.latest_run_stop_requested === 1 && latestRunId === row.latest_run_id,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           ...threadWaitState({

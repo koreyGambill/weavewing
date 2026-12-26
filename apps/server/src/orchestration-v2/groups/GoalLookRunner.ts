@@ -343,6 +343,7 @@ const make = Effect.gen(function* () {
           commandId: goalLookCommandId(lookId, `interrupt:${run.id}`),
           threadId,
           runId: run.id,
+          reason: "This look took too long.",
         });
     }
     return next;

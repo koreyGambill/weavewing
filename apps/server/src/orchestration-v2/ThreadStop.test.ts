@@ -992,6 +992,51 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([
+  { reason: undefined, byUser: true },
+  { reason: "Force stopped by user", byUser: true },
+  { reason: "Stopped by an agent: the user said stop", byUser: undefined },
+  { reason: "Stopped to send a new message", byUser: undefined },
+])("a running turn stopped with reason $reason was stopped by the user: $byUser", (stop) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make(`thread:stopped-by:${stop.reason}`);
+    yield* createWatchingThread(threadId, 7);
+    yield* send(threadId, "work", "start_immediately");
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make(`event:working:${stop.reason}`),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        ...run,
+        providerThreadId: run.providerThreadId ?? ProviderThreadId.make("provider-thread:work"),
+        status: "running",
+        startedAt: now,
+      },
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make(`stop:${stop.reason}`),
+      threadId,
+      ...(stop.reason === undefined ? {} : { reason: stop.reason }),
+    });
+    const snapshot = (yield* projections.getShellSnapshot()).threads.find(
+      (thread) => thread.id === threadId,
+    );
+    const memoryShell = ProjectionStore.threadShellFromProjection(
+      yield* orchestrator.getThreadProjection(threadId),
+    );
+    for (const result of [yield* projections.getThreadShell(threadId), snapshot, memoryShell]) {
+      assert.isTrue(result?.latestRunStopRequested);
+      assert.equal(result?.latestRunStoppedByUser, stop.byUser);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([false, true])(
   "a completed watch records whether it ended through Stop (%s)",
   (stopped) =>
@@ -1019,6 +1064,7 @@ it.effect.each([false, true])(
       });
       assert.isFalse((yield* projections.getThreadShell(threadId))?.latestRunStopRequested);
 
+      yield* TestClock.adjust("1 second");
       yield* orchestrator.dispatch(
         stopped
           ? { type: "thread.stop", commandId: CommandId.make("stop-watch"), threadId }
@@ -1041,6 +1087,8 @@ it.effect.each([false, true])(
         assert.equal(result?.status, "completed");
         assert.isEmpty(result?.pendingBackgroundTasks ?? []);
         assert.equal(result?.latestRunStopRequested, stopped);
+        // The run had ended before, so the stop cut nothing.
+        assert.isUndefined(result?.latestRunStoppedByUser);
       }
 
       yield* send(threadId, "next", "start_immediately");

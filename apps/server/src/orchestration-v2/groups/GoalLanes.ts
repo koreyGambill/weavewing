@@ -8,9 +8,11 @@ import {
   OrchestrationV2DelegateRole,
   RunId,
   ThreadId,
+  goalStatusNeedsReason,
   type GoalLanes as GoalLanesPage,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
+import { userStop } from "@weave/shared/userStop";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { ServerEnvironmentIdentity } from "../../environment/ServerEnvironment.ts";
+import { stoppedByUser } from "../stopReasons.ts";
 import { goalLane, type LaneRun } from "./goalLane.ts";
 import type { PhaseResult } from "./phaseTimeline.ts";
 
@@ -34,6 +37,7 @@ const decodeGoals = Schema.decodeUnknownEffect(
       kind: Schema.String,
       parentId: Schema.NullOr(GroupId),
       status: GoalStatus,
+      reportedAt: Schema.NullOr(IsoDateTime),
       checks: Schema.NullOr(Schema.fromJsonString(Schema.Array(GoalCheck))),
     }),
   ),
@@ -46,6 +50,9 @@ const decodeLinks = Schema.decodeUnknownEffect(
       role: Schema.NullOr(OrchestrationV2DelegateRole),
       runId: Schema.NullOr(RunId),
       endedAt: Schema.NullOr(IsoDateTime),
+      runStatus: Schema.NullOr(Schema.String),
+      helper: Schema.Number,
+      stopped: Schema.NullOr(Schema.Number),
     }),
   ),
 );
@@ -76,6 +83,7 @@ export const layer = Layer.effect(
     const readGroups = sql`
       SELECT group_id AS id, kind, parent_id AS "parentId",
         json_extract(payload_json, '$.status') AS status,
+        json_extract(payload_json, '$.reportedAt') AS "reportedAt",
         json_extract(payload_json, '$.checks') AS checks
       FROM orchestration_group_projection
     `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeGoals));
@@ -85,7 +93,10 @@ export const layer = Layer.effect(
       SELECT link.group_id AS "goalId", link.thread_id AS "threadId",
         COALESCE(json_extract(thread.payload_json, '$.delegateRole'),
           json_extract(thread.payload_json, '$.delegatedFrom.role')) AS role,
-        run.run_id AS "runId", run.completed_at AS "endedAt"
+        run.run_id AS "runId", run.completed_at AS "endedAt", run.status AS "runStatus",
+        (json_extract(thread.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+          OR json_extract(thread.payload_json, '$.delegatedFrom') IS NOT NULL) AS helper,
+        ${stoppedByUser(sql, "run")} AS stopped
       FROM orchestration_group_membership_projection AS link
       JOIN orchestration_group_projection AS goal
         ON goal.group_id = link.group_id AND goal.kind = 'goal'
@@ -184,6 +195,24 @@ export const layer = Layer.effect(
               // A goal's page tells only what its present arc knows, and the two must agree.
               const told = (resultsOf.get(goal.id) ?? []).filter(({ arcId }) => arcId === arc);
               const linked = linksOf.get(goal.id) ?? [];
+              const stop =
+                goal.status === "done" || goalStatusNeedsReason(goal.status)
+                  ? null
+                  : userStop(
+                      linked.flatMap(({ runId, helper, endedAt, runStatus, stopped }) =>
+                        runId === null || helper === 0
+                          ? []
+                          : [
+                              {
+                                live: endedAt === null,
+                                endedAt,
+                                status: runStatus ?? undefined,
+                                stopped: stopped === 1,
+                              },
+                            ],
+                      ),
+                      goal.reportedAt ?? undefined,
+                    );
               return {
                 goalId: goal.id,
                 ...goalLane({
@@ -226,6 +255,7 @@ export const layer = Layer.effect(
                     ),
                   ),
                 ],
+                ...(stop?.endedAt ? { stoppedAt: stop.endedAt } : {}),
               };
             }),
         };
