@@ -139,6 +139,16 @@ async function openGoal(
     answerRpc(WS_METHODS.groupsGoalPhases, () =>
       Effect.succeed({ phases: [], earlier: 0, more: false }),
     ),
+    // A new draft reads the project's own settings before it opens.
+    answerRpc(WS_METHODS.projectsReadFile, () =>
+      Effect.succeed({
+        relativePath: "weave.json",
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        exists: false,
+      }),
+    ),
     answerRpc(
       ORCHESTRATION_V2_WS_METHODS.launchThread,
       (input: OrchestrationV2ThreadLaunchInput) => {
@@ -206,7 +216,7 @@ it("keeps what was typed when the server refuses the results folder", async () =
   await button("Check now and keep checking").click();
   await expect
     .element(page.getByRole("dialog").getByRole("alert"))
-    .toHaveTextContent(/results folder or file that exists/);
+    .toHaveTextContent("Choose a results folder or file that exists, by its full path.");
   await expect.element(field("A folder with results (optional)")).toHaveValue("/nowhere");
 });
 
@@ -238,7 +248,9 @@ it("lets the user check, correct and stop a red goal", async () => {
 it("prepares a thread to fix a red goal, with the finding as the agent's words", async () => {
   await using goal = await openGoal(red);
   await button("Start a thread to fix it").click();
-  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent(/Find out why/);
+  await expect
+    .element(page.getByTestId("composer-editor").getByText(/Find out why, and fix it/))
+    .toBeVisible();
   expect(goal.launches).toEqual([]);
 
   const draftId = goal.router.state.location.pathname.split("/").at(-1)!;
