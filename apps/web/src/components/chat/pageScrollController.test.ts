@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import { getTimelinePageScrollKey } from "./pageScrollController";
+import { createPageScrollController, getTimelinePageScrollKey } from "./pageScrollController";
 
 describe("page scroll helpers", () => {
   const composerPageScrollEvent = (
@@ -69,5 +69,77 @@ describe("page scroll helpers", () => {
     expect(
       getTimelinePageScrollKey(composerPageScrollEvent({ scrollHeight: 600, scrollTop: 399.5 })),
     ).toBe("PageDown");
+  });
+});
+
+describe("page scroll with slow frames", () => {
+  const PRESSED_AT = 1_000;
+
+  function setup() {
+    let frame: FrameRequestCallback | null = null;
+    let holdTimer: (() => void) | null = null;
+    let now = PRESSED_AT;
+    const container = {
+      clientHeight: 836,
+      scrollHeight: 5_000,
+      scrollTop: 2_000,
+      getBoundingClientRect: () => ({ height: 836 }),
+    };
+    const controller = createPageScrollController({
+      getContainer: () => container,
+      getScrollPaddingBottomPx: () => 0,
+      env: {
+        now: () => now,
+        requestAnimationFrame: (callback) => {
+          frame = callback;
+          return 1;
+        },
+        cancelAnimationFrame: () => {
+          frame = null;
+        },
+        setTimeout: (callback) => {
+          holdTimer = callback;
+          return 1;
+        },
+        clearTimeout: () => {
+          holdTimer = null;
+        },
+        prefersReducedMotion: () => false,
+      },
+    });
+    return {
+      container,
+      controller,
+      paint: (at: number) => {
+        const callback = frame;
+        frame = null;
+        callback?.(at);
+      },
+      holdDelayPasses: (at: number) => {
+        now = at;
+        holdTimer?.();
+      },
+    };
+  }
+
+  // A frame carries the time it began, which can be before the key press it paints.
+  test("never moves against the key when a frame began before the press", () => {
+    const { container, controller, paint, holdDelayPasses } = setup();
+    controller.handleKeyDown("PageUp");
+    paint(PRESSED_AT - 12);
+    expect(container.scrollTop).toBe(2_000);
+    paint(PRESSED_AT + 150);
+    expect(container.scrollTop).toBe(1_200);
+    holdDelayPasses(PRESSED_AT + 160);
+    paint(PRESSED_AT + 152);
+    expect(container.scrollTop).toBe(1_200);
+  });
+
+  test("scrolls a whole page when no frame painted before the hold delay", () => {
+    const { container, controller, holdDelayPasses } = setup();
+    controller.handleKeyDown("PageUp");
+    holdDelayPasses(PRESSED_AT + 150);
+    controller.handleKeyUp("PageUp");
+    expect(container.scrollTop).toBe(1_200);
   });
 });
