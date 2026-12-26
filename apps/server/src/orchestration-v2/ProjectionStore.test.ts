@@ -9325,6 +9325,120 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
 
       yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-question:item"),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("item:projection-shell-question"),
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "waiting",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "user_input_request",
+          requestId,
+          questions: ["Which color\nfits?", "Which size?", "Which font?"].map((question) => ({
+            id: question,
+            header: "Look",
+            question,
+            options: [],
+          })),
+        },
+      });
+      for (const questionShell of [
+        (yield* projectionStore.getShellSnapshot()).threads.find((row) => row.id === threadId)!,
+        ProjectionStore.threadShellFromProjection(
+          yield* projectionStore.getThreadProjection(threadId),
+        ),
+      ]) {
+        assert.equal(questionShell.pendingRuntimeRequest?.action, "Which color fits?");
+        assert.equal(questionShell.pendingRuntimeRequest?.moreQuestions, 2);
+      }
+
+      const approvalId = RuntimeRequestId.make("request:projection-shell-approval");
+      const approvalNodeId = NodeId.make("node:projection-shell-approval");
+      const approval = {
+        id: approvalId,
+        nodeId: approvalNodeId,
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "command" as const,
+        responseCapability: {
+          type: "live" as const,
+          providerSessionId: ProviderSessionId.make("session:question"),
+        },
+        createdAt: now,
+      };
+      const applyApproval = (status: "pending" | "resolved") =>
+        projectionStore.apply({
+          id: EventId.make(`event:projection-shell-approval:${status}`),
+          type: "runtime-request.updated",
+          threadId,
+          nodeId: approvalNodeId,
+          driver,
+          occurredAt: now,
+          payload: { ...approval, status, resolvedAt: status === "pending" ? null : now },
+        });
+      yield* applyApproval("pending");
+      for (const [words, action] of [
+        [{ prompt: "npm run\n  check" }, "npm run check"],
+        [{ prompt: "npm run check", purpose: "Check the links" }, "Check the links"],
+        [{}, undefined],
+      ] as const) {
+        yield* projectionStore.apply({
+          id: EventId.make(`event:projection-shell-approval:${action}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: approvalNodeId,
+          driver,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("item:projection-shell-approval"),
+            threadId,
+            runId,
+            nodeId: approvalNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "waiting",
+            title: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "approval_request",
+            requestId: approvalId,
+            requestKind: "command",
+            ...words,
+          },
+        });
+        for (const approvalShell of [
+          (yield* projectionStore.getShellSnapshot()).threads.find((row) => row.id === threadId)!,
+          ProjectionStore.threadShellFromProjection(
+            yield* projectionStore.getThreadProjection(threadId),
+          ),
+        ]) {
+          assert.equal(approvalShell.pendingRuntimeRequest?.id, approvalId);
+          assert.equal(approvalShell.pendingRuntimeRequest?.action, action);
+        }
+      }
+      yield* applyApproval("resolved");
+
+      yield* projectionStore.apply({
         id: EventId.make("event:projection-shell-interruptible:waiting"),
         type: "run.updated",
         threadId,

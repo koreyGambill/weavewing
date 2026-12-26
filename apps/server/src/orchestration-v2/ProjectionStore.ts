@@ -1,5 +1,6 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
+import { requestLine } from "@weave/shared/waitingApprovals";
 import type { ProjectThreadAwarenessV2Input } from "@weave/shared/agentAwareness";
 import {
   APPROVAL_DISCUSSION_MESSAGE_PREFIX,
@@ -1454,6 +1455,7 @@ type ShellThreadRow = {
   readonly blocking_run_background_wake: number;
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
+  readonly pending_request_item_payload_json: string | null;
   readonly unfinished_run_status: string | null;
   readonly has_held_queued_run: number;
   readonly active_subagent_status: OrchestrationV2Subagent["status"] | null;
@@ -2038,13 +2040,27 @@ const proposalShellFields = (
 
 function pendingRuntimeRequestSummary(
   request: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null,
+  item: OrchestrationV2TurnItem | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
   if (request === null) return null;
+  const asked =
+    (item?.type === "approval_request" || item?.type === "user_input_request") &&
+    item.requestId === request.id
+      ? item
+      : null;
+  const action =
+    asked?.type === "approval_request"
+      ? requestLine(asked.purpose, asked.prompt)
+      : requestLine(asked?.questions[0]?.question);
+  const moreQuestions =
+    asked?.type === "user_input_request" ? Math.max(0, asked.questions.length - 1) : 0;
   return {
     id: request.id,
     kind: request.kind,
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message",
+    ...(action === undefined ? {} : { action }),
+    ...(moreQuestions === 0 ? {} : { moreQuestions }),
   };
 }
 
@@ -2136,14 +2152,21 @@ export function threadShellFromProjection(
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
   const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
-  let pendingRuntimeRequest = pendingRuntimeRequestSummary(
+  const pendingRequest =
     projection.runtimeRequests
       .filter((request) => request.status === "pending")
       .toSorted(
         (left, right) =>
           Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
           DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
-      )[0] ?? null,
+      )[0] ?? null;
+  let pendingRuntimeRequest = pendingRuntimeRequestSummary(
+    pendingRequest,
+    projection.turnItems.find(
+      (item) =>
+        (item.type === "approval_request" || item.type === "user_input_request") &&
+        item.requestId === pendingRequest?.id,
+    ) ?? null,
   );
 
   const userMessages = projection.messages
@@ -9588,6 +9611,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   request.created_at DESC, request.runtime_request_id DESC
                 LIMIT 1
               ) AS pending_request_payload_json,
+              (
+                SELECT item.payload_json
+                FROM orchestration_v2_projection_runtime_requests request
+                CROSS JOIN orchestration_v2_projection_turn_items item
+                  INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
+                WHERE request.thread_id = t.thread_id
+                  AND request.status = 'pending'
+                  AND item.node_id = request.node_id
+                  AND item.type IN ('approval_request', 'user_input_request')
+                  AND json_extract(item.payload_json, '$.requestId') = request.runtime_request_id
+                ORDER BY (request.kind = 'user_input') ASC,
+                  request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_item_payload_json,
               -- With the pending request and provider threads, the inputs of threadWorkInFlight.
               (
                 SELECT r.status
@@ -10312,6 +10349,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           row.pending_request_payload_json !== null
             ? pendingRuntimeRequestSummary(
                 yield* decodeRuntimeRequestPayload(row.pending_request_payload_json),
+                row.pending_request_item_payload_json === null
+                  ? null
+                  : yield* decodeTurnItemPayload(row.pending_request_item_payload_json),
               )
             : null;
         if (
