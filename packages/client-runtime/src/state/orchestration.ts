@@ -225,6 +225,19 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    // What agents made in every thread of the environment. Gate on `capabilities.librarySearch`.
+    librarySearch: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:library-search",
+      tag: WS_METHODS.librarySearch,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    libraryPlace: createEnvironmentGuardedRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:library-place",
+      tag: WS_METHODS.libraryPlace,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
     setThreadToolOverrides: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:set-thread-tool-overrides",
       tag: ORCHESTRATION_V2_WS_METHODS.setThreadToolOverrides,

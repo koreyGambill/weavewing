@@ -88,6 +88,7 @@ export * from "./decisions.ts";
 export * from "./threadInsights.ts";
 export * from "./agentContext.ts";
 export * from "./threadMarks.ts";
+export * from "./library.ts";
 export * from "./links.ts";
 export * from "./xwingEnvironments.ts";
 export * from "./xwingOperations.ts";

@@ -1,0 +1,274 @@
+import * as NodeCrypto from "node:crypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import { type LibrarySearchInput, ThreadId } from "@weave/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerConfig from "../config.ts";
+import { withPageTitle } from "../htmlRender/pageText.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as LibrarySearch from "./LibrarySearch.ts";
+import * as LinkIndex from "./LinkIndex.ts";
+
+const layerTest = LibrarySearch.layer.pipe(
+  Layer.provide(LinkIndex.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "weave-library-" })),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+const iso = (minute: number) => `2026-11-02T10:${String(minute).padStart(2, "0")}:00.000Z`;
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+const addThread = Effect.fnUntraced(function* (
+  id: string,
+  options: {
+    readonly deleted?: boolean;
+    readonly subagent?: boolean;
+    readonly glyphSeed?: number;
+  } = {},
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT OR IGNORE INTO projection_projects ${sql.insert({
+    project_id: "project",
+    title: "Project",
+    workspace_root: "/work/project",
+    scripts_json: "[]",
+    created_at: iso(0),
+    updated_at: iso(0),
+  })}`;
+  yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+    thread_id: id,
+    project_id: "project",
+    title: `Title of ${id}`,
+    default_provider: "codex",
+    runtime_mode: "full-access",
+    interaction_mode: "default",
+    created_at: iso(0),
+    updated_at: iso(0),
+    deleted_at: options.deleted ? iso(1) : null,
+    payload_json: JSON.stringify({
+      glyphSeed: options.glyphSeed,
+      lineage: { relationshipToParent: options.subagent ? "subagent" : null },
+    }),
+  })}`;
+});
+
+const addMessage = Effect.fnUntraced(function* (threadId: string, id: string, minute: number) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO orchestration_v2_projection_messages ${sql.insert({
+    message_id: id,
+    thread_id: threadId,
+    role: "assistant",
+    streaming: 0,
+    created_at: iso(minute),
+    updated_at: iso(minute),
+    payload_json: JSON.stringify({ text: "" }),
+  })}`;
+});
+
+const addMention = Effect.fnUntraced(function* (
+  threadId: string,
+  kind: string,
+  target: string,
+  minute: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO link_mentions ${sql.insert({
+    message_id: `${threadId}:${minute}`,
+    thread_id: threadId,
+    role: "assistant",
+    ordinal: 0,
+    kind,
+    target,
+    link_key: `${kind}:${target}`,
+    occurred_at: iso(minute),
+  })}`;
+});
+
+const addArtifact = Effect.fnUntraced(function* (
+  threadId: string,
+  id: string,
+  title: string,
+  content: string,
+  minute: number,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const name = NodeCrypto.createHash("sha256").update(threadId).digest("hex");
+  yield* fs.makeDirectory(`${stateDir}/thread-workspaces`, { recursive: true });
+  yield* fs.writeFileString(
+    `${stateDir}/thread-workspaces/${name}.json`,
+    JSON.stringify({
+      formatVersion: 3,
+      workspace: {
+        threadId,
+        artifacts: [
+          {
+            id,
+            versions: [
+              { version: 1, title: "First draft", content: "old", createdAt: iso(0) },
+              { version: 2, title, content, createdAt: iso(minute) },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+});
+
+const addPage = Effect.fnUntraced(function* (attachmentId: string, html: string, minute: number) {
+  const fs = yield* FileSystem.FileSystem;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+  const file = `${attachmentsDir}/${attachmentId}.html`;
+  yield* fs.writeFileString(file, html);
+  const at = Date.parse(iso(minute)) / 1000;
+  yield* fs.utimes(file, at, at);
+});
+
+const search = (input: LibrarySearchInput = {}) =>
+  Effect.flatMap(LibrarySearch.LibrarySearch, (library) => library.search(input));
+const titles = (input: LibrarySearchInput = {}) =>
+  Effect.map(search(input), ({ entries }) => entries.map(({ kind, title }) => `${kind} ${title}`));
+
+const seed = Effect.gen(function* () {
+  yield* addThread("alpha", { glyphSeed: 7 });
+  yield* addThread("beta");
+  yield* addThread("gone", { deleted: true });
+  yield* addArtifact("alpha", "plan", "Rollout plan", "Ship the **billing** change", 5);
+  yield* addArtifact("gone", "secret", "Deleted plan", "billing", 6);
+  yield* addPage(
+    `beta-${uuid(1)}-html`,
+    withPageTitle("<!doctype html><p>Costs</p>", "Cost & time"),
+    7,
+  );
+  yield* addPage(`beta-${uuid(2)}-html`, "<style>p{}</style><h2>Older &amp; untitled</h2>", 2);
+  yield* addPage(`gone-${uuid(3)}-html`, "<h1>Deleted page</h1>", 8);
+  yield* addMention("alpha", "file", "shots/billing.PNG", 6);
+  yield* addMention("alpha", "file", "src/billing.ts", 4);
+  yield* addMention("beta", "web", "https://example.com/billing", 3);
+  yield* addMention("gone", "web", "https://example.com/deleted", 9);
+});
+
+describe("LibrarySearch", () => {
+  it.effect("lists every kind from every readable thread, newest first", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const { entries, nextCursor } = yield* search();
+      assert.deepEqual(
+        entries.map((entry) => [entry.kind, entry.title, entry.threadId, entry.at]),
+        [
+          ["page", "Cost & time", "beta", iso(7)],
+          ["picture", "billing.PNG", "alpha", iso(6)],
+          ["artifact", "Rollout plan", "alpha", iso(5)],
+          ["file", "src/billing.ts", "alpha", iso(4)],
+          ["link", "example.com/billing", "beta", iso(3)],
+          ["page", "Older & untitled", "beta", iso(2)],
+        ],
+      );
+      assert.isNull(nextCursor);
+      assert.equal(entries[2]?.glyphSeed, 7);
+      assert.equal(entries[2]?.threadTitle, "Title of alpha");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "finds a document by its text, a page by its thread, and keeps to the kinds asked for",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        assert.deepEqual(yield* titles({ query: "BILLING" }), [
+          "picture billing.PNG",
+          "artifact Rollout plan",
+          "file src/billing.ts",
+          "link example.com/billing",
+        ]);
+        assert.deepEqual(yield* titles({ query: "time beta" }), ["page Cost & time"]);
+        assert.deepEqual(yield* titles({ kinds: ["picture"] }), ["picture billing.PNG"]);
+        assert.deepEqual(yield* titles({ kinds: ["file", "artifact"] }), [
+          "artifact Rollout plan",
+          "file src/billing.ts",
+        ]);
+        // An older version's text no longer finds it.
+        assert.deepEqual(yield* titles({ query: "first draft" }), []);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("pages through both sources without a gap or a repeat, at any page size", () =>
+    Effect.gen(function* () {
+      yield* addThread("alpha");
+      for (let n = 0; n < 12; n += 1) {
+        yield* addMention("alpha", "file", `src/${n}.ts`, 2 * n);
+        // Every third page shares its time with a file.
+        yield* addPage(
+          `alpha-${uuid(n)}-html`,
+          `<h1>Page ${n}</h1>`,
+          2 * n + (n % 3 === 0 ? 0 : 1),
+        );
+      }
+      const whole = (yield* search({ limit: 100 })).entries.map((entry) => entry.key);
+      assert.equal(whole.length, 24);
+      for (const limit of [1, 2, 5, 7]) {
+        const keys: string[] = [];
+        let cursor: string | null = null;
+        do {
+          const page: Effect.Success<ReturnType<typeof search>> = yield* search({
+            limit,
+            ...(cursor === null ? {} : { cursor }),
+          });
+          keys.push(...page.entries.map((entry) => entry.key));
+          cursor = page.nextCursor;
+        } while (cursor !== null);
+        assert.deepEqual(keys, whole);
+      }
+      const { nextCursor } = yield* search({ limit: 1 });
+      const error = yield* Effect.flip(search({ query: "other", cursor: nextCursor! }));
+      assert.equal(error.reason, "invalid-cursor");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("sees a new version of a document it already read", () =>
+    Effect.gen(function* () {
+      yield* addThread("alpha");
+      yield* addArtifact("alpha", "plan", "Rollout plan", "one", 5);
+      assert.deepEqual(yield* titles(), ["artifact Rollout plan"]);
+      yield* addArtifact("alpha", "plan", "Final rollout plan", "two", 6);
+      assert.deepEqual(yield* titles(), ["artifact Final rollout plan"]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "reads a page again that was still being written, and leaves out a broken document",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        yield* addThread("alpha");
+        yield* addPage(`alpha-${uuid(1)}-html`, "<h1>Half", 2);
+        yield* fs.makeDirectory(`${stateDir}/thread-workspaces`, { recursive: true });
+        yield* fs.writeFileString(`${stateDir}/thread-workspaces/${"0".repeat(64)}.json`, "{");
+        assert.deepEqual(yield* titles(), ["page Half"]);
+        yield* addPage(`alpha-${uuid(1)}-html`, "<h1>Half a page more</h1>", 3);
+        assert.deepEqual(yield* titles(), ["page Half a page more"]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("places something made at a time after the last message written by then", () =>
+    Effect.gen(function* () {
+      yield* addThread("alpha");
+      yield* addMessage("alpha", "first", 2);
+      yield* addMessage("alpha", "second", 6);
+      const place = (at: string) =>
+        Effect.flatMap(LibrarySearch.LibrarySearch, (library) =>
+          library.place({ threadId: ThreadId.make("alpha"), at }),
+        );
+      assert.deepEqual(yield* place(iso(5)), { messageId: "first" });
+      assert.deepEqual(yield* place(iso(6)), { messageId: "second" });
+      assert.deepEqual(yield* place(iso(1)), { messageId: null });
+    }).pipe(Effect.provide(layerTest)),
+  );
+});

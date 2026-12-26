@@ -259,6 +259,10 @@
       "types": "./src/weaveToolSummary.ts",
       "default": "./src/weaveToolSummary.ts"
     },
+    "./state/library": {
+      "types": "./src/state/library.ts",
+      "default": "./src/state/library.ts"
+    },
     "./state/links": {
       "types": "./src/state/links.ts",
       "default": "./src/state/links.ts"

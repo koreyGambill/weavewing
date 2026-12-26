@@ -204,6 +204,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.threadMarksGet]: "workspace",
   [WS_METHODS.linksSearch]: "workspace",
   [WS_METHODS.linksOccurrences]: "workspace",
+  [WS_METHODS.librarySearch]: "workspace",
+  [WS_METHODS.libraryPlace]: "workspace",
   [WS_METHODS.threadInsightsGet]: "workspace",
   [WS_METHODS.threadContextGet]: "workspace",
   [WS_METHODS.threadDefaultContextGet]: "workspace",
