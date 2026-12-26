@@ -182,7 +182,7 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal as conversationBoundaryOrdinal } from "./contextBoundary.ts";
-import { isStallCurrent } from "./delegatedTaskStall.ts";
+import { HELD_REPORT_LIMIT_MS, isStallCurrent, waitsForUser } from "./delegatedTaskStall.ts";
 import { completionGroupHeld, isTerminalDelegatedTaskStatus } from "./heldResults.ts";
 import {
   isBufferedProviderNotification,
@@ -1240,6 +1240,27 @@ const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 
 /** A task settled within this of its report needs no separate written time. */
 const DELEGATED_REPORT_HELD_MS = 60_000;
+
+const reportAgeMs = (writtenAt: DateTime.Utc, now: DateTime.Utc) =>
+  DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt);
+
+/**
+ * Whether a report that background work held back waits for the turn its helper is in now. That turn
+ * often reads what the work produced, so the report would arrive outdated on its own.
+ */
+const heldReportWaitsForTurn = (
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  reported: OrchestrationV2Run,
+  now: DateTime.Utc,
+) => {
+  if (runOutcome(reported) !== "completed" || reported.completedAt === null) return false;
+  const age = reportAgeMs(reported.completedAt, now);
+  return (
+    age > DELEGATED_REPORT_HELD_MS &&
+    age < HELD_REPORT_LIMIT_MS &&
+    runs.some((run) => run.id !== reported.id && isLiveRun(run))
+  );
+};
 
 /**
  * The text of the message that gives a parent its finished tasks. Reports that share a message are
@@ -2518,6 +2539,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...options,
       });
     });
+
+  /** `heldReportWaitsForTurn`, except that a turn waiting for the user holds nothing. */
+  const turnHoldsReport = Effect.fnUntraced(function* (
+    childThreadId: ThreadId,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+    reported: OrchestrationV2Run,
+  ) {
+    if (!heldReportWaitsForTurn(runs, reported, yield* DateTime.now)) return false;
+    const { runtimeRequests } = yield* projectionStore.getThreadRecords(
+      childThreadId,
+      ["runtimeRequests"],
+      { runtimeRequestStatuses: ["pending"] },
+    );
+    return !runtimeRequests.some(waitsForUser);
+  });
 
   const completionDeliveryRun = (
     projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs">,
@@ -16845,7 +16881,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now: input.now,
         pendingTasks,
       });
-      if (plan.siblings.length === 0) return;
+      if (plan.siblings.length === 0 && !plan.offer) return;
       const emitEvent = emit(input.events, command);
       for (const event of delegatedCompletionPlanEvents(
         command.threadId,
@@ -17529,7 +17565,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...released.map((task) => task.id),
     ];
     if (claimedIds.length === 0) {
-      return unchanged;
+      // A sibling that ended before this task joined has a reserved wake the group then held back.
+      // The offer itself skips a wake that is on its way or was sent.
+      const reserved = cohort?.delivery;
+      const owed =
+        reserved != null &&
+        group.some(
+          (task) =>
+            task.completionDelivery?.state === "claimed" && reserved.taskIds.includes(task.id),
+        );
+      return owed ? { ...unchanged, parentRun: input.parentRun, offer: true } : unchanged;
     }
     const claim = (state: "claimed" | "pending") => ({
       task: taskSettled
@@ -17857,6 +17902,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly task: OrchestrationV2Subagent;
         readonly resultRun?: OrchestrationV2Run;
         readonly childrenPending?: boolean;
+        /** Every run of the child, also those of its other tasks. */
+        readonly childRuns: ReadonlyArray<OrchestrationV2Run>;
         readonly resultTransfers: ReadonlyArray<OrchestrationV2ContextTransfer>;
       },
     ) {
@@ -17948,6 +17995,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? childControls
               : { subagents: childControls.subagents, providerThreads: [] },
           ))
+      )
+        return;
+      if (
+        options.task.cancelledRunId === undefined &&
+        (yield* turnHoldsReport(childThreadId, options.childRuns, childRun))
       )
         return;
       if (
@@ -18056,7 +18108,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const resultText =
         result.text !== SUBAGENT_NO_RESULT &&
         writtenAt !== null &&
-        DateTime.toEpochMillis(now) - DateTime.toEpochMillis(writtenAt) > DELEGATED_REPORT_HELD_MS
+        reportAgeMs(writtenAt, now) > DELEGATED_REPORT_HELD_MS
           ? `Report written at ${DateTime.formatIso(writtenAt)}.\n\n${result.text}`
           : neverStarted
             ? SUBAGENT_NEVER_STARTED
@@ -18299,6 +18351,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task,
         resultTransfers,
         childrenPending: progress.childrenPending,
+        childRuns: childControls.runs,
         ...(originalResultRun === undefined ? {} : { resultRun: originalResultRun }),
       });
       if (resultTransfer !== undefined) resultTransfers.push(resultTransfer);
@@ -20539,7 +20592,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run === undefined ||
           run.checkpointPending === true ||
           delegatedTaskTerminalStatus(run.status) === null ||
-          delegatedTaskAwaitsWork(runs, child)
+          delegatedTaskAwaitsWork(runs, child) ||
+          (yield* turnHoldsReport(childThreadId, child.runs, run))
         )
           return true;
         return yield* childAwaitsRestartContinuation(runs, run);

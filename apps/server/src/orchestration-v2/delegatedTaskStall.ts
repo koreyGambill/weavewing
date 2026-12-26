@@ -1,9 +1,12 @@
 import {
   isOrchestrationV2WorkActive,
+  MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2NotificationSource,
   type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type RunId,
   type ThreadId,
 } from "@weave/contracts";
 import { reportLabel } from "@weave/provider-core/server/notification";
@@ -18,6 +21,18 @@ import type * as ProjectionStore from "./ProjectionStore.ts";
 export type DelegatedTaskStall = NonNullable<
   Extract<OrchestrationV2NotificationSource, { readonly kind: "delegated_task" }>["stall"]
 >;
+
+/** A report that a job or a newer turn holds back this long goes to the lead as it is. */
+export const HELD_REPORT_LIMIT_MS = 15 * 60_000;
+
+/** Whether a request waits for the user, which can take any time. Codex keeps such a run `running`. */
+export const waitsForUser = (request: OrchestrationV2RuntimeRequest) =>
+  (request.kind === "user_input" && request.status === "pending") ||
+  waitingApprovals([request]).length > 0;
+
+/** The message that gave a lead the report of `runId` while background work still held it back. */
+export const interimReportMessageId = (runId: RunId) =>
+  MessageId.make(`message:delegated-task-interim:${runId}`);
 
 export const isRunningRun = (run: Pick<OrchestrationV2Run, "status">) =>
   run.status === "preparing" || run.status === "starting" || run.status === "running";
