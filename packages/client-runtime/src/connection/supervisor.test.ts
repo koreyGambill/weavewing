@@ -1,6 +1,7 @@
 import {
   EnvironmentClientOutOfDateError,
   EnvironmentId,
+  type ExecutionEnvironmentDescriptor,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@weave/contracts";
@@ -38,7 +39,7 @@ import {
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { presentConnectionState } from "./presentation.ts";
-import { mapRemoteEnvironmentError } from "./errors.ts";
+import { environmentMismatchError, mapRemoteEnvironmentError } from "./errors.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import { connectionRouteId } from "./routes.ts";
@@ -241,7 +242,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
       () => Ref.update(releaseCount, (count) => count + 1),
     );
 
-    yield* reportProgress({ stage: "synchronizing", prepared });
+    yield* reportProgress({ stage: "synchronizing", prepared, session });
     yield* session.ready;
     return { prepared, session } satisfies ConnectionDriver.EnvironmentConnectionLease;
   });
@@ -1756,6 +1757,157 @@ describe("EnvironmentSupervisor", () => {
       expect(yield* Ref.get(harness.releaseCount)).toBe(1);
       expect(Option.isNone(yield* SubscriptionRef.get(supervisor.session))).toBe(true);
     }),
+  );
+});
+
+/** The server named the right environment over HTTP, at the address the socket goes to. */
+const CONFIRMED: PreparedConnection = {
+  ...PREPARED_CONNECTION,
+  descriptor: { environmentId: TARGET.environmentId } as ExecutionEnvironmentDescriptor,
+};
+
+describe("EnvironmentSupervisor session of the open thread", () => {
+  // Lets everything that can run now run.
+  const settled = Effect.yieldNow.pipe(Effect.repeat({ times: 200 }));
+  const start = Effect.fnUntraced(function* (
+    options: Parameters<typeof makeHarness>[0],
+    entry = TARGET_ENTRY,
+  ) {
+    const harness = yield* makeHarness(options);
+    const supervisor = yield* EnvironmentSupervisor.make(entry, { initiallyDesired: true }).pipe(
+      Effect.provide(harness.dependencies),
+    );
+    const threadSession = supervisor.threadSession!;
+    const synchronizing = awaitState(supervisor.state, ({ stage }) => stage === "synchronizing");
+    /** Whether the open thread and everything else have a session now. */
+    const sessions = Effect.all([
+      SubscriptionRef.get(threadSession),
+      SubscriptionRef.get(supervisor.session),
+    ]).pipe(Effect.map((all) => all.map(Option.isSome)));
+    return { harness, supervisor, threadSession, synchronizing, sessions };
+  });
+
+  it.effect("is there before the configuration, and only for the open thread", () =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>();
+      const { supervisor, threadSession, synchronizing, sessions } = yield* start({
+        prepare: () => Effect.succeed(CONFIRMED),
+        ready: () => Deferred.await(ready),
+      });
+      const seen: Array<Option.Option<RpcSession.RpcSession>> = [];
+      yield* SubscriptionRef.changes(threadSession).pipe(
+        Stream.filter(Option.isSome),
+        Stream.runForEach((session) => Effect.sync(() => seen.push(session))),
+        Effect.forkScoped,
+      );
+      yield* settled;
+      yield* synchronizing;
+      expect(yield* sessions).toEqual([true, false]);
+
+      yield* Deferred.succeed(ready, undefined);
+      yield* awaitState(supervisor.state, ({ phase }) => phase === "connected");
+      expect(yield* sessions).toEqual([true, true]);
+      yield* settled;
+      // The same session again would subscribe the thread a second time.
+      expect(seen).toEqual([yield* SubscriptionRef.get(supervisor.session)]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each<readonly [string, Partial<PreparedConnection>]>([
+    ["did not describe itself", { descriptor: undefined as never }],
+    [
+      "named another environment",
+      { descriptor: { environmentId: "other" } as unknown as ExecutionEnvironmentDescriptor },
+    ],
+    ["has its socket on another host", { socketUrl: "wss://other.example.test/ws" }],
+    ["has its socket on another port", { socketUrl: "wss://environment.example.test:8443/ws" }],
+    ["has an unencrypted socket", { socketUrl: "ws://environment.example.test:443/ws" }],
+  ])("waits for the configuration when the server %s", ([, prepared]) =>
+    Effect.gen(function* () {
+      const { synchronizing, sessions } = yield* start({
+        prepare: () => Effect.succeed({ ...CONFIRMED, ...prepared }),
+        ready: () => Effect.never,
+      });
+      yield* synchronizing;
+      expect(yield* sessions).toEqual([false, false]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each<readonly [string, ConnectionAttemptError]>([
+    ["the connection fails after opening", transient()],
+    [
+      "the configuration names another server",
+      environmentMismatchError({
+        expected: TARGET.environmentId,
+        actual: EnvironmentId.make("other"),
+      }),
+    ],
+  ])("is withdrawn when %s", ([, error]) =>
+    Effect.gen(function* () {
+      const failed = yield* Deferred.make<never, ConnectionAttemptError>();
+      const { supervisor, synchronizing, sessions } = yield* start({
+        prepare: () => Effect.succeed(CONFIRMED),
+        ready: () => Deferred.await(failed),
+      });
+      yield* synchronizing;
+      expect(yield* sessions).toEqual([true, false]);
+      yield* Deferred.fail(failed, error);
+      yield* awaitState(supervisor.state, ({ lastFailure }) => lastFailure !== null);
+      expect(yield* sessions).toEqual([false, false]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is withdrawn before the next route is tried", () =>
+    Effect.gen(function* () {
+      const failed = yield* Deferred.make<never, ConnectionAttemptError>();
+      const { supervisor, synchronizing, sessions } = yield* start(
+        {
+          prepare: (attempt, target) =>
+            attempt === 1 ? Effect.succeed({ ...CONFIRMED, target }) : Effect.never,
+          ready: () => Deferred.await(failed),
+        },
+        LAN_THEN_FALLBACK_ENTRY,
+      );
+      yield* synchronizing;
+      expect(yield* sessions).toEqual([true, false]);
+      yield* Deferred.fail(failed, transient());
+      yield* awaitState(supervisor.state, ({ stage }) => stage === "preparing");
+      expect(yield* sessions).toEqual([false, false]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is replaced once for each of two quick reconnects", () =>
+    Effect.gen(function* () {
+      const { harness, supervisor, threadSession, synchronizing } = yield* start({
+        prepare: () => Effect.succeed(CONFIRMED),
+        ready: (attempt) => (attempt === 3 ? Effect.void : Effect.never),
+      });
+      const seen: Array<RpcSession.RpcSession | null> = [];
+      yield* synchronizing;
+      yield* SubscriptionRef.changes(threadSession).pipe(
+        Stream.runForEach((session) =>
+          Effect.sync(() => {
+            const next = Option.getOrNull(session);
+            if (seen.length === 0 || seen.at(-1) !== next) seen.push(next);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* settled;
+      for (const attempt of [2, 3]) {
+        yield* harness.wake("application-active-long");
+        yield* SubscriptionRef.changes(supervisor.state).pipe(
+          Stream.mapEffect(() => Ref.get(harness.sessionCount)),
+          Stream.filter((count) => count >= attempt),
+          Stream.runHead,
+        );
+      }
+      yield* awaitState(supervisor.state, ({ phase }) => phase === "connected");
+      yield* settled;
+      expect(seen.map((session) => session !== null)).toEqual([true, false, true, false, true]);
+      expect(new Set(seen).size).toBe(4);
+      expect(seen.at(-1)).toBe(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session)));
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 });
 

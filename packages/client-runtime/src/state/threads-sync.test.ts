@@ -137,6 +137,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
+  /** The socket is open and the configuration has not arrived. */
+  readonly opening?: true;
   readonly historyHttpClient?: HttpClient.HttpClient;
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
@@ -211,9 +213,12 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const sessionConfig =
     options?.initialConfig ??
     Effect.succeed(options?.socketSnapshots ? { threadSnapshotPagination: true } : {});
-  const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+  const threadSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
     Option.some(testSession(client, sessionConfig)),
   );
+  const supervisorSession = options?.opening
+    ? yield* SubscriptionRef.make(Option.none<RpcSession.RpcSession>())
+    : threadSession;
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
   );
@@ -233,6 +238,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     target: TARGET,
     state: supervisorState,
     session: supervisorSession,
+    threadSession,
     prepared,
     connect: Effect.void,
     disconnect: Effect.void,
@@ -339,6 +345,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     requestedTracking,
     supervisorState,
     supervisorSession,
+    threadSession,
+    activeSubscriptions,
     savedThreads,
     removedThreads,
     wakeups,
@@ -2708,4 +2716,94 @@ describe("EnvironmentThreads", () => {
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
     }),
   );
+
+  describe("while the configuration has not arrived", () => {
+    const opening = Effect.fnUntraced(function* (cached?: OrchestrationV2ThreadProjection) {
+      const scope = yield* Scope.make();
+      const harness = yield* makeHarness({
+        ...(cached === undefined ? {} : { cached }),
+        opening: true,
+        socketSnapshots: true,
+        completionMarker: true,
+      }).pipe(Scope.provide(scope));
+      const title = SubscriptionRef.get(harness.threadState).pipe(
+        Effect.map(({ data }) => Option.getOrUndefined(data)?.thread.title),
+      );
+      // Lets everything that can run now run.
+      const settled = Effect.yieldNow.pipe(Effect.repeat({ times: 200 }));
+      yield* settled;
+      const confirm = SubscriptionRef.get(harness.threadSession).pipe(
+        Effect.flatMap((session) => SubscriptionRef.set(harness.supervisorSession, session)),
+      );
+      return { confirm, scope, harness, title, settled };
+    });
+
+    it.effect("asks for a saved thread and shows the answer once the server is confirmed", () =>
+      Effect.gen(function* () {
+        const { confirm, harness, title, settled } = yield* opening(BASE_PROJECTION);
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE);
+        yield* Queue.offerAll(harness.inputs, [
+          titleUpdated("New", CACHED_SNAPSHOT_SEQUENCE + 1),
+          synchronized(),
+        ]);
+        yield* settled;
+        expect(yield* title).toBe("Cached thread");
+        expect((yield* SubscriptionRef.get(harness.threadState)).status).not.toBe("live");
+        // Another session being published confirms nothing about this one.
+        yield* harness.replaceSession;
+        yield* settled;
+        expect(yield* title).toBe("Cached thread");
+
+        yield* confirm;
+        yield* awaitThreadState(harness.observed, (state) => state.status === "live");
+        yield* settled;
+        expect(yield* title).toBe("New");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+      }),
+    );
+
+    it.effect("does not ask for a thread it holds no copy of", () =>
+      Effect.gen(function* () {
+        const { confirm, harness, settled } = yield* opening();
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(0);
+        expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
+        yield* confirm;
+        yield* settled;
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+      }),
+    );
+
+    it.effect.each([
+      ["a saved thread", BASE_PROJECTION, new Error("not here")],
+      ["a saved thread", BASE_PROJECTION, titleUpdated("Wrong", CACHED_SNAPSHOT_SEQUENCE + 1)],
+      ["no copy", undefined, titleUpdated("Wrong")],
+    ] as const)("shows nothing of another server's answer, with %s", ([, cached, answer]) =>
+      Effect.gen(function* () {
+        const { harness, title, settled } = yield* opening(cached);
+        yield* Queue.offer(harness.inputs, answer);
+        yield* settled;
+        yield* SubscriptionRef.set(harness.threadSession, Option.none());
+        yield* settled;
+        expect(yield* title).toBe(cached?.thread.title);
+        expect(Option.isNone((yield* SubscriptionRef.get(harness.threadState)).error)).toBe(true);
+        expect(yield* Ref.get(harness.activeSubscriptions)).toBe(0);
+        expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
+        expect(yield* Ref.get(harness.savedThreads)).toEqual([]);
+      }),
+    );
+
+    it.effect("leaves nothing behind when another thread is opened meanwhile", () =>
+      Effect.gen(function* () {
+        const { confirm, scope, harness, title, settled } = yield* opening(BASE_PROJECTION);
+        expect(yield* Ref.get(harness.activeSubscriptions)).toBe(1);
+        yield* Queue.offer(harness.inputs, titleUpdated("New", CACHED_SNAPSHOT_SEQUENCE + 1));
+        yield* Scope.close(scope, Exit.void);
+        yield* confirm;
+        yield* settled;
+        expect(yield* Ref.get(harness.activeSubscriptions)).toBe(0);
+        expect(yield* title).toBe("Cached thread");
+      }),
+    );
+  });
 });
