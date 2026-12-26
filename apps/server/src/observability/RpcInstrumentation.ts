@@ -114,6 +114,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetAppSpend]: "server",
   [WS_METHODS.serverSignalProcess]: "server",
   [WS_METHODS.serverReportClientActivity]: "server",
+  [WS_METHODS.serverRecordPhoneTiming]: "server",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSubscribeSummaries]: "scheduledTasks",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
@@ -378,6 +379,10 @@ export class RpcInstrumentation extends RpcMiddleware.Service<RpcInstrumentation
 
 export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect, { rpc }) => {
   const method = rpc._tag;
+  // An exported span, or just a count that grows, would tell when somebody used the phone.
+  if (method === WS_METHODS.serverRecordPhoneTiming) {
+    return effect.pipe(Effect.provideService(References.TracerEnabled, false));
+  }
   const measured = effect.pipe(
     withMetrics({ counter: rpcRequestsTotal, timer: rpcRequestDuration, attributes: { method } }),
   );
