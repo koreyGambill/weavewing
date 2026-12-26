@@ -16,7 +16,8 @@ export const ATTACHMENT_ID_PATTERN = new RegExp(
 
 const THREAD_HASH_CHARS = 16;
 
-const safeThreadId = (threadId: string) =>
+/** The file-name-safe thread id before any length limit or pending-upload reservation. */
+export const normalizeThreadAttachmentId = (threadId: string) =>
   threadId
     .trim()
     .toLowerCase()
@@ -28,7 +29,10 @@ const cut = (segment: string, length: number) => segment.slice(0, length).replac
 
 /** The thread's id made safe for a file name and cut. Delegated threads of one parent can share it. */
 export function toSafeThreadAttachmentSegment(threadId: string): string | null {
-  const segment = cut(safeThreadId(threadId), ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS);
+  const segment = cut(
+    normalizeThreadAttachmentId(threadId),
+    ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS,
+  );
   if (segment.length === 0) {
     return null;
   }
@@ -37,7 +41,7 @@ export function toSafeThreadAttachmentSegment(threadId: string): string | null {
 
 /** The segment new attachment ids carry. One that would be cut ends in a hash of the full thread id. */
 export function ownThreadAttachmentSegment(threadId: string): string | null {
-  const safe = safeThreadId(threadId);
+  const safe = normalizeThreadAttachmentId(threadId);
   if (safe.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS)
     return toSafeThreadAttachmentSegment(threadId);
   const hash = bytesToHex(sha256(utf8ToBytes(threadId))).slice(0, THREAD_HASH_CHARS);

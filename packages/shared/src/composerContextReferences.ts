@@ -1,6 +1,7 @@
 import { escapeXmlAttribute } from "./xml.ts";
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+  type ChatAttachment,
   type ComposerContextId,
   type ComposerContextKind,
   type ComposerContextRecord,
@@ -735,6 +736,26 @@ export function unavailableComposerContextReferences(input: {
     if (seen.has(occurrence.contextId)) return false;
     seen.add(occurrence.contextId);
     return recordsById.get(occurrence.contextId) === undefined;
+  });
+}
+
+/** Whether the provider would receive a stored file id the message does not attach. */
+export function hasUnattachedComposerFileReference(input: {
+  text: string;
+  records: ReadonlyArray<ComposerContextRecord>;
+  attachments: ReadonlyArray<ChatAttachment>;
+}): boolean {
+  const references = collectComposerContextReferences(input.text);
+  if (references.length === 0) return false;
+  const recordsById = composerContextRecordsById(input.records);
+  const attachedIds = new Set(input.attachments.map((attachment) => attachment.id));
+  return references.some(({ contextId }) => {
+    const record = recordsById.get(contextId);
+    return (
+      (record?.kind === "file" || record?.kind === "image") &&
+      "attachmentId" in record &&
+      !attachedIds.has(record.attachmentId)
+    );
   });
 }
 

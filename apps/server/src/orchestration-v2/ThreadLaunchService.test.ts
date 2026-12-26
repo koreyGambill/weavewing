@@ -81,6 +81,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { legacyAttachmentMessage } from "./testkit/LegacyAttachmentMessage.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 
@@ -2977,6 +2978,210 @@ it.effect("creates a strong provider-thread mapping for an imported native sessi
       launched.projection.thread.activeProviderThreadId,
       launched.projection.providerThreads[0]?.id,
     );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("a scheduled message keeps its legacy file attachment when it runs", () => {
+  const harness = scratchHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const tasks = yield* ScheduledTasks.ScheduledTaskService;
+    const thread = launchInput({
+      command: "scheduled-legacy-file:launch",
+      thread: `example-${"old-thread-".repeat(8)}schedule`,
+    });
+    yield* launches.launch(thread);
+    const { attachment, context, reference } = legacyAttachmentMessage(thread.threadId);
+    const request = {
+      id: ScheduledTaskId.make("scheduled-legacy-file"),
+      title: "Read the notes",
+      prompt: "",
+      enabled: true,
+      schedule: {
+        type: "once" as const,
+        runAt: DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, "5 minutes")),
+      },
+      projectId,
+      threadId: thread.threadId,
+      workspaceStrategy: { type: "root" as const },
+      modelSelection,
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+    };
+    const invalid = yield* tasks
+      .upsert({
+        ...request,
+        message: { text: reference, context, attachments: [] },
+      })
+      .pipe(Effect.flip);
+    assert.include(invalid.message, "Attach the referenced file or image");
+    const { task } = yield* tasks.upsert({
+      ...request,
+      message: { text: reference, context, attachments: [attachment] },
+    });
+    const result = yield* tasks.runNow({ id: task.id });
+    assert.equal(result.task.lastRunStatus, "succeeded");
+    const projection = yield* threads.getThreadProjection(thread.threadId);
+    assert.deepInclude(
+      projection.messages.find(({ text }) => text === reference),
+      {
+        attachments: [attachment],
+        context,
+        origin: { kind: "user" },
+      },
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect(
+  "sending and editing a queued reply keeps a legacy attachment bound to its reference",
+  () => {
+    const harness = makeHarness();
+    const layerFiles = ServerConfig.layerTest(process.cwd(), {
+      prefix: "weave-legacy-attachment-",
+    }).pipe(Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))));
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const root = launchInput({
+        command: "legacy-file:launch",
+        thread: `example-${"old-thread-".repeat(8)}owner`,
+        message: "First turn",
+      });
+      yield* launches.launch(root);
+
+      const { attachment, context, reference } = legacyAttachmentMessage(root.threadId);
+      const file = resolveAttachmentPath({ attachmentsDir: config.attachmentsDir, attachment });
+      assert.isNotNull(file);
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(file, "note");
+
+      const message = {
+        type: "message.dispatch" as const,
+        origin: { kind: "user" as const },
+        threadId: root.threadId,
+        text: `Read the ${reference}.`,
+        context,
+        dispatchMode: { type: "queue_after_active" as const },
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+      };
+      const rejectedId = MessageId.make("legacy-file:unattached");
+      const rejected = yield* ThreadMessageIntake.dispatchCommand({
+        ...message,
+        commandId: CommandId.make(rejectedId),
+        messageId: rejectedId,
+        attachments: [],
+      }).pipe(Effect.flip);
+      assert.equal(rejected._tag, "OrchestratorCommandRejectedError");
+      assert.include(rejected.message, "Attach the referenced file or image");
+
+      const messageId = MessageId.make("legacy-file:reply");
+      yield* ThreadMessageIntake.dispatchCommand({
+        ...message,
+        commandId: CommandId.make(messageId),
+        messageId,
+        attachments: [attachment],
+      });
+      const before = yield* threads.getThreadProjection(root.threadId);
+      assert.isFalse(before.messages.some(({ id }) => id === rejectedId));
+      const queued = before.runs.find(({ userMessageId }) => userMessageId === messageId);
+      assert.isDefined(queued);
+      assert.equal(queued.status, "queued");
+      const edit = {
+        type: "queued-run.edit" as const,
+        byUser: true,
+        threadId: root.threadId,
+        runId: queued.id,
+        text: `Summarize the ${reference}.`,
+      };
+      yield* ThreadMessageIntake.dispatchCommand({
+        ...edit,
+        commandId: CommandId.make("legacy-file:keep-attachment"),
+      });
+      const remove = yield* ThreadMessageIntake.dispatchCommand({
+        ...edit,
+        commandId: CommandId.make("legacy-file:remove-attachment"),
+        attachments: [],
+      }).pipe(Effect.flip);
+      assert.equal(remove._tag, "OrchestratorCommandRejectedError");
+      const after = yield* threads.getThreadProjection(root.threadId);
+      assert.deepInclude(
+        after.messages.find(({ id }) => id === messageId),
+        {
+          attachments: [attachment],
+          context: message.context,
+          text: edit.text,
+        },
+      );
+      assert.equal(yield* fs.readFileString(file), "note");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          harness.layer,
+          layerFiles,
+          Layer.mock(ThreadWorkspace)({ queuedRunDiscussNotes: () => Effect.succeed([]) }),
+        ),
+      ),
+    );
+  },
+);
+
+it.effect("a linked launch checks the new owner and the first message's file references", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const original = launchInput({ command: "local-launch", thread: "example-owner" });
+    yield* launches.launch(original);
+    const linked = launchInput({ command: "linked-launch", thread: "Example-Owner" });
+    const attribution = {
+      linkOrigin: { sessionId: "linked-session", label: "Linked", access: "full-access" as const },
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+    };
+    const refused = yield* launches
+      .launch({
+        ...linked,
+        ...attribution,
+      })
+      .pipe(Effect.flip);
+    assert.ok(refused._tag === "ThreadLaunchError");
+    assert.propertyVal(refused.cause, "_tag", "OrchestratorCommandRejectedError");
+    assert.propertyVal(
+      refused.cause,
+      "message",
+      "This thread ID matches another thread's attachment owner. Use a different thread ID.",
+    );
+    assert.isNull(yield* threads.getThreadShell(linked.threadId));
+
+    const fresh = launchInput({ command: "linked-launch-unbound", thread: "new-linked-thread" });
+    const { context, reference } = legacyAttachmentMessage(original.threadId);
+    const unbound = yield* launches
+      .launch({
+        ...fresh,
+        ...attribution,
+        initialMessage: {
+          origin: { kind: "system", event: "linked launch" },
+          text: reference,
+          context,
+          attachments: [],
+        },
+      })
+      .pipe(Effect.flip);
+    assert.ok(unbound._tag === "ThreadLaunchError");
+    assert.propertyVal(unbound.cause, "_tag", "OrchestratorCommandRejectedError");
+    assert.propertyVal(
+      unbound.cause,
+      "message",
+      "Attach the referenced file or image to this message before sending it.",
+    );
+    assert.isNull(yield* threads.getThreadShell(fresh.threadId));
   }).pipe(Effect.provide(harness.layer));
 });
 

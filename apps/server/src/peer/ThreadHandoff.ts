@@ -174,6 +174,8 @@ const unavailable = () =>
     code: "orchestration_error",
     message: "The thread handoff could not be saved. Try again.",
   });
+const importWriteFailure = (error: EventSink.EventSinkV2Error) =>
+  error._tag === "EventSinkThreadIdConflictError" ? refused(error.message) : unavailable();
 const stopFailed = () =>
   new OrchestratorMcpFailure({
     code: "orchestration_error",
@@ -3560,6 +3562,7 @@ const make = Effect.gen(function* () {
       }
       return { imported: true } as const;
     }
+    yield* sink.checkNewThreadId(threadId).pipe(Effect.mapError(importWriteFailure));
     const project = yield* projects.getById(input.projectId).pipe(Effect.mapError(unavailable));
     if (
       Option.isNone(project) ||
@@ -4339,7 +4342,7 @@ const make = Effect.gen(function* () {
           ),
         ],
       })
-      .pipe(Effect.mapError(unavailable));
+      .pipe(Effect.mapError(importWriteFailure));
   });
 
   /** Shows a notice on the thread; a later notice for the same thread replaces it. */

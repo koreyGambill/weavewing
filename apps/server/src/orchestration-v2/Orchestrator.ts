@@ -101,6 +101,7 @@ import {
   waitingTotalWithAnswers,
 } from "@weave/contracts";
 import { claudeMcpServerRule } from "@weave/shared/mcpApp";
+import { hasUnattachedComposerFileReference } from "@weave/shared/composerContextReferences";
 import * as KeyedLock from "@weave/shared/KeyedLock";
 import { modelSelectionsEqual } from "@weave/shared/model";
 import { approvalDiscussMessage } from "./approvalDiscussMessage.ts";
@@ -299,12 +300,22 @@ export class OrchestratorThreadAlreadyExistsError extends Schema.TaggedError<Orc
 
 export class OrchestratorCommandRejectedError extends Schema.TaggedError<OrchestratorCommandRejectedError>()(
   "OrchestratorCommandRejectedError",
-  { commandId: CommandId, commandType: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    commandId: CommandId,
+    commandType: Schema.String,
+    detail: Schema.optional(Schema.String),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {
   override get message(): string {
-    return `Orchestration command ${this.commandType} (${this.commandId}) was rejected before commit.`;
+    return (
+      this.detail ??
+      `Orchestration command ${this.commandType} (${this.commandId}) was rejected before commit.`
+    );
   }
 }
+
+export const isOrchestratorCommandRejectedError = Schema.is(OrchestratorCommandRejectedError);
 
 export class OrchestratorProjectionError extends Schema.TaggedError<OrchestratorProjectionError>()(
   "OrchestratorProjectionError",
@@ -2115,6 +2126,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     },
   );
+
+  const refuseUnattachedFileReferences = Effect.fnUntraced(function* (
+    command: Pick<OrchestrationV2Command, "commandId" | "type">,
+    message: Pick<OrchestrationV2ConversationMessage, "text" | "context" | "attachments">,
+  ) {
+    if (
+      message.context !== undefined &&
+      hasUnattachedComposerFileReference({
+        text: message.text,
+        records: message.context.records,
+        attachments: message.attachments,
+      })
+    ) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        detail: "Attach the referenced file or image to this message before sending it.",
+      });
+    }
+  });
 
   const mapDispatchError =
     (command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">) =>
@@ -8953,6 +8984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    yield* refuseUnattachedFileReferences(command, command);
     // Below this, the handoff's own description of what it left out can outgrow the stretch.
     if (command.contextCarry?.mode === "recent" && command.contextCarry.tokens < 4_000) {
       return yield* new OrchestratorDispatchError({
@@ -14766,6 +14798,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(sideChatRefreshAfterArchive === undefined ? {} : { sideChatRefreshAfterArchive }),
       };
     }
+    yield* refuseUnattachedFileReferences(command, {
+      text: command.text,
+      context: context ?? queuedMessage.context,
+      attachments: command.attachments ?? queuedMessage.attachments,
+    });
     yield* ensureGoalCommandSupported(
       command,
       { text: command.text, attachments: command.attachments ?? queuedMessage.attachments },
@@ -19885,17 +19922,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             replans < 2 ? Effect.succeed(null) : Effect.fail(cause),
         }),
         Effect.mapError((cause) =>
-          cause._tag === "GroupError"
+          cause._tag === "EventSinkThreadIdConflictError"
             ? new OrchestratorCommandRejectedError({
                 commandId: command.commandId,
                 commandType: command.type,
+                detail: cause.message,
                 cause,
               })
-            : new OrchestratorDispatchError({
-                commandId: command.commandId,
-                commandType: command.type,
-                cause,
-              }),
+            : cause._tag === "GroupError"
+              ? new OrchestratorCommandRejectedError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause,
+                })
+              : new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause,
+                }),
         ),
       );
     if (committed === null) {
