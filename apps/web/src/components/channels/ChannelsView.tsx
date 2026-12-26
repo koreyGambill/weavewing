@@ -25,7 +25,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type EnvironmentId,
-  MAX_LISTENER_MESSAGES,
   ThreadId,
   type ChannelDispatchInput,
   type ChannelPost,
@@ -97,6 +96,7 @@ import { ChannelPostPage } from "./ChannelPostPage";
 import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
 import { FeedLinkDialog } from "./FeedLinkDialog";
 import { feedNameAtom } from "./feedListener";
+import { listenerPausedText, listenerWithoutFolderText } from "@weave/shared/feedListenerNotice";
 import { addressesFeedName } from "@weave/shared/feedAddress";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import {
@@ -641,18 +641,19 @@ function ChannelFeed({
             {guidance}
           </p>
         ) : null}
+        {soleEntry?.channel.listenerWithoutFolder === undefined ? null : (
+          <ListenerWithoutFolder
+            environmentId={soleEntry.environmentId}
+            threadId={ThreadId.make(soleEntry.channel.listenerWithoutFolder)}
+          />
+        )}
         {soleEntry?.channel.listenerPausedAfter === undefined ? null : (
           <div
             role="status"
             className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs text-warning-foreground"
           >
             <span className="min-w-40 flex-1">
-              The listening thread paused after {soleEntry.channel.listenerPausedAfter} messages
-              without you
-              {soleEntry.channel.listenerPausedAfter > MAX_LISTENER_MESSAGES
-                ? " in all its feeds"
-                : ""}
-              . New ones wait for it.
+              {listenerPausedText(soleEntry.channel.listenerPausedAfter)}
             </span>
             {access.get(soleEntry.environmentId)?.write ? (
               <Button
@@ -1049,6 +1050,30 @@ function ChannelPostTarget({
               : "Loading post…"}
         </SideToolEmpty>
       )}
+    </div>
+  );
+}
+
+/** Says why messages wait when only the owner can help: the listening thread has no folder. */
+function ListenerWithoutFolder({
+  environmentId,
+  threadId,
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+}) {
+  const openThread = useOpenThread();
+  const thread = scopeThreadRef(environmentId, threadId);
+  const title = useThreadShell(thread)?.title;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs text-warning-foreground"
+    >
+      <span className="min-w-40 flex-1">{listenerWithoutFolderText(title)}</span>
+      <Button size="sm-pill" variant="contrast-outline" onClick={() => openThread(thread)}>
+        Open thread
+      </Button>
     </div>
   );
 }

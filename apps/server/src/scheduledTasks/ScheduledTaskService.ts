@@ -2,6 +2,7 @@ import { dropChannelWake, nextChannelWake } from "../notifications/ChannelWakes.
 import * as NotificationService from "../notifications/NotificationService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { checkinFingerprint, pinGitWake, wakeReason } from "./WakeState.ts";
+import { feedsWithoutFolder } from "./FeedListeners.ts";
 import * as EventTriggers from "./EventTriggers.ts";
 import * as MonitoringRunner from "../monitoring/MonitoringRunner.ts";
 import * as RunHistory from "./RunHistory.ts";
@@ -1491,6 +1492,21 @@ export const layer = Layer.effect(
       if (updated.length > 0) yield* notifyChanged;
     });
 
+    /** What the feeds last said about messages that wait for a thread without a folder. */
+    const saidWithoutFolder = yield* Ref.make("");
+    /** Tells the feeds when that changed. A thread that merely works is no news. */
+    const tellWithoutFolder = Effect.gen(function* () {
+      const feeds = yield* feedsWithoutFolder().pipe(withSql);
+      const now = Array.from(feeds, (entry) => entry.join(" ")).join();
+      if ((yield* Ref.getAndSet(saidWithoutFolder, now)) !== now) {
+        yield* notifications.publishChannels();
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not tell the feeds why messages wait", { cause }),
+      ),
+    );
+
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
       trigger: "scheduled" | "manual" | "agent" | "webhook",
@@ -1597,6 +1613,7 @@ export const layer = Layer.effect(
               ),
             );
             yield* notifyChanged;
+            yield* tellWithoutFolder;
             return { task: active, threadId: null, dispatchFailed: false };
           }
         }
@@ -2202,10 +2219,13 @@ export const layer = Layer.effect(
               ),
             );
           yield* notifyChanged;
+          if (postponed) yield* tellWithoutFolder;
           return { task: skipped, threadId: null, dispatchFailed: false };
         }
 
         const runSucceeded = result._tag === "Success";
+        // The sent message clears the notice, so a later failure is news again.
+        if (runSucceeded && listensTo !== undefined) yield* Ref.set(saidWithoutFolder, "");
         // Only a send that certainly failed gets a new key; one that may have arrived keeps its own.
         if (!runSucceeded && listensTo !== undefined && eventFire !== null) {
           const arrived = yield* threadManagement

@@ -675,6 +675,10 @@
       "types": "./src/feedListenerPrompt.ts",
       "import": "./src/feedListenerPrompt.ts"
     },
+    "./feedListenerNotice": {
+      "types": "./src/feedListenerNotice.ts",
+      "import": "./src/feedListenerNotice.ts"
+    },
     "./feedSender": {
       "types": "./src/feedSender.ts",
       "import": "./src/feedSender.ts"

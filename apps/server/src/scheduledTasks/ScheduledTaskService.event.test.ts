@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  type ChannelList,
   type FeedMessageOrigin,
   ProjectId,
   EventId,
@@ -19,6 +20,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -2876,6 +2878,73 @@ it.effect.each([
     expect(sends.map(titlesIn)).toEqual([["@sam first"], ["@sam first"], ["@sam second"]]);
     expect(sends[1]!.commandId === sends[0]!.commandId).toBe(arrived);
     expect(sends[2]!.commandId).not.toBe(sends[1]!.commandId);
+  }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("the feed says when messages wait for a thread whose folder could not be set up", () =>
+  Effect.gen(function* () {
+    const refuse = yield* Ref.make(true);
+    const f = yield* makeFixture({
+      feedName: "sam",
+      onSend: () =>
+        Ref.get(refuse).pipe(
+          Effect.flatMap((busy) =>
+            busy
+              ? Effect.fail(
+                  new OrchestratorThreadBusyError({ threadId: ThreadId.make("thread:desk") }),
+                )
+              : Effect.void,
+          ),
+        ) as never,
+    });
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertThread("thread:desk");
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        const notifications = yield* NotificationService.NotificationService;
+        const reports = yield* createChannel("reports");
+        yield* service.upsert(yield* listenerTask(reports));
+        const says = (all: ChannelList) =>
+          all.find(({ id }) => id === reports)?.listenerWithoutFolder ?? null;
+        const now = notifications.listChannels().pipe(Effect.map(says));
+        const setUp = (status: "running" | "failed" | "interrupted" | "completed") =>
+          sql`INSERT INTO orchestration_v2_projection_runs
+              (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+            VALUES ('run:setup', 'thread:desk', 1, 'codex', ${status}, '1970-01-01T00:00:00.000Z',
+              '{"startedAt":null,"completedAt":null,"workspacePreparation":{"type":"worktree"}}')
+            ON CONFLICT (run_id) DO UPDATE SET status = excluded.status`;
+
+        yield* setUp("failed");
+        expect(yield* now).toBeNull();
+        yield* setUp("running");
+        yield* queued(`channel:${reports}`, yield* postTo("reports", "@sam hello", alex));
+        yield* later(f);
+        // A thread that works takes the message later by itself, so that is no news.
+        expect(yield* now).toBeNull();
+
+        const told = yield* notifications.subscribeChannels().pipe(
+          Stream.filter((all) => says(all) !== null),
+          Stream.runHead,
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* setUp("failed");
+        yield* later(f);
+        expect(says(Option.getOrThrow(yield* Fiber.join(told)))).toBe("thread:desk");
+        yield* setUp("interrupted");
+        expect(yield* now).toBe("thread:desk");
+
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.worktreePath', '/work/desk')`;
+        expect(yield* now).toBeNull();
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_remove(payload_json, '$.worktreePath')`;
+        yield* setUp("completed");
+        yield* Ref.set(refuse, false);
+        yield* later(f);
+        expect(yield* now).toBeNull();
+        expect((yield* Ref.get(f.sends)).map(titlesIn).at(-1)).toEqual(["@sam hello"]);
+      }),
+    );
   }).pipe(Effect.scoped, Effect.provide(SqlitePersistence.layerMemory)),
 );
 
