@@ -74,11 +74,14 @@ function Status({ text, at }: { text: string; at: string | null }) {
 
 function Now({
   brief,
+  dropped,
   status,
   statusAt,
   reason,
 }: {
   brief: GoalBrief;
+  /** A dropped goal has no result; its notes can be from before it was dropped. */
+  dropped: boolean;
   /** The goal's notes, which say where it stands. */
   status: string;
   statusAt: string | null;
@@ -87,7 +90,7 @@ function Now({
   const { now, threads, active, ran, closed, asks } = brief;
   const stopped = closed ? undefined : asks.find(({ kind }) => kind !== "question");
   return (
-    <AnswerRow label={closed ? "Result" : "Now"}>
+    <AnswerRow label={dropped ? "Last note" : closed ? "Result" : "Now"}>
       <dd className="min-w-0 space-y-0.5 wrap-anywhere">
         {status !== "" && <Status text={status} at={statusAt} />}
         {stopped && (
@@ -338,6 +341,7 @@ export function GoalPage({
         <dl className="m-0 space-y-1.5 [--text-xs:0.8125rem]">
           <Now
             brief={brief}
+            dropped={goal.status === "dropped"}
             status={summary}
             statusAt={goal.notesEditedAt}
             reason={goalReason(goal) ? reason : null}
