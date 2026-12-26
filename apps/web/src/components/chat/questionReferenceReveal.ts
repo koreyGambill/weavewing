@@ -139,10 +139,15 @@ export function scrollQuestionReferenceIntoRow(
   const view = scroller.getBoundingClientRect();
   const rect = block.getBoundingClientRect();
   if (rect.top >= view.top && rect.bottom <= view.bottom) return;
-  void list.scrollToOffset({
-    offset: scroll + rect.top - view.top - topOffset,
-    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-  });
+  void list
+    .scrollToOffset({
+      offset: scroll + rect.top - view.top - topOffset,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    })
+    .then(() => {
+      const key = block.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
+      if (key) list.anchorVisibleContent({ key });
+    });
 }
 
 /**
