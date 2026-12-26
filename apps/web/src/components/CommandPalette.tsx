@@ -3739,12 +3739,10 @@ function OpenCommandPaletteDialog(props: {
       : canCreateProject
         ? `${submitActionLabel} (${addShortcutLabel})`
         : "This connection cannot add projects.";
-  const newProjectSubmitLabel = newProjectNameIsPath
-    ? "Open folder"
-    : isCreatingNewProject
-      ? "Creating"
-      : "Create";
-  const newProjectSubmitHint = `${newProjectNameIsPath ? "Open folder" : "Create"} (${createShortcutLabel})`;
+  const newProjectActionLabel = newProjectNameIsPath ? "Open folder" : "Create";
+  const newProjectSubmitLabel =
+    isCreatingNewProject && !newProjectNameIsPath ? "Creating" : newProjectActionLabel;
+  const newProjectSubmitHint = `${newProjectActionLabel} (${createShortcutLabel})`;
   const inputAccessory =
     newProjectFlow !== null ? (
       <CommandPaletteSubmitButton
@@ -3799,7 +3797,7 @@ function OpenCommandPaletteDialog(props: {
   const footerActionLabel =
     newProjectFlow !== null
       ? highlightedItemValue === null
-        ? "Create"
+        ? newProjectActionLabel
         : highlightedItemValue === newProjectPublishToggleValue
           ? "Toggle"
           : "Select"

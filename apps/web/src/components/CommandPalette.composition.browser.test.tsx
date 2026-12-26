@@ -288,6 +288,8 @@ it("opens the folder browser for a path typed as a new project's name", async ()
   await page.getByRole("combobox").fill("/workspace/project");
   await expect.element(page.getByText(/^This is a folder path/)).toBeVisible();
   expect(page.getByText(/^Creates /).elements()).toEqual([]);
+  // Neither the button nor the footer still promises to create a project.
+  expect(page.getByText("Create", { exact: true }).elements()).toEqual([]);
   await userEvent.keyboard("{Enter}");
   // The folder step takes over with the path, and its own button adds or creates the folder.
   await expect.element(page.getByRole("button", { name: /Add \(/ })).toBeVisible();
