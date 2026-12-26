@@ -8,9 +8,13 @@ import {
   ThreadId,
   type OrchestrationV2PendingBackgroundTask,
 } from "@weave/contracts";
-import { expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
-import { backgroundWorkFloatingStatus, backgroundWorkStopTargets } from "./floating-working-status";
+import {
+  backgroundWorkFloatingStatus,
+  backgroundWorkStopTargets,
+  connectionFloatingStatus,
+} from "./floating-working-status";
 
 const group: PendingDelegatedTaskGroup = {
   runId: RunId.make("run-1"),
@@ -108,4 +112,24 @@ it("keeps Stop for a linked local delegated task without loaded history", () => 
 
 it("hides the status once no group or background task is pending", () => {
   expect(status([], [])).toBeNull();
+});
+
+describe("connectionFloatingStatus", () => {
+  it.each([
+    ["session-expired", "Session expired. Pair again", "pair"],
+    ["access-removed", "Access removed. Pair again", "pair"],
+    ["error", "Failed to connect to Laptop", "reconnect"],
+  ] as const)("offers what helps after %s", (connectionState, label, action) => {
+    const pressed: string[] = [];
+    const status = connectionFloatingStatus({
+      connectionError: null,
+      connectionState,
+      environmentLabel: "Laptop",
+      onReconnect: () => pressed.push("reconnect"),
+      onPairAgain: () => pressed.push("pair"),
+    });
+    expect(status).toMatchObject({ kind: "connection", label });
+    if (status?.kind === "connection") status.onPress?.();
+    expect(pressed).toEqual([action]);
+  });
 });

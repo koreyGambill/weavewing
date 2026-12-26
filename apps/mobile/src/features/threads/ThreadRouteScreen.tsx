@@ -1224,7 +1224,11 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id),
     // A thread this client is creating has nothing older to sync.
     creationState === null
-      ? threadSyncStatusLabel(selectedThreadDetailState.status, contentPresentation.kind)
+      ? threadSyncStatusLabel(
+          selectedThreadDetailState.status,
+          contentPresentation.kind,
+          routeConnectionState,
+        )
       : null,
   );
   const { inspectorPresentation } = props;
