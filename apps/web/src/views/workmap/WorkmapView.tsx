@@ -1099,6 +1099,11 @@ function InitiativeRow({
               {blocked} blocked
             </Badge>
           ) : null}
+          {asks.stop ? (
+            <Badge variant="outline" size="sm">
+              {asks.stop.text}
+            </Badge>
+          ) : null}
           {failing > 0 ? (
             <Badge variant="error" size="sm">
               {failing} with a failed check

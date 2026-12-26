@@ -2866,6 +2866,37 @@ it.effect("names the approval a helper's helper waits on before the goal's quest
   }),
 );
 
+it.effect("says once that the user stopped the arc, in its row or else in the heading", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ secondLead: true });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const goals = page.getByRole("region", { name: "Arc goals" });
+      const said = goals.getByText("Stopped by you", { exact: true });
+      await expect.element(goals.getByRole("list", { name: "Arcs" })).toBeVisible();
+      expect(said.elements()).toHaveLength(0);
+      await emitThreadShell({
+        ...fixture.lead,
+        shell: {
+          ...("shell" in fixture.lead ? fixture.lead.shell : {}),
+          status: "interrupted",
+          latestRunStoppedByUserAt: DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"),
+        },
+      });
+      // The lead leads both arcs, so each row says it.
+      const rows = goals.getByRole("list", { name: "Arcs" }).getByText("Stopped by you");
+      await vi.waitFor(() => expect(rows.elements()).toHaveLength(2));
+      expect(said.elements()).toHaveLength(2);
+      await goals.getByRole("button", { name: "Recent goals", exact: true }).click();
+      await expect.element(rows).not.toBeInTheDocument();
+      await expect.element(said).toBeVisible();
+      await goals.getByRole("button", { name: "By arc", exact: true }).click();
+      await vi.waitFor(() => expect(said.elements()).toHaveLength(2));
+    });
+  }),
+);
+
 it.effect("opens the approval that a closed goal's line names", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ approval: true, requests: true });

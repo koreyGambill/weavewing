@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { goalStoppedAt, type GoalMember } from "./goalStop.ts";
+import { arcStoppedAt, goalStoppedAt, type GoalMember } from "./goalStop.ts";
 
 const at = (minute: number) => `2026-01-01T08:${String(minute).padStart(2, "0")}:00.000Z`;
 const STOP = at(30);
@@ -53,3 +53,14 @@ it.each<[string, readonly GoalMember[], Parameters<typeof goalStoppedAt>[0], str
   ["it is paused itself", [cut], { status: "paused" }, null],
   ["it is done", [cut], { status: "done" }, null],
 ])("%s", (_, members, goal, expected) => expect(goalStoppedAt(goal, members)).toBe(expected));
+
+it.each<[string, GoalMember, readonly GoalMember[], string | null]>([
+  ["the user stopped its lead", { ...cut, helper: false }, [], STOP],
+  ["the user stopped its lead and a helper", { ...cut, helper: false }, [cut], STOP],
+  ["only a helper was stopped", other({ helper: false }), [cut], null],
+  ["its lead goes on", other({ helper: false, live: true, endedAt: null }), [], null],
+  ["another thread of it works", { ...cut, helper: false }, [other({ live: true })], null],
+  ["an agent stopped its lead", { ...cut, helper: false, stoppedAt: null }, [], null],
+])("an arc, when %s", (_, lead, others, expected) =>
+  expect(arcStoppedAt({ status: "active" }, lead, others)).toBe(expected),
+);

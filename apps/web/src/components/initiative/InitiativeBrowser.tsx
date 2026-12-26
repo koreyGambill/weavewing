@@ -40,7 +40,33 @@ const filters = [
   { value: "finished", label: "Finished" },
 ] as const;
 
+/** What the reader chose to see in the browser, and the arcs that leaves. */
+export function useInitiativeBrowserView(sections: readonly InitiativeSection[]) {
+  const [mode, setMode] = useState<"grouped" | "recent">("grouped");
+  const [onlyThread, setOnlyThread] = useState(false);
+  const [filter, setFilter] = useState<InitiativeFilter>("all");
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const matches = filterInitiatives(sections, onlyThread, filter, query);
+  return {
+    mode,
+    setMode,
+    onlyThread,
+    setOnlyThread,
+    filter,
+    setFilter,
+    search,
+    setSearch,
+    query,
+    matches,
+    /** Whether the arc has a row of its own in this view. */
+    listed: (key: string) =>
+      mode === "grouped" && matches.some(({ section }) => section.key === key),
+  };
+}
+
 export function InitiativeBrowser({
+  view,
   sections,
   threads,
   scope,
@@ -50,6 +76,7 @@ export function InitiativeBrowser({
   onSelect,
   empty,
 }: {
+  view: ReturnType<typeof useInitiativeBrowserView>;
   sections: readonly InitiativeSection[];
   threads: readonly EnvironmentThreadShell[];
   scope: GoalRequestScope;
@@ -59,14 +86,10 @@ export function InitiativeBrowser({
   onSelect: (environmentId: EnvironmentId, groupId: GroupId) => void;
   empty: ReactNode;
 }) {
-  const [mode, setMode] = useState<"grouped" | "recent">("grouped");
-  const [onlyThread, setOnlyThread] = useState(false);
-  const [filter, setFilter] = useState<InitiativeFilter>("all");
-  const [search, setSearch] = useState("");
+  const { mode, setMode, onlyThread, setOnlyThread, filter, setFilter, search, setSearch } = view;
+  const { query, matches } = view;
   const [disclosures, setDisclosures] = useState(new Map<string, boolean>());
   const [recentGoal, setRecentGoal] = useState<string>();
-  const query = search.trim().toLowerCase();
-  const matches = filterInitiatives(sections, scoped && onlyThread, filter, query);
   const defaultExpanded = query !== "" || filter !== "all";
   const grouped = matches.map(({ section, rows }) => ({
     section,
@@ -300,7 +323,14 @@ function InitiativeSummary({
             <span>
               {counts.open} open · {done} done{dropped > 0 && ` · ${dropped} dropped`}
             </span>
-            <span className="capitalize">{goalStatusLabel(initiative.status) ?? "Active"}</span>
+            {asks.stop ? (
+              <span className="flex items-center gap-1">
+                <WorkStatusMark status="paused" size="xs" decorative />
+                {asks.stop.text}
+              </span>
+            ) : (
+              <span className="capitalize">{goalStatusLabel(initiative.status) ?? "Active"}</span>
+            )}
             {relation && <span>{relation}</span>}
             {environmentLabel && <span className="wrap-anywhere">{environmentLabel}</span>}
             {working > 0 && (

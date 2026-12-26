@@ -1,4 +1,5 @@
-import type { EnvironmentId, Group, GroupProjection } from "@weave/contracts";
+import type { EnvironmentId, Group, GroupProjection, ScopedThreadRef } from "@weave/contracts";
+import { arcStoppedAt } from "@weave/shared/goalStop";
 
 import { scopedThreadKey } from "../environment/index.ts";
 import type { EnvironmentThreadShell } from "../state/models.ts";
@@ -28,7 +29,14 @@ import {
   type AssignmentState,
   type AssignmentThread,
 } from "./goalRuntime.ts";
-import { goalLinkedThreads, initiativeGoals, type InitiativeGoalRow } from "./goals.ts";
+import {
+  goalLinkedThreads,
+  initiativeGoals,
+  initiativeGoalTree,
+  sameThread,
+  STOPPED_BY_YOU,
+  type InitiativeGoalRow,
+} from "./goals.ts";
 
 /**
  * What a thread and the helpers under it are doing, counted together as an opened goal counts them.
@@ -132,6 +140,13 @@ function failedOnUser({
 export interface ArcAttention {
   readonly needsYou: readonly string[];
   readonly blocked: readonly string[];
+  /** The user's stop that the arc still stands at, and how it reads. */
+  readonly stop: ArcStop | null;
+}
+
+export interface ArcStop {
+  readonly text: string;
+  readonly at: string;
 }
 
 export interface ArcNeeds extends ArcAttention {
@@ -139,7 +154,7 @@ export interface ArcNeeds extends ArcAttention {
   readonly own: readonly GoalAsk[];
 }
 
-export const NO_ATTENTION: ArcAttention = { needsYou: [], blocked: [] };
+export const NO_ATTENTION: ArcAttention = { needsYou: [], blocked: [], stop: null };
 
 /**
  * What threads ask for, each thing once: approvals, open questions and tasks, answers to read, and
@@ -236,6 +251,53 @@ export function knownGroups(
   );
 }
 
+/** The user's stop of the arc's lead, while neither it nor a thread of the arc has gone on. */
+export function arcStop(
+  projection: GroupProjection,
+  environmentId: EnvironmentId,
+  arc: Group,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+  live: ReadonlySet<EnvironmentId>,
+): ArcStop | null {
+  const { leadThread } = arc;
+  // A shell from a computer out of reach says how it last was, not how it is.
+  if (!leadThread || !live.has(leadThread.environmentId)) return null;
+  const index = threadIndex(threads);
+  const member = (thread: ScopedThreadRef) => {
+    const shell = index.shells.get(scopedThreadKey(thread)) as EnvironmentThreadShell | undefined;
+    if (!shell) return [];
+    const status = assignmentState(shell);
+    return [
+      {
+        helper: true,
+        elsewhere: thread.environmentId !== environmentId,
+        joinedAt: arc.createdAt,
+        live: assignmentIsLive(status),
+        endedAt: assignmentAt(shell, status),
+        status,
+        stoppedAt: shell.latestRunStoppedByUserAt ?? null,
+      },
+    ];
+  };
+  const [lead] = member(leadThread);
+  if (!lead?.stoppedAt) return null;
+  const others = new Map(
+    [leadThread, ...goalLinkedThreads(projection, arc)].flatMap((ref) => [
+      ...threadFamily(ref, index),
+    ]),
+  );
+  const reports = [arc, ...initiativeGoalTree(projection.groups, arc).map(({ goal }) => goal)]
+    .flatMap((group) => group.reportedAt ?? [])
+    .sort((a, b) => Date.parse(b) - Date.parse(a));
+  const reportedAt = reports[0];
+  const at = arcStoppedAt(
+    { status: arc.status, ...(reportedAt === undefined ? {} : { reportedAt }) },
+    lead,
+    [...others.values()].filter((ref) => !sameThread(ref, leadThread)).flatMap(member),
+  );
+  return at === null ? null : { text: STOPPED_BY_YOU, at };
+}
+
 /**
  * What needs the user, or is blocked, in an arc. Every surface counts it here, so an arc has one
  * number everywhere: each question, approval and failed thread is one, wherever in the arc it is,
@@ -302,6 +364,7 @@ export function arcNeeds(
     needsYou: [...ofGoals, ...own.keys(), ...unexplained.map(({ goal }) => goal.id)],
     blocked,
     own: [...own.values()],
+    stop: arcStop(projection, environmentId, arc, threads, scope.live),
   };
 }
 
@@ -314,7 +377,7 @@ export function arcAttention(
   known: ReadonlySet<string>,
 ): ArcAttention {
   const rows = initiativeGoals(projection, environmentId, arc, threads, scope);
-  const { needsYou, blocked } = arcNeeds(
+  const { needsYou, blocked, stop } = arcNeeds(
     projection,
     environmentId,
     arc,
@@ -323,5 +386,7 @@ export function arcAttention(
     scope,
     known,
   );
-  return needsYou.length + blocked.length === 0 ? NO_ATTENTION : { needsYou, blocked };
+  return needsYou.length + blocked.length === 0 && stop === null
+    ? NO_ATTENTION
+    : { needsYou, blocked, stop };
 }

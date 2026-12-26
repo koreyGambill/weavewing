@@ -16,7 +16,7 @@ import {
   type InitiativeGoalRow,
 } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
-import { arcNeeds } from "@weave/client-runtime/thread-activity";
+import { arcNeeds, type ArcStop } from "@weave/client-runtime/thread-activity";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import * as Equal from "effect/Equal";
 import { initiativeSection, type InitiativeSection } from "./initiativeBrowser.logic";
@@ -45,6 +45,8 @@ export interface ArcView {
   /** How many things need the user in it, and how many goals are blocked, as every surface counts. */
   readonly needsYou: number;
   readonly blocked: number;
+  /** The user's stop that it still stands at. */
+  readonly stop: ArcStop | null;
   /** Some questions here cannot be read, so their number may be short. */
   readonly unsure: boolean;
   /** Threads are not here yet. They load once the arc is open, so until then this says little. */
@@ -74,7 +76,7 @@ export function arcView(
 ): ArcView {
   const { projection, environmentId, initiative, rows } = section;
   const context = { threads, live: scope.live };
-  const { needsYou, blocked, own } = arcNeeds(
+  const { needsYou, blocked, own, stop } = arcNeeds(
     projection,
     environmentId,
     initiative,
@@ -104,6 +106,7 @@ export function arcView(
     own,
     needsYou: needsYou.length,
     blocked: blocked.length,
+    stop,
     unsure: unreadable !== null || unavailable.some(({ reason }) => reason !== "not loaded"),
     unloaded: unavailable.some(({ reason }) => reason === "not loaded"),
   };
@@ -171,6 +174,7 @@ function sameView(a: ArcView, b: ArcView) {
     a.unsure === b.unsure &&
     a.needsYou === b.needsYou &&
     a.blocked === b.blocked &&
+    a.stop?.at === b.stop?.at &&
     a.unloaded === b.unloaded &&
     Equal.equals(a.section.initiative, b.section.initiative) &&
     same(a.own, b.own, sameAsk) &&

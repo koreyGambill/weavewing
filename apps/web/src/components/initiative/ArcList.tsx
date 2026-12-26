@@ -77,11 +77,12 @@ export const ArcBranch = memo(function ArcBranch({
   const progress = arcProgress(rows);
   const finished = rows.filter(({ goal }) => goalSettled(goal)).length;
   const listed = listedGoals(view, { matching, finishedShown, selected });
-  const { needsYou: asks, blocked } = view;
+  const { needsYou: asks, blocked, stop } = view;
   const asksText = `${unsure ? "at least " : ""}${arcNeedsText(asks)}`;
   const standing = [
     asks > 0 && asksText,
     blocked > 0 && `${blocked} blocked`,
+    stop !== null && stop.text,
     progress.text,
   ].filter((text) => text !== false);
   // With nothing known to wait, an arc must not look clear when that cannot be known.
@@ -107,8 +108,11 @@ export const ArcBranch = memo(function ArcBranch({
           .join(", ")}
         onPress={() => onArc(section)}
         note={
-          open &&
-          own.length > 0 && <NoteLine note={{ kind: "ask", asks: own }} detailed={detailed} />
+          open && own.length > 0 ? (
+            <NoteLine note={{ kind: "ask", asks: own }} detailed={detailed} />
+          ) : (
+            stop && <NoteLine note={{ kind: "halted", text: stop.text }} detailed={detailed} />
+          )
         }
       >
         <Tooltip>
@@ -148,6 +152,7 @@ export const ArcBranch = memo(function ArcBranch({
             atLeast={unsure && asks > 0}
             needsYouText={asksText}
             blocked={blocked}
+            stopped={stop?.text}
             goals={progress}
             // The ring itself says that there are no goals yet.
             status={progress.total > 0 ? standing : standing.slice(0, -1)}

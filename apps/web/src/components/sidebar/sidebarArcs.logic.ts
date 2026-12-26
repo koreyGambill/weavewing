@@ -758,6 +758,8 @@ export interface SidebarArcFacts {
   readonly finished: number;
   readonly goals: Pick<SidebarArcGoals, "done" | "total">;
   readonly paused: boolean;
+  /** What a stop by the user says, while the arc stands at it. */
+  readonly stopped: string | null;
 }
 
 export interface SidebarArcSummaryPart {
@@ -767,7 +769,7 @@ export interface SidebarArcSummaryPart {
 
 /** How an arc's work is going, most pressing first; empty when there is nothing to say. */
 export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart[] {
-  const { needsYou, blocked, working, finished, goals, paused } = facts;
+  const { needsYou, blocked, working, finished, goals, paused, stopped } = facts;
   const parts: SidebarArcSummaryPart[] = [];
   if (needsYou > 0) {
     parts.push({ tone: "need", text: arcNeedsText(needsYou) });
@@ -781,6 +783,7 @@ export function sidebarArcSummary(facts: SidebarArcFacts): SidebarArcSummaryPart
     });
   }
   if (paused) parts.push({ tone: "quiet", text: "Paused" });
+  if (stopped !== null) parts.push({ tone: "quiet", text: stopped });
   if (goals.total > 0) {
     parts.push({
       tone: "quiet",

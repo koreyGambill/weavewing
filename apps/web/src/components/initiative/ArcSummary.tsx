@@ -132,7 +132,12 @@ export function ArcSummary({
     )
     .toSorted((a, b) => Date.parse(b.record.recordedAt) - Date.parse(a.record.recordedAt));
   const offline = section.activity === "Activity offline";
-  const { own, unsure, unloaded } = arcView(section, threads, scope, useAtomValue(knownGroupsAtom));
+  const { own, stop, unsure, unloaded } = arcView(
+    section,
+    threads,
+    scope,
+    useAtomValue(knownGroupsAtom),
+  );
   return (
     <article aria-label={initiative.name} className="min-w-0 space-y-6">
       <header>
@@ -156,6 +161,12 @@ export function ArcSummary({
             {working > 0 &&
               ` · ${working === 1 ? "1 thread working" : `${working} threads working`} now`}
           </p>
+          {stop && (
+            <p className="flex items-center gap-1.5 pt-1 text-sm text-muted-foreground">
+              <WorkStatusMark status="paused" decorative />
+              {stop.text} · <GoalAge at={stop.at} />
+            </p>
+          )}
           {offline ? (
             <p className="pt-1 text-sm text-muted-foreground">
               Some of its threads are on a computer that is offline, so what they do and ask now is
