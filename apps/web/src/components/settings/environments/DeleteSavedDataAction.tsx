@@ -132,7 +132,8 @@ export function DeleteSavedDataAction({
                 ? ""
                 : `the saved list of ${threads} ${threads === 1 ? "thread" : "threads"}, saved messages, `}
               a copy of the server’s settings and what you opened there. Nothing is deleted on the
-              server. It stays listed here, so you can pair again.
+              server. It stays listed here, so you can pair again. If Weavewing is open in another
+              window, close that window first. Otherwise it can save this data again.
             </AlertDialogDescription>
             {unsentText !== null ? (
               <Choice checked={unsent} onChange={setUnsent}>
