@@ -26,6 +26,10 @@ touch and hold a folder heading to manage it. Tap a heading to collapse the grou
 A collapsed heading shows how many of its chats need you. Folders are the same ones that web and
 desktop show, which [arrange the list](#arrange-the-thread-list) differently.
 
+When two servers have the same name, mobile puts what tells them apart in front, such as
+**test copy · Workstation**. If you filter the list to one server and it can't be reached, a line above
+the chats says so.
+
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. The labels appear at the bottom of its row, each with
 a color based on its name. In the thread sidebar, a thin colored bar on a row's edge marks its environment when you

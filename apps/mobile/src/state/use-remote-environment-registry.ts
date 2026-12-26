@@ -24,6 +24,7 @@ import { threadOutboxManager } from "./thread-outbox";
 import { hasUndeletedAttachmentFiles } from "./undeleted-attachment-files";
 import { countUnsentDrafts, waitForComposerDraftsLoaded } from "./use-composer-drafts";
 import { environmentCatalog } from "../connection/catalog";
+import { environmentLabelsAtom } from "./environment-labels";
 import { createRemoteEnvironmentProjectionAtoms } from "./remote-environment-projections";
 import { serverEnvironment } from "./server";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
@@ -130,6 +131,7 @@ const remoteEnvironmentProjections = createRemoteEnvironmentProjectionAtoms({
   presentationAtom: environmentPresentations.presentationAtom,
   preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
   serverConfigAtom: serverEnvironment.configValueAtom,
+  labelsAtom: environmentLabelsAtom,
 });
 
 export const environmentConnectedAtom = Atom.family((environmentId: EnvironmentId) =>

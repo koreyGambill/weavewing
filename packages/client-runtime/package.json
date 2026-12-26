@@ -155,6 +155,10 @@
       "types": "./src/goals/arcReader.ts",
       "default": "./src/goals/arcReader.ts"
     },
+    "./environment-labels": {
+      "types": "./src/connection/environmentLabels.ts",
+      "default": "./src/connection/environmentLabels.ts"
+    },
     "./thread-activity": {
       "types": "./src/goals/threadActivity.ts",
       "default": "./src/goals/threadActivity.ts"

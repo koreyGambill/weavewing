@@ -5,6 +5,7 @@ import {
 } from "../../components/ui/menuActionItems";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { WaitingEverywhereEntry } from "../threads/waiting/WaitingThreadsSheet";
+import { FilteredServerNotice } from "./FilteredServerNotice";
 import { MachineWarning } from "./MachineWarning";
 import { useSidebarThreadGrouping } from "../threads/useSidebarThreadGrouping";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -754,6 +755,7 @@ export function HomeScreen(props: HomeScreenProps) {
       ) : (
         listControlsWithoutFilters
       )}
+      {props.visible ? <FilteredServerNotice environmentId={props.selectedEnvironmentId} /> : null}
     </>
   );
 

@@ -309,7 +309,7 @@ import { readScratchProjectActions, useDefaultPlace } from "../hooks/useScratchP
 import { useCatalogEnvironmentIds, useEnvironments } from "../state/environments";
 import { useLongSilences } from "../state/silentEnvironments";
 import { useRemoveEnvironment } from "./settings/environments/useRemoveEnvironment";
-import { settingsScopeEnvironmentLabels } from "./settings/settingsScopeAxis";
+import { distinctEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 import { isEnvironmentOnThisComputer } from "../connection/desktopLocal";
 import { EnvironmentAccentDot } from "./EnvironmentAccent";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
@@ -1570,7 +1570,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   }, [prunedEnvironmentScopeIds, setPersistedEnvironmentScopeIds]);
   const computerFilterServers = filterEnvironments.map((environment) => {
-    const { primary, secondary, short } = settingsScopeEnvironmentLabels(
+    const { primary, secondary, short } = distinctEnvironmentLabels(
       environment,
       filterEnvironments,
     );
