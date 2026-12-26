@@ -280,6 +280,21 @@ it.each([
   await expect.element(submit).toHaveFocus();
 });
 
+it("opens the folder browser for a path typed as a new project's name", async () => {
+  setup();
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("New project", { exact: true }).click();
+  await page.getByRole("combobox").fill("/workspace/project");
+  await expect.element(page.getByText(/^This is a folder path/)).toBeVisible();
+  expect(page.getByText(/^Creates /).elements()).toEqual([]);
+  await userEvent.keyboard("{Enter}");
+  // The folder step takes over with the path, and its own button adds or creates the folder.
+  await expect.element(page.getByRole("button", { name: /Add \(/ })).toBeVisible();
+  await expect.element(page.getByRole("combobox")).toHaveValue("/workspace/project");
+  expect(page.getByText(/^This is a folder path/).elements()).toEqual([]);
+});
+
 it("tells screen readers whether a new project will be published", async () => {
   setup(undefined, githubAvailable);
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);

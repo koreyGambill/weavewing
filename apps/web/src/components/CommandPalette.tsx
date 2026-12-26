@@ -1091,8 +1091,10 @@ function OpenCommandPaletteDialog(props: {
     }
   }
 
-  const startAddProjectBrowse = async (environmentId: EnvironmentId): Promise<void> => {
-    const initialQuery = getAddProjectInitialQueryForEnvironment(environmentId);
+  const startAddProjectBrowse = async (
+    environmentId: EnvironmentId,
+    initialQuery = getAddProjectInitialQueryForEnvironment(environmentId),
+  ): Promise<void> => {
     const initialBrowsePath = getBrowseDirectoryPath(initialQuery);
     const browseCwd = getBrowseCwdForEnvironment(environmentId);
     const view: CommandPaletteView = {
@@ -2878,6 +2880,9 @@ function OpenCommandPaletteDialog(props: {
     newProjectPublishKind,
   );
   const newProjectName = query.trim();
+  // A path as a name would become one long folder name, so it goes to the folder browser instead.
+  const newProjectNameIsPath =
+    newProjectFlow !== null && isFilesystemBrowseQuery(newProjectName, browseEnvironmentPlatform);
   const canSubmitNewProject =
     newProjectFlow !== null &&
     newProjectName.length > 0 &&
@@ -2886,6 +2891,11 @@ function OpenCommandPaletteDialog(props: {
 
   async function submitNewProject(): Promise<void> {
     if (newProjectFlow === null || !canSubmitNewProject || newProjectSubmittingRef.current) {
+      return;
+    }
+    if (newProjectNameIsPath) {
+      popView();
+      await startAddProjectBrowse(newProjectFlow.environmentId, newProjectName);
       return;
     }
     newProjectSubmittingRef.current = true;
@@ -3173,7 +3183,9 @@ function OpenCommandPaletteDialog(props: {
 
   const newProjectsRoot = newProjectFlow ? newProjectsRootFor(newProjectFlow.environmentId) : null;
   const newProjectPathPreview =
-    newProjectsRoot === null ? null : getNewProjectPathPreview(newProjectsRoot, newProjectName);
+    newProjectsRoot === null || newProjectNameIsPath
+      ? null
+      : getNewProjectPathPreview(newProjectsRoot, newProjectName);
   const newProjectPublishToggleValue = "new-project:publish";
   const showExistingProjectSources = (environmentId: EnvironmentId) => {
     const sourcesEnvironmentId = newProjectFlow?.sourcesEnvironmentId ?? null;
@@ -3727,14 +3739,20 @@ function OpenCommandPaletteDialog(props: {
       : canCreateProject
         ? `${submitActionLabel} (${addShortcutLabel})`
         : "This connection cannot add projects.";
+  const newProjectSubmitLabel = newProjectNameIsPath
+    ? "Open folder"
+    : isCreatingNewProject
+      ? "Creating"
+      : "Create";
+  const newProjectSubmitHint = `${newProjectNameIsPath ? "Open folder" : "Create"} (${createShortcutLabel})`;
   const inputAccessory =
     newProjectFlow !== null ? (
       <CommandPaletteSubmitButton
         id={submitButtonId}
-        label={isCreatingNewProject ? "Creating" : "Create"}
+        label={newProjectSubmitLabel}
         shortcutLabel={createShortcutLabel}
-        ariaLabel={`Create (${createShortcutLabel})`}
-        tooltip={`Create (${createShortcutLabel})`}
+        ariaLabel={newProjectSubmitHint}
+        tooltip={newProjectSubmitHint}
         disabled={!canSubmitNewProject}
         onSubmit={() => {
           void submitNewProject();
@@ -3919,6 +3937,11 @@ function OpenCommandPaletteDialog(props: {
       showBackHint={isSubmenu}
       value={query}
     >
+      {newProjectNameIsPath ? (
+        <p role="status" className="px-4 pt-3 text-muted-foreground text-sm">
+          This is a folder path, not a project name. Open the folder to use it as the project.
+        </p>
+      ) : null}
       {newProjectPathPreview !== null ? (
         <NewProjectSummary
           name={newProjectName}
