@@ -73,7 +73,7 @@ async function mountSearch(
   fixtures.use(
     answerRpc(WS_METHODS.librarySearch, (input: LibrarySearchInput) =>
       Effect.andThen(
-        Effect.yieldNow,
+        Effect.promise(() => Promise.resolve()),
         Effect.suspend(() => respond(input)),
       ),
     ),
