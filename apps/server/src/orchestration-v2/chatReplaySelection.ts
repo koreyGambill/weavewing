@@ -10,11 +10,13 @@ import {
 } from "@weave/contracts";
 import {
   estimateTextTokens,
+  historicalMessage,
   missingUserMessagesNote,
   quotedBody,
   type ShortenedText,
   shortenText,
 } from "@weave/provider-core/server/handoffBudget";
+import { quotedText } from "@weave/provider-core/server/quotedText";
 import {
   bringsUsersAnswer,
   isUnknownSender,
@@ -39,6 +41,10 @@ export interface ChatReplayMessage {
   readonly sender?: string;
   /** Set when the middle of a long message was left out of `text`. */
   readonly shortened?: ShortenedText;
+  /** `text` is a request by the agent that the user declined. */
+  readonly declined?: true;
+  /** What the user wrote when they declined the request in `text`. */
+  readonly note?: string;
 }
 
 /** Messages from the user that a replay leaves out, all of them before its first message. */
@@ -60,9 +66,11 @@ export function renderChatReplayMessages(
   messages: ReadonlyArray<ChatReplayMessage>,
   gap: ChatReplayGap = NO_GAP,
 ): string {
-  const lines = messages.map(({ role, at, text, sender, shortened }) => {
+  const lines = messages.map(({ role, at, text, sender, shortened, declined, note }) => {
     const time = DateTime.formatIso(at).slice(0, 16).replace("T", " ");
-    return `\n${sender ?? (role === "user" ? "User" : "Assistant")} ${time}: ${quotedBody(text, shortened)}`;
+    const label = sender ?? (role === "user" ? "User" : "Assistant");
+    const cut = declined && shortened !== undefined ? " (shortened here)" : "";
+    return `\n${label}${cut} ${time}: ${quotedBody(text, shortened)}${note === undefined ? "" : `\nThe user's note on that: ${quotedText(note)}`}`;
   });
   const note =
     gap.count === 0 ? "" : missingUserMessagesNote(gap.count, "earlier", gap.atLeast, gap.unknown);
@@ -200,8 +208,24 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
       answersQuestionCard: false,
     };
   }
+  if (item.type === "approval_request") {
+    const declined = historicalMessage(item, null);
+    if (declined === null) return null;
+    return {
+      message: {
+        ...said,
+        role: "user",
+        text: declined.text,
+        sender: "The user declined to let you",
+        declined: true,
+        ...(declined.declineNote === undefined ? {} : { note: declined.declineNote }),
+      },
+      answersQuestionCard: true,
+    };
+  }
   if (item.status === "cancelled" || item.status === "failed") return null;
   if (item.type !== "user_message" || item.textOmitted) return null;
+  if (item.declinedRequestId !== undefined) return null;
   if (bringsUsersAnswer(item.origin))
     return {
       message: { ...said, role: "user", text: item.text, sender: messageSender(item)! },

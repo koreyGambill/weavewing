@@ -489,7 +489,8 @@ export interface ProjectionTimelinePageOptions {
   readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
   readonly attachmentId?: string;
-  readonly view?: "messages" | "activity";
+  /** `replay` is `messages` with the requests the user declined. */
+  readonly view?: "messages" | "activity" | "replay";
   readonly limit: number;
 }
 export interface ProjectionTimelinePage {
@@ -6085,6 +6086,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           WHERE thread_id = ${threadId}
             AND (type IN ('user_message','assistant_message','command_execution','error',
               'run_interrupt_result','file_change','proposed_plan')
+              OR (type = 'approval_request'
+                AND json_extract(payload_json, '$.declinedByUser') = 1)
               OR (type = 'handoff'
                 AND json_extract(payload_json, '$.strategy') = 'checkpoint_summary'))
             AND ${runIds === undefined ? sql`1` : sql`run_id IN ${sql.in(runIds)}`}
@@ -9030,6 +9033,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const declinedRequest = sql`item.type = 'approval_request'
+      AND json_extract(item.payload_json, '$.declinedByUser') = 1`;
+    const inMessagesView = (view: ProjectionTimelinePageOptions["view"]) => {
+      const messages = sql`item.type IN ('user_message', 'assistant_message', 'proposed_plan')`;
+      return view === "replay" ? sql`(${messages} OR (${declinedRequest}))` : messages;
+    };
+
     /**
      * The rows `getTimelinePage` matches, cut after the first `limit + 1`, with their positions
      * in the full visible index. Reads only the rows from the start position to the page end.
@@ -9067,7 +9077,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       const candidates = (yield* local.read(
         messagesOnly
           ? sql`AND item.ordinal >= ${start}
-              AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`
+              AND ${inMessagesView(options.view)}`
           : sql`AND item.ordinal >= ${start}`,
         sql`LIMIT ${firstPosition - base + Math.min(options.limit, totalItems) + 1 + hiddenAfter}`,
       )).filter(local.isVisible);
@@ -9096,7 +9106,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           (!messagesOnly ||
             (yield* local.read(
               sql`AND item.ordinal < ${start}
-                AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`,
+                AND ${inMessagesView(options.view)}`,
               sql`LIMIT ${local.hidden.length + 1}`,
             )).some(local.isVisible)));
       return { matching, totalItems, hasEarlier };
@@ -9179,12 +9189,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         (row) => `${row.thread_id}:${row.turn_item_id}`,
                       ),
                     );
+              const declinedRequests = new Set(
+                options.view !== "replay"
+                  ? []
+                  : (yield* sql<{ thread_id: string; turn_item_id: string }>`
+          SELECT item.thread_id, item.turn_item_id
+          FROM orchestration_v2_projection_turn_items AS item
+          WHERE item.thread_id IN ${sql.in([...new Set(index.visible.map((row) => row.sourceThreadId))])}
+            AND ${declinedRequest}`).map((row) => `${row.thread_id}:${row.turn_item_id}`),
+              );
               const inView = index.visible
                 .map((row, position) => ({ ...row, position }))
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
-                      ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type)
+                      ["user_message", "assistant_message", "proposed_plan"].includes(
+                        row.item.type,
+                      ) ||
+                      declinedRequests.has(`${row.sourceThreadId}:${row.sourceItemId}`)
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(

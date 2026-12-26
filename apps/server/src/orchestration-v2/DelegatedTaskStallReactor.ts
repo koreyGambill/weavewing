@@ -27,6 +27,7 @@ import {
   type DelegatedTaskStall,
   isHelperActivity,
   isRunningRun,
+  stallText,
   taskLabel,
 } from "./delegatedTaskStall.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
@@ -211,11 +212,14 @@ const make = Effect.gen(function* () {
       return;
     const held = yield* heldGroupText(leadThreadId, task);
     const name = `Delegated task${taskLabel(task)}`;
-    const since = `${DateTime.formatIso(watch.since).slice(11, 16)} UTC`;
-    const text =
-      stall.type === "approval"
-        ? `${name} (taskId ${taskId}) has waited since ${since} for the user to let it ${watch.action}. The request is open in thread ${watch.threadId}. Only the user can answer it; you cannot. Until they do, do not carry out the same action yourself or through another helper. Tell the user it is waiting. The task continues on its own once they answer, and you get no message about the answer.${held}`
-        : `${name} (taskId ${taskId}) is still running, but nothing has happened in it since ${since}. The last thing recorded: ${watch.action}. It may be in a long command or stuck: read thread ${watch.threadId} with weave_thread_read before you decide to leave it or to stop it with task_cancel.${held}`;
+    const text = `${stallText({
+      name,
+      taskId,
+      type: stall.type,
+      threadId: watch.threadId,
+      action: watch.action,
+      since: `${DateTime.formatIso(watch.since).slice(11, 16)} UTC`,
+    })}${held}`;
     // Sending checks that the stall is still current, and so does the start of a queued message.
     yield* engine.dispatch({
       type: "message.dispatch",

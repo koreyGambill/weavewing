@@ -13805,6 +13805,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.decision === "discuss"
           ? ("cancelled" as const)
           : ("completed" as const);
+      const declinedByUser =
+        approvalTurnItem?.type === "approval_request" &&
+        command.byUser === true &&
+        (command.decision === "decline" || command.decision === "cancel");
       const replies: string[] = [];
       if (
         runtimeRequest.responseCapability.type === "message" &&
@@ -13942,6 +13946,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             messageId,
             inputIntent: "steer",
             text: command.feedback,
+            ...(declinedByUser ? { declinedRequestId: command.requestId } : {}),
             attachments: [],
             createdBy: "user",
             creationSource: "server",
@@ -14013,11 +14018,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
                 }
               : {}),
+            ...(declinedByUser
+              ? {
+                  declinedByUser,
+                  ...(command.feedback === undefined ? {} : { declineNote: command.feedback }),
+                }
+              : {}),
             status: resolvedNodeStatus,
             completedAt: now,
             updatedAt: now,
           },
         });
+      }
+      // Approving exactly what the user refused ends their refusal. When either request does not name
+      // its folder and arguments, or the approval covers a broader pattern, the refusal stays: a new
+      // agent then asks once more, which is safer than dropping a refusal that still holds.
+      if (
+        approvalTurnItem?.type === "approval_request" &&
+        approvalTurnItem.exactAction !== undefined &&
+        command.byUser === true &&
+        resolvedNodeStatus === "completed"
+      ) {
+        const { turnItems } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["turnItems"], {
+            turnItemTypes: ["approval_request"],
+          })
+          .pipe(mapDispatchError(command));
+        for (const item of turnItems) {
+          if (
+            item.type !== "approval_request" ||
+            item.declinedByUser !== true ||
+            item.requestKind !== approvalTurnItem.requestKind ||
+            item.exactAction !== approvalTurnItem.exactAction
+          )
+            continue;
+          yield* emitEvent({
+            type: "turn-item.updated",
+            threadId: command.threadId,
+            ...(item.runId === null ? {} : { runId: item.runId }),
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            occurredAt: now,
+            payload: { ...item, declinedByUser: false, updatedAt: now },
+          });
+        }
       }
       if (runtimeRequest.responseCapability.type === "message") {
         if (resolvedNodeStatus === "cancelled") return;

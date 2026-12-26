@@ -1665,6 +1665,8 @@ export const OrchestrationV2HistoricalMessage = Schema.Struct({
   shortened: Schema.optional(Schema.Struct({ at: Schema.Number, chars: Schema.Number })),
   /** How many later messages from the user a handoff left out right after this one. */
   missingUserMessagesAfter: Schema.optional(Schema.Number),
+  /** What the user wrote when they declined this request. */
+  declineNote: Schema.optional(Schema.String),
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),
@@ -2374,6 +2376,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    /** The request this is the `declineNote` of. Histories show the note there, with its request. */
+    declinedRequestId: Schema.optional(RuntimeRequestId),
     /** Same as the text of message `messageId`. */
     textOmitted: DedupedBodyMarker,
     context: Schema.optional(OrchestrationMessageContext),
@@ -2467,6 +2471,18 @@ export const OrchestrationV2TurnItem = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    /**
+     * Equal for two requests only when they run the same command, argument for argument, in the same
+     * folder. Absent when the provider does not say both; `prompt` alone can look the same for two.
+     */
+    exactAction: Schema.optional(Schema.String),
+    /**
+     * The user refused it on its card, which a request that merely ended does not say. Cleared when
+     * they approve the same `exactAction` later.
+     */
+    declinedByUser: Schema.optional(Schema.Boolean),
+    /** What the user wrote when they refused it. */
+    declineNote: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3380,6 +3396,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    declinedRequestId: Schema.optional(RuntimeRequestId),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
@@ -3470,6 +3487,9 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     fullAccessOverride: Schema.optional(ProviderApprovalFullAccessOverride),
     appName: Schema.optional(Schema.String),
     options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+    exactAction: Schema.optional(Schema.String),
+    declinedByUser: Schema.optional(Schema.Boolean),
+    declineNote: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4380,6 +4400,8 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    /** Set by the server for an answer from the user's client; a value sent here is replaced. */
+    byUser: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
