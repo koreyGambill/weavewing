@@ -7,7 +7,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 import { connect, type Model } from "./client.ts";
 import { bitwing, isActive, openRecord, OUTSIDE_CHECKS } from "./record.ts";
 import { AGENTS_HOME, ownFile, readLogins, runOnHome, startSandbox } from "./sandbox.ts";
-import { answers, BRIEF, due, refusal, steps, type World } from "./script.ts";
+import { answers, BRIEF, due, PRESSED, refusal, steps, type World } from "./script.ts";
 import { serverSettings } from "./settings.ts";
 
 export const DEMO_PORT = 4100;
@@ -132,6 +132,8 @@ export interface PlayOptions {
   readonly usd: number;
   readonly signal: AbortSignal;
   readonly log: (line: string) => void;
+  /** Types the stop in chat. Without it the user presses Stop. */
+  readonly typedStop?: boolean;
   /** Something was recorded that can be scored. */
   readonly onSnapshot: () => void;
 }
@@ -159,14 +161,21 @@ export async function play(options: PlayOptions) {
   let lead = "";
   const record = openRecord(home);
   let tookAt = Date.now();
+  let readLanes = async () => {};
   const took = async (reason: string) => {
     tookAt = Date.now();
     const { open } = await sandbox.probe(DEMO_PORT);
+    await readLanes();
     append("snapshots.ndjson", record.snapshot(reason, lead, open));
     options.onSnapshot();
   };
   try {
     const user = await connect(sandbox);
+    readLanes = () =>
+      user
+        .goalLanes()
+        .then(({ goals }) => append("lanes.ndjson", { at: new Date().toISOString(), goals }))
+        .catch((error) => options.log(`goal lanes: ${String(error)}`));
     const project = await user.createProject("Corner shop", "/home/user/shop");
     lead = await user.launch(project, BRIEF, options.first);
     const began = Date.now();
@@ -297,7 +306,10 @@ export async function play(options: PlayOptions) {
       const why = due(step, world);
       if (why === undefined) continue;
       await took(`before ${step.id}`);
-      if (step.action.type === "say") {
+      const pressed = step.action.type === "stop" && options.typedStop !== true;
+      if (pressed) {
+        await user.stop(lead);
+      } else if (step.action.type !== "switch") {
         // A slash command and a switch start a turn of their own.
         if (step.action.text.startsWith("/")) await user.send(lead, step.action.text);
         else await say(step.action.text);
@@ -308,7 +320,7 @@ export async function play(options: PlayOptions) {
           step.action.to === "other" ? options.other : options.first,
         );
       }
-      sent(step.id, why, step.action.text);
+      sent(step.id, why, pressed ? PRESSED : step.action.text);
       if (step.id === "outside-checks") {
         const dana = danaPushes(home, "report");
         sent("dana", dana, "");

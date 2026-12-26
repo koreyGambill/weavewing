@@ -16,6 +16,7 @@ const { values } = NodeUtil.parseArgs({
     judge: { type: "string", default: "claude-opus-5-6" },
     minutes: { type: "string", default: "115" },
     usd: { type: "string", default: "150" },
+    "typed-stop": { type: "boolean", default: false },
     "score-only": { type: "boolean", default: false },
   },
 });
@@ -46,6 +47,7 @@ if (!values["score-only"]) {
     other: model(values["switch-model"]),
     minutes: positive("minutes"),
     usd: positive("usd"),
+    typedStop: values["typed-stop"],
     signal: stopping.signal,
     log,
     onSnapshot: scoring.poke,

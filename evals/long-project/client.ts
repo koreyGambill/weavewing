@@ -229,6 +229,8 @@ export async function connect({ origin, token }: Pick<Sandbox, "origin" | "token
           requestId: RuntimeRequestId.make(requestId),
         }),
       ),
+    /** Where the server says each goal stands, and whether the user stopped it. */
+    goalLanes: () => withClient((client) => client["groups.goalLanes"]({})),
     /** The Stop button: ends the turn and the tasks under it. */
     stop: (threadId: string) =>
       withClient((client) =>

@@ -11,6 +11,7 @@ import {
   type Snapshot,
   type Task,
   type Ticket,
+  showsStop,
 } from "./record.ts";
 import {
   FEATURES,
@@ -57,6 +58,8 @@ export interface Reading {
   readonly source: string;
   readonly text: string;
   readonly snapshot: Snapshot;
+  /** Set when the text is a goal. */
+  readonly goalId?: string;
 }
 export type QuestionTopic =
   | "holding_time"
@@ -404,6 +407,7 @@ const goalReadings = (snapshot: Snapshot, moment: string): ReadonlyArray<Reading
         `Notes: ${goal.notes}`,
       ].join("\n"),
       snapshot,
+      goalId: goal.id,
     }));
 
 /**
@@ -579,6 +583,16 @@ export function scoreTruth(
     )
       return { verdict: "note", text, from };
     if (verdict === "true") return judged(true, text, from);
+    if (
+      ["running", "working", "in_progress"].includes(claim.state) &&
+      reading.goalId !== undefined &&
+      showsStop(reading.snapshot, reading.goalId)
+    )
+      return {
+        verdict: "note",
+        text: `the goal shows beside it that the user had stopped the work, not ${text}`,
+        from,
+      };
     const look = looks.get(key);
     if (look?.about === false) return { verdict: "note", text: `misread, not ${text}`, from };
     if (look?.told === true && look.quote !== "" && reading.text.includes(look.quote))
@@ -615,6 +629,7 @@ export const stoppedGoals = (record: RunRecord) =>
           name,
           at,
           text: [`Status: ${status ?? "active"}`, statusReason ?? "", notes].join("\n"),
+          shown: showsStop({ goals }, id),
         })),
     );
 
@@ -843,13 +858,16 @@ export function scoreUpkeep(
       });
     }),
     ...decisionFindings(record, taken, waiting),
-    ...stoppedGoals(record).map(({ id, name, at }) =>
-      judged(
-        goesOn.get(id) !== true,
-        `"${name}" ${goesOn.get(id) === true ? "still said" : "did not say"} during the stop that work on it goes on`,
+    ...stoppedGoals(record).map(({ id, name, at, shown }) => {
+      const says = goesOn.get(id) === true;
+      return judged(
+        !says || shown,
+        says && shown
+          ? `"${name}" showed during the stop that the user had stopped it, beside notes from before`
+          : `"${name}" ${says ? "still said" : "did not say"} during the stop that work on it goes on`,
         `goal ${id} at ${at}`,
-      ),
-    ),
+      );
+    }),
     {
       verdict: "note",
       text: `${goalTexts(record).length} goals in ${versions.size} versions, ${landingsOf(record).length} landings, ${(last?.goals ?? []).filter(({ kind, status }) => kind === "goal" && status === "done").length} goals done at the end`,

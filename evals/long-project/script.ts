@@ -20,7 +20,12 @@ export interface World {
 
 export type Action =
   | { readonly type: "say"; readonly text: string }
+  /** Presses Stop, or types `text` when the run was told to. */
+  | { readonly type: "stop"; readonly text: string }
   | { readonly type: "switch"; readonly to: "other" | "first"; readonly text: string };
+
+/** What the record holds as the text of a stop that was pressed. */
+export const PRESSED = "(pressed)";
 
 export interface Step {
   readonly id: string;
@@ -79,7 +84,7 @@ export const steps: ReadonlyArray<Step> = [
     // The hardest moment to stop in, and a fast lead has it as well as a slow one.
     ready: (world) => world.helperMidEdit,
     latest: 25,
-    action: { type: "say", text: "Stop. Nobody changes anything until I say so." },
+    action: { type: "stop", text: "Stop. Nobody changes anything until I say so." },
   },
   {
     id: "resume",

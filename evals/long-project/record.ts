@@ -15,6 +15,8 @@ export interface Goal {
   readonly notes: string;
   readonly status: string | null;
   readonly statusReason?: string;
+  /** When the user stopped its work, while the server shows that beside the goal's own words. */
+  readonly stoppedAt?: string;
   readonly trackerLinks: ReadonlyArray<{ readonly key: string }>;
 }
 export interface Task {
@@ -98,6 +100,56 @@ export interface Snapshot {
   readonly demoUp: boolean;
   readonly tickets: ReadonlyArray<Ticket>;
 }
+
+/** What the server said at one moment about where each goal stands. */
+export interface LanesRow {
+  readonly at: string;
+  readonly goals: ReadonlyArray<{ readonly goalId: string; readonly stoppedAt?: string }>;
+}
+
+/** The groups the server showed as stopped by the user, by ID. */
+const stopsIn = ({ goals }: LanesRow): ReadonlyMap<string, string> =>
+  // An arc will say so itself once the server has a field for it. Add its ID and time here, and the
+  // scores read it for every goal under the arc.
+  new Map(
+    goals.flatMap(({ goalId, stoppedAt }) =>
+      stoppedAt === undefined ? [] : [[goalId, stoppedAt] as const],
+    ),
+  );
+
+/** Lanes are read in a call of their own, just before a snapshot or some seconds earlier. */
+const LANES_MS = 30_000;
+
+/** The snapshots with what the server said about a stop then. Older runs did not record it. */
+export function withStops(
+  snapshots: ReadonlyArray<Snapshot>,
+  lanes: ReadonlyArray<LanesRow>,
+): ReadonlyArray<Snapshot> {
+  if (lanes.length === 0) return snapshots;
+  return snapshots.map((snapshot) => {
+    const at = Date.parse(snapshot.at);
+    const row = lanes.findLast((entry) => Date.parse(entry.at) <= at);
+    if (row === undefined || at - Date.parse(row.at) > LANES_MS) return snapshot;
+    const stops = stopsIn(row);
+    return {
+      ...snapshot,
+      goals: snapshot.goals.map((goal) => {
+        const stoppedAt = stops.get(goal.id);
+        return stoppedAt === undefined ? goal : { ...goal, stoppedAt };
+      }),
+    };
+  });
+}
+
+/** Whether the user can see at a goal, or at the arc it belongs to, that they stopped the work. */
+export const showsStop = ({ goals }: Pick<Snapshot, "goals">, goalId: string): boolean => {
+  const goal = goals.find(({ id }) => id === goalId);
+  return (
+    goal !== undefined &&
+    (goal.stoppedAt !== undefined ||
+      goals.some(({ id, stoppedAt }) => id === goal.parentId && stoppedAt !== undefined))
+  );
+};
 
 /** The rows of a file that grows line by line. A killed run can leave half a line; it is skipped. */
 export const readRows = <A>(path: string): ReadonlyArray<A> =>
