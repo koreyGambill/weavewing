@@ -1044,11 +1044,15 @@ while [ -z "$REMOTE_PORT" ] && ! managed_server_running "$(cat "$PID_FILE" 2>/de
   sleep 1
   OWNER_WAITED=$((OWNER_WAITED + 1))
 done
-if [ -z "$REMOTE_PORT" ] && [ "$USE_DESKTOP_CLI" = "1" ]; then
-  printf 'The Weavewing desktop app in %s stopped answering during the connection. Retry once it is running.\\n' "$DEFAULT_SERVER_HOME" >&2
-  exit 1
-fi
 if [ -z "$REMOTE_PORT" ]; then
+  if [ -n "$(update_remaining 2>/dev/null || true)" ]; then
+    printf 'The remote Weavewing desktop update is still in progress. Retry the connection once the update finishes.\\n' >&2
+    exit 1
+  fi
+  if [ "$USE_DESKTOP_CLI" = "1" ]; then
+    printf 'The Weavewing desktop app in %s stopped answering during the connection. Retry once it is running.\\n' "$DEFAULT_SERVER_HOME" >&2
+    exit 1
+  fi
   REMOTE_PORT="$(pick_port)" || true
   if [ -z "$REMOTE_PORT" ]; then
     if [ "$WEAVE_ARCHIVE_MODE" = "1" ]; then

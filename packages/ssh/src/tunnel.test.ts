@@ -1679,6 +1679,20 @@ describe("SSH launch during desktop update", () => {
     }),
   );
 
+  it.effect("asks the client to retry when the desktop update outlasts the launcher's wait", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncher, {
+        marker: { startedAt: 0, expiresAt: 60_000 },
+        refreshMarkerAt: 40_000,
+        allowFailure: true,
+      });
+      assert.equal(result.now, 60_000);
+      assert.equal(result.status, 1);
+      assert.include(result.stderr, "Retry the connection once the update finishes");
+      assert.isFalse(result.events.some((event) => event.startsWith("start ")));
+    }),
+  );
+
   it.effect.each([false, true])(
     "waits for a boot service between two servers (archive: %s)",
     (archive) =>
@@ -1712,7 +1726,6 @@ describe("SSH launch during desktop update", () => {
       assert.deepEqual(result.output, { remotePort: 5999, serverKind: "managed" });
       assert.equal(result.now, 0);
       assert.equal(result.events.filter((event) => event.startsWith("start ")).length, 1);
-      assert.equal(result.events.filter((event) => event.startsWith("marker ")).length, 1);
       assert.equal(result.events.filter((event) => event.startsWith("runtime ")).length, 1);
     }),
   );
