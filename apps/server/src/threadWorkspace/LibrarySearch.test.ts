@@ -468,7 +468,7 @@ describe("LibrarySearch", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* addThread("alpha");
-      // One old match under 45,000 newer mentions, of which a request looks at 5,000.
+      // One old match under 45,000 newer mentions, of which a request looks at 2,000.
       yield* addMention("alpha", "file", "src/rare-old.ts", 1);
       yield* sql`
         WITH RECURSIVE counter(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM counter WHERE n < 45000)
@@ -483,7 +483,7 @@ describe("LibrarySearch", () => {
       yield* addPage(`alpha-${uuid(2)}-html`, "<h1>Rare page, old</h1>", 3);
       const pages = yield* pagesOf({ query: "rare" });
       const found = pages.map(({ entries }) => entries.map(({ title }) => title));
-      assert.equal(found.length, 10);
+      assert.equal(found.length, 23);
       assert.deepEqual(found[0], ["src/rare-new.ts", "Rare page, new"]);
       assert.deepEqual(found.slice(1, -1).flat(), []);
       assert.deepEqual(found.at(-1), ["Rare page, old", "src/rare-old.ts"]);

@@ -63,11 +63,21 @@ const answer = (input: LibrarySearchInput): LibrarySearchResult =>
         looking: false,
       };
 
-async function mountSearch(respond: (input: LibrarySearchInput) => unknown) {
+async function mountSearch(
+  respond: (input: LibrarySearchInput) => Effect.Effect<LibrarySearchResult>,
+) {
   await using fixtures = new AsyncDisposableStack();
   resetLibrarySearchForTests();
   fixtures.defer(resetLibrarySearchForTests);
-  fixtures.use(answerRpc(WS_METHODS.librarySearch, respond as (input: never) => unknown));
+  // Never within the call, as over a connection: an answer already there is asked for again.
+  fixtures.use(
+    answerRpc(WS_METHODS.librarySearch, (input: LibrarySearchInput) =>
+      Effect.andThen(
+        Effect.yieldNow,
+        Effect.suspend(() => respond(input)),
+      ),
+    ),
+  );
   fixtures.use(
     answerRpc(WS_METHODS.threadWorkspaceGet, (input: { readonly threadId: ThreadId }) =>
       Effect.succeed({
@@ -181,11 +191,14 @@ it("shows what is there at once and says when the server found something newer",
 
 it("goes on through empty pages until it finds something, and stops when replaced or closed", async () => {
   const asked: Array<string | undefined> = [];
+  let started = 0;
   let stopped = 0;
   const { panel, results, field, fixtures } = await mountSearch((input) => {
     if (input.query === undefined) return Effect.succeed(answer(input));
-    if (input.query === "endless")
+    if (input.query === "endless") {
+      started += 1;
       return Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => (stopped += 1))));
+    }
     asked.push(input.cursor);
     const n = Number(input.cursor ?? 0);
     return Effect.succeed({
@@ -201,14 +214,14 @@ it("goes on through empty pages until it finds something, and stops when replace
   expect(asked).toEqual([undefined, "1", "2", "3"]);
 
   await userEvent.fill(field, "endless");
-  await expect.element(results).toHaveAttribute("aria-busy", "true");
+  await vi.waitFor(() => expect(started).toBe(1));
   await userEvent.fill(field, "rare");
   await vi.waitFor(() => expect(stopped).toBe(1));
   // The same words again are a search of their own.
   await expect.element(results).not.toHaveAttribute("aria-busy");
 
   await userEvent.fill(field, "endless");
-  await expect.element(results).toHaveAttribute("aria-busy", "true");
+  await vi.waitFor(() => expect(started).toBe(2));
   await userEvent.click(panel.getByRole("tab", { name: "Links", exact: true }).first());
   await vi.waitFor(() => expect(stopped).toBe(2));
 });

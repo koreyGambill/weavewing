@@ -37,7 +37,7 @@ const LOOKUP_ROWS = 500;
 /** Mentions one request looks back over, matching or not, so it never holds a reader for long. */
 export const MentionsPerRequest = Context.Reference(
   "weave/threadWorkspace/LibrarySearch/MentionsPerRequest",
-  { defaultValue: () => 5_000 },
+  { defaultValue: () => 2_000 },
 );
 /** Matching mentions looked up per request at most. */
 const MATCH_ROWS = 1_000;
