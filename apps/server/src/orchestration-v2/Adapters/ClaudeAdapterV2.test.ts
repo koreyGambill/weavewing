@@ -9017,7 +9017,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },
-            { decision: "acceptForSession", label: "Always allow this session" },
+            {
+              decision: "acceptForSession",
+              label: "Always allow this session",
+              allows: "Allows this app to ask for exactly this again without asking you.",
+              lasts:
+                "Lasts until the agent's process ends, for example after a restart or about 30 minutes without activity.",
+            },
             { decision: "accept", label: "Approve" },
           ],
         });
