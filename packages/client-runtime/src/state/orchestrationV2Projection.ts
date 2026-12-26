@@ -13,7 +13,7 @@ import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
+  OrchestrationV2ClientThreadProjection,
   OrchestrationV2TurnItem,
 } from "@weave/contracts";
 import {
@@ -73,7 +73,7 @@ function upsertEntity<T extends { readonly id: unknown }>(
 }
 
 // A deduped item repeats a record the stream just sent, so search newest first.
-function latestBodies(projection: OrchestrationV2ThreadProjection): DedupedBodySource {
+function latestBodies(projection: OrchestrationV2ClientThreadProjection): DedupedBodySource {
   return {
     messageText: (id) => projection.messages.findLast((message) => message.id === id)?.text,
     checkpointFiles: (id) =>
@@ -83,22 +83,22 @@ function latestBodies(projection: OrchestrationV2ThreadProjection): DedupedBodyS
 }
 
 function removeVisibleItem(
-  rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
+  rows: OrchestrationV2ClientThreadProjection["visibleTurnItems"],
   sourceItemId: OrchestrationV2TurnItem["id"],
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+): OrchestrationV2ClientThreadProjection["visibleTurnItems"] {
   const index = rows.findIndex((row) => row.sourceItemId === sourceItemId);
   if (index === -1) return rows;
   return renumberVisibleItems([...rows.slice(0, index), ...rows.slice(index + 1)]);
 }
 
 function renumberVisibleItems(
-  rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+  rows: OrchestrationV2ClientThreadProjection["visibleTurnItems"],
+): OrchestrationV2ClientThreadProjection["visibleTurnItems"] {
   return rows.map((row, position) => (row.position === position ? row : { ...row, position }));
 }
 
 function shouldShowLocalTurnItem(
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
   item: OrchestrationV2TurnItem,
 ): boolean {
   return isOrchestrationV2TurnItemVisible({
@@ -110,8 +110,8 @@ function shouldShowLocalTurnItem(
 }
 
 function activeVisibleTurnItems(
-  projection: OrchestrationV2ThreadProjection,
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+  projection: OrchestrationV2ClientThreadProjection,
+): OrchestrationV2ClientThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
   const isVisible = createOrchestrationV2TurnItemVisibility({
     runs: projection.runs,
@@ -132,7 +132,7 @@ function activeVisibleTurnItems(
 }
 
 function oldestLocalTurnOrdinal(
-  rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
+  rows: OrchestrationV2ClientThreadProjection["visibleTurnItems"],
 ): number | null {
   let oldest: number | null = null;
   for (const row of rows) {
@@ -153,7 +153,7 @@ const UNFINISHED_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new S
 ]);
 
 function shouldDropMissingPartialTurnItem(
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
   item: OrchestrationV2TurnItem,
   latestLocalTurnOrdinal: number | null | undefined,
 ): boolean {
@@ -186,7 +186,7 @@ function shouldDropMissingPartialTurnItem(
 }
 
 function isBelowPartialWindow(
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
   item: OrchestrationV2TurnItem,
   latestLocalTurnOrdinal: number | null | undefined,
 ): boolean {
@@ -202,11 +202,11 @@ function isBelowPartialWindow(
 }
 
 function upsertVisibleTurnItem(
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
   item: OrchestrationV2TurnItem,
   partialTimeline: boolean,
   latestLocalTurnOrdinal: number | null | undefined,
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+): OrchestrationV2ClientThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
   // Streamed updates land on the newest rows. Item ids are unique, so the
   // search can start there.
@@ -272,9 +272,9 @@ function upsertVisibleTurnItem(
 // `turnItems` were loaded or streamed, so they skip the partial-window check;
 // items never received stay absent.
 function restoreQueuedUserItems(
-  projection: OrchestrationV2ThreadProjection,
+  projection: OrchestrationV2ClientThreadProjection,
   runId: OrchestrationV2Run["id"],
-): OrchestrationV2ThreadProjection["visibleTurnItems"] {
+): OrchestrationV2ClientThreadProjection["visibleTurnItems"] {
   let visibleTurnItems = projection.visibleTurnItems;
   for (const item of projection.turnItems) {
     if (item.runId !== runId || item.type !== "user_message" || item.inputIntent !== "queued_turn")
@@ -291,10 +291,10 @@ function restoreQueuedUserItems(
 }
 
 export function applyOrchestrationV2ProjectionEvent(
-  projection: OrchestrationV2ThreadProjection | null,
+  projection: OrchestrationV2ClientThreadProjection | null,
   event: OrchestrationV2DomainEvent,
   options?: ApplyOrchestrationV2ProjectionEventOptions,
-): OrchestrationV2ThreadProjection | null {
+): OrchestrationV2ClientThreadProjection | null {
   if (projection === null || event.threadId !== projection.thread.id) return projection;
 
   const partialTimeline = options?.partialTimeline === true;
@@ -341,7 +341,12 @@ export function applyOrchestrationV2ProjectionEvent(
       };
     case "run.created":
     case "run.updated": {
-      const next = { ...base, runs: upsertEntity(base.runs, event.payload) };
+      const { inputMessageIds } = base.runs.find((run) => run.id === event.payload.id) ?? {};
+      const run =
+        event.payload.inputMessageIds === undefined && inputMessageIds !== undefined
+          ? { ...event.payload, inputMessageIds }
+          : event.payload;
+      const next = { ...base, runs: upsertEntity(base.runs, run) };
       const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
       const wasQueued = base.runs.some(
         (run) => run.id === event.payload.id && run.status === "queued",

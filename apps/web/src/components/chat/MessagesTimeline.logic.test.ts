@@ -32,6 +32,7 @@ import {
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
   matchVisibleAnswerPassages,
+  awaitingApprovalLabel,
   liveWorkEntryLabel,
   deriveMessagesTimelineRowsWithState,
   isTimelineMinimapTurnVisible,
@@ -389,6 +390,85 @@ describe("deriveMessagesTimelineRows", () => {
       toolSource: { key: "computer-use", kind: "computer" },
     });
   });
+
+  it.each([
+    { pending: ["call-1"], label: "Waiting to run node", awaitingApproval: true },
+    { pending: ["call-1", "call-2"], label: "Waiting to run git", awaitingApproval: true },
+    { pending: ["call-2"], label: "Running node", awaitingApproval: undefined },
+    { pending: [], label: "Running git", awaitingApproval: undefined },
+  ])(
+    "says what waits for approval while $pending is open",
+    ({ pending, label, awaitingApproval }) => {
+      const fixture = makeStreamingTimelineFixture();
+      const source = fixture.visibleTurnItems[0]!;
+      const calls = [
+        { callId: "call-1", input: "node --version" },
+        ...(pending.length === 1 && pending[0] === "call-1"
+          ? []
+          : [{ callId: "call-2", input: "git status" }]),
+      ];
+      const { ordinal, title, startedAt, completedAt, updatedAt } = source.item;
+      const common = (id: string, callId: string) => ({
+        ordinal,
+        title,
+        startedAt,
+        completedAt,
+        updatedAt,
+        id: TurnItemId.make(id),
+        threadId: fixture.threadId,
+        runId: fixture.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          nativeId: callId,
+          strength: "strong" as const,
+        },
+        parentItemId: null,
+      });
+      const items: OrchestrationV2ProjectedTurnItem["item"][] = [
+        ...calls.map(({ callId, input }) => ({
+          ...common(`command-${callId}`, callId),
+          status: "running" as const,
+          type: "command_execution" as const,
+          input,
+        })),
+        ...pending.map((callId) => ({
+          ...common(`approval-${callId}`, callId),
+          status: "waiting" as const,
+          type: "approval_request" as const,
+          requestId: RuntimeRequestId.make(callId),
+          requestKind: "command" as const,
+        })),
+      ];
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: items.map((item, position) => ({
+            ...source,
+            item,
+            position,
+            sourceItemId: item.id,
+          })),
+          optimisticMessages: [],
+        }),
+        pendingApprovalRequestIds: new Set(pending.map((id) => RuntimeRequestId.make(id))),
+        isWorking: true,
+        runningRunId: fixture.runId,
+        activeTurnStartedAt: fixture.time(0),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      const live = rows.find((row) => row.kind === "work-live");
+      expect(live?.awaitingApproval).toBe(awaitingApproval);
+      expect(
+        live &&
+          (live.awaitingApproval
+            ? awaitingApprovalLabel(live.entry)
+            : liveWorkEntryLabel(live.entry, undefined, live.active)),
+      ).toBe(label);
+    },
+  );
 
   it.each(["waiting", "completed"] as const)(
     "groups approval and user-input requests with commands without expanding them when %s",

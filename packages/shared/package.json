@@ -359,6 +359,10 @@
       "types": "./src/threadLinks.ts",
       "import": "./src/threadLinks.ts"
     },
+    "./agentFileName": {
+      "types": "./src/agentFileName.ts",
+      "import": "./src/agentFileName.ts"
+    },
     "./composerContextReferences": {
       "types": "./src/composerContextReferences.ts",
       "import": "./src/composerContextReferences.ts"
@@ -438,6 +442,10 @@
     "./httpReadiness": {
       "types": "./src/httpReadiness.ts",
       "import": "./src/httpReadiness.ts"
+    },
+    "./groupChanges": {
+      "types": "./src/groupChanges.ts",
+      "import": "./src/groupChanges.ts"
     },
     "./devHome": {
       "types": "./src/devHome.ts",

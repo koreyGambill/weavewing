@@ -7,9 +7,14 @@ const status = (connection: EnvironmentConnectionPresentation, enabled = true) =
   savedBackendStatus({ entry: { enabled }, connection });
 
 describe("savedBackendStatus", () => {
-  it("offers pairing again only for an expired session", () => {
+  it("offers pairing again only for an expired session or removed access", () => {
     expect(status({ phase: "session-expired", error: "expired", traceId: "trace-1" })).toEqual({
       text: "Session expired",
+      tone: "error",
+      pairAgain: true,
+    });
+    expect(status({ phase: "access-removed", error: "removed", traceId: null })).toEqual({
+      text: "Access removed",
       tone: "error",
       pairAgain: true,
     });

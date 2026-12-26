@@ -3,6 +3,7 @@ import type {
   GoalEarlierFinding,
   GoalPhase,
   GoalPhaseKind,
+  GoalPlannedPhase,
   ScopedThreadRef,
   GroupId,
 } from "@weave/contracts";
@@ -851,15 +852,41 @@ function Phase({
   );
 }
 
+const PLANNED_BY = { fresh_agent: "by a fresh agent", other_model: "by another model" } as const;
+
+/** What is intended, in one quiet line without symbols, colours or times, which only real phases have. */
+function PlannedPhases({
+  planned,
+  goalDone,
+}: {
+  planned: readonly GoalPlannedPhase[];
+  goalDone: boolean;
+}) {
+  return (
+    <p className="text-muted-foreground wrap-anywhere">
+      {goalDone ? "Planned, but no result was recorded: " : "Planned: "}
+      {planned.map(({ name, by }, index) => (
+        <span key={name}>
+          {index > 0 && ", then "}
+          {name}
+          {by && <span className="text-xs"> ({PLANNED_BY[by]})</span>}
+        </span>
+      ))}
+    </p>
+  );
+}
+
 /** A goal's phases, newest first, each opening in place. */
 export function GoalPhaseList({
   phases,
+  planned,
   next,
   goalDone,
   environmentId,
   goalId,
 }: {
   phases: readonly GoalPhase[];
+  planned: readonly GoalPlannedPhase[];
   next: string | null;
   goalDone: boolean;
   environmentId: EnvironmentId;
@@ -875,7 +902,7 @@ export function GoalPhaseList({
   }
   return (
     <ol ref={list} aria-label="Phases">
-      {next && (
+      {(next || planned.length > 0) && (
         <li className="relative pb-1.5 ps-8.5 @min-[33rem]/goal:ps-9.5">
           {phases.length > 0 && (
             <span aria-hidden className="absolute start-3 top-7.5 -bottom-1 w-0.5 bg-border" />
@@ -884,7 +911,10 @@ export function GoalPhaseList({
             aria-hidden
             className="absolute start-0 top-0.75 size-6.5 rounded-full border-2 border-dashed border-border"
           />
-          <p className="px-2 pt-1.25 pb-2 text-muted-foreground wrap-anywhere">Next: {next}</p>
+          <div className="space-y-1 px-2 pt-1.25 pb-2">
+            {next && <p className="text-muted-foreground wrap-anywhere">Next: {next}</p>}
+            {planned.length > 0 && <PlannedPhases {...{ planned, goalDone }} />}
+          </div>
         </li>
       )}
       {phases.map((phase, index) => {

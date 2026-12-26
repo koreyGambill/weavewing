@@ -68,7 +68,7 @@ const WEBHOOK_DELIVERY_LABELS: Readonly<Record<string, string>> = {
   coalesced: "Coalesced",
   filtered: "Filtered",
   rejected_signature: "Bad signature",
-  disabled: "Task paused",
+  disabled: "Automation paused",
   rate_limited: "Rate limited",
   expired: "Too old",
 };

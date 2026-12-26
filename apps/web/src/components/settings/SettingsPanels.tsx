@@ -2271,7 +2271,7 @@ export function ThreadsSettingsPanel() {
           serverScoped
           settingKeys={["incomingCardSummaries"]}
           {...searchableSetting("incoming-card-summaries")}
-          description="The receiving thread's model writes one line for long messages from other threads, delegated tasks and scheduled tasks, up to 100 a day. Off shows each message's first line."
+          description="The receiving thread's model writes one line for long messages from other threads, delegated tasks and automations, up to 100 a day. Off shows each message's first line."
           status={summariesStatus}
           resetAction={
             settings.incomingCardSummaries !== DEFAULT_UNIFIED_SETTINGS.incomingCardSummaries ? (

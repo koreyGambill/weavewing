@@ -118,6 +118,16 @@ describe("presentConnectionDiagnosis", () => {
     ]);
     expect(diagnosis?.facts).toContainEqual(["Cause", "session-expired"]);
 
+    const removed = new ConnectionBlockedError({
+      reason: "access-removed",
+      detail: "This device's access was removed. Pair it again with a new code.",
+      hop: "server",
+    });
+    expect(diagnose(backoff(removed))).toMatchObject({
+      headline: "This device's access to Mac mini was removed",
+      steps: diagnosis?.steps,
+    });
+
     const unlocated = new ConnectionBlockedError({
       reason: "session-expired",
       detail: "This device's session expired. Pair this device again.",

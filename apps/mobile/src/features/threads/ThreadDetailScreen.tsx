@@ -264,6 +264,7 @@ import { CollaborationShortcuts } from "./waiting/CollaborationShortcuts";
 import { ThreadWaitingStrip } from "./waiting/ThreadWaitingStrip";
 import { ThreadOverrideReceipts } from "./instructions/OverrideReceipts";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
+import { usePairAgain } from "../connection/usePairAgain";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { canCompactThreadContext, compactThreadContext } from "./manual-compaction";
@@ -869,12 +870,14 @@ function ThreadDetailBody(
           Dialog.alert("Pi", props.extensionStatuses?.map((status) => status.text).join("\n\n")),
       }
     : null;
+  const pairAgain = usePairAgain(props.environmentId);
   const floatingStatus = ((): FloatingWorkingStatus | null => {
     const connectionStatus = connectionFloatingStatus({
       connectionError: connectionRetrying ? retryConnectionError : props.connectionError,
       connectionState: props.connectionStateLabel,
       environmentLabel: props.environmentLabel,
       onReconnect: props.onReconnectEnvironment,
+      onPairAgain: pairAgain,
     });
     if (connectionStatus !== null && !props.draftMode) {
       return connectionStatus;

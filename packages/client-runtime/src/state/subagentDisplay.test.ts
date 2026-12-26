@@ -1,6 +1,24 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { subagentCardDetail, subagentDetailPreview } from "./subagentDisplay.js";
+import { ThreadId } from "@weave/contracts";
+
+import {
+  subagentCardDetail,
+  subagentDetailPreview,
+  summarizeSubagents,
+} from "./subagentDisplay.js";
+
+it("counts subagents that wait for an answer apart from working ones", () => {
+  const member = (id: string, status: "running" | "completed") => ({
+    status,
+    item: { childThreadId: ThreadId.make(id) },
+  });
+  const members = [member("a", "running"), member("b", "running"), member("c", "completed")];
+  const asking = (...ids: string[]) => new Set(ids.map((id) => ThreadId.make(id)));
+  expect(summarizeSubagents(members, asking())).toBe("2 working · 1 done");
+  expect(summarizeSubagents(members, asking("a"))).toBe("1 waiting · 1 working · 1 done");
+  expect(summarizeSubagents(members, asking("a", "b", "c"))).toBe("2 waiting · 1 done");
+});
 
 describe("subagentDetailPreview", () => {
   it("prefers progress for live work and results for settled work", () => {

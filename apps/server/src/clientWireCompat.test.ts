@@ -3,6 +3,7 @@ import {
   BOOKMARK_REMINDER_NOTIFICATIONS_CAPABILITY,
   EnvironmentAuthInvalidReason,
   EXPIRED_CREDENTIAL_REASON_CAPABILITY,
+  REVOKED_CREDENTIAL_REASON_CAPABILITY,
   Notification,
   NotificationSource,
   ServerConfigStreamEvent,
@@ -349,14 +350,20 @@ describe("auth failure reasons", () => {
     },
   );
 
-  it("keeps expired_credential for clients that declared it", () => {
+  it("sends each named reason only to clients that declared it", () => {
+    const expiredOnly = readClientWireCapabilities(CURRENT_CAPABILITIES);
+    const both = readClientWireCapabilities(
+      `${CURRENT_CAPABILITIES},${REVOKED_CREDENTIAL_REASON_CAPABILITY}`,
+    );
     assert.strictEqual(
-      clientAuthInvalidReason(
-        "expired_credential",
-        readClientWireCapabilities(CURRENT_CAPABILITIES),
-      ),
+      clientAuthInvalidReason("expired_credential", expiredOnly),
       "expired_credential",
     );
+    assert.strictEqual(
+      clientAuthInvalidReason("revoked_credential", expiredOnly),
+      "invalid_credential",
+    );
+    assert.strictEqual(clientAuthInvalidReason("revoked_credential", both), "revoked_credential");
   });
 });
 

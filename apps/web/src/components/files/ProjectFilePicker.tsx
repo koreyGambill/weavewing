@@ -9,7 +9,8 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
-import { CommandPaletteResults } from "../CommandPaletteResults";
+import { CommandPaletteEmptyState, CommandPaletteResults } from "../CommandPaletteResults";
+import { buildLookInCommandsItem } from "../lookInCommandsItem";
 import {
   getProjectFilePickerMatches,
   PROJECT_FILE_PICKER_RESULT_LIMIT,
@@ -23,6 +24,8 @@ interface ProjectFilePickerProps {
   readonly reveal?: FileLineReveal;
   readonly onQueryChange?: (query: string) => void;
   readonly setOpen: (open: boolean) => void;
+  /** Whether a search without results offers the same words in the command list. */
+  readonly offerCommands?: boolean;
 }
 
 function HighlightedFuzzyText(props: {
@@ -115,13 +118,22 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   }));
 
   const emptyStateMessage = getEmptyStateMessage(query, result.error, result.isPending);
+  const lookInCommandsItem =
+    props.offerCommands && items.length === 0 && !result.isPending
+      ? buildLookInCommandsItem(query)
+      : null;
+  const groups = lookInCommandsItem
+    ? [{ value: "commands", label: "", items: [lookInCommandsItem] }]
+    : items.length > 0
+      ? [{ value: "project-files", label: target.projectName, items }]
+      : [];
 
   return (
     <CommandPaletteContent
       aria-label="File picker"
       autoHighlight="always"
       escapeLabel="Close"
-      footerActionLabel="Open file"
+      footerActionLabel={lookInCommandsItem ? "Look in commands" : "Open file"}
       inputProps={{ placeholder: "Search files…" }}
       mode="none"
       onItemHighlighted={(value) => {
@@ -135,16 +147,17 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       testId="project-file-picker"
       value={query}
     >
+      {lookInCommandsItem ? (
+        <CommandPaletteEmptyState emptyStateMessage={emptyStateMessage} isActionsOnly={false} />
+      ) : null}
       <CommandPaletteResults
-        groups={
-          items.length > 0 ? [{ value: "project-files", label: target.projectName, items }] : []
-        }
+        groups={groups}
         highlightedItemValue={highlightedItemValue}
         isActionsOnly={false}
         keybindings={keybindings}
         onExecuteItem={(item) => {
           if (item.kind !== "action") return;
-          props.setOpen(false);
+          if (!item.keepOpen) props.setOpen(false);
           void item.run();
         }}
         emptyStateMessage={emptyStateMessage}

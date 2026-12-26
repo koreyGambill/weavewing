@@ -117,6 +117,8 @@ export type CommandPaletteUiAction =
       readonly query: string;
       readonly linkedThreads?: CommandPaletteLinkedThreads;
     }
+  /** The command list, with these words already typed. */
+  | { readonly _tag: "OpenCommands"; readonly query: string }
   | {
       readonly _tag: "OpenAddProject";
       readonly onProjectReady?: CommandPaletteOpenDetail["onProjectReady"];
@@ -176,6 +178,14 @@ export function reduceCommandPaletteUiState(
         query: action.query,
         ...(action.linkedThreads ? { linkedThreads: action.linkedThreads } : {}),
       });
+    case "OpenCommands":
+      return {
+        open: true,
+        mode: "command",
+        openIntent: null,
+        session: session + 1,
+        restoredSearch: { query: action.query, linkedThreadSearch: null },
+      };
     case "OpenAddProject":
       return openWithIntent({
         kind: "add-project",

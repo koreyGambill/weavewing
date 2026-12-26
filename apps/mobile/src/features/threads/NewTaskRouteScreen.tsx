@@ -80,6 +80,7 @@ function deriveProjectEmptyState(catalogState: WorkspaceState): {
       catalogState.connectionState === "offline" ||
       catalogState.connectionState === "error" ||
       catalogState.connectionState === "session-expired" ||
+      catalogState.connectionState === "access-removed" ||
       catalogState.connectionState === "unsupported") &&
     !catalogState.hasLoadedShellSnapshot
   ) {
@@ -89,7 +90,9 @@ function deriveProjectEmptyState(catalogState: WorkspaceState): {
           ? "Client not supported"
           : catalogState.connectionState === "session-expired"
             ? "Session expired"
-            : "Environment unavailable",
+            : catalogState.connectionState === "access-removed"
+              ? "Access removed"
+              : "Environment unavailable",
       detail:
         catalogState.connectionError ??
         "The saved environment is offline. Check the URL or start the environment, then retry.",

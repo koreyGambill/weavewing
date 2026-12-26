@@ -98,7 +98,8 @@ export function sanitizeDocumentHtml(source: string, markup = false): string {
     if (!imageSource.test(image.getAttribute("src") ?? "")) image.remove();
     image.removeAttribute("srcset");
   }
-  const container = document.createElement("div");
+  // In the parser's own inert document: moved into the app's, media in the markup would load.
+  const container = fragment.ownerDocument.createElement("div");
   container.append(fragment);
   return container.innerHTML;
 }

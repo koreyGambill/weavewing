@@ -34,6 +34,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { openMediaFile } from "../assets/MediaFile.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import { withPageTitle } from "./pageText.ts";
 import { createAttachmentId } from "../attachmentStore.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
@@ -586,39 +587,41 @@ const make = Effect.gen(function* () {
       title: input.title.trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH) || "HTML",
       height: clampHtmlRenderHeight(input.height),
     };
-    return yield* fileSystem.writeFileString(filePath, html).pipe(
-      Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
-      Effect.uninterruptible,
-      Effect.andThen(measure(html)),
-      Effect.andThen((heights) => {
-        const reference: HtmlRenderReference = {
-          ...baseReference,
-          ...(heights === undefined ? {} : { heights }),
-        };
-        return mcpSessions
-          .recordHtmlRender(
-            input.threadId,
-            {
-              html: source,
-              path: "path" in input ? input.path : undefined,
-              title: input.title,
-              height: input.height,
-            },
-            reference,
-          )
-          .pipe(Effect.as(reference));
-      }),
-      // An interrupted publish must leave neither an attachment nor a recoverable reference.
-      Effect.onError(() =>
-        Effect.all(
-          [
-            fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
-            mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
-          ],
-          { discard: true },
+    return yield* fileSystem
+      .writeFileString(filePath, withPageTitle(html, baseReference.title))
+      .pipe(
+        Effect.mapError((cause) => new HtmlRenderStoreError({ cause })),
+        Effect.uninterruptible,
+        Effect.andThen(measure(html)),
+        Effect.andThen((heights) => {
+          const reference: HtmlRenderReference = {
+            ...baseReference,
+            ...(heights === undefined ? {} : { heights }),
+          };
+          return mcpSessions
+            .recordHtmlRender(
+              input.threadId,
+              {
+                html: source,
+                path: "path" in input ? input.path : undefined,
+                title: input.title,
+                height: input.height,
+              },
+              reference,
+            )
+            .pipe(Effect.as(reference));
+        }),
+        // An interrupted publish must leave neither an attachment nor a recoverable reference.
+        Effect.onError(() =>
+          Effect.all(
+            [
+              fileSystem.remove(filePath, { force: true }).pipe(Effect.ignore),
+              mcpSessions.takeHtmlRender(input.threadId, input, baseReference).pipe(Effect.ignore),
+            ],
+            { discard: true },
+          ),
         ),
-      ),
-    );
+      );
   });
 
   const preview = Effect.fn("HtmlRender.preview")(function* (

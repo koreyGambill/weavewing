@@ -4452,6 +4452,11 @@ it.layer(
           order: i,
           notes: i === 0 ? notes : "",
           notesEditedAt: i === 0 ? now : null,
+          // The user cleared the plan of the first; the paused one has a plan that stays behind.
+          ...(i === 0 ? { plan: { at: now, phases: [], cleared: true } } : {}),
+          ...(i === 1
+            ? { plan: { at: now, phases: [{ name: "Build", kind: "implementation" }] } }
+            : {}),
           status,
           statusChangedAt: status === null ? null : now,
           leadThread: i === 0 ? thread : null,
@@ -5080,6 +5085,8 @@ it.layer(
           threadId: moved.targetThreadId,
         };
         assert.isUndefined(active.checks);
+        assert.deepEqual(active.plan, { at: active.createdAt, phases: [], cleared: true });
+        assert.isUndefined(groups.find(({ name }) => name === "Paused")?.plan);
         assert.deepEqual(active.sourceCheckSnapshots, [
           ...priorSnapshots.slice(1).map((snapshot) => ({
             ...snapshot,
@@ -5116,6 +5123,7 @@ it.layer(
                 ),
                 Layer.provide(Layer.mock(NotificationService.NotificationService)({})),
                 Layer.provide(Layer.mock(TicketTracker.TicketTracker)({})),
+                Layer.provide(ServerSettings.layerTest()),
               ),
             ),
             Layer.provide(Layer.succeedContext(reopened)),

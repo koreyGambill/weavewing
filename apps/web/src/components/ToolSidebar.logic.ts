@@ -516,7 +516,7 @@ export type WorkTab = (typeof WORK_TABS)[number];
 export const DEFAULT_WORK_TAB: WorkTab = "work-map:map";
 
 /** Library's tabs in their order. Library keeps the Links view's id, so Links is `links:links`. */
-export const LIBRARY_TABS = ["links:links", "links:artifacts"] as const;
+export const LIBRARY_TABS = ["links:links", "links:artifacts", "links:everything"] as const;
 export type LibraryTab = (typeof LIBRARY_TABS)[number];
 
 export const DEFAULT_LIBRARY_TAB: LibraryTab = "links:links";
@@ -784,6 +784,8 @@ const RETIRED_VIEWS: Partial<
   "thread-map": { view: "work-map", section: "work-map:workmap" },
   // Artifacts became Library's second tab, beside Links.
   artifacts: { view: "links", section: "links:artifacts" },
+  // Library's Everything tile, which was never a view of its own.
+  "library-everything": { view: "links", section: "links:everything" },
   // Decisions, which had taken in the thread record, became Context's Overrides tab.
   decisions: { view: "details", section: "details:instructions" },
   "thread-record": { view: "details", section: "details:instructions" },
@@ -810,13 +812,9 @@ export function libraryTab(value: unknown): LibraryTab | undefined {
   return LIBRARY_TABS.find((tab) => tab === value);
 }
 
-/** The Library tab a section belongs to: Artifacts for itself, Links for its own filters. */
+/** The Library tab a section belongs to: a tab itself, or Links for its own filters. */
 function libraryTabOfSection(section: ViewSectionId | null | undefined): LibraryTab | undefined {
-  return section === "links:artifacts"
-    ? "links:artifacts"
-    : section?.startsWith("links:")
-      ? "links:links"
-      : undefined;
+  return libraryTab(section) ?? (section?.startsWith("links:") ? "links:links" : undefined);
 }
 
 export function contextTab(value: unknown): ContextTab | undefined {
@@ -848,6 +846,7 @@ export type ViewSectionId =
   | "links:links"
   | "links:threads"
   | "links:artifacts"
+  | "links:everything"
   | WorkTab
   | "details:thread"
   | "details:brief"

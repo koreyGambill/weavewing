@@ -122,6 +122,82 @@ describe("ConnectionDriver", () => {
     }),
   );
 
+  const refused = (reason: ConnectionBlockedError["reason"]) =>
+    new ConnectionBlockedError({ reason, detail: reason, hop: "server" });
+  const unreachable = new ConnectionTransientError({
+    reason: "endpoint-unavailable",
+    detail: "No answer.",
+  });
+  it.effect.each([
+    [
+      "every route gave it",
+      [refused("access-removed"), refused("access-removed")],
+      "access-removed",
+    ],
+    [
+      "the other route reached a different server",
+      [refused("access-removed"), refused("configuration")],
+      "configuration",
+    ],
+    [
+      "the newer session is unknown there",
+      [refused("access-removed"), refused("authentication")],
+      "authentication",
+    ],
+    [
+      "the newer session expired",
+      [refused("access-removed"), refused("session-expired")],
+      "session-expired",
+    ],
+    [
+      "the other route is unreachable",
+      [refused("access-removed"), unreachable],
+      "endpoint-unavailable",
+    ],
+  ] as const)("reads as removed only when every route says so: %s", ([_, failures, expected]) =>
+    Effect.gen(function* () {
+      // Either order: which address is saved first says nothing about which token is current.
+      for (const [first, second] of [failures, failures.toReversed()]) {
+        const failure = yield* ConnectionDriver.connectOverRoutes(
+          ENTRY,
+          () => Effect.succeed<ConnectionDriver.RouteCheck>("answered"),
+          (route) => Effect.fail(route.target === ENTRY.target ? first! : second!),
+        ).pipe(Effect.scoped, Effect.flip);
+        expect(failure.reason).toBe(expected);
+      }
+    }),
+  );
+
+  it.effect("still reads as removed beside a tailcat route this client cannot run", () =>
+    Effect.gen(function* () {
+      const tailcat = {
+        target: new TailcatConnectionTarget({
+          environmentId: EnvironmentId.make("environment-1"),
+          label: "Test environment",
+          connectionId: "tailcat-1",
+        }),
+        profile: Option.none(),
+      };
+      const ssh = { target: sshTarget("ssh-first"), profile: Option.none() };
+      for (const [first, second] of [
+        [tailcat, ssh],
+        [ssh, tailcat],
+      ] as const) {
+        const failure = yield* ConnectionDriver.connectOverRoutes(
+          { ...first, enabled: true, alternateRoutes: [second] },
+          () => Effect.succeed<ConnectionDriver.RouteCheck>("answered"),
+          (route) =>
+            Effect.fail(
+              refused(
+                route.target._tag === "TailcatConnectionTarget" ? "unsupported" : "access-removed",
+              ),
+            ),
+        ).pipe(Effect.scoped, Effect.flip);
+        expect(failure.reason).toBe("access-removed");
+      }
+    }),
+  );
+
   it.effect("stops at the first route that finds the client out of date", () =>
     Effect.gen(function* () {
       const attempts = yield* Ref.make(0);

@@ -11,7 +11,7 @@ import {
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ClientThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@weave/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -164,7 +164,7 @@ describe("lastVisitedAtAtom", () => {
 describe("quietThreadAtom", () => {
   const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
 
-  function setup(initial: OrchestrationV2ThreadProjection) {
+  function setup(initial: OrchestrationV2ClientThreadProjection) {
     const stateAtom = Atom.make(
       AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
     );
@@ -174,7 +174,7 @@ describe("quietThreadAtom", () => {
     return {
       read: () => registry.get(quietAtom),
       [Symbol.dispose]: () => registry.dispose(),
-      push: (projection: OrchestrationV2ThreadProjection | null) =>
+      push: (projection: OrchestrationV2ClientThreadProjection | null) =>
         registry.set(
           stateAtom,
           AsyncResult.success({
@@ -242,7 +242,7 @@ describe("timelineVisibleTurnItemsAtom", () => {
     const stateAtom = Atom.make(
       AsyncResult.success({
         ...EMPTY_ENVIRONMENT_THREAD_STATE,
-        data: Option.some<OrchestrationV2ThreadProjection>(withItem(assistant)),
+        data: Option.some<OrchestrationV2ClientThreadProjection>(withItem(assistant)),
       }),
     );
     const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
@@ -370,7 +370,7 @@ describe("derived thread state through a streamed message", () => {
     files: [],
     capturedAt: v2Now,
   });
-  const initial: OrchestrationV2ThreadProjection = {
+  const initial: OrchestrationV2ClientThreadProjection = {
     ...v2Projection,
     runs: [queuedRun],
     messages: [streamed, queuedMessage],
@@ -445,7 +445,10 @@ describe("derived thread state through a streamed message", () => {
   });
 });
 
-function replaceItem(projection: OrchestrationV2ThreadProjection, item: OrchestrationV2TurnItem) {
+function replaceItem(
+  projection: OrchestrationV2ClientThreadProjection,
+  item: OrchestrationV2TurnItem,
+) {
   return applyOrchestrationV2ProjectionEvent(projection, {
     id: EventId.make(`event-${item.id}`),
     type: "turn-item.updated",
@@ -477,7 +480,7 @@ it("matches full structure comparisons across streamed, batched, and reordered u
     { ...message, text: "More text", runId: RunId.make("another-run") },
   ];
   const projections = [initial];
-  const withoutHints = (projection: OrchestrationV2ThreadProjection) => ({
+  const withoutHints = (projection: OrchestrationV2ClientThreadProjection) => ({
     ...projection,
     turnItems: projection.turnItems.slice(),
     visibleTurnItems: projection.visibleTurnItems.slice(),

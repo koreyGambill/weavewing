@@ -67,7 +67,7 @@ import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status"
 import { WorkStatusMark, workStatusTextClass } from "../../components/WorkStatusMark";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import { ReviewMark } from "../../components/initiative/ReviewMark";
-import { initiativeGoals } from "@weave/client-runtime/goals";
+import { goalSettled, initiativeGoals } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
 import { groupProjectionsAtom } from "../../state/groups";
 import { threadStandings, useArcAttention } from "../../state/threadStandings";
@@ -88,7 +88,6 @@ import type { ViewHost } from "../viewRegistry";
 import {
   buildInitiativeRows,
   buildWorkmap,
-  isFinishedGoal,
   hasLiveRunTiming,
   latestRunTimeline,
   NO_INITIATIVE_LANE_KEY,
@@ -1055,13 +1054,13 @@ function InitiativeRow({
   );
   const [showFinished, setShowFinished] = useState(false);
   const [open, setOpen] = useState(true);
-  const finishedCount = row.goals.filter(({ goal }) => isFinishedGoal(goal.status)).length;
+  const finishedCount = row.goals.filter(({ goal }) => goalSettled(goal)).length;
   const asks = useArcAttention(row.environmentId, row.initiative.id);
   const needsYou = asks.needsYou.length;
   const blocked = asks.blocked.length;
   const failing = row.goals.filter(
     ({ goal }) =>
-      !isFinishedGoal(goal.status) &&
+      !goalSettled(goal) &&
       goal.status !== "paused" &&
       goal.checks?.some((item) => !item.withdrawn && item.status === "failed"),
   ).length;
@@ -1113,9 +1112,7 @@ function InitiativeRow({
             <ActivityRows threads={[lead]} leadKey={activityKey(lead)} {...activityProps} />
           ) : null}
           {row.goals
-            .filter(
-              (item) => showFinished || item === selectedGoal || !isFinishedGoal(item.goal.status),
-            )
+            .filter((item) => showFinished || item === selectedGoal || !goalSettled(item.goal))
             .map((item) => (
               <GoalRow
                 key={item.goal.id}

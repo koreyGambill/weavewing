@@ -6,6 +6,7 @@ import {
   type MessageId,
   type ThreadId,
 } from "@weave/contracts";
+import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import * as NodeOS from "node:os";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -101,7 +102,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
         // A summary needs no project, so the thread's provider runs it from a temp dir.
         cwd: NodeOS.tmpdir(),
         source,
-        message: message.text,
+        message: withAgentFileNames(message),
         modelSelection: settingsForThread(
           resolveProjectSettings(settings, thread.projectId).settings,
           thread.modelSelection,
@@ -198,7 +199,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
       const { thread } = read;
       const history = read.items.flatMap((item) => {
         if (item.type === "user_message" && !item.workflowScript && item.text.trim()) {
-          return [{ label: "User", text: item.text.trim() }];
+          return [{ label: "User", text: withAgentFileNames(item).trim() }];
         }
         if (
           item.type === "assistant_message" &&
@@ -313,7 +314,7 @@ const make = Effect.fn("MessageSummaryService.make")(function* (dailyLimit: numb
           leftOutMessages += 1;
           continue;
         }
-        const text = item.text.trim();
+        const text = (item.type === "user_message" ? withAgentFileNames(item) : item.text).trim();
         if (item.textOmitted || (text === "" && attachments === 0)) continue;
         messages.push({
           label: item.type === "user_message" ? "User" : "Assistant",

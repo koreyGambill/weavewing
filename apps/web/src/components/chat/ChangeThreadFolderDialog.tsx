@@ -126,7 +126,8 @@ function ChangeThreadFolderDialog({ threadRef }: { readonly threadRef: ScopedThr
           <DialogHeader>
             <DialogTitle>Change folder</DialogTitle>
             <DialogDescription>
-              The next turn starts a new agent session here with this conversation.
+              The next turn of “{thread?.title ?? "this thread"}” starts a new agent session in the
+              folder you choose. The thread keeps its history.
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>

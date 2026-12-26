@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import {
+  brokenFinding,
   EnvironmentId,
   GroupError,
   GroupId,
   ProjectId,
+  seenCheck,
   ThreadId,
   type GoalKeepChecking,
   type GoalLookVerdict,
@@ -54,15 +56,20 @@ const goal: Group = {
 const watched: GoalKeepChecking = {
   ...INPUT,
   id: "watch",
+  revision: 0,
   state: "quiet",
   since: day(0),
   answers: [],
   days: [{ day: day(0), verdict: "fine" }],
   falseAlarms: [],
 };
-type Command = Parameters<typeof decideChecking>[0]["command"];
+type Full = Parameters<typeof decideChecking>[0]["command"];
+type Unseen<C> = C extends unknown ? Omit<C, "seen" | "finding"> : never;
+/** Without `seen`, the user is looking at the check as it is. */
+type Command = Full | Unseen<Full>;
 const starts = (input: Partial<typeof INPUT> = {}) =>
   ({ type: "group.keep-checking", groupId: goal.id, ...INPUT, ...input }) as const;
+const checksNow = { type: "group.check-now", groupId: goal.id } as const;
 const stops = { type: "group.stop-checking", groupId: goal.id } as const;
 const falseAlarm = (reason: string) =>
   ({ type: "group.false-alarm", groupId: goal.id, reason }) as const;
@@ -101,8 +108,13 @@ class Watch {
     actor: GroupMembershipActor = { kind: "user" },
   ) {
     const { state } = this;
+    const starting = command.type === "group.keep-checking";
     const decided = decideChecking({
-      command,
+      command: {
+        seen: state ? seenCheck(state) : starting ? null : { id: "none", revision: 0 },
+        finding: (state && brokenFinding(state)?.lookId) ?? "none",
+        ...command,
+      } as Full,
       actor,
       goal: { ...goal, ...(state === undefined ? {} : { keepChecking: state }), ...given },
       clock: at,
@@ -172,7 +184,13 @@ it("a look still running when the next is due blocks it, and counts as missed on
     day: day(1),
     verdict: "unsure",
   });
-  assert.equal(watch.say("wrong", clock(1, "06:46"), first), "late");
+  // The goal page shows this instead of the last answer from a day before.
+  assert.deepInclude(watch.state!.answers.at(-1), {
+    lookId: first,
+    verdict: "unsure",
+    sentence: "The agent gave no answer in time.",
+  });
+  assert.equal(watch.say("wrong", clock(1, "06:46"), first), "repeat");
   // Not tried again the same day.
   assert.equal(watch.tick(clock(1, "20:00")), "wait");
 });
@@ -409,10 +427,84 @@ it("starting looks at once, a new end date keeps the history and a new sentence 
   assert.deepEqual(watch.state!.answers, []);
 });
 
+it("refuses what was decided about another check, or an earlier version of it, and says which", () => {
+  const watch = new Watch();
+  const old = seenCheck(watch.state!);
+  const decisions = (seen: typeof old) =>
+    [
+      { ...starts({ until: "2027-06-01" }), seen },
+      { ...stops, seen },
+      { ...checksNow, seen },
+      { ...falseAlarm("Not true"), seen, finding: "none" },
+    ] as const;
+  const refusesAll = (seen: typeof old, reason: string) => {
+    const before = watch.state;
+    for (const command of decisions(seen))
+      if (reason !== "checking-changed" || command.type !== "group.stop-checking")
+        assert.equal(watch.send(command, clock(1, "09:00")), reason, command.type);
+    assert.equal(watch.state, before);
+  };
+  // Two windows move the end date. The second one did not see the first.
+  watch.send({ ...starts({ until: "2027-04-01" }), seen: old }, clock(1, "08:00"));
+  refusesAll(old, "checking-changed");
+  watch.send(stops, clock(1, "08:01"));
+  refusesAll(old, "checking-stopped");
+  watch.send({ ...starts(), seen: null }, clock(1, "08:02"));
+  refusesAll(old, "checking-restarted");
+  assert.equal(
+    watch.send({ ...starts({ promise: "Another." }), seen: null }, clock(1, "08:03")),
+    "checking-started",
+  );
+  // A look's answer is no change of the user's, so it stands in the way of nothing.
+  const { id, revision } = watch.state!;
+  watch.tick(clock(1, "08:04"));
+  watch.say("fine", clock(1, "08:05"));
+  assert.equal(watch.send({ ...stops, seen: { id, revision } }, clock(1, "08:06")), undefined);
+});
+
+it("stops the check the user saw whatever changed in it, and edits it while its settings are the same", () => {
+  const watch = new Watch();
+  watch.day(1, "wrong", "wrong");
+  const seen = seenCheck(watch.state!);
+  const edit = (until: string) => ({ ...starts({ until }), seen });
+  // Another device calls a false alarm and asks for a look. Neither touches the settings.
+  watch.send(falseAlarm("The test's own file"), clock(1, "08:00"));
+  watch.send(checksNow, clock(1, "08:01"));
+  assert.equal(watch.send(edit("2027-04-01"), clock(1, "08:02")), undefined);
+  // That edit did, so the next one from the old window is refused, but its Stop is not.
+  assert.equal(watch.send(edit("2027-05-01"), clock(1, "08:03")), "checking-changed");
+  assert.equal(watch.send({ ...stops, seen }, clock(1, "08:04")), undefined);
+  assert.equal(watch.state, undefined);
+});
+
+it("an old edit does not start a check again that a second false alarm paused", () => {
+  const watch = new Watch();
+  watch.day(1, "wrong", "wrong");
+  watch.send(falseAlarm("Reason 1"), clock(1, "09:00"));
+  watch.day(2, "wrong", "wrong");
+  const seen = seenCheck(watch.state!);
+  watch.send(falseAlarm("Reason 2"), clock(2, "09:00"));
+  const edit = { ...starts({ until: "2027-04-01" }), seen };
+  assert.equal(watch.send(edit, clock(2, "09:01")), "checking-changed");
+  assert.equal(watch.state!.state, "paused");
+});
+
+it("a false alarm is about the finding the user read, not a newer one", () => {
+  const watch = new Watch();
+  watch.day(1, "wrong", "wrong");
+  const finding = brokenFinding(watch.state!)!.lookId;
+  watch.day(2, "wrong");
+  const late = { ...falseAlarm("The test's own file"), finding };
+  assert.equal(watch.send(late, clock(2, "09:00")), "checking-new-finding");
+  assert.equal(watch.state!.state, "wrong");
+  assert.equal(watch.send(falseAlarm("The test's own file"), clock(2, "09:01")), undefined);
+  assert.equal(watch.state!.state, "quiet");
+});
+
 it("only the user starts, stops or corrects, and only on a finished goal", () => {
   const red = { ...watched, state: "wrong" } as const;
   const thread = { kind: "thread", environmentId, threadId: ThreadId.make("a") } as const;
-  for (const command of [starts(), stops, falseAlarm("Not true")])
+  for (const command of [starts(), stops, checksNow, falseAlarm("Not true")])
     for (const actor of [thread, { kind: "system", program: "Release bot" } as const]) {
       const watch = new Watch(red);
       assert.equal(watch.send(command, clock(1), {}, actor), "checking-user-only");
@@ -423,8 +515,38 @@ it("only the user starts, stops or corrects, and only on a finished goal", () =>
   for (const status of ["active", "dropped", null] as const)
     assert.equal(none.send(starts(), clock(1), { status }), "checking-goal-not-done");
   assert.equal(none.send(starts({ until: day(0) }), clock(1)), "checking-until-past");
-  assert.equal(none.send(stops, clock(1)), "checking-not-found");
-  assert.equal(none.send(falseAlarm("Not true"), clock(1)), "checking-not-found");
+  assert.equal(none.send(stops, clock(1)), "checking-stopped");
+  assert.equal(none.send(checksNow, clock(1)), "checking-stopped");
+  assert.equal(none.send(falseAlarm("Not true"), clock(1)), "checking-stopped");
+});
+
+it("a look the user asks for starts at once, but gives an agent no way around the hour", () => {
+  const watch = new Watch();
+  watch.day(1, "fine");
+  assert.equal(
+    watch.send(checksNow, clock(1, "08:00"), { status: "active" }),
+    "checking-goal-not-done",
+  );
+  assert.equal(watch.send(checksNow, clock(1, "08:00")), undefined);
+  assert.equal(watch.send(checksNow, clock(1, "08:00")), "checking-under-way");
+  watch.tick(clock(1, "08:00"));
+  assert.isTrue(watch.state!.pending!.asked);
+  for (const isDone of [false, true])
+    watch.state = checkingAfterStatus(
+      watch.state!,
+      isDone,
+      clock(1, "08:01").now,
+      freshId(),
+      false,
+    );
+  assert.equal(watch.tick(clock(1, "08:59")), "wait");
+  // Nobody sees it as under way while it waits.
+  assert.isUndefined(watch.state!.pending!.asked);
+  watch.tick(clock(1, "09:00"));
+  assert.deepEqual(watch.looks, ["first", "first", "first"]);
+  watch.say("fine", clock(1, "09:02"));
+  watch.state = { ...watch.state!, state: "paused" };
+  assert.equal(watch.send(checksNow, clock(1, "10:00")), "checking-not-found");
 });
 
 it("a clock set back starts the check over, whatever the wrong days had made of it", () => {
@@ -488,8 +610,9 @@ it("keeps the goal's name and the results folder as they were when the user star
   watch.state = undefined;
   const command = { ...starts(), results: "/results/latest" };
   const start = (resultsTarget: string, name: string, projectPath = "/project") => {
+    const seen = watch.state ? seenCheck(watch.state) : null;
     const decided = decideChecking({
-      command,
+      command: { ...command, seen },
       actor: { kind: "user" },
       goal: { ...goal, name, ...(watch.state === undefined ? {} : { keepChecking: watch.state }) },
       clock: clock(1),

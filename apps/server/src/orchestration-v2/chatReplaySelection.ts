@@ -26,6 +26,7 @@ import {
 import {
   projectComposerContextForProvider,
   stripAttachmentOnlyBootstrapPrompt,
+  withAgentFileNames,
 } from "@weave/shared/composerContextReferences";
 import { sentMessageContext, threadQuestionReferenceMode } from "@weave/shared/sentContext";
 import * as DateTime from "effect/DateTime";
@@ -239,7 +240,11 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
   const records = questionRecords(sent.records);
   // Other references and attachments are not replayed; their markers say what was referenced.
   const text = projectComposerContextForProvider({
-    text: stripAttachmentOnlyBootstrapPrompt(sent.text),
+    text: withAgentFileNames({
+      text: stripAttachmentOnlyBootstrapPrompt(sent.text),
+      context: sent,
+      attachments: item.attachments,
+    }),
     records,
   });
   if (text.trim() === "") return null;

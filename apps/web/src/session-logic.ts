@@ -8,7 +8,7 @@ import { resolveThreadWorkingStartedAt } from "@weave/client-runtime/state/model
 import {
   type AssetResource,
   type OrchestrationV2Checkpoint,
-  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2CompactNode,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2RunAttempt,
@@ -562,7 +562,7 @@ export interface TimelineEntriesInput {
   readonly anchoredMessages?: ReadonlyArray<ChatMessage>;
   readonly attachmentUrlById?: ReadonlyMap<string, string>;
   readonly attempts?: ReadonlyArray<OrchestrationV2RunAttempt>;
-  readonly nodes?: ReadonlyArray<OrchestrationV2ExecutionNode>;
+  readonly nodes?: ReadonlyArray<OrchestrationV2CompactNode>;
   readonly plans?: ReadonlyArray<OrchestrationV2PlanArtifact>;
   readonly runs?: ReadonlyArray<import("@weave/contracts").OrchestrationV2Run>;
   /** Waiting-on-you cards are on: a `question_ask` call becomes its questions' cards. */
@@ -588,8 +588,8 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
 
   const resolveAttempt = (item: OrchestrationV2TurnItem): TimelineAttempt | undefined => {
     if (item.nodeId === null || item.runId === null) return undefined;
-    let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
-    const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
+    let nodeId: OrchestrationV2CompactNode["id"] | null = item.nodeId;
+    const visited = new Set<OrchestrationV2CompactNode["id"]>();
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);

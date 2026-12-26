@@ -92,7 +92,7 @@ export function ThreadIndexSheet(props: {
         accessibilityElementsHidden={hidden}
         importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
         contentInsetAdjustmentBehavior="automatic"
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
         keyboardDismissMode="on-drag"
         contentContainerStyle={contentStyle}
       >
@@ -106,7 +106,8 @@ export function ThreadIndexSheet(props: {
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           automaticallyAdjustKeyboardInsets
-          keyboardShouldPersistTaps="handled"
+          keyboardShouldPersistTaps="always"
+          keyboardDismissMode="interactive"
           contentContainerStyle={contentStyle}
         >
           {Platform.OS === "android" ? null : <BackToList onPress={closeArtifact} />}

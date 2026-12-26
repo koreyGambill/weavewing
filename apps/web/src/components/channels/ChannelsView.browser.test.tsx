@@ -284,7 +284,7 @@ it("names Feed agents and scheduled tasks from their environment and copies the 
   );
   const task = mounted.feed.getByRole("article").filter({ hasText: "Archive completed" });
   await expect.element(task.getByText("Nightly archive")).toBeVisible();
-  await expect.element(task.getByText("Scheduled task sender:")).toBeInTheDocument();
+  await expect.element(task.getByText("Automation sender:")).toBeInTheDocument();
   await expect.element(mounted.feed.getByText("Release engineer")).toBeVisible();
   await expect.element(mounted.feed.getByText("Unknown agent")).toBeVisible();
   await expect.element(mounted.feed.getByText("Ada Rivera")).toBeVisible();

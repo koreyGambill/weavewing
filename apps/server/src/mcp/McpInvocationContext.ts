@@ -57,6 +57,8 @@ export const LOOKS_ONLY_TOOLS: ReadonlySet<string> = new Set([
 
 /** The one tool a look at a goal may call, and no other thread sees. It records that look's answer. */
 export const GOAL_LOOK_TOOL = "report_goal_look";
+/** Listed only while the Planned phases beta is on. */
+export const GOAL_PLAN_TOOL = "weave_goal_plan";
 
 export interface McpThreadCaller {
   readonly threadId: ThreadId;
@@ -217,6 +219,8 @@ export interface McpInvocationScope {
   readonly client: McpClientCaller | undefined;
   /** False while the Linked environments beta is off here; `/mcp` reads it per request. */
   readonly linkedEnvironments?: boolean;
+  /** True while the Planned phases beta is on here; `/mcp` reads it per request. */
+  readonly goalPlans?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. a Tailscale Serve URL. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.

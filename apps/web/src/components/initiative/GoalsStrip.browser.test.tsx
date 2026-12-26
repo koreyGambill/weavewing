@@ -159,6 +159,8 @@ const setup = Effect.fnUntraced(function* (
     }>;
     /** Saves this lead note on Other goal. */
     otherNotes?: string;
+    /** A plan stored on the first goal. */
+    plan?: Group["plan"];
     /** Gives the lead an open flag tagged with the initiative itself. */
     initiativeFlag?: boolean | "capped";
     /**
@@ -333,6 +335,7 @@ const setup = Effect.fnUntraced(function* (
         ...group(firstId, options.firstName ?? "First goal"),
         notes: "The first draft is ready.",
         notesEditedAt: timestamp,
+        ...(options.plan ? { plan: options.plan } : {}),
         ...(options.active || options.requests ? { status: "active" as const } : {}),
       },
       {
@@ -899,6 +902,16 @@ const setup = Effect.fnUntraced(function* (
     goalUrl: (goalId: GroupId) =>
       `/initiatives/${initiativeId}?initiativeEnvironment=${ENVIRONMENT_ID}&goal=${goalId}`,
     publish: SubscriptionRef.set(live, initial),
+    /** Switches Planned phases as its host does: the setting, and a new list that says so. */
+    switchPlans: (on: boolean) =>
+      Effect.andThen(
+        SubscriptionRef.update(live, (list) => {
+          if (list === null) return list;
+          const { goalPlans: _goalPlans, ...rest } = list;
+          return on ? { ...rest, goalPlans: true as const } : rest;
+        }),
+        Effect.sync(() => setFakeServerSettings({ goalPlansEnabled: on })),
+      ),
     [Symbol.dispose]() {
       tickets[Symbol.dispose]();
       localStorage.removeItem(`weave:initiative-close-dismissed:${ENVIRONMENT_ID}:${initiativeId}`);
@@ -1065,6 +1078,9 @@ it.effect("shares one stream and sends a goal's closure and reopening through th
         "group.set-status",
       ]);
       expect(app.appRouter.state.location.search).toMatchObject({ focusGoal: fixture.firstId });
+      await expect.element(goalsButton()).toHaveAccessibleName("Goals: 2 goals");
+      await goalAction("First goal", "Drop");
+      await expect.element(goalsButton()).toHaveAccessibleName("Goals: 1 goal");
     });
   }),
 );
@@ -2691,6 +2707,40 @@ it.effect("says who confirmed a goal and confirms a stale one", () =>
 );
 
 it.effect(
+  "offers to close an arc without tickets once its goals are finished, and again after a reopen",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* Effect.acquireDisposable(setup());
+      yield* Effect.acquireDisposable(Effect.promise(() => openApp(fixture.pageUrl)));
+      yield* Effect.promise(async () => {
+        await openArcSummary();
+        const banner = page.getByRole("status").filter({ hasText: "Close this arc?" });
+        const summary = arcPage().getByRole("button", { name: "Improve navigation", exact: true });
+        const act = async (goal: string, action: string) => {
+          await page.getByRole("button", { name: "All arcs" }).click();
+          await arcRow(goal).click();
+          await goalAction(goal, action);
+          await summary.click();
+          await expect.element(arcHeading("Improve navigation")).toBeVisible();
+        };
+        await act("First goal", "Mark done");
+        await expect.element(banner).not.toBeInTheDocument();
+        await act("Other goal", "Drop");
+        await expect
+          .element(banner.getByText("Every goal is finished. Close this arc?"))
+          .toBeVisible();
+        await banner.getByRole("button", { name: "Not yet" }).click();
+        await expect.element(banner).not.toBeInTheDocument();
+        await act("Other goal", "Reopen");
+        await expect.element(banner).not.toBeInTheDocument();
+        await act("Other goal", "Drop");
+        await expect.element(banner).toBeVisible();
+        expect(fixture.ticketStates).not.toHaveBeenCalled();
+      });
+    }),
+);
+
+it.effect(
   "offers to close once every ticket and goal is done, until Not yet, a new link or a reopen",
   () =>
     Effect.gen(function* () {
@@ -3797,6 +3847,56 @@ it.effect("tells checked fixes from claimed ones, and current evidence from what
       await old.getByRole("button", { name: "Ten orders" }).click();
       await expect.element(old.getByText("One came late")).toBeVisible();
       await expect.element(old.getByRole("link", { name: "Phone trial" })).toBeVisible();
+    });
+  }),
+);
+
+it.effect("stops promising phases once a goal nobody worked on is dropped", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup();
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.goalUrl(fixture.otherId));
+      const promise = page.getByText(/^No work yet\. Phases appear here/);
+      await expect.element(promise).toBeVisible();
+      await goalAction("Other goal", "Drop");
+      await expect
+        .element(page.getByText("No agent's work was recorded for this goal."))
+        .toBeVisible();
+      await expect.element(promise).not.toBeInTheDocument();
+    });
+  }),
+);
+
+it.effect("follows the host's Planned phases setting while a goal and its changes are open", () =>
+  Effect.gen(function* () {
+    // Every step has its result, so the page shows no plan, and the stored one can still be cleared.
+    using fixture = yield* setup({
+      plan: { at: timestamp, phases: [{ name: "Build", kind: "implementation" }] },
+    });
+    yield* fixture.switchPlans(true);
+    const app = yield* Effect.promise(() => openApp(fixture.goalUrl(fixture.firstId)));
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(async () => {
+        await app[Symbol.asyncDispose]();
+        setFakeServerSettings({ goalPlansEnabled: false });
+      }),
+    );
+    const clear = page.getByRole("menuitem", { name: "Clear plan" });
+    yield* Effect.promise(async () => {
+      await page.getByRole("button", { name: "Every change" }).click();
+      await vi.waitFor(() => expect(fixture.loadHistory).toHaveBeenCalled());
+      await page.getByRole("button", { name: "Actions for First goal" }).click();
+      await expect.element(clear).toBeVisible();
+    });
+    const phases = fixture.loadPhases.mock.calls.length;
+    const changes = fixture.loadHistory.mock.calls.length;
+    yield* fixture.switchPlans(false);
+    yield* Effect.promise(async () => {
+      await expect.element(clear).not.toBeInTheDocument();
+      await vi.waitFor(() => {
+        expect(fixture.loadPhases.mock.calls.length).toBeGreaterThan(phases);
+        expect(fixture.loadHistory.mock.calls.length).toBeGreaterThan(changes);
+      });
     });
   }),
 );

@@ -1118,7 +1118,7 @@ const PostMessage = memo(function PostMessage({
     eventKind?.Icon ??
     {
       Agent: BotIcon,
-      "Scheduled task": CalendarClockIcon,
+      Automation: CalendarClockIcon,
       System: BellIcon,
       User: UserIcon,
       Outside: GlobeIcon,

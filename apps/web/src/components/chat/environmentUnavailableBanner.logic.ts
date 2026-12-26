@@ -21,6 +21,14 @@ export function environmentUnavailableBanner(
       action: "pair-again",
     };
   }
+  if (phase === "access-removed") {
+    return {
+      variant: "error",
+      title: `This device's access to ${label} was removed`,
+      description: "Pair it again with a new code to reconnect.",
+      action: "pair-again",
+    };
+  }
   const reconnecting = phase === "connecting" || phase === "reconnecting";
   return {
     variant: phase === "error" ? "error" : "warning",

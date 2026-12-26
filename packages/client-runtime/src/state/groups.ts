@@ -1,7 +1,18 @@
-import { WS_METHODS } from "@weave/contracts";
+import { type EnvironmentId, WS_METHODS } from "@weave/contracts";
 import type { Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { createEnvironmentRpcCommand } from "./runtime.ts";
+import { groupList } from "./groupList.ts";
+import { createEnvironmentRpcCommand, createEnvironmentSubscriptionAtomFamily } from "./runtime.ts";
+
+/** Each environment's arcs and goals, live. */
+export function createGroupListAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>) {
+  const live = createEnvironmentSubscriptionAtomFamily(runtime, {
+    label: "environment-groups",
+    idleTtlMs: 0,
+    subscribe: (_input: Record<string, never>) => groupList,
+  });
+  return (environmentId: EnvironmentId) => live({ environmentId, input: {} });
+}
 
 /** Bind group mutations to a destination environment. */
 export function createGroupEnvironmentAtoms<R, E>(

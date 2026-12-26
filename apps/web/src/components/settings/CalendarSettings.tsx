@@ -433,17 +433,17 @@ function CalendarSubscriptionEditor({
               <div className="flex flex-wrap gap-2">
                 {CALENDAR_COLORS.map((swatch) => (
                   <button
-                    key={swatch}
+                    key={swatch.value}
                     type="button"
-                    aria-label={`Color ${swatch}`}
-                    aria-pressed={color === swatch}
+                    aria-label={swatch.name}
+                    aria-pressed={color === swatch.value}
                     disabled={!canEdit}
-                    onClick={() => setColor(swatch)}
+                    onClick={() => setColor(swatch.value)}
                     className={cn(
                       "size-6 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                      color === swatch && "ring-2 ring-foreground ring-inset",
+                      color === swatch.value && "ring-2 ring-foreground ring-inset",
                     )}
-                    style={{ backgroundColor: swatch }}
+                    style={{ backgroundColor: swatch.value }}
                   />
                 ))}
               </div>
