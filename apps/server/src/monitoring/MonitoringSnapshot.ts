@@ -9,6 +9,7 @@ import {
   ThreadId,
 } from "@weave/contracts";
 import type { ReviewProfile } from "./ReviewProfile.ts";
+import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -459,10 +460,11 @@ const make = Effect.gen(function* () {
           const bounded = messages.flatMap((message, index) => {
             const { record, priorContext } = ordered[index]!;
             const cap = priorContext ? 1000 : 4000;
-            const text = message.text.slice(0, Math.min(cap, remaining));
+            const full = withAgentFileNames(message);
+            const text = full.slice(0, Math.min(cap, remaining));
             remaining -= text.length;
             if (!priorContext && !skipped) {
-              if (text.length < message.text.length) truncated = true;
+              if (text.length < full.length) truncated = true;
               // Empty messages move the mark too; one the budget dropped must stay for the next window.
               if (text || !message.text)
                 newest = { createdAt: record.created_at, messageId: record.message_id };

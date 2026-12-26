@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@weave/contracts";
 import { approvalAction } from "@weave/shared/waitingApprovals";
+import { withAgentFileNames } from "@weave/shared/composerContextReferences";
 import { quotedText } from "./quotedText.ts";
 import {
   bringsUsersAnswer,
@@ -209,7 +210,7 @@ export function historicalMessage(
       if (item.declinedRequestId !== undefined) return null;
       text = renderTurnOriginText(
         item.origin ?? { kind: "user" },
-        helperReportsText(item, item.text),
+        helperReportsText(item, withAgentFileNames(item)),
         receivingEnvironmentId,
       );
       break;

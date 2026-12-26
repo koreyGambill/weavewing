@@ -100,7 +100,10 @@ type NeedingThread = Partial<
     | "runtime"
     | "latestRun"
   >
-> & { readonly lastVisitedAt?: string | null | undefined };
+> & {
+  readonly lastVisitedAt?: string | null | undefined;
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+};
 
 /**
  * Whether a thread waits on the user: a request, an open card, or a failure they have not seen.

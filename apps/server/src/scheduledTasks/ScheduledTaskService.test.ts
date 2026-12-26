@@ -1899,7 +1899,7 @@ it.effect("idle check-ins persist their cadence, skip busy ticks, and pause with
       assert.equal(sent?.createdBy, "system");
       assert.equal(sent?.creationSource, "server");
       assert.match(sent?.text ?? "", /Automated cron/);
-      assert.match(sent?.text ?? "", /Settings → Scheduled tasks/);
+      assert.match(sent?.text ?? "", /Settings → Automations/);
       assert.equal(sent?.threadId, "thread:main");
       yield* Ref.set(busy, true);
       yield* TestClock.adjust("30 minutes");

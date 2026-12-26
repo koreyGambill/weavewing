@@ -111,7 +111,7 @@ function ThreadNoteContent(props: Pick<ThreadNoteSheetProps, "environmentId" | "
     <FitSheet
       header={null}
       avoidsKeyboard={draft !== null}
-      keyboardShouldPersistTaps="handled"
+      keyboardShouldPersistTaps="always"
       keyboardDismissMode="on-drag"
       contentContainerClassName="gap-3 px-5 pt-2"
       footer={

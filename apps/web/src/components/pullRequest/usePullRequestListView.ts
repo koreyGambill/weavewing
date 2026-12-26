@@ -63,6 +63,7 @@ const UNREACHABLE_PHASES: ReadonlySet<EnvironmentConnectionPhase> = new Set([
   "reconnecting",
   "error",
   "session-expired",
+  "access-removed",
   "unsupported",
 ]);
 

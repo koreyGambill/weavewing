@@ -61,7 +61,8 @@ function rejected(located: Located, failure: ConnectionAttemptError | null) {
   if (located.guessed) return null;
   return failure?.reason === "authentication" ||
     failure?.reason === "permission" ||
-    failure?.reason === "session-expired"
+    failure?.reason === "session-expired" ||
+    failure?.reason === "access-removed"
     ? failure.reason
     : null;
 }
@@ -95,6 +96,8 @@ function headline(host: string, located: Located, failure: ConnectionAttemptErro
       switch (rejected(located, failure)) {
         case "session-expired":
           return `This device's session on ${host} expired`;
+        case "access-removed":
+          return `This device's access to ${host} was removed`;
         case "authentication":
         case "permission":
           return `${PRODUCT_NAME} on ${host} did not accept this device`;
@@ -148,7 +151,8 @@ function steps(
     case "server":
       if (
         rejected(located, failure) === "authentication" ||
-        rejected(located, failure) === "session-expired"
+        rejected(located, failure) === "session-expired" ||
+        rejected(located, failure) === "access-removed"
       ) {
         return [
           `Pair this device with ${host} again, using a new pairing link or code from ${PRODUCT_NAME} on ${host}.`,

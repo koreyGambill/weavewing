@@ -658,7 +658,7 @@ function EventTriggerFields({
       <p className="text-xs text-muted-foreground">
         {channelPost
           ? "Cooldown and coalescing apply per channel. Posts that arrive while the automation waits are kept, and its next run lists them all, marked as data rather than instructions."
-          : "Cooldown and coalescing apply per thread. Threads this task starts never trigger it. Events over the hourly run limit wait. The run's prompt ends with what happened."}
+          : "Cooldown and coalescing apply per thread. Threads this automation starts never trigger it. Events over the hourly run limit wait. The run's prompt ends with what happened."}
       </p>
     </div>
   );
@@ -1013,7 +1013,7 @@ export function ScheduledTasksSettings(target: {
             }
           >
             <PlusIcon className="size-3" />
-            New task
+            New automation
           </Button>
         }
       >
@@ -1028,7 +1028,7 @@ export function ScheduledTasksSettings(target: {
                 <Clock3Icon />
               </EmptyMedia>
               <EmptyTitle>No environments available</EmptyTitle>
-              <EmptyDescription>Connect an environment to manage scheduled tasks.</EmptyDescription>
+              <EmptyDescription>Connect an environment to manage automations.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : environments.length > 1 ? (
@@ -1108,9 +1108,9 @@ function ScheduledTaskEnvironmentList({
   const populated = loaded.filter((state) => state.tasks && state.tasks.length > 0);
   const summaries: Record<string, string[]> = {
     "Not connected:": [],
-    "Loading scheduled tasks on": [],
-    "Could not load scheduled tasks:": [],
-    "No tasks on": [],
+    "Loading automations on": [],
+    "Could not load automations:": [],
+    "No automations on": [],
   };
   for (const { environment, connected, tasks, error } of states) {
     const label = settingsScopeEnvironmentLabel(environment, environments);
@@ -1119,11 +1119,11 @@ function ScheduledTaskEnvironmentList({
         `${label} (${connectionStatusTitle(environment.connection)})`,
       );
     } else if (error !== null) {
-      summaries["Could not load scheduled tasks:"]!.push(`${label}: ${error}`);
+      summaries["Could not load automations:"]!.push(`${label}: ${error}`);
     } else if (!tasks) {
-      summaries["Loading scheduled tasks on"]!.push(label);
+      summaries["Loading automations on"]!.push(label);
     } else if (tasks.length === 0 && populated.length > 0) {
-      summaries["No tasks on"]!.push(label);
+      summaries["No automations on"]!.push(label);
     }
   }
 
@@ -1162,15 +1162,15 @@ function ScheduledTaskEnvironmentList({
       })}
       {taskId && linkedState?.tasks && linkedState.error === null && !linkedTask ? (
         <SettingsRow
-          title="Task unavailable"
-          description="This task was deleted or belongs to a different project. Check your project filter."
+          title="Automation unavailable"
+          description="This automation was deleted or belongs to a different project. Check your project filter."
           role="status"
         />
       ) : null}
       {populated.length === 0 && loaded.length > 0 ? (
         <SettingsRow
-          title="No scheduled tasks"
-          description="No tasks match this environment and project selection."
+          title="No automations"
+          description="None for this environment and project selection. Create one with New automation."
         />
       ) : null}
       {Object.entries(summaries).map(([label, entries]) => {
@@ -1252,25 +1252,25 @@ function ScheduledTaskEnvironmentSection({
       {!connected ? (
         <SettingsRow
           title="Environment disconnected"
-          description={`Reconnect ${environment.label} to view its scheduled tasks.`}
+          description={`Reconnect ${environment.label} to view its automations.`}
         />
       ) : tasksQuery.error ? (
-        <SettingsRow title="Could not load scheduled tasks" description={tasksQuery.error} />
+        <SettingsRow title="Could not load automations" description={tasksQuery.error} />
       ) : !tasks ? (
-        <SettingsRow title="Loading scheduled tasks…" role="status" />
+        <SettingsRow title="Loading automations…" role="status" />
       ) : (
         <>
           {taskId && !linkedTask ? (
             <SettingsRow
-              title="Task unavailable"
-              description="This task was deleted or belongs to a different project. Check your project filter."
+              title="Automation unavailable"
+              description="This automation was deleted or belongs to a different project. Check your project filter."
               role="status"
             />
           ) : null}
           {tasks.length === 0 ? (
             <SettingsRow
-              title="No scheduled tasks"
-              description="No tasks match this environment and project selection."
+              title="No automations"
+              description="None for this environment and project selection. Create one with New automation."
             />
           ) : (
             tasks.map((task) => (
@@ -1336,7 +1336,7 @@ function ScheduledTaskRow({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not update scheduled task",
+          title: "Could not update automation",
           description: String(squashAtomCommandFailure(result)),
         }),
       );
@@ -1500,7 +1500,7 @@ function WebhookDeliveriesDialog({
       <DialogPopup className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Deliveries · {task.title}</DialogTitle>
-          <DialogDescription>Recent requests to this task's webhook URL.</DialogDescription>
+          <DialogDescription>Recent requests to this automation's webhook URL.</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
@@ -1937,7 +1937,7 @@ function ScheduledTaskDestination({
       <div className="space-y-1 text-sm">
         <p className="text-muted-foreground">{detail}</p>
         {!unbound ? (
-          <p className="text-muted-foreground">Deleting the thread also deletes this task.</p>
+          <p className="text-muted-foreground">Deleting the thread also deletes this automation.</p>
         ) : null}
       </div>
     </Field>
@@ -2153,7 +2153,7 @@ function ScheduledTaskEditorForm({
     ];
     if (missing.length > 0 || selection === null) {
       reportFailure(
-        "Scheduled task is incomplete",
+        "Automation is incomplete",
         `Add ${new Intl.ListFormat("en").format(missing.map((entry) => entry.name))}.`,
       );
       focusField(missing[0]!.selector);
@@ -2209,7 +2209,7 @@ function ScheduledTaskEditorForm({
     if (schedule.type === "once" && !offersOnce) {
       reportFailure(
         "Once is not available here",
-        `This environment runs an older version of ${APP_BASE_NAME}. Update it to schedule a one-time task, or pick another schedule.`,
+        `This environment runs an older version of ${APP_BASE_NAME}. Update it to schedule a one-time automation, or pick another schedule.`,
       );
       return;
     }
@@ -2271,7 +2271,7 @@ function ScheduledTaskEditorForm({
     if (result._tag === "Failure") {
       submissionPending.current = false;
       if (!isAtomCommandInterrupted(result)) {
-        reportFailure("Could not save scheduled task", squashAtomCommandFailure(result));
+        reportFailure("Could not save automation", squashAtomCommandFailure(result));
       }
       return;
     }
@@ -2281,7 +2281,7 @@ function ScheduledTaskEditorForm({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{draft.editingId ? "Edit task" : "New task"}</DialogTitle>
+        <DialogTitle>{draft.editingId ? "Edit automation" : "New automation"}</DialogTitle>
         <DialogDescription>
           {draft.review === null
             ? "Run a prompt automatically on an interval, at a fixed time, once at a set date, when a webhook is called, or when something happens in your threads."
@@ -2369,7 +2369,7 @@ function ScheduledTaskEditorForm({
           ) : null}
           {editingTaskMissing ? (
             <p className="text-xs text-destructive" role="status">
-              This scheduled task no longer exists.
+              This automation no longer exists.
             </p>
           ) : null}
           <Field label="Name" htmlFor="scheduled-task-title">
@@ -2599,8 +2599,8 @@ function ScheduledTaskEditorForm({
             {task?.schedule.type === "interval" &&
             task.schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS ? (
               <p className="text-sm text-muted-foreground" role="status">
-                This task uses a legacy interval below one minute. Saving updates it to at least one
-                minute.
+                This automation uses a legacy interval below one minute. Saving updates it to at
+                least one minute.
               </p>
             ) : null}
             {/* Wraps the toggle below the label when both don't fit, as on phones. */}
@@ -2685,7 +2685,7 @@ function ScheduledTaskEditorForm({
             {webhookDenial !== undefined ? (
               <ManagedNotice>
                 {draft.scheduleMode === "webhook"
-                  ? `${webhookDenial} Switch this task to a time or an interval, or turn it off, to save it.`
+                  ? `${webhookDenial} Switch this automation to a time or an interval, or turn it off, to save it.`
                   : webhookDenial}
               </ManagedNotice>
             ) : null}
@@ -2972,7 +2972,7 @@ function ScheduledTaskEditorForm({
             <div className="min-w-0 space-y-1">
               <Label htmlFor="scheduled-task-enabled">Enabled</Label>
               <p id="scheduled-task-enabled-description" className="text-sm text-muted-foreground">
-                Disabled tasks stay saved but do not run.
+                Disabled automations stay saved but do not run.
               </p>
             </div>
             <Switch
@@ -3001,7 +3001,7 @@ function ScheduledTaskEditorForm({
           }
           onClick={() => void submit()}
         >
-          {draft.editingId ? "Save task" : "Create task"}
+          {draft.editingId ? "Save automation" : "Create automation"}
         </Button>
       </DialogFooter>
     </>

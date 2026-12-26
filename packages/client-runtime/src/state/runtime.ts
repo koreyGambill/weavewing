@@ -1109,6 +1109,12 @@ export function createEnvironmentGuardedRpcQueryAtomFamily<
       readonly environmentId: EnvironmentIdType;
       readonly input: EnvironmentRpcInput<TTag>;
     }) => Atom.Atom<unknown> | undefined;
+    /** Reads with `read`, which checks the permission, and may build on the previous answer. */
+    readonly execute?: <E, R2>(
+      input: EnvironmentRpcInput<TTag>,
+      previous: Option.Option<EnvironmentRpcSuccess<TTag>>,
+      read: (input: EnvironmentRpcInput<TTag>) => Effect.Effect<EnvironmentRpcSuccess<TTag>, E, R2>,
+    ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, E, R2>;
   },
 ) {
   const permissions = createCommandPermissions(runtime, options.tag);
@@ -1119,14 +1125,18 @@ export function createEnvironmentGuardedRpcQueryAtomFamily<
     ...(options.refreshTrigger === undefined ? {} : { refreshTrigger: options.refreshTrigger }),
     execute: Effect.fn("EnvironmentGuardedRpcQuery.execute")(function* (
       input: EnvironmentRpcInput<TTag>,
+      _emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
+      previous: Option.Option<EnvironmentRpcSuccess<TTag>>,
     ) {
       const registry = yield* AtomRegistry.AtomRegistry;
-      return yield* requestGuarded(options.tag, input).pipe(
-        Effect.provideService(RpcPermissionGuard, {
-          authorize: (id, method, payload) =>
-            createCommandPermissions(runtime, method).authorize(registry, id, payload),
-        }),
-      );
+      const read = (asked: EnvironmentRpcInput<TTag>) =>
+        requestGuarded(options.tag, asked).pipe(
+          Effect.provideService(RpcPermissionGuard, {
+            authorize: (id, method, payload) =>
+              createCommandPermissions(runtime, method).authorize(registry, id, payload),
+          }),
+        );
+      return yield* options.execute?.(input, previous, read) ?? read(input);
     }),
   });
   return Object.assign(family, { permissionAtom: permissions.permissionAtom });

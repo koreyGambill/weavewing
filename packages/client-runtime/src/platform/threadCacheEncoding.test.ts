@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  NodeId,
+  OrchestrationV2ThreadProjectionJson,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -139,3 +141,63 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 });
+
+it.effect("reads the full nodes that an earlier version saved, and saves short ones", () =>
+  Effect.gen(function* () {
+    const full = {
+      id: NodeId.make("node"),
+      threadId: v2ThreadId,
+      runId: null,
+      parentNodeId: null,
+      rootNodeId: NodeId.make("node"),
+      kind: "root_turn" as const,
+      status: "completed" as const,
+      countsForRun: true,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+      startedAt: v2Now,
+      completedAt: null,
+    };
+    // As an earlier version wrote it, with every field.
+    const earlier = yield* Schema.encodeEffect(
+      Schema.fromJsonString(
+        StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
+          ...fields,
+          snapshot: fields.snapshot.mapFields((snapshot) => ({
+            ...snapshot,
+            projection: OrchestrationV2ThreadProjectionJson,
+          })),
+        })),
+      ),
+    )({
+      schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
+      environmentId,
+      threadId: v2ThreadId,
+      snapshot: { snapshotSequence: 7, projection: { ...projectionWith(3), nodes: [full] } },
+    });
+    expect(earlier).toContain("nativeItemRef");
+    const read = yield* decodeStoredThreadSnapshot(earlier);
+    const short = {
+      id: full.id,
+      runId: null,
+      parentNodeId: null,
+      rootNodeId: full.rootNodeId,
+      kind: "root_turn",
+      status: "completed",
+      runtimeRequestId: null,
+      startedAt: v2Now,
+      completedAt: null,
+    };
+    expect(read.snapshot.projection.nodes).toEqual([short]);
+
+    for (const format of ["full", "compact"] as const) {
+      const saved = Option.getOrThrow(
+        yield* makeStoredThreadSnapshotEncoder({ format, yieldToHost: Effect.void })(read),
+      );
+      expect((yield* decodeStoredThreadSnapshot(saved)).snapshot).toEqual(read.snapshot);
+    }
+  }),
+);

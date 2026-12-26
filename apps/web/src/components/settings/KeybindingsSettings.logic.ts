@@ -17,6 +17,7 @@ import {
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@weave/shared/keybindings";
 
+import { isElectron } from "../../env";
 import { shortcutConflictKey, shortcutKeyFromEvent } from "../../keybindings";
 import { isMacPlatform } from "../../lib/utils";
 import { METRIC_OPTIONS, WINDOW_OPTIONS } from "../usage/usageShortcuts";
@@ -341,6 +342,48 @@ export function buildKeybindingRows(
   return rowsWithConflicts;
 }
 
+/** Whether `when` holds on this kind of computer; null when that depends on something else. */
+function whenOnThisComputer(
+  node: KeybindingWhenNode,
+  computer: Readonly<Record<string, boolean>>,
+): boolean | null {
+  switch (node.type) {
+    case "identifier":
+      return computer[node.name] ?? null;
+    case "not": {
+      const value = whenOnThisComputer(node.node, computer);
+      return value === null ? null : !value;
+    }
+    case "and":
+    case "or": {
+      const deciding = node.type === "or";
+      const left = whenOnThisComputer(node.left, computer);
+      const right = whenOnThisComputer(node.right, computer);
+      if (left === deciding || right === deciding) return deciding;
+      return left === null || right === null ? null : !deciding;
+    }
+  }
+}
+
+/**
+ * Leaves out defaults that never apply on this kind of computer, such as a Mac's keys on Linux.
+ * Own shortcuts stay, and so does the only entry of a command.
+ */
+export function keybindingRowsForThisComputer(
+  rows: ReadonlyArray<KeybindingRow>,
+  platform = navigator.platform,
+  isDesktop = isElectron,
+): ReadonlyArray<KeybindingRow> {
+  const computer = { isMac: isMacPlatform(platform), isDesktop, isWeb: !isDesktop };
+  const applies = (row: KeybindingRow) =>
+    row.binding.whenAst === undefined ||
+    whenOnThisComputer(row.binding.whenAst, computer) !== false;
+  const commandsHere = new Set(rows.filter(applies).map((row) => row.command));
+  return rows.filter(
+    (row) => row.source !== "Default" || applies(row) || !commandsHere.has(row.command),
+  );
+}
+
 export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
@@ -470,6 +513,7 @@ export function commandLabel(command: KeybindingCommand): string {
   if (usagePeriod) return `Usage: Period: ${usagePeriod.label}`;
   if (command === "view.reopenClosed") return "Reopen Closed Tab";
   if (command === "waiting.show") return "Open Collaboration";
+  if (command === "waiting.next") return "Next Thread That Needs You";
   if (command === "question.answer") return "Question: Answer";
   if (command === "preview.focusUrl") return "Preview: Focus URL";
   if (command === "preview.find") return "Preview: Find on Page";

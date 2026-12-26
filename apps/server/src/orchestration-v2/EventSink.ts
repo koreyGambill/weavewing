@@ -1,6 +1,7 @@
 import { replaceCurrentReviewGuide } from "../persistence/PullRequestReviewGuides.ts";
 import {
   CommandId,
+  EventId,
   type GroupCommandResult,
   GroupError,
   MessageId,
@@ -21,6 +22,7 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@weave/contracts";
+import { hasThreadAttachmentOwnerConflict } from "@weave/shared/attachmentIds";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -114,12 +116,26 @@ export class EventSinkProviderSwitchStaleError extends Schema.TaggedError<EventS
   }
 }
 
+export class EventSinkThreadIdConflictError extends Schema.TaggedError<EventSinkThreadIdConflictError>()(
+  "EventSinkThreadIdConflictError",
+  { threadId: ThreadId },
+) {
+  override get message(): string {
+    return "This thread ID matches another thread's attachment owner. Use a different thread ID.";
+  }
+}
+
 const isGroupError = Schema.is(GroupError);
 const isEventSinkWriteError = Schema.is(EventSinkWriteError);
+const isEventSinkThreadIdConflictError = Schema.is(EventSinkThreadIdConflictError);
 const isEventSinkProviderSwitchStaleError = Schema.is(EventSinkProviderSwitchStaleError);
 const isEventSinkRunNotRunningError = Schema.is(EventSinkRunNotRunningError);
 
-export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
+export const EventSinkV2Error = Schema.Union([
+  EventSinkWriteError,
+  EventSinkStreamError,
+  EventSinkThreadIdConflictError,
+]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
 interface ProviderBatchPublication {
@@ -140,6 +156,12 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
       ? [event.threadId, event.payload.appThreadId]
       : [event.threadId],
   );
+
+const createdThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+  events.flatMap((event) => (event.type === "thread.created" ? [event.payload.id] : []));
+const decodeThreadIds = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 
 export interface EventSinkV2Shape {
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
@@ -168,6 +190,8 @@ export interface EventSinkV2Shape {
     /** Return no events unless this holds at commit time. */
     readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardStaleRequestClosures?: boolean;
+    /** The V1 importer restores threads that already existed before the ownership check. */
+    readonly preserveLegacyThreadIds?: boolean;
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
@@ -575,6 +599,27 @@ const layerBase: Layer.Layer<
       `;
     });
 
+    const checkNewThreadIds = Effect.fn("orchestrationV2.EventSink.checkNewThreadIds")(function* (
+      created: ReadonlyArray<ThreadId>,
+    ) {
+      if (created.length === 0) return;
+      // Tombstones and threads still awaiting V1 import reserve their attachment namespaces too.
+      const [row] = yield* sql<{ readonly thread_ids: string }>`
+        SELECT json_group_array(thread_id) AS thread_ids FROM (
+          SELECT thread_id FROM orchestration_v2_projection_threads
+          UNION ALL
+          SELECT thread_id FROM projection_threads
+        )
+      `;
+      const existingIds = new Set(yield* decodeThreadIds(row?.thread_ids));
+      for (const threadId of created) {
+        if (hasThreadAttachmentOwnerConflict(threadId, existingIds)) {
+          return yield* new EventSinkThreadIdConflictError({ threadId });
+        }
+        existingIds.add(threadId);
+      }
+    });
+
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (
@@ -633,8 +678,59 @@ const layerBase: Layer.Layer<
       );
     });
 
+    /**
+     * A steer its provider declined moves to the run that starts with it. Taking it off the list of
+     * the run it leaves here, in the transaction that moves it, keeps an end of that run which
+     * commits at the same time.
+     */
+    const leaveFormerRuns = Effect.fnUntraced(function* (
+      commandId: CommandId,
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      const former = new Map<
+        RunId,
+        OrchestrationV2DomainEvent & { readonly type: "run.updated" }
+      >();
+      for (const event of events) {
+        if (event.type !== "message.updated" || event.payload.role !== "user") continue;
+        const { id: messageId, runId } = event.payload;
+        const [stored] = yield* sql<{ readonly run_id: string | null }>`
+          SELECT run_id FROM orchestration_v2_projection_messages
+          WHERE message_id = ${messageId} AND thread_id = ${event.threadId}
+        `;
+        if (runId === null || stored?.run_id == null || stored.run_id === runId) continue;
+        const formerId = RunId.make(stored.run_id);
+        const run =
+          former.get(formerId)?.payload ??
+          (yield* projectionStore.getThreadRecords(event.threadId, ["runs"], {
+            runIds: [formerId],
+          })).runs[0];
+        if (
+          run === undefined ||
+          run.userMessageId === messageId ||
+          !run.inputMessageIds?.includes(messageId)
+        )
+          continue;
+        former.set(formerId, {
+          id: EventId.make(`event:${commandId}:left-run:${messageId}`),
+          type: "run.updated",
+          threadId: event.threadId,
+          runId: formerId,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: event.occurredAt,
+          payload: {
+            ...run,
+            inputMessageIds: run.inputMessageIds.filter((id) => id !== messageId),
+          },
+        });
+      }
+      return former.size === 0 ? events : [...former.values(), ...events];
+    });
+
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
-      input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0],
+      input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] & {
+        readonly preserveLegacyThreadIds?: boolean;
+      },
     ) {
       yield* Effect.annotateCurrentSpan({
         "orchestration_v2.command_id": input.commandId ?? null,
@@ -649,6 +745,9 @@ const layerBase: Layer.Layer<
         Effect.gen(function* () {
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], projection: { outcomes: [], groupChanged: false } };
+          }
+          if (input.preserveLegacyThreadIds !== true) {
+            yield* checkNewThreadIds(createdThreadIds(input.events));
           }
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
@@ -742,6 +841,19 @@ const layerBase: Layer.Layer<
                 };
               }
             }
+            // The last moment at which the end of a check still keeps its agent from starting.
+            if (
+              isGoalLookThread(input.threadId) &&
+              input.events.some(
+                (event) => event.type === "run.updated" && event.payload.status === "running",
+              ) &&
+              input.expectedStatus === "starting" &&
+              !(yield* isLookAwaited(sql, input.threadId))
+            )
+              return {
+                committed: false as const,
+                storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+              };
             if (input.unlessInterruptRequested !== undefined) {
               const { requestId, resultId } = input.unlessInterruptRequested;
               const pending = yield* sql<{ readonly pending: number }>`
@@ -969,6 +1081,7 @@ const layerBase: Layer.Layer<
             const existing = yield* existingCommandResult(input.commandId);
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
+          yield* checkNewThreadIds(createdThreadIds(input.events));
 
           for (const runId of input.requireRunsRunning ?? []) {
             const rows = yield* sql<{ readonly status: string }>`
@@ -1044,10 +1157,11 @@ const layerBase: Layer.Layer<
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
+          const planned = yield* leaveFormerRuns(input.commandId, input.events);
           const normalized = yield* normalizeEvents(
             runId === undefined
-              ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+              ? planned
+              : yield* updateDelegatedCompletionOnly(planned, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
@@ -1408,13 +1522,14 @@ const layerBase: Layer.Layer<
       withProviderBatch,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EventSinkWriteError({
-                eventCount: input.events.length,
-                ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
-                cause,
-              }),
+          Effect.mapError((cause) =>
+            isEventSinkThreadIdConflictError(cause)
+              ? cause
+              : new EventSinkWriteError({
+                  eventCount: input.events.length,
+                  ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                  cause,
+                }),
           ),
         ),
       writeWithEffects: (input) =>
@@ -1472,6 +1587,7 @@ const layerBase: Layer.Layer<
         commitCommandEffect(input).pipe(
           Effect.mapError((cause) =>
             isEventSinkWriteError(cause) ||
+            isEventSinkThreadIdConflictError(cause) ||
             isEventSinkRunNotRunningError(cause) ||
             isEventSinkProviderSwitchStaleError(cause) ||
             isGroupError(cause)

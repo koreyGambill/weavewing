@@ -15,33 +15,81 @@ export const ATTACHMENT_ID_PATTERN = new RegExp(
 );
 
 const THREAD_HASH_CHARS = 16;
+const THREAD_HASH_SUFFIX = new RegExp(`-[0-9a-f]{${THREAD_HASH_CHARS}}$`);
 
-const safeThreadId = (threadId: string) =>
+const normalizeThreadAttachmentId = (threadId: string) =>
   threadId
-    .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_-]+/gi, "-")
-    .replace(/-+/g, "-")
+    .replace(/[^a-z0-9_]+/g, "-")
     .replace(/^[-_]+|[-_]+$/g, "");
 
-const cut = (segment: string, length: number) => segment.slice(0, length).replace(/[-_]+$/g, "");
+const cut = (segment: string, length: number) =>
+  segment.length <= length ? segment : segment.slice(0, length).replace(/[-_]+$/g, "");
+const hashPrefix = (segment: string) =>
+  cut(segment, ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS - THREAD_HASH_CHARS - 1);
 
-/** The thread's id made safe for a file name and cut. Delegated threads of one parent can share it. */
-export function toSafeThreadAttachmentSegment(threadId: string): string | null {
-  const segment = cut(safeThreadId(threadId), ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS);
+function legacySegment(safe: string): string | null {
+  const segment = cut(safe, ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS);
   if (segment.length === 0) {
     return null;
   }
   return segment === PENDING_ATTACHMENT_THREAD_SEGMENT ? "_pending" : segment;
 }
 
+function ownerSegment(threadId: string, safe: string): string | null {
+  if (safe.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS) return legacySegment(safe);
+  const hash = bytesToHex(sha256(utf8ToBytes(threadId))).slice(0, THREAD_HASH_CHARS);
+  return `${hashPrefix(safe)}-${hash}`;
+}
+
+/** The thread's id made safe for a file name and cut. Delegated threads of one parent can share it. */
+export function toSafeThreadAttachmentSegment(threadId: string): string | null {
+  return legacySegment(normalizeThreadAttachmentId(threadId));
+}
+
 /** The segment new attachment ids carry. One that would be cut ends in a hash of the full thread id. */
 export function ownThreadAttachmentSegment(threadId: string): string | null {
-  const safe = safeThreadId(threadId);
-  if (safe.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS)
-    return toSafeThreadAttachmentSegment(threadId);
-  const hash = bytesToHex(sha256(utf8ToBytes(threadId))).slice(0, THREAD_HASH_CHARS);
-  return `${cut(safe, ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS - THREAD_HASH_CHARS - 1)}-${hash}`;
+  return ownerSegment(threadId, normalizeThreadAttachmentId(threadId));
+}
+
+/** Keep current owner names exclusive while allowing old cut prefixes that helpers share. */
+export function hasThreadAttachmentOwnerConflict(
+  threadId: string,
+  existingIds: Iterable<string>,
+): boolean {
+  const safe = normalizeThreadAttachmentId(threadId);
+  const owner = ownerSegment(threadId, safe);
+  const legacy = legacySegment(safe);
+  const ownerPrefix = owner === "_pending" ? PENDING_ATTACHMENT_THREAD_SEGMENT : owner;
+  const candidatePrefixes = new Set(
+    [owner, legacy].flatMap((segment) =>
+      segment !== null && THREAD_HASH_SUFFIX.test(segment)
+        ? [segment.slice(0, -THREAD_HASH_CHARS - 1)]
+        : [],
+    ),
+  );
+  for (const existingId of existingIds) {
+    const existing = normalizeThreadAttachmentId(existingId);
+    if (existing === safe) return true;
+    if (existing.length <= ATTACHMENT_ID_THREAD_SEGMENT_MAX_CHARS) {
+      const existingOwner = legacySegment(existing);
+      if (existingOwner !== null && (existingOwner === owner || existingOwner === legacy))
+        return true;
+      continue;
+    }
+    if (
+      ownerPrefix !== null &&
+      existing.startsWith(ownerPrefix) &&
+      legacySegment(existing) === owner
+    )
+      return true;
+    if (candidatePrefixes.size > 0 && candidatePrefixes.has(hashPrefix(existing))) {
+      // A long id's owner name can match only if the part before the hash already matches.
+      const existingOwner = ownerSegment(existingId, existing);
+      if (existingOwner === owner || existingOwner === legacy) return true;
+    }
+  }
+  return false;
 }
 
 /** The owning thread's segment of a canonical attachment id, or null when it is not one. */

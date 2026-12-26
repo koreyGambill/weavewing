@@ -195,7 +195,7 @@ A few settings need care:
 
 `maxRuntimeMode` is the broadest [permission mode](./permission-modes.md) any thread may use:
 `approval-required` (Supervised), `auto-accept-edits`, `auto`, or `full-access`. It covers threads
-that users start, agents start, and scheduled tasks start. A thread already above the limit cannot
+that users start, agents start, and automations start. A thread already above the limit cannot
 run another turn until someone lowers its mode; its queued messages send once that happens. New
 threads start at the limit when the user's default is above it.
 
@@ -277,7 +277,7 @@ follow `clients` and pairing permissions.
 
 ### Other capabilities
 
-- `webhookTasks: false`: scheduled tasks cannot use webhook triggers. Existing webhook tasks stay
+- `webhookTasks: false`: automations cannot use webhook triggers. Existing webhook automations stay
   but do not run, and cannot be turned back on. Users can still edit or delete them.
 - `browserCookieImport: false`: users cannot import cookies from another browser into Weavewing's
   browser.

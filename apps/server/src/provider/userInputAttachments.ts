@@ -1,4 +1,5 @@
 import type { ProviderUserInputAnswers, UserInputAttachments } from "@weave/contracts";
+import { quotedFileName, replacedNameNote } from "@weave/provider-core/server/quotedText";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -28,7 +29,7 @@ export const appendUserInputAttachmentPaths = Effect.fn("appendUserInputAttachme
     for (const [questionId, attachments] of Object.entries(input.attachmentsByQuestionId ?? {})) {
       if (attachments.length === 0) continue;
       const references: string[] = [];
-      for (const attachment of attachments) {
+      for (const [index, attachment] of attachments.entries()) {
         const path = resolveAttachmentPath({ attachmentsDir: input.attachmentsDir, attachment });
         if (
           !path ||
@@ -50,7 +51,7 @@ export const appendUserInputAttachmentPaths = Effect.fn("appendUserInputAttachme
         }
         const extracted = yield* documents.ensure(path);
         references.push(
-          `Attached ${attachment.type} ${quoteReference(attachment.name)}: ${quoteReference(path)}${extracted ? ` (text extracted to: ${quoteReference(extracted)})` : ""}`,
+          `Attached ${attachment.type} ${quotedFileName(attachment.name, index)}: ${quoteReference(path)}${extracted ? ` (text extracted to: ${quoteReference(extracted)})` : ""}${replacedNameNote(attachment.name)}`,
         );
       }
       const answer = answers.get(questionId);

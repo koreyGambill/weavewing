@@ -167,6 +167,7 @@ export const CLASSIC_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+arrowdown", command: "thread.next", when: "!terminalFocus" },
   { key: "mod+shift+[", command: "workspace.tile.previousTab", when: "isMac" },
   { key: "mod+shift+]", command: "workspace.tile.nextTab", when: "isMac" },
+  { key: "f8", command: "waiting.next", when: "!terminalFocus" },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },

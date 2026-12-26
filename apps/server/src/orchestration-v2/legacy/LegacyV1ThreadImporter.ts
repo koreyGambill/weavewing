@@ -630,7 +630,7 @@ const make = Effect.gen(function* () {
               `,
             { discard: true },
           );
-          yield* eventSink.write({ events });
+          yield* eventSink.write({ events, preserveLegacyThreadIds: true });
           yield* sql`
             INSERT INTO orchestration_v2_legacy_imports (
               thread_id,

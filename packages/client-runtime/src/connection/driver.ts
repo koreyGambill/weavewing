@@ -119,7 +119,16 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       if (result.failure._tag === "ConnectionTransientError") {
         transient ??= result.failure;
         if (route.target._tag !== "TailcatConnectionTarget") directRetries = true;
-      } else blocked ??= result.failure;
+      } else if (
+        blocked === undefined ||
+        // A route this client cannot run, such as tailcat in a browser, was never asked.
+        blocked.reason === "unsupported" ||
+        // An old route can keep a token this device has since replaced, so one removed session does
+        // not mean the device was: any other refusal outranks it, and a transient failure does below.
+        (blocked.reason === "access-removed" && result.failure.reason !== "unsupported")
+      ) {
+        blocked = result.failure;
+      }
     }
     return result;
   });

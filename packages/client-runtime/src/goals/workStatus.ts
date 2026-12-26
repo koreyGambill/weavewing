@@ -4,11 +4,13 @@ import type { ThreadActivity } from "./threadActivity.ts";
 /**
  * How a goal, or the thread working on it, stands. `open` means nobody is working on it now, and
  * `waiting` that an agent is on it but stopped until another thread or run is ready. `new reply` is a
- * thread's alone: its turn ended and the user has not opened it.
+ * thread's alone: its turn ended and the user has not opened it. `broken` is a finished goal's alone:
+ * its daily check found that it no longer holds.
  */
 export type WorkStatus =
   | "needs you"
   | "blocked"
+  | "broken"
   | "working"
   | "waiting"
   | "open"
@@ -58,6 +60,7 @@ export const WORK_STATUS: Record<WorkStatus, WorkStatusLook> = {
       "M8 12h8",
     ],
   },
+  broken: { word: "No longer holds", tone: "error", paths: [CIRCLE, "m15 9-6 6", "m9 9 6 6"] },
   working: {
     word: "Working",
     tone: "info",
@@ -83,6 +86,7 @@ export const LAST_KNOWN = "Its computer isn't answering, so this is the last kno
 const URGENCY: readonly WorkStatus[] = [
   "needs you",
   "blocked",
+  "broken",
   "working",
   "new reply",
   "waiting",

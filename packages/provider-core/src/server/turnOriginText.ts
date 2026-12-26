@@ -4,7 +4,7 @@ import {
   OUTSIDE_PROGRAM_EVENT,
   type TurnOrigin,
 } from "@weave/contracts";
-import { numberedTurnOrigins } from "@weave/shared/messageReactions";
+import { isRestartNotice, numberedTurnOrigins } from "@weave/shared/messageReactions";
 import { blockQuote, quotedAttribute } from "./quotedText.ts";
 
 export type SentMessage = Pick<
@@ -115,11 +115,13 @@ export function renderTurnOriginText(
   origin: TurnOrigin,
   text: string,
   receivingEnvironmentId: EnvironmentId | null,
-  index = 1,
+  /** Null where the number would be uncertain, so the message is shown without one. */
+  index: number | null = 1,
   /** The message opens its thread, so an agent that sent it gives the thread its task. */
   opensThread = false,
 ): string {
-  if (numberedTurnOrigins([{ origin, text }]).length === 0) return text;
+  const numbered = numberedTurnOrigins([{ origin, text }]).length > 0;
+  if (!numbered && !isRestartNotice(origin)) return text;
   const event =
     origin.kind === "thread"
       ? origin.event === "message"
@@ -141,7 +143,7 @@ export function renderTurnOriginText(
   const sender = origin.kind === "thread" || origin.kind === "subagent" ? origin : undefined;
   const parent = origin.kind === "thread" ? origin.parent : undefined;
   const attributes = {
-    n: String(index),
+    n: numbered && index !== null ? String(index) : undefined,
     from: origin.kind,
     event,
     title,

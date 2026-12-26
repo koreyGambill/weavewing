@@ -9533,10 +9533,36 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     { origin: "agent" as const, delivery: "resume-before-stop-ends" as const },
     { origin: "child" as const, delivery: "after-completion" as const },
     { origin: "user" as const, delivery: "queued" as const },
+    { origin: "thread-reply" as const, delivery: "queued" as const },
+    { origin: "thread-reply" as const, delivery: "after-completion" as const },
+    { origin: "goal-update" as const, delivery: "after-completion" as const },
+    { origin: "own-monitor" as const, delivery: "after-completion" as const },
+    { origin: "own-command" as const, delivery: "after-completion" as const },
   ])(
     "preserves queued agent and child updates but resets fresh requests (%j)",
     ({ origin, delivery }) =>
       Effect.gen(function* () {
+        const news = {
+          "thread-reply": {
+            source: {
+              kind: "thread_reply" as const,
+              threadId: ThreadId.make("sending-agent"),
+            },
+            event: "message",
+          },
+          "goal-update": { source: { kind: "monitor" as const }, event: "goal update" },
+          "own-monitor": {
+            source: { kind: "monitor" as const },
+            event: "background task continuation",
+          },
+          "own-command": {
+            source: { kind: "command" as const },
+            event: "background task continuation",
+          },
+          agent: undefined,
+          child: undefined,
+          user: undefined,
+        }[origin];
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
         const threadId = ThreadId.make(`work-clock-${origin}-${delivery}`);
@@ -9571,10 +9597,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         const dispatchFollowUp = orchestrator.dispatch({
           type: "message.dispatch",
-          origin: { kind: "user" as const },
+          origin:
+            news === undefined
+              ? { kind: "user" as const }
+              : { kind: "system" as const, event: news.event },
           createdBy: origin === "user" ? "user" : "agent",
-          creationSource: origin === "user" ? "web" : "mcp",
-          ...(origin === "user" ? {} : { senderThreadId: ThreadId.make("sending-agent") }),
+          creationSource: news !== undefined ? "server" : origin === "user" ? "web" : "mcp",
+          ...(news !== undefined
+            ? {
+                notification: {
+                  source: news.source,
+                  outcome: "updated" as const,
+                  summary: "Something happened",
+                },
+              }
+            : origin === "user"
+              ? {}
+              : { senderThreadId: ThreadId.make("sending-agent") }),
           commandId: CommandId.make(`${threadId}-follow-up`),
           threadId,
           messageId: followUpMessageId,
@@ -9582,7 +9621,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           attachments: [],
           modelSelection,
           dispatchMode: {
-            type: delivery === "after-completion" ? "start_immediately" : "queue_after_active",
+            type:
+              delivery === "after-completion" && news === undefined
+                ? "start_immediately"
+                : "queue_after_active",
           },
         });
         const held = delivery === "held-resume" || delivery === "resume-before-stop-ends";
@@ -9728,7 +9770,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.isDefined(followUp);
         if (drainsOnEnd) assert.equal(startedRunId, followUp.id);
         assert.equal(followUp.status, "starting");
-        if (origin === "child" || (origin === "agent" && delivery === "queued")) {
+        const continues =
+          origin === "child" ||
+          origin === "own-monitor" ||
+          origin === "own-command" ||
+          (origin !== "user" && delivery === "queued");
+        if (continues) {
           assert.isDefined(followUp.workStartedAt);
           assert.equal(
             DateTime.toEpochMillis(followUp.workStartedAt),

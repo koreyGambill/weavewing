@@ -142,7 +142,17 @@ export const layer = McpToolAccess.toLayer(QuestionToolkit, {
           "agent",
         )
         .pipe(Effect.mapError(failure));
-      return result.correction === undefined ? { id, state } : { ...result.correction, state };
+      if (result.correction === undefined) return { id, state };
+      const { sourceHasAttachments, ...correction } = result.correction;
+      return {
+        ...correction,
+        state,
+        ...(sourceHasAttachments
+          ? {
+              note: "The source message also includes attachments or chat context. Read the source message for that material.",
+            }
+          : {}),
+      };
     }),
   ),
 });

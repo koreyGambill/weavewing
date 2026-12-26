@@ -2,7 +2,7 @@ import type {
   DeviceServiceState,
   EnvironmentId,
   MessageId,
-  OrchestrationV2ThreadProjection,
+  OrchestrationV2ClientThreadProjection,
   ScopedThreadRef,
   ThreadId,
 } from "@weave/contracts";
@@ -195,7 +195,7 @@ export function openRevertConfirm(threadKey: string, pending: PendingRevert): vo
 
 export function RevertConfirmHost(props: {
   readonly threadKey: string;
-  readonly checkpoints: OrchestrationV2ThreadProjection["checkpoints"] | undefined;
+  readonly checkpoints: OrchestrationV2ClientThreadProjection["checkpoints"] | undefined;
   readonly worktreePath: string | null;
   readonly onConfirm: (turnCount: number, messageId: MessageId, restoreFiles: boolean) => void;
 }) {

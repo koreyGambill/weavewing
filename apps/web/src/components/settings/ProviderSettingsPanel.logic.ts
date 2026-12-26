@@ -1,4 +1,7 @@
-import type { EnvironmentConnectionPhase } from "@weave/client-runtime/connection";
+import {
+  connectionNeedsPairing,
+  type EnvironmentConnectionPhase,
+} from "@weave/client-runtime/connection";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -113,7 +116,7 @@ export function classifyProviderEnvironmentAccess(input: {
   readonly hasServerConfig: boolean;
   readonly operateAccess: ProviderOperateAccess;
 }): ProviderEnvironmentAccess {
-  if (input.connectionPhase === "error" || input.connectionPhase === "session-expired") {
+  if (input.connectionPhase === "error" || connectionNeedsPairing(input.connectionPhase)) {
     return { kind: "error" };
   }
   if (input.connectionPhase !== "connected") {

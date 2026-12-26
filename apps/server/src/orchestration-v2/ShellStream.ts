@@ -43,6 +43,7 @@ import {
 } from "../persistence/recentChanges.ts";
 import { bufferLatestLiveStream } from "./LiveStreamBudget.ts";
 import type { ActiveShellIndexEntry } from "./ProjectionStore.ts";
+import { isCursorKnown, isGapComplete } from "./resumeCursor.ts";
 
 type ShellDelta = Extract<OrchestrationV2ShellStreamItem, { readonly sequence: number }>;
 
@@ -79,12 +80,12 @@ export const planShellResume = Effect.fnUntraced(function* (
   const replay: ShellResumePlan = { kind: "replay", through };
   // A cursor at the head missed nothing, even where pruning has passed the head.
   if (afterSequence === through) return replay;
-  if (afterSequence > through) return null;
+  if (!isCursorKnown(afterSequence, through)) return null;
   const replayGap = through - afterSequence;
   if (replayGap <= SHELL_RESUME_MAX_GAP && afterSequence >= (yield* events.prunedThroughSequence)) {
     const stats = yield* events.getReplayStats({ afterSequence, throughSequence: through });
     // The in-memory change list can still contain a row that went missing on disk.
-    if (stats.retainedSequenceCount !== replayGap) return null;
+    if (!isGapComplete(afterSequence, through, stats.retainedSequenceCount)) return null;
     if (stats.rawPayloadBytes <= SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) return replay;
     yield* Effect.logDebug("orchestration replay exceeded the payload budget", {
       afterSequence,

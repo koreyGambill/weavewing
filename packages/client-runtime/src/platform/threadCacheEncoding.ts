@@ -11,6 +11,7 @@ import { yieldToHostTimer } from "./hostYield.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   StoredOrchestrationThreadSnapshot,
+  StoredThreadProjection,
 } from "./orchestrationCache.ts";
 
 // Keep the full format for web/desktop; older clients discard compact records.
@@ -48,7 +49,7 @@ const decodeCompatible = Schema.decodeUnknownEffect(
 );
 
 const EncodedRows = Schema.Array(Schema.Unknown);
-const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
+const ProjectionWithEncodedRows = StoredThreadProjection.mapFields((fields) => ({
   ...fields,
   turnItems: EncodedRows,
   visibleTurnItems: EncodedRows,

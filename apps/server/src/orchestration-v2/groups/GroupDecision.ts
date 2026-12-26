@@ -556,6 +556,26 @@ export class GroupDecision {
         this.put(purpose === "" ? goal : current, purpose === "" ? {} : { purpose });
         break;
       }
+      case "group.set-plan": {
+        if (current.kind !== "goal") return new GroupError({ reason: "goal-required" });
+        const { phases } = command;
+        if (new Set(phases.map(({ name }) => name.toLowerCase())).size < phases.length)
+          return new GroupError({ reason: "plan-names" });
+        const { plan: previous, ...goal } = current;
+        const isUsers = context.actor.kind === "user" || command.decidedBy === "user";
+        if (previous?.cleared && !isUsers) {
+          if (phases.length === 0) break;
+          return new GroupError({ reason: "plan-cleared" });
+        }
+        const by = command.decidedBy === undefined ? {} : { decidedBy: command.decidedBy };
+        const plan = { at: this.now, phases, ...by };
+        if (phases.length > 0) this.put(goal, { plan });
+        // The user's word counts even when an agent emptied the plan a moment before.
+        else if (isUsers) {
+          if (!previous?.cleared) this.put(goal, { plan: { ...plan, cleared: true } });
+        } else if (previous !== undefined) this.put(goal, {});
+        break;
+      }
       case "group.attach-document":
       case "group.set-document-loading":
       case "group.detach-document": {
@@ -846,6 +866,7 @@ export class GroupDecision {
       case "group.answer-review":
       case "group.keep-checking":
       case "group.stop-checking":
+      case "group.check-now":
       case "group.false-alarm":
         // Each stands alone and is decided with more at hand than the goals.
         return new GroupError({ reason: "evidence-conflict" });
