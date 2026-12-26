@@ -540,6 +540,9 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   activeSteeringDuringCompaction: Schema.optional(Schema.Boolean),
   supportsSteeringByInterruptRestart: Schema.Boolean,
   supportsQueuedMessages: Schema.Boolean,
+  // A new turn can first show output of work that ran before its prompt, so output does not prove
+  // that the agent read the prompt.
+  replaysEarlierOutput: Schema.optional(Schema.Boolean),
   terminalStatusQuality: Schema.Literals(["strong", "weak", "none"]),
 });
 export type OrchestrationV2TurnCapabilities = typeof OrchestrationV2TurnCapabilities.Type;

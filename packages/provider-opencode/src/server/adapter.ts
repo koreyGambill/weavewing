@@ -137,6 +137,7 @@ const OpenCodeProviderCapabilitiesV2 = {
     supportsActiveSteering: true,
     supportsSteeringByInterruptRestart: true,
     supportsQueuedMessages: true,
+    replaysEarlierOutput: true,
     terminalStatusQuality: "strong",
   },
   streaming: {
