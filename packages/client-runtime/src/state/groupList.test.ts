@@ -69,6 +69,7 @@ type Answers = Queue.Queue<GroupStreamItem, EnvironmentAuthorizationError>;
 /** One device: what it stores outlives each run of the app. */
 const makeDevice = Effect.fn("groupListTest.makeDevice")(function* () {
   const stored = new Map<string, string>();
+  const saves = { count: 0 };
   const session = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none());
   const asked = yield* Queue.unbounded<GroupSubscribeInput>();
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -110,14 +111,18 @@ const makeDevice = Effect.fn("groupListTest.makeDevice")(function* () {
       Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       Effect.provideService(EnvironmentQueryStore, {
         load: (_environment, key) => Effect.sync(() => Option.fromNullishOr(stored.get(key))),
-        save: (_environment, key, payload) => Effect.sync(() => void stored.set(key, payload)),
+        save: (_environment, key, payload) =>
+          Effect.sync(() => {
+            saves.count++;
+            stored.set(key, payload);
+          }),
       }),
       Effect.exit,
       Effect.forkScoped,
     );
     return { shown, fiber };
   });
-  return { stored, asked, connect, run };
+  return { stored, saves, asked, connect, run };
 });
 
 it.effect("applies changes, and asks for no more than those after a reconnect", () =>
@@ -182,6 +187,26 @@ it.effect("continues the saved copy in the next run, but shows it only once conf
     yield* TestClock.adjust("12 hours");
     yield* device.run();
     expect(yield* Queue.take(device.asked)).toEqual({ changes: true });
+  }),
+);
+
+it.effect("writes nothing to the device after a reconnect without any change", () =>
+  Effect.gen(function* () {
+    const device = yield* makeDevice();
+    const { shown } = yield* device.run();
+    yield* Queue.offer(yield* device.connect(), list(3, goal(1)));
+    yield* Queue.take(shown);
+    yield* TestClock.adjust("1 minute");
+    expect(device.saves.count).toBe(1);
+    const again = yield* device.connect();
+    yield* Queue.offer(again, changes(3, { sequence: 3 }));
+    expect(yield* Queue.take(shown)).toEqual(list(3, goal(1)));
+    yield* TestClock.adjust("1 minute");
+    expect(device.saves.count).toBe(1);
+    yield* Queue.offer(again, changes(3, { groups: [goal(2)] }));
+    yield* Queue.take(shown);
+    yield* TestClock.adjust("1 minute");
+    expect(device.saves.count).toBe(2);
   }),
 );
 

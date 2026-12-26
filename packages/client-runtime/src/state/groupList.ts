@@ -81,11 +81,13 @@ export const groupList = Stream.unwrap(
             return null;
           }
           const origin: Held["origin"] =
-            "kind" in item
+            item.kind === "changes"
               ? (held?.origin ?? null)
               : asked.build && { ...asked.build, snapshotAt: yield* Clock.currentTimeMillis };
+          // Nothing happened while it was away, so what is saved is still right.
+          const unchanged = projection === held?.projection;
           held = { origin, projection };
-          yield* Queue.offer(saves, undefined);
+          if (!unchanged) yield* Queue.offer(saves, undefined);
           return projection;
         }),
       ),
