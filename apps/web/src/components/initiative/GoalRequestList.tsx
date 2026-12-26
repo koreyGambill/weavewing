@@ -85,7 +85,12 @@ export function useOpenGoalRequest() {
     if (window.matchMedia(SIDE_AREA_WIDE_MEDIA_QUERY).matches) openInPanel(true);
     // The chat may hold no card for it, as when a handoff carried it over from turns long ago.
     else
-      requestQuestionReveal(scopedThreadKey(request.thread), request.ref, () => openInPanel(false));
+      requestQuestionReveal(
+        scopedThreadKey(request.thread),
+        request.ref,
+        () => openInPanel(false),
+        false,
+      );
   };
 }
 

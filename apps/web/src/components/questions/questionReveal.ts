@@ -2,13 +2,15 @@ import { toastManager } from "../ui/toast";
 
 /**
  * Reveals `target`, or starts loading earlier turns to find it. False when it can do neither;
- * `notFound` runs once when a search it started ends without the target.
+ * `notFound` runs once when a search it started ends without the target. Without `search` it loads
+ * nothing: a target that is not loaded is not found.
  */
-type RevealListener = (target: string, notFound: () => void) => boolean;
+type RevealListener = (target: string, notFound: () => void, search: boolean) => boolean;
 
 interface RevealRequest {
   readonly target: string;
   readonly notFound: () => void;
+  readonly search: boolean;
 }
 
 // Keyed by scoped thread key: the panel asks, the thread's timeline scrolls its list.
@@ -19,16 +21,18 @@ const pending = new Map<string, RevealRequest>();
 /**
  * Asks the timeline of `threadKey` to scroll to `target`, loading earlier turns when it is not
  * loaded yet, and runs `notFound` once when no open timeline can find it. "pending" means no
- * timeline is open yet, so the next one to mount serves the request.
+ * timeline is open yet, so the next one to mount serves the request. Pass `search` false when
+ * `notFound` shows the target at once, so nobody waits for the turns in between.
  */
 export function requestQuestionReveal(
   threadKey: string,
   target: string,
   notFound: () => void,
+  search = true,
 ): "handled" | "pending" {
   const current = listeners.get(threadKey);
   if (current === undefined || current.size === 0) {
-    pending.set(threadKey, { target, notFound });
+    pending.set(threadKey, { target, notFound, search });
     return "pending";
   }
   pending.delete(threadKey);
@@ -39,10 +43,10 @@ export function requestQuestionReveal(
     notFound();
   };
   let handled = false;
-  for (const listener of current) handled = listener(target, reportOnce) || handled;
+  for (const listener of current) handled = listener(target, reportOnce, search) || handled;
   if (!handled && approvalRevealId(target) !== null) {
     // The chat only declines an approval whose card is still on its way.
-    pending.set(threadKey, { target, notFound });
+    pending.set(threadKey, { target, notFound, search });
     return "pending";
   }
   if (!handled) reportOnce();
@@ -53,7 +57,7 @@ export function requestQuestionReveal(
 export function servePendingQuestionReveal(threadKey: string, listener: RevealListener): boolean {
   const request = pending.get(threadKey);
   if (request === undefined) return false;
-  if (!listener(request.target, request.notFound)) {
+  if (!listener(request.target, request.notFound, request.search)) {
     if (/^Q[1-9][0-9]*$/.test(request.target)) {
       pending.delete(threadKey);
       request.notFound();
@@ -86,6 +90,7 @@ export function revealQuestionInChat(
   threadKey: string,
   questionId: string,
   openQuestions?: () => void,
+  search = true,
 ) {
   const onNotFound =
     openQuestions ??
@@ -95,7 +100,7 @@ export function revealQuestionInChat(
         title: `${questionId} is not in the loaded part of the chat`,
         description: "Load earlier turns at the top of the chat, then try again.",
       }));
-  if (requestQuestionReveal(threadKey, questionId, onNotFound) !== "pending") return;
+  if (requestQuestionReveal(threadKey, questionId, onNotFound, search) !== "pending") return;
   if (openQuestions !== undefined) {
     pending.delete(threadKey);
     openQuestions();

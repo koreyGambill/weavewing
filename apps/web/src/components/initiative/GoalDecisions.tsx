@@ -1,4 +1,3 @@
-import { scopedThreadKey } from "@weave/client-runtime/environment";
 import {
   GoalDecisionId,
   MAX_GOAL_DECISIONS,
@@ -14,8 +13,7 @@ import { useState } from "react";
 import { randomUUID } from "../../lib/utils";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { flagSourceOpening } from "../flags/flagSource.logic";
-import { openWaitingTile } from "../questions/openThreadQuestions";
-import { revealQuestionInChat } from "../questions/questionReveal";
+import { openQuestionCard } from "../questions/openThreadQuestions";
 import { isPlainClick, ThreadOpenLink, useOpenThread } from "../ThreadOpenLink";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
@@ -76,13 +74,9 @@ function QuestionSourceLink({
               if (!isPlainClick(event)) return;
               event.preventDefault();
               const host = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
-              const key = scopedThreadKey(thread);
-              if (flagSourceOpening(host, thread) === "in-place") {
-                revealQuestionInChat(key, questionRef, () => openWaitingTile(thread));
-                return;
-              }
-              openThread(thread);
-              revealQuestionInChat(key, questionRef);
+              const arriving = flagSourceOpening(host, thread) !== "in-place";
+              if (arriving) openThread(thread);
+              openQuestionCard(thread, questionRef, arriving);
             }}
           >
             {questionRef}
