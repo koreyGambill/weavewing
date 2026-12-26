@@ -69,6 +69,11 @@ const makeLayerRoutes = (
       Layer.provide(
         McpOAuthHttp.layer.pipe(
           Layer.provide(McpOAuth.layer),
+          Layer.provide(
+            Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-here")),
+            }),
+          ),
           Layer.provide(ServerSettings.layerTest({ linkedEnvironmentsEnabled: true })),
         ),
       ),
@@ -711,6 +716,26 @@ it.live("signs in a hosted agent with an https callback that asked for a client 
         ),
       );
       expect(signedIn).toMatchObject({ label: "Hosted bot", access: "approval-required" });
+    }),
+  ),
+);
+
+it.live("refuses a link that declares this computer's own id", () =>
+  withRoutes((handler) =>
+    Effect.gen(function* () {
+      const register = (weave_environment_id?: string) =>
+        handler(
+          postJson("/oauth/mcp/register", {
+            client_name: "Linked environment · Laptop",
+            redirect_uris: [REDIRECT],
+            software_id: MCP_PEER_LINK_SOFTWARE_ID,
+            weave_environment_id,
+          }),
+        ).pipe(Effect.map(({ status }) => status));
+      expect(yield* register("environment-here")).toBe(400);
+      expect(yield* register("environment-laptop")).toBe(201);
+      // Versions that declare no id can still link.
+      expect(yield* register()).toBe(201);
     }),
   ),
 );

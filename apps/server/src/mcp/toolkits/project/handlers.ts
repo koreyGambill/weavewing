@@ -5,6 +5,7 @@ import {
   OrchestratorMcpFailure,
   ProjectId,
 } from "@weave/contracts";
+import { OUTSIDE_PROGRAM_EVENT } from "@weave/provider-core/server/turnOriginText";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -285,7 +286,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 initialMessage: {
                   origin:
                     caller === undefined
-                      ? { kind: "system", event: "agent API" }
+                      ? { kind: "system", event: OUTSIDE_PROGRAM_EVENT }
                       : {
                           kind: "thread",
                           event: "message",
@@ -305,7 +306,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           ...(linkOrigin === undefined ? {} : { linkOrigin }),
           // Kept only alongside linkOrigin: thread.create drops it otherwise.
           ...(input.delegatedFrom !== undefined &&
-          McpInvocationContext.clientSpeaksFor(scope.client, input.delegatedFrom.environmentId)
+          McpInvocationContext.clientSpeaksFor(scope, input.delegatedFrom.environmentId)
             ? { delegatedFrom: input.delegatedFrom }
             : {}),
         }).pipe(

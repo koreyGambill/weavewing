@@ -268,7 +268,7 @@ const withSenderThread = (
     return invocation;
   }
   return Option.isNone(decoded) ||
-    !McpInvocationContext.clientSpeaksFor(invocation.client, decoded.value.environmentId)
+    !McpInvocationContext.clientSpeaksFor(invocation, decoded.value.environmentId)
     ? invocation
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };

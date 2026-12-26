@@ -10,6 +10,7 @@ import type {
   OrchestratorMcpGoalReviewResult,
   OrchestratorMcpThreadGroupUpdateInput,
 } from "@weave/contracts";
+import { OUTSIDE_PROGRAM_EVENT } from "@weave/provider-core/server/turnOriginText";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- link ids are derived synchronously.
 import * as NodeCrypto from "node:crypto";
 import { senderParent } from "../orchestration-v2/senderParent.ts";
@@ -5593,7 +5594,7 @@ const make = Effect.gen(function* () {
       );
       yield* assertTargetWithinLimits(limits, target.thread);
       const claimedOrigin =
-        input.origin !== undefined && clientSpeaksFor(scope.client, input.origin.environmentId)
+        input.origin !== undefined && clientSpeaksFor(scope, input.origin.environmentId)
           ? input.origin
           : undefined;
       const replyToMessageId =
@@ -5642,7 +5643,7 @@ const make = Effect.gen(function* () {
             parent === undefined
               ? (claimedOrigin ??
                 (scope.client?.senderThread === undefined
-                  ? { kind: "system", event: "agent API" }
+                  ? { kind: "system", event: OUTSIDE_PROGRAM_EVENT }
                   : // A linked environment without structured origins still names its sending thread.
                     {
                       kind: "thread",

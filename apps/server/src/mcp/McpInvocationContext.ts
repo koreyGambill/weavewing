@@ -98,15 +98,16 @@ export interface McpClientCaller {
 }
 
 /**
- * Whether what this client sends may name a thread in `environmentId`: only a linked
- * environment, and only for itself. A link whose session records no environment, made by a
- * version that declared none, is believed.
+ * Whether what this caller sends may name a thread in `environmentId`: only a linked environment,
+ * only for itself, and never this environment, whose threads speak through their own sessions. A
+ * link whose session records no environment, made by a version that declared none, is believed.
  */
 export const clientSpeaksFor = (
-  client: McpClientCaller | undefined,
+  { client, environmentId: here }: Pick<McpInvocationScope, "client" | "environmentId">,
   environmentId: EnvironmentId,
 ): boolean =>
   client?.linked === true &&
+  environmentId !== here &&
   (client.peerEnvironmentId === undefined || client.peerEnvironmentId === environmentId);
 
 /**

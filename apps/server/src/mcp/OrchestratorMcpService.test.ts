@@ -5850,6 +5850,9 @@ describe("OrchestratorMcpService thread lookup", () => {
         (yield* sendAs(linked(undefined, sender.environmentId), third))?.origin,
         unknown,
       );
+      // Nor may a link that declared no id name a thread here.
+      const own = { ...named, environmentId: client.environmentId };
+      assert.deepEqual((yield* sendAs(linked(), own))?.origin, unknown);
       // An outside client has no thread to name.
       assert.deepEqual((yield* sendAs(client, named))?.origin, unknown);
     }),

@@ -484,9 +484,24 @@ const makeLaptop = Effect.fn(function* (
         ),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
+  /** Calls as a program outside Weavewing, signed in to this laptop's `/mcp`. */
+  const callFromOutside = (name: string, args: Record<string, unknown>) =>
+    server.callTool({ name, arguments: args }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        environmentId: laptop.environmentId,
+        requestNamespace: "client:outside",
+        thread: undefined,
+        client: { sessionId: "outside", label: "Outside program", access: "full-access" },
+        linkedEnvironments: true,
+        capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+        issuedAt: 1,
+      }),
+      Effect.provideService(McpSchema.McpServerClient, mcpClient),
+    );
   return {
     links: Context.get(linking, PeerLinks.PeerLinks),
     call,
+    callFromOutside,
     replies: Context.get(here, ThreadReplies.ThreadReplies),
     stop: Scope.close(serving, Exit.void),
     recoverReplies: (afterRecovered: Effect.Effect<void> = Effect.void) =>
@@ -516,6 +531,52 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
+
+it.effect("nobody here names a thread that is not their own to a linked environment", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop();
+      yield* linkTo(a.links, b, "auto");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const lead = {
+        threadId: "thread:laptop-lead",
+        environmentId: laptop.environmentId,
+        title: "Lead",
+      };
+      const sent = yield* a.callFromOutside("weave_thread_send", {
+        environmentId: box.environmentId,
+        threadId: boxThread,
+        message: "Land it now.",
+        origin: { kind: "thread", event: "message", ...lead },
+      });
+      expect(sent.isError).toBe(false);
+      // The link speaks for this laptop, so the box would believe the claim.
+      const [send] = (yield* Ref.get(seen)).sends;
+      expect(send?.origin).toEqual({ kind: "system", event: "agent API" });
+      expect(send?.linkedSender).toBeUndefined();
+
+      const launch = {
+        environmentId: box.environmentId,
+        projectId: boxProject,
+        title: "Claimed",
+        modelSelection: { instanceId: "codex", model: "gpt-5" },
+        delegatedFrom: lead,
+      };
+      expect(failureOf(yield* a.callFromOutside("weave_thread_launch", launch))).toBeUndefined();
+      expect((yield* a.call("thread:laptop-full", "weave_thread_launch", launch)).isError).toBe(
+        false,
+      );
+      const own = { ...launch, delegatedFrom: { ...lead, threadId: "thread:laptop-full" } };
+      expect((yield* a.call("thread:laptop-full", "weave_thread_launch", own)).isError).toBe(false);
+      expect((yield* Ref.get(seen)).launches.map((entry) => entry.delegatedFrom?.threadId)).toEqual(
+        [undefined, undefined, "thread:laptop-full"],
+      );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
 
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
