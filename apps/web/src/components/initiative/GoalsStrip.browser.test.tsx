@@ -1730,6 +1730,7 @@ it.effect("walks the arc list by keyboard, opens a goal and returns to its line"
       const press = (key: string) => userEvent.keyboard(`{${key}}`);
       await expect.element(arcRow("Improve navigation")).toHaveAttribute("tabindex", "0");
       await act(() => arcRow("Improve navigation").element().focus());
+      await expect.element(arcRow("Improve navigation")).toHaveFocus();
       await press("ArrowDown");
       await expect.element(arcRow("First goal")).toHaveFocus();
       // Moving through the list opens nothing.
@@ -2868,17 +2869,28 @@ it.effect("names the approval a helper's helper waits on before the goal's quest
   }),
 );
 
-it.effect("opens the approval that a closed goal's line names", () =>
+it.effect("opens the approval that a closed goal's line names, also a second time", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ approval: true, requests: true });
     yield* Effect.promise(async () => {
-      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      const lead = `/${ENVIRONMENT_ID}/${fixture.lead.id}`;
+      await using app = await openApp(lead);
+      const open = async () => {
+        const row = await goalRow("First goal");
+        await row.getByRole("button", { name: "Deployer wants your approval +2" }).click();
+        await expect
+          .poll(() => document.activeElement?.id, { timeout: 5000 })
+          .toBe("pending-approval-deploy-request");
+      };
       await goalsButton().click();
-      const row = await goalRow("First goal");
-      await row.getByRole("button", { name: "Deployer wants your approval +2" }).click();
-      await expect
-        .poll(() => document.activeElement?.id, { timeout: 5000 })
-        .toBe("pending-approval-deploy-request");
+      await open();
+      // The goals are still unfolded there.
+      await act(() => app.appRouter.navigate({ to: lead }));
+      // Its thread is in memory now, so the card takes focus before the message box would.
+      await open();
+      await userEvent.keyboard("{Tab}");
+      const card = document.getElementById("pending-approval-deploy-request");
+      expect(card?.contains(document.activeElement)).toBe(true);
     });
   }),
 );
