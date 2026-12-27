@@ -69,6 +69,8 @@ const requestRows = vi.hoisted(() => ({
 const flagRows = vi.hoisted(() => ({
   set: (_flags: ReadonlyArray<WaitingToolRow>, _settled: ReadonlyArray<WaitingToolRow>) => {},
 }));
+// Takes the questions with these refs out of the lists, as closing them does, until `setup`.
+const closedRows = vi.hoisted(() => ({ set: (_refs: ReadonlyArray<string>) => {} }));
 // The thread shells whose flag rows are full, in the app registry.
 const cappedShells = vi.hoisted(() => ({ set: (_shells: ReadonlyArray<unknown>) => {} }));
 const workspaceReads = vi.hoisted(() => vi.fn());
@@ -174,6 +176,10 @@ vi.mock(import("../../state/threadQuestions"), async (original) => {
       ...actual.threadQuestionDraft,
       permissionAtom: () => Atom.make(permission.allowed),
     } as never,
+    threadQuestionUpdate: {
+      ...actual.threadQuestionUpdate,
+      permissionAtom: () => Atom.make(permission.allowed),
+    } as never,
     useThreadQuestionsWorkspace: (ref: { threadId: string } | null, enabled: boolean) => {
       if (enabled && ref) workspaceReads(ref.threadId);
       return {
@@ -261,6 +267,11 @@ vi.mock(import("./waitingToolState"), async (original) => {
   flagRows.set = (flags, settledFlags) => {
     lists = { ...lists, flags, settledFlags };
   };
+  const every = lists.questions;
+  closedRows.set = (refs) => {
+    lists = { ...lists, questions: every.filter((row) => !refs.includes(row.ref)) };
+    snoozes.set({});
+  };
   snoozes.set = (until) => {
     const snooze = <Row extends { readonly thread: { readonly threadId: string } }>(
       rows: ReadonlyArray<Row>,
@@ -292,7 +303,7 @@ function setup() {
   flagRows.set([], []);
   cappedShells.set([]);
   workspaceReads.mockClear();
-  snoozes.set({});
+  closedRows.set([]);
   const workspace = (threadId: string, questions: ThreadQuestion[]) => ({
     threadId,
     revision: 1,
@@ -553,6 +564,51 @@ it("moves on to another thread's question once the open one's answer is sent", a
   // Q2 is next in the list, but its thread is at work on the answer now.
   await send(here, "Q1");
   await vi.waitFor(() => expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /));
+  await expect.element(screen.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
+});
+
+it("offers Undo where the dismissed question stood, and Undo opens it again to be answered", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <WaitingTool threadRef={here} active={false} onClose={() => {}} />
+    </RegistryContext.Provider>,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+  await screen.getByRole("button", { name: "Dismiss Q1" }).click();
+  await act(() => closedRows.set(["Q1"]));
+  const notice = screen.getByRole("status").filter({ hasText: "You dismissed Q1" });
+  await expect.element(notice).toBeVisible();
+  expect(notice.element().closest("li")?.querySelector("[data-waiting-row]")?.ariaLabel).toMatch(
+    /^Q2 /,
+  );
+
+  // It stays put while the next one is read, so nothing moves under a click.
+  await screen.getByRole("button", { name: /^Q2 Toast/ }).click();
+  await expect.element(notice).toBeVisible();
+
+  // Once the row below it has gone too, it stands last.
+  await act(() => closedRows.set(["Q1", "Q2"]));
+  await expect.element(notice).toBeVisible();
+
+  // The filter's other threads have nothing to do with it.
+  await act(() => setPanelThreadScope("questions", { kind: "thread", thread: elsewhere }));
+  await expect.element(notice).not.toBeInTheDocument();
+  // With nothing left in its own thread, it stands above the empty list.
+  await act(() => {
+    closedRows.set(["Q1", "Q2"]);
+    setPanelThreadScope("questions", { kind: "thread", thread: here });
+  });
+  await expect.element(notice).toBeVisible();
+
+  commands.mockClear();
+  await notice.getByRole("button", { name: "Undo" }).click();
+  expect(commands).toHaveBeenCalledWith({ threadId: here.threadId, id: "Q1", state: "open" });
+  await act(() => closedRows.set(["Q2"]));
+  await expect.element(notice).not.toBeInTheDocument();
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q1 /);
   await expect.element(screen.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
 });
 

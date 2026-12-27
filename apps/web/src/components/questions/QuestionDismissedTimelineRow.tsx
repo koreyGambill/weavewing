@@ -7,28 +7,31 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-/** Where the user dismissed a question in the chat; Undo reopens it without starting a turn. */
+/** Where the user dismissed a question; Undo reopens it without starting a turn. */
 export function QuestionDismissedTimelineRow({
   threadRef,
   questionId,
   questionRef,
   title,
+  onReopened,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly questionId: string;
   readonly questionRef: string;
   readonly title: string;
+  readonly onReopened?: () => void;
 }) {
   const canAct = useAtomValue(threadQuestionUpdate.permissionAtom(threadRef.environmentId));
   const update = useAtomCommand(threadQuestionUpdate);
   const [busy, setBusy] = useState(false);
   const undo = async () => {
     setBusy(true);
-    await update({
+    const result = await update({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId, id: questionId, state: "open" },
     });
     setBusy(false);
+    if (result._tag === "Success") onReopened?.();
   };
   return (
     <p className="flex min-w-0 items-center justify-center gap-1.5 px-1 text-xs text-muted-foreground">
