@@ -3,11 +3,10 @@ import { scopedThreadKey } from "@weave/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef } from "@weave/contracts";
 import { useEnvironments } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { makeRoomBesideSideArea } from "../../toolSidebarStore";
+import { makeRoomBesideSideArea, readSideAreaContext } from "../../toolSidebarStore";
 import { openThreadQuestions } from "../questions/openThreadQuestions";
-import { requestQuestionReveal } from "../questions/questionReveal";
-import { SIDE_AREA_WIDE_MEDIA_QUERY } from "../ToolSidebar.logic";
-import { noteArcPlace } from "./arcHistory";
+import { endPendingQuestionReveal, requestQuestionReveal } from "../questions/questionReveal";
+import { keepWorkBeside, noteArcPlace } from "./arcHistory";
 import type { GoalRequest, GoalUnavailableLink } from "@weave/client-runtime/goal-requests";
 import { goalLineAsk, type GoalAsk } from "@weave/client-runtime/goal-brief";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -61,36 +60,36 @@ export function useGoalDoubts({ environmentId, unreadable, unavailable, links }:
   return reasons;
 }
 
+/** How long the chat may take to show a question's card before the panel shows the question. */
+const CHAT_CARD_WAIT_MS = 2_000;
+
 /**
- * Opens a request's question where it can be answered: beside its thread, whose message box sends
- * the answer. Where the panel would cover that box, the question shows in the chat if it has a card there. Back
- * returns to the arc page it was opened from.
+ * Opens a request's question where it can be answered: on its card in the thread's chat, above the
+ * message box that sends the answer, with the arc it was opened from still beside it where both
+ * fit. A question whose card the chat does not hold opens in the panel. Back returns to the arc
+ * page it was opened from.
  */
 export function useOpenGoalRequest() {
   const navigate = useNavigate();
   const router = useRouter();
-  return (request: GoalRequest) => {
+  return ({ thread, ref, rowKey, questionId }: GoalRequest) => {
     noteArcPlace(router);
     makeRoomBesideSideArea();
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(request.thread),
-    });
-    const openInPanel = (arriving: boolean) =>
-      openThreadQuestions(request.thread, arriving, {
-        tab: "questions",
-        key: request.rowKey,
-        questionId: request.questionId,
-      });
-    if (window.matchMedia(SIDE_AREA_WIDE_MEDIA_QUERY).matches) openInPanel(true);
+    keepWorkBeside(thread);
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread) });
+    const threadKey = scopedThreadKey(thread);
     // The chat may hold no card for it, as when a handoff carried it over from turns long ago.
-    else
-      requestQuestionReveal(
-        scopedThreadKey(request.thread),
-        request.ref,
-        () => openInPanel(false),
-        false,
-      );
+    const asked = requestQuestionReveal(
+      threadKey,
+      ref,
+      () => openThreadQuestions(thread, false, { tab: "questions", key: rowKey, questionId }),
+      false,
+    );
+    if (asked === "pending")
+      window.setTimeout(() => {
+        const { route } = readSideAreaContext();
+        if (route && scopedThreadKey(route) === threadKey) endPendingQuestionReveal(threadKey, ref);
+      }, CHAT_CARD_WAIT_MS);
   };
 }
 

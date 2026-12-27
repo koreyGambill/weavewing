@@ -33,7 +33,13 @@ import { backToArcList, pushArcPlace } from "./arcHistory";
 import { createArcViews, keepArcViews, listedGoals, type ArcView } from "./arcView.logic";
 import { GoalRow } from "./GoalRows";
 import { useEvidenceSearch } from "./evidenceSearch";
-import { evidenceRows, filterInitiatives, type InitiativeSection } from "./initiativeBrowser.logic";
+import { nothingListed, StatusFilter } from "./InitiativeBrowser";
+import {
+  evidenceRows,
+  filterInitiatives,
+  type InitiativeFilter,
+  type InitiativeSection,
+} from "./initiativeBrowser.logic";
 import {
   useGoalRequestScope,
   useInitiativesEnabled,
@@ -133,6 +139,7 @@ function ArcPanes({
 }) {
   const router = useRouter();
   const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<InitiativeFilter>("all");
   const [finishedShown, setFinishedShown] = useState<ReadonlySet<string>>(new Set());
   /** One side shows at a time; null until the page is measured. */
   const [narrow, setNarrow] = useState<boolean | null>(null);
@@ -170,8 +177,11 @@ function ArcPanes({
   const detail = place !== null && (place.view.kind !== "list" || chosen === undefined);
 
   const query = search.trim().toLowerCase();
-  const found = query === "" ? null : filterInitiatives(arcs, false, "all", query);
-  /** The goals to list of each arc the search finds, and why; null while nothing is searched. */
+  const narrowed = query !== "" || filter !== "all";
+  const viewOf = (section: InitiativeSection) =>
+    views.find((view) => view.section.key === section.key)!;
+  const found = narrowed ? filterInitiatives(arcs, false, filter, query, viewOf) : null;
+  /** The goals to list of each arc the search and filter leave, and why; null without either. */
   const matching =
     found &&
     new Map(
@@ -182,7 +192,7 @@ function ArcPanes({
     );
   const evidence = useEvidenceSearch(query);
   const evidenceLines = evidenceRows(
-    arcs.map((section) => ({ section, rows: section.rows })),
+    evidence.hits.length === 0 ? [] : filterInitiatives(arcs, false, filter, "", viewOf),
     found ?? [],
     evidence.hits,
   ).flatMap(({ section, row, line }) => {
@@ -200,10 +210,10 @@ function ArcPanes({
     ...matches.filter(({ section }) => !section.closed),
     ...matches.filter(({ section }) => section.closed),
   ];
-  const isOpen = (key: string) => query !== "" || folds.get(key) === true;
+  const isOpen = (key: string) => narrowed || folds.get(key) === true;
   // A search opens every arc it finds, and only the one that is chosen there reads its history.
   const digestIn = (key: string) =>
-    narrow === true && !detail && (query === "" || key === chosen?.key);
+    narrow === true && !detail && (!narrowed || key === chosen?.key);
   /** Whether its side shows; the form that adds a goal opens over the list too. */
   const summed = detail || narrow === false || addsGoal;
   const chosenId = chosen && chosenGoal ? arcRowId(chosen.key, chosenGoal.goal.id) : null;
@@ -327,9 +337,9 @@ function ArcPanes({
     const next = arcSection(arc.environmentId, arc.initiative.id);
     if (!sideBySide()) {
       // A search holds every arc open, so there a press only chooses.
-      fold(arc, query !== "" || !open);
+      fold(arc, narrowed || !open);
       // Remembered, but still in the list, so Back has nothing to undo.
-      if (query !== "" || !open) onSection(next);
+      if (narrowed || !open) onSection(next);
       return;
     }
     const shown = chosen?.key === arc.key && chosenGoalId === null;
@@ -422,7 +432,7 @@ function ArcPanes({
           detail ? "hidden" : "flex",
         )}
       >
-        <div className="shrink-0 px-3 pt-1 pb-2">
+        <div className="flex shrink-0 items-center gap-1 px-3 pt-1 pb-2">
           <Input
             type="search"
             size="compact"
@@ -433,6 +443,13 @@ function ArcPanes({
             onKeyDown={onSearchKey}
             onChange={(event) => {
               setSearch(event.currentTarget.value);
+              setFocusedRow(null);
+            }}
+          />
+          <StatusFilter
+            value={filter}
+            onChange={(value) => {
+              setFilter(value);
               setFocusedRow(null);
             }}
           />
@@ -499,11 +516,11 @@ function ArcPanes({
           </div>
           {listed.length === 0 && evidenceLines.length === 0 && (
             <p role="status" className="px-2.5 py-1 text-sm text-muted-foreground">
-              {query === ""
+              {!narrowed || arcs.length === 0
                 ? emptyMessage(connected)
                 : evidence.searching
                   ? "Searching…"
-                  : "No matching arcs."}
+                  : nothingListed(filter, query, "arcs")}
             </p>
           )}
           {environments.map((environment) => {

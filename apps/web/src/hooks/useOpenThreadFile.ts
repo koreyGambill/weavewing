@@ -5,6 +5,7 @@ import { createContext } from "react";
 
 import { getClientSettings } from "~/hooks/useSettings";
 import { fileMetadataPath } from "~/hooks/useFileMetadata";
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useRightPanelStore, type FileLineReveal } from "~/rightPanelStore";
 import { readProject, readThreadShell } from "~/state/entities";
@@ -23,10 +24,18 @@ export type ThreadFile = {
 export const BesideThreadFileOpener = createContext<((file: ThreadFile) => void) | null>(null);
 export const ARCHIVED_THREAD_FILE_MESSAGE = "Open the file after unarchiving the source thread.";
 
+/**
+ * Opens the file and gives its view the keyboard, so find searches the file. The editor inside
+ * stays without it: it saves what is typed, and the user may go on writing a message.
+ */
 export function showThreadFile({ source, path, range }: ThreadFile) {
   useRightPanelStore
     .getState()
     .openFile(source, path, range, getClientSettings().linkTileDestination);
+  requestWorkspaceFocus({
+    area: "document",
+    selector: `[data-file-find-scope][tabindex][data-file-path="${CSS.escape(path)}"]`,
+  });
 }
 
 async function sourceThread(source: ScopedThreadRef) {

@@ -19,6 +19,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { ThreadSymbol } from "../ThreadTitle";
 import { WorkStatusMark, workStatusTextClass } from "../WorkStatusMark";
+import { Clip } from "./ArcList";
 import { AnswerRow, GoalAge, GoalChecks, GoalYou, RunningThreads } from "./GoalAnswers";
 import { GoalAssignments, ThreadLink } from "./GoalAssignments";
 import { GoalCompletion } from "./GoalCompletion";
@@ -79,6 +80,7 @@ function Now({
   status,
   statusAt,
   reason,
+  onEvidence,
 }: {
   brief: GoalBrief;
   /** A dropped goal has no result; its notes can be from before it was dropped. */
@@ -87,8 +89,10 @@ function Now({
   status: string;
   statusAt: string | null;
   reason: ReactNode;
+  onEvidence: () => void;
 }) {
   const { now, threads, active, ran, closed, asks } = brief;
+  const failed = closed ? [] : brief.checks.filter((check) => check.status === "failed");
   const stopped = closed ? undefined : asks.find(({ kind }) => kind !== "question");
   return (
     <AnswerRow label={dropped ? "Last note" : closed ? "Result" : "Now"}>
@@ -128,6 +132,16 @@ function Now({
           <p className="text-destructive-foreground">
             <ThreadLink thread={ran.thread} title={ran.title} /> {ran.label} <GoalAge at={ran.at} />
           </p>
+        )}
+        {failed[0] && (
+          <button
+            type="button"
+            className="flex max-w-full cursor-pointer items-baseline gap-1 rounded-sm text-start text-destructive-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={onEvidence}
+          >
+            <Clip text={`Check failed: ${failed[0].title}`} className="truncate" />
+            {failed.length > 1 && <span className="shrink-0">+{failed.length - 1}</span>}
+          </button>
         )}
       </dd>
     </AnswerRow>
@@ -278,6 +292,7 @@ export function GoalPage({
     Documents: (goal.documentLinks?.length ?? 0) + goal.trackerLinks.length + documents.length,
     Flagged: flags.length,
   };
+  const failedChecks = brief.checks.filter((check) => check.status === "failed").length;
   const tabs = TABS.filter((name) => name !== "Flagged" || hasFlags);
   // Flagged leaves when its last passage is read, perhaps while it shows.
   const tab = tabs.includes(chosen) ? chosen : "Phases";
@@ -347,6 +362,7 @@ export function GoalPage({
             status={summary}
             statusAt={goal.notesEditedAt}
             reason={goalReason(goal) ? reason : null}
+            onEvidence={() => setChosen("Evidence")}
           />
           <GoalKeepChecking {...{ goal, initiative, environmentId }} />
           {(!brief.closed || brief.asks.length > 0 || openReviewsOf(goal).length > 0) && (
@@ -390,6 +406,12 @@ export function GoalPage({
               onClick={() => setChosen(name)}
             >
               {name}
+              {name === "Evidence" && failedChecks > 0 && (
+                <span className="ms-1 text-xs tabular-nums text-destructive-foreground">
+                  {failedChecks}
+                  <span className="sr-only"> failed</span>
+                </span>
+              )}
               {counts[name] ? (
                 <span className="ms-1 text-xs tabular-nums text-muted-foreground">
                   {counts[name]}

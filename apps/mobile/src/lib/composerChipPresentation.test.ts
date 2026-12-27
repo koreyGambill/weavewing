@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { contextChipAccent, contextChipPresentation } from "./composerChipPresentation";
+import {
+  threadQuestionAnswerRecord,
+  threadQuestionDiscussRecord,
+} from "@weave/client-runtime/state/thread-questions";
+import type { ThreadQuestion } from "@weave/contracts";
+import {
+  formatComposerContextHref,
+  formatComposerContextReference,
+} from "@weave/shared/composerContextReferences";
+
+import {
+  contextChipAccent,
+  contextChipPresentation,
+  contextRecordChipLabel,
+  sentQuestionLines,
+} from "./composerChipPresentation";
 import {
   flattenThemeColor,
   getMobileThemeVariables,
@@ -124,5 +139,72 @@ describe("contextChipPresentation", () => {
       accent: "#7f8793",
       icon: "message-circle",
     });
+  });
+});
+
+describe("a question's chip", () => {
+  const question = (chosenOptionIds: string[], notes = "") =>
+    ({
+      id: "Q14",
+      prompt: "Who may reset a sign-in for somebody else?",
+      options: [
+        { id: "a", label: "Alex", description: "" },
+        { id: "b", label: "Sam, while on call at the weekend", description: "" },
+      ],
+      state: "open",
+      answer: { chosenOptionIds, notes, submittedAt: null },
+    }) as unknown as ThreadQuestion;
+  const label = (chosenOptionIds: string[], notes?: string) =>
+    contextRecordChipLabel(threadQuestionAnswerRecord("t1", question(chosenOptionIds, notes))!);
+
+  it("says what the user answered, and shortens the question before the answer", () => {
+    expect(label(["a"])).toBe("Q14 · Who may… · Alex");
+    expect(label(["b"], "Not on Mondays")).toBe("Q14 · Who may… · Sam, while on call at… · note");
+    expect(label([], "Ask Kim")).toBe("Q14 · Who may… · note only");
+    expect(contextRecordChipLabel(undefined)).toBeNull();
+  });
+
+  it("puts each sent answer in full on its own line beside its chip", () => {
+    const records = [
+      threadQuestionAnswerRecord("t1", question(["b"], "Not on Mondays"))!,
+      { ...threadQuestionAnswerRecord("t1", question(["a"]))!, contextId: "other" as never },
+    ];
+    const [first, second] = records.map((record) => formatComposerContextReference(record));
+    const href = (index: number) =>
+      formatComposerContextHref("artifact-answer", records[index]!.contextId);
+    const chip = "[Q14 · Who may…]";
+    expect(sentQuestionLines(`Here you go: ${first} ${second} Thanks\n\nAlex`, records)).toBe(
+      [
+        "Here you go:",
+        `${chip}(${href(0)}) Sam, while on call at the weekend · note`,
+        `${chip}(${href(1)}) Alex`,
+        "Thanks",
+        "",
+        "Alex",
+      ].join("\n"),
+    );
+    expect(sentQuestionLines(`${first}`, [])).toContain("(unavailable)");
+  });
+
+  it("keeps a sent chip inside its list item or quote, and leaves code alone", () => {
+    const record = threadQuestionAnswerRecord("t1", question(["a"]))!;
+    const chip = formatComposerContextReference(record);
+    const shown = `[Q14 · Who may…](${formatComposerContextHref("artifact-answer", record.contextId)}) Alex`;
+    const lines = (text: string) => sentQuestionLines(text, [record]);
+    expect(lines(`- ${chip}\n  1. First ${chip} then\n> ${chip}`)).toBe(
+      `- ${shown}\n  1. First ${shown} then\n> ${shown}`,
+    );
+    expect(lines(`Before\n${chip}\nAfter`)).toBe(`Before\n${shown}\nAfter`);
+    const code = lines(`\`\`\`\n${chip}\n\`\`\`\n${chip}`).split("\n");
+    expect(code).toHaveLength(4);
+    expect(code[1]).not.toContain("Alex");
+    expect(code[3]).toBe(shown);
+  });
+
+  it("tells an answer from a discussion by its glyph", () => {
+    const answer = threadQuestionAnswerRecord("t1", question(["a"]))!;
+    const discussion = threadQuestionDiscussRecord("t1", question([], "Why?"))!;
+    expect(contextChipPresentation(answer.kind, answer).icon).toBe("circle-question-mark");
+    expect(contextChipPresentation(discussion.kind, discussion).icon).toBe("message-circle");
   });
 });

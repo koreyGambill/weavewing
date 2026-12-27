@@ -1,6 +1,7 @@
 import { openInitiative } from "../initiative/openInitiative";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@weave/client-runtime/environment";
+import { goalInitiative } from "@weave/client-runtime/goals";
 import { CommandId, type GroupId, type ScopedThreadRef } from "@weave/contracts";
 import { TargetIcon, PlusIcon, FolderIcon, XIcon } from "lucide-react";
 
@@ -39,16 +40,32 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
   const memberships = groups.groups.filter(
     (group) => memberIds.has(group.id) && group.kind !== "goal",
   );
+  // A goal's thread works for the arc the goal is in, also without being added to the arc itself.
+  const goals = enabled
+    ? groups.groups.flatMap((goal) => {
+        const arc =
+          goal.kind === "goal" && memberIds.has(goal.id)
+            ? goalInitiative(groups.groups, goal)
+            : undefined;
+        return arc && !memberIds.has(arc.id) ? [{ goal, arc }] : [];
+      })
+    : [];
+  const goalArcIds = new Set(goals.map(({ arc }) => arc.id));
   const available =
     enabled && canEdit
       ? groups.groups.filter(
           (group) =>
-            group.kind === "initiative" && group.status !== "done" && !memberIds.has(group.id),
+            group.kind === "initiative" &&
+            group.status !== "done" &&
+            !memberIds.has(group.id) &&
+            !goalArcIds.has(group.id),
         )
       : [];
   const first =
     (enabled ? memberships.find((group) => group.kind === "initiative") : undefined) ??
+    goals[0]?.arc ??
     memberships[0];
+  const places = memberships.length + goalArcIds.size;
   const firstIsInitiative = enabled && first?.kind === "initiative";
   if (!first && available.length === 0) return null;
 
@@ -65,11 +82,7 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
   return (
     <Menu>
       <MenuTrigger
-        aria-label={
-          first
-            ? `${first.name}${memberships.length > 1 ? ` +${memberships.length - 1}` : ""}`
-            : "Add to an arc"
-        }
+        aria-label={first ? `${first.name}${places > 1 ? ` +${places - 1}` : ""}` : "Add to an arc"}
         render={<Button size="xs" variant="ghost-muted" />}
       >
         {firstIsInitiative ? (
@@ -82,7 +95,7 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
         <span className="hidden max-w-36 truncate min-[600px]:inline">
           {first?.name ?? "Add to an arc"}
         </span>
-        {memberships.length > 1 ? <span>+{memberships.length - 1}</span> : null}
+        {places > 1 ? <span>+{places - 1}</span> : null}
       </MenuTrigger>
       <MenuPopup align="start">
         {memberships.length > 0 && (
@@ -124,7 +137,22 @@ export function ThreadInitiativeChip({ thread }: { thread: ScopedThreadRef }) {
             })}
           </MenuGroup>
         )}
-        {memberships.length > 0 && available.length > 0 && <MenuSeparator />}
+        {goals.length > 0 && (
+          <MenuGroup>
+            <MenuGroupLabel>{goals.length === 1 ? "Goal" : "Goals"}</MenuGroupLabel>
+            {goals.map(({ goal, arc }) => (
+              <MenuItem
+                key={goal.id}
+                onClick={() => openInitiative(thread.environmentId, arc.id, { goalId: goal.id })}
+              >
+                <MenuItemLabel title={`${arc.name} / ${goal.name}`}>
+                  {arc.name} / {goal.name}
+                </MenuItemLabel>
+              </MenuItem>
+            ))}
+          </MenuGroup>
+        )}
+        {places > 0 && available.length > 0 && <MenuSeparator />}
         {available.map((group) => (
           <MenuItem key={group.id} onClick={() => edit("membership.add", group.id)}>
             <PlusIcon aria-hidden />

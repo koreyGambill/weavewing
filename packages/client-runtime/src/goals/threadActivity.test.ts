@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   GroupId,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   ThreadId,
   type Group,
   type GroupProjection,
@@ -281,6 +282,25 @@ describe("what an arc asks for", () => {
     // One about the arc itself, and two that say nothing of what they are about.
     const loose = [question("q1", 1), question("q2"), question("q3")];
     expect(count(projection, [waiting("a", three), waiting("loose", loose), failed])).toBe(7);
+  });
+
+  it("asks once for a new chat whose message never went out, until Retry", () => {
+    const asks = (heldByRestart: "not-sent" | undefined, lastErrorCode: string | null) =>
+      threadAsks(
+        [
+          shell("export", "failed", {
+            heldByRestart,
+            runtime: { status: "failed", lastErrorCode, updatedAt: "2026-01-01T00:00:00.000Z" },
+            latestRun: { status: "failed", completedAt: "2026-01-01T00:00:00.000Z" },
+          }),
+        ],
+        { threads: [], live, questionsOn: [home] },
+      ).map(({ text }) => text);
+    const setupFailed = ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE;
+    expect(asks("not-sent", setupFailed)).toEqual(["export: Not sent"]);
+    expect(asks(undefined, setupFailed)).toEqual(["export stopped on an error"]);
+    // Two different things: the turn before it failed, and a restart holds the next message.
+    expect(asks("not-sent", null)).toEqual(["export stopped on an error", "export: Not sent"]);
   });
 
   it("names the row a waiting task opens", () => {

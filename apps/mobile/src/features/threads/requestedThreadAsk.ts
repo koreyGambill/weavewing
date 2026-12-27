@@ -14,11 +14,11 @@ export type ThreadAskTarget =
   /**
    * The first open question, or the request the thread has stopped on. `returnTo` is where the user
    * is answering from, when the thread was opened on top of it: once answered it leaves the thread
-   * again, for the screen below or for the list of waiting threads that was open on it.
+   * again, for the screen below.
    */
   | {
       readonly kind: "questions" | "request";
-      readonly returnTo: "screen" | "waiting-list" | null;
+      readonly returnTo: "screen" | null;
     };
 
 const requestedAtom = Atom.make<{
@@ -75,11 +75,17 @@ export function useRequestReturn(thread: ScopedThreadRef | null) {
   };
 }
 
-/** Asks the thread list to show its waiting threads again, once it is back in front. */
-export const waitingListRequestedAtom = Atom.make(false).pipe(Atom.keepAlive);
-
-export function requestWaitingList(requested: boolean) {
-  appAtomRegistry.set(waitingListRequestedAtom, requested);
+/**
+ * Whether an answered thread leaves for the screen it was opened from. Beside the thread list it
+ * stays, unless the page of waiting threads lies below it, as after the window grew.
+ */
+export function leavesOnceAnswered(
+  state: { readonly index: number; readonly routes: ReadonlyArray<{ readonly name: string }> },
+  returnTo: "screen" | null,
+  usesSplitView: boolean,
+): boolean {
+  if (returnTo === null) return false;
+  return !usesSplitView || state.routes[state.index - 1]?.name === "WaitingThreads";
 }
 
 /** The ask this thread's screen was asked to open, until it is cleared. */

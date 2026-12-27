@@ -292,10 +292,16 @@ export function threadQuestionDiscussRecord(
   };
 }
 
+const agentHasAnswer = (question: ThreadQuestion) =>
+  question.state === "answered" &&
+  question.answeredBy === "user" &&
+  question.sentInMessageId !== undefined;
+
 /**
- * A composer's question records brought up to date with a workspace snapshot at least as new as
- * each chip's draft: each follows a newer draft or note, and one whose question closed, was sent
- * or emptied leaves, unless `keepAnswers` keeps answers whose chips show that. Null when unchanged.
+ * A composer's question records brought up to date with a snapshot at least as new as each chip's
+ * draft, or null when unchanged. One whose question closed, was sent or emptied leaves, unless
+ * `keepAnswers` keeps answers whose chips show that. An answer the agent received always leaves:
+ * a browser that ended abruptly can bring back a draft that was sent.
  */
 export function syncComposerQuestionAnswers(
   threadId: string,
@@ -319,7 +325,8 @@ export function syncComposerQuestionAnswers(
       ? threadQuestionAnswerRecord(threadId, question, displayRef)
       : threadQuestionDiscussRecord(threadId, question, displayRef);
     if (fresh === null) {
-      if (options.keepAnswers === true && isQuestionAnswer(record)) return [record];
+      if (options.keepAnswers === true && isQuestionAnswer(record) && !agentHasAnswer(question))
+        return [record];
       changed = true;
       return [];
     }
@@ -430,15 +437,20 @@ export function submittedCorrectionRef(
     return chain.prior[0]?.id;
 }
 
-const CHIP_TITLE_MAX = 28;
+/** How many characters of the question and of the answer a chip shows. */
+export interface QuestionChipRoom {
+  readonly question: number;
+  readonly answer: number;
+}
+const CHIP_ROOM: QuestionChipRoom = { question: 28, answer: 28 };
 
 /** A question's title or chosen options cut to fit a chip, at a word where one is near. */
-function chipText(text: string): string {
+function chipText(text: string, max: number): string {
   const title = text.replace(/\s+/g, " ").trim();
-  if (title.length <= CHIP_TITLE_MAX) return title;
-  const cut = title.slice(0, CHIP_TITLE_MAX);
+  if (title.length <= max) return title;
+  const cut = title.slice(0, max);
   const space = cut.lastIndexOf(" ");
-  const kept = space > CHIP_TITLE_MAX / 2 ? cut.slice(0, space) : cut;
+  const kept = space > max / 2 ? cut.slice(0, space) : cut;
   return `${kept.replace(/[\s,;:·]+$/u, "")}…`;
 }
 
@@ -452,31 +464,48 @@ export function threadQuestionChipLabel(
   record: ArtifactAnswerContextRecord,
   answer: ComposerQuestionAnswer | null,
   ref = questionRecordDisplayRef(record),
+  room = CHIP_ROOM,
 ): { readonly text: string; readonly note: boolean } | null {
+  const parts = threadQuestionChipParts(record, answer, ref, room);
+  if (parts === null) return null;
+  const { question, answer: said, note } = parts;
+  return { text: said === null ? question : `${question} · ${said}`, note };
+}
+
+/** The label's two halves, for a place that has room to show the answer beside the chip. */
+export function threadQuestionChipParts(
+  record: ArtifactAnswerContextRecord,
+  answer: ComposerQuestionAnswer | null,
+  ref = questionRecordDisplayRef(record),
+  room = CHIP_ROOM,
+): {
+  readonly question: string;
+  readonly answer: string | null;
+  readonly note: boolean;
+} | null {
   if (!isQuestionRecord(record)) return null;
-  const head = `${ref} · ${chipText(record.question)}`;
-  const hasNote = (notes: string) => notes.trim() !== "";
-  if (isQuestionComment(record)) return { text: `${head} · discuss`, note: hasNote(record.note) };
+  const question = `${ref} · ${chipText(record.question, room.question)}`;
+  const parts = (said: string | null, notes = "") => ({
+    question,
+    answer: said,
+    note: notes.trim() !== "",
+  });
+  if (isQuestionComment(record)) return parts("discuss", record.note);
   if (answer === null || answer.status === "unknown") {
     if (record.choice.trim() !== "")
-      return { text: `${head} · ${chipText(record.choice)}`, note: hasNote(record.note) };
-    return hasNote(record.note)
-      ? { text: `${head} · note only`, note: false }
-      : { text: head, note: false };
+      return parts(chipText(record.choice, room.answer), record.note);
+    return parts(record.note.trim() !== "" ? "note only" : null);
   }
-  if (answer.status === "closed") return { text: `${head} · no longer waiting`, note: false };
-  const { question } = answer;
+  if (answer.status === "closed") return parts("no longer waiting");
+  const asked = answer.question;
   const [chosen, notes] =
     answer.status === "sent"
-      ? [sentAnswerChosenOptionIds(question, record), record.note]
-      : [question.answer?.chosenOptionIds ?? [], question.answer?.notes ?? ""];
-  const picks = question.options.filter((option) => chosen.includes(option.id));
+      ? [sentAnswerChosenOptionIds(asked, record), record.note]
+      : [asked.answer?.chosenOptionIds ?? [], asked.answer?.notes ?? ""];
+  const picks = asked.options.filter((option) => chosen.includes(option.id));
   if (picks.length > 0)
-    return {
-      text: `${head} · ${chipText(picks.map((option) => option.label).join(", "))}`,
-      note: hasNote(notes),
-    };
-  return { text: `${head} · ${hasNote(notes) ? "note only" : "no answer yet"}`, note: false };
+    return parts(chipText(picks.map((option) => option.label).join(", "), room.answer), notes);
+  return parts(notes.trim() !== "" ? "note only" : "no answer yet");
 }
 
 /** The questions of `threadId` the composer answers, whose drafts Send saves first. */

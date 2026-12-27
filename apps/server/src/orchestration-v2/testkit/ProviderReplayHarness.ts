@@ -639,6 +639,8 @@ export function layerWithRegistry<Error>(
         }),
         layerServerSettings,
         layerThreadManagementProvided,
+        layerEventSinkProvided,
+        IdAllocator.layer,
         layerStores,
         layerDatabase,
       ),

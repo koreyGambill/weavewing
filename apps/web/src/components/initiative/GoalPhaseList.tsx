@@ -796,19 +796,20 @@ function Phase({
           <span className="absolute -inset-0.5 animate-spin rounded-full border-2 border-info border-t-transparent motion-reduce:animate-none" />
         )}
       </span>
-      <div className="relative flex items-center gap-2.25 rounded-lg px-2 py-1.25 hover:bg-accent/60">
+      {/* Too narrow for one line, the name goes below, across the whole width. */}
+      <div className="relative grid grid-cols-[minmax(0,1fr)_auto] gap-x-2.25 rounded-lg px-2 py-1.25 hover:bg-accent/60 @min-[33rem]/goal:flex @min-[33rem]/goal:items-center">
         {/* The button covers the row, so all of it toggles except the symbols above it. */}
         <button
           type="button"
           data-phase={phase.id}
           aria-expanded={open}
           aria-controls={bodyId}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.25 text-start outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
+          className="col-span-full row-start-1 min-w-0 cursor-pointer text-start outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring @min-[33rem]/goal:flex @min-[33rem]/goal:flex-1 @min-[33rem]/goal:items-center @min-[33rem]/goal:gap-2.25"
           onClick={onToggle}
         >
           <span
             className={cn(
-              "max-w-24 min-w-14 shrink-0 text-xs font-semibold @min-[33rem]/goal:max-w-40",
+              "block max-w-24 min-w-14 shrink-0 text-xs leading-6 font-semibold @min-[33rem]/goal:max-w-40",
               open ? "wrap-anywhere" : "truncate",
               TONE[tone].text,
             )}
@@ -818,20 +819,11 @@ function Phase({
           </span>
           <span
             className={cn(
-              "min-w-0 flex-1",
-              open ? "wrap-anywhere" : "truncate",
+              "min-w-0 flex-1 wrap-anywhere",
+              open ? "block" : "line-clamp-2 @min-[33rem]/goal:line-clamp-1",
               !claimed && "text-muted-foreground",
             )}
           >
-            {!claimed && phase.contributors[0] && (
-              <ThreadGlyph
-                threadId={phase.contributors[0].thread.threadId}
-                seed={phase.contributors[0].glyphSeed ?? undefined}
-                className="me-1.5 inline-block size-4 align-text-bottom"
-                decorative
-                tight
-              />
-            )}
             {text}
           </span>
           {verdict && (
@@ -840,8 +832,10 @@ function Phase({
             </span>
           )}
         </button>
-        <ContributorGlyphs contributors={phase.contributors} />
-        <PhaseTime phase={phase} />
+        <span className="col-start-2 row-start-1 flex h-6 items-center gap-2.25">
+          <ContributorGlyphs contributors={phase.contributors} />
+          <PhaseTime phase={phase} />
+        </span>
       </div>
       {open && (
         <div id={bodyId} className="px-2 pt-1.5 pb-3.5">

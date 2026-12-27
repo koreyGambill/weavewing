@@ -2,6 +2,7 @@ import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup as RadioGroupPrimitive } from "@base-ui/react/radio-group";
 
 import { cn } from "~/lib/utils";
+import { leaveModifiedEnterAlone } from "./modifiedEnter";
 
 function RadioGroup({
   className,
@@ -29,6 +30,7 @@ const radioVariantClassNames = {
 function Radio({
   className,
   variant = "default",
+  onKeyDown,
   ...props
 }: RadioPrimitive.Root.Props & { variant?: keyof typeof radioVariantClassNames }) {
   return (
@@ -40,6 +42,10 @@ function Radio({
         className,
       )}
       data-slot="radio"
+      onKeyDown={(event) => {
+        onKeyDown?.(event);
+        leaveModifiedEnterAlone(event);
+      }}
       {...props}
     >
       <RadioPrimitive.Indicator

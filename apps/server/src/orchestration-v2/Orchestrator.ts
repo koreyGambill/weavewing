@@ -265,6 +265,7 @@ import {
   unawaitedJobsNote,
   withExecutedModelNote,
   delegatedTaskProgress,
+  subagentHoldsCompletion,
   subagentThreadTitle,
 } from "@weave/provider-core/server/subagentProjection";
 import {
@@ -636,7 +637,12 @@ export interface OrchestratorV2Shape {
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
     threadId: ThreadId,
-    options?: { readonly sourceRunId?: RunId; readonly completedRunId?: RunId },
+    options?: {
+      readonly sourceRunId?: RunId;
+      readonly completedRunId?: RunId;
+      /** A wake owed to the thread was just tried, so its task waits for no further one. */
+      readonly wakeOffered?: boolean;
+    },
   ) => Effect.Effect<void, OrchestratorProjectionError>;
   /** Commits cancellation with the child's Stop after descendants accept stopping. */
   readonly cancelDelegatedTask: <E, R>(input: {
@@ -2691,6 +2697,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { runtimeRequestStatuses: ["pending"] },
     );
     return !runtimeRequests.some(waitsForUser);
+  });
+
+  /**
+   * A cancelled wake gives its reports back, and the next wake continues its task. A next wake that
+   * is already in the thread speaks for itself.
+   */
+  const wakeComesAgain = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    if (run.status !== "cancelled") return false;
+    const wakes = (yield* projectionStore.getRunInputMessages(run.threadId, run.id)).flatMap(
+      ({ id, delegatedCompletion }) =>
+        delegatedCompletion === undefined ? [] : [{ id, ...delegatedCompletion }],
+    );
+    if (wakes.length === 0) return false;
+    const { thread, runs } = yield* projectionStore.getThreadRecords(run.threadId, ["runs"], {
+      runIds: wakes.map(({ parentRunId }) => parentRunId),
+    });
+    if (thread.archivedAt !== null || thread.deletedAt !== null) return false;
+    const { providerThreads } = yield* projectionStore.getThreadRecords(
+      run.threadId,
+      ["providerThreads"],
+      {
+        providerThreadIds: runs.flatMap(({ providerThreadId }) =>
+          providerThreadId === null ? [] : [providerThreadId],
+        ),
+      },
+    );
+    // A wake without a provider thread is never offered.
+    const owed = runs.flatMap(({ delegatedCompletion, providerThreadId }) =>
+      delegatedCompletion?.disposition === "open" &&
+      delegatedCompletion.delivery != null &&
+      providerThreads.some(({ id }) => id === providerThreadId)
+        ? [delegatedCompletion.delivery.messageId]
+        : [],
+    );
+    if (owed.some((messageId) => wakes.some(({ id }) => id === messageId))) return true;
+    if (owed.length === 0) return false;
+    const { messages } = yield* projectionStore.getThreadRecords(run.threadId, ["messages"], {
+      messageIds: owed,
+    });
+    return messages.length < owed.length;
   });
 
   const completionDeliveryRun = (
@@ -18074,6 +18120,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       options: {
         readonly settledContinuationOf?: RunId;
         readonly syncRunId?: RunId;
+        readonly wakeOffered?: boolean;
         readonly task: OrchestrationV2Subagent;
         readonly resultRun?: OrchestrationV2Run;
         readonly childrenPending?: boolean;
@@ -18174,7 +18221,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       if (
         options.task.cancelledRunId === undefined &&
-        (yield* turnHoldsReport(childThreadId, options.childRuns, childRun))
+        ((yield* turnHoldsReport(childThreadId, options.childRuns, childRun)) ||
+          (options.wakeOffered !== true && (yield* wakeComesAgain(childRun))))
       )
         return;
       if (
@@ -18468,7 +18516,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const finalizeAppOwnedSubagent = Effect.fn("Orchestrator.finalizeAppOwnedSubagent")(function* (
     childThreadId: ThreadId,
-    options?: { readonly settledContinuationOf?: RunId; readonly syncRunId?: RunId },
+    options?: {
+      readonly settledContinuationOf?: RunId;
+      readonly syncRunId?: RunId;
+      readonly wakeOffered?: boolean;
+    },
   ) {
     const childControls = yield* projectionStore.getThreadRecords(
       childThreadId,
@@ -18483,6 +18535,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return;
     const progress = delegatedTaskProgress(childControls);
+    // A wake the restart cut leaves reports that hold the task until the next wake. One that was
+    // tried in vain, or has no provider thread to go to, must not hold it for ever.
+    const wakeFailed =
+      progress.state === "waiting_for_children" &&
+      progress.resultRun?.status === "cancelled" &&
+      !childControls.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) &&
+      (options?.wakeOffered === true ||
+        !childControls.subagents.some(
+          (task) =>
+            subagentHoldsCompletion(task) &&
+            childControls.runs.some(
+              (run) =>
+                run.id === task.runId &&
+                childControls.providerThreads.some(({ id }) => id === run.providerThreadId),
+            ),
+        ));
     // Each task of this child names it, so the parent's other tasks stay unread.
     const parent = yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
       subagentChildThreadIds: [childThreadId],
@@ -18508,7 +18576,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.origin !== "app_owned" ||
         task.childThreadId !== childThreadId ||
         (task.id === originalTaskId &&
-          (cancelled ? progress.state === "working" : progress.state !== "result_available")) ||
+          (cancelled
+            ? progress.state === "working"
+            : progress.state !== "result_available" && !wakeFailed)) ||
         (task.result !== null &&
           contextTransfers.some(
             (transfer) =>
@@ -20896,7 +20966,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run.checkpointPending === true ||
           delegatedTaskTerminalStatus(run.status) === null ||
           delegatedTaskAwaitsWork(runs, child) ||
-          (yield* turnHoldsReport(childThreadId, child.runs, run))
+          (yield* turnHoldsReport(childThreadId, child.runs, run)) ||
+          (yield* wakeComesAgain(run))
         )
           return true;
         return yield* childAwaitsRestartContinuation(runs, run);
@@ -20904,7 +20975,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const progress = delegatedTaskProgress(child);
       if (progress.state !== "result_available") return true;
       if (progress.resultRun === undefined) return false;
-      return yield* childAwaitsRestartContinuation(child.runs, progress.resultRun);
+      return (
+        (yield* wakeComesAgain(progress.resultRun)) ||
+        (yield* childAwaitsRestartContinuation(child.runs, progress.resultRun))
+      );
     },
     (effect, childThreadId, _taskId?) =>
       effect.pipe(
@@ -20917,7 +20991,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const recoverDelegatedTask = Effect.fn("Orchestrator.recoverDelegatedTask")(
     function* (
       threadId: ThreadId,
-      options?: { readonly sourceRunId?: RunId; readonly completedRunId?: RunId },
+      options?: {
+        readonly sourceRunId?: RunId;
+        readonly completedRunId?: RunId;
+        readonly wakeOffered?: boolean;
+      },
     ) {
       const completedRunId = options?.completedRunId;
       if (completedRunId !== undefined) {
@@ -20944,6 +21022,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const sourceRunId = options?.sourceRunId;
       const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
       if (parentThreadId === undefined) return;
+      if (options?.wakeOffered === true)
+        return yield* threadDispatch.withLock(
+          parentThreadId,
+          finalizeAppOwnedSubagent(threadId, { wakeOffered: true }),
+        );
       if (
         sourceRunId === undefined &&
         !(yield* projectionStore.hasPendingDelegatedCompletion(threadId))

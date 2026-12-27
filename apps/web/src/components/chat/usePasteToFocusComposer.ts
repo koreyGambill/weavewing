@@ -10,7 +10,7 @@ import { OutgoingConversationCheck } from "../../threadHandoff";
 import { isMacPlatform } from "../../lib/utils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { getTerminalFocusOwner } from "../../lib/terminalFocus";
-import { isInSideChatPane } from "../../lib/sideChatPane";
+import { isInSideChatPane, messageBoxPaneKey } from "../../lib/sideChatPane";
 import type { ThreadId } from "@weave/contracts";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 /**
@@ -20,6 +20,8 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 export function usePasteToFocusComposer(
   activeThreadId: ThreadId | null,
   composerRef: ComposerHandleRef,
+  /** The chat's own pane when it is open beside the main chat. */
+  relatedPaneKey: string | null = null,
 ) {
   const pasteAsTextShortcutUntilRef = useRef(0);
   const isOutgoing = useContext(OutgoingConversationCheck);
@@ -36,6 +38,7 @@ export function usePasteToFocusComposer(
     };
     const handler = (event: ClipboardEvent) => {
       if (isOutgoing() || isCommandPaletteOpen() || isInSideChatPane(event.target)) return;
+      if (messageBoxPaneKey(event.target) !== relatedPaneKey) return;
       if (getTerminalFocusOwner() !== null) return;
       if (composerRef.current?.isModelPickerOpen()) return;
       const attachments = pasteFilesToFocusComposer(event);
@@ -67,5 +70,5 @@ export function usePasteToFocusComposer(
       window.removeEventListener("keydown", keyHandler, true);
       window.removeEventListener("paste", handler, true);
     };
-  }, [activeThreadId, composerRef, isOutgoing]);
+  }, [activeThreadId, composerRef, isOutgoing, relatedPaneKey]);
 }

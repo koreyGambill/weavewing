@@ -1817,6 +1817,35 @@ it("picking an option on a card the composer discusses turns its chip into the a
   ]);
 });
 
+it("keeps the waiting list open while Send takes the answer", async () => {
+  using answering = await answerChipScene("thread-answer-list-open");
+  await using _app = await render(<AppRoot router={answering.router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(answering.chip).toBeVisible();
+  await act(() => useToolSidebarStore.getState().dispatch({ type: "show", view: "questions" }));
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await userEvent.click(panel.getByRole("button", { name: /^Q1 Merge checks/ }));
+
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await expect.element(panel).toBeVisible();
+  const sent = () => dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
+  await expect.element(panel).toBeVisible();
+
+  // The panel heard of this very send and has left the question.
+  await expect
+    .element(panel.getByRole("button", { name: /^Q1 Merge checks/ }))
+    .toHaveAttribute("aria-expanded", "false");
+
+  // With no answer waiting there any more, a click in the message box closes it as before.
+  await userEvent.click(editor);
+  await expect.element(panel).not.toBeInTheDocument();
+});
+
 it("an answer chip whose question no longer waits stops Send and says why", async () => {
   using answering = await answerChipScene("thread-answer-chip-closed", "answered");
   await using _app = await render(<AppRoot router={answering.router} />, {

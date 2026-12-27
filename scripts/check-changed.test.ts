@@ -26,6 +26,7 @@ import {
   runSteps,
   splitTests,
   summarizeTypecheck,
+  unfinishedTestFiles,
   unscannedTests,
   type Step,
 } from "./check-changed.ts";
@@ -109,6 +110,53 @@ describe("check:changed", () => {
         });
         assert.strictEqual(maxSerial, 1);
       }),
+  );
+
+  it.effect("lets a test step run on while files finish, and names what stands still", () =>
+    Effect.gen(function* () {
+      const lines = ["start a.test.ts [web]", "start b.test.ts [web]", "start b.test.ts [node]"];
+      let killedAt = 0;
+      const step = (name: string, seconds: number, read: () => string): Step<never> => ({
+        name,
+        run: () =>
+          Effect.sleep(`${seconds} seconds`).pipe(
+            Effect.as({ ok: true, output: "done" }),
+            Effect.onInterrupt(() =>
+              Effect.map(Clock.currentTimeMillis, (now) => {
+                if (name === "hangs") killedAt = now / 1000;
+              }),
+            ),
+          ),
+        progress: { read: Effect.sync(read), stallSeconds: 600, maxSeconds: 3600 },
+      });
+      let files = 0;
+      const fiber = yield* runSteps(
+        [
+          // One file every 5 seconds: long past the other steps' timeout, and past 600 s.
+          step("grows", 1500, () => "end x.test.ts\n".repeat(++files)),
+          step("hangs", 1e6, () => `${lines.join("\n")}\n`),
+          step("endless", 1e6, () => "end x.test.ts\n".repeat(++files)),
+        ],
+        { concurrency: 3, timeoutSeconds: 10 },
+      ).pipe(Effect.forkChild);
+      yield* TestClock.adjust("500 seconds");
+      lines.push("end a.test.ts [web]", "end b.test.ts [node]");
+      yield* TestClock.adjust("4000 seconds");
+      const results = yield* Fiber.join(fiber);
+      assert.deepStrictEqual(
+        results.map(({ outcome, time }) => [outcome, time]),
+        [
+          ["pass", "1500.0s"],
+          ["TIMEOUT", "killed: no test file finished for 600s"],
+          ["TIMEOUT", "killed after 3600s"],
+        ],
+      );
+      // 600 s after the check that saw the first file finished.
+      assert.strictEqual(killedAt, 1105);
+      // The last line is cut off, so it doesn't count.
+      const progress = `${lines.join("\n")}\nend b.test.ts [we`;
+      assert.deepStrictEqual(unfinishedTestFiles(progress), ["b.test.ts [web]"]);
+    }),
   );
 
   it.effect("interrupts a step at its timeout and reports TIMEOUT, apart from FAIL", () =>
@@ -508,6 +556,7 @@ function launcherFixture(committed: Record<string, string> = {}) {
     "scripts/check-changed.ts",
     "scripts/check-changed-command.ts",
     "scripts/lib/importing-tests.ts",
+    "scripts/lib/test-progress-reporter.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
@@ -544,6 +593,9 @@ function launcherFixture(committed: Record<string, string> = {}) {
       if (test.error) throw test.error;
       process.exit(test.status ?? 1);
     }
+    if (process.env.CHECK_CHANGED_PROGRESS)
+      for (const file of args.filter((arg) => arg.includes('.test.')))
+        fs.appendFileSync(process.env.CHECK_CHANGED_PROGRESS, 'end ' + process.cwd() + '/' + file + ' []\\n');
     console.log('fixture stdout: ' + args[0]);
     console.error('fixture stderr: ' + args[0]);
     if (args[0] === 'run' && args.includes('typecheck')) {
@@ -622,6 +674,45 @@ function launcherFixture(committed: Record<string, string> = {}) {
   };
 }
 
+const vitest = NodePath.join(
+  NodePath.dirname(
+    NodeModule.createRequire(import.meta.resolve("vite-plus/test")).resolve("vitest/package.json"),
+  ),
+  "vitest.mjs",
+);
+
+it("fails and names a chosen test file that Vitest passes over", () => {
+  using project = launcherFixture({
+    "vite.config.ts":
+      'export default { test: { globals: true, exclude: ["**/left-out.test.ts"] } };\n',
+  });
+  project.write("packages/example/runs.test.ts", 'test("runs", () => {});\n');
+  project.write("packages/example/left-out.test.ts", 'test("never runs", () => {});\n');
+  const result = project.run("", { FIXTURE_VITEST: vitest });
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  expect(result.stdout).toContain("Vitest never ran:\n  packages/example/left-out.test.ts\n");
+});
+
+it("does not take a longer path that ends the same for a chosen file", () => {
+  using project = launcherFixture({
+    "vite.config.ts":
+      'export default { test: { globals: true, exclude: ["packages/example/a.test.ts"] } };\n',
+    "nested/packages/example/a.test.ts": 'test("runs", () => {});\n',
+  });
+  project.write("packages/example/a.test.ts", 'test("never runs", () => {});\n');
+  const result = project.run("", { FIXTURE_VITEST: vitest });
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  expect(result.stdout).toContain("Vitest never ran:\n  packages/example/a.test.ts\n");
+});
+
+it("runs the checks again for the landing gate, whatever an earlier run left", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  expect(project.run().status).toBe(0);
+  expect(project.run("lint").stdout).toContain("Nothing changed since the last passing run.");
+  expect(project.run("lint", { CHECK_CHANGED_CACHE: "off" }).status).toBe(1);
+});
+
 it("rejects a failing migration consumer when only a migration changes", () => {
   const migration = "apps/server/src/persistence/Migrations/001_fixture.ts";
   const scriptTest = "apps/server/scripts/migrate-dev-db.test.ts";
@@ -633,11 +724,6 @@ it("rejects a failing migration consumer when only a migration changes", () => {
     [scriptTest]: `test("checks the migrated script database", () => { throw new Error(${JSON.stringify(failure)}); });\n`,
     [previewTest]: 'test("checks preview reconciliation", () => {});\n',
   });
-  const require = NodeModule.createRequire(import.meta.resolve("vite-plus/test"));
-  const vitest = NodePath.join(
-    NodePath.dirname(require.resolve("vitest/package.json")),
-    "vitest.mjs",
-  );
   project.write(migration, "export const fixture = 2;\n");
   const result = project.run("", { FIXTURE_VITEST: vitest });
   const output = result.stdout + result.stderr;
@@ -695,12 +781,15 @@ it("tests the importers of a deleted module and names a module with too many", (
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const test = project.calls().find(({ args }) => args[0] === "test");
   expect(test?.args).toContain("packages/example/far/gone.test.ts");
-  expect(test?.args).not.toContain("packages/example/hot/use0.test.ts");
+  // Five of each, not none and not all.
+  const count = (dir: string) =>
+    test?.args.filter((arg) => arg.startsWith(`packages/example/${dir}/`)).length;
+  expect([count("hot"), count("screens")]).toEqual([5, 5]);
   expect(result.stdout).toContain(
-    "31 tests importing packages/example/src/hot.ts skipped: CI runs them",
+    "26 tests importing packages/example/src/hot.ts skipped: CI runs them",
   );
   expect(result.stdout).toContain(
-    "31 more tests one import away from packages/example/src/control.ts skipped: CI runs them",
+    "26 more tests one import away from packages/example/src/control.ts skipped: CI runs them",
   );
 });
 

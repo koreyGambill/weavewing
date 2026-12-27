@@ -8,7 +8,7 @@ import {
   preventRepeatedTerminalCloseShortcut,
   preventTerminalCloseShortcut,
 } from "../../lib/terminalCloseShortcut";
-import { isInSideChatPane } from "../../lib/sideChatPane";
+import { isInSideChatPane, messageBoxPaneKey, relatedPaneKeyOf } from "../../lib/sideChatPane";
 import { isLeaderSequenceEvent, registerCommands } from "../../shortcuts/dispatcher";
 import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/terminalFocus";
 import type { ComposerHandleRef } from "../../composerHandleContext";
@@ -66,13 +66,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const embedded = input.embedded === true;
   const composerElement = embedded ? (input.composerElement ?? null) : null;
   const ownsShortcut = (target: EventTarget | null, command?: KeybindingCommand) => {
-    const paneKey =
-      target instanceof Element
-        ? (target.closest("[data-related-thread-pane]")?.getAttribute("data-related-thread-pane") ??
-          null)
-        : null;
     const owner = input.relatedPaneKey ?? null;
-    return command?.startsWith("workspace.") ? owner === null : owner === paneKey;
+    if (command?.startsWith("workspace.")) return owner === null;
+    return command?.startsWith("composer.") || command?.startsWith("modelPicker.")
+      ? owner === messageBoxPaneKey(target)
+      : owner === relatedPaneKeyOf(target);
   };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (isOutgoing()) return;
@@ -96,7 +94,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return cachedContext;
     };
 
-    if (!inSideChatPane && ownsShortcut(event.target) && shouldTypeToFocusComposer(event)) {
+    if (
+      !inSideChatPane &&
+      messageBoxPaneKey(event.target) === (input.relatedPaneKey ?? null) &&
+      shouldTypeToFocusComposer(event)
+    ) {
       const context = readContext();
       if (
         !context.terminalFocus &&

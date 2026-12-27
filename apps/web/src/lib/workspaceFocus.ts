@@ -216,8 +216,11 @@ export function createWorkspaceFocusController(doc: Document) {
   };
   const focus = (name: string, restore = true, selector?: string, reveal?: "center") => {
     if (name === "document" && selector) {
-      const target = doc.querySelector<HTMLElement>(selector);
-      if (!target || !isWorkspaceElementVisible(target)) return false;
+      // The same file can also be open in a hidden tab.
+      const target = Array.from(doc.querySelectorAll<HTMLElement>(selector)).find(
+        isWorkspaceElementVisible,
+      );
+      if (!target) return false;
       if (reveal) revealInScrollers(target, reveal);
       target.focus({ preventScroll: true });
       return doc.activeElement === target;

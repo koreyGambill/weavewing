@@ -565,16 +565,19 @@ for the arc itself or by one of its threads, and belongs to no goal, shows there
 threads, decisions, documents, tracker links, related arcs and history, and you add goals beside it.
 In the lists and on a lane's card, choose the amber line under a goal to go straight to what it waits for:
 its question, approval or task. When several things wait, it opens the first and counts the rest.
-Choose a goal to open it instead. **Answer** opens the question in its thread, next to the message box,
-and your browser's Back button returns to the goal.
+Choose a goal to open it instead. **Answer** opens the question in its thread's chat, with the arc still
+beside it where both fit. If the chat does not hold the question, it opens in the side panel. Your browser's
+Back button returns to the goal.
 
 In a narrow panel, a small window or a phone's browser, the list and what you choose are separate
 screens. There, an open arc sums itself up in a few lines above its goals. Choose those lines for the
-full summary. **All arcs** and Back return to the list. In a wide view, Back returns to what you last
+full summary, which then starts with what needs you and what is blocked. **All arcs** and Back return to the list. In a wide view, Back returns to what you last
 opened. A tile keeps its own place, so Back changes only the side panel. Weavewing remembers the open
 arc and goal when you reload.
 
-Search looks through all arcs and goals. Press Enter or the down arrow to go to the first result, and
+Search looks through all arcs and goals. It also finds goals by the words for their status, such as "needs
+you", "blocked" or "done". The menu beside it lists only the goals that need you, are being worked on or are
+finished. Press Enter or the down arrow to go to the first result, and
 Escape to clear the search. In the list, use the up and down arrow keys to move, right and left to
 unfold and fold, Enter to open and Escape to return to the list.
 
@@ -587,9 +590,10 @@ In the phone app, open **Goals** in a thread to read its arcs' goals. It has no 
 shows goal counts and current activity before you expand a row. **Recent goals**
 lists goals across arcs with the most recently updated first. Choose
 **This thread** to limit the list to arcs this thread leads, belongs to
-or watches. **Working** shows current activity and **Finished** shows closed work.
+or watches. **Needs you** leaves the goals that wait for you, **Working** shows current activity and
+**Finished** shows closed work.
 
-A helper given a goal joins that goal, and its arc shows it there. A helper without a goal joins
+A helper given a goal joins that goal, and its arc shows it there. The helper's title bar names that arc. A helper without a goal joins
 its parent's arc when the parent is in only one open arc, and otherwise none. A fork does the same,
 except that forking on web or desktop uses the thread's main arc. You can add a thread to an arc
 yourself at any time.
@@ -599,7 +603,8 @@ exist yet. **Now** says how it stands, with the age of that status, and which th
 it is paused or blocked. Helpers its threads started count too. When a thread is on a computer that is
 offline, it says that the thread's state is unknown. **You** shows only while something waits for you.
 Approvals come first, and **Review** opens the approval itself. Questions follow, newest first, with
-any that stop their thread ahead of the rest. Each shows the answer its agent suggests. Choose **Edit**
+any that stop their thread ahead of the rest. A failed check is named under **Now**, and **Evidence** counts
+the failed ones in red. Each question shows the answer its agent suggests. Choose **Edit**
 in the goal's menu to change what it is for or its status.
 
 **Phases** lists what happened, newest first: designing, building, reviews, tests, landings, releases,

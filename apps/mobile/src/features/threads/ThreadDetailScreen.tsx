@@ -261,6 +261,7 @@ import {
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
+import { useFloatingControlCoverage } from "./useFloatingControlCoverage";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadAgents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
@@ -1542,11 +1543,7 @@ function ThreadDetailBody(
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
   const reduceMotion = useReducedMotion();
-  const floatingCoverageTarget = showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
-  const floatingControlCoverage = useDerivedValue(
-    () => withTiming(floatingCoverageTarget, { duration: 180, reduceMotion: ReduceMotion.System }),
-    [floatingCoverageTarget],
-  );
+  const floatingControlCoverage = useFloatingControlCoverage(showFloatingStatus);
   const userInputCoverageApplies = Platform.OS === "ios" && activeUserInputRequestId !== null;
   const questionStatusSpace = useAnimatedStyle(() => ({ height: floatingControlCoverage.value }));
   const combinedContentInsetEndAdjustment = useSharedValue(estimatedOverlayHeight);
@@ -2251,6 +2248,7 @@ function ThreadDetailBody(
                       <ThreadQuestionsSheet
                         threadRef={props.selectedThreadDetailRef}
                         threadTitle={props.selectedThread.title}
+                        waiting={props.selectedThread.waiting}
                         workspaceRoot={props.threadCwd}
                         composerActionsDisabled={props.queuedRunEdit !== null}
                         {...(props.questionsSheetStartId == null

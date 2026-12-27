@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deadlineStore } from "@weave/client-runtime/clock";
+import { useNavigation } from "@react-navigation/native";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
@@ -8,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Sheet } from "../../../components/ui/Sheet";
+import { useLargeText } from "../../../components/ui/useLargeText";
 import { subscribeAppActive } from "../../../lib/appState";
 import { useNowAfter } from "../../../lib/clock";
 import {
@@ -16,11 +18,8 @@ import {
   waitingThreadRowsAtom,
 } from "../../../state/waiting-scopes";
 import { nextSnoozeWakeAfter } from "../threadListV2";
-import {
-  requestWaitingList,
-  waitingListRequestedAtom,
-  type ThreadAskTarget,
-} from "../requestedThreadAsk";
+import { useAdaptiveWorkspaceLayout } from "../../layout/adaptive-workspace-context";
+import type { ThreadAskTarget } from "../requestedThreadAsk";
 import { useDismissThenOpenThread, useOpenThreadAt } from "../useDismissThenOpenThread";
 import {
   flaggedPhrase,
@@ -34,7 +33,7 @@ import {
  * The waiting thread rows split by whether their thread is snoozed now. The clock moves only
  * when a listed snooze ends, so a woken thread returns on time without a ticking clock.
  */
-function useWaitingRowsBySnooze() {
+export function useWaitingRowsBySnooze() {
   const rows = useAtomValue(waitingThreadRowsAtom);
   const [latestMs, setLatestMs] = useState(() => Date.now());
   const wakeMs = nextSnoozeWakeAfter(rows, latestMs);
@@ -55,23 +54,16 @@ const waitingRowAsk = ({ attention }: WaitingThreadRow): ThreadAskTarget | undef
 
 /**
  * The thread list's entry to what waits on the user, hidden while nothing does and nothing is
- * flagged. Snoozed threads and flags never count. It lists the threads, or opens the questions of
- * the only waiting one; the list shows again after questions opened from it, while others wait.
+ * flagged. Snoozed threads and flags never count. It opens the page that lists the threads, a sheet
+ * beside an open chat, or the questions of the only waiting one.
  */
 export function WaitingEverywhereEntry() {
   const { awake, snoozed } = useWaitingRowsBySnooze();
   const offline = useAtomValue(offlineEnvironmentsAtom);
   const [open, setOpen] = useState(false);
   const openThreadAt = useOpenThreadAt();
-  const requested = useAtomValue(waitingListRequestedAtom);
-  const waits = awake.some((row) => row.attention.total > 0);
-  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a closing thread asks for the list, and this entry, not mounted while a thread covers it, answers once it is back
-  useEffect(() => {
-    if (!requested) return;
-    requestWaitingList(false);
-    // oxlint-disable-next-line react/set-state-in-effect -- shows the list the user was answering from
-    if (waits) setOpen(true);
-  }, [requested, waits]);
+  const navigation = useNavigation();
+  const { layout } = useAdaptiveWorkspaceLayout();
   const only = awake.length === 1 && snoozed.length === 0 ? awake[0] : undefined;
   const onlyAsk = only && !only.stopped ? waitingRowAsk(only) : undefined;
   const entry = waitingEverywhere({
@@ -92,7 +84,8 @@ export function WaitingEverywhereEntry() {
           }
           onPress={() => {
             if (only && onlyAsk) openThreadAt(only.ref, onlyAsk);
-            else setOpen(true);
+            else if (layout.usesSplitView) setOpen(true);
+            else navigation.navigate("WaitingThreads");
           }}
           className="mx-4 mb-2 min-h-11 flex-row items-center gap-2 rounded-xl border border-border bg-card px-3 active:bg-subtle"
         >
@@ -130,14 +123,7 @@ function WaitingEverywhereSheet(props: { readonly onClose: () => void }) {
   const navigation = useDismissThenOpenThread(props.onClose);
   return (
     <Sheet title="Waiting on you" open={navigation.open} onClose={navigation.onSheetClose}>
-      <WaitingThreadsList
-        onOpenThread={(thread, ask) =>
-          navigation.openThread(
-            thread,
-            ask !== undefined && "returnTo" in ask ? { ...ask, returnTo: "waiting-list" } : ask,
-          )
-        }
-      />
+      <WaitingThreadsList onOpenThread={navigation.openThread} />
     </Sheet>
   );
 }
@@ -253,6 +239,7 @@ function WaitingThreadItem(props: {
 }) {
   const { row } = props;
   const { ask, attention, flagged } = row;
+  const largeText = useLargeText();
   const join = (parts: ReadonlyArray<string | null>, separator: string) =>
     parts.filter((part) => part !== null).join(separator);
   const flags = flagged > 0 ? flaggedPhrase(flagged) : null;
@@ -300,7 +287,10 @@ function WaitingThreadItem(props: {
         </View>
       )}
       <View className="min-w-0 flex-1 gap-0.5">
-        <Text className="font-sans text-sm text-foreground" numberOfLines={2}>
+        <Text
+          className="font-sans text-sm text-foreground"
+          numberOfLines={largeText ? undefined : 2}
+        >
           {row.title}
         </Text>
         {ask === undefined ? null : (

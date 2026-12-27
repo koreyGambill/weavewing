@@ -414,6 +414,30 @@ describe("waitingThreadRows", () => {
     });
   });
 
+  it("names the question that opens, past the ones the unsent message already answers", () => {
+    const item = (key: string, group?: string) => ({
+      kind: "question",
+      ref: key,
+      key,
+      title: `Prompt ${key}`,
+      state: "open",
+      ...(group === undefined ? {} : { group, groupTitle: "Header design" }),
+    });
+    const named = (waiting: ReadonlyArray<object>, ...answered: string[]) =>
+      waitingThreadRows([shell("a", { waitingCounts: counts({ question: 3 }), waiting })], {
+        waitingCardsEnvironmentIds: [env],
+        answersInMessage: new Map([[`${env}:a`, new Set(answered)]]),
+      })[0]?.ask;
+    const questions = [item("Q5"), item("Q6"), item("Q7")];
+    expect(named(questions)).toEqual({ text: "Prompt Q5", more: 2 });
+    expect(named(questions, "Q5")).toEqual({ text: "Prompt Q6", more: 2 });
+    expect(named(questions, "Q5", "Q6", "Q7")).toEqual({ text: "Prompt Q5", more: 2 });
+
+    const design = [item("Q1", "D1"), item("Q2", "D1"), item("Q3")];
+    expect(named(design, "Q1")?.text).toBe("Header design");
+    expect(named(design, "Q1", "Q2")?.text).toBe("Prompt Q3");
+  });
+
   it("names a message a restart holds, as what the thread has stopped on", () => {
     const question = { kind: "question", ref: "Q1", key: "Q1", title: "Keep it?", state: "open" };
     const rows = waitingThreadRows(
@@ -444,9 +468,7 @@ describe("waitingThreadRows", () => {
       ["Thread approval", true, { text: "Approve: npm test", more: 0 }, 1],
       ["Thread asks", false, { text: "Keep it?", more: 0 }, 1],
     ]);
-    expect(waitingAttentionPhrase(rows[1]!.attention)).toBe(
-      "1 message held by a restart, 1 question",
-    );
+    expect(waitingAttentionPhrase(rows[1]!.attention)).toBe("1 message held back, 1 question");
   });
 
   it("leaves out archived threads, questions where waiting cards are off, and proposals", () => {

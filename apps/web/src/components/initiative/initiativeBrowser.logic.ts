@@ -8,6 +8,7 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 import { assignmentIsLive } from "@weave/client-runtime/goal-runtime";
+import { WORK_STATUS, type WorkStatus } from "@weave/client-runtime/work-status";
 import type { GoalRequestScope } from "@weave/client-runtime/goal-requests";
 import {
   goalFinished,
@@ -18,6 +19,7 @@ import {
   type InitiativeGoalRow,
 } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type { ArcView } from "./arcView.logic";
 
 export function initiativeKey(environmentId: EnvironmentId, group: Group) {
   return JSON.stringify([environmentId, group.id]);
@@ -121,7 +123,26 @@ export function initiativeSection<T extends Parameters<typeof initiativeGoals>[3
 export type InitiativeSection = ReturnType<
   typeof initiativeSections<EnvironmentThreadShell>
 >[number];
-export type InitiativeFilter = "all" | "working" | "finished";
+export type InitiativeFilter = "all" | "needs you" | "working" | "finished";
+
+/** The words a search finds goals by their status with. "Open" would find nearly all of them. */
+const STATUS_WORDS: ReadonlyArray<readonly [string, WorkStatus]> = [
+  ...(["needs you", "blocked", "broken", "working", "paused", "done", "dropped"] as const).map(
+    (status) => [WORK_STATUS[status].word.toLowerCase(), status] as const,
+  ),
+  ["finished", "done"],
+];
+/** From here on the start of a status word is enough. Shorter ones are the start of many names. */
+const STATUS_PREFIX_LENGTH = 5;
+
+function statusesNamed(query: string): ReadonlySet<WorkStatus> {
+  return new Set(
+    STATUS_WORDS.filter(
+      ([word]) =>
+        word === query || (query.length >= STATUS_PREFIX_LENGTH && word.startsWith(query)),
+    ).map(([, status]) => status),
+  );
+}
 
 /** What a search found that a goal's row does not show. */
 export interface FoundReason {
@@ -183,7 +204,10 @@ export function filterInitiatives(
   onlyThread: boolean,
   filter: InitiativeFilter,
   query: string,
+  /** The arc as its lines show it, asked for only where a status decides. */
+  viewOf: (section: InitiativeSection) => Pick<ArcView, "lines" | "own">,
 ) {
+  const named = statusesNamed(query);
   return sections.flatMap((section) => {
     if (onlyThread && section.relation === null) return [];
     if (filter === "working" && section.working === 0) return [];
@@ -191,9 +215,14 @@ export function filterInitiatives(
       name?.toLowerCase().includes(query),
     );
     const reasons = new Map<string, FoundReason>();
+    const needing = filter === "needs you";
+    const view = needing || named.size > 0 ? viewOf(section) : null;
+    const lines = new Map(view?.lines.map((line) => [line.row.goal.id, line]));
     const rows = section.rows.filter((row) => {
       const { goal, runtime } = row;
-      if (!nameMatches) {
+      const line = lines.get(goal.id);
+      if (needing && line?.note?.kind !== "ask") return false;
+      if (!nameMatches && !(line && named.has(line.status))) {
         const found = goalFoundBy(row, query);
         if (found === undefined) return false;
         if (found) reasons.set(goal.id, found);
@@ -202,6 +231,7 @@ export function filterInitiatives(
       if (filter === "working") return !goalSettled(goal) && runtime.running + runtime.starting > 0;
       return true;
     });
+    if (needing && rows.length === 0 && (!nameMatches || view!.own.length === 0)) return [];
     if (rows.length === 0 && (!nameMatches || (filter === "finished" && !section.closed)))
       return [];
     return [{ section, rows, reasons }];

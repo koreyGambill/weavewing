@@ -238,7 +238,7 @@ const ATTENTION_PARTS: ReadonlyArray<{
 const REQUEST_PHRASE = {
   approval: "1 approval",
   input: "1 answer needed to go on",
-  held: "1 message held by a restart",
+  held: "1 message held back",
 } as const;
 
 /** What needs the user in words, such as "1 approval, 2 tasks". */
@@ -344,12 +344,17 @@ export function waitingThreadRows(
       readonly snoozedUntil?: string | null | undefined;
     }
   >,
-  options: { readonly waitingCardsEnvironmentIds: ReadonlyArray<EnvironmentId> },
+  options: {
+    readonly waitingCardsEnvironmentIds: ReadonlyArray<EnvironmentId>;
+    /** The questions each thread's unsent message already answers, by thread key. */
+    readonly answersInMessage?: ReadonlyMap<string, ReadonlySet<string>>;
+  },
 ): ReadonlyArray<WaitingThreadRow> {
   const enabled = new Set(options.waitingCardsEnvironmentIds);
   const rows: Array<WaitingThreadRow & { readonly updatedAtMs: number }> = [];
   for (const shell of shells) {
     if (shell.archivedAt !== null) continue;
+    const key = `${shell.environmentId}:${shell.id}`;
     const cardsOn = enabled.has(shell.environmentId);
     const attention = threadWaitingAttention(shell, cardsOn);
     // Flags show where waiting cards do, as the thread's Collaboration lists them.
@@ -360,9 +365,12 @@ export function waitingThreadRows(
       attention.request === null
         ? { waiting: shell.waiting, waitingCounts: shell.waitingCounts }
         : shell;
-    const ask = attention.total === 0 ? null : threadWaitingAsk(asking, cardsOn);
+    const ask =
+      attention.total === 0
+        ? null
+        : threadWaitingAsk(asking, cardsOn, options.answersInMessage?.get(key));
     rows.push({
-      key: `${shell.environmentId}:${shell.id}`,
+      key,
       ref: { environmentId: shell.environmentId, threadId: shell.id },
       title: shell.title,
       attention,

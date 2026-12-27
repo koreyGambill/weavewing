@@ -32,6 +32,8 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationV2DomainEvent,
   TurnItemId,
   type ThreadPullRequestLink,
   isLiveSubagentShell,
@@ -1906,6 +1908,214 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       WHERE message_id = ${held.userMessageId}
     `;
     assert.isTrue((yield* store.getThreadShell(threadId))?.hasQueuedRun);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a shell says the user's own message never went out while its workspace failed", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("never-sent");
+    const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    const message = {
+      id: run.userMessageId,
+      threadId,
+      runId: run.id,
+      nodeId: null,
+      role: "user" as const,
+      text: "Check the export",
+      attachments: [],
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: "user" as const,
+      creationSource: "mobile" as const,
+    };
+    const failed = { ...run, status: "failed" as const, completedAt: now };
+    let step = 0;
+    const apply = (event: Pick<OrchestrationV2DomainEvent, "type" | "payload">) =>
+      store.apply({
+        id: EventId.make(`never-sent:${(step += 1)}`),
+        threadId,
+        occurredAt: now,
+        ...event,
+      } as OrchestrationV2DomainEvent);
+    const fail = (code: string) =>
+      apply({
+        type: "turn-item.updated",
+        payload: {
+          id: TurnItemId.make("never-sent:error"),
+          threadId,
+          runId: run.id,
+          nodeId: run.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "failed",
+          title: "Failed",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "error",
+          failure: { class: "unknown", message: "It stopped.", code, retryable: true },
+        },
+      } as Pick<OrchestrationV2DomainEvent, "type" | "payload">);
+    const expectHeld = Effect.fnUntraced(function* (expected: "not-sent" | undefined, why: string) {
+      assert.deepEqual(yield* handoffStatus(threadId, "heldByRestart"), [expected, expected], why);
+      // It waits for the user, so nothing settles it by itself.
+      assert.lengthOf(
+        yield* store.getSettlementCandidates(threadId),
+        expected === undefined ? 1 : 0,
+        why,
+      );
+    });
+
+    yield* apply({ type: "message.updated", payload: message });
+    yield* apply({ type: "run.updated", payload: failed });
+    yield* fail("provider_crashed");
+    yield* expectHeld(undefined, "the agent had the message");
+    yield* fail(ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE);
+    yield* expectHeld("not-sent", "its workspace failed");
+    yield* apply({
+      type: "message.updated",
+      payload: { ...message, createdBy: "agent", creationSource: "mcp" },
+    });
+    yield* expectHeld(undefined, "an agent wrote it");
+    yield* apply({ type: "message.updated", payload: message });
+    yield* apply({
+      type: "run.updated",
+      payload: { ...failed, status: "completed" },
+    });
+    yield* expectHeld(undefined, "Retry sent it");
+    yield* apply({ type: "run.updated", payload: failed });
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...failed,
+        id: RunId.make("never-sent:later"),
+        ordinal: run.ordinal + 1,
+        status: "completed",
+      },
+    });
+    yield* expectHeld(undefined, "a later message ran");
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...failed,
+        id: RunId.make("never-sent:later"),
+        ordinal: run.ordinal + 1,
+        status: "cancelled",
+        startedAt: null,
+      },
+    });
+    yield* expectHeld("not-sent", "a later message was cancelled before it went out");
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...failed,
+        id: RunId.make("never-sent:later"),
+        ordinal: run.ordinal + 1,
+        status: "queued",
+        queueHeld: true,
+        startedAt: null,
+        completedAt: null,
+      },
+    });
+    yield* expectHeld("not-sent", "a later message is held behind it");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a shell says a restart cut the latest run off, unless something continues it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("cut-off");
+    const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    const cancelled = { ...run, status: "cancelled" as const, completedAt: now };
+    const item = {
+      threadId,
+      runId: run.id,
+      nodeId: run.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: "Server restarted",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    let step = 0;
+    const apply = (event: { readonly type: string; readonly payload: unknown }) =>
+      store.apply({
+        id: EventId.make(`cut-off:${(step += 1)}`),
+        threadId,
+        occurredAt: now,
+        ...event,
+      } as OrchestrationV2DomainEvent);
+    const cutOff = Effect.map(
+      store.getThreadShell(threadId),
+      (shell) => shell?.latestRunCutOffByRestart,
+    );
+
+    yield* apply({ type: "run.updated", payload: cancelled });
+    assert.isUndefined(yield* cutOff, "an agent stopped it");
+    yield* apply({
+      type: "turn-item.updated",
+      payload: {
+        ...item,
+        id: TurnItemId.make(`turn-item:run:${run.id}:signal:server-recovery`),
+        type: "system_notice",
+        message: "Cancelled because the server restarted.",
+      },
+    });
+    assert.isTrue(yield* cutOff, "a restart cut it off");
+
+    const stop = {
+      ...item,
+      id: TurnItemId.make("cut-off:stop"),
+      type: "run_interrupt_request",
+      message: "Stop",
+      ordinal: 2,
+    };
+    yield* apply({ type: "turn-item.updated", payload: { ...stop, byUserAt: now } });
+    assert.isUndefined(yield* cutOff, "the user had stopped it");
+    yield* apply({ type: "turn-item.updated", payload: stop });
+    assert.isTrue(yield* cutOff, "an agent's stop does not hide the cut");
+
+    // Recovery stores the continuation with the cut, so the mark never flashes up before it.
+    const timestamp = DateTime.formatIso(now);
+    yield* sql`
+      INSERT INTO orchestration_v2_effect_outbox
+        (effect_id, command_id, thread_id, effect_type, payload_json, status, available_at,
+          created_at, updated_at)
+      VALUES (${`effect:restart-continuation:${run.id}`}, 'command:cut-off', ${threadId},
+        'provider-runtime.continue', '{}', 'pending', ${timestamp}, ${timestamp}, ${timestamp})
+    `;
+    assert.isUndefined(yield* cutOff, "it will continue");
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'failed'`;
+    assert.isTrue(yield* cutOff, "the continuation failed");
+
+    yield* apply({
+      type: "run.updated",
+      payload: { ...run, id: RunId.make("cut-off:later"), ordinal: run.ordinal + 1 },
+    });
+    assert.isUndefined(yield* cutOff, "a later turn runs");
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...cancelled,
+        id: RunId.make("cut-off:later"),
+        ordinal: run.ordinal + 1,
+        status: "completed",
+      },
+    });
+    assert.isUndefined(yield* cutOff, "a later turn ended");
   }).pipe(Effect.provide(layerTest)),
 );
 

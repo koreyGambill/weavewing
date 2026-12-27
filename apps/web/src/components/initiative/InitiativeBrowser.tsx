@@ -39,18 +39,55 @@ import { useCanEditGoals, useLinkedThreadFamilies } from "./state";
 
 const filters = [
   { value: "all", label: "All statuses" },
+  { value: "needs you", label: "Needs you" },
   { value: "working", label: "Working" },
   { value: "finished", label: "Finished" },
 ] as const;
 
+export function StatusFilter({
+  value,
+  onChange,
+}: {
+  value: InitiativeFilter;
+  onChange: (value: InitiativeFilter) => void;
+}) {
+  return (
+    <Select
+      items={filters}
+      value={value}
+      onValueChange={(next) => {
+        if (next !== null) onChange(next);
+      }}
+    >
+      <SelectTrigger size="xs" variant="ghost" aria-label="Filter by status">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectPopup>
+        {filters.map(({ value, label }) => (
+          <SelectItem key={value} value={value}>
+            {label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
+  );
+}
+
+/** What a list says when the choices leave nothing in it. */
+export const nothingListed = (filter: InitiativeFilter, query: string, noun: string) =>
+  filter === "needs you" && query === "" ? "Nothing needs you." : `No matching ${noun}.`;
+
 /** What the reader chose to see in the browser, and the arcs that leaves. */
-export function useInitiativeBrowserView(sections: readonly InitiativeSection[]) {
+export function useInitiativeBrowserView(
+  sections: readonly InitiativeSection[],
+  viewOf: Parameters<typeof filterInitiatives>[4],
+) {
   const [mode, setMode] = useState<"grouped" | "recent">("grouped");
   const [onlyThread, setOnlyThread] = useState(false);
   const [filter, setFilter] = useState<InitiativeFilter>("all");
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
-  const matches = filterInitiatives(sections, onlyThread, filter, query);
+  const matches = filterInitiatives(sections, onlyThread, filter, query, viewOf);
   const evidence = useEvidenceSearch(query);
   return {
     mode,
@@ -65,7 +102,7 @@ export function useInitiativeBrowserView(sections: readonly InitiativeSection[])
     matches,
     /** Goals only their evidence matches, within the same choices. */
     evidence: evidenceRows(
-      evidence.hits.length === 0 ? [] : filterInitiatives(sections, onlyThread, filter, ""),
+      evidence.hits.length === 0 ? [] : filterInitiatives(sections, onlyThread, filter, "", viewOf),
       matches,
       evidence.hits,
     ),
@@ -172,26 +209,13 @@ export function InitiativeBrowser({
             </SelectPopup>
           </Select>
         )}
-        <Select
-          items={filters}
+        <StatusFilter
           value={filter}
-          onValueChange={(value) => {
-            if (value === null) return;
+          onChange={(value) => {
             setFilter(value);
             setDisclosures(new Map());
           }}
-        >
-          <SelectTrigger size="xs" variant="ghost" aria-label="Filter by status">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectPopup>
-            {filters.map(({ value, label }) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+        />
         <div className="min-w-28 max-w-56 flex-1">
           <Input
             type="search"
@@ -213,7 +237,9 @@ export function InitiativeBrowser({
         ) : mode === "recent" ? (
           recent.length === 0 ? (
             evidence.length === 0 && (
-              <SideToolEmpty>{searching ? "Searching…" : "No matching goals."}</SideToolEmpty>
+              <SideToolEmpty>
+                {searching ? "Searching…" : nothingListed(filter, query, "goals")}
+              </SideToolEmpty>
             )
           ) : (
             <ul aria-label="Recent goals" className="divide-y divide-border">
@@ -251,7 +277,7 @@ export function InitiativeBrowser({
                 ? "Searching…"
                 : onlyThread && !query && filter === "all"
                   ? "This thread has no linked arcs."
-                  : "No matching arcs."}
+                  : nothingListed(filter, query, "arcs")}
             </SideToolEmpty>
           )
         ) : (
