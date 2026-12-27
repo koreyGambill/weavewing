@@ -180,7 +180,12 @@ export function completeCodexTurnTokenUsage(
       : {}),
     outputTokens: usage.outputTokens,
     reasoningTokens: Math.min(usage.outputTokens, usage.reasoningTokens),
-    longPrompts: { thresholdTokens: LONG_PROMPT_TOKENS, ...usage.longPrompts },
+    longPrompts: {
+      thresholdTokens: LONG_PROMPT_TOKENS,
+      ...usage.longPrompts,
+      // Writes the turn can't state in full count as plain input there, so they must here too.
+      ...(usage.cacheCreationTokens === undefined ? { cacheCreationTokens: 0 } : {}),
+    },
     hasSubagents: usage.hasSubagents,
     ...models,
   };

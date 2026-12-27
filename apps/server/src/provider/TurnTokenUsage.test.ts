@@ -100,6 +100,33 @@ describe("billable native turn usage", () => {
     expect(costOf([short, long, short]).cost).toBeCloseTo(2 * shortCost + longCost, 9);
   });
 
+  it("states no long-prompt cache writes once the turn's own count is unknown", () => {
+    const state = makeCodexTurnTokenUsageState();
+    state.activeTurnId = "turn";
+    const written = { ...breakdown(300_000, 0, 0), cacheWriteInputTokens: 100_000 };
+    accumulateCodexTurnTokenUsage(state, "turn", update(written));
+    // A later update leaves the count out, so the writes are priced as plain input.
+    accumulateCodexTurnTokenUsage(
+      state,
+      "turn",
+      update(breakdown(301_000, 0, 0), breakdown(1_000, 0, 0)),
+    );
+    const usage = completeCodexTurnTokenUsage(state, "turn", true);
+    const rates = parseRateTable({
+      "gpt-long": {
+        input_cost_per_token: 2e-6,
+        output_cost_per_token: 1e-5,
+        cache_creation_input_token_cost: 3e-6,
+        input_cost_per_token_above_272k_tokens: 4e-6,
+        cache_creation_input_token_cost_above_272k_tokens: 5e-6,
+      },
+    });
+    expect(priceUsage(rates, turnUsage(usage, "gpt-long", null)!.record!).costUsd).toBeCloseTo(
+      300_000 * 4e-6 + 1_000 * 2e-6,
+      9,
+    );
+  });
+
   it("keeps previous responses when compaction resets Codex cumulative counters", () => {
     const state = makeCodexTurnTokenUsageState();
     state.activeTurnId = "turn";
