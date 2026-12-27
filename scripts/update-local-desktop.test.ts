@@ -801,7 +801,11 @@ function backupFixture() {
     },
     backUp(
       pending: "additive" | "destructive" | "unclassified" | "none",
-      options: { installedCommit?: string; backupTimeoutMs?: number } = {},
+      options: {
+        installedCommit?: string;
+        backupTimeoutMs?: number;
+        windowsDisk?: { drive: string; freeBytes: number; holdsLinux: boolean };
+      } = {},
     ) {
       const classified =
         pending === "unclassified" ? "" : `destructive: ${pending === "destructive"}`;
@@ -820,6 +824,10 @@ export const migrationClassifications = [{id: 1, name: "Initial", destructive: t
       );
       const wslBackupRoot = NodePath.join(backups, `${"f".repeat(39)}${++updates}`);
       const config = NodePath.join(root, "config.json");
+      NodeFS.writeFileSync(
+        NodePath.join(root, "activation-state.json"),
+        JSON.stringify({ windowsDisk: options.windowsDisk }),
+      );
       NodeFS.writeFileSync(
         config,
         JSON.stringify({
@@ -937,12 +945,32 @@ it("updates without a fresh copy when the disk is too full, and warns", () => {
   expect(exists(result.settings)).toBe(true);
 });
 
+it.each([
+  [true, "which holds it"],
+  [false, "because the disk that holds Linux could not be found"],
+])("checks the Windows disk below Linux too (found: %s)", (holdsLinux, why) => {
+  using fixture = backupFixture();
+  const check = `Free space was checked on the Linux disk and on Windows disk D:, ${why}.`;
+  const full = { drive: "D:", freeBytes: 1024 ** 3, holdsLinux };
+  const refused = fixture.backUp("additive", { windowsDisk: full });
+  expect(refused.receipt).toMatchObject({ ran: false, reason: "not-enough-space" });
+  expect(refused.receipt.warning).toBe(
+    `No new copy of the Linux database was made: Windows disk D: has 1.0 GB free and a copy needs 2.0 GB. No copy exists. ${check}`,
+  );
+  const roomy = { ...full, freeBytes: 1024 ** 4 };
+  const made = fixture.backUp("additive", { windowsDisk: roomy });
+  expect(made.receipt.ran).toBe(true);
+  expect(made.receipt.summary).toContain(check);
+});
+
 it("goes on when an additive update's copy fails, but never without a copy it needs", () => {
   using fixture = backupFixture();
   const additive = fixture.backUp("additive", { backupTimeoutMs: 1 });
   expect(additive.status, additive.stderr).toBe(0);
   expect(additive.receipt).toMatchObject({ ran: false, reason: "copy-failed" });
-  expect(additive.receipt.warning).toMatch(/the copy failed \(.*timed out.*\)\. No copy exists\.$/);
+  expect(additive.receipt.warning).toMatch(
+    /the copy failed \(.*timed out.*\)\. No copy exists\. Free space/,
+  );
   expect(NodeFS.readdirSync(NodePath.dirname(additive.copy))).toEqual(["settings.json"]);
 
   const old = fixture.earlier("a", 48);

@@ -107,8 +107,10 @@ Each update has a folder `<commit>-<id>/backup-wsl` under
 - The copy is made while Weavewing still runs, before the desktop closes. It delays the restart, but
   the desktop is not closed for longer.
 - An update that does not depend on its copy first checks the free space, on the Linux disk and on the
-  Windows disk that holds the install, because WSL's disk is a file that grows on Windows. It needs the
-  size of the database plus 2 GB. While the new copy is made, a third one exists.
+  Windows disk that holds it, because WSL's disk is a file that grows on Windows. Activation reads that
+  disk from the distribution's `BasePath` in the registry. If it can't, it checks the disk of the
+  install instead, and the receipt says so. The copy needs the size of the database plus 2 GB. While
+  the new copy is made, a third one exists.
 - With too little space, or when that copy fails, the update goes on without it. The receipt and the
   thread message then carry a warning. An update that needs its copy stops before anything closes.
 - `wslBackup.databaseBackup.summary` in `receipt.json` says whether a new copy was made, and names

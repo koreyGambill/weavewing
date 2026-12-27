@@ -57,6 +57,20 @@ else {
     Must-Fail { Read-LocalUpdateLauncher $launcherPath }
   }
   Write-Host 'PASS case: launcher-lines'
+  $free = { param($drive) if ($drive -eq 'X:') { throw 'No such drive' }; if ($drive -eq 'D:') { 85 } else { 95 } }
+  foreach ($disk in @(
+      @{ registry = { [pscustomobject]@{ DistributionName = 'Other'; BasePath = 'E:\Other' }; [pscustomobject]@{ DistributionName = 'fixture'; BasePath = 'D:\WSL\fixture' } }; drive = 'D:'; freeBytes = 85; holdsLinux = $true },
+      @{ registry = { [pscustomobject]@{ DistributionName = 'fixture'; BasePath = '\\?\d:\WSL\fixture' } }; drive = 'D:'; freeBytes = 85; holdsLinux = $true },
+      @{ registry = { [pscustomobject]@{ DistributionName = 'Other'; BasePath = 'D:\Other' } }; drive = 'C:'; freeBytes = 95; holdsLinux = $false },
+      @{ registry = { [pscustomobject]@{ DistributionName = 'fixture' } }; drive = 'C:'; freeBytes = 95; holdsLinux = $false },
+      @{ registry = { [pscustomobject]@{ DistributionName = 'fixture'; BasePath = 'X:\gone' } }; drive = 'C:'; freeBytes = 95; holdsLinux = $false },
+      @{ registry = { throw 'Registry key missing' }; drive = 'C:'; freeBytes = 95; holdsLinux = $false }
+    )) {
+    $result = Get-LocalUpdateWindowsDisk 'fixture' 'C:\Apps\Weavewing' $disk.registry $free
+    foreach ($key in @('drive', 'freeBytes', 'holdsLinux')) { Assert ($result[$key] -eq $disk[$key]) "Wrong Windows disk ${key}: $($result[$key]), expected $($disk[$key])" }
+  }
+  Assert ($null -eq (Get-LocalUpdateWindowsDisk 'fixture' 'X:\Weavewing' { throw 'Registry key missing' } $free)) 'An unreadable disk stopped the update'
+  Write-Host 'PASS case: windows-disk'
   $tree = Join-Path $root 'sealed-payload'
   New-Item -ItemType Directory -Path $tree | Out-Null
   $treeFile = Join-Path $tree 'app.bin'
@@ -562,6 +576,8 @@ else {
       Assert ($receipt.status -eq 'verified' -and @($receipt.desktopLaunches)[0].handedOff -and $calls.starts -eq 1) 'Single-instance hand-off rolled back a healthy update'
     } elseif ($case -eq 'health-transient') {
       Assert ($receipt.status -eq 'verified') 'One transient health probe rolled back a healthy update'
+      $state = Get-Content (Join-Path $fixture 'activation-state.json') -Raw | ConvertFrom-Json
+      Assert ($state.windowsDisk.freeBytes -gt 0 -and -not $state.windowsDisk.holdsLinux) 'Activation did not pass on the Windows disk'
       Assert ($receipt.warning -match 'No copy exists\.' -and $receipt.warning -match 'linked-environment check') 'Receipt lost one of two warnings'
     } elseif ($case -eq 'runtime-no-desktop') {
       Assert ($calls.operations -notcontains 'stop-runtime') 'Runtime stopped without a desktop supervisor'

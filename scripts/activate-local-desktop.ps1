@@ -104,6 +104,21 @@ function Invoke-LocalUpdateSwap($install, $payload, $rollback, [scriptblock]$Sta
 }
 
 # Only timeouts are worth retrying; any other failure repeats identically, so callers stop at once.
+# WSL keeps a distribution's disk in one growing file, often on another drive than the app.
+function Get-LocalUpdateWindowsDisk($distro, $install, [scriptblock]$Distributions = { Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Get-ItemProperty }, [scriptblock]$FreeBytes = { param($drive) [IO.DriveInfo]::new($drive).AvailableFreeSpace }) {
+  try {
+    $found = @(& $Distributions | Where-Object { $_.DistributionName -eq $distro })
+    if ($found.Count -eq 1 -and $found[0].BasePath -match '^(?:\\\\\?\\)?([A-Za-z]:)\\') {
+      $drive = $Matches[1].ToUpperInvariant()
+      return @{ drive = $drive; freeBytes = [long](& $FreeBytes $drive); holdsLinux = $true }
+    }
+  } catch { }
+  try {
+    $drive = (Split-Path $install -Qualifier).ToUpperInvariant()
+    return @{ drive = $drive; freeBytes = [long](& $FreeBytes $drive); holdsLinux = $false }
+  } catch { return $null }
+}
+
 function New-LocalUpdateError([string]$Message, [switch]$Transient, $ExitCode = $null) {
   $exception = [Exception]::new($Message)
   $exception.Data['Transient'] = [bool]$Transient
@@ -521,7 +536,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       if ($installedManifest -cne (Get-Content -LiteralPath (Join-Path $root 'installed-digests.json') -Raw).Trim()) { throw 'Installed content changed; prepare again.' }
       $baseline = $installedManifest | ConvertFrom-Json
       $stateFile = Join-Path $root 'activation-state.json'
-      $activationState = @{ windowsBackupRoot = $config.backupRootWindows; wslBackupRoot = $config.wslBackupRoot + '-' + [guid]::NewGuid().ToString() }
+      $activationState = @{ windowsBackupRoot = $config.backupRootWindows; wslBackupRoot = $config.wslBackupRoot + '-' + [guid]::NewGuid().ToString(); windowsDisk = (Get-LocalUpdateWindowsDisk $config.distro $install) }
       $activationState | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $stateFile
       if (Test-Path -LiteralPath (Join-Path $root 'notify-thread')) { $config | Add-Member -NotePropertyName notifyThread -NotePropertyValue (Get-Content -LiteralPath (Join-Path $root 'notify-thread') -Raw).Trim() -Force }
       if ($config.updatePath -eq 'wsl-only') {

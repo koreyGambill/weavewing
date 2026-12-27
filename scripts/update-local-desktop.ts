@@ -335,18 +335,32 @@ function pruneBackups(root: string, current: string) {
   return kept;
 }
 
-type Disk = { name: string; path: string };
+type Disk = { name: string; freeBytes: number };
+
+/** The Windows disk that activation found: the one with WSL's disk file, or else the app's own. */
+type WindowsDisk = { drive: string; freeBytes: number; holdsLinux: boolean };
+
+function linuxDisk(path: string): Disk {
+  const { bavail, bsize } = NodeFS.statfsSync(path);
+  return { name: "the Linux disk", freeBytes: bavail * bsize };
+}
+
+function describeSpaceCheck(windows: WindowsDisk | undefined) {
+  if (!windows) return "Free space was checked on the Linux disk only.";
+  const checked = `Free space was checked on the Linux disk and on Windows disk ${windows.drive}`;
+  return windows.holdsLinux
+    ? `${checked}, which holds it.`
+    : `${checked}, because the disk that holds Linux could not be found.`;
+}
 
 function missingSpace(database: string, disks: readonly Disk[]) {
   const size = (file: string) => NodeFS.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
   const needed = size(database) + size(`${database}-wal`) + FREE_SPACE_RESERVE_BYTES;
   const gigabytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  for (const { name, path } of disks) {
-    const { bavail, bsize } = NodeFS.statfsSync(path);
-    if (bavail * bsize < needed)
-      return `the ${name} disk has ${gigabytes(bavail * bsize)} free and a copy needs ${gigabytes(needed)}`;
-  }
-  return undefined;
+  const full = disks.find(({ freeBytes }) => freeBytes < needed);
+  return full
+    ? `${full.name} has ${gigabytes(full.freeBytes)} free and a copy needs ${gigabytes(needed)}`
+    : undefined;
 }
 
 type DatabaseCopy = {
@@ -355,13 +369,15 @@ type DatabaseCopy = {
   /** The update goes on without this copy, because its migrations do not depend on it. */
   optional?: boolean;
   problem?: string;
+  space?: string;
 };
 
 function planDatabaseCopy(
   decision: { required: boolean; reason: string } | undefined,
   newest: DatabaseBackup | undefined,
   database: string,
-  disks: readonly Disk[],
+  linuxDirectory: string,
+  windows?: WindowsDisk,
 ): DatabaseCopy {
   if (!NodeFS.existsSync(database)) return { copy: false, reason: "database-missing" };
   if (
@@ -372,9 +388,15 @@ function planDatabaseCopy(
   const age = newest ? Date.now() - newest.createdAt : undefined;
   if (age !== undefined && age >= 0 && age < MAX_BACKUP_AGE_MS)
     return { copy: false, reason: decision.reason };
-  const problem = missingSpace(database, disks);
-  if (problem) return { copy: false, reason: "not-enough-space", problem };
+  const space = describeSpaceCheck(windows);
+  // WSL's disk is a growing file on a Windows disk, which can fill up long before Linux sees it.
+  const problem = missingSpace(database, [
+    linuxDisk(linuxDirectory),
+    ...(windows ? [{ name: `Windows disk ${windows.drive}`, freeBytes: windows.freeBytes }] : []),
+  ]);
+  if (problem) return { copy: false, reason: "not-enough-space", problem, space };
   return {
+    space,
     copy: true,
     optional: true,
     reason: newest ? "newest-backup-over-24-hours-old" : "no-earlier-backup",
@@ -382,7 +404,7 @@ function planDatabaseCopy(
 }
 
 function describeDatabaseBackup(
-  result: { ran: boolean; reason: string; problem?: string },
+  result: { ran: boolean; reason: string; problem?: string; space?: string },
   kept: readonly DatabaseBackup[],
 ) {
   const made = result.ran
@@ -396,7 +418,11 @@ function describeDatabaseBackup(
     ({ path, createdAt }, index) =>
       `${index === 0 ? "Newest" : "Older"} copy: ${new Date(createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC, ${path}.`,
   );
-  const summary = [made, ...(copies.length ? copies : ["No copy exists."])].join(" ");
+  const summary = [
+    made,
+    ...(copies.length ? copies : ["No copy exists."]),
+    ...(result.space ? [result.space] : []),
+  ].join(" ");
   return { ...result, summary, ...(result.problem ? { warning: summary } : {}) };
 }
 
@@ -408,7 +434,7 @@ async function backupState(
     undefined,
     undefined,
     NodePath.join(source, "statev2.sqlite"),
-    [],
+    source,
   ),
 ) {
   NodeFS.mkdirSync(destination, { mode: 0o700 });
@@ -454,7 +480,12 @@ async function backupState(
     return {
       backedUp: true,
       path: destination,
-      databaseBackup: { ran, reason, ...(problem ? { problem } : {}) },
+      databaseBackup: {
+        ran,
+        reason,
+        ...(problem ? { problem } : {}),
+        ...(plan.space ? { space: plan.space } : {}),
+      },
     };
   } catch (error) {
     NodeFS.rmSync(destination, { recursive: true, force: true });
@@ -1018,6 +1049,7 @@ async function worker(mode: string, configFile: string, extra: string[]) {
       config.windowsBackupRoot = state.windowsBackupRoot;
       config.wslBackupRoot = state.wslBackupRoot ?? config.wslBackupRoot;
       config.linkBaseline = state.linkBaseline;
+      config.windowsDisk = state.windowsDisk;
     }
   }
   if (mode === "validate-prepared") {
@@ -1063,13 +1095,8 @@ async function worker(mode: string, configFile: string, extra: string[]) {
         await liveDatabaseBackupDecision(config, database),
         databaseBackups(parent)[0],
         database,
-        // WSL's disk is a growing file on a Windows disk, which can fill up long before Linux sees it.
-        [
-          { name: "Linux", path: parent },
-          ...(config.installedRuntimeArchive
-            ? [{ name: "Windows", path: config.installedRuntimeArchive }]
-            : []),
-        ],
+        parent,
+        config.windowsDisk ?? undefined,
       ),
     );
     const kept = pruneBackups(parent, config.wslBackupRoot);
