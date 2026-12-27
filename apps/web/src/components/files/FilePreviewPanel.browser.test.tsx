@@ -87,7 +87,7 @@ vi.mock(import("~/remoteOpen"), async (original) => ({
 }));
 vi.mock(import("~/hooks/useTheme"), async (original) => ({
   ...(await original()),
-  useTheme: () => ({ resolvedTheme: "dark" }) as never,
+  useRenderedAppearance: () => "dark",
 }));
 vi.mock(import("~/hooks/useWorkspaceMutationRefresh"), () => ({
   useWorkspaceMutationRefresh: vi.fn(),

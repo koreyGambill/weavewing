@@ -1,15 +1,18 @@
+import { areThemesEqual } from "@pierre/diffs";
 import { WorkerPoolContext, useWorkerPool } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
 import * as Schema from "effect/Schema";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { use, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { getRenderedAppearance, subscribeRenderedAppearance } from "../hooks/useTheme";
-import { resolveDiffThemeName } from "../lib/diffRendering";
+import { DIFF_THEME_NAMES, resolveDiffThemeName } from "../lib/diffRendering";
+import { TileAppearanceContext } from "../hooks/tileAppearance";
+import type { ThemeAppearance } from "../themePalette";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 
 export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("DiffWorkerError", {
   operation: Schema.Literals(["create-worker", "get-render-options", "set-render-options"]),
-  themeName: Schema.Literals(["pierre-dark", "weave-light"]),
+  themeName: Schema.Literals(["pierre-dark", "weave-light", "both"]),
   cause: Schema.Defect(),
 }) {
   override get message(): string {
@@ -23,34 +26,47 @@ function resolveDiffWorkerPoolSize() {
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
   return Math.max(2, Math.min(6, Math.floor(cores / 2)));
 }
-let sharedWorkerPool:
-  | {
-      readonly pool: WorkerPoolManager;
-      readonly unsubscribeTheme: () => void;
-      consumers: number;
-      idleTimer: ReturnType<typeof setTimeout> | undefined;
-    }
-  | undefined;
+type DiffWorkerPoolEntry = {
+  readonly pool: WorkerPoolManager;
+  readonly tileSchemes: Map<ThemeAppearance, number>;
+  readonly unsubscribeTheme: () => void;
+  pendingTheme?: { readonly theme: ReturnType<WorkerPoolManager["getDiffRenderOptions"]>["theme"] };
+  mixed: boolean;
+  consumers: number;
+  idleTimer: ReturnType<typeof setTimeout> | undefined;
+};
 
-function applyDiffWorkerTheme(pool: WorkerPoolManager) {
-  const themeName = resolveDiffThemeName(getRenderedAppearance());
+let sharedWorkerPool: DiffWorkerPoolEntry | undefined;
+
+function applyDiffWorkerTheme(entry: DiffWorkerPoolEntry) {
+  const windowScheme = getRenderedAppearance();
+  entry.mixed ||= [...entry.tileSchemes.keys()].some((scheme) => scheme !== windowScheme);
+  const theme = entry.mixed ? DIFF_THEME_NAMES : resolveDiffThemeName(windowScheme);
+  const themeName = typeof theme === "string" ? theme : "both";
   let operation: DiffWorkerError["operation"] = "get-render-options";
   void (async () => {
     try {
-      const current = pool.getDiffRenderOptions();
-      if (current.theme === themeName) return;
+      const current = entry.pool.getDiffRenderOptions();
+      if (areThemesEqual(entry.pendingTheme?.theme ?? current.theme, theme)) return;
+      const request = { theme };
+      entry.pendingTheme = request;
       operation = "set-render-options";
-      await pool.setRenderOptions({ ...current, theme: themeName });
+      try {
+        await entry.pool.setRenderOptions({ ...current, theme });
+      } finally {
+        if (entry.pendingTheme === request) delete entry.pendingTheme;
+      }
     } catch (cause) {
       console.error(new DiffWorkerError({ operation, themeName, cause }));
     }
   })();
 }
 
-// The pool follows the rendered appearance for as long as it lives, so it never depends on a
-// mounted provider to carry a theme change across.
-function createDiffWorkerPool(poolSize: number) {
-  const themeName = resolveDiffThemeName(getRenderedAppearance());
+// The pool follows the window until it needs both palettes to render unlike tiles together.
+function createDiffWorkerPool(poolSize: number, scheme: ThemeAppearance | undefined) {
+  const windowScheme = getRenderedAppearance();
+  const mixed = scheme !== undefined && scheme !== windowScheme;
+  const themeName = resolveDiffThemeName(windowScheme);
   const pool = new WorkerPoolManager(
     {
       workerFactory: () => {
@@ -64,25 +80,20 @@ function createDiffWorkerPool(poolSize: number) {
       totalASTLRUCacheSize: 240,
     },
     {
-      theme: themeName,
+      theme: mixed ? DIFF_THEME_NAMES : themeName,
       preferredHighlighter: PREFERRED_HIGHLIGHTER,
       tokenizeMaxLineLength: 1_000,
       useTokenTransformer: true,
     },
   );
-  return {
+  const entry: DiffWorkerPoolEntry = {
     pool,
-    unsubscribeTheme: subscribeRenderedAppearance(() => applyDiffWorkerTheme(pool)),
+    tileSchemes: new Map(),
+    unsubscribeTheme: subscribeRenderedAppearance(() => applyDiffWorkerTheme(entry)),
+    mixed,
     consumers: 0,
     idleTimer: undefined,
   };
-}
-
-function acquireDiffWorkerPool(poolSize: number) {
-  const entry = (sharedWorkerPool ??= createDiffWorkerPool(poolSize));
-  clearTimeout(entry.idleTimer);
-  entry.idleTimer = undefined;
-  entry.consumers += 1;
   return entry;
 }
 
@@ -122,11 +133,23 @@ function DiffWorkerReady({ children }: { children?: ReactNode }) {
 
 // Module-level so the subscribe identity is stable: a new one would release and reacquire
 // the shared pool on every render.
-function subscribeSharedWorkerPool(onStoreChange: () => void) {
+function subscribeSharedWorkerPool(onStoreChange: () => void, scheme?: ThemeAppearance) {
   if (typeof window === "undefined") return () => {};
-  const entry = acquireDiffWorkerPool(resolveDiffWorkerPoolSize());
+  const entry = (sharedWorkerPool ??= createDiffWorkerPool(resolveDiffWorkerPoolSize(), scheme));
+  clearTimeout(entry.idleTimer);
+  entry.idleTimer = undefined;
+  entry.consumers += 1;
+  if (scheme !== undefined) {
+    entry.tileSchemes.set(scheme, (entry.tileSchemes.get(scheme) ?? 0) + 1);
+    applyDiffWorkerTheme(entry);
+  }
   onStoreChange();
   return () => {
+    if (scheme !== undefined) {
+      const count = entry.tileSchemes.get(scheme)!;
+      if (count === 1) entry.tileSchemes.delete(scheme);
+      else entry.tileSchemes.set(scheme, count - 1);
+    }
     entry.consumers -= 1;
     if (entry.consumers !== 0) return;
     entry.idleTimer = setTimeout(() => {
@@ -138,9 +161,19 @@ function subscribeSharedWorkerPool(onStoreChange: () => void) {
   };
 }
 
+const subscribeLightTile = (onStoreChange: () => void) =>
+  subscribeSharedWorkerPool(onStoreChange, "light");
+const subscribeDarkTile = (onStoreChange: () => void) =>
+  subscribeSharedWorkerPool(onStoreChange, "dark");
+
 export function useDiffWorkerPool() {
+  const scheme = use(TileAppearanceContext)?.scheme;
   return useSyncExternalStore(
-    subscribeSharedWorkerPool,
+    scheme === "light"
+      ? subscribeLightTile
+      : scheme === "dark"
+        ? subscribeDarkTile
+        : subscribeSharedWorkerPool,
     () => sharedWorkerPool?.pool,
     () => undefined,
   );

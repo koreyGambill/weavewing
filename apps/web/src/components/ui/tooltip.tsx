@@ -1,3 +1,4 @@
+import { TileAppearanceContext } from "~/hooks/tileAppearance";
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import {
   createContext,
@@ -161,7 +162,7 @@ function TooltipPopup({
           {...props}
         >
           <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
-            {children}
+            <TileAppearanceContext value={null}>{children}</TileAppearanceContext>
           </div>
         </TooltipPrimitive.Popup>
       </TooltipPositioner>
