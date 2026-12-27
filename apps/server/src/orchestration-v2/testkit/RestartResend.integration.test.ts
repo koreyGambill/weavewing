@@ -1845,6 +1845,17 @@ describe("a message that a restart kept from the turn it was sent into", () => {
           Effect.map((prompts) => prompts.filter((text) => text.includes("From a helper"))),
         );
         yield* Effect.gen(function* () {
+          const edit = (byUser: boolean) =>
+            dispatch({
+              type: "queued-run.edit",
+              commandId: CommandId.make(`restart-resend:edit-agent:${byUser}`),
+              threadId,
+              runId: waiting[0]!.id,
+              text: byUser ? "The user's words" : "From a helper, corrected",
+              byUser,
+            }).pipe(Effect.exit);
+          assert.equal((yield* edit(true))._tag, "Failure");
+          assert.equal((yield* edit(false))._tag, "Success");
           yield* send("Another report", {
             createdBy: "agent",
             creationSource: "mcp",
@@ -1870,7 +1881,7 @@ describe("a message that a restart kept from the turn it was sent into", () => {
         assert.lengthOf(yield* received, 1);
         assert.equal(done.runs.find((run) => run.id === waiting[0]!.id)?.status, "completed");
         assert.lengthOf(
-          done.messages.filter((message) => message.text === "From a helper"),
+          done.messages.filter((message) => message.text === "From a helper, corrected"),
           1,
         );
       }),
