@@ -70,6 +70,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import { useSideToolPreferences } from "../SideToolFrame";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { goalContextRecord } from "@weave/shared/composerContextReferences";
@@ -934,6 +935,8 @@ async function openApp(url: string) {
   await page.viewport(1400, 900);
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
   useToolSidebarStore.persist.clearStorage();
+  useRightPanelStore.setState(useRightPanelStore.getInitialState());
+  useRightPanelStore.persist.clearStorage();
   const router = getRouter(createMemoryHistory({ initialEntries: [url] }));
   await router.load();
   const screen = await render(<AppRoot router={router} />, { router: false });
