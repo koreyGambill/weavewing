@@ -113,6 +113,26 @@ it.effect(
               updatedAt: "2026-11-06T12:00:00Z",
             },
           },
+          // Stored after a resume, so the second one also holds all of the first.
+          ...[0, 1].map((index) => ({
+            id: ProviderTurnId.make(`claude-turn-${index}`),
+            providerThreadId: ProviderThreadId.make("claude"),
+            nodeId: NodeId.make("node"),
+            runAttemptId: attemptId,
+            nativeTurnRef: null,
+            ordinal: index + 2,
+            status: "completed" as const,
+            startedAt: at,
+            completedAt: at,
+            turnTokenUsage: {
+              usageScope: "main_agent" as const,
+              usageStatus: "complete" as const,
+              hasSubagents: false,
+              inputTokens: 80_000,
+              outputTokens: 900,
+              otherUsage: { inputTokens: index * 80_000, outputTokens: index * 900 },
+            },
+          })),
         ],
       };
       const queries: unknown[] = [];
@@ -133,6 +153,8 @@ it.effect(
       expect(result.selectedRunId).toBe(runId);
       expect(result.usage).toMatchObject([
         { runId, status: "unavailable", inputTokens: null, outputTokens: null },
+        { inputTokens: 80_000, otherInputTokens: 0 },
+        { inputTokens: 80_000, otherInputTokens: 0 },
       ]);
       expect(queries[1]).toEqual({
         turnItemRunIds: [runId],

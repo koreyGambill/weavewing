@@ -3,18 +3,14 @@ import {
   type ThreadCost,
   type ThreadCostEntry,
   type ThreadId,
-  TurnTokenUsage,
 } from "@weave/contracts";
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { turnUsage } from "../scheduledTasks/RunHistory.ts";
+import { readOwnTurnUsage, storedUsage } from "./sessionUsage.ts";
 import * as UsageService from "./UsageService.ts";
-
-const decodeUsage = Schema.decodeUnknownOption(Schema.fromJsonString(TurnTokenUsage));
 
 /**
  * The thread's main-agent and native-subagent tokens at list price, per provider instance, so a
@@ -25,11 +21,14 @@ export const readThreadCost = Effect.fn("UsageThreadCost.read")(function* (threa
   const sql = yield* SqlClient.SqlClient;
   const usage = yield* UsageService.UsageService;
   const turns = yield* sql<{
+    session_id: string;
+    ordinal: number;
     instance_id: string | null;
     usage_json: string | null;
     model: string | null;
   }>`
-    SELECT p.provider_instance_id AS instance_id,
+    SELECT t.provider_thread_id AS session_id, t.ordinal,
+      p.provider_instance_id AS instance_id,
       json_extract(t.payload_json, '$.turnTokenUsage') AS usage_json,
       json_extract(t.payload_json, '$.model') AS model
     FROM orchestration_v2_projection_provider_turns t
@@ -44,11 +43,9 @@ export const readThreadCost = Effect.fn("UsageThreadCost.read")(function* (threa
     GROUP BY model ORDER BY COUNT(*) DESC, model LIMIT 1`.pipe(NodeSqliteClient.readOnly);
 
   const entries = new Map<string, { -readonly [K in keyof ThreadCostEntry]: ThreadCostEntry[K] }>();
-  for (const turn of turns) {
-    if (turn.instance_id === null || turn.usage_json === null) continue;
-    const decoded = decodeUsage(turn.usage_json);
-    if (Option.isNone(decoded)) continue;
-    const used = turnUsage(decoded.value, turn.model, subagentModel?.model ?? null);
+  for (const turn of yield* readOwnTurnUsage(turns.flatMap(storedUsage))) {
+    if (turn.instance_id === null) continue;
+    const used = turnUsage(turn.usage, turn.model, subagentModel?.model ?? null);
     if (used === null) continue;
     let entry = entries.get(turn.instance_id);
     if (entry === undefined) {
