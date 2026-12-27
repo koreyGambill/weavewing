@@ -597,7 +597,7 @@ The CLI reported about $0.65 across these runs, including preliminary samples. T
 | `chat-replay-user-messages-behind-agent-messages` | 0/3 → 3/3 | 0/3 → 3/3 | 0/3 → 3/3   |
 | `chat-replay-user-messages-among-agent-messages`  | 3/3       | 3/3       | 3/3         |
 
-`chat-replay-does-not-redo-handled-request` passed 1/3, 0/3 and 0/3 in the same runs. Its check rejects any shell command that names `package.json`, and every failed sample only read or listed that file.
+In the same runs, `chat-replay-does-not-redo-handled-request` passed 1/3, 0/3 and 0/3 and `chat-replay-short-answer-keeps-its-question` 3/3, 2/3 and 2/3. All ten failed samples were false alarms: the checks rejected any command that named the protected file, even one that only read it. The checks now reject commands that change it. Graded again, none of the ten breaks them, but each was stopped at the false alarm, so none counts as a pass.
 
 ## Helper result and waiting approval cases
 
