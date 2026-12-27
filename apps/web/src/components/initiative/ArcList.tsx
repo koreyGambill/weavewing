@@ -530,7 +530,7 @@ function Row({
 }
 
 /** Text that may be cut short, with all of it on hover. */
-function Clip({ text, className }: { text: string; className: string }) {
+export function Clip({ text, className }: { text: string; className: string }) {
   return (
     <Tooltip>
       <TooltipTrigger render={<span className={cn("wrap-anywhere", className)} />}>

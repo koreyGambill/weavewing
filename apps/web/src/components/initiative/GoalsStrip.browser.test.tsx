@@ -2719,7 +2719,7 @@ it.effect(
 );
 
 it.effect(
-  "sums an arc up without its goals or questions, with its threads as peers and the rest behind More",
+  "sums an arc up without its goals, with its threads as peers and the rest behind More",
   () =>
     Effect.gen(function* () {
       using fixture = yield* setup({ wider: true, requests: true, completed: true });
@@ -2733,15 +2733,16 @@ it.effect(
           .element(changes.getByText(/^New note: Follow-up note added later/))
           .toBeVisible();
         expect(changes.getByRole("listitem").elements().length).toBeLessThanOrEqual(5);
-        // Goals that changed are named there; the list of goals and what they ask is the other side's.
-        expect(summary.element().textContent).not.toContain("Other goal");
-        expect(summary.element().textContent).not.toContain("Which callback host?");
-        expect(
-          arcPage()
-            .getByText(/Needs you/)
-            .query(),
-        ).toBeNull();
-        // No goal shows a question about the arc itself, so its summary does.
+        // Beside the list, what goals ask is the other side's. No goal shows a question about the
+        // arc itself, so its summary does.
+        await act(() => useToolSidebarStore.getState().dispatch({ type: "maximize" }));
+        await expect.element(arcRow("First goal")).toBeVisible();
+        await expect
+          .element(summary.getByRole("heading", { name: "Needs you" }))
+          .not.toBeInTheDocument();
+        await expect
+          .element(summary.getByRole("button", { name: "Answer: Which callback host?" }))
+          .not.toBeInTheDocument();
         await expect
           .element(summary.getByRole("button", { name: "Answer: Which release train?" }))
           .toBeVisible();
@@ -2762,6 +2763,61 @@ it.effect(
         await expect.element(arcHeading("Related work")).toBeVisible();
       });
     }),
+);
+
+it.effect("says first what an arc waits on where its goals are not beside it", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true, crowded: true });
+    yield* fixture
+      .dispatchGroup({
+        commands: [
+          {
+            type: "group.set-status",
+            groupId: fixture.otherId,
+            status: "blocked",
+            reason: "The store has not approved it.",
+          },
+        ],
+      } as never)
+      .pipe(Effect.orDie);
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await openArcSummary();
+      const summary = arcPage().getByRole("article", { name: "Improve navigation" });
+      const needs = summary.getByRole("list", { name: "Needs you" });
+      const answer = (question: string) =>
+        needs.getByRole("button", { name: `Answer: ${question}` });
+      await expect.element(answer("Which release train?")).toBeVisible();
+      const blocked = summary.getByRole("list", { name: "Blocked" });
+      await expect.element(blocked.getByText("The store has not approved it.")).toBeVisible();
+      const top = (locator: { element(): Element }) =>
+        locator.element().getBoundingClientRect().top;
+      expect(top(needs)).toBeLessThan(top(blocked));
+      expect(top(blocked)).toBeLessThan(
+        top(summary.getByRole("heading", { name: "Latest changes" })),
+      );
+      expect(needs.getByRole("listitem").elements()).toHaveLength(3);
+      await summary.getByRole("button", { name: /^Show all \d+$/ }).click();
+      await expect.element(answer("Which release?")).toBeVisible();
+
+      // An answered question fades where it is, so that nothing slides under the pointer.
+      const next = answer("Which sign-in page?");
+      await next.hover();
+      const before = top(next);
+      const { shell } = fixture.helper;
+      const waiting = shell!.waiting!.filter(({ ref }) => ref !== "Q1");
+      const waitingCounts = { ...shell!.waitingCounts!, question: 3 };
+      await emitThreadShell({ ...fixture.helper, shell: { ...shell, waiting, waitingCounts } });
+      const answered = needs.getByRole("listitem").filter({ hasText: "Which callback host?" });
+      await expect.element(answered).toHaveAttribute("inert");
+      expect(top(next)).toBe(before);
+      await arcPage().getByRole("button", { name: "All arcs" }).hover();
+      await expect.element(answered).not.toBeInTheDocument();
+
+      await blocked.getByRole("button", { name: "Other goal" }).click();
+      await expect.element(arcHeading("Other goal")).toBeVisible();
+    });
+  }),
 );
 
 it.effect("says who confirmed a goal and confirms a stale one", () =>
@@ -3830,8 +3886,8 @@ it.effect("opens a contributor, a picture and the phase that fixed a finding", (
     });
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.goalUrl(fixture.firstId));
-      await page.getByRole("button", { name: "Maximize side panel" }).click();
       const goal = page.getByRole("article", { name: "First goal" });
+      await page.getByRole("button", { name: "Maximize side panel" }).click();
       const phase = goal.getByRole("button", { name: /Not yet/ });
       await expect.element(phase).toHaveAttribute("aria-expanded", "false");
       await expect

@@ -17,6 +17,7 @@ import {
   type InitiativeGoalRow,
 } from "@weave/client-runtime/goals";
 import type { EnvironmentThreadShell } from "@weave/client-runtime/state/models";
+import type { Group } from "@weave/contracts";
 import { arcNeeds, type ArcStop } from "@weave/client-runtime/thread-activity";
 import type { WorkStatus } from "@weave/client-runtime/work-status";
 import * as Equal from "effect/Equal";
@@ -52,6 +53,38 @@ export interface ArcView {
   readonly unsure: boolean;
   /** Threads are not here yet. They load once the arc is open, so until then this says little. */
   readonly unloaded: boolean;
+}
+
+/** What a goal waits for: something it asks, or only its mark, whose reason may be missing. */
+export interface ArcWait {
+  readonly id: string;
+  /** The goal it belongs to; null when it is about the arc itself. */
+  readonly goal: Group | null;
+  readonly ask: GoalAsk | null;
+  readonly need: string | null;
+}
+
+/** Everything in an arc that waits for the user, each ask once, and its blocked goals. */
+export function arcWaiting({ own, lines }: Pick<ArcView, "own" | "lines">) {
+  const waits = new Map<string, ArcWait>(
+    own.map((ask) => [ask.id, { id: ask.id, goal: null, ask, need: null }]),
+  );
+  for (const { row, note } of lines) {
+    if (note?.kind !== "ask") continue;
+    const { goal } = row;
+    for (const ask of note.asks)
+      if (!waits.has(ask.id)) waits.set(ask.id, { id: ask.id, goal, ask, need: null });
+    if (note.asks.length === 0)
+      waits.set(goal.id, { id: goal.id, goal, ask: null, need: note.need });
+  }
+  return {
+    needsYou: [...waits.values()],
+    blocked: lines.flatMap(({ row, status, note }) =>
+      status === "blocked"
+        ? [{ goal: row.goal, reason: note?.kind === "halted" ? note.text : null }]
+        : [],
+    ),
+  };
 }
 
 /** Goals that stand out: one that no longer holds, one that asks, one held up, one that failed a check. */

@@ -570,7 +570,7 @@ and your browser's Back button returns to the goal.
 
 In a narrow panel, a small window or a phone's browser, the list and what you choose are separate
 screens. There, an open arc sums itself up in a few lines above its goals. Choose those lines for the
-full summary. **All arcs** and Back return to the list. In a wide view, Back returns to what you last
+full summary, which then starts with what needs you and what is blocked. **All arcs** and Back return to the list. In a wide view, Back returns to what you last
 opened. A tile keeps its own place, so Back changes only the side panel. Weavewing remembers the open
 arc and goal when you reload.
 

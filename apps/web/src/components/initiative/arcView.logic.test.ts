@@ -14,7 +14,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 import { arcProgress } from "./arcPage.logic";
-import { arcView, createArcViews, keepArcViews, listedGoals } from "./arcView.logic";
+import { arcView, arcWaiting, createArcViews, keepArcViews, listedGoals } from "./arcView.logic";
 import { closeArcQuestion } from "./closeArc";
 import { initiativeSections } from "./initiativeBrowser.logic";
 
@@ -134,6 +134,28 @@ it("says what a goal marked as needing you needs", () => {
     note: { kind: "ask", asks: [], need: "Pick a provider" },
     statusText: "Needs you: Pick a provider",
   });
+});
+
+it("gathers what an arc waits on, each ask once, with its goal, and its blocked goals", () => {
+  const [view] = viewsOf(
+    [
+      group(1, null),
+      group(2, 1),
+      group(3, 1, { status: "needs_you", statusReason: "Pick a provider" }),
+      group(4, 1, { status: "blocked", statusReason: "No printer." }),
+    ],
+    [asker("a", [2, 1, 2])],
+  );
+  const { needsYou, blocked } = arcWaiting(view!);
+  expect(needsYou.map(({ goal, ask, need }) => [goal?.name, ask?.text, need])).toEqual([
+    [undefined, "About 1?", null],
+    ["Goal 2", "About 2?", null],
+    ["Goal 2", "About 2?", null],
+    ["Goal 3", undefined, "Pick a provider"],
+  ]);
+  expect(blocked).toEqual([
+    { goal: expect.objectContaining({ name: "Goal 4" }), reason: "No printer." },
+  ]);
 });
 
 it("leads to every question that still waits, also deep under finished goals, and to no other", () => {
