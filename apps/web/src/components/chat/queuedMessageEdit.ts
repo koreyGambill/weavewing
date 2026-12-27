@@ -11,6 +11,7 @@ import type {
 import { stripAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import {
   composerDraftHasUserContent,
+  flushComposerDrafts,
   useComposerDraftStore,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -83,6 +84,22 @@ export function restoreMessageDraft(input: {
   if (reply) store.setReplyTo(target, reply);
   restoreTrackedAnswerDraft(target, context, input.trackedAsks);
   return text;
+}
+
+/**
+ * Puts a waiting message into the empty composer it goes back to, and stores that at once, so
+ * closing the app before the server removes the message cannot lose it. Returns how to undo it,
+ * which leaves a draft alone that the user changed meanwhile.
+ */
+export function takeBackIntoDraft(message: Parameters<typeof restoreMessageDraft>[0]): () => void {
+  const prompt = restoreMessageDraft(message);
+  flushComposerDrafts();
+  return () => {
+    const store = useComposerDraftStore.getState();
+    const draft = store.getComposerDraft(message.target);
+    if (draft?.prompt === prompt && draft.images.length + draft.files.length === 0)
+      store.clearComposerContent(message.target);
+  };
 }
 
 /** Staged attachments upload as soon as they are added, so a dropped edit must release them. */

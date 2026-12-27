@@ -406,6 +406,9 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
   removeItem: (name) => composerDebouncedStorage.removeItem(name),
 };
 
+/** Writes drafts to storage now instead of after the debounce. */
+export const flushComposerDrafts = () => composerDebouncedStorage.flush();
+
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("beforeunload", () => {
     composerDebouncedStorage.flush();

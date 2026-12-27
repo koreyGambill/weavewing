@@ -6,6 +6,7 @@ import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approv
 import {
   deriveThreadQueueWorkflowState,
   queuedMessageFailure,
+  refusedByServer,
   restartHoldText,
   takeBackBlockedReason,
 } from "@weave/client-runtime/state/thread-workflows";
@@ -70,12 +71,13 @@ export interface TakeBackQueuedRun {
   readonly blockedReason: string | null;
   /** The composer the message goes back to: the one shown when the user asks for it. */
   readonly target: ComposerThreadTarget;
+  /** Stores the message as the draft, and returns how to undo that. */
   readonly restore: (message: {
     readonly target: ComposerThreadTarget;
     readonly text: string;
     readonly context: OrchestrationMessageContext | undefined;
     readonly trackedAsks: NonNullable<ThreadQueueProjection["thread"]["trackedAsks"]>;
-  }) => void;
+  }) => () => void;
 }
 
 // A longer queue shows its first messages and a button that shows the rest.
@@ -316,21 +318,20 @@ export function QueuedRunsControl({
       },
     });
     reportFailure("Message not removed", result);
-    const removed = result?._tag === "Success";
-    if (messageId !== undefined && removed)
+    if (messageId !== undefined && result._tag === "Success")
       markAnswersUnsent(scopeThreadRef(props.environmentId, props.threadId), messageId);
     setBusyRunId(null);
-    return removed;
+    return result;
   };
-  // Removed first, so the message can never be sent and wait in the composer at once.
+  // The draft is stored first, so closing the app in between cannot lose the message.
   const takeBack = async (runId: RunId) => {
     const entry = queued.find(({ run }) => run.id === runId);
     if (entry === undefined) return;
     // Read before the wait: the user may open another thread meanwhile.
     const { target, restore } = props.takeBack;
     const trackedAsks = projection?.thread.trackedAsks ?? [];
-    if (await remove(runId))
-      restore({ target, text: entry.text, context: entry.context, trackedAsks });
+    const undo = restore({ target, text: entry.text, context: entry.context, trackedAsks });
+    if (refusedByServer(await remove(runId))) undo();
   };
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;

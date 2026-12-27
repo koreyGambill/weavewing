@@ -1,6 +1,12 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@weave/client-runtime/state/threads";
-import { EnvironmentId, MessageId, ThreadId } from "@weave/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  OrchestrationV2DispatchCommandError,
+  ThreadId,
+} from "@weave/contracts";
 import { serializeAssistantCitation } from "@weave/shared/assistantCitations";
 import {
   formatComposerContextReference,
@@ -20,6 +26,7 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<unknown>,
   settled: undefined as Promise<void> | undefined,
   failure: undefined as string | undefined,
+  refused: true,
 }));
 
 vi.mock(import("@weave/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -83,7 +90,17 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
     await state.settled;
     return state.failure === undefined
       ? { _tag: "Success" }
-      : AsyncResult.failure(Cause.fail(new Error(state.failure)));
+      : AsyncResult.failure(
+          Cause.fail(
+            state.refused
+              ? new OrchestrationV2DispatchCommandError({
+                  commandId: CommandId.make("command:refused"),
+                  commandType: "queued-run.cancel",
+                  message: state.failure,
+                })
+              : new Error(state.failure),
+          ),
+        );
   }) as never,
 }));
 
@@ -108,9 +125,11 @@ function setup() {
   state.commands = [];
   state.settled = undefined;
   state.failure = undefined;
+  undo.mockClear();
 }
 
 const target = { environmentId: "environment:test", threadId: "thread:test" } as never;
+const undo = vi.fn();
 
 const baseProps = {
   environmentId: "environment:test" as never,
@@ -120,7 +139,7 @@ const baseProps = {
   editBlockedReason: null,
   onEditQueuedRun: () => undefined,
   onCancelEdit: () => undefined,
-  takeBack: { blockedReason: null, target, restore: () => undefined },
+  takeBack: { blockedReason: null, target, restore: () => () => undefined },
   timestampFormat: "locale",
   onOpenThread: () => undefined,
   onImageExpand: () => undefined,
@@ -532,26 +551,37 @@ it.each([
   ]);
 });
 
-it("says why a message edited elsewhere was not taken back, and leaves the composer alone", async () => {
-  setup();
-  state.workflow = heldByRestart("not-sent");
-  state.failure = "This message was edited in the meantime.";
-  const restore = vi.fn();
-  await using _screen = await renderUi(
-    <ToastProvider>
-      <QueuedRunsControl {...baseProps} takeBack={{ blockedReason: null, target, restore }} />
-    </ToastProvider>,
-  );
-  await page.getByRole("button", { name: "Take back" }).click();
-  await expect.element(page.getByText(state.failure)).toBeVisible();
-  expect(state.commands).toMatchObject([{ input: { expectedMessageUpdatedAt: heldUpdatedAt } }]);
-  expect(restore).not.toHaveBeenCalled();
-});
+it.each([
+  ["the server refused", true],
+  ["the connection was lost, so the message may be gone", false],
+])(
+  "saves the draft before it takes a message back, and says why it failed: %s",
+  async (_name, refused) => {
+    setup();
+    state.workflow = heldByRestart("not-sent");
+    state.failure = "This message was edited in the meantime.";
+    state.refused = refused;
+    const restore = vi.fn(() => {
+      expect(state.commands).toHaveLength(0);
+      return undo;
+    });
+    await using _screen = await renderUi(
+      <ToastProvider>
+        <QueuedRunsControl {...baseProps} takeBack={{ blockedReason: null, target, restore }} />
+      </ToastProvider>,
+    );
+    await page.getByRole("button", { name: "Take back" }).click();
+    await expect.element(page.getByText(state.failure)).toBeVisible();
+    expect(state.commands).toMatchObject([{ input: { expectedMessageUpdatedAt: heldUpdatedAt } }]);
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(undo).toHaveBeenCalledTimes(refused ? 1 : 0);
+  },
+);
 
 it("takes a held message back only into a free composer", async () => {
   setup();
   state.workflow = heldByRestart("maybe-received");
-  const restore = vi.fn();
+  const restore = vi.fn(() => undo);
   const screen = await renderQueue({
     takeBack: { blockedReason: "Send or clear the composer's draft first.", target, restore },
   });
@@ -581,7 +611,7 @@ it("takes a message back to the thread it was pressed in, even when another one 
   state.workflow = heldByRestart("not-sent");
   let finishCancel = () => {};
   state.settled = new Promise((resolve) => (finishCancel = resolve));
-  const restore = vi.fn();
+  const restore = vi.fn(() => undo);
   const screen = await renderQueue({ takeBack: { blockedReason: null, target, restore } });
   await page.getByRole("button", { name: "Take back" }).click();
   const other = { environmentId: "environment:test", threadId: "thread:other" } as never;
@@ -594,7 +624,7 @@ it("takes a message back to the thread it was pressed in, even when another one 
   );
   finishCancel();
   await vi.waitFor(() => expect(restore).toHaveBeenCalledTimes(1));
-  expect(restore.mock.calls[0]?.[0]).toMatchObject({ target, text: "Fix the export" });
+  expect(restore.mock.calls[0]?.at(0)).toMatchObject({ target, text: "Fix the export" });
 });
 
 it("does not take back a message with files, which the composer cannot hold", async () => {

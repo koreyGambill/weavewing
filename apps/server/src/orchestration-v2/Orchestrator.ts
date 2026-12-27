@@ -1435,10 +1435,17 @@ const refuseEditedSince = (
         }),
       );
 
-const releasedRun = ({ heldByRestart: _reason, ...run }: OrchestrationV2Run) => ({
-  ...run,
-  queueHeld: false,
-});
+/**
+ * The only way out of a hold. A message that the agent may have received would arrive twice, so
+ * nothing but its own Send now lets it out.
+ */
+const releaseHolds = (
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  sentNowRunId?: RunId,
+): ReadonlyArray<OrchestrationV2Run> =>
+  runs
+    .filter((run) => run.id === sentNowRunId || run.queueHeld !== true || resumeReleases(run))
+    .map(({ heldByRestart: _reason, ...run }) => ({ ...run, queueHeld: false }));
 
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -4629,7 +4636,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const released = releaseHolds(held.filter((run) => unattended.has(run.userMessageId)));
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -4638,7 +4645,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: releasedRun(run),
+        payload: run,
       })),
     );
   });
@@ -10049,12 +10056,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (startsOrQueuesRun ||
             (dispatchMode.type === "steer_active" && command.deliveryIntent === "auto")))) &&
       !worktreeSetupUnresolved
-        ? projection.runs.filter(
-            (run) =>
-              run.status === "queued" &&
-              run.queueHeld === true &&
-              // What a restart holds may have arrived already, so it waits for its own button.
-              run.heldByRestart === undefined,
+        ? releaseHolds(
+            projection.runs.filter(
+              (run) =>
+                run.status === "queued" &&
+                run.queueHeld === true &&
+                // The user sent another message instead, so a restart's hold still stands.
+                run.heldByRestart === undefined,
+            ),
           )
         : [];
     const releasedAt = yield* DateTime.now;
@@ -10068,7 +10077,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: held.id,
         providerInstanceId: held.providerInstanceId,
         occurredAt: releasedAt,
-        payload: releasedRun(held),
+        payload: held,
       });
     }
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
@@ -14529,6 +14538,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
     yield* refuseEditedSince(command, queuedMessage);
+    if (!command.byUser && queuedRun.queueHeld === true && !resumeReleases(queuedRun)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "The agent may have received this message already, so only the user can send it again.",
+      });
+    }
     if (
       queuedRootNode === undefined ||
       queuedAttempt === undefined ||
@@ -15468,15 +15485,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Messages held when this preparation failed follow the run again. A hold
     // from a later run (a stop, say) is not this failure's to release.
     const failureOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
-    for (const run of projection.runs) {
-      if (!failureOwnsQueue || run.status !== "queued" || run.queueHeld !== true) continue;
+    const held = projection.runs.filter(
+      (run) => failureOwnsQueue && run.status === "queued" && run.queueHeld === true,
+    );
+    for (const run of releaseHolds(held)) {
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: releasedRun(run),
+        payload: run,
       });
     }
   });
@@ -19631,10 +19650,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             yield* refuseEditedSince(command, selectedMessage);
         }
         // Send now vouches for one message. Others that a restart holds each wait for their own.
-        const released = queued.filter((run) =>
-          selectedRun === undefined
-            ? run.queueHeld !== true || resumeReleases(run)
-            : run === selectedRun || run.heldByRestart === undefined,
+        const released = releaseHolds(
+          queued.filter(
+            (run) =>
+              selectedRun === undefined || run === selectedRun || run.heldByRestart === undefined,
+          ),
+          selectedRun?.id,
         );
         const nextRun = selectedRun ?? queuedRunsInDeliveryOrder({ runs: released, messages })[0];
         const nextInstanceId =
@@ -19687,7 +19708,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: releasedRun(run),
+            payload: run,
           });
         }
         if (released.length === 0) {

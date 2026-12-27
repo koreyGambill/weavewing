@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   queuedMessageFailure,
+  refusedByServer,
   restartHoldText,
   takeBackBlockedReason,
   type ThreadQueueWorkflowState,
@@ -19,6 +20,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   getComposerDraftSnapshot,
   mergeComposerDraftContent,
+  sameComposerDraftState,
+  undoComposerDraftMerge,
   useComposerDraft,
 } from "../../state/use-composer-drafts";
 import {
@@ -93,17 +96,23 @@ export function RestartHoldNotice(props: {
     const failure = queuedMessageFailure(result);
     if (failure !== null) Dialog.alert(failureTitle, failure);
   };
+  // The draft is stored first, so closing the app in between cannot lose the message.
   const takeBack = async () => {
-    const result = await cancel(
-      buildCancelQueuedRunCommand({ environmentId, threadId, runId: run.id, message }),
-    );
-    if (result._tag !== "Success") return result;
-    // Merging keeps whatever was typed meanwhile.
+    const before = getComposerDraftSnapshot(props.threadKey);
     await mergeComposerDraftContent(props.threadKey, {
       text: stripAttachmentOnlyBootstrapPrompt(text),
       attachments: [],
       ...(context ? { context } : {}),
     });
+    const saved = getComposerDraftSnapshot(props.threadKey);
+    const result = await cancel(
+      buildCancelQueuedRunCommand({ environmentId, threadId, runId: run.id, message }),
+    );
+    if (
+      refusedByServer(result) &&
+      sameComposerDraftState(getComposerDraftSnapshot(props.threadKey), saved)
+    )
+      await undoComposerDraftMerge(props.threadKey, before, saved);
     return result;
   };
   return (

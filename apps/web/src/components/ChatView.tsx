@@ -406,7 +406,7 @@ import {
   type QueuedRunsControlHandle,
   type TakeBackQueuedRun,
 } from "./chat/QueuedRunsControl";
-import { messageDraftText, restoreMessageDraft } from "./chat/queuedMessageEdit";
+import { restoreMessageDraft, takeBackIntoDraft } from "./chat/queuedMessageEdit";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -2848,16 +2848,10 @@ export default function ChatView(props: ChatViewProps) {
   };
   const restoreScheduledMessageStable = useStableCallback(restoreScheduledMessage);
   const takeBackQueuedMessage = (message: Parameters<TakeBackQueuedRun["restore"]>[0]) => {
-    const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(message.target);
-    if (composerDraftHasUserContent(draft)) {
-      // Typed while the message was being removed: keep both.
-      store.setPrompt(message.target, `${draft?.prompt ?? ""}\n\n${messageDraftText(message)}`);
-    } else {
-      restoreMessageDraft(message);
-    }
+    const undo = takeBackIntoDraft(message);
     if (typeof message.target !== "string" && scopedThreadKey(message.target) === routeThreadKey)
       scheduleComposerFocusStable();
+    return undo;
   };
   const takeBackQueuedMessageStable = useStableCallback(takeBackQueuedMessage);
   const scheduledEditBlockedReason =

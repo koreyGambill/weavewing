@@ -1,4 +1,9 @@
-import { EnvironmentId, ThreadId } from "@weave/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  OrchestrationV2DispatchCommandError,
+  ThreadId,
+} from "@weave/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
@@ -14,6 +19,7 @@ const harness = vi.hoisted(() => ({
   calls: [] as Array<ReadonlyArray<unknown>>,
   alerts: [] as unknown[],
   failure: undefined as string | undefined,
+  refused: true,
   settled: undefined as Promise<void> | undefined,
 }));
 
@@ -45,14 +51,30 @@ vi.mock("../../state/use-atom-command", () => ({
     await harness.settled;
     return harness.failure === undefined
       ? { _tag: "Success" }
-      : AsyncResult.failure(Cause.fail(new Error(harness.failure)));
+      : AsyncResult.failure(
+          Cause.fail(
+            harness.refused
+              ? new OrchestrationV2DispatchCommandError({
+                  commandId: CommandId.make("command:refused"),
+                  commandType: "queued-run.cancel",
+                  message: harness.failure,
+                })
+              : new Error(harness.failure),
+          ),
+        );
   },
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
   useComposerDraft: () => harness.draft,
   getComposerDraftSnapshot: () => harness.draft,
-  mergeComposerDraftContent: async (key: string, content: unknown) => {
+  mergeComposerDraftContent: async (key: string, content: { text: string }) => {
     harness.calls.push(["merge", key, content]);
+    harness.draft = { text: content.text, attachments: [] };
+  },
+  sameComposerDraftState: (a: { text: string }, b: { text: string }) => a.text === b.text,
+  undoComposerDraftMerge: async (key: string, before: typeof harness.draft) => {
+    harness.calls.push(["undo", key]);
+    harness.draft = before;
   },
 }));
 
@@ -93,6 +115,7 @@ beforeEach(() => {
   harness.calls = [];
   harness.alerts = [];
   harness.failure = undefined;
+  harness.refused = true;
   harness.settled = undefined;
   container = document.createElement("div");
   root = createRoot(container);
@@ -112,8 +135,9 @@ it("says why the message is held, and sends or takes it back", async () => {
   await act(async () => button("Take back").click());
   expect(harness.calls).toEqual([
     ["send", { threadId, runId: "run:held", expectedMessageUpdatedAt: updatedAt }],
-    ["cancel", { threadId, runId: "run:held", expectedMessageUpdatedAt: updatedAt }],
+    // Stored first, so closing the app in between cannot lose the message.
     ["merge", "held", { text: "Fix the export", attachments: [] }],
+    ["cancel", { threadId, runId: "run:held", expectedMessageUpdatedAt: updatedAt }],
   ]);
 });
 
@@ -125,11 +149,7 @@ it("takes a message back to the thread it was pressed in, even when another one 
   await act(async () => button("Take back").click());
   await render("other");
   await act(async () => finishCancel());
-  expect(harness.calls.at(-1)).toEqual([
-    "merge",
-    "held",
-    { text: "Fix the export", attachments: [] },
-  ]);
+  expect(harness.calls[0]).toEqual(["merge", "held", { text: "Fix the export", attachments: [] }]);
 });
 
 it("keeps the message held while the composer holds a draft, and says so", async () => {
@@ -160,17 +180,27 @@ it.each([
   expect(container.textContent).toBe(shown ? "button too" : "notice only");
 });
 
-it("leaves the composer alone and says why when the message was edited elsewhere", async () => {
+it.each([
+  ["empties the composer again when the server refuses", true, undefined, ""],
+  ["keeps a draft that the user changed meanwhile", true, "Fix it today", "Fix it today"],
+  [
+    "keeps the draft when the answer got lost, as the message may be gone",
+    false,
+    undefined,
+    "Fix the export",
+  ],
+])("%s", async (_name, refused, typed, left) => {
   harness.workflow = held("not-sent");
   harness.failure = "This message was edited in the meantime.";
+  harness.refused = refused;
+  let answer = () => {};
+  harness.settled = new Promise((resolve) => (answer = resolve));
   await render();
   await act(async () => button("Take back").click());
-  await act(async () => button("Send now").click());
-  expect(harness.calls.map(([command]) => command)).toEqual(["cancel", "send"]);
-  expect(harness.alerts).toEqual([
-    ["Message not taken back", harness.failure],
-    ["Message not sent", harness.failure],
-  ]);
+  if (typed !== undefined) harness.draft = { text: typed, attachments: [] };
+  await act(async () => answer());
+  expect(harness.draft.text).toBe(left);
+  expect(harness.alerts).toEqual([["Message not taken back", harness.failure]]);
 });
 
 it("stays away for a message that Stop holds", async () => {
