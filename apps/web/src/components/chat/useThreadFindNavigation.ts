@@ -1,6 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react";
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
-import type { ThreadFindMatch } from "./threadFind";
+import type { ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindHighlights } from "./threadFindHighlights";
 
 const FIND_MATCH_VIEW_MARGIN = 96;

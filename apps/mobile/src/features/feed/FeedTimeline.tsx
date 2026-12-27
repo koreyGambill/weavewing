@@ -11,6 +11,8 @@ import {
   type EnvironmentId,
 } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { listenerPausedText, listenerWithoutFolderText } from "@weave/shared/feedListenerNotice";
+import { truncate } from "@weave/shared/String";
 import { parseFeedDestination } from "@weave/shared/feedLinkDestination";
 import { pickSnoozePreset, resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -345,6 +347,13 @@ function TimelineList({
                 <Text selectable className="font-weave-medium">
                   {post.title}
                 </Text>
+                {post.reminder && openThread ? (
+                  <SavedMessage
+                    environmentId={environmentId}
+                    threadId={openThread}
+                    excerpt={post.reminder.excerpt}
+                  />
+                ) : null}
                 {post.body ? <FeedPostBody body={post.body} collapsed={long && !full} /> : null}
                 {long ? (
                   <Button
@@ -378,10 +387,16 @@ function TimelineList({
                   ) : null}
                   {openThread ? (
                     <Button
-                      label="Open thread"
+                      label={post.reminder ? "Open message" : "Open thread"}
                       size="compact"
                       tone="text"
-                      onPress={() => onThread({ environmentId, threadId: openThread })}
+                      onPress={() =>
+                        onThread({
+                          environmentId,
+                          threadId: openThread,
+                          ...(post.reminder ? { messageId: post.reminder.messageId } : {}),
+                        })
+                      }
                     />
                   ) : null}
                   {canManage ? (
@@ -397,10 +412,63 @@ function TimelineList({
         className="gap-2 bg-sheet px-4 pt-3"
         style={{ paddingBottom: Math.max(insets.bottom, 16) }}
       >
+        <ListenerNotices
+          channel={channel}
+          environmentId={environmentId}
+          canManage={canManage}
+          onThread={onThread}
+        />
         {gap ? <Button label="New posts, back to latest" onPress={latest} /> : null}
         {controls}
       </View>
     </View>
+  );
+}
+
+/** Says why messages wait for the thread that listens here, and offers the way on. */
+function ListenerNotices({
+  channel,
+  environmentId,
+  canManage,
+  onThread,
+}: Pick<TimelineProps, "channel" | "environmentId" | "canManage" | "onThread">) {
+  const { listenerPausedAfter, listenerWithoutFolder } = channel;
+  const thread =
+    listenerWithoutFolder === undefined
+      ? null
+      : scopeThreadRef(environmentId, ThreadId.make(listenerWithoutFolder));
+  const title = useThreadShell(thread)?.title;
+  return (
+    <>
+      {thread ? (
+        <View className="flex-row items-center gap-3">
+          <Text className="flex-1 text-sm text-warning-foreground">
+            {listenerWithoutFolderText(title && truncate(title, 30))}
+          </Text>
+          <Button label="Open thread" size="compact" onPress={() => onThread(thread)} />
+        </View>
+      ) : null}
+      {listenerPausedAfter === undefined ? null : (
+        <View className="flex-row items-center gap-3">
+          <Text className="flex-1 text-sm text-warning-foreground">
+            {listenerPausedText(listenerPausedAfter)}
+            {canManage ? null : " You can let it go on in the desktop app."}
+          </Text>
+          {canManage ? (
+            <Button
+              label="Let it go on"
+              size="compact"
+              onPress={() =>
+                void updateFeed(environmentId, {
+                  type: "channel.resume-listener",
+                  channelId: channel.id,
+                })
+              }
+            />
+          ) : null}
+        </View>
+      )}
+    </>
   );
 }
 
@@ -416,6 +484,29 @@ function useFeedNow(posts: readonly ChannelPost[]) {
   // Each pass moves the deadline to the next later snooze, so this settles.
   if (now !== floor) setFloor(now);
   return now;
+}
+
+/** The message a due reminder is about: its thread and how it starts. */
+function SavedMessage({
+  environmentId,
+  threadId,
+  excerpt,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly excerpt: string | undefined;
+}) {
+  const shell = useThreadShell(scopeThreadRef(environmentId, threadId));
+  return (
+    <View>
+      {shell ? (
+        <Text className="text-sm text-foreground-secondary" numberOfLines={1}>
+          {shell.title}
+        </Text>
+      ) : null}
+      {excerpt ? <Text numberOfLines={2}>{excerpt}</Text> : null}
+    </View>
+  );
 }
 
 function PostMetadata({

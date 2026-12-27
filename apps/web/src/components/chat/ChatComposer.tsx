@@ -61,6 +61,8 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@weave/contracts";
 import type { EnvironmentConnectionPresentation } from "@weave/client-runtime/connection";
+import { picturesNotAcceptedMessage } from "@weave/client-runtime/state/attachments";
+import { queuedEditAttachments } from "@weave/client-runtime/queued-run-edit";
 import { settlePromise, squashAtomCommandFailure } from "@weave/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@weave/client-runtime/composer-model-mentions";
@@ -194,6 +196,7 @@ import {
 import {
   ComposerContextActionsContext,
   composerContextRecordsFromDraft,
+  type SentImageRecord,
 } from "../composerContextPresentation";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import {
@@ -514,7 +517,15 @@ export interface ChatComposerProps {
   editingQueuedAttachments: ReadonlyArray<{
     readonly attachment: ContractChatAttachment;
     readonly url: string | null;
+    /** The image's mark, when the message was queued with one in its text. */
+    readonly mark: SentImageRecord | null;
+    /** The user deleted the image's last mark. */
+    readonly deleted: boolean;
   }> | null;
+  onQueuedImageMarksChange: (
+    removedContextIds: ReadonlyArray<string>,
+    contextIds: ReadonlyArray<string>,
+  ) => void;
   onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
 
   onCompactContext: () => void;
@@ -650,6 +661,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onFileOpen,
     editingQueuedAttachments,
     onRemoveEditingQueuedAttachment,
+    onQueuedImageMarksChange,
   } = props;
   const {
     activePendingProgress: incomingPendingProgress,
@@ -805,6 +817,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerImages,
     composerPreviewAnnotations,
     questionChipImages,
+    // An answer to a question shows its images beside it, never as chips.
+    new Set(questionAttachmentTarget ? [] : collectInlineContextIds(prompt)),
   );
   const preparingComposerImages = usePreparingComposerImages(attachmentTargetKey).filter(
     (image) => !image.hidden,
@@ -867,8 +881,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     goals: composerGoals,
     artifactAnswers: composerArtifactAnswers,
     images: composerImages,
+    unsavedImageIds: attachmentDraft.nonPersistedImageIds,
+    sentImages: editingQueuedAttachments ?? [],
     files: composerFiles,
     uploadsByImageId,
+  });
+  const promptContextIds = isEditingQueuedMessage ? collectInlineContextIds(prompt) : [];
+  const queuedAttachments = queuedEditAttachments({
+    attachments: (editingQueuedAttachments ?? []).map((entry) => ({
+      ...entry,
+      id: entry.attachment.id,
+    })),
+    markedIds: new Set(
+      (editingQueuedAttachments ?? [])
+        .filter(({ mark }) => mark && promptContextIds.includes(mark.contextId))
+        .map(({ attachment }) => attachment.id),
+    ),
+    removedIds: new Set(
+      (editingQueuedAttachments ?? [])
+        .filter(({ deleted }) => deleted)
+        .map(({ attachment }) => attachment.id),
+    ),
   });
   const needsReattachFileCount = composerFiles.filter(composerFileNeedsReattach).length;
   const fileStagingLimit = fileAttachmentStagingLimit({
@@ -1055,6 +1088,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (composerImages.length > 0 || composerFiles.length > 0)
       ? "Attachments cannot be queued offline. Your draft is saved; send it after reconnecting."
       : null) ??
+    (composerImages.length + composerFiles.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+      ? `You can attach up to ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} files per message.`
+      : null) ??
     externalSendDisabledReason ??
     (multipleModelSelections?.length === 0 ? "Select at least one model." : null) ??
     (activePendingProgress
@@ -1064,6 +1100,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const picturesNotAccepted =
+    composerImages.length === 0
+      ? null
+      : picturesNotAcceptedMessage(
+          multipleModelSelections === null
+            ? [selectedProviderStatus]
+            : multipleModelSelections.map(
+                ({ instanceId }) =>
+                  providerStatuses.find((provider) => provider.instanceId === instanceId) ?? null,
+              ),
+        );
   const trackAnswerAvailable =
     props.waitingCardsEnabled === true &&
     (multipleModelSelections === null
@@ -1249,7 +1296,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSendState = deriveComposerSendState({
     prompt,
     imageCount: composerImages.length + composerFiles.length,
-    existingAttachmentCount: editingQueuedAttachments?.length ?? 0,
+    existingAttachmentCount: queuedAttachments.sent.length,
     terminalContexts: composerTerminalContexts,
     elementContextCount: composerElementContextCount({
       previewAnnotations: composerPreviewAnnotations,
@@ -1415,13 +1462,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const addComposerImagesToDraft = (images: ComposerImageAttachment[]) =>
     addComposerDraftImages(attachmentDraftTarget, images);
 
-  const addComposerFilesToDraft = (files: ComposerFileAttachment[]) =>
+  const addComposerFilesToDraft = (files: ComposerFileAttachment[], appendReference = true) =>
     addComposerDraftFiles(attachmentDraftTarget, files, {
-      appendReference: questionAttachmentTarget === null,
+      appendReference: appendReference && questionAttachmentTarget === null,
     });
 
-  const stageComposerFilesInDraft = (files: ComposerFileAttachment[]) => {
-    const addedIds = addComposerFilesToDraft(files);
+  const stageComposerFilesInDraft = (
+    files: ComposerFileAttachment[],
+    appendReference?: boolean,
+  ) => {
+    const addedIds = addComposerFilesToDraft(files, appendReference);
     // A reattached file uses its old slot and does not insert another inline reference.
     const draftFileIds = new Set(
       useComposerDraftStore
@@ -1453,6 +1503,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
 
   function previewDraftImage(imageId: string) {
+    const sent = editingQueuedAttachments?.find(({ attachment }) => attachment.id === imageId);
+    if (sent?.url) {
+      onExpandImage({ images: [{ src: sent.url, name: sent.attachment.name }], index: 0 });
+      return;
+    }
     const preview = buildExpandedImagePreview(composerImages, imageId, (image) => {
       if (
         !["image/png", "image/jpeg", "image/webp"].includes(image.file.type) ||
@@ -1528,6 +1583,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ...composerPageAnswers.filter((record) => wanted.has(record.contextId)),
       ...composerGoals.filter((record) => wanted.has(record.contextId)),
       ...composerArtifactAnswers.filter((record) => wanted.has(record.contextId)),
+      ...(editingQueuedAttachments ?? []).flatMap(({ mark }) =>
+        mark && wanted.has(mark.contextId) ? [mark] : [],
+      ),
       ...composerReviewComments
         .filter((c) => wanted.has(reviewCommentContextId(c.id)))
         .map(reviewCommentContextRecord),
@@ -1813,6 +1871,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     expandedCursor: number,
     cursorAdjacentToMention: boolean,
     contextIds: string[],
+    removedContextIds: string[],
   ) => {
     refreshWorkspaceSnapshotOnTyping();
     if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
@@ -2000,6 +2059,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
     const attachmentChanges = reconcileAttachmentContextReferences({
       referencedContextIds: referenced,
+      removedContextIds: new Set(removedContextIds),
       files: composerFiles,
       images: composerImages,
       previewAnnotations: composerPreviewAnnotations,
@@ -2009,7 +2069,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       removeComposerDraftPreviewAnnotation(composerDraftTarget, annotationId);
     }
     for (const restored of attachmentChanges.annotationsToRestore) {
-      if (restored.image) addComposerDraftImages(attachmentDraftTarget, [restored.image]);
+      if (restored.image) {
+        addComposerDraftImages(attachmentDraftTarget, [restored.image], { pastLimit: true });
+      }
       addComposerDraftPreviewAnnotation(composerDraftTarget, restored.annotation, {
         appendReference: false,
       });
@@ -2018,7 +2080,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       removeComposerDraftFile(attachmentDraftTarget, fileId);
     }
     if (attachmentChanges.filesToRestore.length > 0) {
-      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
+      addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore, {
+        pastLimit: true,
+      });
+    }
+    if (isEditingQueuedMessage) onQueuedImageMarksChange(removedContextIds, contextIds);
+    // The upload stays, as a file's does, so an undo or a paste elsewhere still finds it.
+    for (const imageId of attachmentChanges.imagesToRemove) {
+      removeComposerDraftImage(attachmentDraftTarget, imageId);
+    }
+    if (attachmentChanges.imagesToRestore.length > 0) {
+      addComposerDraftImages(
+        attachmentDraftTarget,
+        attachmentChanges.imagesToRestore.map((image) => ({
+          ...image,
+          // Removing the image let go of its old address.
+          previewUrl: URL.createObjectURL(image.file),
+        })),
+        { allowDuplicates: true, pastLimit: true },
+      );
     }
     setComposerCursor(nextCursor);
     setComposerTrigger(
@@ -2740,7 +2820,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isComposerDraftTargetOpen: (key) => composerDraftTargetKeyRef.current === key,
     composerEditorRef,
     isRevertingCheckpoint: () => isRevertingCheckpointRef.current,
-    pendingThreadImportsRef,
     setComposerCursor,
     setComposerTrigger,
     importContextRecords,
@@ -3689,6 +3768,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
 
   // Built outside the form's JSX so typing, which rebuilds that JSX, leaves them cached.
+  const picturesNote =
+    picturesNotAccepted === null ? null : (
+      <p role="status" className="pb-1 text-xs text-warning-foreground">
+        {picturesNotAccepted}
+      </p>
+    );
   const composerAttachmentMediaRow =
     !isComposerCollapsedMobile &&
     (uncommittedSnapShotIds.length > 0 ||
@@ -3953,6 +4038,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </CollapsedComposerStopAction>
               </div>
             ) : null}
+            {showCollapsedMobilePromptRow && picturesNote ? (
+              <div className="px-3">{picturesNote}</div>
+            ) : null}
 
             <div
               ref={(node) => {
@@ -4024,15 +4112,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
               {!isComposerCollapsedMobile &&
                 pendingUserInputs.length === 0 &&
-                editingQueuedAttachments !== null &&
-                editingQueuedAttachments.length > 0 && (
+                queuedAttachments.unmarked.length > 0 && (
                   <ComposerQueuedAttachmentRow
-                    attachments={editingQueuedAttachments}
+                    attachments={queuedAttachments.unmarked}
                     onRemove={onRemoveEditingQueuedAttachment}
                   />
                 )}
 
               {composerAttachmentMediaRow}
+
+              {picturesNote}
 
               {composerAttachmentFileList}
 

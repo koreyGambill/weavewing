@@ -153,8 +153,9 @@ export function MediaActions({
     if (!api || menuOpen.current) return;
     menuOpen.current = true;
     setTooltipOpen(false);
-    let failureTitle = "Could not open media menu";
-    let progressToast: ReturnType<typeof toastManager.add> | undefined;
+    const menu: { failureTitle: string; progressToast?: ReturnType<typeof toastManager.add> } = {
+      failureTitle: "Could not open media menu",
+    };
     const result = await settlePromise(async () => {
       const noun = source.kind === "image" ? "image" : "video";
       const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
@@ -183,7 +184,7 @@ export function MediaActions({
 
       const action = await api.contextMenu.show(items, position);
       if (!action) return;
-      failureTitle = `Could not ${items.find((item) => item.id === action)?.label.toLowerCase() ?? "complete media action"}`;
+      menu.failureTitle = `Could not ${items.find((item) => item.id === action)?.label.toLowerCase() ?? "complete media action"}`;
       const text =
         action === "copy-full-path" && reference?.kind === "file"
           ? reference.path
@@ -200,22 +201,22 @@ export function MediaActions({
         assertCanReadMedia();
         source.onOpenFile?.();
       } else if (action === "save" || action === "copy-image") {
-        progressToast = toastManager.add({
+        menu.progressToast = toastManager.add({
           type: "loading",
           title: action === "save" ? `Preparing ${noun} download…` : "Copying image…",
         });
         await (action === "save" ? save() : copyImage());
-        toastManager.close(progressToast);
+        toastManager.close(menu.progressToast);
       }
     });
     if (AsyncResult.isFailure(result)) {
       const error = squashAtomCommandFailure(result);
       const toast = stackedThreadToast({
         type: "error",
-        title: failureTitle,
+        title: menu.failureTitle,
         description: error instanceof Error ? error.message : "The media action failed.",
       });
-      if (progressToast) toastManager.update(progressToast, toast);
+      if (menu.progressToast) toastManager.update(menu.progressToast, toast);
       else toastManager.add(toast);
     }
     menuOpen.current = false;

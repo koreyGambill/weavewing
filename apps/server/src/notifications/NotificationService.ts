@@ -64,6 +64,7 @@ import {
 } from "../scheduledTasks/EventTriggers.ts";
 import {
   feedListeners,
+  feedsWithoutFolder,
   restartListenerCount,
   threadMessages,
 } from "../scheduledTasks/FeedListeners.ts";
@@ -931,6 +932,14 @@ const make = Effect.gen(function* () {
       ...(source.kind === "report" && source.postedThrough === "feed-grant"
         ? { postedThrough: { kind: "feed-grant", name: source.authorId } }
         : {}),
+      ...(source.kind === "bookmark"
+        ? {
+            reminder: {
+              messageId: source.messageId,
+              ...(source.excerpt === undefined ? {} : { excerpt: source.excerpt }),
+            },
+          }
+        : {}),
       id: row.channel_sequence,
       channelId: row.channel_id,
       title: row.title,
@@ -1015,6 +1024,7 @@ const make = Effect.gen(function* () {
         AND (${includeOverrideAlerts} OR NOT (${overrideAlert}))) n
         ON n.channel_id = c.id
       GROUP BY c.id ORDER BY c.slug <> 'alerts', c.name COLLATE NOCASE, c.slug`;
+      const withoutFolder = yield* feedsWithoutFolder().pipe(withSql);
       return yield* Effect.forEach(rows, (row) =>
         Effect.gen(function* () {
           const subscriptions =
@@ -1040,6 +1050,9 @@ const make = Effect.gen(function* () {
               : Number(row.thread_messages) >= MAX_LISTENER_THREAD_MESSAGES
                 ? { listenerPausedAfter: MAX_LISTENER_THREAD_MESSAGES }
                 : {}),
+            ...(withoutFolder.has(String(row.id))
+              ? { listenerWithoutFolder: withoutFolder.get(String(row.id)) }
+              : {}),
             ...(row.listener_outside_thread_id === null
               ? {}
               : { listenerOutsideThreadId: row.listener_outside_thread_id }),

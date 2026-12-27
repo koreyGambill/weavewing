@@ -15,6 +15,7 @@ import {
   type OrchestratorMcpThreadTimelineItem,
 } from "@weave/contracts";
 import * as HostProcess from "@weave/shared/HostProcess";
+import { LOCAL_CLI_LABEL } from "@weave/shared/feedSender";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -239,7 +240,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     const issued = yield* Effect.acquireRelease(
       environmentAuth.issueMcpClientSession({
         postingIdentity: localCliIdentity(Option.getOrUndefined(agentThread)),
-        label: "weave thread cli",
+        label: LOCAL_CLI_LABEL,
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
         access: "full-access",

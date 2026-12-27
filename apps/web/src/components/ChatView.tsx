@@ -269,6 +269,7 @@ import {
   RelatedThreadWorkspaceContext,
   resolveThreadOpenRoute,
   revealWorkspaceThread,
+  showThreadConversation,
   ThreadOpenerContext,
   type InlineSideChatExpansion,
   type SideChatParentPanel,
@@ -743,6 +744,15 @@ export default function ChatView(props: ChatViewProps) {
         : null
   ) as AssistantCitationRequest | null;
   useSideChatCitationReveal(embedded ? null : routeThreadRef, locationCitation, citationActivation);
+  const goalLinkKey = useLocation({
+    select: ({ search, state, href }) =>
+      "focusGoal" in search && search.focusGoal !== undefined ? (state.__TSR_key ?? href) : null,
+  });
+  const linkInChat = embedded ? null : (citationRequest?.key ?? goalLinkKey);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a link to a message or goal arrives in the URL, also with a reload, and its target sits in a chat another tab may cover
+  useEffect(() => {
+    if (linkInChat !== null) showThreadConversation(scopeThreadRef(environmentId, threadId));
+  }, [linkInChat, environmentId, threadId]);
   const citationHistory = useCitedHistory(citationRequest);
   const { resolvedTheme } = useTheme();
   const composerRuntimeMode = useComposerDraftStore(
@@ -4594,6 +4604,7 @@ export default function ChatView(props: ChatViewProps) {
                               onExpandImage={onExpandDraftImage}
                               onFileOpen={openFileAttachmentStable}
                               editingQueuedAttachments={queuedRunEdit.editingAttachments}
+                              onQueuedImageMarksChange={queuedRunEdit.noteImageMarks}
                               onRemoveEditingQueuedAttachment={
                                 queuedRunEdit.removeEditingAttachment
                               }

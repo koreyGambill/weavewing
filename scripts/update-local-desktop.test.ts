@@ -572,12 +572,17 @@ it.skipIf(!hasProcfs)(
         }
         NodeFS.utimesSync(output, index + 1, index + 1);
       }
+      const foreign = NodePath.join(root, "database-backups/statev2.sqlite");
+      NodeFS.mkdirSync(NodePath.dirname(foreign));
+      NodeFS.writeFileSync(foreign, "made by hand");
+      NodeFS.utimesSync(NodePath.dirname(foreign), 1, 1);
       await prunePreparedOutputs(root, NodePath.join(root, "5"), NodePath.join(root, "evidence"));
       expect(NodeFS.existsSync(NodePath.join(root, "0"))).toBe(false);
       expect(NodeFS.existsSync(NodePath.join(root, "1"))).toBe(false);
       for (const index of [2, 3, 4, 5])
         expect(NodeFS.existsSync(NodePath.join(root, String(index)))).toBe(true);
       expect(NodeFS.existsSync(NodePath.join(root, "evidence/0/config.json"))).toBe(true);
+      expect(NodeFS.existsSync(foreign)).toBe(true);
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }
@@ -742,50 +747,74 @@ it("requires backups for destructive pending migrations and uncertain histories"
   ).toBe(true);
 });
 
-it("records the live-ledger backup decision in the standalone worker receipt", async () => {
+/** The packaged worker beside an installed app with one migration; each test adds a pending one. */
+function backupFixture() {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "worker-backup-"));
-  try {
-    const packaging = NodeChildProcess.spawnSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        "const source = process.argv[1]; process.argv[1] = 'worker-packaging-fixture'; const {writeLocalUpdateWorker} = await import(source); await writeLocalUpdateWorker(process.argv[2], process.argv[3]);",
-        NodePath.join(import.meta.dirname, "update-local-desktop.ts"),
-        NodePath.resolve(import.meta.dirname, ".."),
-        root,
-      ],
-      { encoding: "utf8" },
-    );
-    expect(packaging.status, packaging.stderr).toBe(0);
-    const reader = NodePath.join(root, "database-migrations.mjs");
-    const packaged = NodeFS.readFileSync(reader, "utf8");
-    const archive = NodePath.join(root, "runtime.tar.gz");
-    NodeFS.writeFileSync(archive, "verified installed runtime");
-    const receipt = NodePath.join(root, "installed.json");
-    NodeFS.writeFileSync(
-      receipt,
-      JSON.stringify({ commit: "installed", digest: artifactDigests([archive])[archive] }),
-    );
-    for (const scenario of [
-      "additive",
-      "destructive",
-      "unclassified",
-      "matching",
-      "provenance",
-    ] as const) {
-      const scenarioRoot = NodePath.join(root, scenario);
-      const userdata = NodePath.join(scenarioRoot, "home/userdata");
-      NodeFS.mkdirSync(userdata, { recursive: true });
-      const database = NodePath.join(userdata, "statev2.sqlite");
-      const db = new NodeSqlite.DatabaseSync(database);
-      db.exec(
-        "CREATE TABLE effect_sql_migrations(migration_id INTEGER PRIMARY KEY, name TEXT); INSERT INTO effect_sql_migrations VALUES (1, 'Initial')",
-      );
-      if (scenario === "matching") db.exec("INSERT INTO effect_sql_migrations VALUES (2, 'New')");
-      db.close();
-      const metadata = `export const migrationManifest = [[1, "Initial"], [2, "New"]];
-export const migrationClassifications = [{id: 1, name: "Initial", destructive: true}, {id: 2, name: "New", ${scenario === "unclassified" ? "" : `destructive: ${scenario === "destructive"}`} }];`;
+  const packaging = NodeChildProcess.spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      "const source = process.argv[1]; process.argv[1] = 'worker-packaging-fixture'; const {writeLocalUpdateWorker} = await import(source); await writeLocalUpdateWorker(process.argv[2], process.argv[3]);",
+      NodePath.join(import.meta.dirname, "update-local-desktop.ts"),
+      NodePath.resolve(import.meta.dirname, ".."),
+      root,
+    ],
+    { encoding: "utf8" },
+  );
+  expect(packaging.status, packaging.stderr).toBe(0);
+  const reader = NodePath.join(root, "database-migrations.mjs");
+  const packaged = NodeFS.readFileSync(reader, "utf8");
+  const archive = NodePath.join(root, "runtime.tar.gz");
+  NodeFS.writeFileSync(archive, "verified installed runtime");
+  const receipt = NodePath.join(root, "installed.json");
+  NodeFS.writeFileSync(
+    receipt,
+    JSON.stringify({ commit: "installed", digest: artifactDigests([archive])[archive] }),
+  );
+  const userdata = NodePath.join(root, "home/userdata");
+  NodeFS.mkdirSync(userdata, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(userdata, "settings.json"), "{}");
+  const database = NodePath.join(userdata, "statev2.sqlite");
+  const db = new NodeSqlite.DatabaseSync(database);
+  db.exec(
+    "CREATE TABLE effect_sql_migrations(migration_id INTEGER PRIMARY KEY, name TEXT); INSERT INTO effect_sql_migrations VALUES (1, 'Initial')",
+  );
+  db.close();
+  const backups = NodePath.join(root, "backups");
+  NodeFS.mkdirSync(backups);
+  let updates = 0;
+  return {
+    database,
+    backups,
+    /** An earlier update's folder, holding a database copy of the given age unless it has none. */
+    earlier(digit: string, hours?: number) {
+      const directory = NodePath.join(backups, digit.repeat(40), "backup-wsl");
+      NodeFS.mkdirSync(directory, { recursive: true });
+      const copy = NodePath.join(directory, "statev2.sqlite");
+      if (hours !== undefined) {
+        NodeFS.writeFileSync(copy, `copy ${digit}`);
+        const at = NodeFS.statSync(copy).mtimeMs / 1000 - hours * 3600;
+        NodeFS.utimesSync(copy, at, at);
+      }
+      return copy;
+    },
+    backUp(
+      pending: "additive" | "destructive" | "unclassified" | "none",
+      options: {
+        installedCommit?: string;
+        backupTimeoutMs?: number;
+        windowsDisk?: { drive: string; freeBytes: number; holdsLinux: boolean };
+      } = {},
+    ) {
+      const classified =
+        pending === "unclassified" ? "" : `destructive: ${pending === "destructive"}`;
+      const metadata =
+        pending === "none"
+          ? `export const migrationManifest = [[1, "Initial"]];
+export const migrationClassifications = [{id: 1, name: "Initial", destructive: true}];`
+          : `export const migrationManifest = [[1, "Initial"], [2, "New"]];
+export const migrationClassifications = [{id: 1, name: "Initial", destructive: true}, {id: 2, name: "New", ${classified}}];`;
       NodeFS.writeFileSync(
         reader,
         packaged.replace(
@@ -793,18 +822,24 @@ export const migrationClassifications = [{id: 1, name: "Initial", destructive: t
           metadata,
         ),
       );
-      const config = NodePath.join(scenarioRoot, "config.json");
+      const wslBackupRoot = NodePath.join(backups, `${"f".repeat(39)}${++updates}`);
+      const config = NodePath.join(root, "config.json");
+      NodeFS.writeFileSync(
+        NodePath.join(root, "activation-state.json"),
+        JSON.stringify({ windowsDisk: options.windowsDisk }),
+      );
       NodeFS.writeFileSync(
         config,
         JSON.stringify({
-          wslHome: NodePath.join(scenarioRoot, "home"),
-          wslBackupRoot: scenarioRoot,
+          wslHome: NodePath.join(root, "home"),
+          wslBackupRoot,
           installedReceipt: receipt,
           installedRuntimeArchive: archive,
+          backupTimeoutMs: options.backupTimeoutMs,
           databaseBackup: {
             required: true,
             reason: "migration-set-changed",
-            installedCommit: scenario === "provenance" ? "wrong" : "installed",
+            installedCommit: options.installedCommit ?? "installed",
           },
         }),
       );
@@ -813,25 +848,134 @@ export const migrationClassifications = [{id: 1, name: "Initial", destructive: t
         [NodePath.join(root, "worker.mjs"), "--worker", "backup", config],
         { encoding: "utf8" },
       );
-      expect(result.status, result.stderr).toBe(0);
-      const decision = JSON.parse(result.stdout).databaseBackup;
-      expect(decision).toEqual({
-        ran: !["additive", "matching"].includes(scenario),
-        reason: {
-          additive: "additive-migrations-only",
-          destructive: "destructive-migrations",
-          unclassified: "database-migrations-unavailable",
-          matching: "migration-set-unchanged",
-          provenance: "installed-runtime-unverified",
-        }[scenario],
-      });
-      expect(NodeFS.existsSync(NodePath.join(scenarioRoot, "backup-wsl/statev2.sqlite"))).toBe(
-        decision.ran,
-      );
-    }
-  } finally {
-    NodeFS.rmSync(root, { recursive: true, force: true });
-  }
+      return {
+        status: result.status,
+        stderr: result.stderr,
+        copy: NodePath.join(wslBackupRoot, "backup-wsl/statev2.sqlite"),
+        settings: NodePath.join(wslBackupRoot, "backup-wsl/settings.json"),
+        receipt: result.status === 0 ? JSON.parse(result.stdout).databaseBackup : undefined,
+      };
+    },
+    [Symbol.dispose]() {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+const exists = (file: string) => NodeFS.existsSync(file);
+
+it.each([
+  ["additive", "installed", false, "additive-migrations-only"],
+  ["none", "installed", false, "migration-set-unchanged"],
+  ["destructive", "installed", true, "destructive-migrations"],
+  ["unclassified", "installed", true, "database-migrations-unavailable"],
+  ["additive", "wrong", true, "installed-runtime-unverified"],
+] as const)(
+  "given a recent copy, pending migrations: %s, installed commit: %s, makes a new one: %s",
+  (pending, installedCommit, ran, reason) => {
+    using fixture = backupFixture();
+    const recent = fixture.earlier("a", 23);
+    const result = fixture.backUp(pending, { installedCommit });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.receipt).toMatchObject({ ran, reason });
+    expect(exists(result.copy)).toBe(ran);
+    expect(exists(recent)).toBe(true);
+  },
+);
+
+it("keeps the last database copy through updates that make none, and says where it is", () => {
+  using fixture = backupFixture();
+  const last = fixture.earlier("a", 5);
+  const withoutCopy = fixture.earlier("b");
+  fixture.backUp("additive");
+  const { receipt, settings } = fixture.backUp("none");
+  expect(NodeFS.readFileSync(last, "utf8")).toBe("copy a");
+  expect(exists(NodePath.dirname(withoutCopy))).toBe(false);
+  expect(exists(settings)).toBe(true);
+  const at = NodeFS.statSync(last).mtime.toISOString().slice(0, 16).replace("T", " ");
+  expect(receipt.summary).toBe(
+    `No new copy of the Linux database was made, because the newest one is less than 24 hours old. Newest copy: ${at} UTC, ${last}.`,
+  );
+  expect(receipt.warning).toBeUndefined();
+});
+
+it.each([
+  ["no copy exists", undefined, "no-earlier-backup"],
+  ["the newest copy is older than a day", 25, "newest-backup-over-24-hours-old"],
+])("makes a fresh copy for additive migrations when %s", (_, hours, reason) => {
+  using fixture = backupFixture();
+  const earlier = fixture.earlier("a", hours);
+  const result = fixture.backUp("additive");
+  expect(result.receipt).toMatchObject({ ran: true, reason });
+  expect(result.receipt.summary).toContain(
+    "A new copy of the Linux database was made. Newest copy:",
+  );
+  expect(result.receipt.summary.includes(`Older copy:`)).toBe(hours !== undefined);
+  expect(exists(earlier)).toBe(hours !== undefined);
+  const db = new NodeSqlite.DatabaseSync(result.copy, { readOnly: true });
+  expect(db.prepare("SELECT name FROM effect_sql_migrations").all()).toEqual([{ name: "Initial" }]);
+  db.close();
+});
+
+it("keeps the newest two database copies and leaves folders it did not make alone", () => {
+  using fixture = backupFixture();
+  const oldest = fixture.earlier("a", 72);
+  const newer = fixture.earlier("b", 48);
+  const foreign = NodePath.join(fixture.backups, "database-backups/statev2.sqlite");
+  NodeFS.mkdirSync(NodePath.dirname(foreign));
+  NodeFS.writeFileSync(foreign, "made by hand");
+  const result = fixture.backUp("destructive");
+  expect([oldest, newer, result.copy, foreign].map(exists)).toEqual([false, true, true, true]);
+  expect(result.receipt.summary).toContain(newer);
+  expect(result.receipt.summary).not.toContain("database-backups");
+});
+
+it("updates without a fresh copy when the disk is too full, and warns", () => {
+  using fixture = backupFixture();
+  const old = fixture.earlier("a", 48);
+  // Sparse, so it only claims more room than any test machine has.
+  NodeFS.truncateSync(fixture.database, 15 * 1024 ** 4);
+  const result = fixture.backUp("additive");
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.receipt).toMatchObject({ ran: false, reason: "not-enough-space" });
+  expect(result.receipt.warning).toMatch(
+    /^No new copy of the Linux database was made: the Linux disk has [\d.]+ GB free and a copy needs [\d.]+ GB\. Newest copy: /,
+  );
+  expect(exists(old)).toBe(true);
+  expect(exists(result.settings)).toBe(true);
+});
+
+it.each([
+  [true, "which holds it"],
+  [false, "because the disk that holds Linux could not be found"],
+])("checks the Windows disk below Linux too (found: %s)", (holdsLinux, why) => {
+  using fixture = backupFixture();
+  const check = `Free space was checked on the Linux disk and on Windows disk D:, ${why}.`;
+  const full = { drive: "D:", freeBytes: 1024 ** 3, holdsLinux };
+  const refused = fixture.backUp("additive", { windowsDisk: full });
+  expect(refused.receipt).toMatchObject({ ran: false, reason: "not-enough-space" });
+  expect(refused.receipt.warning).toBe(
+    `No new copy of the Linux database was made: Windows disk D: has 1.0 GB free and a copy needs 2.0 GB. No copy exists. ${check}`,
+  );
+  const roomy = { ...full, freeBytes: 1024 ** 4 };
+  const made = fixture.backUp("additive", { windowsDisk: roomy });
+  expect(made.receipt.ran).toBe(true);
+  expect(made.receipt.summary).toContain(check);
+});
+
+it("goes on when an additive update's copy fails, but never without a copy it needs", () => {
+  using fixture = backupFixture();
+  const additive = fixture.backUp("additive", { backupTimeoutMs: 1 });
+  expect(additive.status, additive.stderr).toBe(0);
+  expect(additive.receipt).toMatchObject({ ran: false, reason: "copy-failed" });
+  expect(additive.receipt.warning).toMatch(
+    /the copy failed \(.*timed out.*\)\. No copy exists\. Free space/,
+  );
+  expect(NodeFS.readdirSync(NodePath.dirname(additive.copy))).toEqual(["settings.json"]);
+
+  const old = fixture.earlier("a", 48);
+  expect(fixture.backUp("destructive", { backupTimeoutMs: 1 }).status).not.toBe(0);
+  expect(exists(old)).toBe(true);
 });
 
 it("publishes the update marker SSH launches wait on", () => {

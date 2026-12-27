@@ -6,6 +6,7 @@ import { expect, it, vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   Passthrough: ({ children }: { children?: unknown }) => children,
   Empty: () => null,
+  sources: [] as unknown[],
 }));
 
 vi.mock("react-native", () => ({
@@ -32,7 +33,12 @@ vi.mock("./ui/AppText", () => ({
 vi.mock("./ui/AppSymbol", () => ({ SymbolView: harness.Empty }));
 vi.mock("./ui/Button", () => ({ Button: harness.Empty }));
 vi.mock("./ui/Dialog", () => ({}));
-vi.mock("./ui/FilePreviewModal", () => ({ FilePreviewModal: harness.Empty }));
+vi.mock("./ui/FilePreviewModal", () => ({
+  FilePreviewModal: ({ source }: { source: unknown }) => {
+    harness.sources.push(source);
+    return null;
+  },
+}));
 vi.mock("./ui/VideoPreviewModal", () => ({ VideoPreviewModal: harness.Empty }));
 vi.mock("./ComposerContextAttachment", () => ({ ComposerContextAttachment: harness.Empty }));
 vi.mock("../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => () => undefined }));
@@ -54,7 +60,7 @@ vi.mock("../lib/composerImages", () => ({
 }));
 vi.mock("../lib/contextImageGallery", () => ({ contextImageGallery: () => [] }));
 
-import { ComposerContextId } from "@weave/contracts";
+import { ComposerContextId, EnvironmentId } from "@weave/contracts";
 
 import { ComposerContextSheet } from "./ComposerContextSheet";
 
@@ -85,4 +91,34 @@ it("shows a page answer's page and full text", async () => {
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it("hands the viewer one source while an image is open, however often the sheet renders", async () => {
+  const root = createRoot(document.createElement("div"));
+  const render = () =>
+    act(async () =>
+      root.render(
+        <ComposerContextSheet
+          label="garden.jpg"
+          environmentId={EnvironmentId.make("env")}
+          attachments={[]}
+          onClose={() => undefined}
+          record={{
+            version: 1,
+            kind: "image",
+            contextId: ComposerContextId.make("image_garden"),
+            label: "garden.jpg",
+            name: "garden.jpg",
+            mimeType: "image/jpeg",
+            attachmentId: "garden",
+            sizeBytes: 1,
+          }}
+        />,
+      ),
+    );
+  await render();
+  await render();
+  expect(harness.sources.length).toBeGreaterThan(1);
+  expect(new Set(harness.sources).size).toBe(1);
+  await act(async () => root.unmount());
 });

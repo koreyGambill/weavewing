@@ -626,7 +626,7 @@ function ZipEntryView(props: {
   useEffect(() => {
     if (tooBig) return;
     const controller = new AbortController();
-    let release: (() => void) | undefined;
+    const preview: { release?: () => void } = {};
     void (async (): Promise<EntryContent> => {
       if (isText) return { status: "text", ...decodeFilePreviewText(entry.bytes) };
       const file = await writeGeneratedAttachmentFile({
@@ -637,7 +637,7 @@ function ZipEntryView(props: {
         file.dispose();
         controller.signal.throwIfAborted();
       }
-      release = file.dispose;
+      preview.release = file.dispose;
       return { status: "file", uri: file.uri };
     })()
       .then((value) => {
@@ -653,6 +653,7 @@ function ZipEntryView(props: {
       });
     return () => {
       controller.abort();
+      const { release } = preview;
       release?.();
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reread the entry.

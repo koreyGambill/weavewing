@@ -45,6 +45,8 @@ import {
 import packageJson from "../../package.json" with { type: "json" };
 import { buildPairingAppLink } from "@weave/shared/remote";
 
+import { TEST_COPY_MARKER } from "../environment/ServerEnvironmentLabel.ts";
+
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 
 const baseState = {
@@ -312,6 +314,15 @@ describe("weave pair", () => {
         assert.isString(token);
         assert.include(output, `\n  ${buildPairingAppLink(`${origin}/pair#token=${token}`)}`);
 
+        // The installed app would list a test copy's threads among the real ones.
+        const markerPath = NodePath.join(baseDir, "userdata", TEST_COPY_MARKER);
+        NodeFS.writeFileSync(markerPath, "");
+        const fromTestCopy = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+        assert.include(fromTestCopy, `\n  ${origin}/pair#token=`);
+        assert.notInclude(fromTestCopy, "weave://");
+        assert.include(fromTestCopy, "this server is a test copy");
+        NodeFS.rmSync(markerPath);
+
         const listed = yield* captureStdout(
           runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
         );
@@ -319,7 +330,7 @@ describe("weave pair", () => {
           readonly label?: string;
           readonly scopes: ReadonlyArray<string>;
         }>;
-        assert.equal(credentials.length, 1);
+        assert.equal(credentials.length, 2);
         assert.equal(credentials[0]?.label, "weavewing pair");
         assert.deepEqual(credentials[0]?.scopes, AuthStandardClientScopes);
 

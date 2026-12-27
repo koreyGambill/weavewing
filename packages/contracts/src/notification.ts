@@ -78,6 +78,8 @@ export const NotificationSource = Schema.Union([
     kind: Schema.Literal("bookmark"),
     bookmarkId: TrimmedNonEmptyString,
     messageId: MessageId,
+    /** The start of the marked text, for the app alone: system notifications and agents never get it. */
+    excerpt: Schema.optionalKey(Schema.String),
   }),
 ]);
 export type NotificationSource = typeof NotificationSource.Type;

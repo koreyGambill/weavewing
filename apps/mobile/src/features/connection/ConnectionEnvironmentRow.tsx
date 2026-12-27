@@ -60,7 +60,6 @@ export function ConnectionEnvironmentRow(props: {
 }) {
   const pairAgain = usePairAgain(props.environment.environmentId);
   const accent = useEnvironmentAccent(props.environment.environmentId);
-  const [label, setLabel] = useState(props.environment.environmentLabel);
   const [url, setUrl] = useState(props.environment.displayUrl);
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(props.environment.environmentId),
@@ -68,6 +67,10 @@ export function ConnectionEnvironmentRow(props: {
   const unsupported = props.environment.connectionState === "unsupported";
   const presentation = useAtomValue(
     environmentPresentations.presentationAtom(props.environment.environmentId),
+  );
+  // The user edits the name itself, without what the lists add to tell equal names apart.
+  const [label, setLabel] = useState(
+    presentation?.entry.target.label ?? props.environment.environmentLabel,
   );
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const { diagnosis, state: connectionState } = useConnectionDiagnosis(

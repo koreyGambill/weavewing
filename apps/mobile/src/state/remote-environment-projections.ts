@@ -15,6 +15,7 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
     environmentId: EnvironmentId,
   ) => Atom.Atom<Option.Option<PreparedConnection>>;
   readonly serverConfigAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerConfig | null>;
+  readonly labelsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, string>>;
 }) {
   const savedConnectionAtom = Atom.family((environmentId: EnvironmentId) => {
     let previousEntry: EnvironmentPresentation["entry"] | null = null;
@@ -31,10 +32,13 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
       }
 
       const prepared = Option.getOrNull(get(input.preparedConnectionAtom(environmentId)));
+      const environmentLabel =
+        get(input.labelsAtom).get(environmentId) ?? presentation.entry.target.label;
       if (
         previous !== null &&
         presentation.entry === previousEntry &&
-        prepared === previousPrepared
+        prepared === previousPrepared &&
+        environmentLabel === previous.environmentLabel
       ) {
         return previous;
       }
@@ -54,7 +58,7 @@ export function createRemoteEnvironmentProjectionAtoms(input: {
       previousPrepared = prepared;
       previous = {
         environmentId,
-        environmentLabel: presentation.entry.target.label,
+        environmentLabel,
         pairingUrl: displayUrl,
         displayUrl,
         httpBaseUrl,

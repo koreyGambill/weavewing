@@ -1,10 +1,12 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
   WS_METHODS,
   type ThreadRecordEntry,
   type ThreadRecordReadInput,
   type ThreadRecordRetireInput,
   type ThreadRecordReviseInput,
+  type ThreadId,
 } from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import type * as Context from "effect/Context";
@@ -19,7 +21,7 @@ import { getRouter } from "../../router";
 import { usePanelThreadScopes } from "../../panelThreadScope";
 import { useToolSidebarStore } from "../../toolSidebarStore";
 import { useWaitingToolStore } from "../questions/waitingToolState";
-import { openRecordEntryInPanel } from "../decisions/decisionReveal";
+import { openRecordEntryInPanel, openThreadInstructions } from "../decisions/decisionReveal";
 import { useSideToolPreferences } from "../SideToolFrame";
 import {
   ENVIRONMENT_ID,
@@ -104,10 +106,8 @@ const emptyOverview = {
   newThread: { text: "", bytes: 0, maxBytes: 2_000, estimatedTokens: 0, shown: [] },
 };
 
-/** Opens Context's Overrides on its Thread record tab, through the tab list or the narrow tab menu. */
-async function openRecordTab(rail: ReturnType<typeof page.getByRole>, panel: typeof rail) {
-  await rail.click();
-  await showContextOverrides(panel);
+async function openRecordTab(threadId: ThreadId, panel: ReturnType<typeof page.getByRole>) {
+  await act(() => openThreadInstructions(scopeThreadRef(ENVIRONMENT_ID, threadId)));
   const picker = panel.getByRole("button", { name: /^Overrides views:/ });
   const tab = panel.getByRole("tab", { name: /^Thread record/ });
   await vi.waitFor(() => expect(picker.query() ?? tab.query()).not.toBeNull());
@@ -153,7 +153,7 @@ it("tracks the shared UTC preference across tool changes and reopening", async (
   const preferences = useSideToolPreferences.getState();
   stack.defer(() => preferences.setUtc(preferences.utc));
   await act(() => preferences.setUtc(false));
-  await openRecordTab(rail, panel);
+  await openRecordTab(thread.id, panel);
   const actions = panel.getByRole("button", { name: "Overrides actions", exact: true });
   const utc = page.getByRole("menuitemcheckbox", { name: "Show times in UTC" });
   await actions.click();
@@ -165,7 +165,7 @@ it("tracks the shared UTC preference across tool changes and reopening", async (
   await rail.click();
   await expect.element(panel).not.toBeInTheDocument();
   await act(() => preferences.setUtc(true));
-  await openRecordTab(rail, panel);
+  await openRecordTab(thread.id, panel);
   await actions.click();
   await expect.element(utc).toHaveAttribute("aria-checked", "true");
 });
@@ -177,10 +177,10 @@ it("counts the record's rows, including drafts, and updates the count when filte
   );
   using _preview = answerRpc(WS_METHODS.threadRecordPreview, () => Effect.succeed(emptyPreview));
   using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
-  const { stack, rail, panel } = await mountRecordThread(thread);
+  const { stack, panel } = await mountRecordThread(thread);
   await using _app = stack;
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 360 }));
-  await openRecordTab(rail, panel);
+  await openRecordTab(thread.id, panel);
   await expect
     .element(panel.getByRole("button", { name: "Overrides views: Thread record 1" }))
     .toBeVisible();
@@ -220,9 +220,9 @@ it("keeps an override's exact end date or changes it to another date", async () 
     }),
   );
 
-  const { stack, rail, panel } = await mountRecordThread(thread);
+  const { stack, panel } = await mountRecordThread(thread);
   await using _app = stack;
-  await openRecordTab(rail, panel);
+  await openRecordTab(thread.id, panel);
   const row = panel.getByRole("row", { name: /Release reports/ });
   const save = panel.getByRole("button", { name: "Save", exact: true });
   const until = panel.getByRole("combobox", { name: "Until" });
@@ -277,9 +277,9 @@ it("leaves a proposed entry awaiting until the user confirms it, then sends its 
       return entry;
     }),
   );
-  const { stack, rail, panel } = await mountRecordThread(thread);
+  const { stack, panel } = await mountRecordThread(thread);
   await using _app = stack;
-  await openRecordTab(rail, panel);
+  await openRecordTab(thread.id, panel);
   const row = panel.getByRole("row", { name: /Release reports/ });
   await expect.element(row.getByText("Awaiting you")).toBeVisible();
   // The whole wording shows, not a truncated preview.
@@ -327,9 +327,9 @@ it("retires a confirmed entry and rejects a proposed entry into Retired", async 
     }),
   );
 
-  const { stack, rail, panel } = await mountRecordThread(thread);
+  const { stack, panel } = await mountRecordThread(thread);
   await using _app = stack;
-  await openRecordTab(rail, panel);
+  await openRecordTab(thread.id, panel);
   const activeRow = panel.getByRole("row", { name: /Release receipts/ });
   const draftRow = panel.getByRole("row", { name: /Release reports/ });
   // Each legacy kind keeps its own heading.
@@ -416,10 +416,10 @@ it("fits the record controls, token estimate, and table in a 300 px panel", asyn
     Effect.succeed({ ...emptyPreview, budget: { maxTokens: 2_000, estimatedTokens: 354 } }),
   );
   using _overview = answerRpc(WS_METHODS.decisionsOverview, () => Effect.succeed(emptyOverview));
-  const { stack, rail, panel } = await mountRecordThread(thread);
+  const { stack, panel } = await mountRecordThread(thread);
   await using _app = stack;
   await act(() => useToolSidebarStore.getState().dispatch({ type: "resize", width: 300 }));
-  await openRecordTab(rail, panel);
+  await openRecordTab(thread.id, panel);
 
   const strip = panel.getByRole("group", { name: "Overrides controls" });
   const controls = [

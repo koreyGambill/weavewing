@@ -16,8 +16,12 @@ import {
 import { formatComposerContextReference } from "@weave/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { Socket } from "effect/socket";
 import { RpcClient, RpcSerialization } from "effect/rpc";
+import { arcStop } from "../../packages/client-runtime/src/goals/threadActivity.ts";
+import { scopeThreadShell } from "../../packages/client-runtime/src/state/models.ts";
 import { threadQuestionAnswerRecord } from "../../packages/client-runtime/src/state/threadQuestions.ts";
 import type { Sandbox } from "./sandbox.ts";
 
@@ -231,6 +235,34 @@ export async function connect({ origin, token }: Pick<Sandbox, "origin" | "token
       ),
     /** Where the server says each goal stands, and whether the user stopped it. */
     goalLanes: () => withClient((client) => client["groups.goalLanes"]({})),
+    /** The arcs that read "Stopped by you". The app works that out itself, so this uses its rule. */
+    stoppedArcs: () =>
+      withClient((client) =>
+        Effect.gen(function* () {
+          const [shells, groups] = yield* Effect.all(
+            [
+              client["orchestration.subscribeShell"]({}).pipe(
+                Stream.filter((item) => item.kind === "snapshot"),
+                Stream.runHead,
+              ),
+              client["groups.subscribe"]({}).pipe(
+                Stream.filter((item) => !("kind" in item)),
+                Stream.runHead,
+              ),
+            ],
+            { concurrency: 2 },
+          );
+          const { snapshot } = Option.getOrThrow(shells);
+          const projection = Option.getOrThrow(groups);
+          return projection.groups.flatMap((arc) => {
+            if (arc.kind !== "initiative" || !arc.leadThread) return [];
+            const { environmentId } = arc.leadThread;
+            const threads = snapshot.threads.map((shell) => scopeThreadShell(environmentId, shell));
+            const stop = arcStop(projection, environmentId, arc, threads, new Set([environmentId]));
+            return stop === null ? [] : [{ goalId: String(arc.id), stoppedAt: stop.at }];
+          });
+        }),
+      ),
     /** The Stop button: ends the turn and the tasks under it. */
     stop: (threadId: string) =>
       withClient((client) =>

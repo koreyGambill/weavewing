@@ -1481,6 +1481,7 @@ describe("threadListV2ListItemsAreEqual", () => {
       count: 2,
       expanded: false,
       holdsSelectedThread: false,
+      needsUserCount: 0,
     };
     expect(threadListV2ListItemsAreEqual(header, { ...header, holdsSelectedThread: true })).toBe(
       false,
@@ -1917,6 +1918,35 @@ describe("Active threads", () => {
     expect(reopened[1]).toMatchObject({ expanded: true, holdsSelectedThread: false });
   });
 
+  it("counts the threads that wait on the user on a closed group only", () => {
+    const make = (id: string, fields: Partial<EnvironmentThreadShell>) =>
+      makeThread({ id: ThreadId.make(id), title: id, sidebarGroup: "Work", ...fields });
+    const asking = { waitingCounts: { question: 2, task: 0 } };
+    const { items } = buildThreadListV2Items({
+      threads: [
+        make("approval", { hasPendingApprovals: true }),
+        make("asks", asking),
+        make("quiet", {}),
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    const heading = (collapsed: string[], waitingCardsEnvironmentIds = [environmentId]) =>
+      buildThreadListV2ListItems({
+        items,
+        pendingTasks: [],
+        waitingCardsEnvironmentIds,
+        grouping: { collapsed, sectionOf: () => ({ key: "named:Work", label: "Work" }) },
+      })[0]!;
+    const closed = heading(["named:Work"]);
+    expect(closed).toMatchObject({ count: 3, needsUserCount: 2 });
+    const cardsOff = heading(["named:Work"], []);
+    expect(cardsOff).toMatchObject({ needsUserCount: 1 });
+    expect(threadListV2ListItemsAreEqual(closed, cardsOff)).toBe(false);
+    expect(heading([])).toMatchObject({ needsUserCount: 0 });
+  });
+
   it("lists a thread once per label and gives each copy its own row key", () => {
     const labeled = makeThread({
       id: ThreadId.make("labeled"),
@@ -1971,6 +2001,7 @@ describe("Active threads", () => {
         count: 0,
         expanded: true,
         holdsSelectedThread: false,
+        needsUserCount: 0,
       },
     ]);
   });

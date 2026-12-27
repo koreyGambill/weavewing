@@ -503,7 +503,7 @@ export const layerAssetRoute = HttpRouter.add(
     ).pipe(
       Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
     );
-  }),
+  }).pipe(HttpMiddleware.withLoggerDisabled),
 );
 
 export const layerAttachmentUploadRoute = HttpRouter.add(
@@ -542,7 +542,7 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     return stored.ok
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text(stored.detail, { status: stored.status });
-  }),
+  }).pipe(HttpMiddleware.withLoggerDisabled),
 );
 
 const handoffBlobStatus: Record<HandoffBlobs.HandoffBlobError["reason"], number> = {

@@ -55,13 +55,20 @@ vi.mock("../../../components/ui/Sheet", () => ({
     children,
     backLabel,
     onBack,
+    open,
+    onClose,
   }: {
+    open?: boolean;
+    onClose: () => void;
     title: string;
     children: ReactNode;
     backLabel?: string;
     onBack?: () => void;
   }) => (
-    <section aria-label={title}>
+    <section aria-label={title} data-open={open}>
+      <button type="button" onClick={onClose}>
+        Dismissed
+      </button>
       {backLabel && (
         <button type="button" onClick={onBack}>
           {backLabel}
@@ -126,13 +133,14 @@ async function renderSheet(onClose = () => {}, startQuestionId?: string) {
         {...(startQuestionId === undefined ? {} : { startQuestionId })}
         onSend={async () => null}
         onClose={onClose}
+        onShowChat={() => {}}
       />,
     );
   });
   return { container, unmount: () => act(async () => root.unmount()) };
 }
 
-it("opens on the queue of open questions and closes once it sent", async () => {
+it("opens on the queue of open questions, and is dismissed before it closes once it sent", async () => {
   harness.enabled = true;
   harness.error = null;
   harness.workspace = { questions: [{ id: "Q1", state: "open", closedAt: null }] };
@@ -142,6 +150,9 @@ it("opens on the queue of open questions and closes once it sent", async () => {
     expect(container.querySelector("[data-queue]")?.getAttribute("data-queue")).toBe("Q1");
     expect(container.querySelector("[data-card]")).toBeNull();
     await pressButton(container, "Send answers");
+    expect(container.querySelector("section")?.getAttribute("data-open")).toBe("false");
+    expect(onClose).not.toHaveBeenCalled();
+    await pressButton(container, "Dismissed");
     expect(onClose).toHaveBeenCalledOnce();
   } finally {
     await unmount();

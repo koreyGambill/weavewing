@@ -91,6 +91,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import type { ProjectionRunOutline } from "../orchestration-v2/ProjectionStore.ts";
 import * as QuestionTargets from "../orchestration-v2/groups/QuestionTargets.ts";
 import {
   changeUserTask,
@@ -709,6 +710,7 @@ const isWaiting = (
 ): question is ThreadQuestion & { readonly state: "open" | "deferred" } =>
   question.state === "open" || question.state === "deferred";
 const isUserTask = (item: ListItem) => item.owner === "you";
+const DAY_MS = 86_400_000;
 /** Every task question's answers, ahead of any the agent adds; the note carries the rest. */
 const TASK_OPTIONS = [
   { id: "done", label: "Done" },
@@ -878,16 +880,23 @@ const make = Effect.gen(function* () {
       answer: clearNote && question.answer ? { ...question.answer, notes: "" } : question.answer,
     };
   };
-  // Answers ride ordinary user messages, so where each one went is read from the thread itself.
-  // Written without a new revision: nothing the user or agent wrote changed.
-  // A draft save reads too, so only a full read looks for messages carrying unsent drafts.
-  // Answers, comments and references all travel as a message's context, and few messages have one.
-  const threadRecords = Effect.fn("ThreadWorkspace.threadRecords")(function* (threadId: ThreadId) {
-    const { messages, runs } = yield* orchestrator.getThreadRecords(
-      threadId,
-      ["messages", "runs"],
-      { messageRoles: ["user"], messagesWithContextOnly: true },
-    );
+  // Answers ride ordinary user messages, so where each one went is read from the thread itself, and
+  // written without a new revision. A draft save reads too, so only a full read looks for messages
+  // carrying unsent drafts. All travel as a message's context, and no message about a question is
+  // older than it; a day's margin allows for a clock that was set back.
+  const threadRecords = Effect.fn("ThreadWorkspace.threadRecords")(function* (
+    threadId: ThreadId,
+    questions: ReadonlyArray<ThreadQuestion>,
+  ) {
+    const asked = Math.min(...questions.map((question) => Date.parse(question.createdAt)));
+    const { messages } = yield* orchestrator.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["user"],
+      messagesWithContextOnly: true,
+      ...(Number.isFinite(asked)
+        ? { messagesSince: DateTime.formatIso(DateTime.makeUnsafe(asked - DAY_MS)) }
+        : {}),
+    });
+    const runs = yield* orchestrator.getRunOutlines(threadId);
     const { attempts } = yield* orchestrator.getThreadRecords(threadId, ["attempts"], {
       attemptRunIds: runsOfMessages(messages, runs),
     });
@@ -915,7 +924,12 @@ const make = Effect.gen(function* () {
       )
     )
       return workspace;
-    const records = loaded ?? (yield* threadRecords(workspace.threadId));
+    const records =
+      loaded ??
+      (yield* threadRecords(
+        workspace.threadId,
+        workspace.questions.filter(threadQuestionAnswerable),
+      ));
     const { accepted } = records;
     const deliveries = questionDeliveries(
       workspace.questions,
@@ -1400,13 +1414,14 @@ const make = Effect.gen(function* () {
     stored: Workspace,
     input: ThreadWorkspaceGetInput,
     /** The thread's runs when the caller already read them. */
-    loaded?: ReadonlyArray<OrchestrationV2Run>,
+    loaded?: ReadonlyArray<ProjectionRunOutline>,
   ) {
     const brief = stored.brief;
     const runs =
       brief === undefined && !input.includeBriefSource
         ? []
-        : (loaded ?? (yield* briefRuns(input.threadId)));
+        : (loaded ??
+          (yield* orchestrator.getRunOutlines(input.threadId).pipe(Effect.mapError(storage))));
     const completed = runs.filter((run) => run.status === "completed");
     const latest = completed.reduce<(typeof completed)[number] | undefined>(
       (prior, run) => (prior === undefined || run.ordinal > prior.ordinal ? run : prior),
@@ -1428,7 +1443,7 @@ const make = Effect.gen(function* () {
                 source !== undefined
                   ? run.ordinal > source.ordinal
                   : run.completedAt !== null &&
-                    DateTime.toEpochMillis(run.completedAt) >
+                    Date.parse(run.completedAt) >
                       (Number.isFinite(sourceMs) ? sourceMs : -Infinity),
               ),
           }),
@@ -1445,7 +1460,7 @@ const make = Effect.gen(function* () {
       const freshness = yield* briefFreshness(stored, input);
       return { ...(yield* deliverAnswers(stored, "drafts")), ...freshness };
     }
-    const records = yield* threadRecords(stored.threadId);
+    const records = yield* threadRecords(stored.threadId, stored.questions);
     const freshness = yield* briefFreshness(stored, input, records.runs);
     const workspace = yield* deliverAnswers(stored, "drafts", records);
     const sentNotes = questionSentNotes(records.messages, records.runs, records.accepted);

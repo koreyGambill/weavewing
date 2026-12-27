@@ -1,130 +1,24 @@
-import { connectionCatalogDisplayPort } from "@weave/client-runtime/connection";
+import {
+  distinctEnvironmentLabels,
+  environmentAddress,
+  type NamedEnvironment,
+} from "@weave/client-runtime/environment-labels";
 import { fileBasename } from "@weave/shared/path";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import type { EnvironmentPresentation } from "../../state/environments";
 import type { ResolvedSettingsScope, SettingsScopeSearch } from "./settingsScope";
 
 type ScopeCheckout = SidebarProjectSnapshot["memberProjects"][number];
-type ScopeEnvironment = Pick<EnvironmentPresentation, "environmentId" | "label" | "displayUrl"> &
-  Partial<Pick<EnvironmentPresentation, "entry">> & {
-    readonly serverConfig?: {
-      readonly keybindingsConfigPath?: string | undefined;
-    } | null;
-  };
-
-export function settingsScopeEnvironmentAddress(environment: ScopeEnvironment) {
-  if (!environment.displayUrl) return environment.environmentId;
-  try {
-    return new URL(environment.displayUrl).host || environment.displayUrl;
-  } catch {
-    return environment.displayUrl;
-  }
-}
-
-/**
- * Where a server keeps its data, with the home folder as `~`. It tells a test copy from the real
- * server on one computer, and is known while the server is stopped.
- */
-function environmentDataFolder({ serverConfig }: ScopeEnvironment) {
-  const file = serverConfig?.keybindingsConfigPath;
-  if (!file) return null;
-  return file
-    .replace(/[\\/][^\\/]+$/, "")
-    .replace(/^(?:\/home\/[^/]+|\/Users\/[^/]+|\/root|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/, "~");
-}
-
-const segments = (path: string) => path.split(/[\\/]/);
-
-/** The shortest run of folders in a path that none of the others has, the last one where several do. */
-function shortestDifference(path: string, others: readonly string[]) {
-  const own = segments(path);
-  const theirs = others.map((other) => `/${segments(other).join("/")}/`);
-  for (let length = 1; length <= own.length; length += 1)
-    for (let start = own.length - length; start >= 0; start -= 1) {
-      const run = own.slice(start, start + length).join("/");
-      if (theirs.every((other) => !other.includes(`/${run}/`))) return run;
-    }
-  return path;
-}
-
-/** Ever fuller identities, so same-named machines get the shortest one that differs. */
-function environmentIdentities(environment: ScopeEnvironment) {
-  const port = environment.entry ? connectionCatalogDisplayPort(environment.entry) : null;
-  const full = environment.displayUrl
-    ? port === null
-      ? environment.displayUrl
-      : `${environment.displayUrl}:${port}`
-    : environment.environmentId;
-  return [
-    environmentDataFolder(environment) ?? settingsScopeEnvironmentAddress(environment),
-    settingsScopeEnvironmentAddress(environment),
-    full,
-    `${full} · ${environment.environmentId.slice(-8)}`,
-    `${full} · ${environment.environmentId}`,
-  ];
-}
-
-/** What a name adds in brackets to another server's name, such as "test copy"; empty otherwise. */
-function addedToAnotherName(
-  { label }: ScopeEnvironment,
-  environments: readonly ScopeEnvironment[],
-) {
-  const base = environments.find((other) => label.startsWith(`${other.label} (`));
-  return base === undefined ? "" : label.slice(base.label.length + 2).replace(/\)$/, "");
-}
-
-export function settingsScopeEnvironmentLabels(
-  environment: ScopeEnvironment,
-  environments: readonly ScopeEnvironment[],
-) {
-  const duplicates = environments.filter(
-    (other) =>
-      other.environmentId !== environment.environmentId && other.label === environment.label,
-  );
-  const identities = environmentIdentities(environment);
-  const others = duplicates.map(environmentIdentities);
-  const tier = identities.findIndex((identity, index) =>
-    others.every((other) => other[index] !== identity),
-  );
-  const secondary = duplicates.length
-    ? identities[tier === -1 ? identities.length - 1 : tier]!
-    : "";
-  const folder = environmentDataFolder(environment);
-  return {
-    primary: environment.label,
-    secondary,
-    /** What tells it apart in as few letters as will do, for a row; empty while its name is its own. */
-    short:
-      secondary === ""
-        ? addedToAnotherName(environment, environments)
-        : secondary === folder
-          ? shortestDifference(
-              folder,
-              duplicates.flatMap((other) => environmentDataFolder(other) ?? []),
-            )
-          : secondary,
-  };
-}
-
-export function settingsScopeEnvironmentLabel(
-  environment: ScopeEnvironment,
-  environments: readonly ScopeEnvironment[],
-) {
-  const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
-  return secondary ? `${primary} · ${secondary}` : primary;
-}
-
 export function settingsScopeProjectMachines(
   group: SidebarProjectSnapshot,
-  environments: readonly ScopeEnvironment[],
+  environments: readonly NamedEnvironment[],
   includeAddresses = false,
 ) {
   const machines = group.memberProjects.map((member) => {
     const environment = environments.find((entry) => entry.environmentId === member.environmentId);
     if (!environment) return member.environmentLabel ?? member.environmentId;
-    const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
-    const address =
-      secondary || (includeAddresses ? settingsScopeEnvironmentAddress(environment) : "");
+    const { primary, secondary } = distinctEnvironmentLabels(environment, environments);
+    const address = secondary || (includeAddresses ? environmentAddress(environment) : "");
     return includeAddresses || address ? `${primary} · ${address}` : primary;
   });
   return Array.from(new Set(machines));

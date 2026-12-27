@@ -122,10 +122,11 @@ export function useLiveRefresh(
       }
     };
 
-    let timer: ReturnType<typeof setInterval> | undefined;
+    const refreshInterval: { timer?: ReturnType<typeof setInterval> | undefined } = {};
     const syncTimer = () => {
-      clearInterval(timer);
-      timer = visible() && intervalMs !== null ? setInterval(onInterval, intervalMs) : undefined;
+      clearInterval(refreshInterval.timer);
+      refreshInterval.timer =
+        visible() && intervalMs !== null ? setInterval(onInterval, intervalMs) : undefined;
     };
     const onVisibilityChange = () => {
       onArrival();
@@ -147,7 +148,7 @@ export function useLiveRefresh(
     window.addEventListener("focus", onArrival);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      clearInterval(timer);
+      clearInterval(refreshInterval.timer);
       window.removeEventListener("focus", onArrival);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stopWatchingInteraction();

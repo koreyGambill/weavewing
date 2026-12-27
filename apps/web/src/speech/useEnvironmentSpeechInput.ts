@@ -218,15 +218,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   useEffect(() => {
     if (!prepared || !grantId || typeof navigator === "undefined") return;
     const hasAudioConsent = bindAudioGrant(grantId);
-    let disposed = false;
-    let controller: VoiceInputController;
-    let recordingPreferences:
-      | {
-          readonly cleanup: SpeechPostProcessingOptions | null;
-          readonly cleanupGrant: string | null;
-          readonly environmentId: EnvironmentId;
-        }
-      | undefined;
+    const recording: {
+      disposed: boolean;
+      preferences?: {
+        readonly cleanup: SpeechPostProcessingOptions | null;
+        readonly cleanupGrant: string | null;
+        readonly environmentId: EnvironmentId;
+      };
+    } = { disposed: false };
 
     const readDraft = (): VoiceDraftSnapshot => {
       const current = latestRef.current.input;
@@ -253,7 +252,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           project,
           hints: [cue, current.projectName ?? ""],
         });
-        recordingPreferences = {
+        recording.preferences = {
           cleanupGrant,
           environmentId: current.environmentId,
           cleanup: cleanupEnabled
@@ -277,17 +276,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       onLevel: setLevel,
       onDurationLimit: () => void controller.stop(),
       onText: (text) => {
-        if (!disposed) setPreview(text);
+        if (!recording.disposed) setPreview(text);
       },
       onError: (message) => {
-        if (!disposed) void controller.interruptRecording(message);
+        if (!recording.disposed) void controller.interruptRecording(message);
       },
     });
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
       options,
     ) => {
-      const preferences = recordingPreferences;
+      const preferences = recording.preferences;
       const { input: current, cleanupPrepared: target } = latestRef.current;
       if (
         !preferences?.cleanup ||
@@ -315,7 +314,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         options,
       ).then((result) => result.text);
     };
-    controller = new VoiceInputController({
+    const controller = new VoiceInputController({
       retryFailedRecording: true,
       recorder: platform.recorder,
       getTranscriber: () => platform.transcriber,
@@ -337,7 +336,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         if (pendingSubmissionRef.current) pendingSubmissionRef.current.text = text;
       },
       onStateChange: (value) => {
-        if (disposed) return;
+        if (recording.disposed) return;
         if (value.phase === "error") pendingSubmissionRef.current = null;
         setControllerState({ prepared, grantId, value });
         if (value.phase !== "recording" && value.phase !== "transcribing") setPreview(null);
@@ -345,7 +344,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     });
     controllerRef.current = controller;
     return () => {
-      disposed = true;
+      recording.disposed = true;
       pendingSubmissionRef.current = null;
       startRequestRef.current += 1;
       setQueuedStart(null);

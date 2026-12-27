@@ -199,6 +199,10 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
     paddingTop: cardCoverage.value * cardProgress.value,
   }));
   const overlayHeightStyle = useAnimatedStyle(() => ({ height: maxHeight.value }));
+  // Two points higher, or a hairline of chat shows between this and the row above the bar.
+  const backingStyle = useAnimatedStyle(() => ({
+    top: -cardCoverage.value * cardProgress.value - 2,
+  }));
 
   const stopButton = props.onStopThread ? (
     <ControlPill
@@ -411,6 +415,15 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       className="relative"
       style={Platform.OS === "android" ? androidBoundsStyle : undefined}
     >
+      {/* The composer's own backing is hidden while a question waits. This one follows the card's
+          height and runs on past the line below it to the edge of the screen. */}
+      {Platform.OS === "android" ? null : (
+        <Animated.View
+          pointerEvents="none"
+          className="absolute -inset-x-4 -bottom-[600px] bg-screen"
+          style={backingStyle}
+        />
+      )}
       {bar}
       <Animated.View
         pointerEvents={props.collapsed ? "none" : "box-none"}

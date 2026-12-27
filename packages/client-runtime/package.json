@@ -155,6 +155,10 @@
       "types": "./src/goals/arcReader.ts",
       "default": "./src/goals/arcReader.ts"
     },
+    "./environment-labels": {
+      "types": "./src/connection/environmentLabels.ts",
+      "default": "./src/connection/environmentLabels.ts"
+    },
     "./thread-activity": {
       "types": "./src/goals/threadActivity.ts",
       "default": "./src/goals/threadActivity.ts"
@@ -474,6 +478,10 @@
     "./state/thread-checkpoints": {
       "types": "./src/state/threadCheckpoints.ts",
       "default": "./src/state/threadCheckpoints.ts"
+    },
+    "./state/thread-find": {
+      "types": "./src/state/threadFind.ts",
+      "default": "./src/state/threadFind.ts"
     },
     "./state/thread-execution": {
       "types": "./src/state/threadExecution.ts",

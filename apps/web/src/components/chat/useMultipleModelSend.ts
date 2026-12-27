@@ -122,11 +122,13 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
   }) => {
     const { attachments: attachmentsSnapshot, messageText } = sendSnapshot;
     const failedSelections: ModelSelection[] = [];
-    let clearedDraft = false;
-    let trackedAnswer: TrackedAnswerDraft | undefined;
-    let releasedComposer = false;
-    let canRestoreDraft = () => false;
-    let startedCount = 0;
+    const send = {
+      clearedDraft: false,
+      trackedAnswer: undefined as TrackedAnswerDraft | undefined,
+      releasedComposer: false,
+      canRestoreDraft: () => false,
+      startedCount: 0,
+    };
     // Anything thrown here (an attachment the server can no longer take)
     // fails every selection; the draft restore below still runs.
     const sendResult = await settlePromise(async () => {
@@ -143,17 +145,17 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         attachments: attachmentsSnapshot,
       });
       promptRef.current = "";
-      trackedAnswer = useComposerDraftStore
+      send.trackedAnswer = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget)?.trackedAnswer;
       clearComposerDraftContent(composerDraftTarget);
       composerRef.current?.resetCursorState();
-      clearedDraft = true;
+      send.clearedDraft = true;
       const clearedDraftSnapshot = useComposerDraftStore
         .getState()
         .getComposerDraft(composerDraftTarget);
       const submittedSelections = appAtomRegistry.get(fanoutSelectionsAtom);
-      canRestoreDraft = () =>
+      send.canRestoreDraft = () =>
         currentRouteThreadKeyRef.current === routeThreadKey &&
         isCurrentSend() &&
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget) ===
@@ -219,19 +221,19 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                 params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
               }),
           });
-          if (started) startedCount += 1;
+          if (started) send.startedCount += 1;
           else failedSelections.push(target.selection);
         }),
       );
       sendInFlightRef.current = false;
       resetLocalDispatch();
-      releasedComposer = true;
+      send.releasedComposer = true;
       await starts;
-      if (startedCount > 0) {
+      if (send.startedCount > 0) {
         toastManager.add(
           stackedThreadToast({
             type: "success",
-            title: `Started ${startedCount} ${startedCount === 1 ? "thread" : "threads"} in background`,
+            title: `Started ${send.startedCount} ${send.startedCount === 1 ? "thread" : "threads"} in background`,
           }),
         );
       }
@@ -246,9 +248,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     }
     const restoreFailedDraft = () => {
       appAtomRegistry.set(fanoutSelectionsAtom, failedSelections);
-      if (clearedDraft) {
+      if (send.clearedDraft) {
         restoreComposerDraft(composerDraftTarget, sendSnapshot);
-        useComposerDraftStore.getState().setTrackedAnswer(composerDraftTarget, trackedAnswer);
+        useComposerDraftStore.getState().setTrackedAnswer(composerDraftTarget, send.trackedAnswer);
         if (composerRef.current && currentRouteThreadKeyRef.current === routeThreadKey) {
           promptRef.current = sendSnapshot.draftText;
           composerRef.current.resetCursorState({
@@ -263,9 +265,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       }
     };
     if (failedSelections.length > 0) {
-      if (canRestoreDraft() && composerRef.current) {
+      if (send.canRestoreDraft() && composerRef.current) {
         restoreFailedDraft();
-      } else if (clearedDraft) {
+      } else if (send.clearedDraft) {
         const recoveryToastId = toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -299,7 +301,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         );
       }
     }
-    if (!releasedComposer) {
+    if (!send.releasedComposer) {
       sendInFlightRef.current = false;
       resetLocalDispatch();
     }

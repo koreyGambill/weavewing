@@ -11,7 +11,7 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 
-import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { distinctEnvironmentLabel } from "@weave/client-runtime/environment-labels";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { PrivacyDeviceRows, PrivacySettings } from "./PrivacySettings";
@@ -62,7 +62,7 @@ function AccessSettings() {
                 const environment = candidates.find(
                   (candidate) => candidate.environmentId === value,
                 );
-                return environment ? settingsScopeEnvironmentLabel(environment, candidates) : null;
+                return environment ? distinctEnvironmentLabel(environment, candidates) : null;
               }}
             </SelectValue>
           </SelectTrigger>
@@ -80,7 +80,7 @@ function AccessSettings() {
                     className="size-3.5 shrink-0"
                   />
                   <span className="min-w-0 truncate">
-                    {settingsScopeEnvironmentLabel(environment, candidates)}
+                    {distinctEnvironmentLabel(environment, candidates)}
                   </span>
                   {environment.connection.phase !== "connected" ? (
                     <span className="shrink-0 text-xs text-muted-foreground">Offline</span>

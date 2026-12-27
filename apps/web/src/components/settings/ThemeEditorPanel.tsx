@@ -637,20 +637,22 @@ export function ThemeEditorPanel({
     refreshHighlights();
     // Each refresh snapshots the whole tree twice; throttle streaming and virtualization mutations.
     const MIN_REFRESH_INTERVAL_MS = 500;
-    let refreshFrame: number | null = null;
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    let lastRefreshAt = performance.now();
+    const refresh: {
+      frame: number | null;
+      timer: ReturnType<typeof setTimeout> | null;
+      lastAt: number;
+    } = { frame: null, timer: null, lastAt: performance.now() };
     const scheduleRefresh = () => {
-      if (refreshFrame !== null || refreshTimer !== null) return;
-      const wait = Math.max(0, MIN_REFRESH_INTERVAL_MS - (performance.now() - lastRefreshAt));
+      if (refresh.frame !== null || refresh.timer !== null) return;
+      const wait = Math.max(0, MIN_REFRESH_INTERVAL_MS - (performance.now() - refresh.lastAt));
       const run = () => {
-        refreshFrame = null;
-        refreshTimer = null;
-        lastRefreshAt = performance.now();
+        refresh.frame = null;
+        refresh.timer = null;
+        refresh.lastAt = performance.now();
         refreshHighlights();
       };
-      if (wait === 0) refreshFrame = requestAnimationFrame(run);
-      else refreshTimer = setTimeout(run, wait);
+      if (wait === 0) refresh.frame = requestAnimationFrame(run);
+      else refresh.timer = setTimeout(run, wait);
     };
     const observer = new MutationObserver((mutations) => {
       if (
@@ -666,11 +668,11 @@ export function ThemeEditorPanel({
       scheduleRefresh();
     });
     observer.observe(document.body, { childList: true, subtree: true });
-    let spotlightFrame: number | null = null;
+    const spotlight: { frame: number | null } = { frame: null };
     const scheduleSpotlightRefresh = () => {
-      if (spotlightFrame !== null) return;
-      spotlightFrame = requestAnimationFrame(() => {
-        spotlightFrame = null;
+      if (spotlight.frame !== null) return;
+      spotlight.frame = requestAnimationFrame(() => {
+        spotlight.frame = null;
         refreshThemeInspectorSpotlight();
       });
     };
@@ -678,9 +680,9 @@ export function ThemeEditorPanel({
     window.addEventListener("scroll", scheduleSpotlightRefresh, true);
     return () => {
       observer.disconnect();
-      if (refreshFrame !== null) cancelAnimationFrame(refreshFrame);
-      if (refreshTimer !== null) clearTimeout(refreshTimer);
-      if (spotlightFrame !== null) cancelAnimationFrame(spotlightFrame);
+      if (refresh.frame !== null) cancelAnimationFrame(refresh.frame);
+      if (refresh.timer !== null) clearTimeout(refresh.timer);
+      if (spotlight.frame !== null) cancelAnimationFrame(spotlight.frame);
       window.removeEventListener("resize", scheduleSpotlightRefresh);
       window.removeEventListener("scroll", scheduleSpotlightRefresh, true);
       clearThemeInspectorHighlights();
@@ -695,24 +697,26 @@ export function ThemeEditorPanel({
       return;
     }
 
-    let shouldDisarmAfterClick = false;
-    let hoverTarget: Element | null = null;
-    let hoverInspection: ThemeElementInspection | null = null;
-    let hoverTimer: number | null = null;
-    let hoverFrame: number | null = null;
+    const hover = {
+      disarmAfterClick: false,
+      target: null as Element | null,
+      inspection: null as ThemeElementInspection | null,
+      timer: null as number | null,
+      frame: null as number | null,
+    };
     const clearHoverTimer = () => {
-      if (hoverTimer === null) return;
-      window.clearTimeout(hoverTimer);
-      hoverTimer = null;
+      if (hover.timer === null) return;
+      window.clearTimeout(hover.timer);
+      hover.timer = null;
     };
     const clearHover = () => {
       clearHoverTimer();
-      hoverTarget = null;
-      hoverInspection = null;
+      hover.target = null;
+      hover.inspection = null;
       clearThemeInspectorHover();
     };
     const showInspection = (inspection: ThemeElementInspection) => {
-      hoverInspection = inspection;
+      hover.inspection = inspection;
       showThemeInspectorHover(
         inspection,
         getThemeEditorColorFamily(inspection.role)?.label ?? getThemeRoleLabel(inspection.role),
@@ -726,8 +730,8 @@ export function ThemeEditorPanel({
       }
 
       clearHoverTimer();
-      hoverTarget = target;
-      hoverInspection = null;
+      hover.target = target;
+      hover.inspection = null;
       const utilityInspection = inspectThemeRoleFromUtilitiesAtElement(target);
       if (utilityInspection) {
         showInspection(utilityInspection);
@@ -735,9 +739,9 @@ export function ThemeEditorPanel({
       }
 
       clearThemeInspectorHover();
-      hoverTimer = window.setTimeout(() => {
-        hoverTimer = null;
-        if (hoverTarget !== target || !target.isConnected) return;
+      hover.timer = window.setTimeout(() => {
+        hover.timer = null;
+        if (hover.target !== target || !target.isConnected) return;
         const inspection = inspectThemeRoleAtElement(target);
         if (inspection) showInspection(inspection);
       }, 140);
@@ -752,21 +756,21 @@ export function ThemeEditorPanel({
       event.stopPropagation();
       clearHoverTimer();
       const inspection =
-        hoverTarget === target && hoverInspection
-          ? hoverInspection
+        hover.target === target && hover.inspection
+          ? hover.inspection
           : inspectThemeRoleAtElement(target);
       if (!inspection) return;
       clearHover();
       selectThemeRole(inspection.role, true);
-      shouldDisarmAfterClick = true;
+      hover.disarmAfterClick = true;
     };
     const blockInspectedClick = (event: MouseEvent) => {
       const target = event.target;
       if (!(target instanceof Element) || target.closest("[data-theme-editor-panel]")) return;
       event.preventDefault();
       event.stopPropagation();
-      if (shouldDisarmAfterClick) setIsInspecting(false);
-      shouldDisarmAfterClick = false;
+      if (hover.disarmAfterClick) setIsInspecting(false);
+      hover.disarmAfterClick = false;
     };
     const cancelInspection = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -777,14 +781,14 @@ export function ThemeEditorPanel({
       clearInspectorSelection();
     };
     const refreshHover = () => {
-      if (!hoverInspection || hoverFrame !== null) return;
-      hoverFrame = requestAnimationFrame(() => {
-        hoverFrame = null;
-        if (hoverInspection) {
+      if (!hover.inspection || hover.frame !== null) return;
+      hover.frame = requestAnimationFrame(() => {
+        hover.frame = null;
+        if (hover.inspection) {
           showThemeInspectorHover(
-            hoverInspection,
-            getThemeEditorColorFamily(hoverInspection.role)?.label ??
-              getThemeRoleLabel(hoverInspection.role),
+            hover.inspection,
+            getThemeEditorColorFamily(hover.inspection.role)?.label ??
+              getThemeRoleLabel(hover.inspection.role),
           );
         }
       });
@@ -807,7 +811,7 @@ export function ThemeEditorPanel({
       window.removeEventListener("resize", refreshHover);
       window.removeEventListener("scroll", clearHoverOnScroll, true);
       clearHoverTimer();
-      if (hoverFrame !== null) cancelAnimationFrame(hoverFrame);
+      if (hover.frame !== null) cancelAnimationFrame(hover.frame);
       clearThemeInspectorHover();
     };
   }, [clearInspectorSelection, isInspecting, open, selectThemeRole]);

@@ -54,7 +54,9 @@ import {
   useVisibleThreadShells,
 } from "../../state/entities";
 import { useThreadSearch, useComposerPathSearch } from "../../state/queries";
+import { openThreadFindOnQuery } from "../threads/threadFind";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { findForMessageMatch } from "@weave/client-runtime/state/thread-find";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
@@ -660,8 +662,11 @@ export function CommandPalette(props: {
           )
         : undefined;
     // A message result opens the thread at that message.
-    const messageId = item.fromMessages ? contentMatchByKey.get(item.key)?.messageId : undefined;
-    if (messageId) requestThreadMessageJump(item.key, messageId);
+    const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
+    if (match?.messageId) {
+      requestThreadMessageJump(item.key, match.messageId);
+      openThreadFindOnQuery(item.key, findForMessageMatch(match, query));
+    }
     // A pick sends its open with the query, always, so the server records it;
     // the thread screen then skips its own open. The open thread is no pick.
     if (thread && !item.secondary) claimThreadOpen(thread.environmentId, thread.id, Date.now());

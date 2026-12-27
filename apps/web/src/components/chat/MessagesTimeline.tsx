@@ -120,7 +120,7 @@ import {
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
-import { type ThreadFindMatch } from "./threadFind";
+import { type ThreadFindMatch } from "@weave/client-runtime/state/thread-find";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
@@ -1155,13 +1155,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const { startBuffered, endBuffered } = list.getState();
     const jump = jumpIfUnbuffered && (index < startBuffered || index > endBuffered);
     navigateTimeline();
+    const rowId = rows[index]!.id;
+    let navigatedAway = false;
+    const stopListening = viewportRef.current?.subscribe(() => {
+      navigatedAway = true;
+    });
     void list
       .scrollToIndex({
         index,
         animated: !jump && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
         viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
       })
-      .then(afterScroll);
+      .then(() => {
+        stopListening?.();
+        // Holds the row while cards above it fill in, unless a later move has replaced this one.
+        if (!navigatedAway) list.anchorVisibleContent({ key: rowId });
+        afterScroll?.();
+      });
     return true;
   };
   const searchHistory = useTimelineHistorySearch({
@@ -1333,7 +1343,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : null,
     viewport: timelineViewportElement,
     inFlow,
-    onManualNavigation: navigateTimeline,
+    onManualNavigation: () => {
+      navigateTimeline();
+      // Scroll reports are ignored during a jump, and none may follow once it has landed.
+      if (resolveTimelineIsAtEnd(listRef.current?.getState()) === false) onIsAtEndChange(false);
+    },
   });
   const [findListReady, setFindListReady] = useState(false);
   const handleListLoad = () => {

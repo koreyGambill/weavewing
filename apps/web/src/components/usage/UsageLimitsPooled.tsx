@@ -184,7 +184,7 @@ function RunOutLine({ runOut: projected }: { readonly runOut: LimitRunOut | null
           <span
             data-limit-run-out="at"
             tabIndex={0}
-            className="w-fit text-xs font-medium text-warning-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-fit text-xs font-medium text-warning-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           />
         }
       >

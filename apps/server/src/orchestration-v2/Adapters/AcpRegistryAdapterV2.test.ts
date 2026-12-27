@@ -1622,6 +1622,47 @@ describe("AcpRegistryAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("persists a fresh ACP context report on the finished turn without cache counters", () =>
+    Effect.gen(function* () {
+      const { update, idle, prompt } = claudeFrames;
+      const reports = [70, 88, 90, undefined];
+      const session = yield* openClaudeReplaySession([
+        ...claudeFrames.open,
+        ...reports.flatMap((used, index) => [
+          ...prompt(index + 1),
+          ...(used === undefined
+            ? []
+            : [update(CLAUDE_ROOT_SESSION, { sessionUpdate: "usage_update", used, size: 100 })]),
+          idle("end_turn"),
+        ]),
+        claudeFrames.closeRequest,
+        claudeFrames.closed,
+      ]);
+      for (const [index, used] of reports.entries()) {
+        yield* session.runtime.startTurn(session.turnInput(index + 1));
+        const events = yield* session.until((event) => event.type === "turn.terminal");
+        const completed = events.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        if (completed?.type !== "provider_turn.updated") throw new Error("Missing completed turn");
+        const usage = completed.providerTurn.contextUsageAtEnd;
+        assert.isUndefined(completed.providerTurn.tokenUsage);
+        if (used === undefined) {
+          assert.isUndefined(usage);
+        } else {
+          const meter = events.findLast((event) => event.type === "provider_thread.updated");
+          if (meter?.type !== "provider_thread.updated") throw new Error("Missing context meter");
+          assert.deepInclude(meter.providerThread.contextUsage, {
+            usedTokens: used,
+            maxTokens: 100,
+          });
+          assert.deepInclude(usage, { usedTokens: used, maxTokens: 100 });
+        }
+      }
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
+  );
+
   it.effect("settles Claude's accepted foreground reply while retaining child output", () =>
     Effect.gen(function* () {
       const gate = makeProviderReplayGate(["accepted", "child-output", "wake"]);

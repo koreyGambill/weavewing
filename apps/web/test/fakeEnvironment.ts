@@ -33,6 +33,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  OrchestrationV2ShellHttpSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -254,6 +255,8 @@ export interface FakeThread {
       | "latestRunCompletedAt"
     >
   >;
+  /** Set on a thread deleted earlier, which the server still serves. */
+  readonly deletedAt?: OrchestrationV2ThreadProjection["thread"]["deletedAt"];
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a delegated subagent child of that thread. */
@@ -271,6 +274,8 @@ export interface FakeThread {
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  /** The messages runs name, which a queued run needs to show its text. */
+  readonly messages?: OrchestrationV2ThreadProjection["messages"];
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
   /** Agents the thread delegated. */
   readonly subagents?: OrchestrationV2ThreadProjection["subagents"];
@@ -424,7 +429,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       settledOverride: shell.settledOverride,
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
-      deletedAt: null,
+      deletedAt: thread.deletedAt ?? null,
     },
     runs: [...thread.runs],
     attempts: [...(thread.attempts ?? [])],
@@ -434,7 +439,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
-    messages: [],
+    messages: [...(thread.messages ?? [])],
     plans: [],
     turnItems: [...thread.items],
     checkpointScopes: [],
@@ -464,7 +469,7 @@ const subscribeServerConfig = () =>
     return () => serverConfigSubscribers.delete(queue);
   });
 
-function shellSnapshot(): OrchestrationV2ShellStreamItem {
+function shellSnapshot(): Extract<OrchestrationV2ShellStreamItem, { kind: "snapshot" }> {
   return {
     kind: "snapshot",
     snapshot: {
@@ -686,12 +691,14 @@ const unknownThreadReads = new Set<ThreadId>();
 const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
   Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
 );
+const encodeHttpShell = Schema.encodeSync(OrchestrationV2ShellHttpSnapshot);
 
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
+    readonly httpShell?: boolean;
     readonly groups?: FakeGroups;
     readonly threadStop?: boolean;
     readonly messageBookmarks?: boolean;
@@ -822,6 +829,9 @@ export function installFakeEnvironment(
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
     if (url.pathname === "/.well-known/weave/environment") return json(encodedDescriptor);
+    if (options?.httpShell && url.pathname === "/api/orchestration/shell") {
+      return json(encodeHttpShell(shellSnapshot().snapshot));
+    }
     if (url.pathname === "/api/auth/session") {
       return json({
         authenticated: true,

@@ -256,7 +256,7 @@ export function knownGroups(
   );
 }
 
-/** The user's stop of the arc's lead, while neither it nor a thread of the arc has gone on. */
+/** The user's stop of the arc's lead or of its helpers through it, while nobody in it has gone on. */
 export function arcStop(
   projection: GroupProjection,
   environmentId: EnvironmentId,
@@ -284,7 +284,12 @@ export function arcStop(
       },
     ];
   };
-  const [lead] = member(leadThread);
+  const [own] = member(leadThread);
+  const leadShell = index.shells.get(scopedThreadKey(leadThread)) as EnvironmentThreadShell;
+  // A lead that waits for its helpers has ended its turn, so the stop cut only them.
+  const cutHelpersAt = leadShell?.latestRunHelpersStoppedByUserAt;
+  const lead =
+    own && cutHelpersAt ? { ...own, status: "interrupted", stoppedAt: cutHelpersAt } : own;
   if (!lead?.stoppedAt) return null;
   const others = new Map(
     [leadThread, ...goalLinkedThreads(projection, arc)].flatMap((ref) => [
