@@ -1873,6 +1873,8 @@ function layerStartEffectWorker(
         Layer.mock(CommentService.CommentService)({}),
         Layer.mock(ThreadManagementService.ThreadManagementService)({}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(EventSink.EventSinkV2)({}),
+        IdAllocator.layer,
         ServerSettings.layerTest(),
         Layer.mock(DevelopmentEnvironmentHolds.DevelopmentEnvironmentHolds)({}),
         SqlitePersistence.layerMemory,

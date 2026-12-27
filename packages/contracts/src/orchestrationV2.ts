@@ -3085,6 +3085,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStoppedByUserAt: Schema.optional(Schema.DateTimeUtc),
   /** When the user's own stop came after the latest run had ended and cut helpers of it. */
   latestRunHelpersStoppedByUserAt: Schema.optional(Schema.DateTimeUtc),
+  /**
+   * A restart cut the latest run off, and nothing continues it by itself. Absent otherwise and from
+   * older servers.
+   */
+  latestRunCutOffByRestart: Schema.optional(Schema.Literal(true)),
   /** The latest completed run ended with reactions and no visible body. Absent from older servers. */
   latestRunReactionOnly: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
@@ -3108,7 +3113,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
    * sent or removed. Absent from older servers.
    */
   hasQueuedRun: Schema.optional(Schema.Boolean),
-  /** Why a restart holds the user's next queued message. Absent when none is held so. */
+  /**
+   * Why the user's own message waits for them: a restart holds it in the queue, or the workspace
+   * for its run could not be prepared, which reads as not sent. Absent when none waits so.
+   */
   heldByRestart: Schema.optional(OrchestrationV2HeldByRestart),
   status: OrchestrationV2ShellThreadStatus,
   lastError: Schema.optional(Schema.NullOr(Schema.String)),

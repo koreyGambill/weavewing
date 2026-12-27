@@ -21,6 +21,7 @@ import {
   contextChipIcon,
   contextChipAccent,
   contextChipPresentation,
+  contextRecordChipLabel,
   contextRecordFileName,
 } from "../lib/composerChipPresentation";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
@@ -215,7 +216,9 @@ export function ComposerEditor({
               : model
                 ? model.label
                 : token.type === "context"
-                  ? `${token.label}${props.context?.records.some((record) => record.contextId === token.contextId) ? "" : " · unavailable"}`
+                  ? record
+                    ? (contextRecordChipLabel(record) ?? token.label)
+                    : `${token.label} · unavailable`
                   : basename(token.value),
           detail: token.type === "context" ? composerChipSizeSuffix(record) : "",
           iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),

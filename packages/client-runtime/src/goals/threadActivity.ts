@@ -1,4 +1,10 @@
-import type { EnvironmentId, Group, GroupProjection, ScopedThreadRef } from "@weave/contracts";
+import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type EnvironmentId,
+  type Group,
+  type GroupProjection,
+  type ScopedThreadRef,
+} from "@weave/contracts";
 import { arcStoppedAt } from "@weave/shared/goalStop";
 
 import { scopedThreadKey } from "../environment/index.ts";
@@ -185,7 +191,10 @@ export function threadAsks(
     context,
   );
   for (const shell of threads) {
-    if (failedOnUser(shell))
+    // A message that never went out is one ask, though the failed setup before it is news as well.
+    const setupFailed =
+      shell.runtime?.lastErrorCode === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE;
+    if (failedOnUser(shell) && !(setupFailed && shell.heldByRestart !== undefined))
       asks.push(
         plainAsk(
           shell,

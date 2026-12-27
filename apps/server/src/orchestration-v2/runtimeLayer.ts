@@ -493,6 +493,8 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerCommentServiceProvided,
       layerThreadManagementProvided,
       ProjectionStore.layer,
+      layerEventSink,
+      IdAllocator.layer,
     ),
   ),
 );

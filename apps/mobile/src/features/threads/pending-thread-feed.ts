@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { isCompactionCommandMessage } from "@weave/contracts";
 import type { ThreadFeedEntry } from "../../lib/threadActivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -80,6 +81,17 @@ export function createThreadFeedGrouping() {
       return row;
     });
   };
+}
+
+// Being a hook lets the compiler cache the rows, so a render that changes none of them hands the
+// list the same array.
+export function useGroupedThreadFeed(
+  feed: ReadonlyArray<ThreadFeedRow>,
+  workflowOpeningMessageId: string | undefined,
+  setupAnchorIndex: number | undefined,
+) {
+  const [groupFeed] = useState(createThreadFeedGrouping);
+  return groupFeed(feed, { workflowOpeningMessageId, setupAnchorIndex });
 }
 
 export function appendPendingThreadMessages(

@@ -1,3 +1,4 @@
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import { runRanAfter } from "@weave/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import {
@@ -19,6 +20,7 @@ import type {
 
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import * as EventSink from "./EventSink.ts";
 import { restartContinuationMessageId } from "./restartContinuationMessage.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
@@ -377,3 +379,43 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       ),
     ),
 );
+
+/**
+ * Whether a restart cut a turn off for good shows in the outbox, which no list follows. So once a
+ * continuation has ended without a turn, its restart notice is stored again, for lists that are
+ * open now and for those that reconnect.
+ */
+export const republishDeclinedContinuation = Effect.fn(
+  "RestartContinuation.republishDeclinedContinuation",
+)(function* (input: { readonly threadId: ThreadId; readonly sourceRunId: RunId }) {
+  const threads = yield* ThreadManagementService.ThreadManagementService;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const ids = yield* IdAllocator.IdAllocatorV2;
+  const { runs, turnItems } = yield* threads.getThreadRecords(
+    input.threadId,
+    ["runs", "turnItems"],
+    { turnItemTypes: ["system_notice"] },
+  );
+  if (runs.some((run) => run.restartContinuationOfRunId === input.sourceRunId)) return;
+  const noticeId = ids.derive.runSignalTurnItem({
+    runId: input.sourceRunId,
+    signal: "server-recovery",
+  });
+  const notice = turnItems.find((item) => item.id === noticeId);
+  const source = runs.find((run) => run.id === input.sourceRunId);
+  if (notice === undefined || source === undefined) return;
+  const now = yield* DateTime.now;
+  yield* eventSink.write({
+    events: [
+      {
+        id: yield* ids.allocate.event({ threadId: input.threadId }),
+        type: "turn-item.updated",
+        threadId: input.threadId,
+        runId: source.id,
+        providerInstanceId: source.providerInstanceId,
+        occurredAt: now,
+        payload: { ...notice, updatedAt: now },
+      },
+    ],
+  });
+});

@@ -53,6 +53,7 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -11632,6 +11633,115 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           }
         }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
       }),
+  );
+
+  it.effect("tells an open thread list once a turn a restart cut will not go on", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("runtime-layer-continuation-declined");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Continuation declined",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        origin: { kind: "user" as const },
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:message`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:message`),
+        text: "Work that keeps crashing the server",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const base = {
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+      };
+      yield* eventSink.writeWithEffects({
+        events: [
+          {
+            ...base,
+            id: EventId.make(`${threadId}:cut`),
+            type: "run.updated",
+            payload: { ...run, status: "cancelled", startedAt: now, completedAt: now },
+          },
+          {
+            ...base,
+            id: EventId.make(`${threadId}:notice`),
+            type: "turn-item.updated",
+            payload: {
+              id: ids.derive.runSignalTurnItem({ runId: run.id, signal: "server-recovery" }),
+              type: "system_notice",
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed",
+              title: "Server restarted",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              message: "Cancelled because the server restarted.",
+            },
+          },
+        ],
+        effects: [
+          {
+            id: `effect:restart-continuation:${run.id}`,
+            commandId: CommandId.make(`${threadId}:crash-recovery`),
+            threadId,
+            request: {
+              type: "provider-runtime.continue",
+              sourceRunId: run.id,
+              // More crashes in a row than a turn is continued after.
+              processLossCount: 9,
+            },
+          },
+        ],
+      });
+      const cutOff = Effect.map(
+        store.getThreadShell(threadId),
+        (shell) => shell?.latestRunCutOffByRestart,
+      );
+      assert.isUndefined(yield* cutOff, "it may still go on");
+      // An open list reads the thread again only when an event of it arrives.
+      const listShows = yield* eventSink
+        .stream({ threadId, afterSequence: yield* orchestrator.getThreadEventSequence(threadId) })
+        .pipe(
+          Stream.mapEffect(() => cutOff),
+          Stream.filter((shown) => shown === true),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+      yield* Effect.yieldNow;
+      yield* worker.drain();
+      assert.isTrue(Option.getOrUndefined(yield* Fiber.join(listShows)));
+    }).pipe(Effect.provide(IdAllocator.layer)),
   );
 
   it.effect.each([false, true])(

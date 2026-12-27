@@ -38,7 +38,11 @@ import {
 } from "@weave/contracts";
 import { toServerClock } from "@weave/client-runtime/clock";
 import type { SnoozePresetSetting } from "@weave/contracts/settings";
-import { canSnooze } from "@weave/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  CUT_OFF_TEXT,
+  hasUnseenRestartCut,
+} from "@weave/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@weave/client-runtime/thread-reference";
 import { threadWaitingAttention } from "@weave/client-runtime/waiting-attention";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -807,7 +811,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     statusLabel?.status === "blocked" || statusLabel?.status === "needs you" ? statusLabel : null;
   const recede = shouldRecedeThreadRow({ status, selected, working: glyphWorking });
   const isRegeneratingTitle = thread.titleRegeneration != null;
-  const timeLabel = props.timeLabel;
+  const cutOff = status === "ready" && hasUnseenRestartCut(thread);
+  const timeLabel = cutOff ? CUT_OFF_TEXT : props.timeLabel;
+  // The time can be switched off; that a turn was cut off is no time.
+  const showsTimeLabel = cutOff || placements.activityTime !== "hidden";
   const baseAccessibilityLabel = threadListV2RowAccessibilityLabel({
     title: thread.title,
     variant,
@@ -1546,7 +1553,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   ) : null}
                 </Text>
               </View>
-            ) : placements.activityTime !== "hidden" ? (
+            ) : showsTimeLabel ? (
               <Text
                 className={cn(
                   "text-xs tabular-nums",
@@ -1668,7 +1675,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                     : {})}
                 />
                 {heldUp ? <HeldUpMark status={heldUp.status} selected={selected} /> : null}
-                {snoozedRow || placements.activityTime !== "hidden" ? (
+                {snoozedRow || showsTimeLabel ? (
                   <Text
                     className={cn(
                       "text-xs tabular-nums",
@@ -1788,7 +1795,10 @@ export function RecentThreadRow(
     useOpenGoals(thread),
     activity,
   );
-  const timeLabel = relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
+  const timeLabel =
+    status === "ready" && hasUnseenRestartCut(thread)
+      ? CUT_OFF_TEXT
+      : relativeTime(resolveThreadActivityTimestamp(thread) ?? thread.createdAt);
   const instanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const providerIconUrl = props.providers?.find(
     (provider) => provider.instanceId === instanceId,

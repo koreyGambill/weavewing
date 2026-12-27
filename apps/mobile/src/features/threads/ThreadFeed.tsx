@@ -62,7 +62,6 @@ import type { FinishedRunTimes } from "@weave/client-runtime/state/thread-execut
 import { canForkProjectedAssistantItem } from "@weave/client-runtime/state/thread-workflows";
 import {
   composerAnsweredQuestionIds,
-  isThreadQuestionRecord,
   submittedCorrectionRef,
   threadQuestionAnswerLabel,
 } from "@weave/client-runtime/state/thread-questions";
@@ -96,6 +95,7 @@ import {
   replaceComposerContextReferences,
   formatComposerContextReference,
 } from "@weave/shared/composerContextReferences";
+import { sentQuestionLines } from "../../lib/composerChipPresentation";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { useThreadShownTiming } from "../../lib/phoneTimings";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
@@ -270,7 +270,7 @@ import {
 } from "./thread-work-log";
 import {
   appendPendingThreadMessages,
-  createThreadFeedGrouping,
+  useGroupedThreadFeed,
   isCompactionCommandFeedEntry,
   type GroupedThreadFeedRow,
   type ThreadFeedRow,
@@ -3050,14 +3050,7 @@ function UserMessageContent(props: UserMessageContentProps) {
         }
       : props.context;
   const threadIcons = useThreadChipIcons(props.environmentId, liveText, context?.records);
-  const text = replaceComposerContextReferences(liveText, (ref) => {
-    const record = context?.records.find((entry) => entry.contextId === ref.contextId);
-    const label =
-      record?.kind === "artifact-answer" && "questionId" in record && isThreadQuestionRecord(record)
-        ? record.label
-        : ref.label;
-    return `[${label}${record ? "" : " (unavailable)"}](weave-context://v1/${ref.kind}/${ref.contextId})`;
-  });
+  const text = sentQuestionLines(liveText, context?.records);
   const onLinkPress = (href: string) => {
     const reference = parseComposerContextHref(href);
     if (!reference) return props.linkHandlers.onLinkPress?.(href);
@@ -3963,14 +3956,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const setupAnchorIndex = presentedFeed.findIndex(
     (entry) => entry.type === "message" && entry.message.role === "user",
   );
-  const [groupFeed] = useState(createThreadFeedGrouping);
-  const groupedFeed = groupFeed(presentedFeed, {
-    workflowOpeningMessageId: workflowOpening?.messageId,
-    setupAnchorIndex:
-      props.worktreeSetup || props.setupWorkingStartedAt || props.preparingWorktree
-        ? setupAnchorIndex
-        : undefined,
-  });
+  const groupedFeed = useGroupedThreadFeed(
+    presentedFeed,
+    workflowOpening?.messageId,
+    props.worktreeSetup || props.setupWorkingStartedAt || props.preparingWorktree
+      ? setupAnchorIndex
+      : undefined,
+  );
   // LegendList hides rows until it has scrolled to the end, but not its header.
   const settling = groupedFeed.length > 0 && loadedListKey !== feedThreadKey;
   // Opening at the end starts over with every new row, so an answer already streaming in would

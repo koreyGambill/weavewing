@@ -1,8 +1,10 @@
 import {
   isOrchestrationV2WorkActive,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2HeldByRestart,
+  type OrchestrationV2ProviderFailure,
   type OrchestrationV2Run,
   type ProjectId,
   type OrchestrationV2Subagent,
@@ -97,6 +99,30 @@ export function threadHasHeldQueuedRun(records: {
   });
 }
 
+/** Whether the message is the user's own, not an agent's, an automation's or a wake. */
+const isOwnMessage = (
+  message: Pick<OrchestrationV2ConversationMessage, "createdBy" | "scheduledTaskId">,
+) => message.createdBy === "user" && message.scheduledTaskId === undefined;
+
+/**
+ * Whether the run's message is the user's own and never went out, because the workspace for it
+ * could not be prepared. It waits for Retry. Matches runMessageNeverSent in SQL.
+ */
+export function runMessageNeverSent(input: {
+  readonly run: Pick<OrchestrationV2Run, "userMessageId"> | null;
+  readonly failure: Pick<OrchestrationV2ProviderFailure, "code"> | null;
+  readonly messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "id" | "createdBy" | "scheduledTaskId">
+  >;
+}): boolean {
+  return (
+    input.failure?.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
+    input.messages.some(
+      (message) => message.id === input.run?.userMessageId && isOwnMessage(message),
+    )
+  );
+}
+
 /** Why a restart holds the first of the user's own queued messages that one holds. */
 export function threadMessageHeldByRestart(records: {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -104,11 +130,7 @@ export function threadMessageHeldByRestart(records: {
     Pick<OrchestrationV2ConversationMessage, "id" | "createdBy" | "scheduledTaskId">
   >;
 }): OrchestrationV2HeldByRestart | undefined {
-  const own = new Set(
-    records.messages
-      .filter((message) => message.createdBy === "user" && message.scheduledTaskId === undefined)
-      .map((message) => message.id),
-  );
+  const own = new Set(records.messages.filter(isOwnMessage).map((message) => message.id));
   return records.runs
     .filter(
       (run) =>
