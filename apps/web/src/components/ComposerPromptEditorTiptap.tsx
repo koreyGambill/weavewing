@@ -1153,6 +1153,14 @@ function ComposerPromptEditorTiptapInner(
       editable: !disabled,
       editorProps: {
         attributes: editorAttributes,
+        handleClickOn: (view, _pos, node, nodePos, _event, direct) => {
+          if (!direct || !node.type.spec.atom) return false;
+          // A click opens a chip. Left selected, the next letter would replace it.
+          const behind = TextSelection.create(view.state.doc, nodePos + node.nodeSize);
+          view.dispatch(view.state.tr.setSelection(behind));
+          view.focus();
+          return true;
+        },
         handleDOMEvents: {
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.

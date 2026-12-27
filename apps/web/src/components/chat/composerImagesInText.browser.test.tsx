@@ -398,6 +398,19 @@ it("shows the picture when the keyboard reaches its mark", async () => {
   await expect.poll(preview, SLOW).not.toBeNull();
 });
 
+it("keeps a picture when the user types on after looking at it", async () => {
+  await using draft = await mountDraft("images-look-and-type");
+  await draft.chip("narrow.png").click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await expect.element(draft.editor).toHaveFocus();
+  await userEvent.keyboard("x");
+  await expect.poll(() => draft.editor.element().textContent, SLOW).toContain("x");
+  await expect.element(draft.chip("narrow.png")).toBeVisible();
+  expect(draft.names()).toEqual(["loose.png", "narrow.png", "wide.png"]);
+});
+
 it("opens a picture with a tap on a phone, and leaves room to hit the X", async () => {
   const before = [window.innerWidth, window.innerHeight] as const;
   await setViewport(390, 844);
