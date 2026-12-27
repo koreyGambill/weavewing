@@ -86,19 +86,28 @@ export interface Step<R> {
 }
 
 export interface TestProgress {
-  // Lines of lib/test-progress-reporter.ts: "start <file>" and "end <file>".
+  // Lines of lib/test-progress-reporter.ts: "start <file> [<project>]", then "end ..." alike.
   readonly read: Effect.Effect<string>;
   readonly stallSeconds: number;
   readonly maxSeconds: number;
 }
 
+// The last line may still be being written.
+const progressLines = (progress: string) => progress.split("\n").slice(0, -1);
+
 export const unfinishedTestFiles = (progress: string) => {
   const running = new Set<string>();
-  for (const line of progress.split("\n")) {
+  for (const line of progressLines(progress)) {
     if (line.startsWith("start ")) running.add(line.slice("start ".length));
     else if (line.startsWith("end ")) running.delete(line.slice("end ".length));
   }
   return [...running];
+};
+
+// Vitest passes over a file that no project includes, and exits 0 if any other file ran.
+export const testFilesNotRun = (chosen: ReadonlyArray<string>, progress: string) => {
+  const ended = progressLines(progress).filter((line) => line.startsWith("end "));
+  return chosen.filter((file) => !ended.some((line) => line.includes(`/${file} [`)));
 };
 
 // Ends with the reason once no test file has finished for `stallSeconds`, or at `maxSeconds`.
@@ -110,7 +119,7 @@ const watchProgress = Effect.fnUntraced(function* (progress: TestProgress) {
   while (true) {
     yield* Effect.sleep("5 seconds");
     const text = yield* progress.read;
-    const count = text.split("\n").filter((line) => line.startsWith("end ")).length;
+    const count = progressLines(text).filter((line) => line.startsWith("end ")).length;
     const time = yield* now;
     if (count > finished) last = time;
     finished = count;
@@ -726,6 +735,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   });
   const progressPath = inRoot(`node_modules/.cache/check-changed-tests.${process.pid}`);
   yield* fs.makeDirectory(path.dirname(progressPath), { recursive: true });
+  // A killed gate can leave its file, and a later one can get the same process id.
+  yield* fs.remove(progressPath, { force: true });
+  const readProgress = fs.readFileString(progressPath).pipe(Effect.orElseSucceed(() => ""));
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
@@ -771,7 +783,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
                 [
                   "test",
                   "run",
-                  "--passWithNoTests",
                   // Naming a reporter drops Vitest's own, which this prints like.
                   "--reporter=agent",
                   "--reporter=./scripts/lib/test-progress-reporter.ts",
@@ -780,9 +791,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
                 root,
                 tail,
                 { CHECK_CHANGED_PROGRESS: progressPath },
-              ).pipe(Effect.ensuring(Effect.ignore(fs.remove(progressPath, { force: true })))),
+              ).pipe(
+                Effect.flatMap((result) =>
+                  Effect.map(readProgress, (progress) => {
+                    const missing = testFilesNotRun(vitestTests, progress);
+                    if (!result.ok || missing.length === 0) return result;
+                    const list = missing.map((file) => `\n  ${file}`).join("");
+                    return { ok: false, output: `${result.output}\nVitest never ran:${list}` };
+                  }),
+                ),
+                Effect.ensuring(Effect.ignore(fs.remove(progressPath, { force: true }))),
+              ),
             progress: {
-              read: fs.readFileString(progressPath).pipe(Effect.orElseSucceed(() => "")),
+              read: readProgress,
               stallSeconds: TEST_STALL_SECONDS,
               maxSeconds: TEST_MAX_SECONDS,
             },

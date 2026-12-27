@@ -5,14 +5,17 @@ import * as NodeFS from "node:fs";
 
 interface TestFile {
   readonly moduleId: string;
+  readonly project: { readonly name: string };
 }
 
 export default class TestProgressReporter {
   readonly #file = process.env.CHECK_CHANGED_PROGRESS;
-  #write(state: "start" | "end", { moduleId }: TestFile) {
-    if (this.#file) NodeFS.appendFileSync(this.#file, `${state} ${moduleId}\n`);
+  #write(state: "start" | "end", { moduleId, project }: TestFile) {
+    // Two projects can run one file.
+    if (this.#file) NodeFS.appendFileSync(this.#file, `${state} ${moduleId} [${project.name}]\n`);
   }
-  onTestModuleStart(file: TestFile) {
+  // Before the file loads: loading can hang too, and onTestModuleStart comes after it.
+  onTestModuleQueued(file: TestFile) {
     this.#write("start", file);
   }
   onTestModuleEnd(file: TestFile) {

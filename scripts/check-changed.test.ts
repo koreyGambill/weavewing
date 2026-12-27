@@ -24,9 +24,9 @@ import {
   ignoredCheckInputs,
   makeOutputTail,
   runSteps,
-  unfinishedTestFiles,
   splitTests,
   summarizeTypecheck,
+  unfinishedTestFiles,
   unscannedTests,
   type Step,
 } from "./check-changed.ts";
@@ -114,10 +114,19 @@ describe("check:changed", () => {
 
   it.effect("lets a test step run on while files finish, and names what stands still", () =>
     Effect.gen(function* () {
-      const lines = ["start a.test.ts", "start b.test.ts"];
+      const lines = ["start a.test.ts [web]", "start b.test.ts [web]", "start b.test.ts [node]"];
+      let killedAt = 0;
       const step = (name: string, seconds: number, read: () => string): Step<never> => ({
         name,
-        run: () => Effect.sleep(`${seconds} seconds`).pipe(Effect.as({ ok: true, output: "done" })),
+        run: () =>
+          Effect.sleep(`${seconds} seconds`).pipe(
+            Effect.as({ ok: true, output: "done" }),
+            Effect.onInterrupt(() =>
+              Effect.map(Clock.currentTimeMillis, (now) => {
+                if (name === "hangs") killedAt = now / 1000;
+              }),
+            ),
+          ),
         progress: { read: Effect.sync(read), stallSeconds: 600, maxSeconds: 3600 },
       });
       let files = 0;
@@ -125,13 +134,13 @@ describe("check:changed", () => {
         [
           // One file every 5 seconds: long past the other steps' timeout, and past 600 s.
           step("grows", 1500, () => "end x.test.ts\n".repeat(++files)),
-          step("hangs", 1e6, () => lines.join("\n")),
+          step("hangs", 1e6, () => `${lines.join("\n")}\n`),
           step("endless", 1e6, () => "end x.test.ts\n".repeat(++files)),
         ],
         { concurrency: 3, timeoutSeconds: 10 },
       ).pipe(Effect.forkChild);
       yield* TestClock.adjust("500 seconds");
-      lines.push("end a.test.ts");
+      lines.push("end a.test.ts [web]", "end b.test.ts [node]");
       yield* TestClock.adjust("4000 seconds");
       const results = yield* Fiber.join(fiber);
       assert.deepStrictEqual(
@@ -142,7 +151,11 @@ describe("check:changed", () => {
           ["TIMEOUT", "killed after 3600s"],
         ],
       );
-      assert.deepStrictEqual(unfinishedTestFiles(lines.join("\n")), ["b.test.ts"]);
+      // 600 s after the check that saw the first file finished.
+      assert.strictEqual(killedAt, 1105);
+      // The last line is cut off, so it doesn't count.
+      const progress = `${lines.join("\n")}\nend b.test.ts [we`;
+      assert.deepStrictEqual(unfinishedTestFiles(progress), ["b.test.ts [web]"]);
     }),
   );
 
@@ -580,6 +593,9 @@ function launcherFixture(committed: Record<string, string> = {}) {
       if (test.error) throw test.error;
       process.exit(test.status ?? 1);
     }
+    if (process.env.CHECK_CHANGED_PROGRESS)
+      for (const file of args.filter((arg) => arg.includes('.test.')))
+        fs.appendFileSync(process.env.CHECK_CHANGED_PROGRESS, 'end ' + process.cwd() + '/' + file + ' []\\n');
     console.log('fixture stdout: ' + args[0]);
     console.error('fixture stderr: ' + args[0]);
     if (args[0] === 'run' && args.includes('typecheck')) {
@@ -658,6 +674,25 @@ function launcherFixture(committed: Record<string, string> = {}) {
   };
 }
 
+const vitest = NodePath.join(
+  NodePath.dirname(
+    NodeModule.createRequire(import.meta.resolve("vite-plus/test")).resolve("vitest/package.json"),
+  ),
+  "vitest.mjs",
+);
+
+it("fails and names a chosen test file that Vitest passes over", () => {
+  using project = launcherFixture({
+    "vite.config.ts":
+      'export default { test: { globals: true, exclude: ["**/left-out.test.ts"] } };\n',
+  });
+  project.write("packages/example/runs.test.ts", 'test("runs", () => {});\n');
+  project.write("packages/example/left-out.test.ts", 'test("never runs", () => {});\n');
+  const result = project.run("", { FIXTURE_VITEST: vitest });
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  expect(result.stdout).toContain("Vitest never ran:\n  packages/example/left-out.test.ts\n");
+});
+
 it("rejects a failing migration consumer when only a migration changes", () => {
   const migration = "apps/server/src/persistence/Migrations/001_fixture.ts";
   const scriptTest = "apps/server/scripts/migrate-dev-db.test.ts";
@@ -669,11 +704,6 @@ it("rejects a failing migration consumer when only a migration changes", () => {
     [scriptTest]: `test("checks the migrated script database", () => { throw new Error(${JSON.stringify(failure)}); });\n`,
     [previewTest]: 'test("checks preview reconciliation", () => {});\n',
   });
-  const require = NodeModule.createRequire(import.meta.resolve("vite-plus/test"));
-  const vitest = NodePath.join(
-    NodePath.dirname(require.resolve("vitest/package.json")),
-    "vitest.mjs",
-  );
   project.write(migration, "export const fixture = 2;\n");
   const result = project.run("", { FIXTURE_VITEST: vitest });
   const output = result.stdout + result.stderr;

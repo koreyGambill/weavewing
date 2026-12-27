@@ -113,6 +113,23 @@ describe("importingTests", () => {
       expect(skipped).toEqual([{ module: "packages/lib/src/leaf.ts", tests: 1 }]);
     }));
 
+  it("gives modules with the same importers tests of their own, in any order", () =>
+    withWorkspace((root) => {
+      const dir = NodePath.join(root, "packages/lib/src/shared");
+      NodeFS.mkdirSync(dir);
+      for (const name of ["one", "two"]) NodeFS.writeFileSync(NodePath.join(dir, `${name}.ts`), "");
+      for (let index = 0; index < 5; index++)
+        NodeFS.writeFileSync(
+          NodePath.join(dir, `use${index}.test.ts`),
+          'import "./one";\nimport "./two";\n',
+        );
+      const modules = ["packages/lib/src/shared/one.ts", "packages/lib/src/shared/two.ts"];
+      const result = select(root, modules, 4, 2);
+      expect(result.tests).toHaveLength(4);
+      expect(result.skipped.map(({ tests }) => tests)).toEqual([1, 1]);
+      expect(select(root, modules.toReversed(), 4, 2).tests).toEqual(result.tests);
+    }));
+
   it("prefers a test in the module's folder to one below it, and that to one elsewhere", () =>
     withWorkspace((root) => {
       const near = (count: number) =>
