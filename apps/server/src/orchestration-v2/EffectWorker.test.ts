@@ -16,6 +16,7 @@ import {
   VcsProcessExitError,
   type OrchestrationV2ThreadProjection,
 } from "@weave/contracts";
+import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -36,6 +37,7 @@ import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -187,6 +189,8 @@ function layerExecutorFor(input: {
         layerDependencies,
         Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+        Layer.mock(EventSink.EventSinkV2)({}),
+        IdAllocator.layer,
         SqlitePersistence.layerMemory,
         ServerSettings.layerTest(
           input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
@@ -417,6 +421,65 @@ it.effect("requeues a claim when a pre-execution worker check fails", () =>
     assert.equal(retry.workerId, workerId);
     assert.equal(retry.delayMs, 0);
     assert.include(retry.error, "simulated cancellation-state read failure");
+  }),
+);
+
+it.effect.each([
+  { ends: "succeeds", fails: false, attemptCount: 1, expected: ["succeeded", "settled"] },
+  { ends: "fails for good", fails: true, attemptCount: 5, expected: ["failed", "settled"] },
+  { ends: "will be tried again", fails: true, attemptCount: 1, expected: ["retried"] },
+])("tells the executor when an effect that $ends has ended", ({ fails, attemptCount, expected }) =>
+  Effect.gen(function* () {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (call: string) => Ref.update(calls, (existing) => [...existing, call]);
+    const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
+      id: "effect:worker-settled",
+      commandId: CommandId.make("command:worker-settled"),
+      threadId,
+      request: { type: "provider-runtime.continue", sourceRunId: runId },
+      status: "running",
+      attemptCount,
+      availableAt: now,
+      leaseOwner: "worker-settled",
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+      lastError: null,
+    };
+    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      claimNext: () => Effect.succeedSome(claimedEffect),
+      get: () => Effect.succeedSome(claimedEffect),
+      awaitCancellation: () => Effect.never,
+      clearCancellation: () => Effect.void,
+      succeed: () => record("succeeded").pipe(Effect.as(true)),
+      fail: () => record("failed").pipe(Effect.as(true)),
+      retry: () => record("retried").pipe(Effect.as(true)),
+    });
+    const layerExecutor = Layer.succeed(
+      EffectWorker.OrchestrationEffectExecutorV2,
+      EffectWorker.OrchestrationEffectExecutorV2.of({
+        execute: () =>
+          fails
+            ? Effect.fail(
+                new EffectWorker.OrchestrationEffectExecutionError({
+                  effectId: claimedEffect.id,
+                  effectType: claimedEffect.request.type,
+                }),
+              )
+            : Effect.void,
+        settled: () => record("settled"),
+      }),
+    );
+    yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+      Effect.flatMap((worker) => worker.runOnce()),
+      Effect.provide(
+        EffectWorker.layerWithOptions({ workerId: "worker-settled", maxAttempts: 5 }).pipe(
+          Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+        ),
+      ),
+    );
+    assert.deepEqual(yield* Ref.get(calls), expected);
   }),
 );
 
