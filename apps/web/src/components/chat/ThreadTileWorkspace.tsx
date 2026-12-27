@@ -3272,8 +3272,15 @@ export function ThreadTileWorkspace(props: {
                   });
                 }}
                 onFocusCapture={() => {
-                  // Activating a terminal focuses it, which lands here again before the next render.
-                  if (group && currentLayout().focusedGroupId !== group.id) activate(group, tabId);
+                  // The live layout stops a loop: activating a terminal focuses it, which lands here
+                  // again before the next render. The rendered one keeps this tile from covering a
+                  // tile just opened, when a closing sheet hands its focus back.
+                  if (
+                    group &&
+                    layout.focusedGroupId !== group.id &&
+                    currentLayout().focusedGroupId !== group.id
+                  )
+                    activate(group, tabId);
                 }}
                 onPointerDownCapture={() => {
                   if (group && layout.focusedGroupId !== group.id) activate(group, tabId);
