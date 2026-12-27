@@ -56,9 +56,10 @@ export function ChatCanvas({
         maxChatWidth: Number.parseFloat(styles.width),
         minChatWidth: Number.parseFloat(styles.minWidth),
         composerHeight: composerOverlayElement?.getBoundingClientRect().height ?? 0,
-        timelineGutter: timelineElement
+        // A list in a hidden tile has no width to measure.
+        timelineGutter: timelineElement?.offsetWidth
           ? (timelineElement.offsetWidth - timelineElement.clientWidth) / 2
-          : 0,
+          : store.getState().measurements.timelineGutter,
       });
     };
     measure();
