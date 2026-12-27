@@ -49,6 +49,15 @@ export function isAutomaticCompletionRun(
   );
 }
 
+/**
+ * Whether Resume lets a held message out. One that the agent may have received would arrive twice, so
+ * it waits for its own Send now.
+ */
+export const resumeReleases = (
+  run: Pick<OrchestrationV2Run, "status" | "queueHeld" | "heldByRestart">,
+): boolean =>
+  run.status === "queued" && run.queueHeld === true && run.heldByRestart !== "maybe-received";
+
 export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): ReadonlyArray<OrchestrationV2Run> {

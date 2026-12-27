@@ -1,3 +1,5 @@
+import type { CancelQueuedRunInput } from "@weave/client-runtime/operations";
+import type { QueuedThreadRun } from "@weave/client-runtime/state/thread-workflows";
 import type { EnvironmentId, RunId, ThreadId, TurnOrigin } from "@weave/contracts";
 import { assistantCitationsToPlainText } from "@weave/shared/assistantCitations";
 import {
@@ -68,18 +70,17 @@ export function buildCancelQueuedRunCommand(input: {
   readonly environmentId: EnvironmentId;
   readonly runId: RunId;
   readonly threadId: ThreadId;
+  readonly message: QueuedThreadRun["message"];
 }): {
   readonly environmentId: EnvironmentId;
-  readonly input: {
-    readonly runId: RunId;
-    readonly threadId: ThreadId;
-  };
+  readonly input: CancelQueuedRunInput;
 } {
   return {
     environmentId: input.environmentId,
     input: {
       runId: input.runId,
       threadId: input.threadId,
+      expectedMessageUpdatedAt: input.message?.updatedAt,
     },
   };
 }

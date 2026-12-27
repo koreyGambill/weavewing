@@ -4486,6 +4486,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     queuedRunId: RunId,
     targetRunId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
     /** Set by the server for a promotion from the user's client; a value sent here is replaced. */
     byUser: Schema.optional(Schema.Boolean),
   }),
@@ -4499,6 +4501,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),
@@ -4512,6 +4516,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** The version the sender saw. The server refuses when the message was edited since. */
+    expectedMessageUpdatedAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),

@@ -391,7 +391,7 @@ function InlineSideChatConversation(props: {
   const queuedItems = [
     ...serverQueuedRuns.map((entry) => ({
       id: `server:${entry.run.id}`,
-      statusLabel: queueWorkflow?.isHeld ? "Paused" : "Queued",
+      statusLabel: entry.run.queueHeld === true ? "Paused" : "Queued",
       text: entry.text.trim(),
       attachmentCount: entry.attachments.length,
       refreshContext: entry.context?.sideChatRefresh !== undefined,

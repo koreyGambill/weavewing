@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  queuedMessageFailure,
   restartHoldText,
   takeBackBlockedReason,
   type ThreadQueueWorkflowState,
@@ -12,6 +13,7 @@ import { View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -33,19 +35,25 @@ const heldMessage = (workflow: ThreadQueueWorkflowState | null) =>
     ({ run, message }) => message?.createdBy === "user" && restartHoldText(run) !== null,
   );
 
-const holdsMessageWithoutFiles = (workflow: ThreadQueueWorkflowState | null) =>
-  heldMessage(workflow)?.attachments.length === 0;
+const showsMessage = (workflow: ThreadQueueWorkflowState | null) =>
+  heldMessage(workflow) !== undefined;
 
 /**
- * Whether the notice shows the only waiting message, so that a queue button would repeat it. A
- * message with files needs that button, because only the queue can edit or remove it.
+ * Whether the notice stands in for the queue button: over an open keyboard there is no room for
+ * both, and the button would only repeat the one message the notice shows.
  */
-export function useNoticeShowsWholeQueue(threadRef: ScopedThreadRef | null, queuedCount: number) {
-  const showsMessage = useAtomValue(
-    threadRef === null ? NO_QUEUE : environmentThreadDetails.queueWorkflowAtom(threadRef),
-    holdsMessageWithoutFiles,
+export function useNoticeReplacesQueueButton(input: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly queuedCount: number;
+  readonly keyboardVisible: boolean;
+}) {
+  const shown = useAtomValue(
+    input.threadRef === null
+      ? NO_QUEUE
+      : environmentThreadDetails.queueWorkflowAtom(input.threadRef),
+    showsMessage,
   );
-  return queuedCount === 1 && showsMessage;
+  return input.keyboardVisible && input.queuedCount === 1 && shown;
 }
 
 const hasContent = (draft: ReturnType<typeof getComposerDraftSnapshot>) =>
@@ -66,7 +74,7 @@ export function RestartHoldNotice(props: {
   const [busy, setBusy] = useState(false);
   const held = heldMessage(workflow);
   if (workflow == null || held === undefined) return null;
-  const { run, text, attachments, context } = held;
+  const { run, text, attachments, context, message } = held;
   const blocked = takeBackBlockedReason({
     attachments,
     composerBlockedReason:
@@ -79,21 +87,24 @@ export function RestartHoldNotice(props: {
     canSendNow: workflow.canSendNow,
     text,
   });
-  const act = async (action: () => Promise<unknown>) => {
+  const act = async (failureTitle: string, action: () => ReturnType<typeof cancel>) => {
     setBusy(true);
-    await action().finally(() => setBusy(false));
+    const result = await action().finally(() => setBusy(false));
+    const failure = queuedMessageFailure(result);
+    if (failure !== null) Dialog.alert(failureTitle, failure);
   };
   const takeBack = async () => {
     const result = await cancel(
-      buildCancelQueuedRunCommand({ environmentId, threadId, runId: run.id }),
+      buildCancelQueuedRunCommand({ environmentId, threadId, runId: run.id, message }),
     );
-    if (result._tag !== "Success") return;
+    if (result._tag !== "Success") return result;
     // Merging keeps whatever was typed meanwhile.
     await mergeComposerDraftContent(props.threadKey, {
       text: stripAttachmentOnlyBootstrapPrompt(text),
       attachments: [],
       ...(context ? { context } : {}),
     });
+    return result;
   };
   return (
     <View className="px-4 pb-3">
@@ -112,7 +123,16 @@ export function RestartHoldNotice(props: {
               size="compact"
               disabled={busy}
               onPress={() =>
-                void act(() => send({ environmentId, input: { threadId, runId: run.id } }))
+                void act("Message not sent", () =>
+                  send({
+                    environmentId,
+                    input: {
+                      threadId,
+                      runId: run.id,
+                      expectedMessageUpdatedAt: message?.updatedAt,
+                    },
+                  }),
+                )
               }
             />
           ) : null}
@@ -121,7 +141,7 @@ export function RestartHoldNotice(props: {
             size="compact"
             disabled={busy || blocked !== null}
             accessibilityHint={blocked ?? "Moves this message back to the composer"}
-            onPress={() => void act(takeBack)}
+            onPress={() => void act("Message not taken back", takeBack)}
           />
         </View>
         {blocked === null ? null : (

@@ -244,6 +244,7 @@ import {
   followsCurrentConversation,
   isAutomaticCompletionRun,
   queuedRunsInDeliveryOrder,
+  resumeReleases,
 } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
@@ -1413,6 +1414,26 @@ function worktreeSetupPending(
     )
   );
 }
+
+/** An edit from another device must not be sent, taken back or removed by someone who never saw it. */
+const refuseEditedSince = (
+  command: Extract<
+    OrchestrationV2Command,
+    { readonly type: "queued-message.promote-to-steer" | "queued-run.start" | "queued-run.cancel" }
+  >,
+  message: Pick<OrchestrationV2ConversationMessage, "updatedAt"> | undefined,
+) =>
+  command.expectedMessageUpdatedAt === undefined ||
+  message === undefined ||
+  DateTime.Equivalence(command.expectedMessageUpdatedAt, message.updatedAt)
+    ? Effect.void
+    : Effect.fail(
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This message was edited in the meantime. Check the new text, then try again.",
+        }),
+      );
 
 const releasedRun = ({ heldByRestart: _reason, ...run }: OrchestrationV2Run) => ({
   ...run,
@@ -5818,13 +5839,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : runningRunExists
           ? "is still running. Stop it before settling."
           : queuedMessageExists
-            ? "has a queued message. Send it or remove it from the queue before settling."
+            ? "has a message waiting to be sent. Send it or remove it before settling."
             : null;
       if (blocker !== null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} ${blocker}`,
+          cause: `This thread ${blocker}`,
         });
       }
 
@@ -14507,6 +14528,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
+    yield* refuseEditedSince(command, queuedMessage);
     if (
       queuedRootNode === undefined ||
       queuedAttempt === undefined ||
@@ -14876,6 +14898,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
+    yield* refuseEditedSince(command, queuedMessage);
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
       yield* disposeDelegatedCompletionCohort({
@@ -19604,8 +19627,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               cause: "A queued user message can only be sent now while the thread is stopped.",
             });
           }
+          if (command.type === "queued-run.start")
+            yield* refuseEditedSince(command, selectedMessage);
         }
-        const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
+        // Send now vouches for one message. Others that a restart holds each wait for their own.
+        const released = queued.filter((run) =>
+          selectedRun === undefined
+            ? run.queueHeld !== true || resumeReleases(run)
+            : run === selectedRun || run.heldByRestart === undefined,
+        );
+        const nextRun = selectedRun ?? queuedRunsInDeliveryOrder({ runs: released, messages })[0];
         const nextInstanceId =
           nextRun === undefined
             ? projection.thread.providerInstanceId
@@ -19646,11 +19677,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        // Send now vouches for one message. Others that a restart holds each wait for their own.
-        const released = queued.filter(
-          (run) =>
-            selectedRun === undefined || run === selectedRun || run.heldByRestart === undefined,
-        );
         for (const run of released) {
           yield* emit(
             events,
@@ -19664,7 +19690,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: releasedRun(run),
           });
         }
-        if (queued.length === 0) {
+        if (released.length === 0) {
           yield* emit(
             events,
             command,
@@ -20666,7 +20692,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (run === undefined) return;
             const pending = projection.runs
               .filter(
-                (queued) => queued.status === "queued" && queued.steerWhenReadyRunId === run.id,
+                (queued) =>
+                  queued.status === "queued" &&
+                  queued.steerWhenReadyRunId === run.id &&
+                  // The turn it was meant for was cut, so it waits for its own button.
+                  !(queued.queueHeld === true && queued.heldByRestart !== undefined),
               )
               .toSorted(
                 (left, right) =>

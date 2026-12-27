@@ -288,10 +288,15 @@ prompt. If the provider
 does not support it, send a message to continue instead. If the original request never reached
 the provider, Resume sends that request again.
 
+**Resume** also sends the messages that a restart held before they were sent. One that the agent may
+have received waits for its own **Send now**, and Resume isn't offered for it.
+
 Sending a new message also resumes a queue that you paused by stopping the agent, unless it steers a
 turn that is already running. A message that a restart holds stays held: your new message goes out, and
 the held one waits for its own button, so that the agent never gets it twice unasked. You can edit
-or remove held messages without starting them.
+or remove held messages without starting them. If a message was edited on another device since you
+last saw it, sending, removing or taking it back does nothing and says so; check the new text and try
+again. A thread can't be settled while one of your messages still waits in it.
 
 The pencil on a queued message opens it in the composer for editing. The original message
 stays in the queue until you save, and it is highlighted while you edit. The message's

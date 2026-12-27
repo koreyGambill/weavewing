@@ -5,6 +5,7 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
 import {
   deriveThreadQueueWorkflowState,
+  queuedMessageFailure,
   restartHoldText,
   takeBackBlockedReason,
 } from "@weave/client-runtime/state/thread-workflows";
@@ -86,6 +87,12 @@ export interface QueuedRunsControlHandle {
 }
 
 type ThreadQueueProjection = Parameters<typeof deriveThreadQueueWorkflowState>[0];
+
+function reportFailure(title: string, result: Parameters<typeof queuedMessageFailure>[0]) {
+  const description = queuedMessageFailure(result);
+  if (description !== null)
+    toastManager.add(stackedThreadToast({ type: "error", title, description }));
+}
 
 function queuedImageResources(projection: ThreadQueueProjection | undefined) {
   if (!projection) return [];
@@ -222,11 +229,13 @@ export function QueuedRunsControl({
       return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
+    const expectedMessageUpdatedAt = entry?.message?.updatedAt;
     if (workflow?.canSendNow) {
-      await resume({
+      const result = await resume({
         environmentId: props.environmentId,
-        input: { threadId: props.threadId, runId: queuedRunId },
+        input: { threadId: props.threadId, runId: queuedRunId, expectedMessageUpdatedAt },
       });
+      reportFailure("Message not sent", result);
     } else if (
       activeRun !== null &&
       projection !== undefined &&
@@ -242,10 +251,16 @@ export function QueuedRunsControl({
           }),
       }))
     ) {
-      await promote({
+      const result = await promote({
         environmentId: props.environmentId,
-        input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
+        input: {
+          threadId: props.threadId,
+          queuedRunId,
+          targetRunId: activeRun.id,
+          expectedMessageUpdatedAt,
+        },
       });
+      reportFailure("Message not sent", result);
     }
     steerInFlightRef.current = false;
     setBusyRunId(null);
@@ -290,11 +305,17 @@ export function QueuedRunsControl({
 
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
-    const messageId = queued.find(({ run }) => run.id === runId)?.run.userMessageId;
+    const entry = queued.find(({ run }) => run.id === runId);
+    const messageId = entry?.run.userMessageId;
     const result = await cancel({
       environmentId: props.environmentId,
-      input: { threadId: props.threadId, runId },
+      input: {
+        threadId: props.threadId,
+        runId,
+        expectedMessageUpdatedAt: entry?.message?.updatedAt,
+      },
     });
+    reportFailure("Message not removed", result);
     const removed = result?._tag === "Success";
     if (messageId !== undefined && removed)
       markAnswersUnsent(scopeThreadRef(props.environmentId, props.threadId), messageId);

@@ -6,6 +6,7 @@ import {
   formatComposerContextReference,
   toComposerContextId,
 } from "@weave/shared/composerContextReferences";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
@@ -18,6 +19,7 @@ const state = vi.hoisted(() => ({
   workflow: null as unknown,
   commands: [] as Array<unknown>,
   settled: undefined as Promise<void> | undefined,
+  failure: undefined as string | undefined,
 }));
 
 vi.mock(import("@weave/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -79,7 +81,9 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   useAtomCommand: (() => async (input: unknown) => {
     state.commands.push(input);
     await state.settled;
-    return { _tag: "Success" };
+    return state.failure === undefined
+      ? { _tag: "Success" }
+      : AsyncResult.failure(Cause.fail(new Error(state.failure)));
   }) as never,
 }));
 
@@ -95,6 +99,7 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@weave/client-runtime/state/thre
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
+import { ToastProvider } from "../ui/toast";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
@@ -102,6 +107,7 @@ function setup() {
   state.workflow = null;
   state.commands = [];
   state.settled = undefined;
+  state.failure = undefined;
 }
 
 const target = { environmentId: "environment:test", threadId: "thread:test" } as never;
@@ -478,6 +484,7 @@ it("does not re-render while assistant text streams into the thread", async () =
   expect(renders).toBeGreaterThan(settled);
 });
 
+const heldUpdatedAt = DateTime.makeUnsafe("2026-10-27T12:05:00.000Z");
 const heldByRestart = (reason: "not-sent" | "maybe-received", attachments: unknown[] = []) => ({
   isHeld: true,
   activeRun: null,
@@ -497,6 +504,7 @@ const heldByRestart = (reason: "not-sent" | "maybe-received", attachments: unkno
         createdBy: "user",
         creationSource: "web",
         createdAt: DateTime.makeUnsafe("2026-10-27T12:00:00.000Z"),
+        updatedAt: heldUpdatedAt,
       },
     },
   ],
@@ -513,8 +521,31 @@ it.each([
   await expect.element(page.getByText("Paused, not sent")).not.toBeInTheDocument();
   await page.getByRole("button", { name: "Send now" }).click();
   expect(state.commands).toEqual([
-    { environmentId: "environment:test", input: { threadId: "thread:test", runId: "run:held" } },
+    {
+      environmentId: "environment:test",
+      input: {
+        threadId: "thread:test",
+        runId: "run:held",
+        expectedMessageUpdatedAt: heldUpdatedAt,
+      },
+    },
   ]);
+});
+
+it("says why a message edited elsewhere was not taken back, and leaves the composer alone", async () => {
+  setup();
+  state.workflow = heldByRestart("not-sent");
+  state.failure = "This message was edited in the meantime.";
+  const restore = vi.fn();
+  await using _screen = await renderUi(
+    <ToastProvider>
+      <QueuedRunsControl {...baseProps} takeBack={{ blockedReason: null, target, restore }} />
+    </ToastProvider>,
+  );
+  await page.getByRole("button", { name: "Take back" }).click();
+  await expect.element(page.getByText(state.failure)).toBeVisible();
+  expect(state.commands).toMatchObject([{ input: { expectedMessageUpdatedAt: heldUpdatedAt } }]);
+  expect(restore).not.toHaveBeenCalled();
 });
 
 it("takes a held message back only into a free composer", async () => {

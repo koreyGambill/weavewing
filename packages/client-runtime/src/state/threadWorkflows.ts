@@ -4,8 +4,14 @@ import {
   type OrchestrationV2ProviderCapabilities,
 } from "@weave/contracts";
 import { copySorted } from "@weave/shared/Array";
+import { resumeReleases } from "@weave/shared/queuedRunOrder";
 
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "./runtime.ts";
 import { sendWaitsForProviderSwitch } from "./threadRequests.ts";
 
 type Projection = ThreadStructure;
@@ -45,6 +51,7 @@ export interface QueuedThreadRun {
 export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
+  /** Resume would let something out. A message that only its own Send now releases does not count. */
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
@@ -68,6 +75,13 @@ export function takeBackBlockedReason(input: {
   return input.attachments.length > 0
     ? "A message with files can be sent, edited or removed, but not taken back."
     : input.composerBlockedReason;
+}
+
+/** What to tell the user when the server refused to send or remove a waiting message; else null. */
+export function queuedMessageFailure(result: AtomCommandResult<unknown, unknown>): string | null {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
+  const error = squashAtomCommandFailure(result);
+  return error instanceof Error ? error.message : "Try again.";
 }
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
@@ -325,7 +339,7 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: projection.runs.some(resumeReleases),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&
