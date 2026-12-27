@@ -1001,6 +1001,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       .map((entry) => path.join(cwd, entry));
   });
 
+  /** Whether listing submodules, which is slow, can find any. */
+  const mayHaveSubmodules = (topLevel: string | undefined) =>
+    topLevel === undefined
+      ? Effect.succeed(true)
+      : fileSystem
+          .exists(path.join(topLevel, ".gitmodules"))
+          .pipe(Effect.orElseSucceed(() => true));
+
   // Git defaults and macOS writeout-only can leave empty refs after crashes; flush before publication.
   // Set fsync first: Git 2.36 ignores unknown batch without resetting the method.
   // Batch fully flushes refs and equals fsync on macOS HFS+/APFS and Windows NTFS/ReFS.
@@ -1862,12 +1870,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }).pipe(Effect.ensuring(cleanupTempIndex));
 
       // The tree records only each submodule's HEAD, so submodules keep their own ref.
-      const hasSubmodules =
-        topLevel === undefined ||
-        (yield* fileSystem
-          .exists(path.join(topLevel, ".gitmodules"))
-          .pipe(Effect.orElseSucceed(() => true)));
-      if (!hasSubmodules) return range;
+      if (!(yield* mayHaveSubmodules(topLevel))) return range;
       // A submodule that cannot be captured drops its ref, so restore leaves it alone.
       yield* listSubmodules(input.cwd).pipe(
         Effect.flatMap((submodules) =>
@@ -1913,6 +1916,28 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       resolveCheckpointCommit(input.cwd, input.checkpointRef).pipe(
         Effect.map((commit) => commit !== null),
       ),
+
+    copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* ({
+      cwd,
+      from,
+      to,
+    }) {
+      // Submodules first: only this folder's own ref says that a checkpoint is complete, so a copy
+      // that stops halfway counts as none. One set up since has no ref, and needs a new checkpoint.
+      const { topLevel } = yield* resolveCaptureRepository(cwd);
+      if (yield* mayHaveSubmodules(topLevel)) {
+        for (const submodule of yield* listSubmodules(cwd)) {
+          if (!(yield* checkpoints.copyCheckpointRef({ cwd: submodule, from, to }))) return false;
+        }
+      }
+      const copied = yield* execute({
+        operation: "GitVcsDriver.checkpoints.copyCheckpointRef",
+        cwd,
+        args: [...durableWrite, "update-ref", to, `${from}^{commit}`],
+        allowNonZeroExit: true,
+      });
+      return copied.exitCode === 0;
+    }),
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
