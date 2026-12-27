@@ -66,6 +66,7 @@ import type { ThreadRunSummary } from "@weave/client-runtime/state/shell";
 import {
   cutShortRunLabel,
   type FinishedRunTimes,
+  sameFinishedRunTimes,
 } from "@weave/client-runtime/state/thread-execution";
 import type { ToolCallVisibility } from "@weave/contracts/settings";
 import { resolveWeaveMcpToolDefinition } from "@weave/shared/weaveMcpToolPresentation";
@@ -3041,6 +3042,7 @@ function replaceStreamingMessageRows(
   const {
     timelineEntries: previousEntries,
     latestRun: previousRun,
+    runTimes: previousRunTimes,
     turnDiffSummaries: previousCheckpoints,
     expandedRunIds: previousExpandedRuns,
     expandedAttemptIds: previousExpandedAttempts,
@@ -3053,6 +3055,7 @@ function replaceStreamingMessageRows(
   const {
     timelineEntries,
     latestRun,
+    runTimes,
     turnDiffSummaries,
     expandedRunIds,
     expandedAttemptIds,
@@ -3067,6 +3070,7 @@ function replaceStreamingMessageRows(
     timelineEntries.length !== previousEntries.length ||
     !shallow(previousContext, context) ||
     !shallow(previousRun, latestRun) ||
+    !sameFinishedRunTimes(previousRunTimes, runTimes) ||
     !shallow(previousExpandedRuns, expandedRunIds) ||
     !shallow(previousExpandedAttempts, expandedAttemptIds) ||
     !shallow(previousExpandedGroups, expandedWorkGroupIds) ||

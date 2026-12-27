@@ -220,6 +220,21 @@ export function finishedRunTimes(runs: ReadonlyArray<TimedRun>): FinishedRunTime
   return times;
 }
 
+/** Whether two maps say the same, as after a run update that finishes no run. */
+export function sameFinishedRunTimes(
+  left: FinishedRunTimes | undefined,
+  right: FinishedRunTimes | undefined,
+): boolean {
+  if (left === right) return true;
+  if (left === undefined || right === undefined || left.size !== right.size) return false;
+  for (const [runId, times] of left) {
+    const other = right.get(runId);
+    if (times.startedAt !== other?.startedAt || times.completedAt !== other.completedAt)
+      return false;
+  }
+  return true;
+}
+
 function presentedUsageLimitRun(
   projection: ThreadStructure,
 ): OrchestrationV2ClientThreadProjection["runs"][number] | null {

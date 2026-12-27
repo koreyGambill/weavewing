@@ -6,6 +6,7 @@ import type { ThreadRunSummary } from "@weave/client-runtime/state/models";
 import {
   cutShortRunLabel,
   type FinishedRunTimes,
+  sameFinishedRunTimes,
 } from "@weave/client-runtime/state/thread-execution";
 import { linkRequestTargetName } from "@weave/client-runtime/link-request";
 import {
@@ -1733,7 +1734,7 @@ function presentationRestart(
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.trackedAnswers !== display.trackedAnswers ||
-    previous.display.runTimes !== display.runTimes ||
+    !sameFinishedRunTimes(previous.display.runTimes, display.runTimes) ||
     previous.display.inlineAnswerPassages !== display.inlineAnswerPassages ||
     !setsEqual(
       previous.display.questionCardIds ?? NO_QUESTION_CARD_IDS,

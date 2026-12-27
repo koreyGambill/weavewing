@@ -43,6 +43,7 @@ import {
   type MessagesTimelineRow,
   workEntryDisplayLabel,
 } from "./MessagesTimeline.logic";
+import { finishedRunTimes } from "@weave/client-runtime/state/thread-execution";
 import { workEntryIconPresentation } from "@weave/client-runtime/work-log/presentation";
 
 describe("resolveAssistantMessageCopyState", () => {
@@ -4514,6 +4515,35 @@ describe("streaming v2 row projection", () => {
         expect(next.rows[index]).toBe(row);
       }
     }
+  });
+
+  it("keeps the built rows through a run update that finishes no turn, and times one that does", () => {
+    const { input, historyRunId, runId } = fixture("Partial");
+    const at = (second: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 4, 0, 0, second));
+    const runs = (historyEnd: number | null) => [
+      {
+        id: historyRunId,
+        startedAt: at(0),
+        completedAt: historyEnd === null ? null : at(historyEnd),
+      },
+      { id: runId, startedAt: at(5), completedAt: null },
+    ];
+    const update = (
+      historyEnd: number | null,
+      previous?: ReturnType<typeof deriveMessagesTimelineRowsWithState>,
+    ) =>
+      deriveMessagesTimelineRowsWithState(
+        { ...input, runTimes: finishedRunTimes(runs(historyEnd)) },
+        previous,
+      );
+    const label = (rows: MessagesTimelineRow[]) =>
+      rows.find((row) => row.kind === "turn-fold")?.label;
+
+    const unfinished = update(null);
+    const finished = update(42, unfinished);
+    expect(label(finished.rows)).toBe("Worked for 42s");
+    expect(label(unfinished.rows)).not.toBe("Worked for 42s");
+    expect(update(42, finished).rows).toBe(finished.rows);
   });
 
   it("marks a text part once the next text of its turn starts streaming", () => {

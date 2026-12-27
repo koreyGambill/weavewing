@@ -18,6 +18,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@weave/contracts";
 import { deriveThreadCheckpointSummaries } from "@weave/client-runtime/state/thread-checkpoints";
+import { finishedRunTimes } from "@weave/client-runtime/state/thread-execution";
 import { summarizeToolGroup } from "@weave/client-runtime/work-log/presentation";
 import { getReviewSectionIdForCheckpoint } from "../features/review/reviewModel";
 import * as DateTime from "effect/DateTime";
@@ -1503,6 +1504,53 @@ describe("buildThreadFeed", () => {
       "message-middle",
       "message-assistant",
     ]);
+  });
+
+  it("keeps earlier rows through a run update that finishes no turn, and times one that does", () => {
+    const nextRunId = RunId.make("run-next");
+    const nextPrompt = {
+      ...userMessage(),
+      id: TurnItemId.make("item-user-next"),
+      messageId: MessageId.make("message-user-next"),
+      runId: nextRunId,
+    };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      projected(assistantMessage(), 2),
+      projected(nextPrompt, 3),
+    ]);
+    const cache = createThreadFeedCache();
+    const present = (completedAt: string | null) =>
+      deriveThreadFeedPresentation(
+        feed,
+        { runId: nextRunId, status: "running", startedAt: null, completedAt: null },
+        new Set(),
+        undefined,
+        undefined,
+        undefined,
+        cache,
+        {
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+          runTimes: finishedRunTimes([
+            {
+              id: runId,
+              startedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+              completedAt: completedAt === null ? null : DateTime.makeUnsafe(completedAt),
+            },
+          ]),
+        },
+      ).find((entry) => entry.type === "run-fold");
+
+    expect(present(null)).not.toMatchObject({ label: "Worked for 42s" });
+    const finished = present("2026-06-20T00:00:43.000Z");
+    expect(finished).toMatchObject({ label: "Worked for 42s" });
+    // Fold rows are cached on their own, so what was kept shows in where a rebuild may start.
+    const [firstTurn] = cache.presentation!.restarts;
+    expect(present("2026-06-20T00:00:43.000Z")).toBe(finished);
+    expect(cache.presentation!.restarts).toHaveLength(2);
+    expect(cache.presentation!.restarts[0]).toBe(firstTurn);
   });
 
   it("keeps trailing consecutive assistant messages visible when a response has no tool calls", () => {
