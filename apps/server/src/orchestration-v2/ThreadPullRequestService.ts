@@ -4,6 +4,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
   type PullRequestSummary,
+  type RunId,
   type ThreadId,
   type ThreadLinkedPullRequest,
 } from "@weave/contracts";
@@ -106,6 +107,7 @@ export function projectWorkspaceMatchesSnapshot(
 }
 
 const BACKFILL_ATTEMPTS = 5;
+const REMEMBERED_ENDED_RUNS = 1_000;
 
 interface RefreshRequest {
   readonly threadId: ThreadId | null;
@@ -375,6 +377,13 @@ export const make = Effect.gen(function* () {
                   ...(replacement === undefined ? {} : { linkedPullRequest: replacement }),
                 });
                 pendingBackfill.delete(thread.id);
+                // A helper can share its parent's folder and branch, and the parent's run may be over.
+                if (
+                  thread.lineage.relationshipToParent === "subagent" &&
+                  thread.lineage.parentThreadId !== null
+                ) {
+                  yield* enqueueThread(thread.lineage.parentThreadId, false);
+                }
               }).pipe(
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
@@ -423,7 +432,8 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const enqueueThread = (threadId: ThreadId, refresh: boolean) =>
+  // Annotated because `synchronize`, which the worker runs, calls it too.
+  const enqueueThread = (threadId: ThreadId, refresh: boolean): Effect.Effect<void> =>
     Effect.suspend(() => {
       const queued = queuedThreadRequests.get(threadId);
       if (queued !== undefined) {
@@ -454,6 +464,10 @@ export const make = Effect.gen(function* () {
   const processEvent = (event: OrchestrationV2DomainEvent) =>
     Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
 
+  // An ended run is saved again whenever a helper's report is noted on it; only its end can bring
+  // a new pull request.
+  const endedRuns = new Set<RunId>();
+
   const refreshForEvent = (event: OrchestrationV2DomainEvent) => {
     switch (event.type) {
       case "thread.created":
@@ -463,17 +477,26 @@ export const make = Effect.gen(function* () {
       case "thread.unsettled":
       case "checkpoint.captured":
         return enqueueThread(event.threadId, true);
-      case "run.updated":
-        if (event.payload.checkpointPending === true) break;
-        if (
-          event.payload.status === "completed" ||
-          event.payload.status === "failed" ||
-          event.payload.status === "cancelled" ||
-          event.payload.status === "interrupted"
-        ) {
-          return enqueueThread(event.threadId, true);
+      case "run.updated": {
+        const { id, status, checkpointPending } = event.payload;
+        const ended =
+          checkpointPending !== true &&
+          (status === "completed" ||
+            status === "failed" ||
+            status === "cancelled" ||
+            status === "interrupted");
+        if (!ended) {
+          endedRuns.delete(id);
+          break;
         }
-        break;
+        if (endedRuns.has(id)) break;
+        endedRuns.add(id);
+        const [oldest] = endedRuns;
+        if (endedRuns.size > REMEMBERED_ENDED_RUNS && oldest !== undefined) {
+          endedRuns.delete(oldest);
+        }
+        return enqueueThread(event.threadId, true);
+      }
     }
     return Effect.void;
   };
