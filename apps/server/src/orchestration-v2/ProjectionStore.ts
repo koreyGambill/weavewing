@@ -6001,6 +6001,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const javascriptTrimWhitespace =
       " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
+    /** The condition of migration 157's index. Changing either one alone makes this query fail. */
+    const STARTS_WITH_SLASH = sql.literal(`role = 'user' AND CASE WHEN json_valid(payload_json)
+      THEN substr(ltrim(json_extract(payload_json, '$.text'), char(${Array.from(
+        javascriptTrimWhitespace,
+        (character) => character.charCodeAt(0),
+      )
+        .toSorted((left, right) => left - right)
+        .join(", ")})), 1, 1) = '/'
+      ELSE 0 END`);
+
     // A fork inherits its source's history before it has messages of its own, unless its portable
     // handoff names none of that history that can still be read.
     const inheritsForkConversation = Effect.fn("ProjectionStore.inheritsForkConversation")(
@@ -6114,12 +6124,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ...(unsentSource?.inputMessageIds ?? []),
             ];
             const messages = yield* sql<PayloadRow>`
-              SELECT payload_json FROM orchestration_v2_projection_messages
-              WHERE thread_id = ${threadId} AND (
-                message_id IN ${sql.in(messageIds)}
-                OR (role = 'user' AND lower(trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace})) = '/compact')
-                -- Earlier /goal turns defer context too; parseGoalCommand narrows this prefix match.
-                OR (role = 'user' AND trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace}) GLOB '/goal*')
+              SELECT payload_json FROM orchestration_v2_projection_messages WHERE rowid IN (
+                SELECT rowid FROM orchestration_v2_projection_messages
+                WHERE +thread_id = ${threadId} AND message_id IN ${sql.in(messageIds)}
+                UNION ALL
+                SELECT rowid FROM orchestration_v2_projection_messages
+                  INDEXED BY orchestration_v2_projection_messages_slash_idx
+                WHERE thread_id = ${threadId} AND ${STARTS_WITH_SLASH}
+                  AND (lower(trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace})) = '/compact'
+                    -- Earlier /goal turns defer context too; parseGoalCommand narrows this prefix match.
+                    OR trim(json_extract(payload_json, '$.text'), ${javascriptTrimWhitespace}) GLOB '/goal*')
               ) ORDER BY created_at ASC, message_id ASC
             `.pipe(Effect.flatMap(decodeRows(decodeMessagePayload, threadId)));
             const conversation = yield* sql<{ present: number }>`
@@ -10263,10 +10277,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return { providerThreadsByThreadId, pendingTurnItemsByThreadId };
     });
 
+    /** The condition of migration 158's index; without the exact match the sweep reads every thread. */
+    const UNSETTLED_THREAD =
+      sql.literal(`t.deleted_at IS NULL AND CASE WHEN json_valid(t.payload_json)
+      THEN json_extract(t.payload_json, '$.archivedAt') IS NULL
+        AND json_extract(t.payload_json, '$.settledOverride') IS NULL
+      ELSE 1 END`);
+
+    // The sweep runs every minute, so each unreadable thread is named once while the server runs.
+    const loggedUnreadableThreads = new Set<string>();
+    const logUnreadableThreads = sql<{ readonly thread_id: string }>`
+      SELECT t.thread_id FROM orchestration_v2_projection_threads t
+      WHERE json_valid(t.payload_json) = 0 AND ${UNSETTLED_THREAD}
+    `.pipe(
+      Effect.flatMap((rows) => {
+        const threadIds = rows
+          .map((row) => row.thread_id)
+          .filter((id) => !loggedUnreadableThreads.has(id));
+        for (const id of threadIds) loggedUnreadableThreads.add(id);
+        return threadIds.length === 0
+          ? Effect.void
+          : Effect.logWarning("Threads with an unreadable record cannot settle on their own").pipe(
+              Effect.annotateLogs({ threadIds }),
+            );
+      }),
+    );
+
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
+            if (threadId === undefined) yield* logUnreadableThreads;
             const rows = yield* sql<SettlementThreadRow>`
             SELECT t.thread_id, t.payload_json,
               r.run_id AS latest_run_id,
@@ -10299,9 +10340,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ORDER BY latest.ordinal DESC, latest.run_id DESC
               LIMIT 1
             )
-            WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
-              AND json_extract(t.payload_json, '$.archivedAt') IS NULL
-              AND json_extract(t.payload_json, '$.settledOverride') IS NULL
+            WHERE json_valid(t.payload_json) = 1 AND ${UNSETTLED_THREAD}${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (

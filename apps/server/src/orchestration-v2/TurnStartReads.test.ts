@@ -23,6 +23,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -1070,5 +1071,157 @@ it.effect(
           MessageId.make("message:stopped"),
         );
       }
+    }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect(
+  "finds the user's earlier commands through their index, as reading every message did",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const instanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId, model: "test" };
+      const runId = RunId.make("run:commands");
+      const [threadId, otherId] = [ThreadId.make("commands"), ThreadId.make("commands:other")];
+      for (const id of [threadId, otherId])
+        yield* store.apply({
+          id: EventId.make(`event:${id}`),
+          type: "thread.created",
+          threadId: id,
+          occurredAt: now,
+          payload: {
+            id,
+            projectId: ProjectId.make("project:commands"),
+            title: "Commands",
+            providerInstanceId: instanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+      let sent = 0;
+      const put = (
+        id: string,
+        text: string,
+        role: "user" | "assistant" = "user",
+        thread = threadId,
+      ) =>
+        Effect.suspend(() =>
+          store.apply({
+            id: EventId.make(`event:${id}:${(sent += 1)}`),
+            type: "message.updated",
+            threadId: thread,
+            occurredAt: now,
+            payload: {
+              id: MessageId.make(id),
+              threadId: thread,
+              runId: null,
+              nodeId: null,
+              createdBy: role === "user" ? "user" : "agent",
+              creationSource: "web",
+              role,
+              text,
+              attachments: [],
+              streaming: false,
+              createdAt: DateTime.add(now, { seconds: sent }),
+              updatedAt: now,
+            },
+          }),
+        );
+      const commands = {
+        compact: "/compact",
+        "compact in capitals": "/COMPACT",
+        "compact between spaces": "  \n\t/Compact \r\n",
+        "compact between other spaces": "\u3000\u00a0/compact\ufeff\u2028",
+        goal: "/goal",
+        "goal with words": "/goal ship the new shop",
+        "goal after spaces": "\n  /goal pause",
+        "goal over lines": "/goal\nship it",
+      };
+      const others = {
+        "compact with words": "/compact now",
+        "compact in the middle": "Please run /compact before you go on",
+        "goal in the middle": "The word /goal is in here",
+        "goal in capitals": "/GOAL ship it",
+        "after a zero-width space": "\u200b/compact",
+        "another command": "/review",
+        "a path": "/home/user/goal",
+        ordinary: "Go on",
+        nothing: "",
+      };
+      for (const [id, text] of Object.entries({ ...commands, ...others })) yield* put(id, text);
+      yield* put("the agent's", "/compact", "assistant");
+      yield* put("another thread's", "/compact", "user", otherId);
+      for (let index = 0; index < 40; index += 1) yield* put(`filler ${index}`, "Go on");
+
+      const whitespace =
+        " \t\n\r\v\f\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+      /** The search as it was before the index. */
+      const readingEveryMessage = sql<{ readonly id: string }>`
+      SELECT message_id AS id FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${threadId} AND (
+        (role = 'user' AND lower(trim(json_extract(payload_json, '$.text'), ${whitespace})) = '/compact')
+        OR (role = 'user' AND trim(json_extract(payload_json, '$.text'), ${whitespace}) GLOB '/goal*')
+      ) ORDER BY created_at ASC, message_id ASC`.pipe(
+        Effect.map((rows) => rows.map((row) => row.id)),
+      );
+      const statements: string[] = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const attribute = span.attribute.bind(span);
+          span.attribute = (key, value) => {
+            if (key === "db.query.text") statements.push(String(value));
+            attribute(key, value);
+          };
+          return span;
+        },
+      });
+      const found = store.getTurnStartContext(threadId, runId).pipe(
+        Effect.withTracer(tracer),
+        Effect.map(({ messages }) => messages.map((message) => String(message.id))),
+      );
+      assert.deepEqual(yield* found, Object.keys(commands));
+      assert.deepEqual(yield* found, yield* readingEveryMessage);
+
+      // An edit moves a message in or out, and a deleted one is gone.
+      yield* put("goal", "Never mind");
+      yield* put("ordinary", " /compact");
+      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE message_id = 'compact'`;
+      const changed = yield* found;
+      assert.deepEqual(changed, yield* readingEveryMessage);
+      assert.include(changed, "ordinary");
+      assert.notInclude(changed, "goal");
+      assert.notInclude(changed, "compact");
+
+      // Reads the commands from their index and the rest by key, never the thread's other messages.
+      const query = statements.find((statement) => statement.includes("'/goal*'"));
+      assert.isDefined(query);
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${query}`,
+      )).map((row) => row.detail);
+      const reads = plan.filter((step) => step.includes("orchestration_v2_projection_messages"));
+      assert.lengthOf(reads, 3);
+      for (const step of reads)
+        assert.match(
+          step,
+          /slash_idx \(thread_id=\?\)|INTEGER PRIMARY KEY|autoindex\w* \(message_id=\?\)/,
+        );
     }).pipe(Effect.provide(layerDatabase)),
 );
