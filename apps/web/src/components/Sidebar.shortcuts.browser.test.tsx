@@ -1,20 +1,30 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { RuntimeRequestId } from "@weave/contracts";
+import {
+  RuntimeRequestId,
+  type ThreadId,
+  type ThreadWorkspace,
+  WS_METHODS,
+} from "@weave/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@weave/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // The thread route loads ChatView lazily; its first transform would eat the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import { useToolSidebarStore } from "~/toolSidebarStore";
 import {
   ENVIRONMENT_ID,
+  answerRpc,
+  emitThreadShell,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -95,6 +105,90 @@ it("steps through the threads that need the user in list order, and says when no
   }
 });
 
+it("lands on the next thread's first question, and leaves the message box to a user who types", async () => {
+  const asking = (name: string): FakeThread => ({
+    ...threadWithHistory(name, 1),
+    shell: {
+      waitingCounts: { question: 1, task: 0 },
+      waiting: [{ kind: "question", ref: "Q1", key: "Q1", title: `Ship ${name}?`, state: "open" }],
+    },
+  });
+  const threads = [threadWithHistory("quiet", 1), asking("alpha"), asking("beta")];
+  using _environment = installFakeEnvironment(threads);
+  using _workspace = answerRpc(WS_METHODS.threadWorkspaceGet, (input: { threadId: ThreadId }) =>
+    Effect.succeed({
+      threadId: input.threadId,
+      revision: 1,
+      items: [],
+      artifacts: [],
+      summaryNotes: "",
+      childPreamble: "",
+      updatedAt: null,
+      questions: [
+        {
+          id: "Q1",
+          prompt: `Ship ${input.threadId}?`,
+          options: [
+            { id: "yes", label: "Yes", description: "" },
+            { id: "no", label: "No", description: "" },
+          ],
+          recommendedOptionIds: [],
+          multiSelect: false,
+          state: "open",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          closedAt: null,
+          answer: null,
+          answeredBy: null,
+          replacedBy: null,
+        },
+      ],
+    } satisfies ThreadWorkspace),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  // F8 opens the side panel, which would cover the next test's page.
+  using _panel = {
+    [Symbol.dispose]: () => useToolSidebarStore.setState(useToolSidebarStore.getInitialState()),
+  };
+  await page.viewport(1600, 900);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/quiet`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  const thread = () => router.history.location.pathname.split("/").at(-1);
+  const box = page.getByTestId("composer-editor");
+  await expect.element(box).toBeVisible();
+  await expect.element(page.getByText("Thread alpha").first()).toBeVisible();
+
+  // Once with the panel closed, once with it open on the other thread.
+  for (const _step of [1, 2]) {
+    const before = thread();
+    await userEvent.keyboard("{F8}");
+    await vi.waitFor(() => expect(thread()).not.toBe(before));
+    await expect.element(panel.getByText(`Ship ${thread()}?`).first()).toBeVisible();
+    await expect.element(panel.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
+  }
+
+  await userEvent.click(box);
+  await userEvent.keyboard("Half a thought");
+  const before = thread();
+  await userEvent.keyboard("{F8}");
+  await vi.waitFor(() => expect(thread()).not.toBe(before));
+  await expect.element(panel.getByText(`Ship ${thread()}?`).first()).toBeVisible();
+  await expect.element(panel.getByRole("radio", { name: /^Yes/ })).toBeVisible();
+  expect(panel.element().contains(document.activeElement)).toBe(false);
+
+  // With the other thread answered there is nowhere to step, and this one's question takes over.
+  await userEvent.click(panel.getByRole("button", { name: /^Q1 Ship/ }));
+  await expect.element(panel.getByRole("radio", { name: /^Yes/ })).not.toBeInTheDocument();
+  await emitThreadShell({ ...threads.find(({ id }) => id === before)!, shell: {} });
+  await userEvent.keyboard("{F8}");
+  await expect.element(page.getByText("Only this thread needs you")).toBeVisible();
+  await expect.element(panel.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
+});
+
 it("stays put and says so when no thread needs the user", async () => {
   using _environment = installFakeEnvironment([threadWithHistory("quiet", 1)]);
   __setClientSettingsForTests({
@@ -132,6 +226,8 @@ it("leaves thread shortcuts and their hints to the preview when their rules excl
 
   const previewChrome = document.createElement("div");
   previewChrome.dataset.previewPanelMode = "browser";
+  // Above the app, whose sidebar would otherwise cover it.
+  previewChrome.style.cssText = "position: fixed; top: 0; left: 50%; z-index: 1000";
   previewChrome.innerHTML = '<button type="button">Reload</button>';
   document.body.append(previewChrome);
   using _chrome = { [Symbol.dispose]: () => previewChrome.remove() };

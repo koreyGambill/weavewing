@@ -44,6 +44,16 @@ export function useQuestionsInComposer(
   return threadQuestionsInComposer(useComposerArtifactAnswers(threadRef), threadRef?.threadId);
 }
 
+/** Whether the keyboard is in a message box that holds text. */
+export function isTypingMessage(): boolean {
+  const field = document.activeElement;
+  return (
+    field?.closest('[data-chat-composer-stack="true"]') != null &&
+    field.matches('[contenteditable="true"]') &&
+    field.textContent.trim() !== ""
+  );
+}
+
 /** Whether the thread's composer holds an answer or discussion: of `questionId`, or of any question. */
 export function composerHoldsQuestionResponse(threadRef: ScopedThreadRef, questionId?: string) {
   const draft = useComposerDraftStore.getState().getComposerDraft(threadRef);

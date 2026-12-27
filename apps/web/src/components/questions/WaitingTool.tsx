@@ -180,12 +180,12 @@ function selectWaitingTab(tab: WaitingTab) {
 const setShowSnoozed = (showSnoozed: boolean) =>
   useWaitingToolStore.setState({ showSnoozed, openKey: null, openChoice: null });
 
-const toggleRow = (key: string) =>
-  useWaitingToolStore.setState((state) => ({
-    openKey: state.openKey === key ? null : key,
+const toggleRow = (key: string, open: boolean) =>
+  useWaitingToolStore.setState({
+    openKey: open ? null : key,
     openChoice: null,
     focusThreadKey: null,
-  }));
+  });
 
 /** Hands an open question's 1–9 and N keys to its card, which holds the full question. */
 type DetailKeys = (key: string) => boolean;
@@ -329,6 +329,18 @@ export function WaitingTool({
       requestAnimationFrame(() => showRow(next));
     },
   );
+  const cardTakesFocus = useWaitingToolStore((state) => state.focusCardKey !== null);
+  // oxlint-disable-next-line weave/no-unreasoned-state-sync -- a card that loads late must not take the keyboard from a user who has gone on to type or click elsewhere
+  useEffect(() => {
+    if (!cardTakesFocus) return;
+    const cancel = () => useWaitingToolStore.setState({ focusCardKey: null });
+    document.addEventListener("keydown", cancel, true);
+    document.addEventListener("pointerdown", cancel, true);
+    return () => {
+      document.removeEventListener("keydown", cancel, true);
+      document.removeEventListener("pointerdown", cancel, true);
+    };
+  }, [cardTakesFocus]);
   const focusComposerKey = useWaitingToolStore((state) => state.focusComposerKey);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- the answer's composer takes the keyboard only once its own thread is on screen, so an early Enter never sends another thread's draft
   useEffect(() => {
@@ -825,7 +837,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
       data-waiting-row={row.key}
       aria-expanded={open}
       aria-label={`${row.ref}${row.groupChoices ? ` (${row.groupChoices})` : ""} ${row.title}, in ${row.threadTitle}${turnLabel === null ? "" : `, ${turnLabel.toLowerCase()}`}${row.blocksThread ? ", blocks its thread" : ""}`}
-      onClick={() => toggleRow(row.key)}
+      onClick={() => toggleRow(row.key, open)}
       className={cn(
         "flex w-full min-w-0 flex-col gap-0.5 px-3 py-2 text-left text-sm outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
         open && "bg-accent/40",
@@ -939,9 +951,17 @@ function WaitingRowDetail({
 }
 
 /** Gives an opened card's first option or note the keyboard, when its row was opened to be answered. */
-function FocusCardOnOpen({ rowKey }: { readonly rowKey: string }) {
+function FocusCardOnOpen({
+  rowKey,
+  threadKey,
+}: {
+  readonly rowKey: string;
+  readonly threadKey: string;
+}) {
   const anchor = useRef<HTMLSpanElement>(null);
-  const wanted = useWaitingToolStore((state) => state.focusCardKey === rowKey);
+  const wanted = useWaitingToolStore(
+    (state) => state.focusCardKey === rowKey || state.focusCardKey === threadKey,
+  );
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- moves keyboard focus into the card after the commit that loads it
   useLayoutEffect(() => {
     const card = anchor.current?.parentElement;
@@ -1014,7 +1034,7 @@ function WorkspaceRowDetail({
   const frame = (children: ReactNode) => (
     <div className="bg-accent/20 px-3 pt-1 pb-3" data-waiting-detail={row.key}>
       {children}
-      {workspace == null ? null : <FocusCardOnOpen rowKey={row.key} />}
+      {workspace == null ? null : <FocusCardOnOpen rowKey={row.key} threadKey={row.threadKey} />}
     </div>
   );
   const questionSummary =

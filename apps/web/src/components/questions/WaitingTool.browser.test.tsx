@@ -46,7 +46,7 @@ import { UnsentAnswersFooter } from "./UnsentAnswersFooter";
 import { WaitingTool } from "./WaitingTool";
 import { resolveThreadRouteRef } from "../../threadRoutes";
 import { turnAgeKey } from "../../state/userTurnAges.logic";
-import { focusWaitingThread, useWaitingToolStore } from "./waitingToolState";
+import { focusOpenQuestionCard, focusWaitingThread, useWaitingToolStore } from "./waitingToolState";
 import type { WaitingToolLists, WaitingToolRow } from "./waitingTool.logic";
 
 const rowRender = vi.hoisted(() => vi.fn());
@@ -554,6 +554,32 @@ it("moves on to another thread's question once the open one's answer is sent", a
   await send(here, "Q1");
   await vi.waitFor(() => expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /));
   await expect.element(screen.getByRole("radio", { name: /^Yes/ })).toHaveFocus();
+});
+
+it.each([
+  ["takes the keyboard once its question has loaded", false],
+  ["leaves the keyboard alone when the user has gone on meanwhile", true],
+])("a card opened to be answered %s", async (_name, goesOn) => {
+  setup();
+  const loaded = workspaces.get(here.threadId);
+  workspaces.delete(here.threadId);
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  const openKey = "env-1:thread-a:questions:Q1";
+  await act(() => {
+    focusWaitingThread(here, here);
+    focusOpenQuestionCard(here);
+  });
+  await expect.element(screen.getByText("Loading…")).toBeVisible();
+  if (goesOn) await userEvent.keyboard("x");
+  workspaces.set(here.threadId, loaded);
+  await act(() => useWaitingToolStore.setState({ openKey: null, focusThreadKey: null }));
+  await act(() => useWaitingToolStore.setState({ openKey }));
+  const option = screen.getByRole("radio", { name: /^Yes/ });
+  await expect.element(option).toBeVisible();
+  expect(document.activeElement === option.element()).toBe(!goesOn);
 });
 
 it("counts the answers not sent in every listed thread and steps through them, sending nothing", async () => {

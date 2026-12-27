@@ -98,7 +98,7 @@ interface WaitingToolState {
   } | null;
   /** A thread whose first question opens once the list has it, from an indicator elsewhere. */
   readonly focusThreadKey: string | null;
-  /** The row whose card takes the keyboard once its content is there. */
+  /** The row, or the thread's open row, whose card takes the keyboard once its content is there. */
   readonly focusCardKey: string | null;
   /** The thread whose message box takes the keyboard once it is on screen, to send an answer. */
   readonly focusComposerKey: string | null;
@@ -161,6 +161,11 @@ export function focusWaitingThread(
     focusThreadKey:
       target.tab === "questions" && row?.questionId === undefined ? scopedThreadKey(thread) : null,
   });
+}
+
+/** Gives the card that opens for `thread` the keyboard, until the user presses or clicks elsewhere. */
+export function focusOpenQuestionCard(thread: ScopedThreadRef) {
+  useWaitingToolStore.setState({ focusCardKey: scopedThreadKey(thread) });
 }
 
 /** Whether anything waits on the user in `lists`, whichever tab shows it. */
