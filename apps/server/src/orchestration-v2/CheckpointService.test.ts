@@ -355,7 +355,10 @@ it.each([
   assert.strictEqual(CheckpointService.skippedBaselineOrdinal(runs, ordinal), expected);
 });
 
-it.effect("takes a new checkpoint when copying the last one fails", () =>
+it.effect.each([
+  { copy: "has no copy to use", fails: false, checkpoints: 1 },
+  { copy: "cannot take a failed copy back", fails: true, checkpoints: 0 },
+])("takes $checkpoints new checkpoints when it $copy", ({ fails, checkpoints: expected }) =>
   Effect.gen(function* () {
     const captured: string[] = [];
     const failed = new VcsProcessTimeoutError({
@@ -372,7 +375,7 @@ it.effect("takes a new checkpoint when copying the last one fails", () =>
           Layer.mock(CheckpointStore.CheckpointStore)({
             isGitRepository: () => Effect.succeed(true),
             hasCheckpointRef: () => Effect.succeed(false),
-            copyCheckpointRef: () => Effect.fail(failed),
+            copyCheckpointRef: () => (fails ? Effect.fail(failed) : Effect.succeed(false)),
             captureCheckpoint: ({ checkpointRef }) =>
               Effect.sync(() => {
                 captured.push(checkpointRef);
@@ -385,7 +388,7 @@ it.effect("takes a new checkpoint when copying the last one fails", () =>
     );
     yield* Effect.gen(function* () {
       const checkpoints = yield* CheckpointService.CheckpointServiceV2;
-      yield* checkpoints.captureBaseline({
+      const baseline = checkpoints.captureBaseline({
         scope: {
           id: CheckpointScopeId.make("checkpoint-scope:copy-fails"),
           threadId: ThreadId.make("thread:copy-fails"),
@@ -402,8 +405,9 @@ it.effect("takes a new checkpoint when copying the last one fails", () =>
         ordinalWithinScope: 2,
         reuseOrdinalWithinScope: 1,
       });
+      assert.strictEqual((yield* Effect.exit(baseline))._tag, fails ? "Failure" : "Success");
     }).pipe(Effect.provide(layerTest));
-    assert.lengthOf(captured, 1);
+    assert.lengthOf(captured, expected);
   }),
 );
 

@@ -374,16 +374,16 @@ export const layer: Layer.Layer<
           }
           if (
             input.reuseOrdinalWithinScope !== undefined &&
-            (yield* checkpointStore
-              .copyCheckpointRef({
-                cwd: input.scope.cwd,
-                from: yield* checkpointRefFor({
-                  scopeId: input.scope.id,
-                  ordinalWithinScope: input.reuseOrdinalWithinScope,
-                }),
-                to: checkpointRef,
-              })
-              .pipe(Effect.orElseSucceed(() => false)))
+            // Failing leaves part of the old checkpoint under this name: no checkpoint is then better
+            // than a new one whose undo could restore old files.
+            (yield* checkpointStore.copyCheckpointRef({
+              cwd: input.scope.cwd,
+              from: yield* checkpointRefFor({
+                scopeId: input.scope.id,
+                ordinalWithinScope: input.reuseOrdinalWithinScope,
+              }),
+              to: checkpointRef,
+            }))
           )
             return;
 

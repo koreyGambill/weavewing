@@ -150,19 +150,35 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
       const later = checkpointRefForThreadTurn(ThreadId.make("copy"), 4);
       const lib = NodePath.join(tmp, "lib");
       expect(yield* checkpointStore.copyCheckpointRef({ cwd: tmp, from, to: later })).toBe(false);
-      expect(yield* checkpointStore.hasCheckpointRef({ cwd: lib, checkpointRef: later })).toBe(
+      for (const cwd of [tmp, lib])
+        expect(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef: later })).toBe(false);
+
+      // The new checkpoint taken instead cannot list the submodules. Undo then leaves them alone.
+      yield* writeTextFile(NodePath.join(lib, "README.md"), "edited since\n");
+      const modules = NodePath.join(tmp, ".gitmodules");
+      const fileSystem = yield* FileSystem.FileSystem;
+      const listed = yield* fileSystem.readFileString(modules);
+      yield* writeTextFile(modules, "");
+      yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: later });
+      yield* writeTextFile(modules, listed);
+      expect(yield* checkpointStore.hasCheckpointRef({ cwd: tmp, checkpointRef: later })).toBe(
         true,
       );
-      expect(yield* checkpointStore.hasCheckpointRef({ cwd: tmp, checkpointRef: later })).toBe(
-        false,
+      yield* checkpointStore.restoreCheckpoint({ cwd: tmp, checkpointRef: later });
+      expect(yield* fileSystem.readFileString(NodePath.join(lib, "README.md"))).toBe(
+        "edited since\n",
       );
-      // The new checkpoint taken instead replaces what the copy left in the first submodule.
-      yield* writeTextFile(NodePath.join(lib, "README.md"), "edited since\n");
-      yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: later });
-      for (const cwd of [tmp, NodePath.join(tmp, "zlib")])
-        expect(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef: later })).toBe(true);
-      expect(yield* git(lib, ["show", `${later}:README.md`])).toBe("edited since");
-      expect(yield* git(lib, ["show", `${from}:README.md`])).toBe("# test");
+      yield* writeTextFile(modules, listed);
+
+      // A part that cannot be taken back fails the copy, so nobody uses the name again.
+      const last = checkpointRefForThreadTurn(ThreadId.make("copy"), 5);
+      const refFile = NodePath.resolve(lib, yield* git(lib, ["rev-parse", "--git-path", last]));
+      yield* fileSystem.makeDirectory(NodePath.dirname(refFile), { recursive: true });
+      yield* writeTextFile(`${refFile}.lock`, "");
+      const failure = yield* Effect.flip(
+        checkpointStore.copyCheckpointRef({ cwd: tmp, from, to: last }),
+      );
+      expect(failure._tag).toBe("VcsProcessExitError");
     }),
   );
   it.effect("fails the repository probe that other callers read as no repository", () =>

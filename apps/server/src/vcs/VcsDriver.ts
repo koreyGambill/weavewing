@@ -75,7 +75,11 @@ export interface VcsCheckpointOps {
   readonly hasCheckpointRef: (
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
-  /** Names an existing checkpoint once more. False when it, or a submodule's part, does not exist. */
+  /**
+   * Names an existing checkpoint once more. False when that did not work, as when a submodule has
+   * no part of it; nothing then has the new name. Fails when a part could not be taken back, and
+   * the name must not be used for another checkpoint.
+   */
   readonly copyCheckpointRef: (
     input: VcsCopyCheckpointRefInput,
   ) => Effect.Effect<boolean, VcsError>;
