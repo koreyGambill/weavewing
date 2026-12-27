@@ -3278,7 +3278,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       "waiting.next": (event) => {
         event.preventDefault();
         event.stopPropagation();
-        openNextNeed();
+        // Held, it would run through every thread.
+        if (!event.repeat) openNextNeed();
       },
     });
     return () => {
