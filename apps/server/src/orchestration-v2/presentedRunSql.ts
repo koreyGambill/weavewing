@@ -111,3 +111,25 @@ export const runMessageNeverSent = (sql: SqlClient.SqlClient, alias: string) => 
     )
   )`;
 };
+
+/**
+ * Whether a restart cut the run off for good: recovery left its notice, and no continuation of it
+ * is still to come. The caller leaves out a run the user had stopped before.
+ */
+export const runCutOffByRestart = (sql: SqlClient.SqlClient, alias: "presented") => {
+  const run = sql.literal(alias);
+  return sql`(
+    ${run}.status IN ('interrupted', 'cancelled')
+    AND EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_turn_items notice
+      WHERE notice.thread_id = ${run}.thread_id AND notice.run_id = ${run}.run_id
+        AND notice.type = 'system_notice'
+        AND notice.turn_item_id GLOB '*:signal:server-recovery'
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM orchestration_v2_effect_outbox continuation
+      WHERE continuation.effect_id = 'effect:restart-continuation:' || ${run}.run_id
+        AND continuation.status IN ('pending', 'running')
+    )
+  )`;
+};

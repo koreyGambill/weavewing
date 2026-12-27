@@ -3085,6 +3085,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStoppedByUserAt: Schema.optional(Schema.DateTimeUtc),
   /** When the user's own stop came after the latest run had ended and cut helpers of it. */
   latestRunHelpersStoppedByUserAt: Schema.optional(Schema.DateTimeUtc),
+  /**
+   * A restart cut the latest run off, and nothing continues it by itself. Absent otherwise and from
+   * older servers.
+   */
+  latestRunCutOffByRestart: Schema.optional(Schema.Literal(true)),
   /** The latest completed run ended with reactions and no visible body. Absent from older servers. */
   latestRunReactionOnly: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */

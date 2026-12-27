@@ -2003,6 +2003,98 @@ it.effect("a shell says the user's own message never went out while its workspac
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a shell says a restart cut the latest run off, unless something continues it", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("cut-off");
+    const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
+    const now = yield* DateTime.now;
+    const cancelled = { ...run, status: "cancelled" as const, completedAt: now };
+    const item = {
+      threadId,
+      runId: run.id,
+      nodeId: run.rootNodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: "Server restarted",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    let step = 0;
+    const apply = (event: { readonly type: string; readonly payload: unknown }) =>
+      store.apply({
+        id: EventId.make(`cut-off:${(step += 1)}`),
+        threadId,
+        occurredAt: now,
+        ...event,
+      } as OrchestrationV2DomainEvent);
+    const cutOff = Effect.map(
+      store.getThreadShell(threadId),
+      (shell) => shell?.latestRunCutOffByRestart,
+    );
+
+    yield* apply({ type: "run.updated", payload: cancelled });
+    assert.isUndefined(yield* cutOff, "an agent stopped it");
+    yield* apply({
+      type: "turn-item.updated",
+      payload: {
+        ...item,
+        id: TurnItemId.make(`turn-item:run:${run.id}:signal:server-recovery`),
+        type: "system_notice",
+        message: "Cancelled because the server restarted.",
+      },
+    });
+    assert.isTrue(yield* cutOff, "a restart cut it off");
+
+    const stop = {
+      ...item,
+      id: TurnItemId.make("cut-off:stop"),
+      type: "run_interrupt_request",
+      message: "Stop",
+      ordinal: 2,
+    };
+    yield* apply({ type: "turn-item.updated", payload: { ...stop, byUserAt: now } });
+    assert.isUndefined(yield* cutOff, "the user had stopped it");
+    yield* apply({ type: "turn-item.updated", payload: stop });
+    assert.isTrue(yield* cutOff, "an agent's stop does not hide the cut");
+
+    // Recovery stores the continuation with the cut, so the mark never flashes up before it.
+    const timestamp = DateTime.formatIso(now);
+    yield* sql`
+      INSERT INTO orchestration_v2_effect_outbox
+        (effect_id, command_id, thread_id, effect_type, payload_json, status, available_at,
+          created_at, updated_at)
+      VALUES (${`effect:restart-continuation:${run.id}`}, 'command:cut-off', ${threadId},
+        'provider-runtime.continue', '{}', 'pending', ${timestamp}, ${timestamp}, ${timestamp})
+    `;
+    assert.isUndefined(yield* cutOff, "it will continue");
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'failed'`;
+    assert.isTrue(yield* cutOff, "the continuation failed");
+
+    yield* apply({
+      type: "run.updated",
+      payload: { ...run, id: RunId.make("cut-off:later"), ordinal: run.ordinal + 1 },
+    });
+    assert.isUndefined(yield* cutOff, "a later turn runs");
+    yield* apply({
+      type: "run.updated",
+      payload: {
+        ...cancelled,
+        id: RunId.make("cut-off:later"),
+        ordinal: run.ordinal + 1,
+        status: "completed",
+      },
+    });
+    assert.isUndefined(yield* cutOff, "a later turn ended");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "SQL shells and relay awareness recognize only completed reaction-only root replies",
   () =>

@@ -26,6 +26,8 @@ import {
   canSnooze,
   hasQueuedTurnStart,
   QUEUED_TURN_START_GRACE_MS,
+  CUT_OFF_TEXT,
+  hasUnseenRestartCut,
 } from "@weave/client-runtime/state/thread-settled";
 import { formatDiffCount } from "@weave/client-runtime/diff-count";
 import {
@@ -888,6 +890,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       : null;
   const haltReason = halted && (goalReason(halted)?.reason ?? null);
   const showsWoke = isWoke && status === "ready" && need === null;
+  const cutOff =
+    status === "ready" && mark === null && hasUnseenRestartCut({ ...thread, lastVisitedAt });
   const statusLabel =
     mark === "open"
       ? "State unknown"
@@ -911,7 +915,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       ? "Woke"
                       : mark === "new reply"
                         ? WORK_STATUS[mark].word
-                        : null;
+                        : cutOff
+                          ? CUT_OFF_TEXT
+                          : null;
   // It stays put while the row's actions cover the rest of its end.
   const showsMark =
     mark !== null &&
@@ -1607,6 +1613,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   <span className="@max-[11rem]/thread-list:hidden">
                     No answer for {props.environmentSilentFor}
                   </span>
+                ) : cutOff ? (
+                  <span className="@max-[11rem]/thread-list:hidden">{CUT_OFF_TEXT}</span>
                 ) : mark === null || mark === "working" || mark === "needs you" ? (
                   <span className={cn("@max-[11rem]/thread-list:hidden", !fields.time && "hidden")}>
                     <RelativeTimeLabel

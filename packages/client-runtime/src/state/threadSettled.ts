@@ -427,13 +427,33 @@ export function hasUnseenRunFailure(
     readonly lastVisitedAt?: string | null | undefined;
   },
 ): boolean {
-  const run = thread.latestRun;
-  if (run?.status !== "failed") return false;
-  if (!thread.lastVisitedAt) return true;
-  const failedAtMs = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
-  const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
-  if (Number.isNaN(failedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
-  return failedAtMs > lastVisitedAtMs;
+  return thread.latestRun?.status === "failed" && endedSinceVisit(thread);
+}
+
+/** Whether a restart cut the latest run off, for good, after the user last saw the thread. */
+export function hasUnseenRestartCut(
+  thread: Pick<EnvironmentThreadShell, "latestRun" | "latestRunCutOffByRestart"> & {
+    readonly lastVisitedAt?: string | null | undefined;
+  },
+): boolean {
+  return thread.latestRunCutOffByRestart === true && endedSinceVisit(thread);
+}
+
+/** How a list names a turn that a restart cut off, short for the chat's own words. */
+export const CUT_OFF_TEXT = "Cut off";
+
+function endedSinceVisit({
+  latestRun: run,
+  lastVisitedAt,
+}: Pick<EnvironmentThreadShell, "latestRun"> & {
+  readonly lastVisitedAt?: string | null | undefined;
+}): boolean {
+  if (!run) return false;
+  if (!lastVisitedAt) return true;
+  const endedAtMs = Date.parse(run.completedAt ?? run.startedAt ?? run.requestedAt ?? "");
+  const lastVisitedAtMs = Date.parse(lastVisitedAt);
+  if (Number.isNaN(endedAtMs) || Number.isNaN(lastVisitedAtMs)) return true;
+  return endedAtMs > lastVisitedAtMs;
 }
 
 export function delegateSettlementConfirmation(count: number) {

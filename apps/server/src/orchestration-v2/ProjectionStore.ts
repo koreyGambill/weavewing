@@ -145,6 +145,7 @@ import {
   isSilentShellRun as isSilentShellRunSql,
   messageHeldByRestart as messageHeldByRestartSql,
   presentedShellRunId as presentedShellRunIdSql,
+  runCutOffByRestart,
   runMessageNeverSent as runMessageNeverSentSql,
 } from "./presentedRunSql.ts";
 
@@ -1543,6 +1544,7 @@ type ShellThreadRow = {
   readonly latest_run_helpers_stopped: string | null;
   readonly latest_run_background_wake: number;
   readonly latest_run_never_sent: number | null;
+  readonly latest_run_cut_off: number | null;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly activity_run_status: string | null;
@@ -2597,6 +2599,7 @@ type ShellThreadState = {
   readonly latestRunStopRequested: boolean;
   readonly latestRunStoppedByUserAt: DateTime.Utc | undefined;
   readonly latestRunHelpersStoppedByUserAt: DateTime.Utc | undefined;
+  readonly latestRunCutOffByRestart: boolean;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -2810,6 +2813,7 @@ function shellFromState(input: {
     ...(input.state.latestRunHelpersStoppedByUserAt === undefined
       ? {}
       : { latestRunHelpersStoppedByUserAt: input.state.latestRunHelpersStoppedByUserAt }),
+    ...(input.state.latestRunCutOffByRestart ? { latestRunCutOffByRestart: true as const } : {}),
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -9926,6 +9930,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ${userHelperStopTime(sql, "presented")} AS latest_run_helpers_stopped,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               ${runMessageNeverSentSql(sql, "presented")} AS latest_run_never_sent,
+              ${runCutOffByRestart(sql, "presented")} AS latest_run_cut_off,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
               (
@@ -10916,6 +10921,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             row.latest_run_helpers_stopped !== null && latestRunId === row.latest_run_id
               ? DateTime.makeUnsafe(row.latest_run_helpers_stopped)
               : undefined,
+          latestRunCutOffByRestart:
+            row.latest_run_cut_off === 1 &&
+            !row.latest_run_stop_requested &&
+            latestRunId === row.latest_run_id,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           ...threadWaitState({

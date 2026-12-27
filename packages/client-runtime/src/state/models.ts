@@ -192,6 +192,7 @@ export interface EnvironmentThreadShell {
   readonly hasQueuedRun?: boolean;
   /** Why a restart holds a message of the user; absent when none is held so. */
   readonly heldByRestart?: OrchestrationV2ThreadShell["heldByRestart"];
+  readonly latestRunCutOffByRestart?: OrchestrationV2ThreadShell["latestRunCutOffByRestart"];
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
   readonly hasPendingApprovals: boolean;
@@ -384,6 +385,9 @@ export function presentThreadShell(
     ...(thread.latestRunReactionOnly === undefined
       ? {}
       : { latestRunReactionOnly: thread.latestRunReactionOnly }),
+    ...(thread.latestRunCutOffByRestart === undefined
+      ? {}
+      : { latestRunCutOffByRestart: thread.latestRunCutOffByRestart }),
     ...(thread.latestRunStoppedByUserAt === undefined
       ? {}
       : { latestRunStoppedByUserAt: iso(thread.latestRunStoppedByUserAt) }),
