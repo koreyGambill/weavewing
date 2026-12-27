@@ -53,6 +53,7 @@ const reactTests = [
   "src/features/layout/workspace/ChatEdgeSwipe.ios.test.tsx",
   "src/features/threads/useSidebarThreadGrouping.test.tsx",
   "src/features/threads/useGroupedThreadFeed.test.tsx",
+  "src/features/threads/use-worktree-setup.test.tsx",
   "src/features/layout/workspace/useNativeSearchRestore.test.tsx",
   "src/features/threads/tasks/ThreadTaskCard.test.tsx",
   "src/features/threads/useThreadHistoryPrefetch.test.tsx",

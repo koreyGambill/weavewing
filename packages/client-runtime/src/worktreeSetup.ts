@@ -21,3 +21,16 @@ export function resolveVisibleWorktreeSetup(input: {
 export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): boolean {
   return snapshot.stages.some((stage) => stage.id === "agent" && stage.status === "done");
 }
+
+/**
+ * Whether a setup that still reads as running is over. A restarted server sends no last update for
+ * it, but its run has ended.
+ */
+export function worktreeSetupEndMissed(
+  snapshot: WorktreeSetupSnapshot,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "workspacePreparation">>,
+): boolean {
+  if (snapshot.phase !== "running" || worktreeSetupAgentStarted(snapshot)) return false;
+  const status = runs.findLast((run) => run.workspacePreparation !== undefined)?.status;
+  return status === "failed" || status === "cancelled" || status === "interrupted";
+}
