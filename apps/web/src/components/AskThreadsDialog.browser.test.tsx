@@ -113,3 +113,44 @@ it("names the thread the replies wait for when it is archived meanwhile", async 
   await expect.element(screen.getByText(/already sent arrive there/)).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Send to 1 thread" })).toBeDisabled();
 });
+
+it("says at once that an image cannot be sent and keeps the text", async () => {
+  await using screen = await render(<AskThreadsDialogHost />);
+  await act(() =>
+    openAskThreads({
+      collector: { environmentId, threadId: ThreadId.make("lead") },
+      threads: [thread("login", "Fix the login form")],
+      picked: true,
+    }),
+  );
+  const box = screen.getByRole("textbox", { name: "Message" });
+  await box.fill("Does this look right?");
+  const refusal = screen.getByText(/^Only text can be sent to several threads/);
+  const withImage = () => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["x"], "screen.png", { type: "image/png" }));
+    return transfer;
+  };
+
+  await act(() =>
+    box
+      .element()
+      .dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: withImage() })),
+  );
+  await expect.element(refusal).toBeVisible();
+  await expect.element(box).toHaveValue("Does this look right?");
+
+  await box.fill("Does the form look right?");
+  await expect.element(refusal).not.toBeInTheDocument();
+
+  const drop = new DragEvent("drop", {
+    bubbles: true,
+    cancelable: true,
+    dataTransfer: withImage(),
+  });
+  await act(() => screen.getByText("Fix the login form").element().dispatchEvent(drop));
+  expect(drop.defaultPrevented).toBe(true);
+  await expect.element(refusal).toBeVisible();
+  await expect.element(box).toHaveValue("Does the form look right?");
+  await screen.getByRole("button", { name: "Cancel" }).click();
+});

@@ -1009,7 +1009,8 @@ To ask several threads the same thing, open the thread that should get the repli
 others with Ctrl-click (Cmd-click on Mac) or Shift-click, right-click one, and choose **Message**.
 The dialog shows which threads will wake up, because each of those uses a turn. You can also choose
 **Message several threads** in the command palette. With nothing selected, it lists the threads
-that are working or waiting for you.
+that are working or waiting for you. This message holds text only. If you paste or drop an image, the
+dialog says that it was not attached.
 
 The replies arrive together. After five minutes, Weavewing passes on the ones it has and names the
 threads it still waits for. A few short replies are open right away. Otherwise you see the first line

@@ -6,7 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@weave/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@weave/contracts";
-import { useId, useState } from "react";
+import { type ClipboardEvent, type DragEvent, useId, useState } from "react";
 import { create } from "zustand";
 
 import { randomUUID } from "../lib/utils";
@@ -97,6 +97,7 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
     () => new Set(request.picked ? reachable.map((thread) => thread.id) : []),
   );
   const [text, setText] = useState("");
+  const [attachmentRefused, setAttachmentRefused] = useState(false);
   const [sending, setSending] = useState(false);
   // One id per dialog, so sending again reaches nobody twice.
   const [requestId] = useState(randomUUID);
@@ -109,6 +110,19 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
   const offered = reachable.filter((thread) => !sent.includes(thread.id));
   const recipients = offered.filter((thread) => chosen.has(thread.id));
   const summary = askSummary(recipients.map(askEffect));
+
+  const paste = (event: ClipboardEvent) =>
+    setAttachmentRefused(event.clipboardData.files.length > 0);
+  const dragOver = (event: DragEvent) => {
+    if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+  };
+  const drop = (event: DragEvent) => {
+    if (event.dataTransfer.files.length === 0) return;
+    // The browser would open the file in place of the app, and the text would be gone.
+    event.preventDefault();
+    event.stopPropagation();
+    setAttachmentRefused(true);
+  };
 
   const send = async () => {
     setSending(true);
@@ -167,7 +181,7 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
         if (!open && !sending) close();
       }}
     >
-      <DialogPopup className="sm:max-w-lg">
+      <DialogPopup className="sm:max-w-lg" onDragOver={dragOver} onDrop={drop}>
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
@@ -191,8 +205,20 @@ function AskThreadsDialog({ request }: { readonly request: AskRequest }) {
                   id={`${id}-text`}
                   autoFocus
                   value={text}
-                  onChange={(event) => setText(event.target.value)}
+                  aria-describedby={attachmentRefused ? `${id}-refused` : undefined}
+                  onPaste={paste}
+                  onChange={(event) => {
+                    setText(event.target.value);
+                    // Text pasted along with an image must not hide that the image stayed out.
+                    if ((event.nativeEvent as InputEvent).inputType !== "insertFromPaste")
+                      setAttachmentRefused(false);
+                  }}
                 />
+                {attachmentRefused ? (
+                  <p id={`${id}-refused`} role="alert" className="text-sm text-destructive">
+                    Only text can be sent to several threads, so nothing was attached.
+                  </p>
+                ) : null}
               </div>
               {/* Scrolls by itself, so the cost and the limit below stay in view. */}
               <ul
