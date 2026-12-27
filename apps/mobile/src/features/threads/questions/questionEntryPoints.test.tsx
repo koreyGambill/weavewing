@@ -57,6 +57,7 @@ vi.mock("@legendapp/list/react-native", () => ({
 vi.mock("../../../native/NativeScrollViewMarker", () => ({ NativeScrollView: () => null }));
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => true }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../../components/ui/useBarInset", () => ({ useBarOverlap: () => 0 }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   AppTextInput: (props: { accessibilityLabel: string }) => (
