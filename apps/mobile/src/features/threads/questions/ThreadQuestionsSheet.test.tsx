@@ -281,6 +281,31 @@ it("shows the question the list already has while the rest loads", async () => {
   }
 });
 
+it("opens the question the list named, not one the agent still discusses", async () => {
+  harness.enabled = true;
+  harness.error = null;
+  const row = (key: string, state: "open" | "discussing") => ({
+    kind: "question" as const,
+    ref: key,
+    key,
+    title: `${key}?`,
+    state,
+  });
+  const waiting = [row("Q1", "discussing"), row("Q2", "open")];
+  const start = async (questions: ReadonlyArray<Question>, asked?: string) => {
+    harness.workspace = { questions };
+    const { container, unmount } = await renderSheet(() => {}, asked, waiting);
+    const queue = container.querySelector("[data-queue]")?.getAttribute("data-queue");
+    await unmount();
+    return queue;
+  };
+  const question = (id: string, state = "open") => ({ id, state, closedAt: null });
+  expect(await start([question("Q1"), question("Q2")])).toBe("Q2");
+  expect(await start([question("Q1"), question("Q2")], "Q1")).toBe("Q1");
+  // Another device has settled it since, so the queue picks the next one.
+  expect(await start([question("Q1"), question("Q2", "deferred")])).toBe("first");
+});
+
 it("offers a retry when the questions cannot be read", async () => {
   harness.enabled = true;
   harness.workspace = null;

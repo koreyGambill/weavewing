@@ -143,8 +143,8 @@ export function queueSwipeDirection(drag: {
 }
 
 /**
- * The question the queue opens on, from the thread's waiting rows, before its questions load: the
- * one asked for, or the first open one whose answer is not yet in the message.
+ * The question the queue opens on, from the thread's waiting rows, as the thread list names it:
+ * the one asked for, or the first that waits on the user and has no answer in the message yet.
  */
 export function knownWaitingQuestion(
   waiting: ReadonlyArray<WaitingItemSummary> | undefined,

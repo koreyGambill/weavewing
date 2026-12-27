@@ -22,7 +22,7 @@ import {
   type QuestionThreadRef,
 } from "../../../state/thread-questions";
 import { useQuestionsInComposer } from "./questionComposer";
-import { knownWaitingQuestion } from "./questionQueue.logic";
+import { knownWaitingQuestion, questionWaitsInQueue } from "./questionQueue.logic";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 import { ThreadQuestionQueue } from "./ThreadQuestionQueue";
 
@@ -105,7 +105,13 @@ export function ThreadQuestionsSheet(props: {
           : workspace.questions.length === 0
             ? "No questions yet. When an agent asks one, it shows here and in the chat."
             : null;
-  if (!showAll && note === null && error === null && workspace != null)
+  const known = knownWaitingQuestion(props.waiting, props.startQuestionId, inComposer);
+  if (!showAll && note === null && error === null && workspace != null) {
+    // The one the list named, which may not be the first open one: the agent has a discussed one.
+    const namedWaits = currentThreadQuestions(workspace.questions).some(
+      (question) => question.id === known?.key && questionWaitsInQueue(question),
+    );
+    const startQuestionId = props.startQuestionId ?? (namedWaits ? known?.key : undefined);
     return (
       <Sheet title="Questions" fullHeight open={!sent} onClose={props.onClose}>
         <ThreadQuestionQueue
@@ -113,9 +119,7 @@ export function ThreadQuestionsSheet(props: {
           threadTitle={props.threadTitle}
           workspaceRoot={props.workspaceRoot}
           composerActionsDisabled={props.composerActionsDisabled}
-          {...(props.startQuestionId === undefined
-            ? {}
-            : { startQuestionId: props.startQuestionId })}
+          {...(startQuestionId === undefined ? {} : { startQuestionId })}
           onSend={props.onSend}
           onSent={() => setSent(true)}
           onRevealCorrectionSource={props.onShowChat}
@@ -123,11 +127,8 @@ export function ThreadQuestionsSheet(props: {
         />
       </Sheet>
     );
-  const known =
-    !showAll && !readDenied && enabled !== false && error === null && workspace == null
-      ? knownWaitingQuestion(props.waiting, props.startQuestionId, inComposer)
-      : null;
-  if (known !== null)
+  }
+  if (known !== null && !showAll && !readDenied && enabled !== false && !error && !workspace)
     return (
       <Sheet title="Questions" fullHeight open={!sent} onClose={props.onClose}>
         <KnownQuestion threadTitle={props.threadTitle} question={known} />
