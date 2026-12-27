@@ -304,7 +304,7 @@ function setup() {
   state.inApp = false;
   state.glyphAlerts = false;
   state.cacheFightEnabled = false;
-  state.pendingRequests = undefined;
+  state.pendingRequests = [];
   state.settingsListeners.clear();
   registry.set(environmentIdsAtom, ["one", "two"]);
   state.shells.set("one", shell());
@@ -829,8 +829,6 @@ it("shows no late notice for a request that was replaced or answered meanwhile",
   expect(state.toast).not.toHaveBeenCalled();
   state.pendingRequests = ["request-2"];
   state.shells.set("one", shell({ hasPendingApprovals: true, pendingRequestId: "request-2" }));
-  // Whether the first still waits is not certain at once, so the second is told without a wait.
-  expect(state.toast).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(5_000);
   expect(state.toast).toHaveBeenCalledOnce();
   state.shells.set("one", shell());
@@ -864,13 +862,16 @@ it("tells about two approvals although the second one is seen, each once", async
   expect(state.toast).toHaveBeenCalledTimes(2);
 });
 
-it("tells at once when the chat knows of a second approval from the start", async () => {
+it.each([
+  { chat: "knows of a second approval", pending: ["request-0", "request-1"] },
+  { chat: "has not loaded", pending: undefined },
+])("tells at once about an approval in view when the chat $chat", async ({ pending }) => {
   await using app = setupLooking();
   using _placed = placeNotificationThread();
   using _shown = showTile(needs[1]!.card);
   app.openThread(tileHost.environmentId, tileHost.threadId);
   app.start();
-  state.pendingRequests = ["request-0", "request-1"];
+  state.pendingRequests = pending;
   state.shells.set("one", shell({ hasPendingApprovals: true }));
   expect(state.toast).toHaveBeenCalledOnce();
 });
