@@ -1,7 +1,7 @@
 import { EnvironmentId, MessageId, ThreadId, TurnItemId } from "@weave/contracts";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { threadContextRecord } from "@weave/shared/composerContextReferences";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   DraftId,
   useComposerDraftStore,
@@ -9,8 +9,13 @@ import {
   type ComposerImageAttachment,
 } from "../../composerDraftStore";
 import { readAttachmentUpload, useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
+import { createMemoryStorage } from "../../lib/storage";
 import { environmentContextRecord, responseContextRecord } from "../../lib/composerContextRecords";
-import { prepareQueuedEditAttachments, recoverQueuedMessageEdit } from "./queuedMessageEdit";
+import {
+  prepareQueuedEditAttachments,
+  recoverQueuedMessageEdit,
+  takeBackIntoDraft,
+} from "./queuedMessageEdit";
 
 const environmentId = EnvironmentId.make("remote-environment");
 const threadTarget = scopeThreadRef(environmentId, ThreadId.make("thread:edit"));
@@ -178,5 +183,87 @@ describe("queued message file edits", () => {
     expect(store.getComposerDraft(threadTarget)?.prompt).toBe("Separate draft");
     expect(store.getComposerDraft(editTarget)).toBeNull();
     expect(readAttachmentUpload(file.id)).toBeUndefined();
+  });
+});
+
+describe("taking a waiting message back", () => {
+  const prompt = () =>
+    useComposerDraftStore.getState().getComposerDraft(threadTarget)?.prompt ?? "";
+  const takeBack = () =>
+    takeBackIntoDraft({
+      target: threadTarget,
+      text: "Fix the export",
+      context: undefined,
+      trackedAsks: [],
+    });
+
+  beforeEach(() => {
+    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+  });
+
+  it("empties the composer again when the server refuses", () => {
+    const undo = takeBack();
+    expect(prompt()).toBe("Fix the export");
+    undo?.();
+    expect(prompt()).toBe("");
+  });
+
+  it("keeps a draft that the user changed meanwhile", () => {
+    const undo = takeBack();
+    useComposerDraftStore.getState().setPrompt(threadTarget, "Fix the export today");
+    undo?.();
+    expect(prompt()).toBe("Fix the export today");
+  });
+
+  it("keeps a draft whose reply target the user changed meanwhile", () => {
+    const undo = takeBack();
+    const reply = responseContextRecord({
+      itemId: TurnItemId.make("item:question"),
+      subagents: [],
+      citation: {
+        version: 1,
+        environmentId,
+        threadId: ThreadId.make("thread:edit"),
+        messageId: MessageId.make("message:question"),
+        text: "Which export?",
+        start: 0,
+        end: 13,
+        prefix: "",
+        suffix: "",
+      },
+    });
+    useComposerDraftStore.getState().setReplyTo(threadTarget, reply);
+    undo?.();
+    expect(prompt()).toBe("Fix the export");
+    expect(useComposerDraftStore.getState().getComposerDraft(threadTarget)?.replyTo).toEqual(reply);
+  });
+
+  it("reports a draft that did not fit, and leaves the composer empty", async () => {
+    const storage = createMemoryStorage();
+    const full = {
+      ...storage,
+      setItem: () => {
+        throw new DOMException("Storage is full", "QuotaExceededError");
+      },
+    };
+    vi.stubGlobal("localStorage", full);
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: full }));
+    vi.resetModules();
+    try {
+      const edit = await import("./queuedMessageEdit");
+      const { useComposerDraftStore: store } = await import("../../composerDraftStore");
+      expect(
+        edit.takeBackIntoDraft({
+          target: threadTarget,
+          text: "Fix the export",
+          context: undefined,
+          trackedAsks: [],
+        }),
+      ).toBeNull();
+      expect(store.getState().getComposerDraft(threadTarget)?.prompt ?? "").toBe("");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });

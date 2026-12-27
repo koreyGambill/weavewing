@@ -47,6 +47,7 @@ import {
   threadHasUnseenCompletion,
   type ThreadListV2ListItem,
 } from "./threadListV2";
+import { threadRowStatusPresentation } from "./thread-row-status";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -188,6 +189,20 @@ describe("resolveThreadListV2Status", () => {
     expect(resolveThreadListV2Status(failed)).toBe("failed");
     expect(resolveThreadListV2RowStatus(failed)).toBe("ready");
     expect(resolveThreadListV2RowStatus({ ...failed, lastVisitedAt: null })).toBe("failed");
+  });
+
+  it("marks a row whose message a restart holds, also while the thread works", () => {
+    const held = {
+      ...makeThread({ id: ThreadId.make("held"), title: "Held" }),
+      heldByRestart: "maybe-received" as const,
+    };
+    const working = { ...held, runtime: { status: "running" } as typeof held.runtime };
+    for (const thread of [held, working]) {
+      expect(resolveThreadListV2RowStatus(thread)).toBe("maybe-received");
+      expect(
+        threadRowStatusPresentation(resolveThreadListV2RowStatus(thread), false, false),
+      ).toMatchObject({ label: "Maybe not received", status: "needs you" });
+    }
   });
 
   it.each([

@@ -18117,6 +18117,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         frame === "result" ? "completed" : "failed",
       );
       assert.equal(acknowledged, expected);
+      const turns = harness.events.flatMap((event) =>
+        event.type === "provider_turn.updated" ? [event.providerTurn] : [],
+      );
+      assert.isUndefined(turns[0]?.promptAcknowledged);
+      assert.equal(turns.at(-1)?.promptAcknowledged, expected === 1 ? true : undefined);
+      // Stored while the turn runs, so that a restart can tell.
+      assert.lengthOf(
+        turns.filter((turn) => turn.status === "running" && turn.promptAcknowledged),
+        frame === "started" ? 1 : 0,
+      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

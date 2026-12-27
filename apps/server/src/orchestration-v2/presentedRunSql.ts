@@ -69,3 +69,20 @@ export const presentedShellRunId = (sql: SqlClient.SqlClient, threadId: Statemen
   ORDER BY candidate.ordinal DESC, candidate.run_id DESC
   LIMIT 1
 )`;
+
+/** Why a restart holds a thread's message, matching threadMessageHeldByRestart; no row when none is. */
+export const messageHeldByRestart = (sql: SqlClient.SqlClient, threadId: Statement.Fragment) => sql`
+  SELECT json_extract(r.payload_json, '$.heldByRestart')
+  FROM orchestration_v2_projection_runs r
+    INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+  JOIN orchestration_v2_projection_messages message
+    ON message.message_id = json_extract(r.payload_json, '$.userMessageId')
+    AND message.thread_id = r.thread_id
+  WHERE r.thread_id = ${threadId} AND r.status = 'queued'
+    AND json_extract(r.payload_json, '$.queueHeld') IS 1
+    AND json_extract(r.payload_json, '$.heldByRestart') IS NOT NULL
+    AND json_extract(message.payload_json, '$.createdBy') IS 'user'
+    AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+  ORDER BY coalesce(json_extract(r.payload_json, '$.queuePosition'), r.ordinal)
+  LIMIT 1
+`;

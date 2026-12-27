@@ -1,12 +1,24 @@
 import {
   type ChatAttachment,
   isCompactionCommandMessage,
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2ProviderCapabilities,
 } from "@weave/contracts";
 import { copySorted } from "@weave/shared/Array";
+import { resumeReleases } from "@weave/shared/queuedRunOrder";
+
+import * as Schema from "effect/Schema";
 
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "./runtime.ts";
+import { nonUserMessageOrigin } from "../userMessage.ts";
 import { sendWaitsForProviderSwitch } from "./threadRequests.ts";
+
+const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
@@ -36,6 +48,8 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** Carries the attribution a sent message shows: automation or agent sender. */
   readonly message?: Message;
+  /** Every message that waits here, in order. A restart can hold several that went out as one. */
+  readonly messages: ReadonlyArray<Message>;
   /** Delivers a Bring back when it starts, so it cannot steer into the current turn. */
   readonly bringsBack: boolean;
   /** Picks another provider than the active run, so it starts only when that run ends. */
@@ -45,11 +59,67 @@ export interface QueuedThreadRun {
 export interface ThreadQueueWorkflowState {
   readonly activeRun: Run | null;
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
+  /** Resume would let something out. A message that only its own Send now releases does not count. */
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
   readonly canSendNow: boolean;
+}
+
+/** What a message held by a restart says about itself; null for any other hold. */
+export function restartHoldText(run: Pick<Run, "queueHeld" | "heldByRestart">): string | null {
+  if (run.queueHeld !== true || run.heldByRestart === undefined) return null;
+  return run.heldByRestart === "not-sent"
+    ? "Weavewing restarted before this was sent."
+    : "Weavewing restarted while sending this. The agent may have received it.";
+}
+
+/** Why a held message cannot go back to the composer, which holds one draft and no sent files. */
+export function takeBackBlockedReason(
+  queued: Pick<QueuedThreadRun, "messages" | "attachments">,
+  composerBlockedReason: string | null = null,
+): string | null {
+  const joined = queued.messages.length > 1;
+  if (queued.messages.some((message) => nonUserMessageOrigin(message) !== null))
+    return "One of these messages isn't yours. You can send or remove them, but not take them back.";
+  if (queued.attachments.length === 0) return composerBlockedReason;
+  return joined
+    ? "Messages with files can be sent or removed, but not taken back."
+    : "A message with files can be sent, edited or removed, but not taken back.";
+}
+
+/** Everything one waiting entry holds, as one text. Another sender's words carry the name. */
+function joinQueuedMessages(messages: ReadonlyArray<Message>) {
+  const records = new Map(
+    messages.flatMap((message) =>
+      (message.context?.records ?? []).map((record) => [record.contextId, record] as const),
+    ),
+  );
+  const context = messages.find((message) => message.context !== undefined)?.context;
+  return {
+    text: messages
+      .map((message) => {
+        const origin = nonUserMessageOrigin(message);
+        if (origin === null) return message.text;
+        return `${"title" in origin ? origin.title : "Weavewing"}: ${message.text}`;
+      })
+      .join("\n\n"),
+    attachments: messages.flatMap((message) => message.attachments),
+    ...(context === undefined ? {} : { context: { ...context, records: [...records.values()] } }),
+  };
+}
+
+/** What to tell the user when the server refused to send or remove a waiting message; else null. */
+export function queuedMessageFailure(result: AtomCommandResult<unknown, unknown>): string | null {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
+  const error = squashAtomCommandFailure(result);
+  return error instanceof Error ? error.message : "Try again.";
+}
+
+/** True once the server said no. After a lost connection the message may be gone all the same. */
+export function refusedByServer(result: AtomCommandResult<unknown, unknown>): boolean {
+  return result._tag === "Failure" && isDispatchCommandError(squashAtomCommandFailure(result));
 }
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
@@ -286,7 +356,10 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
   ).map((run) => {
-    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const messages = (run.inputMessageIds ?? [run.userMessageId]).flatMap(
+      (id) => projection.messages.find((candidate) => candidate.id === id) ?? [],
+    );
+    const message = messages.find((candidate) => candidate.id === run.userMessageId);
     return {
       run,
       text: message?.text ?? "Queued message",
@@ -294,6 +367,8 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
       messageId: run.userMessageId,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
+      messages,
+      ...(messages.length > 1 ? joinQueuedMessages(messages) : {}),
       bringsBack: projection.contextTransfers.some(
         (transfer) =>
           transfer.type === "merge_back" &&
@@ -307,7 +382,7 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: projection.runs.some(resumeReleases),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

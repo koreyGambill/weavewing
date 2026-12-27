@@ -1216,6 +1216,7 @@ describe("InlineSideChat", () => {
           text: "Server queued refresh reply",
           attachments: [],
           messageId: MessageId.make("msg-srv-queued"),
+          messages: [],
           bringsBack: false,
           switchesProvider: false,
         },

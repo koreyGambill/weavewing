@@ -221,6 +221,7 @@ import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
+import { RestartHoldNotice, useNoticeReplacesQueueButton } from "./RestartHoldNotice";
 import { LeftOutAnswersNotice } from "./questions/LeftOutAnswersNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
@@ -622,7 +623,16 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
-  const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const waitingCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const restartHoldThreadRef =
+    props.draftMode || !props.canOperateThread ? null : props.selectedThreadDetailRef;
+  const queuedCount = useNoticeReplacesQueueButton({
+    threadRef: restartHoldThreadRef,
+    queuedCount: waitingCount,
+    keyboardVisible: isKeyboardVisible,
+  })
+    ? 0
+    : waitingCount;
   const { segment: agentsSegment, liveCount: activeAgentCount } = useThreadAgents(
     props.selectedThreadDetailRef,
   );
@@ -2281,6 +2291,20 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
+                    {restartHoldThreadRef === null ? null : (
+                      <RestartHoldNotice
+                        threadRef={restartHoldThreadRef}
+                        keyboardVisible={isKeyboardVisible}
+                        threadKey={selectedThreadKey}
+                        composerBlockedReason={
+                          activeUserInputRequestId !== null
+                            ? "Answer or dismiss the question first."
+                            : props.queuedRunEdit !== null
+                              ? "Finish editing the queued message first."
+                              : null
+                        }
+                      />
+                    )}
                     {freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}

@@ -170,6 +170,7 @@ import {
   scopeThreadRef,
 } from "@weave/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@weave/shared/model";
+import { resumeReleases } from "@weave/shared/queuedRunOrder";
 import { projectScriptCwd, resolveProjectScripts } from "@weave/shared/projectScripts";
 import { resolveProjectSettings } from "@weave/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@weave/shared/orchestrationV2ThreadError";
@@ -402,8 +403,12 @@ import {
   isThreadErrorBannerDismissedForSession,
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
-import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
-import { restoreMessageDraft } from "./chat/queuedMessageEdit";
+import {
+  QueuedRunsControl,
+  type QueuedRunsControlHandle,
+  type TakeBackQueuedRun,
+} from "./chat/QueuedRunsControl";
+import { restoreMessageDraft, takeBackIntoDraft } from "./chat/queuedMessageEdit";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -998,10 +1003,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
-  const hasHeldQueuedRuns =
-    isServerThread &&
-    serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
-      true;
+  const hasHeldQueuedRuns = isServerThread && serverProjection?.runs.some(resumeReleases) === true;
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null
@@ -2856,6 +2858,13 @@ export default function ChatView(props: ChatViewProps) {
     if (scopedThreadKey(target) === routeThreadKey) scheduleComposerFocusStable();
   };
   const restoreScheduledMessageStable = useStableCallback(restoreScheduledMessage);
+  const takeBackQueuedMessage = (message: Parameters<TakeBackQueuedRun["restore"]>[0]) => {
+    const undo = takeBackIntoDraft(message);
+    if (typeof message.target !== "string" && scopedThreadKey(message.target) === routeThreadKey)
+      scheduleComposerFocusStable();
+    return undo;
+  };
+  const takeBackQueuedMessageStable = useStableCallback(takeBackQueuedMessage);
   const scheduledEditBlockedReason =
     pendingUserInputs.length > 0
       ? "Answer or dismiss the question first."
@@ -3438,6 +3447,11 @@ export default function ChatView(props: ChatViewProps) {
         })}
         onEditQueuedRun={queuedRunEdit.beginEdit}
         onCancelEdit={queuedRunEdit.cancelEdit}
+        takeBack={{
+          blockedReason: scheduledEditBlockedReason,
+          target: composerDraftTarget,
+          restore: takeBackQueuedMessageStable,
+        }}
         timestampFormat={timestampFormat}
         onOpenThread={onOpenRelatedThreadStable}
         onImageExpand={onExpandDraftImage}

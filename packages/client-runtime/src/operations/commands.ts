@@ -39,6 +39,7 @@ import {
 } from "@weave/contracts";
 import { derivePendingBackgroundWork } from "@weave/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@weave/shared/threadPullRequests";
+import type * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -288,16 +289,21 @@ export interface MergeThreadBackInput extends CommandMetadata {
   readonly scope?: OrchestrationV2MergeBackScope;
 }
 
-export interface ResumeThreadQueueInput extends ThreadCommandInput {
+interface QueuedMessageVersionInput {
+  /** When the message shown to the user was last edited; the server refuses a newer edit. */
+  readonly expectedMessageUpdatedAt?: DateTime.Utc | undefined;
+}
+
+export interface ResumeThreadQueueInput extends ThreadCommandInput, QueuedMessageVersionInput {
   readonly runId?: RunId;
 }
 
-export interface PromoteQueuedRunInput extends ThreadCommandInput {
+export interface PromoteQueuedRunInput extends ThreadCommandInput, QueuedMessageVersionInput {
   readonly queuedRunId: RunId;
   readonly targetRunId: RunId;
 }
 
-export interface CancelQueuedRunInput extends ThreadCommandInput {
+export interface CancelQueuedRunInput extends ThreadCommandInput, QueuedMessageVersionInput {
   readonly runId: RunId;
 }
 
@@ -1308,7 +1314,11 @@ export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueu
   return yield* dispatch({
     ...(input.runId === undefined
       ? { type: "queue.resume" as const }
-      : { type: "queued-run.start" as const, runId: input.runId }),
+      : {
+          type: "queued-run.start" as const,
+          runId: input.runId,
+          expectedMessageUpdatedAt: input.expectedMessageUpdatedAt,
+        }),
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
   });
@@ -1323,6 +1333,7 @@ export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun"
     threadId: input.threadId,
     queuedRunId: input.queuedRunId,
     targetRunId: input.targetRunId,
+    expectedMessageUpdatedAt: input.expectedMessageUpdatedAt,
   });
 });
 
@@ -1334,6 +1345,7 @@ export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     runId: input.runId,
+    expectedMessageUpdatedAt: input.expectedMessageUpdatedAt,
   });
 });
 

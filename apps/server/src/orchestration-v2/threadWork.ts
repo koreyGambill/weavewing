@@ -1,6 +1,8 @@
 import {
   isOrchestrationV2WorkActive,
   type MessageId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2HeldByRestart,
   type OrchestrationV2Run,
   type ProjectId,
   type OrchestrationV2Subagent,
@@ -93,4 +95,28 @@ export function threadHasHeldQueuedRun(records: {
     const message = records.messages.find((candidate) => candidate.id === run.userMessageId);
     return message === undefined || stopHoldsQueuedMessage(message);
   });
+}
+
+/** Why a restart holds the first of the user's own queued messages that one holds. */
+export function threadMessageHeldByRestart(records: {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "id" | "createdBy" | "scheduledTaskId">
+  >;
+}): OrchestrationV2HeldByRestart | undefined {
+  const own = new Set(
+    records.messages
+      .filter((message) => message.createdBy === "user" && message.scheduledTaskId === undefined)
+      .map((message) => message.id),
+  );
+  return records.runs
+    .filter(
+      (run) =>
+        run.status === "queued" &&
+        run.queueHeld === true &&
+        run.heldByRestart !== undefined &&
+        own.has(run.userMessageId),
+    )
+    .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal))[0]
+    ?.heldByRestart;
 }

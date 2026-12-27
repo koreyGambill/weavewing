@@ -35,6 +35,7 @@ import {
   installFakeEnvironment,
   PROJECT_ID,
   threadWithHistory,
+  type FakeThread,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
@@ -66,6 +67,7 @@ async function mountGroupsFixture(
     doneInitiative?: boolean;
     /** Shows initiatives as plain groups. */
     initiativesOff?: boolean;
+    groupedShell?: FakeThread["shell"];
   } = {},
 ) {
   const { leadInitiative, emptyInitiative, moreInitiatives } = options;
@@ -80,7 +82,10 @@ async function mountGroupsFixture(
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(1440, 900);
-  const grouped = threadWithHistory("grouped", 1);
+  const grouped: FakeThread = {
+    ...threadWithHistory("grouped", 1),
+    ...(options.groupedShell ? { shell: options.groupedShell } : {}),
+  };
   const loose = threadWithHistory("loose", 1);
   const now = IsoDateTime.make("2026-01-01T00:00:00.000Z");
   const goalId = GroupId.make("86b733ac-ece5-4565-9c7c-bf1ca5b6fdce");
@@ -304,6 +309,27 @@ it("marks a closed folder that hides the open thread, and steps out of it", asyn
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${loose.id}`),
   );
   await expect.element(heading).not.toHaveAttribute("aria-current");
+});
+
+it("marks a closed folder over a message that a restart holds, without opening it", async () => {
+  await using stack = new AsyncDisposableStack();
+  const { grouped, loose, keyOf, router } = await mountGroupsFixture(stack, {
+    initiativesOff: true,
+    groupedShell: { heldByRestart: "not-sent" },
+  });
+  const heading = folder("Demo");
+  await expect.element(page.getByText("Not sent", { exact: true })).toBeVisible();
+  await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${loose.id}` }));
+  await act(() => (heading.element() as HTMLElement).click());
+  await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+  const header = heading.element().closest("[data-sidebar-needs]");
+  expect(header?.getAttribute("data-sidebar-needs")).toBe(JSON.stringify([keyOf(grouped)]));
+
+  await userEvent.keyboard("{F8}");
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${grouped.id}`),
+  );
+  await expect.element(heading).toHaveAttribute("aria-expanded", "false");
 });
 
 it("moves a thread between folders and onto Pinned", async () => {

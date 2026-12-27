@@ -33,7 +33,12 @@ import type {
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
 } from "@weave/contracts";
-import { USER_TURN_AGE_LIMIT, WaitingItemSummary, waitingDisplayRows } from "@weave/contracts";
+import {
+  type OrchestrationV2HeldByRestart,
+  USER_TURN_AGE_LIMIT,
+  WaitingItemSummary,
+  waitingDisplayRows,
+} from "@weave/contracts";
 import {
   latestRootProviderFailure,
   latestExecutedRun,
@@ -133,6 +138,7 @@ import type * as Statement from "effect/sql/Statement";
 import {
   isIdleCompactionMessage as isIdleCompactionMessageSql,
   isSilentShellRun as isSilentShellRunSql,
+  messageHeldByRestart as messageHeldByRestartSql,
   presentedShellRunId as presentedShellRunIdSql,
 } from "./presentedRunSql.ts";
 
@@ -141,7 +147,11 @@ import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
 import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
-import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
+import {
+  threadHasHeldQueuedRun,
+  threadMessageHeldByRestart,
+  threadWorkInFlight,
+} from "./threadWork.ts";
 import { userHelperStopTime, userStopTime } from "./userStopTime.ts";
 import {
   isFoldableWorkItem,
@@ -1504,6 +1514,7 @@ type ShellThreadRow = {
   readonly pending_request_item_payload_json: string | null;
   readonly unfinished_run_status: string | null;
   readonly has_held_queued_run: number;
+  readonly held_by_restart: OrchestrationV2HeldByRestart | null;
   readonly active_subagent_status: OrchestrationV2Subagent["status"] | null;
   readonly discussing_approval: number;
   readonly pending_secret_request_payload_json: string | null;
@@ -2158,6 +2169,9 @@ const threadWaitState = (input: Parameters<typeof deriveAwaitedThreads>[0]) => (
   awaitedThreads: deriveAwaitedThreads(input),
 });
 
+const heldByRestartField = (heldByRestart: OrchestrationV2HeldByRestart | undefined) =>
+  heldByRestart === undefined ? {} : { heldByRestart };
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2364,6 +2378,7 @@ export function threadShellFromProjection(
     ...awaitedThreadsField(deriveAwaitedThreads({ activeRun, turnItems: projection.turnItems })),
     workInFlight: threadWorkInFlight(projection),
     hasQueuedRun: threadHasHeldQueuedRun(projection),
+    ...heldByRestartField(threadMessageHeldByRestart(projection)),
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
@@ -2530,6 +2545,7 @@ type ShellThreadState = {
   readonly awaitedThreads: ReadonlyArray<OrchestrationV2AwaitedThread>;
   readonly workInFlight: boolean;
   readonly hasQueuedRun: boolean;
+  readonly heldByRestart: OrchestrationV2HeldByRestart | undefined;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
   readonly lastError: string | null;
@@ -2742,6 +2758,7 @@ function shellFromState(input: {
     ...awaitedThreadsField(input.state.awaitedThreads),
     workInFlight: input.state.workInFlight,
     hasQueuedRun: input.state.hasQueuedRun,
+    ...heldByRestartField(input.state.heldByRestart),
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
     status: input.state.latestRunStatus,
@@ -9627,6 +9644,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const isIdleCompactionMessage = (alias: string) => isIdleCompactionMessageSql(sql, alias);
     const isSilentShellRun = (alias: string) => isSilentShellRunSql(sql, alias);
+    const messageHeldByRestart = (threadId: Statement.Fragment) =>
+      messageHeldByRestartSql(sql, threadId);
     const presentedShellRunId = (threadId: Statement.Fragment) =>
       presentedShellRunIdSql(sql, threadId);
 
@@ -9867,6 +9886,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     )
                   )
               ) AS has_held_queued_run,
+              (${messageHeldByRestart(sql`t.thread_id`)}) AS held_by_restart,
               (
                 SELECT subagent.status
                 FROM orchestration_v2_projection_subagents subagent
@@ -10380,6 +10400,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               )
+              AND NOT EXISTS (${messageHeldByRestart(sql`t.thread_id`)})
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
@@ -10745,6 +10766,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             providerThreads: providerThreadsByThreadId.get(thread.id) ?? [],
           }),
           hasQueuedRun: row.has_held_queued_run === 1,
+          heldByRestart: row.held_by_restart ?? undefined,
           activityRunStartedAt:
             row.activity_run_started_at === null
               ? null
