@@ -1,4 +1,4 @@
-import { Button } from "../../components/ui/Button";
+import { WorkLogFailureRow } from "./WorkLogFailureRow";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { OutgoingMessageLabel, useOutgoingMessageCard } from "./OutgoingMessageLabel";
@@ -45,17 +45,14 @@ import {
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
-  type RunId,
   type RuntimeRequestId,
   type ThreadId,
   type ToolActivityIcon,
 } from "@weave/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { environmentThreadDetails } from "../../state/threads";
 import { toolActivityFaviconUrl } from "@weave/shared/favicon";
 import { isJavaScriptReplTool } from "@weave/shared/toolActivity";
 import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
@@ -768,42 +765,6 @@ function workLogRowKey(row: ThreadFeedActivity): string {
   return row.id;
 }
 
-function WorkspacePreparationRetryButton(props: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly runId: RunId;
-}) {
-  const retryable = useAtomValue(
-    environmentThreadDetails.threadAtom(scopeThreadRef(props.environmentId, props.threadId)),
-    (thread) => {
-      const run = thread?.projection.runs.find((candidate) => candidate.id === props.runId);
-      return run?.status === "failed" && run.workspacePreparation !== undefined;
-    },
-  );
-  const retry = useAtomCommand(threadEnvironment.retryWorkspacePreparation, "retry setup");
-  const [busy, setBusy] = useState(false);
-  if (!retryable) return null;
-  return (
-    <View className="ml-7 mt-2">
-      <Button
-        label="Retry"
-        tone="secondary"
-        accessibilityLabel="Retry workspace preparation"
-        disabled={busy}
-        onPress={() => {
-          setBusy(true);
-          void Haptics.selectionAsync();
-          void retry({
-            environmentId: props.environmentId,
-            input: { threadId: props.threadId, runId: props.runId },
-          }).finally(() => setBusy(false));
-        }}
-        icon="arrow.clockwise"
-      />
-    </View>
-  );
-}
-
 function ToolCodeText({
   code,
   language,
@@ -917,77 +878,26 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const outgoing = useOutgoingMessageCard(row, props.environmentId);
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
-    const warning = failureItem.failure.class === "usage_limit";
-    const timestamp = new Date(row.createdAt);
-    const resetAt = failureItem.failure.resetAt;
-    // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
-    const resetTime = resetAt
-      ? `${new Date(resetAt).toLocaleString(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
-      : null;
-    const label = warning
-      ? `Usage limit reached.${resetTime ? ` Retry after ${resetTime}.` : ""}`
-      : row.summary;
     return (
-      <WorkLogPressable
-        accessibilityLabel={warning ? label : `${row.summary}: ${failureItem.failure.message}`}
-        accessibilityHint="Long press to copy."
-        onLongPress={() => props.onCopyRow(row.id, row.getCopyText())}
-      >
-        <View className="flex-1 py-1">
-          <View className="flex-row items-center gap-1.5">
-            <WorkLogIconSlot>
-              <WorkLogIcon
-                icon="exclamationmark.circle"
-                color={props.iconSubtleColor}
-                colorClassName={warning ? "accent-warning-foreground" : "accent-danger-foreground"}
-              />
-            </WorkLogIconSlot>
-            <Text
-              className={
-                warning
-                  ? "min-w-0 flex-1 font-weave-medium text-sm text-warning-foreground"
-                  : "min-w-0 flex-1 font-weave-medium text-sm text-adaptive-rose-600-400"
-              }
-            >
-              {label}
-            </Text>
-            {props.copied ? (
-              <Text className="pr-1 font-weave-medium text-3xs text-adaptive-emerald-600-400">
-                Copied
-              </Text>
-            ) : null}
-            <Text
-              accessibilityLabel={timestamp.toLocaleString()}
-              className="shrink-0 text-xs text-foreground-muted"
-            >
-              {timestamp.toLocaleString(undefined, {
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
-            </Text>
-          </View>
-          {!warning ? (
-            <Text selectable className="ml-7 text-sm text-foreground">
-              {failureItem.failure.message}
-            </Text>
-          ) : null}
-          {failureItem.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
-          failureItem.runId !== null ? (
-            <WorkspacePreparationRetryButton
-              environmentId={props.environmentId}
-              threadId={failureItem.threadId}
-              runId={failureItem.runId}
-            />
-          ) : null}
-        </View>
-      </WorkLogPressable>
+      <WorkLogFailureRow
+        environmentId={props.environmentId}
+        item={failureItem}
+        summary={row.summary}
+        createdAt={row.createdAt}
+        icon={
+          <WorkLogIcon
+            icon="exclamationmark.circle"
+            color={props.iconSubtleColor}
+            colorClassName={
+              failureItem.failure.class === "usage_limit"
+                ? "accent-warning-foreground"
+                : "accent-danger-foreground"
+            }
+          />
+        }
+        copied={props.copied}
+        onCopy={() => props.onCopyRow(row.id, row.getCopyText())}
+      />
     );
   }
   const notifiedSubagentThreadId =
