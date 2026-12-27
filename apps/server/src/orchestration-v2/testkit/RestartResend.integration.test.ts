@@ -1195,6 +1195,67 @@ describe("a user's message that a restart kept from the agent", () => {
     ),
   );
 
+  /** Steers a message into the first turn, and crashes before the provider confirmed the prompt. */
+  const steerThenCrashUnconfirmed = Effect.fnUntraced(function* (
+    server: Effect.Success<typeof setUp>["server"],
+    message: Parameters<typeof send>,
+  ) {
+    const heldTurn = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      yield* create;
+      yield* send("First");
+      yield* Deferred.await(heldTurn);
+      yield* (yield* EventSink.EventSinkV2).stream({ afterSequence: 0 }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "turn-item.updated" && event.payload.type === "dynamic_tool",
+        ),
+        Stream.runHead,
+      );
+      const targetRunId = (yield* read).runs[0]!.id;
+      yield* send(message[0], {
+        dispatchMode: { type: "steer_active", targetRunId },
+        ...message[1],
+      });
+      yield* settled("provider-turn.steer");
+    }).pipe(Effect.provide(server({ worker: true, heldTurn })));
+    // The process is gone: put back what only a crash leaves behind.
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_provider_sessions
+        SET status = 'ready', payload_json = json_set(payload_json, '$.status', 'ready')`;
+      yield* sql`UPDATE orchestration_v2_projection_provider_threads
+        SET status = 'active', payload_json = json_set(payload_json, '$.status', 'active')`;
+      yield* sql`UPDATE orchestration_v2_projection_provider_turns
+        SET payload_json = json_remove(payload_json, '$.promptAcknowledged')`;
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE type = 'dynamic_tool'`;
+    }).pipe(Effect.provide(server()));
+  });
+
+  live(
+    "goes out whole when a message with a picture had joined it",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, prompts } = yield* setUp;
+        yield* steerThenCrashUnconfirmed(server, ["Look at this", { attachments: [attachment] }]);
+        const held = (yield* start()).runs.filter((run) => run.status === "queued");
+        assert.lengthOf(held, 1);
+        yield* Effect.gen(function* () {
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-whole"),
+            threadId,
+            runId: held[0]!.id,
+          });
+          yield* settle;
+          const prompt = (yield* prompts).at(-1);
+          assert.match(prompt!.text, /First[^]*Look at this/);
+          assert.deepEqual(prompt!.attachments, [attachment]);
+        }).pipe(Effect.provide(server({ worker: true })));
+      }),
+    ),
+  );
+
   live(
     "never goes out once the user took it back",
     scoped(

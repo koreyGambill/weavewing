@@ -1116,6 +1116,12 @@ export const layer: Layer.Layer<
         const input = messagesById.get(id);
         return input === undefined ? [] : [input];
       });
+      const sent = unsentResumeMessage ?? message;
+      // One prompt carries the text of every message, so it carries all their files too.
+      const providerMessage =
+        sent === undefined || inputMessages.length < 2
+          ? sent
+          : { ...sent, attachments: inputMessages.flatMap((input) => input.attachments) };
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
       );
@@ -1203,7 +1209,7 @@ export const layer: Layer.Layer<
         message,
         resume,
         resumeSource,
-        unsentResumeMessage,
+        providerMessage,
         inputMessages,
         checkpointScope,
         rewind,
@@ -1654,7 +1660,7 @@ export const layer: Layer.Layer<
         message,
         resume,
         resumeSource,
-        unsentResumeMessage,
+        providerMessage,
         inputMessages,
         checkpointScope,
         rewind,
@@ -1677,6 +1683,7 @@ export const layer: Layer.Layer<
         providerThread === undefined ||
         providerThread.providerSessionId === null ||
         message === undefined ||
+        providerMessage === undefined ||
         checkpointScope === undefined
       ) {
         return yield* new ProviderTurnStartError({
@@ -1684,7 +1691,6 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      const providerMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -4772,12 +4778,15 @@ export const layer: Layer.Layer<
         const run = projection.runs.find((candidate) => candidate.id === runId);
         if (run === undefined) return yield* failPlan(`Run ${runId} was not planned.`);
         const inputs = turnHandoffInputs(projection, run);
-        const { attempt, providerThread, message, resume, unsentResumeMessage } = inputs;
-        if (attempt === undefined || providerThread === undefined || message === undefined) {
+        const { attempt, providerThread, message, providerMessage, resume } = inputs;
+        if (
+          attempt === undefined ||
+          providerThread === undefined ||
+          message === undefined ||
+          providerMessage === undefined
+        ) {
           return yield* failPlan(`Run ${runId} is missing its planned projection state.`);
         }
-        // As turn start sends it: a Resume of an unsent run sends that run's message.
-        const providerMessage = unsentResumeMessage ?? message;
         const policy = yield* runtimePolicy
           .resolve({ thread: projection.thread, modelSelection: run.modelSelection })
           .pipe(Effect.mapError(failPlan));
