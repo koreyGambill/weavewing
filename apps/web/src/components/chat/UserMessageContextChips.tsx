@@ -1,8 +1,7 @@
-import { getClientSettings } from "~/hooks/useSettings";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import { isSvgAttachment } from "@weave/shared/image";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { showThreadFile } from "~/hooks/useOpenThreadFile";
 import { COMPOSER_CONTEXT_KINDS } from "@weave/contracts";
 import { formatAttachmentSize } from "@weave/client-runtime/state/attachments";
 import type { ReactNode } from "react";
@@ -65,15 +64,7 @@ function UserMessageMentionChip(props: {
             aria-label={`Preview ${props.record.path}`}
             data-markdown-copy={props.copyMarkdown}
             onClick={() => {
-              if (ctx.threadRef)
-                useRightPanelStore
-                  .getState()
-                  .openFile(
-                    ctx.threadRef,
-                    props.record.path,
-                    undefined,
-                    getClientSettings().linkTileDestination,
-                  );
+              if (ctx.threadRef) showThreadFile({ source: ctx.threadRef, path: props.record.path });
             }}
           >
             <WorkspaceEntryIcon
