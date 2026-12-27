@@ -1844,6 +1844,12 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
         [expected, expected],
         label,
       );
+      // Such a thread needs the user, so nothing settles it by itself.
+      assert.lengthOf(
+        yield* store.getSettlementCandidates(threadId),
+        expected === undefined ? 1 : 0,
+        label,
+      );
     }
 
     // The shell classifies a queued message by a few fields, never by decoding its body.

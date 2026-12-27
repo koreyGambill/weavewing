@@ -138,6 +138,7 @@ import type * as Statement from "effect/sql/Statement";
 import {
   isIdleCompactionMessage as isIdleCompactionMessageSql,
   isSilentShellRun as isSilentShellRunSql,
+  messageHeldByRestart as messageHeldByRestartSql,
   presentedShellRunId as presentedShellRunIdSql,
 } from "./presentedRunSql.ts";
 
@@ -9477,6 +9478,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const isIdleCompactionMessage = (alias: string) => isIdleCompactionMessageSql(sql, alias);
     const isSilentShellRun = (alias: string) => isSilentShellRunSql(sql, alias);
+    const messageHeldByRestart = (threadId: Statement.Fragment) =>
+      messageHeldByRestartSql(sql, threadId);
     const presentedShellRunId = (threadId: Statement.Fragment) =>
       presentedShellRunIdSql(sql, threadId);
 
@@ -9716,22 +9719,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     )
                   )
               ) AS has_held_queued_run,
-              -- Mirrors threadMessageHeldByRestart.
-              (
-                SELECT json_extract(r.payload_json, '$.heldByRestart')
-                FROM orchestration_v2_projection_runs r
-                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
-                JOIN orchestration_v2_projection_messages message
-                  ON message.message_id = json_extract(r.payload_json, '$.userMessageId')
-                  AND message.thread_id = r.thread_id
-                WHERE r.thread_id = t.thread_id AND r.status = 'queued'
-                  AND json_extract(r.payload_json, '$.queueHeld') IS 1
-                  AND json_extract(r.payload_json, '$.heldByRestart') IS NOT NULL
-                  AND json_extract(message.payload_json, '$.createdBy') IS 'user'
-                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
-                ORDER BY coalesce(json_extract(r.payload_json, '$.queuePosition'), r.ordinal)
-                LIMIT 1
-              ) AS held_by_restart,
+              (${messageHeldByRestart(sql`t.thread_id`)}) AS held_by_restart,
               (
                 SELECT subagent.status
                 FROM orchestration_v2_projection_subagents subagent
@@ -10217,6 +10205,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 SELECT 1 FROM orchestration_v2_projection_runtime_requests request
                 WHERE request.thread_id = t.thread_id AND request.status = 'pending'
               )
+              AND NOT EXISTS (${messageHeldByRestart(sql`t.thread_id`)})
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_turn_items link
                   INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
