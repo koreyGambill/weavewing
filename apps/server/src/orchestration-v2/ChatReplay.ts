@@ -17,18 +17,14 @@ import { ProjectionStoreV2, type ProjectionStoreV2Shape } from "./ProjectionStor
  * current conversation. Preview and delivery read both here so they agree on what is eligible.
  */
 export const readChatReplaySource = Effect.fn("readChatReplaySource")(function* (
-  store: Pick<ProjectionStoreV2Shape, "getTimelinePage" | "getMessagesById">,
+  store: Pick<ProjectionStoreV2Shape, "getNewestReplayRows" | "getMessagesById">,
   thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "contextRewind">,
   runs: ReadonlyArray<
     Parameters<typeof contextBoundaryOrdinal>[0]["runs"][number] &
       Pick<OrchestrationV2ThreadProjection["runs"][number], "id">
   >,
 ) {
-  const page = yield* store.getTimelinePage(thread.id, {
-    view: "replay",
-    beforePosition: Number.POSITIVE_INFINITY,
-    limit: CHAT_REPLAY_READ_LIMIT,
-  });
+  const page = yield* store.getNewestReplayRows(thread.id, CHAT_REPLAY_READ_LIMIT);
   const freshRuns = runs.filter((run) => run.freshContext === true);
   const prompts = yield* store.getMessagesById(
     thread.id,

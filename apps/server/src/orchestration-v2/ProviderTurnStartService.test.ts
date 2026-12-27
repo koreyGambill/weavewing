@@ -1339,6 +1339,7 @@ function makeLocalCommandHarness(input: {
   const noteGuidanceDelivery = vi.fn<ThreadRecord["Service"]["noteGuidanceDelivery"]>(
     () => Effect.void,
   );
+  const reusedBaselines: (number | undefined)[] = [];
   const compactThread = vi.fn((_turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.void);
   const goalCurationContext = vi.fn<GroupService["Service"]["goalCurationContext"]>(() =>
     input.goalContextFailure !== undefined
@@ -1767,7 +1768,11 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ProviderAuthService.ProviderAuthService)({ tryHandlePromptCommand }),
         Layer.mock(RunExecutionService.RunExecutionServiceV2)({
           startRootRun,
-          forkBaseline: () => Effect.succeed(Effect.void),
+          forkBaseline: (baseline) =>
+            Effect.sync(() => {
+              reusedBaselines.push(baseline.reuseOrdinalWithinScope);
+              return Effect.void;
+            }),
         }),
         Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {
           runStarted: () => Effect.void,
@@ -1803,6 +1808,7 @@ function makeLocalCommandHarness(input: {
     notePromptDelivery,
     noteDecisionDelivery,
     noteGuidanceDelivery,
+    reusedBaselines,
     decisionDelivery,
     goalCurationContext,
     forkThread,
@@ -6500,6 +6506,35 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
           "/tmp/linked-worktree",
         ]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+effectIt.effect("starts from the last turn's checkpoint after a message that never started", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    });
+    const initial = harness.projection();
+    const [previous, current] = initial.runs.toSorted(
+      (left, right) => left.ordinal - right.ordinal,
+    );
+    harness.setProjection({
+      ...initial,
+      runs: [
+        { ...previous!, ordinal: 4 },
+        {
+          ...previous!,
+          id: RunId.make("run-skipped"),
+          ordinal: 5,
+          status: "cancelled",
+          startedAt: null,
+        },
+        { ...current!, ordinal: 6 },
+      ],
+    });
+    yield* harness.start;
+    expect(harness.reusedBaselines).toEqual([4]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 effectIt.effect("starts again under a runtime mode the thread changed to during startup", () =>

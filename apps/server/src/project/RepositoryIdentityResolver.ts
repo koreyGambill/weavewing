@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -32,9 +33,14 @@ export interface RepositoryIdentityResolverOptions {
 export class RepositoryIdentityResolver extends Context.Service<
   RepositoryIdentityResolver,
   {
+    /**
+     * `refresh` reads git again. `"if-config-changed"` does so only when the checkout's own
+     * `.git/config` changed since the last such read, or cannot tell; a remote set in another
+     * settings file is then seen when the cached identity expires.
+     */
     readonly resolve: (
       cwd: string,
-      options?: { readonly refresh?: boolean },
+      options?: { readonly refresh?: boolean | "if-config-changed" },
     ) => Effect.Effect<RepositoryIdentity | null>;
   }
 >()("weave/project/RepositoryIdentityResolver") {}
@@ -372,13 +378,49 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     { capacity: cacheCapacity, timeToLive },
   );
 
+  // Git replaces the file on every change, so its inode, time and size tell versions apart. A
+  // worktree's or bare repository's settings are elsewhere and give null.
+  const readConfigVersion = (cwd: string) =>
+    fileSystem.stat(path.join(cwd, ".git", "config")).pipe(
+      Effect.map((info) =>
+        [
+          Option.getOrNull(info.ino),
+          Option.getOrNull(info.mtime)?.getTime(),
+          String(info.size),
+        ].join(":"),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+  const readConfigVersions = new Map<string, string>();
+
+  const rememberConfigVersion = (cwd: string, version: string) => {
+    readConfigVersions.delete(cwd);
+    readConfigVersions.set(cwd, version);
+    const [oldest] = readConfigVersions.keys();
+    if (readConfigVersions.size > cacheCapacity && oldest !== undefined) {
+      readConfigVersions.delete(oldest);
+    }
+  };
+
   const resolve: RepositoryIdentityResolver["Service"]["resolve"] = Effect.fnUntraced(
     function* (cwd, options) {
-      if (options?.refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
+      const ifChanged = options?.refresh === "if-config-changed";
+      // Read before git is, so a change in between is seen by the next lookup.
+      const version = ifChanged ? yield* readConfigVersion(cwd) : null;
+      const refresh = ifChanged
+        ? version === null || readConfigVersions.get(cwd) !== version
+        : options?.refresh === true;
+      if (refresh) yield* Cache.invalidate(repositoryRootCache, cwd);
       const cacheKey = yield* Cache.get(repositoryRootCache, cwd);
       if (cacheKey === null) return null;
-      if (options?.refresh) yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
-      return yield* Cache.get(repositoryIdentityCache, cacheKey);
+      if (refresh) {
+        yield* Cache.invalidate(repositoryIdentityCache, cacheKey);
+        if (version !== null) rememberConfigVersion(cwd, version);
+      }
+      const identity = yield* Cache.get(repositoryIdentityCache, cacheKey);
+      // A failed read or an unreachable forge can hide the host, so the next lookup tries again.
+      if (identity?.provider === undefined) readConfigVersions.delete(cwd);
+      return identity;
     },
   );
 
