@@ -3,6 +3,7 @@ import {
   type ModelSelection,
   OrchestratorMcpFailure,
   type OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderTurn,
   ProjectId,
   RunId,
   ScheduledTaskGrant,
@@ -20,12 +21,14 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as UsageService from "../usage/UsageService.ts";
+import { readOwnTurnUsage, storedUsage } from "../usage/sessionUsage.ts";
 import type { PricedRecord } from "../usage/usagePricing.ts";
 import * as RunHistory from "./RunHistory.ts";
 
@@ -250,6 +253,11 @@ const sameModel = (
   right: { readonly instanceId: string; readonly model: string },
 ) => left.instanceId === right.instanceId && left.model === right.model;
 
+type ProviderTurnEvent = Extract<
+  OrchestrationV2DomainEvent,
+  { readonly type: "provider-turn.updated" }
+>;
+
 interface RequestUsage {
   readonly input: number;
   readonly cached: number;
@@ -283,9 +291,18 @@ const turnSpendParts = (spend: TurnSpend) =>
     })),
   };
 
+const ledgerSpend = (usage: TurnTokenUsage, model: string) => {
+  const used = RunHistory.turnUsage(usage, model, null);
+  return {
+    tokens: used === null ? 0 : used.tokens + (used.otherTokens ?? 0),
+    records:
+      used === null ? [] : [used.record, used.otherRecord].filter((record) => record !== null),
+  };
+};
+
 const nextTurnSpend = (
   previous: TurnSpend | undefined,
-  turn: Extract<OrchestrationV2DomainEvent, { readonly type: "provider-turn.updated" }>["payload"],
+  turn: Pick<ProviderTurnEvent["payload"], "model" | "tokenUsage" | "turnTokenUsage">,
   fallbackModel: string,
 ): TurnSpend => {
   const model = turn.model ?? previous?.model ?? fallbackModel;
@@ -293,13 +310,7 @@ const nextTurnSpend = (
   const ledger =
     turn.turnTokenUsage === undefined ? Option.none() : decodeUsage(turn.turnTokenUsage);
   if (Option.isSome(ledger)) {
-    const used = RunHistory.turnUsage(ledger.value, model, null);
-    const final = {
-      tokens: used === null ? 0 : used.tokens + (used.otherTokens ?? 0),
-      records:
-        used === null ? [] : [used.record, used.otherRecord].filter((record) => record !== null),
-    };
-    return { model, requests, final };
+    return { model, requests, final: ledgerSpend(ledger.value, model) };
   }
   const snapshot = turn.tokenUsage;
   // A context-size update without per-request counts is not a request.
@@ -320,6 +331,101 @@ const nextTurnSpend = (
     final: null,
   };
 };
+
+const decodeStoredTurn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    OrchestrationV2ProviderTurn.mapFields(Struct.pick(["model", "tokenUsage", "turnTokenUsage"])),
+  ),
+);
+
+const turnKey = (threadId: string, turnId: string) => `${threadId}:${turnId}`;
+
+/**
+ * What a run has used so far, from its ended turns on record: those from its owner run up to the
+ * next one, and all in the threads it delegated. A turn cut off by a restart never got its ledger
+ * figures, so its requests come from the event log, which keeps at least a day.
+ */
+const storedSpend = Effect.fn("AutomationLimits.storedSpend")(function* (
+  scope: AutomationScope,
+  runId: RunId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{
+    turn_id: string;
+    thread_id: string;
+    session_id: string;
+    ordinal: number;
+    usage_json: string | null;
+    model: string | null;
+  }>`WITH RECURSIVE
+    owner AS (
+      SELECT ordinal FROM orchestration_v2_projection_runs
+      WHERE run_id = ${runId} AND thread_id = ${scope.threadId}
+    ),
+    following AS (
+      SELECT MIN(r.ordinal) AS ordinal FROM orchestration_v2_projection_runs r
+      LEFT JOIN orchestration_v2_projection_messages m
+        ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
+      WHERE r.thread_id = ${scope.threadId} AND r.status <> 'queued'
+        AND r.ordinal > (SELECT ordinal FROM owner)
+        AND json_extract(m.payload_json, '$.senderThreadId') IS NULL
+        AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL
+    ),
+    own_runs AS (
+      SELECT run_id FROM orchestration_v2_projection_runs
+      WHERE thread_id = ${scope.threadId} AND ordinal >= (SELECT ordinal FROM owner)
+        AND ordinal < coalesce((SELECT ordinal FROM following), 9e99)
+    ),
+    tree(thread_id, depth) AS (
+      SELECT child_thread_id, 1 FROM (
+        SELECT task.child_thread_id, task.run_id, MIN(spawn.ordinal)
+        FROM orchestration_v2_projection_subagents task
+        JOIN orchestration_v2_projection_runs spawn ON spawn.run_id = task.run_id
+        WHERE task.thread_id = ${scope.threadId} AND task.child_thread_id IS NOT NULL
+        GROUP BY task.child_thread_id
+      ) WHERE run_id IN (SELECT run_id FROM own_runs)
+      UNION
+      SELECT t.thread_id, tree.depth + 1 FROM orchestration_v2_projection_threads t
+      JOIN tree ON json_extract(t.payload_json, '$.lineage.parentThreadId') = tree.thread_id
+      WHERE tree.depth < ${MAX_LINEAGE_DEPTH}
+        AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+    )
+    SELECT t.provider_turn_id AS turn_id, t.thread_id, t.provider_thread_id AS session_id,
+      t.ordinal, json_extract(t.payload_json, '$.turnTokenUsage') AS usage_json,
+      json_extract(t.payload_json, '$.model') AS model
+    FROM orchestration_v2_projection_provider_turns t
+    WHERE t.status NOT IN ('pending', 'running') AND (
+      t.thread_id IN (SELECT thread_id FROM tree)
+      OR (t.thread_id = ${scope.threadId} AND t.run_attempt_id IN (
+        SELECT attempt_id FROM orchestration_v2_projection_run_attempts
+        WHERE run_id IN (SELECT run_id FROM own_runs))))`.pipe(NodeSqliteClient.readOnly);
+  const spends = new Map<string, TurnSpend>();
+  for (const turn of yield* readOwnTurnUsage(rows.flatMap(storedUsage))) {
+    const model = turn.model ?? scope.modelSelection.model;
+    spends.set(turnKey(turn.thread_id, turn.turn_id), {
+      model,
+      requests: [],
+      final: ledgerSpend(turn.usage, model),
+    });
+  }
+  for (const { thread_id, turn_id } of rows) {
+    const key = turnKey(thread_id, turn_id);
+    if (spends.has(key)) continue;
+    const updates = yield* sql<{ payload_json: string }>`
+      SELECT payload_json FROM orchestration_events
+      WHERE aggregate_kind = 'thread' AND stream_id = ${thread_id}
+        AND event_type = 'provider-turn.updated' AND json_extract(payload_json, '$.id') = ${turn_id}
+      ORDER BY sequence`.pipe(NodeSqliteClient.readOnly);
+    const spend = updates
+      .flatMap(({ payload_json }) => Option.toArray(decodeStoredTurn(payload_json)))
+      .reduce<TurnSpend | undefined>(
+        (previous, update) => nextTurnSpend(previous, update, scope.modelSelection.model),
+        undefined,
+      );
+    if (spend !== undefined) spends.set(key, spend);
+  }
+  return spends as ReadonlyMap<string, TurnSpend>;
+});
 
 const SCHEDULING_REFUSED =
   "An agent in a limited automation can't create tasks, change limits or run tasks now. Ask the user to do it in Settings → Automations.";
@@ -621,9 +727,7 @@ export const layer = Layer.effect(
       yield* halt(scope.threadId, key, reason);
     });
 
-    const trackSpend = Effect.fnUntraced(function* (
-      event: Extract<OrchestrationV2DomainEvent, { readonly type: "provider-turn.updated" }>,
-    ) {
+    const trackSpend = Effect.fnUntraced(function* (event: ProviderTurnEvent) {
       const scope = yield* forThread(event.threadId);
       const budget = scope?.grant.budget;
       if (scope === null || budget === undefined) return;
@@ -635,12 +739,19 @@ export const layer = Layer.effect(
       if (stop !== undefined) {
         return yield* halt(event.threadId, `${key}:${event.threadId}:${event.payload.id}`, stop);
       }
-      const turnKey = `${event.threadId}:${event.payload.id}`;
+      const id = turnKey(event.threadId, event.payload.id);
+      const known = (yield* Ref.get(spends)).get(key);
+      const ended = event.payload.status !== "pending" && event.payload.status !== "running";
+      // A restart must not hand a run its budget again: the first look at it, and a turn first seen
+      // as it ends, which the restart cut off, start from what is stored.
+      const before =
+        known === undefined || (ended && !known.has(id))
+          ? new Map([...(yield* storedSpend(scope, key).pipe(withSql)), ...(known ?? [])])
+          : known;
       const turns = yield* Ref.modify(spends, (all) => {
-        const previous = all.get(key) ?? new Map<string, TurnSpend>();
-        const next = new Map(previous).set(
-          turnKey,
-          nextTurnSpend(previous.get(turnKey), event.payload, scope.modelSelection.model),
+        const next = new Map(before).set(
+          id,
+          nextTurnSpend(before.get(id), event.payload, scope.modelSelection.model),
         );
         return [next, remember(all, key, next)] as const;
       });
