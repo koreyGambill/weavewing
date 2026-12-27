@@ -1,4 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react";
+import { observeResize } from "~/lib/observeResize";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
@@ -40,6 +41,36 @@ export function settleListScroll(
     };
     requestAnimationFrame(reconcile);
   });
+}
+
+const LANDINGS_MAX = 10;
+
+/**
+ * Lands on the target again when measured row heights have moved the rows. A resize observer runs
+ * once the frame is laid out and before it is painted, so the place the estimates gave is never
+ * shown, and the list builds no rows for a place it only passes through.
+ */
+function landBeforePaint(
+  list: Pick<LegendListRef, "scrollToOffset">,
+  element: HTMLElement,
+  target: (element: HTMLElement) => number | undefined,
+): () => void {
+  let landings = 0;
+  const land = () => {
+    const offset = target(element);
+    if (offset === undefined || Math.abs(element.scrollTop - offset) <= 1) return;
+    landings += 1;
+    if (landings > LANDINGS_MAX) return;
+    void list.scrollToOffset({ offset, animated: false });
+    // Rows this landing mounts are measured by now, still ahead of the paint.
+    queueMicrotask(land);
+  };
+  const content = element.firstElementChild;
+  const unobserve = content ? observeResize(content, land) : undefined;
+  return () => {
+    landings = LANDINGS_MAX;
+    unobserve?.();
+  };
 }
 
 export const measuredEndOffset = (element: HTMLElement) =>
@@ -87,8 +118,30 @@ export function startTimelinePositionRestore({
   // Reading history or finding: follow lets go before the restore claims the viewport.
   if (position?.atEnd === false || releaseForFind) viewport.navigate({ releasesFollow: true });
   const releaseScrollHold = viewport.holdProgrammaticScroll();
+  const restoresRow = position?.atEnd === false && index >= 0;
+  const savedRowOffset = (element: HTMLElement) => {
+    if (!position) return undefined;
+    const state = list.getState();
+    const rowIndex = state.indexByKey(position.rowId);
+    const row = rowIndex === undefined ? undefined : state.elementAtIndex(rowIndex);
+    if (!row) return undefined;
+    return Math.max(
+      0,
+      Math.min(
+        element.scrollTop +
+          row.getBoundingClientRect().top -
+          element.getBoundingClientRect().top +
+          position.offsetWithinRow,
+        measuredEndOffset(element),
+      ),
+    );
+  };
+  const stopLanding = restoresRow
+    ? landBeforePaint(list, viewport.scrollNode, savedRowOffset)
+    : undefined;
   const stop = () => {
     cancelled = true;
+    stopLanding?.();
     releaseScrollHold();
     unsubscribe();
   };
@@ -121,28 +174,9 @@ export function startTimelinePositionRestore({
     if (cancelled) return;
     if (settlesAtEnd) {
       await settleListScroll(list, measuredEndOffset, () => cancelled);
-    } else if (position?.atEnd === false && index >= 0) {
+    } else if (restoresRow) {
       // Keep the saved row mounted until its measured position and the DOM agree.
-      await settleListScroll(
-        list,
-        (element) => {
-          const state = list.getState();
-          const rowIndex = state.indexByKey(position.rowId);
-          const row = rowIndex === undefined ? undefined : state.elementAtIndex(rowIndex);
-          if (!row) return undefined;
-          return Math.max(
-            0,
-            Math.min(
-              element.scrollTop +
-                row.getBoundingClientRect().top -
-                element.getBoundingClientRect().top +
-                position.offsetWithinRow,
-              measuredEndOffset(element),
-            ),
-          );
-        },
-        () => cancelled,
-      );
+      await settleListScroll(list, savedRowOffset, () => cancelled);
     }
     if (!cancelled) finish();
   });
