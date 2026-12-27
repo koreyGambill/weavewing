@@ -6,7 +6,9 @@ import {
   takeBackBlockedReason,
   type ThreadQueueWorkflowState,
 } from "@weave/client-runtime/state/thread-workflows";
+import { nonUserMessageOrigin } from "@weave/client-runtime/user-message";
 import type { RunId, ScopedThreadRef } from "@weave/contracts";
+import { joinsMessages } from "@weave/shared/queuedRunOrder";
 import { stripAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
@@ -57,7 +59,7 @@ export function useNoticeReplacesQueueButton(input: {
 const hasContent = (draft: ReturnType<typeof getComposerDraftSnapshot>) =>
   draft.text.trim().length > 0 || draft.attachments.length > 0;
 
-/** Says in the thread that a restart kept the user's message, and lets them send it or have it back. */
+/** Says in the thread that a restart kept a message, and lets the user send it or have their own back. */
 export function RestartHoldNotice(props: {
   readonly threadRef: ScopedThreadRef;
   readonly threadKey: string;
@@ -118,6 +120,9 @@ export function RestartHoldNotice(props: {
       clearComposerDraftContent(props.threadKey);
     return result;
   };
+  const origin = message === undefined ? null : nonUserMessageOrigin(message);
+  const sender =
+    origin !== null && !joinsMessages(run) && "title" in origin ? `${origin.title}: ` : "";
   return (
     <View className="px-4 pb-3">
       <View className="gap-2 rounded-2xl border border-border bg-card p-4">
@@ -131,7 +136,7 @@ export function RestartHoldNotice(props: {
             onContentSizeChange={(_width, height) => setTextHeight(height)}
             onLayout={({ nativeEvent }) => setShownHeight(nativeEvent.layout.height)}
           >
-            <AppText className="text-foreground">{displayText}</AppText>
+            <AppText className="text-foreground">{`${sender}${displayText}`}</AppText>
           </ScrollView>
         ) : null}
         {displayText && textHeight > shownHeight + 1 ? (
