@@ -534,7 +534,7 @@ it("follows legacy Workmap and question links", async () => {
     );
   });
 
-  // The tagged question opens its own row in its thread's Waiting.
+  // The tagged question opens its own row in its thread's Waiting, as its chat cannot load a card for it.
   const artifacts = screen.getByRole("region", { name: "Build artifacts" });
   artifacts
     .getByRole("button", { name: "Answer: Which runner builds the artifacts?" })
@@ -542,15 +542,15 @@ it("follows legacy Workmap and question links", async () => {
     .focus();
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() =>
-    expect(useWaitingToolStore.getState()).toMatchObject({
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${remote.id}`),
+  );
+  await expect
+    .poll(() => useWaitingToolStore.getState(), { timeout: 5_000 })
+    .toMatchObject({
       tab: "questions",
       openKey: `${ENVIRONMENT_ID}:${remote.id}:questions:key-Q1`,
       openChoice: { questionId: "key-Q1" },
-    }),
-  );
-  await vi.waitFor(() =>
-    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${remote.id}`),
-  );
+    });
 });
 
 it("opens a thread in the Workmap panel from the thread menu, sidebar and palette", async () => {
