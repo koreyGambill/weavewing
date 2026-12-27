@@ -2636,7 +2636,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (backgroundThread || onSendLater === undefined || isSendBusy) return;
     const stopShortcut = registerCommands(
       { "composer.sendLater": () => openSendLaterStable() },
-      { capture: true },
+      {
+        capture: true,
+        // Of two chats side by side, only the one being written in answers.
+        context: () => {
+          const editor = document.activeElement?.closest('[data-testid="composer-editor"]');
+          return { composerFocus: editor != null && composerFormRef.current?.contains(editor) };
+        },
+      },
     );
     const stopAction = registerMenuAction("composer.sendLater", () => openSendLaterStable());
     return () => {
