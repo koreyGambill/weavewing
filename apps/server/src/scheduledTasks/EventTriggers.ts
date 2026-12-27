@@ -3,6 +3,7 @@ import {
   eventCooldownSeconds,
   isListedThreadLineage,
   FeedMessageOrigin,
+  OrchestrationV2AppThreadLineage,
   type OrchestrationV2DomainEvent,
   type ScheduledTaskEventKind,
   type ScheduledTaskEventSchedule,
@@ -22,6 +23,7 @@ import { resolveWeaveMcpToolId } from "@weave/shared/weaveMcpToolPresentation";
 import { dropChannelWake, type ChannelWake } from "../notifications/ChannelWakes.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -366,6 +368,10 @@ function eventPromptSuffix(event: typeof StoredEvent.Type, count: number) {
   return `\n\nTriggered by: ${quotedText(event.detail)} (${event.occurredAt}).${coalesced}`;
 }
 
+const decodeLineage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OrchestrationV2AppThreadLineage),
+);
+
 /** The thread's project and its ancestor chain, the thread itself first. */
 const loadThreadContext = Effect.fn("ScheduledTaskEventTriggers.loadThreadContext")(function* (
   fact: EventFact,
@@ -375,16 +381,22 @@ const loadThreadContext = Effect.fn("ScheduledTaskEventTriggers.loadThreadContex
   const start = fact.thread?.parentId ?? null;
   const [row] =
     fact.thread === undefined
-      ? yield* sql<{ project_id: string; parent_id: string | null; listed: number }>`
+      ? yield* sql<{ project_id: string; parent_id: string | null; lineage: string }>`
           SELECT project_id, COALESCE(json_extract(payload_json, '$.lineage.parentThreadId'),
             json_extract(payload_json, '$.delegatedFrom.threadId')) AS parent_id,
-            COALESCE(json_extract(payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
-              AND COALESCE(json_extract(payload_json, '$.lineage.sideChat'), 0) = 0 AS listed
+            json_extract(payload_json, '$.lineage') AS lineage
           FROM orchestration_v2_projection_threads WHERE thread_id = ${fact.threadId}`
-      : [{ project_id: fact.thread.projectId, parent_id: start, listed: 1 }];
-  // Subagents and side chats live inside their parent's view, so their thread events trigger
-  // nothing. Their channel posts still count, so their lineage tells a task's own posts apart.
-  if (row === undefined || (row.listed !== 1 && fact.kind !== "channel_post")) return null;
+      : [{ project_id: fact.thread.projectId, parent_id: start, lineage: null }];
+  if (row === undefined) return null;
+  // Subagents, side chats and the server's own sessions live inside other views, so their thread
+  // events trigger nothing. A thread fact was checked when it was made. Their channel posts still
+  // count, so their lineage tells a task's own posts apart.
+  if (
+    fact.kind !== "channel_post" &&
+    row.lineage !== null &&
+    !Option.exists(decodeLineage(row.lineage), isListedThreadLineage)
+  )
+    return null;
   const ancestors =
     row.parent_id === null
       ? []

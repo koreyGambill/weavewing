@@ -241,6 +241,7 @@ const insertThread = (
   projectId = "project:test",
   parent: string | null = null,
   relationshipToParent: "fork" | "subagent" | null = null,
+  hiddenAs: object = {},
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -248,7 +249,14 @@ const insertThread = (
       default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
       VALUES (${threadId}, ${projectId}, 'Thread', 'codex', 'full-access', 'default',
         '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z',
-        ${JSON.stringify({ lineage: { parentThreadId: parent, relationshipToParent } })})`;
+        ${JSON.stringify({
+          lineage: {
+            parentThreadId: parent,
+            relationshipToParent,
+            rootThreadId: threadId,
+            ...hiddenAs,
+          },
+        })})`;
   });
 
 const runEnded = (
@@ -905,6 +913,28 @@ it.effect("an every-N-turns rule counts turn ends across threads and fires on th
         const launches = yield* Ref.get(f.launches);
         expect(launches).toHaveLength(1);
         expect(launches[0]).toContain("on thread thread:a.");
+      }),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  ["a session that answers comments", { commentAnswerer: true }],
+  ["a look at a finished goal", { goalLook: { goalId: "goal:1", lookId: "look:1" } }],
+  ["a side chat", { sideChat: true }],
+] as const)("turns in %s neither trigger nor count", ([, hiddenAs]) =>
+  Effect.gen(function* () {
+    const f = yield* fixture;
+    yield* insertThread("thread:a");
+    yield* insertThread("thread:hidden", "project:test", null, null, hiddenAs);
+    yield* withService(f, (service, queued) =>
+      Effect.gen(function* () {
+        yield* service.upsert(yield* decode({ ...input, schedule: everyTurns(3) }));
+        yield* f.publish(yield* runEnded("run:hidden", "thread:hidden"));
+        yield* f.publish(yield* runEnded("run:a", "thread:a"));
+        // Turn ends are taken in order, so the hidden one is decided once this one is stored.
+        yield* queued("thread:a", "run:run:a");
+        expect((yield* service.list()).tasks[0]).toMatchObject({ turnCount: 1 });
       }),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
