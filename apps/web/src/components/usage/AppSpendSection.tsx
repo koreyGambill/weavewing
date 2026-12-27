@@ -1,9 +1,11 @@
 import type { UsageProviderKind, UsageSummaryInput } from "@weave/contracts";
 import { formatTokens, formatUsd } from "@weave/shared/usageFormat";
 
+import { cn } from "~/lib/utils";
 import { useAppSpend, type EnvironmentUsageStatus } from "../../state/usage";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { mergeAppSpend } from "./appSpend";
+import { figureClass } from "./figureClass";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 
@@ -20,18 +22,22 @@ export function AppSpendSection({
   hiddenProviders,
   days,
   hour12,
+  refreshing,
 }: {
   readonly window: UsageSummaryInput;
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly days: readonly string[];
   readonly hour12: boolean;
+  readonly refreshing: boolean;
 }) {
-  const spends = useAppSpend(
+  const answer = useAppSpend(
     window,
     new Set(selectedEnvironments.map(({ environmentId }) => environmentId)),
   );
-  if (spends === null) return null;
+  if (answer === null) return null;
+  const { spends } = answer;
+  const loading = refreshing || answer.isPending;
   const totals = mergeAppSpend(spends, hiddenProviders);
   const pricedProviders = totals.providers
     .filter(({ costUsd }) => costUsd !== null)
@@ -39,12 +45,16 @@ export function AppSpendSection({
   const daily = window.resolution !== "hour" && days.length > 1 && pricedProviders.length > 0;
 
   return (
-    <section aria-label="Spend through this app" className="flex flex-col gap-3">
+    <section
+      aria-label="Spend through this app"
+      aria-busy={loading}
+      className="flex flex-col gap-3"
+    >
       <div className="flex flex-col gap-1">
         <h2 className="text-sm font-medium text-foreground">Spend through this app</h2>
         <p className="text-xs text-muted-foreground">{appSpendLabel(spends.length)}</p>
         {totals.providers.some(({ unpricedTokens }) => unpricedTokens > 0) ? (
-          <p className="text-xs text-muted-foreground">
+          <p className={cn("text-xs text-muted-foreground", figureClass(loading))}>
             Some models have no saved price. Refresh updates the prices.
           </p>
         ) : null}
@@ -54,7 +64,12 @@ export function AppSpendSection({
           No turns ran through this app in this period.
         </p>
       ) : (
-        <div className="grid gap-6 @3xl/usage-body:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+        <div
+          className={cn(
+            "grid gap-6 @3xl/usage-body:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]",
+            figureClass(loading),
+          )}
+        >
           <div className="flex min-w-0 flex-col gap-4">
             {totals.providers.map(({ provider, costUsd, tokens, unpricedTokens }) => (
               <div key={provider} className="flex flex-col gap-1">

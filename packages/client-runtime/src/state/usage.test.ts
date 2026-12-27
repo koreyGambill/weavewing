@@ -3,6 +3,7 @@ import {
   UsageDay,
   USAGE_CONTRACT_VERSION,
   type UsageModelFilter,
+  type UsagePricing,
   type UsageSummary,
   type UsageSummaryInput,
 } from "@weave/contracts";
@@ -39,7 +40,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
   const environments = ids.map((id) => {
     const environmentId = EnvironmentId.make(id);
     const rates = Promise.withResolvers<
-      AsyncResult.Success<typeof pricing> | AsyncResult.Failure<never, unknown>
+      AsyncResult.Success<UsagePricing> | AsyncResult.Failure<never, unknown>
     >();
     const scan = Promise.withResolvers<UsageSummary>();
     const scanStarted = Promise.withResolvers<void>();
@@ -52,7 +53,8 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
         return scan.promise;
       }),
     );
-    return { environmentId, rates, scan, scanStarted, presentation, query };
+    const priceRefresh = Atom.make({ count: 0, failed: false }).pipe(Atom.keepAlive);
+    return { environmentId, rates, scan, scanStarted, presentation, query, priceRefresh };
   });
   function get(environmentId: EnvironmentId) {
     const environment = environments.find((entry) => entry.environmentId === environmentId);
@@ -71,6 +73,7 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
       },
       usageModelFilterAtom: (environmentId: EnvironmentId) =>
         Atom.make<UsageModelFilter | undefined>(modelFilters[environmentId]),
+      usagePriceRefreshAtom: (environmentId: EnvironmentId) => get(environmentId).priceRefresh,
       refreshUsageRates: {
         label: "test:rates",
         requiredScopes: () => [],
@@ -129,6 +132,23 @@ describe("manual usage refresh", () => {
     ]);
   });
 
+  it.each([
+    ["a fetched price list", AsyncResult.success(pricing), false],
+    ["a saved price list", AsyncResult.success({ ...pricing, status: "cached" as const }), true],
+    ["a failed request", AsyncResult.fail(new Error("Pricing offline")), true],
+  ])("tells price readers about %s", async (_name, result, failed) => {
+    const {
+      registry,
+      environments: [environment],
+      refresh,
+    } = harness();
+    const entry = environment!;
+    entry.rates.resolve(result);
+    entry.scan.resolve(summary);
+    await refresh();
+    expect(registry.get(entry.priceRefresh)).toEqual({ count: 1, failed });
+  });
+
   it("settles when an environment disconnects during the rescan", async () => {
     const {
       registry,
@@ -168,16 +188,17 @@ describe("manual usage refresh", () => {
     const entry = environment!;
     let reads = 0;
     const rescanned = Promise.withResolvers<void>();
-    const query = Atom.make(
-      Effect.promise(() => {
+    const query = Atom.make((get) => {
+      get(entry.priceRefresh);
+      return Effect.promise(() => {
         reads += 1;
         if (reads > 1) {
           rescanned.resolve();
           return Promise.resolve(summary);
         }
         return new Promise<UsageSummary>(() => {});
-      }),
-    );
+      });
+    });
     entry.query = query;
     const unmount = registry.mount(query);
     expect(reads).toBe(1);
