@@ -10349,8 +10349,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   SELECT 1 FROM orchestration_v2_projection_threads parent
                   WHERE parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
                     AND parent.deleted_at IS NULL
-                    AND json_extract(parent.payload_json, '$.archivedAt') IS NULL
-                    AND json_extract(parent.payload_json, '$.settledOverride') IS NOT 'settled'
+                    -- An unreadable parent may still be at work, so its helpers stay.
+                    AND CASE WHEN json_valid(parent.payload_json)
+                      THEN json_extract(parent.payload_json, '$.archivedAt') IS NULL
+                        AND json_extract(parent.payload_json, '$.settledOverride') IS NOT 'settled'
+                      ELSE 1 END
                 )
               )
               AND (

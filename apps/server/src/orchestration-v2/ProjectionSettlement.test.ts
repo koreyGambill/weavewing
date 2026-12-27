@@ -687,3 +687,23 @@ it.effect("sql: the sweep passes over an unreadable thread and logs it once", ()
     assert.notInclude(logged[0], "private");
   }).pipe(Effect.provide(Layer.merge(layerSql, Logger.layer([logger]))));
 });
+
+it.effect("sql: an unreadable parent stops neither the sweep nor its own helpers' work", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const open = yield* createThread("unrelated");
+    const parent = yield* createThread("broken-parent");
+    const child = yield* createThread("child-of-broken", {
+      creationSource: "provider",
+      lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
+    });
+    yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json = '{'
+      WHERE thread_id = ${parent}`;
+    assert.deepEqual(
+      (yield* store.getSettlementCandidates()).map((row) => row.id),
+      [open],
+    );
+    assert.deepEqual(yield* store.getSettlementCandidates(child), []);
+  }).pipe(Effect.provide(layerSql)),
+);
