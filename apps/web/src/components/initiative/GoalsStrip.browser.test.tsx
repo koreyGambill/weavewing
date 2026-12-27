@@ -3887,6 +3887,11 @@ it.effect("opens a contributor, a picture and the phase that fixed a finding", (
     yield* Effect.promise(async () => {
       await using _app = await openApp(fixture.goalUrl(fixture.firstId));
       const goal = page.getByRole("article", { name: "First goal" });
+      // In the panel's normal width a phase's name is there in full.
+      const name = goal.getByText("Exports work when empty");
+      await expect.element(name).toBeVisible();
+      expect(name.element().scrollHeight).toBeLessThanOrEqual(name.element().clientHeight);
+      expect(name.element().getBoundingClientRect().width).toBeGreaterThan(150);
       await page.getByRole("button", { name: "Maximize side panel" }).click();
       const phase = goal.getByRole("button", { name: /Not yet/ });
       await expect.element(phase).toHaveAttribute("aria-expanded", "false");
