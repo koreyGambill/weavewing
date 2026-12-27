@@ -127,11 +127,13 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@weave/client-runtime/state/thre
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
-import { ToastProvider } from "../ui/toast";
+import { ToastProvider, toastManager } from "../ui/toast";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
 function setup() {
+  // Toasts raised without a provider wait for the next one, where they would cover its buttons.
+  toastManager[" subscribe"](() => {})();
   state.workflow = null;
   state.commands = [];
   state.settled = undefined;
