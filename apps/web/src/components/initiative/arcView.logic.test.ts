@@ -16,7 +16,11 @@ import { expect, it } from "vite-plus/test";
 import { arcProgress } from "./arcPage.logic";
 import { arcView, arcWaiting, createArcViews, keepArcViews, listedGoals } from "./arcView.logic";
 import { closeArcQuestion } from "./closeArc";
-import { initiativeSections } from "./initiativeBrowser.logic";
+import {
+  filterInitiatives,
+  initiativeSections,
+  type InitiativeFilter,
+} from "./initiativeBrowser.logic";
 
 const environmentId = EnvironmentId.make("env");
 const at = "2026-12-01T00:00:00.000Z";
@@ -156,6 +160,39 @@ it("gathers what an arc waits on, each ask once, with its goal, and its blocked 
   expect(blocked).toEqual([
     { goal: expect.objectContaining({ name: "Goal 4" }), reason: "No printer." },
   ]);
+});
+
+it("finds goals by their status words and leaves only what needs the user", () => {
+  const views = viewsOf(
+    [
+      group(1, null, { name: "Shop" }),
+      group(2, 1),
+      group(3, 1, { status: "needs_you" }),
+      group(4, 1, { status: "blocked", statusReason: "No printer." }),
+      group(5, 1, { status: "done", notes: "Nothing here needs you." }),
+      group(6, 1, { name: "Open the doors" }),
+      group(7, null, { name: "Quiet arc" }),
+      group(8, 7),
+      group(9, null, { name: "Asks for itself" }),
+      group(10, 9),
+    ],
+    [asker("a", [2, 9])],
+  );
+  const found = (query: string, filter: InitiativeFilter = "all") =>
+    filterInitiatives(
+      views.map(({ section }) => section),
+      false,
+      filter,
+      query,
+      (section) => views.find((view) => view.section === section)!,
+    ).map(({ section, rows }) => [section.initiative.name, ...rows.map(({ goal }) => goal.name)]);
+  expect(found("needs you")).toEqual([["Shop", "Goal 2", "Goal 3", "Goal 5"]]);
+  for (const word of ["blocked", "block"]) expect(found(word)).toEqual([["Shop", "Goal 4"]]);
+  for (const word of ["done", "finished"]) expect(found(word)).toEqual([["Shop", "Goal 5"]]);
+  // Nearly every goal is open, so the word finds only names.
+  expect(found("open")).toEqual([["Shop", "Open the doors"]]);
+  expect(found("", "needs you")).toEqual([["Shop", "Goal 2", "Goal 3"], ["Asks for itself"]]);
+  expect(found("goal 3", "needs you")).toEqual([["Shop", "Goal 3"]]);
 });
 
 it("leads to every question that still waits, also deep under finished goals, and to no other", () => {

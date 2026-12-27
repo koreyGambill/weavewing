@@ -574,7 +574,9 @@ full summary, which then starts with what needs you and what is blocked. **All a
 opened. A tile keeps its own place, so Back changes only the side panel. Weavewing remembers the open
 arc and goal when you reload.
 
-Search looks through all arcs and goals. Press Enter or the down arrow to go to the first result, and
+Search looks through all arcs and goals. It also finds goals by the words for their status, such as "needs
+you", "blocked" or "done". The menu beside it lists only the goals that need you, are being worked on or are
+finished. Press Enter or the down arrow to go to the first result, and
 Escape to clear the search. In the list, use the up and down arrow keys to move, right and left to
 unfold and fold, Enter to open and Escape to return to the list.
 
@@ -587,7 +589,8 @@ In the phone app, open **Goals** in a thread to read its arcs' goals. It has no 
 shows goal counts and current activity before you expand a row. **Recent goals**
 lists goals across arcs with the most recently updated first. Choose
 **This thread** to limit the list to arcs this thread leads, belongs to
-or watches. **Working** shows current activity and **Finished** shows closed work.
+or watches. **Needs you** leaves the goals that wait for you, **Working** shows current activity and
+**Finished** shows closed work.
 
 A helper given a goal joins that goal, and its arc shows it there. A helper without a goal joins
 its parent's arc when the parent is in only one open arc, and otherwise none. A fork does the same,

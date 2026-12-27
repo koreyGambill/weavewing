@@ -2820,6 +2820,34 @@ it.effect("says first what an arc waits on where its goals are not beside it", (
   }),
 );
 
+it.effect("lists only the goals that need the user, on the arc page and above the composer", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true, nested: true });
+    const choose = async (within: Pick<typeof page, "getByRole">, option: string) => {
+      await within.getByRole("combobox", { name: "Filter by status" }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    };
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(fixture.pageUrl);
+      await expect.element(arcRow("Sub B")).toBeVisible();
+      await choose(arcPage(), "Needs you");
+      await expect.element(arcRow("Sub B")).not.toBeInTheDocument();
+      await expect.element(arcRow("First goal")).toBeVisible();
+      await expect.element(arcRow("Other goal")).toBeVisible();
+      await choose(arcPage(), "All statuses");
+      await expect.element(arcRow("Sub B")).toBeVisible();
+    });
+    yield* Effect.promise(async () => {
+      await using _app = await openApp(`/${ENVIRONMENT_ID}/${fixture.lead.id}`);
+      await goalsButton().click();
+      const strip = page.getByRole("region", { name: "Arc goals" });
+      await choose(strip, "Needs you");
+      await expect.element(goalLine("Other goal")).toBeVisible();
+      await expect.element(strip.getByText("Sub B")).not.toBeInTheDocument();
+    });
+  }),
+);
+
 it.effect("names a failed check at the top of a goal and counts it on Evidence", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ failing: true });
