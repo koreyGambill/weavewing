@@ -184,21 +184,27 @@ export const finishRun = Effect.fn("ScheduledTaskRunHistory.finishRun")(function
   );
 });
 
-/** The open run that dispatched `runId` stopped at its budget; its close keeps this outcome. */
+/**
+ * The run that dispatched `runId` stopped at its budget. An open row keeps this outcome when it
+ * closes; one that closed well takes it too, because its delegated work can go on after it.
+ */
 export const markBudgetStopped = Effect.fn("ScheduledTaskRunHistory.markBudgetStopped")(function* (
   threadId: ThreadId,
   runId: RunId,
   error: string,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ task_id: string }>`UPDATE scheduled_task_runs
+  const rows = yield* sql<{ task_id: string; started_at: string }>`UPDATE scheduled_task_runs
     SET status = 'budget_stopped', error = ${error}
-    WHERE thread_id = ${threadId} AND ended_at IS NULL AND status = 'running'
+    WHERE thread_id = ${threadId} AND status IN ('running', 'quiet')
       AND (orchestration_run_id = ${runId} OR message_id = (
         SELECT json_extract(payload_json, '$.userMessageId') FROM orchestration_v2_projection_runs
         WHERE run_id = ${runId}))
-    RETURNING task_id`;
-  return rows.map((row) => ScheduledTaskId.make(row.task_id));
+    RETURNING task_id, started_at`;
+  return rows.map((row) => ({
+    taskId: ScheduledTaskId.make(row.task_id),
+    startedAt: row.started_at,
+  }));
 });
 
 /**

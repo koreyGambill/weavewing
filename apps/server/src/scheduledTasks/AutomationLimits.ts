@@ -146,17 +146,14 @@ const candidateForThread = Effect.fn("AutomationLimits.candidateForThread")(func
 
 /**
  * Whether run `r`, whose message is `m`, has limits of its own: a schedule or a person started it.
- * Turns an agent sent (follow-ups, delegated results) and those that go on with a run by themselves
- * after a restart, a usage limit or a rewind belong to the run before them. A turn that never
- * started owns nothing.
+ * Every other turn belongs to the run before it: an agent's follow-up, a delegated result, a
+ * background task's wake, or work that goes on after a restart. A turn that never started owns
+ * nothing.
  */
 const ownsLimits = (sql: SqlClient.SqlClient) => sql`(r.status <> 'queued'
   AND NOT (r.status = 'cancelled' AND json_extract(r.payload_json, '$.startedAt') IS NULL)
-  AND json_extract(r.payload_json, '$.restartContinuationOfRunId') IS NULL
-  AND json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NULL
-  AND json_extract(r.payload_json, '$.contextRewindOfRunId') IS NULL
-  AND json_extract(m.payload_json, '$.senderThreadId') IS NULL
-  AND json_type(m.payload_json, '$.delegatedCompletion') IS NULL)`;
+  AND (json_extract(m.payload_json, '$.createdBy') = 'user'
+    OR json_extract(m.payload_json, '$.scheduledTaskId') IS NOT NULL))`;
 
 /** The run whose limits `attemptId`'s run shares, or without one the thread's latest run. */
 const ownerRun = Effect.fn("AutomationLimits.ownerRun")(function* (
@@ -243,26 +240,28 @@ const treeWork = Effect.fn("AutomationLimits.treeWork")(function* (threadId: Thr
         AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
     )
     SELECT t.thread_id, t.project_id, r.run_id, r.status,
-      (json_extract(m.payload_json, '$.senderThreadId') IS NOT NULL
-        OR json_type(m.payload_json, '$.delegatedCompletion') IS NOT NULL) AS follow_up
+      (json_extract(m.payload_json, '$.createdBy') IS NOT 'user'
+        AND json_extract(m.payload_json, '$.scheduledTaskId') IS NULL) AS follow_up
     FROM tree
     JOIN orchestration_v2_projection_threads t ON t.thread_id = tree.thread_id
     JOIN orchestration_v2_projection_runs r ON r.thread_id = t.thread_id
     LEFT JOIN orchestration_v2_projection_messages m
       ON m.message_id = json_extract(r.payload_json, '$.userMessageId')
-    WHERE r.status NOT IN ('completed', 'failed', 'cancelled', 'interrupted', 'rolled_back')`.pipe(
-    NodeSqliteClient.readOnly,
-  );
-  const active = new Map<ThreadId, ProjectId>();
+    WHERE r.status NOT IN ('completed', 'failed', 'cancelled', 'interrupted', 'rolled_back')
+    ORDER BY r.ordinal`.pipe(NodeSqliteClient.readOnly);
+  const active = new Map<ThreadId, { readonly projectId: ProjectId; readonly runId: RunId }>();
   const queued: Array<{ readonly threadId: ThreadId; readonly runId: RunId }> = [];
   for (const row of rows) {
     if (row.status !== "queued") {
-      active.set(ThreadId.make(row.thread_id), ProjectId.make(row.project_id));
+      active.set(ThreadId.make(row.thread_id), {
+        projectId: ProjectId.make(row.project_id),
+        runId: RunId.make(row.run_id),
+      });
     } else if (row.follow_up === 1) {
       queued.push({ threadId: ThreadId.make(row.thread_id), runId: RunId.make(row.run_id) });
     }
   }
-  return { active: [...active].map(([threadId, projectId]) => ({ threadId, projectId })), queued };
+  return { active: [...active].map(([threadId, run]) => ({ threadId, ...run })), queued };
 });
 
 const sameModel = (
@@ -741,12 +740,13 @@ export const layer = Layer.effect(
       if (first) {
         yield* RunHistory.markBudgetStopped(scope.threadId, key, reason).pipe(
           withSql,
-          Effect.flatMap((taskIds) =>
+          Effect.flatMap((rows) =>
             Effect.forEach(
-              taskIds,
-              (taskId) =>
+              rows,
+              ({ taskId, startedAt }) =>
                 sql`UPDATE scheduled_tasks SET last_run_status = 'failed', last_run_error = ${reason}
-                  WHERE task_id = ${taskId} AND last_run_status IN ('running', 'succeeded')`,
+                  WHERE task_id = ${taskId} AND last_run_at = ${startedAt}
+                    AND last_run_status IN ('running', 'succeeded')`,
               { discard: true },
             ),
           ),

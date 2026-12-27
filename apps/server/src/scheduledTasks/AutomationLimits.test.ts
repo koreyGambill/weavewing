@@ -42,6 +42,7 @@ const insertTask = (
     creation_source: "web",
     created_at: now,
     updated_at: now,
+    last_run_at: now,
     last_run_status: "running",
     run_count: 0,
     grant_json: grant === null ? null : JSON.stringify(grant),
@@ -150,7 +151,7 @@ const seed = Effect.gen(function* () {
   });
   yield* insertRun(sql, { id: "orun:child", threadId: "thread:child" });
   // The user chatting in a thread the task started.
-  yield* insertRun(sql, { id: "orun:owned", threadId: owned, message: {} });
+  yield* insertRun(sql, { id: "orun:owned", threadId: owned, message: { createdBy: "user" } });
 });
 
 it.effect("limits a task's own threads, and only its runs in a thread a person started", () =>
@@ -183,7 +184,7 @@ it.effect("limits a task's own threads, and only its runs in a thread a person s
       threadId: "thread:user",
       ordinal: 2,
       status: "queued",
-      message: {},
+      message: { createdBy: "user" },
     });
     assert.equal(yield* scopeOf("thread:user"), "task:user");
     yield* setStatus("orun:user-task", "completed");
@@ -218,7 +219,7 @@ it.effect("limits a task's own threads, and only its runs in a thread a person s
       threadId: owned,
       ordinal: 2,
       status: "queued",
-      message: {},
+      message: { createdBy: "user" },
     });
     assert.equal(yield* ownedRun(), "orun:owned");
 
@@ -621,7 +622,11 @@ it.effect.each([
         payload_json: "{}",
       })}`;
 
-    yield* insertRun(sql, { id: "orun:owned-earlier", threadId: ownedEarlier, message: {} });
+    yield* insertRun(sql, {
+      id: "orun:owned-earlier",
+      threadId: ownedEarlier,
+      message: { createdBy: "user" },
+    });
     // An earlier run of the same thread, and its delegated thread, had budgets of their own.
     yield* insertRun(sql, {
       id: "orun:before",
@@ -709,7 +714,7 @@ it.effect.each([
       threadId: "thread:bound",
       ordinal: 2,
       continues: "orun:bound",
-      message: { creationSource: "server" },
+      message: { createdBy: "agent", creationSource: "server" },
     });
     yield* storedTurn({
       id: "turn:after",
@@ -773,7 +778,11 @@ it.effect.each([
       // 30k more passes it only together with the turns from before the restart.
       yield* turn(second, 30_000);
       yield* otherStops(ownedEarlier);
-      assert.include(["thread:bound", "thread:child"], yield* Queue.take(interrupts));
+      // Both the continued run and its helper stop.
+      assert.deepEqual([yield* Queue.take(interrupts), yield* Queue.take(interrupts)].toSorted(), [
+        "thread:bound",
+        "thread:child",
+      ]);
       const [row] = yield* sql<{ status: string }>`
         SELECT status FROM scheduled_task_runs WHERE id = 'run:bound'`;
       assert.equal(row?.status, "budget_stopped");
@@ -809,14 +818,29 @@ it.effect("counts an update that arrives late toward the run it came from", () =
       ordinal: 2,
       message: { scheduledTaskId: "task:bound" },
     });
+    const later = "2026-11-14T01:00:00.000Z";
+    yield* sql`UPDATE scheduled_tasks SET last_run_at = ${later} WHERE task_id = 'task:bound'`;
     yield* sql`INSERT INTO scheduled_task_runs ${sql.insert({
       id: "run:next",
       task_id: "task:bound",
-      started_at: now,
+      started_at: later,
       status: "running",
       trigger_json: '{"type":"schedule","summary":"On schedule"}',
       thread_id: "thread:bound",
       orchestration_run_id: "orun:next",
+    })}`;
+    // A helper of the first run is still at work.
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents ${sql.insert({
+      subagent_id: "subagent:child",
+      thread_id: "thread:bound",
+      run_id: "orun:bound",
+      parent_node_id: "node:root",
+      provider: "claudeAgent",
+      child_thread_id: "thread:child",
+      origin: "app_owned",
+      status: "running",
+      updated_at: now,
+      payload_json: "{}",
     })}`;
     const late = {
       sequence: 1,
@@ -840,17 +864,27 @@ it.effect("counts an update that arrives late toward the run it came from", () =
       latestDomainEventSequence: Effect.succeed(0),
       streamDomainEventsFrom: () => Stream.fromIterable([late, other] as never),
       interruptThread: (input) =>
-        Queue.offer(interrupts, input.threadId).pipe(Effect.as({ type: "no_active_run" } as const)),
+        Queue.offer(interrupts, String(input.runId)).pipe(
+          Effect.as({ type: "no_active_run" } as const),
+        ),
     });
     const usage = Layer.mock(UsageService.UsageService)({
       priceRecords: () => Effect.succeed(0.9),
     });
     yield* Effect.gen(function* () {
       const limits = yield* AutomationLimits.AutomationLimits;
-      assert.equal(yield* Queue.take(interrupts), owned);
-      const [next] = yield* sql<{ status: string }>`
-        SELECT status FROM scheduled_task_runs WHERE id = 'run:next'`;
-      assert.equal(next?.status, "running");
+      // The helper stops, by its run, and the next run goes on.
+      assert.equal(yield* Queue.take(interrupts), "orun:child");
+      assert.equal(yield* Queue.take(interrupts), "orun:owned");
+      const rows = yield* sql<{ id: string; status: string }>`
+        SELECT id, status FROM scheduled_task_runs ORDER BY id`;
+      assert.deepEqual(rows, [
+        { id: "run:bound", status: "budget_stopped" },
+        { id: "run:next", status: "running" },
+      ]);
+      const [task] = yield* sql<{ last_run_status: string }>`
+        SELECT last_run_status FROM scheduled_tasks WHERE task_id = 'task:bound'`;
+      assert.equal(task?.last_run_status, "running");
       const bound = ThreadId.make("thread:bound");
       assert.equal(
         yield* failure(limits.admitSend({ callerThreadId: bound, targetThreadId: bound })),
