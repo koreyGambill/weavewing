@@ -297,11 +297,12 @@ export function AssistantSelectionToolbar({
   const startComment = () => {
     if (!commentSource) return;
     const { messageId, text, start, end, prefix, suffix } = commentSource.citation;
-    const rect = commentSource.sourceAnchor.range.getBoundingClientRect();
+    const { source, range } = commentSource.sourceAnchor;
     setCommentDraft({
       threadKey: scopedThreadKey(threadRef),
       anchor: { kind: "message", messageId, text, start, end, prefix, suffix },
-      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      source,
+      range: range.cloneRange(),
     });
     window.getSelection()?.removeAllRanges();
     actionsRef.current?.cancel();
