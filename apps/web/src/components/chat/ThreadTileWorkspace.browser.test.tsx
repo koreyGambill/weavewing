@@ -331,7 +331,7 @@ async function setup(
 
 it("keeps conversation and editor contents mounted through grouping, splitting and maximizing", async () => {
   await using fixture = await setup();
-  const { screen, store, threadRef, layout, selectTab, newTile } = fixture;
+  const { screen, store, threadRef, layout, selectTab } = fixture;
   await using settings = new AsyncDisposableStack();
   const duration = getClientSettings().panelAnimationDurationMs;
   settings.defer(() => updateClientSettings({ panelAnimationDurationMs: duration }));
@@ -387,6 +387,11 @@ it("keeps conversation and editor contents mounted through grouping, splitting a
   await expect
     .element(screen.getByRole("textbox", { name: "Conversation draft" }))
     .toHaveValue("unfinished conversation");
+});
+
+it("opens an area in a new tile and in a new tab, and closes an empty tile", async () => {
+  await using fixture = await setup();
+  const { screen, threadRef, layout, newTile } = fixture;
   await newTile("right");
   await expect.element(screen.getByText("Choose an area", { exact: true })).toBeVisible();
   const chooser = getTileGroups(layout()).find((group) => group.tabs.every(isNewTab))!;
@@ -411,6 +416,37 @@ it("keeps conversation and editor contents mounted through grouping, splitting a
   await expect
     .element(screen.getByRole("textbox", { name: "Editor terminal:new-terminal" }))
     .toBeVisible();
+  await newTile("right");
+  await expect.element(screen.getByText("Choose an area", { exact: true })).toBeVisible();
+  const empty = getTileGroups(layout()).find((group) => group.tabs.every(isNewTab))!;
+  expect(empty).toBeDefined();
+  expect(
+    selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      threadRef,
+    ).surfaces.filter((surface) => surface.kind === "terminal"),
+  ).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "Close empty tile", exact: true }));
+  expect(getTileGroups(layout()).some((group) => group.id === empty.id)).toBe(false);
+});
+
+it("drags a tab into another tile with its contents, and cycles that tile's tabs by keys", async () => {
+  await using fixture = await setup();
+  const { screen, store, threadRef, layout, selectTab } = fixture;
+  await selectTab("files");
+  await userEvent.fill(
+    screen.getByRole("textbox", { name: "Editor files" }),
+    "unsaved editor contents",
+  );
+  store.applyTileAction(threadRef, {
+    type: "split",
+    tabId: "files",
+    targetGroupId: "conversation-group",
+    axis: "vertical",
+    side: "after",
+    groupId: "editor-tile",
+    splitId: "editor-split",
+  });
   // The region supplies coordinates; its floating content and drop overlay receive the drag.
   await userEvent.dragAndDrop(
     screen.getByRole("tab", { name: "files", exact: true }),
@@ -439,18 +475,20 @@ it("keeps conversation and editor contents mounted through grouping, splitting a
   await vi.waitFor(() =>
     expect(document.activeElement?.getAttribute("data-tile-content")).toBe("files"),
   );
-  await newTile("right");
-  await expect.element(screen.getByText("Choose an area", { exact: true })).toBeVisible();
-  const empty = getTileGroups(layout()).find((group) => group.tabs.every(isNewTab))!;
-  expect(empty).toBeDefined();
-  expect(
-    selectThreadRightPanelState(
-      useRightPanelStore.getState().byThreadKey,
-      threadRef,
-    ).surfaces.filter((surface) => surface.kind === "terminal"),
-  ).toHaveLength(1);
-  await userEvent.click(screen.getByRole("button", { name: "Close empty tile", exact: true }));
-  expect(getTileGroups(layout()).some((group) => group.id === empty.id)).toBe(false);
+});
+
+it("drags a whole tile beside another and into its tabs, and closes a tab with the middle button", async () => {
+  await using fixture = await setup();
+  const { screen, threadRef, layout, selectTab } = fixture;
+  await using settings = new AsyncDisposableStack();
+  const duration = getClientSettings().panelAnimationDurationMs;
+  settings.defer(() => updateClientSettings({ panelAnimationDurationMs: duration }));
+  await updateClientSettings({ panelAnimationDurationMs: 175 });
+  await selectTab("files");
+  await userEvent.fill(
+    screen.getByRole("textbox", { name: "Editor files" }),
+    "unsaved editor contents",
+  );
   await selectTab("Main chat");
   const movedGroup = getTileGroups(layout()).find((group) => group.tabs.includes("files"))!;
   const targetGroup = getTileGroups(layout()).find((group) => group.tabs.includes("conversation"))!;
@@ -500,9 +538,11 @@ it("keeps conversation and editor contents mounted through grouping, splitting a
   ).toBe(false);
 });
 
-it("resizes, shows tiles beside a maximized one and opens independent area views", async () => {
-  await using fixture = await setup(true);
-  const { screen, store, threadRef, layout, newTile } = fixture;
+/** The second scenario of `setup` with notes chosen in a new tile, which then has focus. */
+async function setupWithNotes() {
+  await using resources = new AsyncDisposableStack();
+  const fixture = resources.use(await setup(true));
+  const { screen, layout, newTile } = fixture;
   await newTile("right");
   const notesChooser = getTileGroups(layout()).find((group) => group.tabs.every(isNewTab))!;
   await userEvent.click(screen.getByRole("button", { name: "Notes", exact: true }));
@@ -511,6 +551,18 @@ it("resizes, shows tiles beside a maximized one and opens independent area views
     .toBeVisible();
   const notesId = getTileGroups(layout()).find((group) => group.id === notesChooser.id)!.tabs[0]!;
   expect(notesId).toMatch(/^notes:/);
+  const owned = resources.move();
+  return {
+    ...fixture,
+    notesGroupId: notesChooser.id,
+    notesId,
+    [Symbol.asyncDispose]: () => owned.disposeAsync(),
+  };
+}
+
+it("resizes the focused tile by pointer and by keys, and moves focus between tiles", async () => {
+  await using fixture = await setupWithNotes();
+  const { screen, layout } = fixture;
   const notesRect = screen
     .getByRole("textbox", { name: "Editor notes" })
     .element()
@@ -541,24 +593,29 @@ it("resizes, shows tiles beside a maximized one and opens independent area views
   const focusedBefore = layout().focusedGroupId;
   await userEvent.keyboard("{Control>}{Alt>}h{/Alt}{/Control}");
   expect(layout().focusedGroupId).not.toBe(focusedBefore);
-  store.applyTileAction(threadRef, { type: "focus", groupId: notesChooser.id });
+});
+
+it("maximizes a tile, shows another beside it and restores the layout", async () => {
+  await using fixture = await setupWithNotes();
+  const { screen, store, threadRef, layout, notesGroupId } = fixture;
+  store.applyTileAction(threadRef, { type: "focus", groupId: notesGroupId });
   const fullTree = JSON.stringify(layout().root);
   const notesElement = screen.getByRole("textbox", { name: "Editor notes" }).element();
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
-  expect(layout().maximizedGroupId).toBe(notesChooser.id);
+  expect(layout().maximizedGroupId).toBe(notesGroupId);
   expect(document.querySelectorAll("section.workspace-tile-frame")).toHaveLength(1);
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
   await userEvent.click(screen.getByRole("menuitem", { name: /terminal$/ }));
   expect(layout().besideGroupId).toBe("terminal-group");
   expect(document.querySelectorAll("section.workspace-tile-frame")).toHaveLength(2);
   // Nothing in the pair lies left of notes, so the move restores the layout to reach the chat.
-  store.applyTileAction(threadRef, { type: "focus", groupId: notesChooser.id });
+  store.applyTileAction(threadRef, { type: "focus", groupId: notesGroupId });
   await userEvent.keyboard("{Control>}{Alt>}h{/Alt}{/Control}");
   expect([layout().maximizedGroupId, layout().focusedGroupId]).toEqual([
     null,
     "conversation-group",
   ]);
-  store.applyTileAction(threadRef, { type: "focus", groupId: notesChooser.id });
+  store.applyTileAction(threadRef, { type: "focus", groupId: notesGroupId });
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
   await userEvent.click(screen.getByRole("menuitem", { name: /terminal$/ }));
@@ -566,14 +623,14 @@ it("resizes, shows tiles beside a maximized one and opens independent area views
   await userEvent.keyboard("{Control>}{Alt>}s{/Alt}{/Control}");
   expect([layout().maximizedGroupId, layout().besideGroupId]).toEqual([
     "terminal-group",
-    notesChooser.id,
+    notesGroupId,
   ]);
   expect(screen.getByRole("textbox", { name: "Editor notes" }).element()).toBe(notesElement);
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
   expect([layout().maximizedGroupId, layout().besideGroupId]).toEqual([null, undefined]);
   await userEvent.click(screen.getByRole("textbox", { name: "Editor notes" }));
   await userEvent.keyboard("{Control>}{Alt>}f{/Alt}{/Control}");
-  expect(layout().maximizedGroupId).toBe(notesChooser.id);
+  expect(layout().maximizedGroupId).toBe(notesGroupId);
   await userEvent.hover(screen.getByRole("toolbar", { name: /^Move tile:/ }).first());
   const restoreButton = screen
     .getByRole("button", { name: "Restore tiles", exact: true })
@@ -584,7 +641,11 @@ it("resizes, shows tiles beside a maximized one and opens independent area views
   await vi.waitFor(() => expect(document.activeElement).not.toBe(restoreButton));
   expect(JSON.stringify(layout().root)).toBe(fullTree);
   expect(document.querySelectorAll("section.workspace-tile-frame")).toHaveLength(3);
+});
 
+it("resizes from the menu command and opens independent views of one area", async () => {
+  await using fixture = await setupWithNotes();
+  const { screen, store, threadRef, layout, newTile, notesGroupId, notesId } = fixture;
   const beforeNativeResize = JSON.stringify(layout().root);
   dispatchMenuAction("workspace.tile.resize");
   await expect.element(screen.getByRole("status", { name: "Resizing focused tile" })).toBeVisible();
@@ -595,7 +656,6 @@ it("resizes, shows tiles beside a maximized one and opens independent area views
   );
   await userEvent.keyboard("{/Alt}{/Control}");
   expect(JSON.stringify(layout().root)).not.toBe(beforeNativeResize);
-  // The first tile is now too narrow to halve side by side.
   await newTile("below");
   const secondNotesGroup = getTileGroups(layout()).find((group) => group.tabs.every(isNewTab))!;
   await userEvent.click(screen.getByRole("button", { name: "Notes", exact: true }));
@@ -608,7 +668,7 @@ it("resizes, shows tiles beside a maximized one and opens independent area views
   const secondNotesId = getTileGroups(layout()).find((group) => group.id === secondNotesGroup.id)!
     .tabs[0]!;
   expect(secondNotesId).not.toBe(notesId);
-  expect(getTileGroups(layout()).find((group) => group.id === notesChooser.id)?.tabs).toContain(
+  expect(getTileGroups(layout()).find((group) => group.id === notesGroupId)?.tabs).toContain(
     notesId,
   );
   store.applyTileAction(threadRef, { type: "focus", groupId: secondNotesGroup.id });
@@ -622,9 +682,9 @@ it("resizes, shows tiles beside a maximized one and opens independent area views
   ).toHaveLength(1);
 });
 
-it("moves and resizes floating tiles without docking, and drives the empty chooser by keys", async () => {
+it("moves and resizes floating tiles without docking", async () => {
   await using fixture = await setup(true);
-  const { screen, store, threadRef, layout } = fixture;
+  const { screen, layout } = fixture;
   await userEvent.hover(screen.getByRole("toolbar", { name: "Move tile: terminal", exact: true }));
   await userEvent.click(
     screen
@@ -666,7 +726,11 @@ it("moves and resizes floating tiles without docking, and drives the empty choos
       getTileGroups(layout()).find((group) => group.id === "terminal-group")?.lastFloating,
     ).toEqual(resized.floating),
   );
+});
 
+it("drives the empty chooser by keys", async () => {
+  await using fixture = await setup(true);
+  const { screen, store, threadRef, layout } = fixture;
   store.applyTileAction(threadRef, {
     type: "new-group",
     targetGroupId: "terminal-group",
@@ -712,6 +776,11 @@ it("moves and resizes floating tiles without docking, and drives the empty choos
   await vi.waitFor(() =>
     expect(document.activeElement?.getAttribute("data-tile-content")).toBe(chosen),
   );
+});
+
+it("closes the empty chooser with Escape, and presses the choice that Tab reached", async () => {
+  await using fixture = await setup(true);
+  const { screen, store, threadRef, layout } = fixture;
   store.applyTileAction(threadRef, {
     type: "new-group",
     targetGroupId: "terminal-group",
@@ -744,7 +813,11 @@ it("moves and resizes floating tiles without docking, and drives the empty choos
   expect(getTileGroups(layout()).find((group) => group.tabs.includes("conversation"))?.id).toBe(
     "conversation-group",
   );
+});
 
+it("closes a tile with all its tabs without asking", async () => {
+  await using fixture = await setup(true);
+  const { screen, store, threadRef, layout } = fixture;
   store.applyTileAction(threadRef, {
     type: "move",
     tabId: "terminal:new-terminal",
