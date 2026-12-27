@@ -109,14 +109,14 @@ const held = (heldByRestart: string | undefined, attachments: unknown[] = []) =>
     },
   ],
 });
-const render = (threadKey = "held") =>
+const render = (threadKey = "held", keyboardVisible = false) =>
   act(async () =>
     root.render(
       <RestartHoldNotice
         threadRef={{ environmentId: EnvironmentId.make("environment:held"), threadId }}
         threadKey={threadKey}
         composerBlockedReason={null}
-        keyboardVisible={false}
+        keyboardVisible={keyboardVisible}
       />,
     ),
   );
@@ -249,6 +249,10 @@ it("shows everything that waits together, and says why it cannot be taken back",
   expect(container.textContent).toContain("Files: picture.png");
   expect(container.textContent).toContain("One of these messages isn't yours.");
   expect(button("Take back")).toBeUndefined();
+  // An open keyboard leaves no room for the reason, but every file still shows.
+  await render("held", true);
+  expect(container.textContent).not.toContain("One of these messages isn't yours.");
+  expect(container.textContent).toContain("Files: picture.png");
   expect(button("Send now").disabled).toBe(false);
   await act(async () => button("Remove").click());
   expect(harness.calls).toEqual([

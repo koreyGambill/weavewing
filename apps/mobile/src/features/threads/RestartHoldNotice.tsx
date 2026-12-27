@@ -125,7 +125,7 @@ export function RestartHoldNotice(props: {
         {displayText ? (
           <ScrollView
             nestedScrollEnabled
-            className={props.keyboardVisible ? "max-h-24 grow-0" : "max-h-64 grow-0"}
+            className={props.keyboardVisible ? "max-h-12 grow-0" : "max-h-64 grow-0"}
             onContentSizeChange={(_width, height) => setTextHeight(height)}
             onLayout={({ nativeEvent }) => setShownHeight(nativeEvent.layout.height)}
           >
@@ -188,7 +188,8 @@ export function RestartHoldNotice(props: {
             />
           )}
         </View>
-        {blocked === null ? null : (
+        {/* Over an open keyboard the card has to stay below the header. Remove needs no reason there. */}
+        {blocked === null || (neverFits && props.keyboardVisible) ? null : (
           <AppText textRole="footnote" className="text-foreground-muted">
             {blocked}
           </AppText>
