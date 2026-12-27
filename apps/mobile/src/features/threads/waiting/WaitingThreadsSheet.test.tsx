@@ -156,6 +156,31 @@ describe("a thread with open questions", () => {
     }
   });
 
+  it("opens on its chat, with the way back, when a restart holds its message", async () => {
+    harness.rows = [
+      {
+        ...asking("held", there),
+        attention: { request: "held", questions: 2, tasks: 0, answers: 0, total: 3 },
+        ask: { text: "Not sent", more: 2 },
+        stopped: true,
+      },
+    ];
+    const { container, unmount } = await render();
+    try {
+      const row = rowButton(container, "Asks held");
+      expect(row?.getAttribute("aria-label")).toBe(
+        "Asks held: Not sent. 3 waiting on you: 1 message held by a restart, 2 questions",
+      );
+      await act(async () => row?.click());
+      expect(harness.openThread).toHaveBeenLastCalledWith(there, {
+        kind: "request",
+        returnTo: "screen",
+      });
+    } finally {
+      await unmount();
+    }
+  });
+
   it("opens from the entry at once when it is the only one waiting", async () => {
     harness.rows = [asking("a", here)];
     const { container, unmount } = await render(<WaitingEverywhereEntry />);

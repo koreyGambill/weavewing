@@ -414,6 +414,41 @@ describe("waitingThreadRows", () => {
     });
   });
 
+  it("names a message a restart holds, as what the thread has stopped on", () => {
+    const question = { kind: "question", ref: "Q1", key: "Q1", title: "Keep it?", state: "open" };
+    const rows = waitingThreadRows(
+      [
+        shell("asks", {
+          waitingCounts: counts({ question: 1 }),
+          waiting: [question],
+          updatedAt: "2026-01-03T00:00:00.000Z",
+        }),
+        shell("unsent", { heldByRestart: "not-sent", updatedAt: "2026-01-02T00:00:00.000Z" }),
+        shell("unsure", {
+          heldByRestart: "maybe-received",
+          waitingCounts: counts({ question: 1 }),
+          waiting: [question],
+        }),
+        shell("approval", {
+          heldByRestart: "not-sent",
+          hasPendingApprovals: true,
+          source: { pendingRuntimeRequest: { kind: "command", action: "npm test" } },
+          updatedAt: "2025-12-31T00:00:00.000Z",
+        }),
+      ],
+      { waitingCardsEnvironmentIds: [env] },
+    );
+    expect(rows.map((row) => [row.title, row.stopped, row.ask, row.attention.total])).toEqual([
+      ["Thread unsent", true, { text: "Not sent", more: 0 }, 1],
+      ["Thread unsure", true, { text: "Maybe not received", more: 1 }, 2],
+      ["Thread approval", true, { text: "Approve: npm test", more: 0 }, 1],
+      ["Thread asks", false, { text: "Keep it?", more: 0 }, 1],
+    ]);
+    expect(waitingAttentionPhrase(rows[1]!.attention)).toBe(
+      "1 message held by a restart, 1 question",
+    );
+  });
+
   it("leaves out archived threads, questions where waiting cards are off, and proposals", () => {
     const rows = waitingThreadRows(
       [
