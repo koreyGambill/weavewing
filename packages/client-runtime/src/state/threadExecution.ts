@@ -161,11 +161,18 @@ function summarizeThreadRun(
     ? latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status
     : undefined;
   const cutShortBy = runCutShortBy(projection, run);
+  // The server writes a run's message to the chat as it sends the run off.
+  const startingAt =
+    run.startedAt === null && ACTIVITY_RUN_STATUSES.has(run.status)
+      ? projection.turnItems.find((item) => item.runId === run.id && item.startedAt !== null)
+          ?.startedAt
+      : undefined;
   return {
     runId: run.id,
     status: run.status,
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
+    ...(startingAt == null ? {} : { startingAt: DateTime.formatIso(startingAt) }),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
     assistantMessageId:
       projection.messages.findLast(

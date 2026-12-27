@@ -4079,6 +4079,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "starting",
         queuePosition: null,
         startedAt: null,
+        // Its message can be hours old, so the work it starts counts from now.
+        workStartedAt: now,
         // A resumed run keeps the switch record it already owns.
         contextHandoffId:
           activeHandoff?.id ??

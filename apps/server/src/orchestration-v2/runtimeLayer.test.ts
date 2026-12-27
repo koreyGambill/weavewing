@@ -9508,12 +9508,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
       yield* settle("early-wake", DateTime.add(now, { seconds: 1 }));
       assert.equal(yield* Queue.take(startedRunIds), (yield* runFor("queued")).id);
-      assert.isUndefined((yield* runFor("queued")).workStartedAt);
+      // A prompt starts work of its own: when it leaves the queue, not when it was written.
+      const queued = yield* runFor("queued");
+      assert.isUndefined((yield* runFor("late-wake")).workStartedAt);
+      assert.isAtLeast(millis(queued.workStartedAt) ?? 0, millis(queued.requestedAt)!);
 
       const queuedStartedAt = DateTime.add(now, { minutes: 10 });
       yield* settle("queued", queuedStartedAt);
       assert.equal(yield* Queue.take(startedRunIds), (yield* runFor("late-wake")).id);
-      assert.equal(millis((yield* runFor("late-wake")).workStartedAt), millis(queuedStartedAt));
+      assert.equal(
+        millis((yield* runFor("late-wake")).workStartedAt),
+        millis(queued.workStartedAt),
+      );
 
       const ordinals = yield* Effect.forEach(
         ["prompt", "early-wake", "queued", "late-wake"],
@@ -9781,6 +9787,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             DateTime.toEpochMillis(followUp.workStartedAt),
             DateTime.toEpochMillis(originalStart),
           );
+        } else if (delivery !== "after-completion") {
+          // Held for three hours, its work still starts now.
+          assert.isDefined(followUp.workStartedAt);
+          const waited =
+            DateTime.toEpochMillis(followUp.workStartedAt) -
+            DateTime.toEpochMillis(followUp.requestedAt);
+          if (delivery === "held-resume") assert.isAtLeast(waited, 3 * 60 * 60_000);
+          else assert.isAtLeast(waited, 0);
         } else {
           assert.isUndefined(followUp.workStartedAt);
         }

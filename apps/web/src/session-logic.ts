@@ -5,7 +5,7 @@ import {
 } from "@weave/client-runtime/state/message-reactions";
 import type { QuestionDismissal } from "@weave/client-runtime/state/question-dismissals";
 import type { ThreadStructureRuntime } from "@weave/client-runtime/state/shell";
-import { resolveThreadWorkingStartedAt } from "@weave/client-runtime/state/models";
+import { resolveTurnWorkingStartedAt } from "@weave/client-runtime/state/models";
 import {
   type AssetResource,
   type OrchestrationV2Checkpoint,
@@ -271,12 +271,12 @@ export function isLatestRunSettled(
 export function deriveActiveWorkStartedAt(
   latestRun: Pick<
     ThreadRunSummary,
-    "runId" | "startedAt" | "requestedAt" | "completedAt" | "status"
+    "runId" | "startedAt" | "startingAt" | "requestedAt" | "completedAt" | "status"
   > | null,
   runtime: Pick<ThreadRuntimeSummary, "status" | "activeRunId" | "activityStartedAt"> | null,
   sendStartedAt: string | null,
 ): string | null {
-  const startedAt = resolveThreadWorkingStartedAt({ latestRun, runtime });
+  const startedAt = resolveTurnWorkingStartedAt({ latestRun, runtime });
   return startedAt ?? (runtime?.activeRunId == null ? sendStartedAt : null);
 }
 
