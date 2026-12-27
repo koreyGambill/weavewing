@@ -857,8 +857,16 @@ function splitHeldBackCalls(entries: ReadonlyArray<WorkLogPresentationEntry>) {
   for (const { structuredPayload: item } of entries) {
     const key = nativeCallKey(item);
     if (key === null) continue;
-    if (item?.type === "approval_request") approvals.set(key, approvalHeldBack(item));
-    else calls.add(key);
+    if (item?.type === "approval_request") {
+      const earlier = approvals.get(key);
+      const why = approvalHeldBack(item);
+      // One call can ask more than once. It cannot run while one waits or once one is refused.
+      if (
+        why === "waiting" ||
+        (earlier !== "waiting" && (why === "declined" || earlier !== "declined"))
+      )
+        approvals.set(key, why);
+    } else calls.add(key);
   }
   const ran: WorkLogPresentationEntry[] = [];
   const heldBack: Array<{ readonly why: HeldBack; readonly what: string }> = [];
@@ -867,7 +875,8 @@ function splitHeldBackCalls(entries: ReadonlyArray<WorkLogPresentationEntry>) {
     const key = nativeCallKey(item);
     if (item?.type === "approval_request") {
       if (key !== null && calls.has(key)) continue;
-      const why = approvalHeldBack(item);
+      if (key !== null) calls.add(key);
+      const why = key === null ? approvalHeldBack(item) : (approvals.get(key) ?? null);
       if (why === null) ran.push(entry);
       else heldBack.push({ why, what: item.requestKind === "command" ? "command" : "request" });
       continue;

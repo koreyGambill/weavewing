@@ -417,4 +417,38 @@ describe("summarizeToolGroup with approvals", () => {
     ];
     expect(summarizeToolGroup(entries).summary).toBe("Ran 2 commands and declined 2 commands");
   });
+
+  // Waiting wins, then declined; between the rest the latest approval decides.
+  const states = {
+    waiting: { status: "waiting" },
+    declined: { status: "cancelled", declinedByUser: true },
+    cancelled: { status: "cancelled" },
+    approved: { status: "completed" },
+  } as const;
+  it.each([
+    ["waiting", "approved", "1 command waits for your approval"],
+    ["approved", "waiting", "1 command waits for your approval"],
+    ["declined", "waiting", "1 command waits for your approval"],
+    ["waiting", "declined", "1 command waits for your approval"],
+    ["declined", "approved", "Declined 1 command"],
+    ["approved", "declined", "Declined 1 command"],
+    ["declined", "cancelled", "Declined 1 command"],
+    ["cancelled", "approved", "Ran 1 command"],
+    ["approved", "cancelled", "Cancelled 1 command"],
+  ] as const)("sums up one command asked for twice, %s then %s", (first, second, summary) => {
+    const [command, approval] = asked("a", "running", states[first]);
+    const [, again] = asked("a", "running", states[second]);
+    expect(summarizeToolGroup([command!, approval!, again!]).summary).toBe(summary);
+    // Without the call itself the two approvals still stand for one command.
+    if (summary !== "Ran 1 command")
+      expect(summarizeToolGroup([approval!, again!]).summary).toBe(summary);
+  });
+
+  it("keeps a failed command apart from a declined approval that names no call", () => {
+    const [, approval] = asked("request", "failed", states.declined);
+    const failed = entry(commandItem({ status: "failed", nativeItemRef: ref("call") }));
+    expect(summarizeToolGroup([failed, approval!]).summary).toBe(
+      "Ran 1 command and declined 1 command",
+    );
+  });
 });
