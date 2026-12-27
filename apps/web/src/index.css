@@ -1722,9 +1722,15 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
   }
 }
 
+[data-tile-theme] {
+  --appearance-contrast-target: light-dark(black, white);
+  color: var(--contrast-foreground);
+}
+
 /* Recompute contrast wherever a subtree owns its own semantic color palette. */
 :root,
-[data-app-sidebar] {
+[data-app-sidebar],
+[data-tile-theme] {
   --contrast-toolbar-foreground: color-mix(
     in oklab,
     color-mix(
