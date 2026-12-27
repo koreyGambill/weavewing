@@ -41,6 +41,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useDismissThenOpenThread, useOpenThreadAt } from "./useDismissThenOpenThread";
 import {
   clearRequestedThreadAsk,
+  leavesOnceAnswered,
   requestedApproval,
   requestThreadAsk,
   useRequestedThreadAsk,
@@ -113,6 +114,17 @@ it.each([true, false])("returns from questions only to the screen below (%s)", (
   }
 });
 
+it("leaves an answered thread beside the list only for the page of waiting threads", () => {
+  const over = (...names: string[]) => ({
+    index: names.length - 1,
+    routes: names.map((name) => ({ name })),
+  });
+  expect(leavesOnceAnswered(over("Home", "Thread"), "screen", false)).toBe(true);
+  expect(leavesOnceAnswered(over("Home", "Thread"), "screen", true)).toBe(false);
+  expect(leavesOnceAnswered(over("Home", "WaitingThreads", "Thread"), "screen", true)).toBe(true);
+  expect(leavesOnceAnswered(over("Home", "WaitingThreads", "Thread"), null, true)).toBe(false);
+});
+
 it("shows the approval that was chosen, waits for it to load, and says when it is gone", () => {
   const approvals = [{ requestId: "first" }, { requestId: "second" }];
   const choose = (over: Partial<Parameters<typeof requestedApproval>[0]>) =>
@@ -161,7 +173,7 @@ it("gives the way back from an answered request once, and forgets it when the th
         message: { createdBy: "user" },
       })),
     });
-  requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
+  requestThreadAsk(target, { kind: "request", returnTo: "screen" });
   let leave = visit();
   // Another one that arrived with the answer on its way, or a second question, keeps the user here.
   waiting(["answered", "arrived"], []);
@@ -172,11 +184,11 @@ it("gives the way back from an answered request once, and forgets it when the th
   holding("held");
   expect(wayBack!(answered)).toBeNull();
   holding();
-  expect(wayBack!(answered)).toBe("waiting-list");
+  expect(wayBack!(answered)).toBe("screen");
   expect(wayBack!(answered)).toBeNull();
   leave();
 
-  requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
+  requestThreadAsk(target, { kind: "request", returnTo: "screen" });
   leave = visit();
   leave();
   leave = visit();
@@ -204,7 +216,7 @@ it("goes back once a held message is sent or removed, unless something else stil
       })),
     });
   };
-  requestThreadAsk(target, { kind: "request", returnTo: "waiting-list" });
+  requestThreadAsk(target, { kind: "request", returnTo: "screen" });
   const root = createRoot(document.createElement("div"));
   act(() => root.render(<Thread />));
   state(["approval"], ["held"]);
@@ -212,6 +224,6 @@ it("goes back once a held message is sent or removed, unless something else stil
   state([], ["held", "second"]);
   expect(wayBack!(held)).toBeNull();
   state([], ["held"]);
-  expect(wayBack!(held)).toBe("waiting-list");
+  expect(wayBack!(held)).toBe("screen");
   act(() => root.unmount());
 });

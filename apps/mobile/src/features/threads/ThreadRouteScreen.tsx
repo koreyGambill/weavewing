@@ -58,9 +58,9 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  leavesOnceAnswered,
   clearRequestedThreadAsk,
   requestedApproval,
-  requestWaitingList,
   useRequestedThreadAsk,
   useRequestReturn,
 } from "./requestedThreadAsk";
@@ -1285,10 +1285,9 @@ function ThreadRouteContent(
     loaded: selectedThreadDetail !== null,
   });
   /** Leaves a thread opened from a list of waiting ones for that list again. */
-  const returnToWaiting = (returnTo: "screen" | "waiting-list" | null) => {
-    if (returnTo === null || layout.usesSplitView) return;
-    requestWaitingList(returnTo === "waiting-list");
-    navigation.goBack();
+  const returnToWaiting = (returnTo: "screen" | null) => {
+    const state = navigation.getState();
+    if (state && leavesOnceAnswered(state, returnTo, layout.usesSplitView)) navigation.goBack();
   };
   const leaveOnceAnswered = <Result extends { readonly _tag: string }>(
     result: Result | undefined,

@@ -1,4 +1,8 @@
-import { threadQuestionAnswerable, type ThreadQuestion } from "@weave/contracts";
+import {
+  threadQuestionAnswerable,
+  type ThreadQuestion,
+  type WaitingItemSummary,
+} from "@weave/contracts";
 
 type QueueFields = Pick<ThreadQuestion, "id" | "state" | "sentInMessageId">;
 
@@ -136,4 +140,20 @@ export function queueSwipeDirection(drag: {
     Math.sign(drag.velocityX) === Math.sign(drag.translationX);
   if (distance < SWIPE_COMMIT_DISTANCE && !flick) return null;
   return drag.translationX < 0 ? "next" : "previous";
+}
+
+/**
+ * The question the queue opens on, from the thread's waiting rows, as the thread list names it:
+ * the one asked for, or the first that waits on the user and has no answer in the message yet.
+ */
+export function knownWaitingQuestion(
+  waiting: ReadonlyArray<WaitingItemSummary> | undefined,
+  startQuestionId: string | undefined,
+  inComposer: ReadonlyMap<string, "answer" | "discuss">,
+): WaitingItemSummary | null {
+  const questions = (waiting ?? []).filter((item) => item.kind === "question");
+  if (startQuestionId !== undefined)
+    return questions.find((item) => item.key === startQuestionId) ?? null;
+  const open = questions.filter((item) => item.state === "open" && item.sent !== true);
+  return open.find((item) => inComposer.get(item.key) !== "answer") ?? null;
 }
