@@ -35,7 +35,8 @@ import { OVERRIDE_NOTIFICATION_PREFIX } from "@weave/contracts";
 import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { environmentThreadShells } from "../state/threads";
-import { isThreadVisible, showThreadAttention } from "../threadAttention";
+import { attentionCardSeen, attentionCardSelector } from "../attentionCardInView";
+import { visibleThreadTab, showThreadAttention } from "../threadAttention";
 import { cacheFightPresentation, dismissCacheFight, showCacheFight } from "../cacheFight";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
@@ -196,13 +197,14 @@ export function startThreadNotifications(
         ? { environmentId: active.environmentId, threadId: active.threadId }
         : null;
     const documentVisible = document.visibilityState === "visible";
-    const visible = isThreadVisible(
+    const shownInTab = visibleThreadTab(
       { environmentId, threadId: thread.id },
       route,
       selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, route),
       documentVisible,
       window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches,
     );
+    const visible = shownInTab !== null;
     if (threadGlyphAlertsEnabled && documentVisible) {
       showThreadAttention({
         environmentId,
@@ -237,11 +239,67 @@ export function startThreadNotifications(
         hasNotificationSound(getClientSettings().notificationMode),
       );
     }
-    const alreadyInView =
-      kind === "completion" && asked === null
-        ? visible
-        : active.environmentId === environmentId && active.threadId === thread.id;
-    if (inAppNotificationsEnabled && documentVisible && document.hasFocus() && !alreadyInView) {
+    const isOpen = () => {
+      const { environmentId: openEnvironmentId, threadId: openThreadId } = activeThread();
+      return openEnvironmentId === environmentId && openThreadId === thread.id;
+    };
+    const finished = kind === "completion" && asked === null;
+    const card =
+      finished || shownInTab === null || isOpen()
+        ? null
+        : attentionCardSelector({
+            status,
+            requestId: state.raw.pendingRuntimeRequest?.id,
+            runId: thread.latestRun?.runId,
+            asked,
+          });
+    const deliver = () =>
+      deliverNotice({
+        environmentId,
+        state,
+        kind,
+        asked,
+        title,
+        body,
+        mode,
+        inView: finished ? visible : isOpen(),
+      });
+    if (
+      card === null ||
+      shownInTab === null ||
+      !inAppNotificationsEnabled ||
+      !documentVisible ||
+      !document.hasFocus()
+    )
+      return deliver();
+    // The user is looking at this thread's tile, so the card says it all, if they can see it.
+    void attentionCardSeen(shownInTab, card).then((seen) => {
+      const latest = watched.get(environmentId)?.previous.get(thread.id);
+      const settled =
+        asked === null
+          ? latest?.status !== status
+          : latest?.raw.waiting?.some((item) => item.key === asked.key && item.state === "open") !==
+            true;
+      if (!seen && !settled) deliver();
+    });
+  };
+
+  const deliverNotice = (notice: {
+    readonly environmentId: EnvironmentId;
+    readonly state: NotificationState;
+    readonly kind: ThreadNotificationKind;
+    readonly asked: ReturnType<typeof askedSince>;
+    readonly title: string;
+    readonly body: string;
+    readonly mode: ReturnType<typeof getClientSettings>["notificationMode"];
+    /** The user already looks at what the notice would say. */
+    readonly inView: boolean;
+  }) => {
+    const { environmentId, kind, asked, title, body, mode, inView } = notice;
+    const { thread, status } = notice.state;
+    const { inAppNotificationsEnabled } = getClientSettings();
+    const documentVisible = document.visibilityState === "visible";
+    if (inAppNotificationsEnabled && documentVisible && document.hasFocus() && !inView) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),

@@ -106,7 +106,7 @@ vi.mock(import("../threadNotifications"), async (original) => ({
 }));
 
 vi.mock(import("../threadAttention"), async (importOriginal) => ({
-  isThreadVisible: (await importOriginal()).isThreadVisible,
+  visibleThreadTab: (await importOriginal()).visibleThreadTab,
   showThreadAttention: state.glyph,
 }));
 vi.mock(import("../cacheFight"), async (original) => ({
@@ -155,7 +155,7 @@ vi.mock(import("../state/server"), async (original) => {
 
 import { threadHandoffStore } from "../threadHandoff";
 import { selectThreadTileLayout, useRightPanelStore } from "../rightPanelStore";
-import { CONVERSATION_TAB_ID, getTileGroups } from "../threadTileLayout";
+import { CONVERSATION_TAB_ID, getTileGroups, relatedThreadTabId } from "../threadTileLayout";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -665,48 +665,160 @@ it.each(["hidden", "unfocused"] as const)(
   },
 );
 
-it.each([
-  { title: "Question for you", placement: "related tile" },
-  { title: "Approval needed", placement: "related tile" },
-  { title: "Question for you", placement: "main chat" },
-  { title: "Approval needed", placement: "main chat" },
-] as const)(
-  "keeps the existing $title notice behavior in $placement",
-  async ({ title, placement }) => {
-    await using app = setup();
-    using _tile = placement === "related tile" ? placeNotificationThread() : undefined;
-    state.inApp = true;
-    focused = true;
-    const route = placement === "related tile" ? tileHost : tiledThread;
-    app.openThread(route.environmentId, route.threadId);
-    app.start();
-    state.shells.set(
-      "one",
-      shell(
-        title === "Approval needed"
-          ? { hasPendingApprovals: true }
-          : {
-              latestTurn: completedTurn,
-              waiting: [
-                {
-                  kind: "question",
-                  ref: "Q1",
-                  key: "Q1",
-                  title: "Which copy should I use?",
-                  state: "open",
-                  since: "2026-09-13T07:00:00Z",
-                },
-              ],
-            },
-      ),
-    );
-    if (placement === "related tile") {
-      expect(state.toast).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title }));
-    } else {
-      expect(state.toast).not.toHaveBeenCalled();
-    }
+const askedQuestion = {
+  latestTurn: completedTurn,
+  waiting: [
+    {
+      kind: "question" as const,
+      ref: "Q1",
+      key: "Q1",
+      title: "Which copy should I use?",
+      state: "open" as const,
+      since: "2026-09-13T07:00:00Z",
+    },
+  ],
+};
+const needs = [
+  {
+    title: "Question for you",
+    change: askedQuestion,
+    card: '<div id="thread-question-Q1" style="height: 80px">Question</div>',
   },
-);
+  {
+    title: "Approval needed",
+    change: { hasPendingApprovals: true },
+    card: '<div id="pending-approval-request-1" style="height: 80px">Approval</div>',
+  },
+  {
+    title: "Input needed",
+    change: { hasPendingUserInput: true },
+    card: '<button data-pending-user-input-toggle="expanded" style="height: 40px">Question</button>',
+  },
+  {
+    title: "Thread failed",
+    change: {
+      latestTurn: { turnId: "turn", state: "error", completedAt: "2026-09-13T07:00:01Z" },
+    },
+    card: '<div data-failed-run="turn" style="height: 40px">Error</div>',
+  },
+];
+
+/** The asking thread's tile on screen, with its card where the test puts it. */
+function showTile(card: string, scrolledTo = 0) {
+  const tile = document.createElement("div");
+  tile.dataset.tileContent = relatedThreadTabId(tiledThread);
+  tile.style.cssText = "position: fixed; inset: 0; width: 300px; height: 200px; overflow: auto";
+  tile.innerHTML = `<div style="height: 1000px">${card}</div>`;
+  document.body.append(tile);
+  tile.scrollTop = scrolledTo;
+  return { tile, [Symbol.dispose]: () => tile.remove() };
+}
+
+it.each(needs)("shows no $title notice while its card is seen in a tile", async (need) => {
+  await using app = setup();
+  using _placed = placeNotificationThread();
+  using shown = showTile("");
+  state.inApp = true;
+  state.mode = "notifications-and-sound";
+  focused = true;
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  state.shells.set("one", shell(need.change));
+  // The chat draws the card a moment after the thread asks.
+  shown.tile.innerHTML = need.card;
+  const looked = vi.spyOn(document, "elementFromPoint");
+  await vi.waitFor(() => expect(looked).toHaveBeenCalled());
+  // Something else then needs the user, and only that is announced.
+  shown.tile.innerHTML = "";
+  state.shells.set(
+    "one",
+    shell({
+      ...need.change,
+      hasPendingUserInput: false,
+      hasPendingApprovals: true,
+      pendingRequestId: "2",
+    }),
+  );
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalled(), { timeout: 5_000 });
+  expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: "Approval needed" }),
+  );
+  expect(state.sound).toHaveBeenCalledWith("input", expect.any(Function));
+});
+
+it.each(
+  needs.flatMap((need) =>
+    (["scrolled out of view", "covered", "not drawn"] as const).map((where) => ({
+      ...need,
+      where,
+    })),
+  ),
+)("still shows the $title notice when its card is $where", async ({ where, ...need }) => {
+  await using app = setup();
+  using _placed = placeNotificationThread();
+  using shown = showTile(where === "not drawn" ? "" : need.card, where === "covered" ? 0 : 600);
+  const cover = document.createElement("div");
+  cover.style.cssText = "position: fixed; inset: 0";
+  using _cover = { [Symbol.dispose]: () => cover.remove() };
+  if (where === "covered") document.body.append(cover);
+  expect(shown.tile.isConnected).toBe(true);
+  state.inApp = true;
+  focused = true;
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  state.shells.set("one", shell(need.change));
+  await vi.waitFor(
+    () =>
+      expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ title: need.title }),
+      ),
+    { timeout: 5_000 },
+  );
+});
+
+it("sends the desktop notification at once when the window is not in front", async () => {
+  await using app = setup();
+  using _placed = placeNotificationThread();
+  using _shown = showTile(needs[1]!.card);
+  state.inApp = true;
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Approval needed"]);
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
+it("shows no late notice for a request that was answered meanwhile", async () => {
+  await using app = setup();
+  using _placed = placeNotificationThread();
+  using _shown = showTile("");
+  state.inApp = true;
+  focused = true;
+  app.openThread(tileHost.environmentId, tileHost.threadId);
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }, { id: "other" }));
+  state.shells.set("one", shell({}, { id: "other" }));
+  // The other thread is in no tile, but its notice comes after the same wait would have ended.
+  using clock = vi.spyOn(performance, "now");
+  await vi.waitFor(() => expect(clock.mock.results.length).toBeGreaterThan(0));
+  clock.mockReturnValue(Number.MAX_SAFE_INTEGER);
+  const looks = clock.mock.calls.length;
+  await vi.waitFor(() => expect(clock.mock.calls.length).toBeGreaterThan(looks));
+  state.shells.set("one", shell({}, { id: "other", hasPendingApprovals: true }));
+  expect(state.toast).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: "Approval needed" }),
+  );
+});
+
+it.each(needs)("keeps the main chat without a $title notice", async (need) => {
+  await using app = setup();
+  state.inApp = true;
+  focused = true;
+  app.openThread(tiledThread.environmentId, tiledThread.threadId);
+  app.start();
+  state.shells.set("one", shell(need.change));
+  expect(state.toast).not.toHaveBeenCalled();
+});
 
 it("opening a thread or removing its environment closes only its in-app toasts, and disabling notifications closes the rest", async () => {
   await using app = setup();
