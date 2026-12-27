@@ -44,16 +44,16 @@ export function OfficePages(props: {
     if (!root) return;
     // Pages mount in timer batches that can run before the first resize callback; at width 0 every page has zero height and early page jumps land short.
     setWidth(root.clientWidth);
-    let timer: ReturnType<typeof setTimeout>;
+    const resize: { timer?: ReturnType<typeof setTimeout> } = {};
     const unobserve = observeResize(root, ([entry]) => {
       if (!entry) return;
       const next = entry.contentRect.width;
       setWidth(next);
-      clearTimeout(timer);
-      timer = setTimeout(() => setSettledWidth(next), 150);
+      clearTimeout(resize.timer);
+      resize.timer = setTimeout(() => setSettledWidth(next), 150);
     });
     return () => {
-      clearTimeout(timer);
+      clearTimeout(resize.timer);
       unobserve();
     };
   }, []);
