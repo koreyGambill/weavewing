@@ -1703,6 +1703,19 @@ function answerScheduledSummaries() {
   return stream;
 }
 
+function answerScheduledDetails(
+  id: ScheduledTaskId,
+  message: { readonly text: string; readonly attachments: ReadonlyArray<never> },
+) {
+  const details = answerRpc(WS_METHODS.scheduledTasksSubscribe, () =>
+    Stream.make({ tasks: [{ id, message }] }),
+  );
+  appAtomRegistry.refresh(
+    serverEnvironment.scheduledTasksLive({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
+  return details;
+}
+
 it("shows this thread's scheduled count and removes the tab and its area at zero", async () => {
   using _environment = installFakeEnvironment([current, busy]);
   using summaries = answerScheduledSummaries();
@@ -1734,6 +1747,28 @@ it("shows this thread's scheduled count and removes the tab and its area at zero
   await expect.element(scheduledArea()).not.toBeInTheDocument();
 });
 
+it("names a scheduled message's picture in the list and in its details", async () => {
+  using _environment = installFakeEnvironment([current, busy]);
+  using summaries = answerScheduledSummaries();
+  const text = "Paint ![door.png](weave-context://v1/image/image_door) blue";
+  const door = scheduledMessage("door", `${text.slice(0, 40)}…`, 1);
+  using _details = answerScheduledDetails(door.id, { text, attachments: [] });
+  await using _app = await mountApp();
+  await act(() => summaries.emit({ tasks: [door] }));
+  await scheduledTab().click();
+  await expect.element(scheduledArea().getByText("Paint door.png…")).toBeVisible();
+  await scheduledArea()
+    .getByRole("button", { name: /Show scheduled message/ })
+    .click();
+  await expect
+    .element(
+      page
+        .getByRole("dialog", { name: "Scheduled message details" })
+        .getByText("Paint door.png blue"),
+    )
+    .toBeVisible();
+});
+
 it("opens the full scheduled message and supports Send now, Cancel, and Edit into the draft", async () => {
   using _environment = installFakeEnvironment([current, busy]);
   using summaries = answerScheduledSummaries();
@@ -1746,9 +1781,7 @@ it("opens the full scheduled message and supports Send now, Cancel, and Edit int
     nextRunAt: null,
     wakeError: "Previous attempt failed",
   };
-  using _details = answerRpc(WS_METHODS.scheduledTasksSubscribe, () =>
-    Stream.make({ tasks: [{ id: edit.id, message }] }),
-  );
+  using _details = answerScheduledDetails(edit.id, message);
   const runNow = vi.fn((input: { readonly id: ScheduledTaskId }) =>
     Effect.promise(() => summaries.emit({ tasks: [cancel, edit] })).pipe(
       Effect.as({ task: { id: input.id } }),

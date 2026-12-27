@@ -106,6 +106,13 @@ describe("resolveThreadScheduledMessages", () => {
     ...extra,
   });
 
+  it("names a picture in the preview, also when its address was cut off", () => {
+    const task = message("door", "2026-12-10T09:00:00.000Z", {
+      message: { preview: "Paint ![door.png](weave-context://v1/im…", attachmentCount: 1 },
+    });
+    expect(resolveThreadScheduledMessages(threadId, [task])[0]?.preview).toBe("Paint door.png…");
+  });
+
   it("lists this thread's messages soonest first, failed ones last, and leaves out wakes", () => {
     const later = message("later", "2026-12-10T09:00:00.000Z");
     const soon = message("soon", "2026-12-09T12:30:00.000Z");

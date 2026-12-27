@@ -110,6 +110,9 @@ describe("prompt search", () => {
   it("shortens a prompt to one tidy line", () => {
     expect(promptSnippet("  fix\n\nthe   bug ")).toBe("fix the bug");
     expect(promptSnippet("")).toBe("Attachment");
+    expect(promptSnippet("Paint ![door.png](weave-context://v1/image/image_door)")).toBe(
+      "Paint door.png",
+    );
     expect(promptSnippet("x".repeat(200), 10)).toBe(`${"x".repeat(9)}…`);
   });
 });
