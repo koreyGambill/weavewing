@@ -547,8 +547,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
 
   /** Arms the anchor for a message the user just sent, before its run exists. */
   const anchorNewTurn = (threadKey: string, messageId: MessageId) => {
-    // Lets go of a row held since a jump or a fold, which would keep the new turn out of view.
-    legendListRef.current?.cancelScroll();
+    // Lets go of a row held since a jump or a fold and follows the end at once. Only cancelling the
+    // scroll would leave the list not following for half a second, and a quick answer would then
+    // grow out of view for good.
+    void legendListRef.current?.scrollToEnd({ animated: false });
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
