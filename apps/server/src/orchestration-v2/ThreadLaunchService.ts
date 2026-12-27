@@ -296,7 +296,8 @@ const make = Effect.gen(function* () {
       ? git.currentBranch(workspaceRoot).pipe(Effect.orElseSucceed(() => null))
       : Effect.succeed(strategy.branch ?? null);
   const preparationScope = yield* Scope.make("sequential");
-  const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
+  /** The preparations under way, by the command that owns each. */
+  const scheduledLaunches = yield* Ref.make<ReadonlyMap<CommandId, RunId | null>>(new Map());
   yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
 
   const mapError =
@@ -1162,17 +1163,17 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  const reservePreparation = (commandId: CommandId) =>
+  const reservePreparation = (commandId: CommandId, runId: RunId | null = null) =>
     Ref.modify(scheduledLaunches, (scheduled) => {
       if (scheduled.has(commandId)) return [false, scheduled] as const;
-      const next = new Set(scheduled);
-      next.add(commandId);
+      const next = new Map(scheduled);
+      next.set(commandId, runId);
       return [true, next] as const;
     });
 
   const releasePreparation = (commandId: CommandId) =>
     Ref.update(scheduledLaunches, (scheduled) => {
-      const next = new Set(scheduled);
+      const next = new Map(scheduled);
       next.delete(commandId);
       return next;
     });
@@ -1558,7 +1559,7 @@ const make = Effect.gen(function* () {
       const run = runs.find((candidate) => candidate.id === input.runId);
       const workspacePreparation = run?.workspacePreparation;
       if (run?.status !== "preparing" || workspacePreparation === undefined) return;
-      if (!(yield* reservePreparation(input.commandId))) return;
+      if (!(yield* reservePreparation(input.commandId, input.runId))) return;
       yield* scheduleRunPreparation(input, thread, run, workspacePreparation).pipe(
         Effect.onError(() => releasePreparation(input.commandId)),
       );
@@ -1577,7 +1578,13 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       runId: input.runId,
     });
-    yield* prepareRun(input);
+    // An older retry that arrives again must not prepare the run beside the newer one.
+    const superseded =
+      dispatched.replayed === true &&
+      [...(yield* Ref.get(scheduledLaunches))].some(
+        ([commandId, runId]) => runId === input.runId && commandId !== input.commandId,
+      );
+    if (!superseded) yield* prepareRun(input);
     return dispatched;
   });
 

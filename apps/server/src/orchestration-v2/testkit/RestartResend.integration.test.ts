@@ -99,6 +99,9 @@ const setUp = Effect.gen(function* () {
       readonly worker?: boolean;
       /** Resolved once the first turn runs a tool, which it never ends. */
       readonly holdFirstTurn?: Deferred.Deferred<void>;
+      readonly wrapProjectionStore?: NonNullable<
+        Parameters<typeof ProviderReplayHarness.layerWithRegistry>[2]
+      >["wrapProjectionStore"];
     } = {},
   ) => {
     const settings: Settings = { continueThreadsAfterServerUpdate: true, ...options.settings };
@@ -134,6 +137,9 @@ const setUp = Effect.gen(function* () {
         {
           databaseLayer: database,
           runEffectWorker: options.worker === true,
+          ...(options.wrapProjectionStore === undefined
+            ? {}
+            : { wrapProjectionStore: options.wrapProjectionStore }),
           serverSettings: settings,
         },
       ),
@@ -796,6 +802,57 @@ describe("a user's message that a restart kept from the agent", () => {
           (yield* sent).map((text) => text.split("\n").at(-1)),
           ["First", "Later"],
         );
+      }),
+    ),
+  );
+
+  live(
+    "waits for Retry when the shutdown is recorded while the finished setup lets it go",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, recover, sent } = yield* setUp;
+        const stopBeforeCommit = yield* Ref.make(false);
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First", {
+            dispatchMode: {
+              type: "defer_start",
+              workspaceStrategy: { type: "worktree", baseRef: "main" },
+            },
+          });
+          const run = (yield* read).runs[0]!;
+          yield* Ref.set(stopBeforeCommit, true);
+          const released = yield* Effect.exit(
+            dispatch({
+              type: "prepared-run.release",
+              commandId: CommandId.make("restart-resend:late-release"),
+              threadId,
+              runId: run.id,
+            }),
+          );
+          assert.isFalse(yield* Ref.get(stopBeforeCommit));
+          assert.equal(released._tag, "Failure");
+        }).pipe(
+          Effect.provide(
+            server({
+              wrapProjectionStore: (store) => ({
+                ...store,
+                getThreadRecords: (...input) =>
+                  store.getThreadRecords(...input).pipe(
+                    Effect.tap(() =>
+                      Effect.gen(function* () {
+                        if (!(yield* Ref.getAndSet(stopBeforeCommit, false))) return;
+                        yield* recover("shutdown").pipe(Effect.provide(server()), Effect.orDie);
+                      }),
+                    ),
+                  ),
+              }),
+            }),
+          ),
+        );
+        const { runs, turnItems } = yield* start();
+        assert.isTrue(workspacePreparationRetryRunIds(runs, turnItems).has(runs[0]!.id));
+        assert.deepEqual(yield* sent, []);
       }),
     ),
   );

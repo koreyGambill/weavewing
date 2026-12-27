@@ -3668,6 +3668,71 @@ it.effect("prepares anew beside the branch and folder that a cut setup left behi
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("an older retry that arrives again does not prepare beside the newer one", () =>
+  Effect.gen(function* () {
+    const thirdFetch = yield* Deferred.make<void>();
+    const allowFetch = yield* Deferred.make<void>();
+    let fetches = 0;
+    const harness = makeHarness({
+      fetchWorktreeBaseCommit: () =>
+        Effect.suspend(() => {
+          fetches += 1;
+          return fetches < 3
+            ? Effect.fail(
+                new GitCommandError({
+                  operation: "GitVcsDriver.fetchRemote",
+                  command: "git",
+                  cwd: project.workspaceRoot,
+                  detail: "Git could not reach the remote.",
+                  exitCode: 128,
+                }),
+              )
+            : Deferred.succeed(thirdFetch, undefined).pipe(
+                Effect.andThen(Deferred.await(allowFetch)),
+                Effect.as({ commitSha: "remote-main-sha", remoteRefName: "origin/main" }),
+              );
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId, projection } = yield* launches.launch(
+        launchInput({
+          command: "command:launch:old-retry",
+          thread: "thread:launch:old-retry",
+          message: "First message",
+          workspace: { type: "worktree", baseRef: "main", startFromOrigin: true },
+        }),
+      );
+      const runId = projection.runs[0]!.id;
+      const reached = (status: "failed" | "starting", times: number) =>
+        threads.streamStoredEventsFrom({ threadId }).pipe(
+          Stream.filter(
+            ({ event }) => event.type === "run.updated" && event.payload.status === status,
+          ),
+          Stream.take(times),
+          Stream.runDrain,
+        );
+      const retry = (id: string) =>
+        launches.retryPreparation({
+          commandId: CommandId.make(`command:launch:old-retry:${id}`),
+          threadId,
+          runId,
+        });
+      yield* reached("failed", 1);
+      yield* retry("older");
+      yield* reached("failed", 2);
+      yield* retry("newer");
+      yield* Deferred.await(thirdFetch);
+      yield* retry("older");
+      yield* Deferred.succeed(allowFetch, undefined);
+      yield* reached("starting", 1);
+      assert.equal(fetches, 3);
+      assert.equal(harness.createWorktree.mock.calls.length, 1);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect("cancels tracked setup before provider work is released", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();

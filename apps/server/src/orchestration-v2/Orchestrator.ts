@@ -20271,6 +20271,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
         ...(steeredRunIds.length === 0 ? {} : { requireRunsRunning: steeredRunIds }),
+        // Recovery at shutdown ends a preparation without this thread's lock.
+        ...(command.type === "prepared-run.progress" ||
+        command.type === "prepared-run.release" ||
+        command.type === "prepared-run.fail"
+          ? { requireRunsPreparing: [command.runId] }
+          : {}),
       })
       .pipe(
         Effect.catchTags({
