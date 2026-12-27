@@ -3211,6 +3211,39 @@ const fullQuestion: ThreadQuestion = {
   replacedBy: null,
 };
 
+it.effect("opens a question once, on its card in the chat, with the arc still beside it", () =>
+  Effect.gen(function* () {
+    using fixture = yield* setup({ requests: true });
+    using _questions = answerRpc(WS_METHODS.threadWorkspaceGet, ({ threadId }) =>
+      Effect.succeed<ThreadWorkspace>({
+        ...emptyWorkspace,
+        threadId,
+        questions: threadId === fixture.helper.id ? [{ ...fullQuestion, id: "Q1" }] : [],
+      }),
+    );
+    setFakeServerSettings({ waitingCardsEnabled: true });
+    yield* Effect.promise(async () => {
+      await using app = await openApp(
+        `${fixture.goalUrl(fixture.firstId)}&returnEnvironment=${ENVIRONMENT_ID}&returnThread=${fixture.lead.id}`,
+      );
+      const { shell } = fixture.helper;
+      await expect.element(arcPage().getByRole("button", { name: /^Answer: / })).toBeVisible();
+      // As a server sends them, a question's key is its number in the thread.
+      const waiting = shell!.waiting!.map((item) => ({ ...item, key: item.ref }));
+      await emitThreadShell({ ...fixture.helper, shell: { ...shell, waiting } });
+      await arcPage()
+        .getByRole("button", { name: /^Answer: / })
+        .click();
+      await expect.poll(() => app.appRouter.state.location.pathname).toContain(fixture.helper.id);
+      await expect
+        .element(page.getByRole("heading", { name: fullQuestion.prompt }))
+        .toBeInViewport();
+      expect(document.querySelector("[data-waiting-row]")).toBeNull();
+      await expect.element(arcHeading("First goal")).toBeVisible();
+    });
+  }),
+);
+
 it.effect("names each goal's tagged questions and opens that exact Waiting row", () =>
   Effect.gen(function* () {
     using fixture = yield* setup({ requests: true });

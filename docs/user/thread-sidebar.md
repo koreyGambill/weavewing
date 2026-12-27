@@ -565,8 +565,9 @@ for the arc itself or by one of its threads, and belongs to no goal, shows there
 threads, decisions, documents, tracker links, related arcs and history, and you add goals beside it.
 In the lists and on a lane's card, choose the amber line under a goal to go straight to what it waits for:
 its question, approval or task. When several things wait, it opens the first and counts the rest.
-Choose a goal to open it instead. **Answer** opens the question in its thread, next to the message box,
-and your browser's Back button returns to the goal.
+Choose a goal to open it instead. **Answer** opens the question in its thread's chat, with the arc still
+beside it where both fit. If the chat does not hold the question, it opens in the side panel. Your browser's
+Back button returns to the goal.
 
 In a narrow panel, a small window or a phone's browser, the list and what you choose are separate
 screens. There, an open arc sums itself up in a few lines above its goals. Choose those lines for the
