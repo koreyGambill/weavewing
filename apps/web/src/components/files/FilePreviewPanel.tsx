@@ -114,6 +114,8 @@ import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { openEditorFind, SearchableSource } from "./fileFind";
+import { MarkdownFindContext } from "../chat/markdownFindContext";
+import { MarkdownFileFind } from "./MarkdownFileFind";
 import { resolveFileHeaderActions } from "./fileHeaderActions.logic";
 import { FileRemoteHeaderActions, useFileLinkState } from "./FileRemoteActions";
 import { fileVimCommand, resolveVimDirectory, vimShellSupport } from "./fileVimCommand";
@@ -130,7 +132,7 @@ import { FilesRootBar } from "./FilesRootBar";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { latestRequest, resolveFilesRoot, workspacePathOf } from "./filesRoot";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
-import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+import { breadcrumbPathOf, joinHostPath, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import {
   type FileCommentAnnotationEntry,
@@ -1208,6 +1210,8 @@ function RenderedMarkdownSurface({
   threadRef,
   workspaceMutationId,
   readOnly,
+  findRequestId,
+  onCloseFind,
   onPendingChange,
 }: Omit<
   EditableFileSurfaceProps,
@@ -1222,33 +1226,54 @@ function RenderedMarkdownSurface({
   threadRef: ScopedThreadRef;
   readOnly: boolean;
   workspaceMutationId: string | null;
+  /** Counts up with each request to find; null while find is closed. */
+  findRequestId: number | null;
+  onCloseFind: () => void;
 }) {
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
 
   return (
-    <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-      <FileMarkdownPreview
-        text={contents}
-        cwd={cwd}
-        relativePath={relativePath}
-        threadRef={threadRef}
-        workspaceMutationId={workspaceMutationId}
-        onTaskListChange={
-          readOnly
-            ? undefined
-            : ({ markerOffset, checked }) => {
-                const currentContents =
-                  getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ??
-                  contents;
-                const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
-                if (nextContents === currentContents) return;
-                setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-                changeFileSaveSession(saveTarget, nextContents);
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
+        <MarkdownFindContext value={findRequestId !== null}>
+          <div ref={setContent} data-file-find-text="">
+            <FileMarkdownPreview
+              text={contents}
+              cwd={cwd}
+              relativePath={relativePath}
+              threadRef={threadRef}
+              workspaceMutationId={workspaceMutationId}
+              onTaskListChange={
+                readOnly
+                  ? undefined
+                  : ({ markerOffset, checked }) => {
+                      const currentContents =
+                        getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)
+                          ?.contents ?? contents;
+                      const nextContents = setMarkdownTaskChecked(
+                        currentContents,
+                        markerOffset,
+                        checked,
+                      );
+                      if (nextContents === currentContents) return;
+                      setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+                      changeFileSaveSession(saveTarget, nextContents);
+                    }
               }
-        }
-      />
-    </ScrollArea>
+            />
+          </div>
+        </MarkdownFindContext>
+      </ScrollArea>
+      {findRequestId !== null && content !== null ? (
+        <MarkdownFileFind
+          container={content}
+          focusRequestId={findRequestId}
+          onClose={onCloseFind}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -1464,14 +1489,18 @@ export default function FilePreviewPanel({
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
   const [fileFindPath, setFileFindPath] = useState<string | null>(null);
   if (fileFindPath !== null && fileFindPath !== previewPath) setFileFindPath(null);
-  const canFindFile =
+  const [formattedFind, setFormattedFind] = useState<{ path: string; requestId: number } | null>(
+    null,
+  );
+  if (formattedFind !== null && formattedFind.path !== previewPath) setFormattedFind(null);
+  const showsFileText =
     previewPath !== null &&
     attachment === undefined &&
     file.data !== null &&
-    !file.data.truncated &&
     !isMedia &&
     !isDocument &&
     !isPdf;
+  const canFindFile = showsFileText && !file.data?.truncated;
   const sourceForFind = canFindFile && fileFindPath === previewPath;
   const renderMarkdown = isMarkdown && renderMarkdownPreferred && revealHandled && !sourceForFind;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled && !sourceForFind;
@@ -1516,12 +1545,17 @@ export default function FilePreviewPanel({
   const closeSourceFind = () => {
     fileFindScopeRef.current?.focus({ preventScroll: true });
     setFileFindPath(null);
+    setFormattedFind(null);
   };
   const pendingFind = useRef<{ path: string; mode: "find" | "replace" } | null>(null);
   const sourceSearchRef = useRef<{ openSearch: (options: { mode: "find" }) => void } | null>(null);
   const requestFileFind = (mode: "find" | "replace" = "find") => {
     if (!canFindFile || !previewPath || (mode === "replace" && (!canWriteFiles || readOnlyHost)))
       return;
+    if (renderMarkdown && mode === "find") {
+      setFormattedFind({ path: previewPath, requestId: (formattedFind?.requestId ?? 0) + 1 });
+      return;
+    }
     if (fileEditorRef.current && mayOpenEditor) {
       openEditorFind(fileEditorRef.current, mode);
       return;
@@ -1574,7 +1608,11 @@ export default function FilePreviewPanel({
       );
     const path = row?.getAttribute("data-item-path");
     if (!path || path.endsWith("/")) return;
-    requestWorkspaceFocus({ area: "panel", selector: "[data-file-content-focus]" });
+    const file = workspacePathOf(rootedTree ? joinHostPath(treeRoot, path) : path, cwd);
+    requestWorkspaceFocus({
+      area: "document",
+      selector: `[data-file-content-focus][data-file-path="${CSS.escape(file)}"]`,
+    });
   };
   const rendered = isMermaid
     ? renderMermaid
@@ -1794,8 +1832,10 @@ export default function FilePreviewPanel({
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       ref={fileFindScopeRef}
       data-file-find-scope=""
-      tabIndex={canFindFile ? -1 : undefined}
-      data-workspace-focus-default={canFindFile && !mayOpenEditor ? "" : undefined}
+      tabIndex={showsFileText ? -1 : undefined}
+      data-workspace-focus-default={showsFileText && !mayOpenEditor ? "" : undefined}
+      data-file-content-focus={showsFileText && !mayOpenEditor ? "" : undefined}
+      data-file-path={showsFileText && !mayOpenEditor ? (relativePath ?? undefined) : undefined}
       onClick={(event) => {
         // The editor's find Close button focuses the editor; rest where Escape leaves it instead.
         // Read-only find stays open on that button and keeps focus on its scrollable view.
@@ -1830,7 +1870,10 @@ export default function FilePreviewPanel({
           path.some((node) => node instanceof Element && node.matches("[data-file-browser-panel]"))
         )
           return;
-        if (event.key === "Escape" && sourceForFind && sourceSearchRef.current) {
+        if (
+          event.key === "Escape" &&
+          ((sourceForFind && sourceSearchRef.current) || (renderMarkdown && formattedFind))
+        ) {
           event.preventDefault();
           event.stopPropagation();
           closeSourceFind();
@@ -1972,6 +2015,7 @@ export default function FilePreviewPanel({
               onPress={() => {
                 const pressed = !rendered;
                 setFileFindPath(null);
+                setFormattedFind(null);
                 pendingFind.current = null;
                 setRenderedPreferred(pressed);
                 setHandledReveal(
@@ -2207,6 +2251,8 @@ export default function FilePreviewPanel({
                 contents={file.data.contents}
                 workspaceMutationId={workspaceMutationId}
                 readOnly={file.data.truncated || readOnlyHost || !canWriteFiles}
+                findRequestId={formattedFind?.requestId ?? null}
+                onCloseFind={closeSourceFind}
                 onPendingChange={onPendingChange}
               />
             ) : tableDelimiter && renderTable ? (
