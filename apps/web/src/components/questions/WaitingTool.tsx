@@ -311,7 +311,8 @@ export function WaitingTool({
     if (!(line instanceof HTMLElement) || useWaitingToolStore.getState().focusCardKey === null)
       return;
     line.closest("li")?.scrollIntoView({ block: "nearest" });
-    line.focus({ preventScroll: true });
+    // Not the line itself, which a second quick Enter would close again.
+    rootRef.current?.focus({ preventScroll: true });
   };
   // The question dismissed last here, and the row it stood above, so Undo shows in its place.
   const [dismissed, setDismissed] = useState<Dismissal | null>(null);

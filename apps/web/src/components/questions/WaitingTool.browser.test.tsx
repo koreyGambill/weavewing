@@ -640,6 +640,23 @@ it.each([
   expect(document.activeElement === option.element()).toBe(!goesOn);
 });
 
+it("keeps the next question open when Enter is pressed twice to send", async () => {
+  setup();
+  setPanelThreadScope("questions", ALL_THREADS_SCOPE);
+  workspaces.delete(elsewhere.threadId);
+  await using screen = await render(
+    <WaitingTool threadRef={here} active={false} onClose={() => {}} />,
+    { router: "/env-1/thread-a" },
+  );
+  await screen.getByRole("button", { name: /^Q1 Keep the retry cap/ }).click();
+  await send(here, "Q1");
+  // Its card is still loading as the second press arrives.
+  await expect.element(screen.getByText("Loading…")).toBeVisible();
+  await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+  await userEvent.keyboard("{Enter}");
+  expect(openRow()?.getAttribute("aria-label")).toMatch(/^Q3 /);
+});
+
 it("counts the answers not sent in every listed thread and steps through them, sending nothing", async () => {
   setup();
   setPanelThreadScope("questions", ALL_THREADS_SCOPE);
