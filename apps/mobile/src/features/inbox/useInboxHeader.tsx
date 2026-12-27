@@ -18,6 +18,8 @@ import { feedBellLabel } from "../feed/feedLabels";
 import { InboxSheet } from "./InboxSheet";
 import { useInboxEnvironments } from "./useInboxEnvironments";
 
+const feedCount = ({ urgent, important, unread }: FeedAttention) => urgent + important || unread;
+
 /** What one connected computer's Feed asks for, or null until it has loaded. */
 function environmentAttention(
   environment: ReturnType<typeof useInboxEnvironments>[number],
@@ -63,7 +65,6 @@ export function useInboxHeader() {
     lastKnown: known.get(environmentId) ?? null,
   }));
   const attention = sumFeedAttention(known.values());
-  const count = attention.urgent + attention.important || attention.unread;
   const close = (thread: InboxThreadTarget | null) => {
     setScreen(null);
     if (thread === null) return;
@@ -78,9 +79,12 @@ export function useInboxHeader() {
       environments.some((environment) =>
         environment.legacy ? environment.failed : AsyncResult.isFailure(environment.channels),
       ),
-      offline,
+      // Beside a computer that answers, one that is off and asked for nothing is no news.
+      environments.length === 0
+        ? offline
+        : offline.filter(({ lastKnown }) => lastKnown !== null && feedCount(lastKnown) > 0),
     ),
-    badge: inboxBadgeText(count),
+    badge: inboxBadgeText(feedCount(attention)),
     open: () =>
       setScreen(
         legacy.length > 0 && legacy.length === environments.length && offline.length === 0
