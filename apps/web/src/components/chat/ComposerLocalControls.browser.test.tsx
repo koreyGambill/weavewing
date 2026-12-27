@@ -38,7 +38,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
@@ -1366,22 +1366,41 @@ it("keeps a pinned quick look through leaving the thread and coming back", async
   using _environment = installFakeEnvironment([current, busy]);
   using _decisions = answerRpc(WS_METHODS.decisionsList, () => Effect.succeed(NO_DECISIONS));
   await using app = await mountApp();
-  await tasks().click();
-  await area("Tasks in this thread").getByRole("button", { name: "Pin" }).click();
-  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${busy.id}`));
+  const press = async (button: ReturnType<typeof page.getByRole>) => {
+    await expect.element(button).toBeVisible();
+    await act(() => (button.element() as HTMLButtonElement).click());
+  };
+  await press(tasks());
+  await press(area("Tasks in this thread").getByRole("button", { name: "Pin" }));
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${busy.id}` }));
   await expect.element(area("Tasks in this thread")).not.toBeInTheDocument();
-  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${current.id}`));
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${current.id}` }));
   await expect.element(area("Tasks in this thread")).toBeVisible();
   await expect
     .element(area("Tasks in this thread").getByRole("button", { name: "Unpin" }))
     .toBeVisible();
 
   // Unpinned, leaving the thread closes it.
-  await area("Tasks in this thread").getByRole("button", { name: "Unpin" }).click();
-  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${busy.id}`));
+  await press(area("Tasks in this thread").getByRole("button", { name: "Unpin" }));
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${busy.id}` }));
   await expect.element(area("Tasks in this thread")).not.toBeInTheDocument();
-  await act(() => app.router.history.push(`/${ENVIRONMENT_ID}/${current.id}`));
+  await act(() => app.router.navigate({ href: `/${ENVIRONMENT_ID}/${current.id}` }));
   await expect.element(tasks()).toBeVisible();
+  await new Promise<void>((resolve) => {
+    const check = () => {
+      if (document.querySelector("[data-composer-local-area]") !== null) return;
+      observer.disconnect();
+      resolve();
+    };
+    const observer = new MutationObserver(check);
+    onTestFinished(() => observer.disconnect());
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["data-composer-local-area"],
+    });
+    check();
+  });
   expect(document.querySelector("[data-composer-local-area]")).toBeNull();
 });
 

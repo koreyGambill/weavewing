@@ -1967,13 +1967,15 @@ it("End reaches the last message past rows that were never measured", async () =
       ),
     };
   });
-  using _environment = installFakeEnvironment(threads);
+  using _environment = installFakeEnvironment(threads, { httpShell: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   useToolSidebarStore.setState(useToolSidebarStore.getInitialState());
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
+  );
   await router.load();
   await using _app = await render(
     <div style={{ height: 800 }}>
@@ -1985,8 +1987,8 @@ it("End reaches the last message past rows that were never measured", async () =
   const scroller = () => document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
   const fromEnd = () => scroller().scrollHeight - scroller().clientHeight - scroller().scrollTop;
 
-  for (const { id } of threads) {
-    await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${id}` }));
+  for (const [index, { id }] of threads.entries()) {
+    if (index !== 0) await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${id}` }));
     const first = page.getByText(`${id}: question 0`, { exact: true });
     const last = page.getByText(`${id}: question 39`, { exact: true });
     await expect.element(last).toBeVisible();
@@ -2017,12 +2019,17 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   const items = [...history.items];
   const updated = { ...history, items };
   const other = threadWithHistory("other", 3);
-  using _environment = installFakeEnvironment([updated, other], { rewindToReply: true });
+  using _environment = installFakeEnvironment([updated, other], {
+    rewindToReply: true,
+    httpShell: true,
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${other.id}`] }),
+  );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   const open = async (threadId: ThreadId, text: string) => {
@@ -2040,7 +2047,7 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
 
   // Collect six replacements across three visits to also exercise switching away.
   const shown: Array<WeakRef<object>> = [];
-  await open(other.id, "Answer 2 for other.");
+  await expect.element(page.getByText("Answer 2 for other.").first()).toBeVisible();
   for (let round = 0; round < 6; round++) {
     if (round % 2 === 0) {
       await open(updated.id, round === 0 ? "Answer 2 for updated." : `Update ${round - 1}.`);
