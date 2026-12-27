@@ -43,6 +43,11 @@ export function AppSpendSection({
       <div className="flex flex-col gap-1">
         <h2 className="text-sm font-medium text-foreground">Spend through this app</h2>
         <p className="text-xs text-muted-foreground">{appSpendLabel(spends.length)}</p>
+        {totals.providers.some(({ unpricedTokens }) => unpricedTokens > 0) ? (
+          <p className="text-xs text-muted-foreground">
+            Some models have no saved price. Refresh updates the prices.
+          </p>
+        ) : null}
       </div>
       {totals.providers.length === 0 ? (
         <p className="text-sm text-muted-foreground">

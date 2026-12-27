@@ -141,6 +141,28 @@ export function claudeLedgerDelta(
 }
 
 /**
+ * What the first result of a process that resumed a session grew from. Claude Code goes on from the
+ * total its transcript saved, when it has one. Versions that don't number their results yet start
+ * at zero, and so does a session without a saved total: the ledger then is the turn's own use.
+ */
+export function claudeResumedLedgerBaseline(
+  kept: ClaudeModelLedger | undefined,
+  current: ClaudeModelLedger | undefined,
+  result: { readonly usage?: unknown; readonly result_index?: number | undefined },
+): ClaudeModelLedger | undefined {
+  const fromZero: ClaudeModelLedger = new Map();
+  const whole = claudeLedgerDelta(fromZero, current);
+  const turn = (result.usage ?? {}) as Record<string, unknown>;
+  const input = BILLED_USAGE_FIELDS.filter((field) => field !== "output_tokens").reduce(
+    (sum, field) => sum + (finiteNonNegativeInteger(turn[field]) ?? 0),
+    0,
+  );
+  if (input > 0 && whole?.inputTokens === input && whole.outputTokens === turn.output_tokens)
+    return fromZero;
+  return result.result_index === undefined ? undefined : kept;
+}
+
+/**
  * Next process ledger baseline. A token ledger that went backwards cannot anchor the next turn;
  * a model whose cost went backwards while tokens did not loses only its cost anchor.
  */
@@ -202,17 +224,6 @@ export function normalizeClaudeTurnTokenUsage(
   earlierSegmentUsage: ReadonlyArray<unknown> = [],
   observed: ClaudeTurnObservations = {},
 ): TurnTokenUsage {
-  const observedFields = {
-    ...(observed.rootModels !== undefined && observed.rootModels.size > 0
-      ? { models: [...observed.rootModels] }
-      : {}),
-    ...(typeof result?.local_command === "string" && result.local_command.length > 0
-      ? { localCommand: true }
-      : {}),
-    ...(observed.ledger?.costUsd !== undefined && observed.ledger.costUsd > 0
-      ? { reportedCostUsd: observed.ledger.costUsd }
-      : {}),
-  };
   const finalUsage = result?.usage as Record<string, unknown> | undefined;
   const usage = withEarlierSegmentUsage(finalUsage ?? {}, earlierSegmentUsage);
   const uncachedInputTokens = finiteNonNegativeInteger(usage.input_tokens);
@@ -230,6 +241,22 @@ export function normalizeClaudeTurnTokenUsage(
     cacheCreationContribution !== undefined
       ? uncachedInputTokens + cachedInputContribution + cacheCreationContribution
       : undefined;
+  // A ledger that grew by less than the turn itself used was measured from a wrong baseline.
+  const ledgerCoversTurn =
+    observed.ledger !== undefined &&
+    observed.ledger.inputTokens >= (inputTokens ?? 0) &&
+    observed.ledger.outputTokens >= (rawOutputTokens ?? 0);
+  const observedFields = {
+    ...(observed.rootModels !== undefined && observed.rootModels.size > 0
+      ? { models: [...observed.rootModels] }
+      : {}),
+    ...(typeof result?.local_command === "string" && result.local_command.length > 0
+      ? { localCommand: true }
+      : {}),
+    ...(ledgerCoversTurn && observed.ledger?.costUsd !== undefined && observed.ledger.costUsd > 0
+      ? { reportedCostUsd: observed.ledger.costUsd }
+      : {}),
+  };
   const hasKnownUsage =
     uncachedInputTokens !== undefined ||
     cachedInputTokens !== undefined ||
@@ -265,7 +292,9 @@ export function normalizeClaudeTurnTokenUsage(
       : undefined;
   const commonUsage = {
     ...observedFields,
-    ...(otherUsage === undefined ? {} : { otherUsage }),
+    ...(otherUsage === undefined
+      ? {}
+      : { otherUsage, ...(otherUsage.inputTokens > 0 ? { otherUsageIsOwn: true as const } : {}) }),
     usageScope: "main_agent",
     ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
     ...(cacheCreationTokens !== undefined ? { cacheCreationTokens } : {}),

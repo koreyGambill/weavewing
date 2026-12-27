@@ -3,7 +3,6 @@ import {
   type AppSpend,
   type AppSpendDay,
   type AppSpendInput,
-  TurnTokenUsage,
   UsageDay,
   type UsageProviderKind,
   UsageReadError,
@@ -11,17 +10,14 @@ import {
 import * as NodeSqliteClient from "@weave/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { BUILT_IN_USAGE_DRIVERS } from "../provider/builtInDrivers.ts";
 import { turnUsage } from "../scheduledTasks/RunHistory.ts";
+import { readOwnTurnUsage, storedUsage } from "./sessionUsage.ts";
 import { makeDayFormatter } from "./usageAggregation.ts";
 import type { PricedRecord } from "./usagePricing.ts";
 import * as UsageService from "./UsageService.ts";
-
-const decodeUsage = Schema.decodeUnknownOption(Schema.fromJsonString(TurnTokenUsage));
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_APP_SPEND_DAYS = 366;
@@ -86,12 +82,15 @@ export const readAppSpend = Effect.fn("UsageAppSpend.read")(function* (input: Ap
   const sql = yield* SqlClient.SqlClient;
   const usage = yield* UsageService.UsageService;
   const turns = yield* sql<{
+    session_id: string;
+    ordinal: number;
     driver: string;
     completed_at: string;
     usage_json: string;
     model: string | null;
   }>`
-    SELECT p.provider AS driver, t.completed_at,
+    SELECT t.provider_thread_id AS session_id, t.ordinal,
+      p.provider AS driver, t.completed_at,
       json_extract(t.payload_json, '$.turnTokenUsage') AS usage_json,
       json_extract(t.payload_json, '$.model') AS model
     FROM orchestration_v2_projection_provider_turns t
@@ -104,18 +103,17 @@ export const readAppSpend = Effect.fn("UsageAppSpend.read")(function* (input: Ap
     Effect.orDie,
   );
 
+  const owned = yield* readOwnTurnUsage(turns.flatMap(storedUsage)).pipe(Effect.orDie);
   const dayOf = makeDayFormatter(input.timeZone);
   const groups = new Map<string, DayGroup>();
-  for (const turn of turns) {
+  for (const turn of owned) {
     const provider = providerByDriver.get(turn.driver);
     const completedMs = Date.parse(turn.completed_at);
     if (provider === undefined || Number.isNaN(completedMs)) continue;
     if (completedMs < bounds.sinceMs || completedMs >= bounds.untilMs) continue;
     const day = dayOf(completedMs);
     if (day < input.sinceDay || day > input.untilDay) continue;
-    const decoded = decodeUsage(turn.usage_json);
-    if (Option.isNone(decoded)) continue;
-    const used = turnUsage(decoded.value, turn.model, null);
+    const used = turnUsage(turn.usage, turn.model, null);
     if (used === null) continue;
 
     const key = `${provider}\0${day}`;

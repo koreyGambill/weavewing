@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   claudeLedgerDelta,
   claudeModelLedger,
+  claudeResumedLedgerBaseline,
   nextClaudeModelLedger,
   normalizeClaudeTurnTokenUsage,
 } from "./ClaudeTurnTokenUsage.ts";
@@ -223,6 +224,26 @@ describe("billable native turn usage", () => {
     expect(claudeModelLedger({})).toBeUndefined();
   });
 
+  it("finds what a resumed process counts from", () => {
+    const ledger = (input: number, output: number, costUSD: number) =>
+      claudeModelLedger({ sonnet: { inputTokens: input, outputTokens: output, costUSD } });
+    const usage = { input_tokens: 5, cache_read_input_tokens: 95, output_tokens: 10 };
+    const kept = ledger(90, 8, 2);
+    const numbered = { usage, result_index: 0 };
+    expect(claudeResumedLedgerBaseline(kept, ledger(190, 18, 2.5), numbered)).toBe(kept);
+    expect(claudeResumedLedgerBaseline(undefined, ledger(190, 18, 2.5), numbered)).toBeUndefined();
+    // An older version starts at zero, and its helper calls hide that.
+    expect(claudeResumedLedgerBaseline(kept, ledger(600, 60, 6), { usage })).toBeUndefined();
+    const own = ledger(100, 10, 0.5);
+    for (const result of [numbered, { usage }]) {
+      const baseline = claudeResumedLedgerBaseline(kept, own, result);
+      const growth = claudeLedgerDelta(baseline, own);
+      expect(growth).toEqual({ inputTokens: 100, outputTokens: 10, costUsd: 0.5 });
+      // The next turn keeps its cost, although the session's total went down here.
+      expect(nextClaudeModelLedger(baseline, own, growth)).toBe(own);
+    }
+  });
+
   it("measures Claude's reported cost as ledger growth, unknown when a model reports none", () => {
     const ledger = (sonnetCost: number, haikuCost?: number) =>
       claudeModelLedger({
@@ -295,6 +316,16 @@ describe("billable native turn usage", () => {
         { ledger: { ...ledger, inputTokens: 5, outputTokens: 3 } },
       ),
     ).toMatchObject({ usageStatus: "complete", reportedCostUsd: 0.25 });
+    // Growth below the turn's own tokens comes from a wrong baseline, so its cost is wrong too.
+    expect(
+      normalizeClaudeTurnTokenUsage(
+        { subtype: "success", usage: { input_tokens: 5, output_tokens: 3 } },
+        false,
+        "completed",
+        [],
+        { ledger: { ...ledger, inputTokens: 4, outputTokens: 3 } },
+      ),
+    ).not.toHaveProperty("reportedCostUsd");
     expect(normalizeClaudeTurnTokenUsage(undefined, false, "failed", [], { ledger })).toMatchObject(
       { usageStatus: "unavailable", reportedCostUsd: 0.25 },
     );
