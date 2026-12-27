@@ -5,6 +5,7 @@ import {
   NodeId,
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointScope,
+  type OrchestrationV2Run,
   ProviderThreadId,
   RunId,
   ThreadId,
@@ -25,6 +26,7 @@ import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Dif
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
 const CHECKPOINT_REFS_PREFIX = "refs/weave/orchestration-v2/checkpoints";
 const ROOT_CHECKPOINT_SCOPE_NAME = "root";
@@ -121,6 +123,8 @@ export interface CheckpointServiceV2Shape {
   readonly captureBaseline: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly ordinalWithinScope: number;
+    /** From `skippedBaselineOrdinal`: the checkpoint to use again if this scope has it. */
+    readonly reuseOrdinalWithinScope?: number | undefined;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly materializeBaselineCheckpoint: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -167,6 +171,25 @@ export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdi
     );
   },
 );
+
+/**
+ * After runs that never started, the last one that did: the next run starts from its checkpoint, as
+ * after any ordinary turn. So the user's own edits since then count as that run's, and undoing it
+ * removes them, on purpose. Undefined to take a new checkpoint, as when that run was rolled back.
+ */
+export function skippedBaselineOrdinal(
+  runs: ReadonlyArray<
+    Pick<OrchestrationV2Run, "ordinal" | "status" | "startedAt" | "restartContinuationOfRunId">
+  >,
+  runOrdinal: number,
+): number | undefined {
+  const byOrdinal = new Map(runs.map((run) => [run.ordinal, run]));
+  let previous = byOrdinal.get(runOrdinal - 1);
+  if (previous === undefined || !cancelledBeforeStart(previous)) return undefined;
+  while (previous !== undefined && cancelledBeforeStart(previous))
+    previous = byOrdinal.get(previous.ordinal - 1);
+  return previous === undefined || previous.status === "rolled_back" ? undefined : previous.ordinal;
+}
 
 function checkpointIdForScopeOrdinal(
   idAllocator: IdAllocator.IdAllocatorV2["Service"],
@@ -349,6 +372,20 @@ export const layer: Layer.Layer<
           if (exists) {
             return;
           }
+          if (
+            input.reuseOrdinalWithinScope !== undefined &&
+            (yield* checkpointStore
+              .copyCheckpointRef({
+                cwd: input.scope.cwd,
+                from: yield* checkpointRefFor({
+                  scopeId: input.scope.id,
+                  ordinalWithinScope: input.reuseOrdinalWithinScope,
+                }),
+                to: checkpointRef,
+              })
+              .pipe(Effect.orElseSucceed(() => false)))
+          )
+            return;
 
           yield* recordCaptureResult(
             input.scope.cwd,

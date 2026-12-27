@@ -122,6 +122,49 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
       expect(yield* checkpointStore.isGitRepository(nested)).toBe(true);
     }),
   );
+  it.effect("names a checkpoint once more, with those of its submodules", () =>
+    Effect.gen(function* () {
+      const [library, tmp] = [yield* makeTmpDir(), yield* makeTmpDir()];
+      yield* initRepoWithCommit(library);
+      yield* initRepoWithCommit(tmp);
+      const add = ["-c", "protocol.file.allow=always", "submodule", "add", library, "lib"];
+      yield* git(tmp, add);
+      yield* git(tmp, ["commit", "-m", "add the library"]);
+      const checkpointStore = yield* CheckpointStore.CheckpointStore;
+      const [from, to, none] = [1, 2, 3].map((turn) =>
+        checkpointRefForThreadTurn(ThreadId.make("copy"), turn),
+      ) as [CheckpointRef, CheckpointRef, CheckpointRef];
+      yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: from });
+      expect(yield* checkpointStore.copyCheckpointRef({ cwd: tmp, from, to })).toBe(true);
+      for (const cwd of [tmp, NodePath.join(tmp, "lib")])
+        expect(yield* git(cwd, ["rev-parse", to])).toBe(yield* git(cwd, ["rev-parse", from]));
+      expect(yield* checkpointStore.copyCheckpointRef({ cwd: tmp, from: none, to: none })).toBe(
+        false,
+      );
+      expect(yield* checkpointStore.hasCheckpointRef({ cwd: tmp, checkpointRef: none })).toBe(
+        false,
+      );
+
+      // One set up since the checkpoint has no part of it, so the copy counts as not done.
+      yield* git(tmp, [...add.slice(0, -1), "zlib"]);
+      const later = checkpointRefForThreadTurn(ThreadId.make("copy"), 4);
+      const lib = NodePath.join(tmp, "lib");
+      expect(yield* checkpointStore.copyCheckpointRef({ cwd: tmp, from, to: later })).toBe(false);
+      expect(yield* checkpointStore.hasCheckpointRef({ cwd: lib, checkpointRef: later })).toBe(
+        true,
+      );
+      expect(yield* checkpointStore.hasCheckpointRef({ cwd: tmp, checkpointRef: later })).toBe(
+        false,
+      );
+      // The new checkpoint taken instead replaces what the copy left in the first submodule.
+      yield* writeTextFile(NodePath.join(lib, "README.md"), "edited since\n");
+      yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: later });
+      for (const cwd of [tmp, NodePath.join(tmp, "zlib")])
+        expect(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef: later })).toBe(true);
+      expect(yield* git(lib, ["show", `${later}:README.md`])).toBe("edited since");
+      expect(yield* git(lib, ["show", `${from}:README.md`])).toBe("# test");
+    }),
+  );
   it.effect("fails the repository probe that other callers read as no repository", () =>
     Effect.gen(function* () {
       const tmp = yield* makeTmpDir();
