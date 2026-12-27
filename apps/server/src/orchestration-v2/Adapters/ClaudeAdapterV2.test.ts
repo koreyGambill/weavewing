@@ -76,6 +76,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import { Tool } from "effect/ai";
 import { formatClaudeResumeCompactionQuestion } from "@weave/shared/claudeCompaction";
@@ -7747,6 +7748,87 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("searches the skill folders only for a message that names a skill", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "weave-claude-skill-search-" });
+      yield* fs.makeDirectory(path.join(homePath, "skills", "review"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(homePath, "skills", "review", "SKILL.md"),
+        "---\nname: review\n---\nReview it.\n",
+      );
+      const cases: ReadonlyArray<
+        readonly [text: string, searches: number, content: SDKUserMessage["message"]["content"]]
+      > = [
+        ["fix the build", 0, "Ultrathink:\nfix the build"],
+        [
+          "then $review the diff",
+          1,
+          [
+            { type: "text", text: "Ultrathink:\nthen /review the diff" },
+            { type: "text", text: "/review the diff" },
+          ],
+        ],
+      ];
+      for (const [text, searches, content] of cases) {
+        const harness = yield* makeWakeHarnessWithOptions({
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+        });
+        let searched = 0;
+        const tracer = Tracer.make({
+          span(options) {
+            if (options.name === "discoverClaudeSkills") searched += 1;
+            return new Tracer.NativeSpan(options);
+          },
+        });
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`skill-search-${searches}`),
+          text,
+          attachments: [],
+          runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
+        });
+        yield* harness.runtime.startTurn(input).pipe(Effect.withTracer(tracer));
+        assert.equal(searched, searches);
+        assert.deepEqual(harness.offeredMessages[0]?.message.content, content);
+
+        yield* harness.runtime
+          .steerTurn({
+            threadId: harness.threadId,
+            runId: input.runId,
+            providerThread: harness.providerThread,
+            providerTurnId: idAllocator.derive.providerTurn({
+              driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+              nativeTurnId: `turn:${input.attemptId}`,
+            }),
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make(`skill-search-steer-${searches}`),
+              text,
+              attachments: [],
+            },
+          })
+          .pipe(Effect.withTracer(tracer));
+        assert.equal(searched, searches * 2);
+        assert.deepEqual(harness.offeredMessages[1]?.message.content, content);
+      }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   // regression: #29750 Claude sets a goal only from a prompt that opens with /goal
