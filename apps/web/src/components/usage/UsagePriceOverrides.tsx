@@ -248,7 +248,7 @@ export function UsagePriceOverrides({
         ...targets.map((target) => [target.environmentId, { status: "saving" } as const] as const),
       ]),
     }));
-    let failed = false;
+    const writeProgress = { failed: false };
     await writeUsagePrices({
       targets: targets.map((target) => ({
         ...target,
@@ -261,7 +261,7 @@ export function UsagePriceOverrides({
           ? updateSettings(input)
           : { _tag: "Failure" },
       onResult: (environmentId, result) => {
-        if (result.status === "failed") failed = true;
+        if (result.status === "failed") writeProgress.failed = true;
         setAttempt((previous) =>
           previous === null
             ? null
@@ -270,7 +270,7 @@ export function UsagePriceOverrides({
       },
     });
     setPending(false);
-    if (!failed) setDrafts([]);
+    if (!writeProgress.failed) setDrafts([]);
   };
 
   return (

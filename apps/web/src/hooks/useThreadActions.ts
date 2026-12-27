@@ -574,11 +574,11 @@ export function useThreadActions() {
       now: new Date().toISOString(),
       delegatedUnderParent: readDelegatedUnderParent(),
     });
-    let navigatedDuringDelete = false;
+    const navigation = { changed: false };
     // The missing-thread redirect and the index draft replace this entry; any other history
     // action while the delete is pending is the user's own choice, which must win.
     const stopWatchingHistory = router.history.subscribe(({ action }) => {
-      if (action.type !== "REPLACE") navigatedDuringDelete = true;
+      if (action.type !== "REPLACE") navigation.changed = true;
     });
     const deleteResult = await deleteThreadMutation({
       environmentId: threadRef.environmentId,
@@ -607,7 +607,7 @@ export function useThreadActions() {
     clearTerminalUiState(threadRef);
     clearDeletedThreadPanelState(threadRef);
 
-    if (shouldNavigateToFallback && !navigatedDuringDelete) {
+    if (shouldNavigateToFallback && !navigation.changed) {
       const fallbackThread = fallbackThreadId
         ? readThreadShell(scopeThreadRef(threadRef.environmentId, fallbackThreadId))
         : null;

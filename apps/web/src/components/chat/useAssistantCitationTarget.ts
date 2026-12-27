@@ -57,7 +57,7 @@ export function useAssistantCitationTarget({
     setNavigation(current);
   }
   function createCitationNavigation(next: AssistantCitationRequest): CitationNavigation {
-    let done = false;
+    const progress = { done: false };
     const activationRef: AssistantCitationTarget["activationRef"] = {
       current: { scrolled: false, dismissed: false },
     };
@@ -65,7 +65,7 @@ export function useAssistantCitationTarget({
       ...next,
       activationRef,
       onComplete: () => {
-        done = true;
+        progress.done = true;
         // The thread-open follow can run after the scroll started.
         onManualNavigation();
         setSettlement({ target, dismissed: false });
@@ -73,7 +73,7 @@ export function useAssistantCitationTarget({
     };
     const activate = () => {
       // The follow must yield before the citation row starts scrolling.
-      if (!done) onManualNavigation();
+      if (!progress.done) onManualNavigation();
     };
     const retire = () => {
       activationRef.current.dismissed = true;
@@ -83,11 +83,11 @@ export function useAssistantCitationTarget({
       // User navigation stops a pending citation scroll; Escape dismisses it outright.
       const dismiss = (onlyPending: boolean) => {
         const activation = activationRef.current;
-        if (activation.dismissed || (onlyPending && (activation.scrolled || done))) return;
+        if (activation.dismissed || (onlyPending && (activation.scrolled || progress.done))) return;
         activation.dismissed = true;
         activation.cancelScroll?.();
-        if (!activation.scrolled && !done) onManualNavigation();
-        done = true;
+        if (!activation.scrolled && !progress.done) onManualNavigation();
+        progress.done = true;
         setSettlement({ target, dismissed: true });
       };
       const onKeyDown = (event: KeyboardEvent) => {

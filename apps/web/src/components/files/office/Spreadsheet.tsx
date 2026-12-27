@@ -186,58 +186,75 @@ function SpreadsheetGrid(props: {
     const context = target.getContext("2d");
     if (!context) return;
     const controller = new AbortController();
-    let info = layout.info;
-    let chartWidth = layout.chartWidth;
-    let chartHeight = layout.chartHeight;
-    const sheet = info.activeSheet;
-    const frozen = { rows: info.frozenRows, cols: info.frozenCols };
+    const sheetMetrics = {
+      info: layout.info,
+      chartWidth: layout.chartWidth,
+      chartHeight: layout.chartHeight,
+    };
+    const sheet = sheetMetrics.info.activeSheet;
+    const frozen = { rows: sheetMetrics.info.frozenRows, cols: sheetMetrics.info.frozenCols };
     const headers = { width: 44, height: headerHeight };
-    let selection: Selection = selectionAt(initialCell ?? { row: 0, col: 0 });
-    let painted: Painted | undefined;
-    let grid: ReturnType<typeof shiftGrid> | undefined;
-    let raf = 0;
-    let requested = "";
-    let sent = 0;
-    let received = 0;
-    let drag = false;
-    let resizing:
-      | {
-          axis: "row" | "column";
-          pointerId: number;
-          index: number;
-          start: number;
-          edge: number;
-          delta: number;
-        }
-      | undefined;
-    let resizingPending = false;
-    let header: "row" | "column" | "all" | undefined;
-    let pressed: { row: number; col: number } | undefined;
-    let end: { x: number; y: number } | undefined;
-    let left = info.initialScrollX;
-    let top = info.initialScrollY;
-    let drawn = { x: left, y: top };
-    let reachX = 0;
-    let reachY = 0;
-    let readController: AbortController | undefined;
-    const range = () => coverMerges(normalizeRange(selection), layout.merges);
+    const interaction = {
+      selection: selectionAt(initialCell ?? { row: 0, col: 0 }),
+      drag: false,
+      resizing: undefined as
+        | {
+            axis: "row" | "column";
+            pointerId: number;
+            index: number;
+            start: number;
+            edge: number;
+            delta: number;
+          }
+        | undefined,
+      resizingPending: false,
+      header: undefined as "row" | "column" | "all" | undefined,
+      pressed: undefined as { row: number; col: number } | undefined,
+    };
+    const frameState = {
+      painted: undefined as Painted | undefined,
+      grid: undefined as ReturnType<typeof shiftGrid> | undefined,
+      raf: 0,
+      requested: "",
+      sent: 0,
+      received: 0,
+      readController: undefined as AbortController | undefined,
+    };
+    const scrollState = {
+      end: undefined as { x: number; y: number } | undefined,
+      left: sheetMetrics.info.initialScrollX,
+      top: sheetMetrics.info.initialScrollY,
+      drawn: { x: sheetMetrics.info.initialScrollX, y: sheetMetrics.info.initialScrollY },
+      reachX: 0,
+      reachY: 0,
+    };
+    const range = () => coverMerges(normalizeRange(interaction.selection), layout.merges);
     const at = (cell: CellAddr) => selectCell(cell, layout.merges, layout.hidden);
     const schedule = () => {
-      if (raf || controller.signal.aborted) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
+      if (frameState.raf || controller.signal.aborted) return;
+      frameState.raf = requestAnimationFrame(() => {
+        frameState.raf = 0;
         paint();
       });
     };
     const resizeArea = () => {
       const width = Math.min(
-        (end?.x ?? Infinity) + (painted?.frame.frozen.width ?? 0),
-        Math.max(info.contentWidth, chartWidth, reachX, left + root.clientWidth) + root.clientWidth,
+        (scrollState.end?.x ?? Infinity) + (frameState.painted?.frame.frozen.width ?? 0),
+        Math.max(
+          sheetMetrics.info.contentWidth,
+          sheetMetrics.chartWidth,
+          scrollState.reachX,
+          scrollState.left + root.clientWidth,
+        ) + root.clientWidth,
       );
       const height = Math.min(
-        (end?.y ?? Infinity) + (painted?.frame.frozen.height ?? 0),
-        Math.max(info.contentHeight, chartHeight, reachY, top + root.clientHeight) +
-          root.clientHeight,
+        (scrollState.end?.y ?? Infinity) + (frameState.painted?.frame.frozen.height ?? 0),
+        Math.max(
+          sheetMetrics.info.contentHeight,
+          sheetMetrics.chartHeight,
+          scrollState.reachY,
+          scrollState.top + root.clientHeight,
+        ) + root.clientHeight,
       );
       space.style.width = `${headers.width + width}px`;
       space.style.height = `${headers.height + height}px`;
@@ -250,15 +267,17 @@ function SpreadsheetGrid(props: {
       if (size.width <= 0 || size.height <= 0) return;
       columns.style.width = `${size.width}px`;
       rows.style.height = `${size.height}px`;
-      left = root.scrollLeft;
-      top = root.scrollTop;
+      scrollState.left = root.scrollLeft;
+      scrollState.top = root.scrollTop;
       resizeArea();
-      const viewport = { x: left, y: top, ...size };
-      drawn = painted ? cachedViewport(painted.frame.viewport, viewport) : viewport;
+      const viewport = { x: scrollState.left, y: scrollState.top, ...size };
+      scrollState.drawn = frameState.painted
+        ? cachedViewport(frameState.painted.frame.viewport, viewport)
+        : viewport;
       const input: SheetFrameRequest = {
         sheet,
-        x: left,
-        y: top,
+        x: scrollState.left,
+        y: scrollState.top,
         ...size,
         ratio,
         offset: { x: 0, y: 0 },
@@ -266,33 +285,33 @@ function SpreadsheetGrid(props: {
       };
       const key = JSON.stringify(input);
       const needsFrame =
-        !painted ||
-        requested === "" ||
-        drawn.x !== left ||
-        drawn.y !== top ||
-        painted.request.width !== size.width ||
-        painted.request.height !== size.height ||
-        painted.request.ratio !== ratio;
-      if (needsFrame && key !== requested) {
-        requested = key;
-        sent += 1;
-        const order = sent;
+        !frameState.painted ||
+        frameState.requested === "" ||
+        scrollState.drawn.x !== scrollState.left ||
+        scrollState.drawn.y !== scrollState.top ||
+        frameState.painted.request.width !== size.width ||
+        frameState.painted.request.height !== size.height ||
+        frameState.painted.request.ratio !== ratio;
+      if (needsFrame && key !== frameState.requested) {
+        frameState.requested = key;
+        frameState.sent += 1;
+        const order = frameState.sent;
         void engine
           .call("frame", input, { key: "frame", signal: controller.signal })
           .then((reply) => {
-            if (order < received || controller.signal.aborted) {
+            if (order < frameState.received || controller.signal.aborted) {
               reply?.bitmap.close();
               return;
             }
-            received = order;
+            frameState.received = order;
             if (!reply) {
-              if (requested === key) requested = "";
+              if (frameState.requested === key) frameState.requested = "";
               setNotice("These cells could not be drawn. Try scrolling to another area.");
               return;
             }
             if (
-              painted &&
-              retainCachedViewport(painted.frame.viewport, reply.viewport, {
+              frameState.painted &&
+              retainCachedViewport(frameState.painted.frame.viewport, reply.viewport, {
                 x: root.scrollLeft,
                 y: root.scrollTop,
                 width: root.clientWidth - headers.width,
@@ -300,18 +319,19 @@ function SpreadsheetGrid(props: {
               })
             ) {
               reply.bitmap.close();
-              if (requested === key) requested = JSON.stringify(painted.request);
+              if (frameState.requested === key)
+                frameState.requested = JSON.stringify(frameState.painted.request);
               return;
             }
             setNotice("");
-            painted?.frame.bitmap.close();
-            painted = { request: input, frame: reply };
-            end = reply.end;
+            frameState.painted?.frame.bitmap.close();
+            frameState.painted = { request: input, frame: reply };
+            scrollState.end = reply.end;
             schedule();
           })
           .catch((cause: unknown) => {
             if (!isSupersededError(cause) && !controller.signal.aborted) {
-              if (requested === key) requested = "";
+              if (frameState.requested === key) frameState.requested = "";
               setNotice("These cells could not be drawn.");
             }
           });
@@ -325,22 +345,22 @@ function SpreadsheetGrid(props: {
         target.style.width = `${width}px`;
         target.style.height = `${height}px`;
       }
-      if (!painted) {
+      if (!frameState.painted) {
         context.fillStyle = "#fff";
         context.fillRect(0, 0, target.width, target.height);
         return;
       }
-      paintCells(context, painted, { ratio, headers, ...drawn, ...size });
-      grid =
-        painted.frame.grid &&
-        shiftGrid(painted.frame.grid, frozen, painted.frame.frozen, {
-          x: painted.frame.viewport.x - drawn.x,
-          y: painted.frame.viewport.y - drawn.y,
+      paintCells(context, frameState.painted, { ratio, headers, ...scrollState.drawn, ...size });
+      frameState.grid =
+        frameState.painted.frame.grid &&
+        shiftGrid(frameState.painted.frame.grid, frozen, frameState.painted.frame.frozen, {
+          x: frameState.painted.frame.viewport.x - scrollState.drawn.x,
+          y: frameState.painted.frame.viewport.y - scrollState.drawn.y,
         });
-      if (!grid) return;
-      const anchor = selection.anchor;
+      if (!frameState.grid) return;
+      const anchor = interaction.selection.anchor;
       paintSelection(context, {
-        grid,
+        grid: frameState.grid,
         ratio,
         headers,
         ...size,
@@ -350,16 +370,23 @@ function SpreadsheetGrid(props: {
           layout.merges,
         ),
       });
-      paintHeaders(context, { grid, ratio, headers, width, height, selected: range() });
-      if (resizing) {
-        const edge = resizing.edge + resizing.delta;
+      paintHeaders(context, {
+        grid: frameState.grid,
+        ratio,
+        headers,
+        width,
+        height,
+        selected: range(),
+      });
+      if (interaction.resizing) {
+        const edge = interaction.resizing.edge + interaction.resizing.delta;
         context.save();
         context.setTransform(ratio, 0, 0, ratio, 0, 0);
         context.strokeStyle = "#217346";
         context.lineWidth = 1;
         context.setLineDash([4, 3]);
         context.beginPath();
-        if (resizing.axis === "column") {
+        if (interaction.resizing.axis === "column") {
           context.moveTo(edge + headers.width, 0);
           context.lineTo(edge + headers.width, height);
         } else {
@@ -371,10 +398,10 @@ function SpreadsheetGrid(props: {
       }
     };
     const read = () => {
-      const focus = selection.focus;
+      const focus = interaction.selection.focus;
       setActive(focus);
-      readController?.abort();
-      readController = new AbortController();
+      frameState.readController?.abort();
+      frameState.readController = new AbortController();
       const top = Math.max(0, focus.row - 5);
       const left = Math.max(0, focus.col - 3);
       const range = {
@@ -384,7 +411,11 @@ function SpreadsheetGrid(props: {
         right: Math.min(lastCell.col, left + 6),
       };
       void engine
-        .call("cells", { sheet, range }, { key: "reader", signal: readController.signal })
+        .call(
+          "cells",
+          { sheet, range },
+          { key: "reader", signal: frameState.readController.signal },
+        )
         .then((rows) => {
           if (!controller.signal.aborted)
             setReader(
@@ -396,39 +427,39 @@ function SpreadsheetGrid(props: {
         .catch(() => undefined);
     };
     const select = (next: Selection) => {
-      selection = next;
+      interaction.selection = next;
       read();
       schedule();
     };
     const reveal = () => {
-      const cell = selection.focus;
+      const cell = interaction.selection.focus;
       void engine
         .call("position", { sheet, cell }, { key: "position", signal: controller.signal })
         .then((position) => {
           if (!position || controller.signal.aborted) return;
-          const panes = painted?.frame.frozen ?? { width: 0, height: 0 };
+          const panes = frameState.painted?.frame.frozen ?? { width: 0, height: 0 };
           const place = (start: number, next: number, current: number, visible: number) =>
             start < current ? start : next > current + visible ? next - visible : current;
           const x =
-            cell.col < info.frozenCols
-              ? left
+            cell.col < sheetMetrics.info.frozenCols
+              ? scrollState.left
               : place(
                   position.start.x,
                   position.next.x,
-                  left,
+                  scrollState.left,
                   root.clientWidth - headers.width - panes.width,
                 );
           const y =
-            cell.row < info.frozenRows
-              ? top
+            cell.row < sheetMetrics.info.frozenRows
+              ? scrollState.top
               : place(
                   position.start.y,
                   position.next.y,
-                  top,
+                  scrollState.top,
                   root.clientHeight - headers.height - panes.height,
                 );
-          reachX = Math.max(reachX, x + root.clientWidth);
-          reachY = Math.max(reachY, y + root.clientHeight);
+          scrollState.reachX = Math.max(scrollState.reachX, x + root.clientWidth);
+          scrollState.reachY = Math.max(scrollState.reachY, y + root.clientHeight);
           resizeArea();
           root.scrollTo({ left: Math.max(0, x), top: Math.max(0, y) });
           schedule();
@@ -436,35 +467,37 @@ function SpreadsheetGrid(props: {
         .catch(() => undefined);
     };
     const hit = (event: PointerEvent) => {
-      if (!grid) return;
+      if (!frameState.grid) return;
       const rect = target.getBoundingClientRect();
       const x = event.clientX - rect.left - headers.width;
       const y = event.clientY - rect.top - headers.height;
-      const frame = painted?.frame;
+      const frame = frameState.painted?.frame;
       if (
         frame &&
-        ((x >= frame.frozen.width && x < frame.frozen.width + frame.viewport.x - drawn.x) ||
-          (y >= frame.frozen.height && y < frame.frozen.height + frame.viewport.y - drawn.y))
+        ((x >= frame.frozen.width &&
+          x < frame.frozen.width + frame.viewport.x - scrollState.drawn.x) ||
+          (y >= frame.frozen.height &&
+            y < frame.frozen.height + frame.viewport.y - scrollState.drawn.y))
       )
         return;
       const cell = cellAtPoint(
-        grid,
+        frameState.grid,
         Math.max(0, Math.min(x, root.clientWidth - headers.width - 1)),
         Math.max(0, Math.min(y, root.clientHeight - headers.height - 1)),
       );
       return cell ? { cell, x, y } : undefined;
     };
     const resizeHit = (event: PointerEvent) => {
-      if (!grid || resizingPending) return;
+      if (!frameState.grid || interaction.resizingPending) return;
       const rect = target.getBoundingClientRect();
       const x = event.clientX - rect.left - headers.width;
       const y = event.clientY - rect.top - headers.height;
       const axis: "row" | "column" | undefined =
         x >= 0 && y < 0 ? "column" : y >= 0 && x < 0 ? "row" : undefined;
       if (!axis) return;
-      const offsets = axis === "column" ? grid.colOffsets : grid.rowOffsets;
-      const indices = axis === "column" ? grid.colIndices : grid.rowIndices;
-      const start = axis === "column" ? grid.startCol : grid.startRow;
+      const offsets = axis === "column" ? frameState.grid.colOffsets : frameState.grid.rowOffsets;
+      const indices = axis === "column" ? frameState.grid.colIndices : frameState.grid.rowIndices;
+      const start = axis === "column" ? frameState.grid.startCol : frameState.grid.startRow;
       const point = axis === "column" ? x : y;
       for (let i = 1; i < offsets.length; i++) {
         const edge = offsets[i]!;
@@ -477,18 +510,18 @@ function SpreadsheetGrid(props: {
             start: axis === "column" ? event.clientX : event.clientY,
             delta: 0,
             edge,
-          } satisfies NonNullable<typeof resizing>;
+          } satisfies NonNullable<typeof interaction.resizing>;
       }
     };
     const pointerDown = (event: PointerEvent) => {
-      if (event.button !== 0 || resizingPending || resizing) return;
+      if (event.button !== 0 || interaction.resizingPending || interaction.resizing) return;
       const track = resizeHit(event);
       if (track) {
         event.preventDefault();
         root.focus({ preventScroll: true });
         root.setPointerCapture(event.pointerId);
-        resizing = track;
-        pressed = undefined;
+        interaction.resizing = track;
+        interaction.pressed = undefined;
         schedule();
         return;
       }
@@ -496,9 +529,10 @@ function SpreadsheetGrid(props: {
       if (!found) return;
       root.focus({ preventScroll: true });
       root.setPointerCapture(event.pointerId);
-      drag = true;
-      header = found.x < 0 ? (found.y < 0 ? "all" : "row") : found.y < 0 ? "column" : undefined;
-      pressed = header ? undefined : found.cell;
+      interaction.drag = true;
+      interaction.header =
+        found.x < 0 ? (found.y < 0 ? "all" : "row") : found.y < 0 ? "column" : undefined;
+      interaction.pressed = interaction.header ? undefined : found.cell;
       if (found.x < 0 && found.y < 0)
         select({ anchor: { row: lastCell.row, col: lastCell.col }, focus: { row: 0, col: 0 } });
       else if (found.x < 0)
@@ -511,38 +545,38 @@ function SpreadsheetGrid(props: {
           anchor: { row: lastCell.row, col: found.cell.col },
           focus: { row: 0, col: found.cell.col },
         });
-      else select(event.shiftKey ? extendTo(selection, found.cell) : at(found.cell));
+      else select(event.shiftKey ? extendTo(interaction.selection, found.cell) : at(found.cell));
     };
     const pointerMove = (event: PointerEvent) => {
-      if (resizing) {
-        if (event.pointerId !== resizing.pointerId) return;
-        const point = resizing.axis === "column" ? event.clientX : event.clientY;
-        resizing.delta = Math.round(point - resizing.start);
+      if (interaction.resizing) {
+        if (event.pointerId !== interaction.resizing.pointerId) return;
+        const point = interaction.resizing.axis === "column" ? event.clientX : event.clientY;
+        interaction.resizing.delta = Math.round(point - interaction.resizing.start);
         schedule();
         return;
       }
       const hovered = resizeHit(event);
       root.style.cursor = hovered ? (hovered.axis === "column" ? "col-resize" : "row-resize") : "";
-      if (!drag) return;
+      if (!interaction.drag) return;
       const found = hit(event);
-      if (found && header !== "all")
+      if (found && interaction.header !== "all")
         select(
-          extendTo(selection, {
-            row: header === "column" ? 0 : found.cell.row,
-            col: header === "row" ? 0 : found.cell.col,
+          extendTo(interaction.selection, {
+            row: interaction.header === "column" ? 0 : found.cell.row,
+            col: interaction.header === "row" ? 0 : found.cell.col,
           }),
         );
     };
     const pointerUp = (event: PointerEvent) => {
-      if (resizing) {
-        if (event.pointerId !== resizing.pointerId) return;
-        const track = resizing;
-        resizing = undefined;
+      if (interaction.resizing) {
+        if (event.pointerId !== interaction.resizing.pointerId) return;
+        const track = interaction.resizing;
+        interaction.resizing = undefined;
         root.style.cursor = "";
         root.releasePointerCapture(event.pointerId);
         schedule();
         if (track.delta === 0) return;
-        resizingPending = true;
+        interaction.resizingPending = true;
         setNotice("Resizing preview...");
         void engine
           .call(
@@ -552,32 +586,37 @@ function SpreadsheetGrid(props: {
           )
           .then((nextLayout) => {
             if (controller.signal.aborted) return;
-            info = nextLayout.info;
-            chartWidth = nextLayout.chartWidth;
-            chartHeight = nextLayout.chartHeight;
-            painted?.frame.bitmap.close();
-            painted = undefined;
-            grid = undefined;
-            sent += 1;
-            received = sent;
-            requested = "";
-            end = undefined;
+            sheetMetrics.info = nextLayout.info;
+            sheetMetrics.chartWidth = nextLayout.chartWidth;
+            sheetMetrics.chartHeight = nextLayout.chartHeight;
+            frameState.painted?.frame.bitmap.close();
+            frameState.painted = undefined;
+            frameState.grid = undefined;
+            frameState.sent += 1;
+            frameState.received = frameState.sent;
+            frameState.requested = "";
+            scrollState.end = undefined;
             schedule();
           })
           .catch(() => {
             if (!controller.signal.aborted) setNotice("This row or column could not be resized.");
           })
           .finally(() => {
-            resizingPending = false;
+            interaction.resizingPending = false;
           });
         return;
       }
-      drag = false;
+      interaction.drag = false;
       const found = hit(event);
-      if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
+      if (
+        !found ||
+        !interaction.pressed ||
+        found.cell.row !== interaction.pressed.row ||
+        found.cell.col !== interaction.pressed.col
+      )
         return;
       const cell = at(found.cell).anchor;
-      const list = painted?.frame;
+      const list = frameState.painted?.frame;
       if (!list) return;
       const link = hyperlinkAtCell(
         { width: 0, height: 0, commands: [], hyperlinks: [...list.hyperlinks] },
@@ -592,9 +631,13 @@ function SpreadsheetGrid(props: {
         return;
       }
       const internal =
-        link.location && parseHyperlinkLocation(link.location, info.sheetNames[sheet] ?? "");
+        link.location &&
+        parseHyperlinkLocation(link.location, sheetMetrics.info.sheetNames[sheet] ?? "");
       if (!internal) return;
-      if (internal.sheetName.toLowerCase() !== (info.sheetNames[sheet] ?? "").toLowerCase())
+      if (
+        internal.sheetName.toLowerCase() !==
+        (sheetMetrics.info.sheetNames[sheet] ?? "").toLowerCase()
+      )
         navigate.current(internal.sheetName, { row: internal.row, col: internal.col });
       else {
         select(at({ row: internal.row, col: internal.col }));
@@ -624,9 +667,9 @@ function SpreadsheetGrid(props: {
         });
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && resizing) {
+      if (event.key === "Escape" && interaction.resizing) {
         event.preventDefault();
-        resizing = undefined;
+        interaction.resizing = undefined;
         root.style.cursor = "";
         schedule();
         return;
@@ -638,17 +681,23 @@ function SpreadsheetGrid(props: {
         return;
       }
       if (event.key === "Tab" || event.altKey || event.isComposing) return;
-      const action = selectionKeyReducer(selection, event, {
-        rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
-        cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
+      const action = selectionKeyReducer(interaction.selection, event, {
+        rows: Math.max((layout.used?.bottom ?? 0) + 1, interaction.selection.focus.row + 1),
+        cols: Math.max((layout.used?.right ?? 0) + 1, interaction.selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
       });
       if (action.type !== "move") return;
       event.preventDefault();
       select(
         skipHidden(
-          selection.focus,
-          settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
+          interaction.selection.focus,
+          settleMerges(
+            interaction.selection,
+            action.selection,
+            layout.merges,
+            layout.hidden,
+            !command,
+          ),
           layout.hidden,
           layout.merges,
         ),
@@ -656,15 +705,15 @@ function SpreadsheetGrid(props: {
       reveal();
     };
     const cancel = (event: PointerEvent) => {
-      if (resizing && event.pointerId !== resizing.pointerId) return;
-      drag = false;
-      pressed = undefined;
-      resizing = undefined;
+      if (interaction.resizing && event.pointerId !== interaction.resizing.pointerId) return;
+      interaction.drag = false;
+      interaction.pressed = undefined;
+      interaction.resizing = undefined;
       root.style.cursor = "";
       schedule();
     };
     const leave = () => {
-      if (!drag && !resizing) root.style.cursor = "";
+      if (!interaction.drag && !interaction.resizing) root.style.cursor = "";
     };
     root.addEventListener("scroll", schedule);
     root.addEventListener("keydown", key);
@@ -677,20 +726,20 @@ function SpreadsheetGrid(props: {
     const unobserve = observeResize(root, schedule);
     window.addEventListener("resize", schedule);
     resizeArea();
-    root.scrollTo({ left, top });
+    root.scrollTo({ left: scrollState.left, top: scrollState.top });
     if (initialCell) {
-      selection = at(initialCell);
+      interaction.selection = at(initialCell);
       reveal();
     }
     read();
     schedule();
     return () => {
       controller.abort();
-      readController?.abort();
-      cancelAnimationFrame(raf);
+      frameState.readController?.abort();
+      cancelAnimationFrame(frameState.raf);
       unobserve();
       window.removeEventListener("resize", schedule);
-      painted?.frame.bitmap.close();
+      frameState.painted?.frame.bitmap.close();
       root.removeEventListener("scroll", schedule);
       root.removeEventListener("keydown", key);
       root.removeEventListener("pointerdown", pointerDown);

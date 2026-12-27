@@ -166,11 +166,13 @@ export function useProjectImport({
     const importedThreads = importedThreadsRef.current;
     const importedProjects = importedProjectsRef.current;
     const projectAttempts = projectAttemptsRef.current;
-    let importedProjectsCount =
-      importedProjects.size > 0
-        ? selection.filter((candidate) => importedProjects.has(candidate.key)).length
-        : 0;
-    let skippedThreadCount = 0;
+    const counts = {
+      importedProjects:
+        importedProjects.size > 0
+          ? selection.filter((candidate) => importedProjects.has(candidate.key)).length
+          : 0,
+      skippedThreads: 0,
+    };
     const refreshEnvironments = new Set<EnvironmentId>();
     // Resolves false when the run stopped early: a newer run, an unmount, or lost access.
     const importEach = async () => {
@@ -229,7 +231,7 @@ export function useProjectImport({
             candidate.key,
             (importedThreads.get(candidate.key) ?? 0) + threadImportResult.value.importedCount,
           );
-          skippedThreadCount += threadImportResult.value.skippedCount;
+          counts.skippedThreads += threadImportResult.value.skippedCount;
           if (threadImportResult.value.importedCount > 0) {
             projectsWithImportedHistoryRef.current.set(
               candidate.key,
@@ -237,7 +239,7 @@ export function useProjectImport({
             );
           }
           if (threadImportResult.value.skippedCount === 0) {
-            importedProjectsCount += 1;
+            counts.importedProjects += 1;
             importedProjects.set(candidate.key, scopeProjectRef(environmentId, projectId));
           }
         } else if (!isAtomCommandInterrupted(threadImportResult)) {
@@ -257,11 +259,11 @@ export function useProjectImport({
     }
     setIsImporting(false);
     const importedThreadCount = importedThreadTotal();
-    if (importedProjectsCount < selection.length) {
-      if (importedThreadCount > 0 && skippedThreadCount > 0) {
-        importWarningRef.current = `Imported ${importedThreadCount} ${importedThreadCount === 1 ? "thread" : "threads"}. ${skippedThreadCount} ${skippedThreadCount === 1 ? "thread" : "threads"} could not be imported.`;
-      } else if (skippedThreadCount > 0) {
-        importWarningRef.current = `${skippedThreadCount} ${skippedThreadCount === 1 ? "thread could" : "threads could"} not be imported.`;
+    if (counts.importedProjects < selection.length) {
+      if (importedThreadCount > 0 && counts.skippedThreads > 0) {
+        importWarningRef.current = `Imported ${importedThreadCount} ${importedThreadCount === 1 ? "thread" : "threads"}. ${counts.skippedThreads} ${counts.skippedThreads === 1 ? "thread" : "threads"} could not be imported.`;
+      } else if (counts.skippedThreads > 0) {
+        importWarningRef.current = `${counts.skippedThreads} ${counts.skippedThreads === 1 ? "thread could" : "threads could"} not be imported.`;
       } else if (importedThreadCount > 0) {
         importWarningRef.current = `Imported ${importedThreadCount} ${importedThreadCount === 1 ? "thread" : "threads"}. Some thread history could not be imported.`;
       } else {

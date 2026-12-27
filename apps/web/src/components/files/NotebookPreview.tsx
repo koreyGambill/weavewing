@@ -62,7 +62,7 @@ export default function NotebookPreview(props: {
     const root = scroll.current;
     if (!root || !outputCount) return;
     const candidates = new Map<Element, string>();
-    let active: Element[] = [];
+    const outputs: { active: Element[] } = { active: [] };
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -72,7 +72,7 @@ export default function NotebookPreview(props: {
         }
         // Bound browsing contexts even when a cell contains hundreds of tiny HTML outputs.
         const next = [...candidates.keys()].slice(0, 16);
-        const measured = active
+        const measured = outputs.active
           .filter((node) => !next.includes(node))
           .map(
             (node) =>
@@ -81,7 +81,7 @@ export default function NotebookPreview(props: {
                 node.getBoundingClientRect().height,
               ] as const,
           );
-        active = next;
+        outputs.active = next;
         setOutputView((old) => ({
           mounted: new Set(next.map((node) => candidates.get(node)!)),
           heights: new Map([...old.heights, ...measured]),
