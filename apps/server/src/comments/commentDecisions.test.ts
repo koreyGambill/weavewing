@@ -525,6 +525,13 @@ describe("verdictTurn", () => {
     });
   });
 
+  it("names the claimed turn when the user's message went into the same run", () => {
+    const own = MessageId.make("message-user");
+    expect(
+      verdictTurn({ comment, run: { userMessageId: own, inputMessageIds: [own, turn] } }),
+    ).toEqual({ messageId: turn, ordinal: 0 });
+  });
+
   it("names no turn for an unclaimed run or no running run", () => {
     expect(
       verdictTurn({ comment, run: { userMessageId: MessageId.make("fork-turn-0") } }),

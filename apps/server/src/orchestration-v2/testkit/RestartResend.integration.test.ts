@@ -1434,6 +1434,38 @@ describe("a user's message that a restart kept from the agent", () => {
   }
 
   live(
+    "stays held when another held message before it is taken back",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("Fix the export");
+          yield* storeRunning({ promptAcknowledged: true });
+          const waits = { dispatchMode: { type: "queue_after_active" } } as const;
+          yield* send("Check it", { ...waits, createdBy: "system", creationSource: "server" });
+          yield* send("And the title?", waits);
+        }).pipe(Effect.provide(server()));
+        const settings = { continueThreadsAfterServerUpdate: false };
+        const [, check, own] = (yield* start(settings)).runs;
+        yield* dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("restart-resend:drop-check"),
+          threadId,
+          runId: check!.id,
+        }).pipe(Effect.provide(server()));
+        const after = yield* start(settings);
+        assert.deepEqual(yield* sent, []);
+        assert.equal(after.runs.find((run) => run.id === check!.id)?.status, "cancelled");
+        assert.deepEqual(
+          after.runs.find((run) => run.id === own!.id),
+          own,
+        );
+      }),
+    ),
+  );
+
+  live(
     "never goes out once the user took it back",
     scoped(
       Effect.gen(function* () {

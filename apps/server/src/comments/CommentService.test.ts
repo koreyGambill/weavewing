@@ -114,6 +114,7 @@ interface Run {
   readonly status: string;
   readonly id?: string;
   readonly queueHeld?: boolean;
+  readonly inputMessageIds?: ReadonlyArray<MessageId>;
 }
 
 /**
@@ -374,6 +375,34 @@ it.effect("starts nothing after a restart held a check back, and leaves the user
             ["comment.check.settle", undefined],
             ["queued-run.cancel", "run-check"],
           ],
+        );
+      }),
+  ),
+);
+
+it.effect("keeps a held turn that also carries a message of the user", () =>
+  withService(
+    {
+      runs: [
+        {
+          id: "run-check",
+          // The user's message goes first when both go into one turn.
+          userMessageId: MessageId.make("message-user"),
+          inputMessageIds: [MessageId.make("message-user"), claimedTurn],
+          status: "queued",
+          queueHeld: true,
+        },
+      ],
+      recoverFork: true,
+    },
+    ({ service, check, dispatched, recovery }) =>
+      Effect.gen(function* () {
+        yield* service.start();
+        yield* Fiber.join(yield* Deferred.await(recovery));
+        assert.equal(check().state, "failed");
+        assert.deepEqual(
+          dispatched.map(({ type }) => type),
+          ["comment.check.settle"],
         );
       }),
   ),

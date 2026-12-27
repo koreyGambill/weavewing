@@ -965,6 +965,29 @@ it.each(["blur", "hide"] as const)(
   },
 );
 
+it.each(["the service stops", "its environment is removed"] as const)(
+  "drops a waiting card, its timer and its listeners when %s",
+  async (how) => {
+    await using app = setupLooking();
+    using _placed = placeNotificationThread();
+    using _shown = showTile("");
+    app.openThread(tileHost.environmentId, tileHost.threadId);
+    app.start();
+    using _timers = fakeTimers();
+    using onWindow = vi.spyOn(window, "removeEventListener");
+    using onDocument = vi.spyOn(document, "removeEventListener");
+    state.shells.set("one", shell({ hasPendingApprovals: true }));
+    if (how === "the service stops") await app[Symbol.asyncDispose]();
+    else app.setEnvironmentIds(["two"]);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(onWindow).toHaveBeenCalledWith("blur", expect.any(Function));
+    expect(onDocument).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(state.toast).not.toHaveBeenCalled();
+    expect(TestNotification.sent).toEqual([]);
+  },
+);
+
 it.each(needs)("keeps the main chat without a $title notice", async (need) => {
   await using app = setup();
   state.inApp = true;
