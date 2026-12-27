@@ -468,7 +468,7 @@ describe("waitingThreadRows", () => {
       ["Thread approval", true, { text: "Approve: npm test", more: 0 }, 1],
       ["Thread asks", false, { text: "Keep it?", more: 0 }, 1],
     ]);
-    expect(waitingAttentionPhrase(rows[1]!.attention)).toBe("1 message not sent, 1 question");
+    expect(waitingAttentionPhrase(rows[1]!.attention)).toBe("1 message held back, 1 question");
   });
 
   it("leaves out archived threads, questions where waiting cards are off, and proposals", () => {
