@@ -17,7 +17,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const [file, worker, scenario] = process.argv.slice(2);
-const { migrationManifest } = await import(pathToFileURL(path.join(path.dirname(worker), 'database-migrations.mjs')).href);
+const { migrationManifest, migrationClassifications } = await import(pathToFileURL(path.join(path.dirname(worker), 'database-migrations.mjs')).href);
 if (scenario === 'unreadable-db') fs.writeFileSync(file, 'not sqlite');
 else {
   const db = new DatabaseSync(file);
@@ -25,8 +25,9 @@ else {
   if (scenario !== 'missing-ledger') {
     db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
     const insert = db.prepare('INSERT INTO effect_sql_migrations VALUES (?, ?)');
+    const lastDestructive = migrationClassifications.findLast((entry) => entry.destructive).id;
     for (const [id, name] of migrationManifest) {
-      if (scenario === 'older-db' && id === migrationManifest.at(-1)[0]) continue;
+      if (scenario === 'older-db' && id >= lastDestructive) continue;
       insert.run(id, scenario === 'renamed-db' && id === 1 ? 'Other' : name);
     }
     if (scenario === 'newer-db') insert.run(migrationManifest.at(-1)[0] + 1, 'Future');
@@ -368,6 +369,9 @@ else {
       @{ commit = 'installed-commit'; digest = $oldDigest } | ConvertTo-Json | Set-Content $config.installedReceipt
       $config.wslHome = $fixtureHome
       $config.wslBackupRoot = Join-Path $fixture 'wsl-backup'
+      $recentCopy = Join-Path $fixture (('a' * 40) + '/backup-wsl/statev2.sqlite')
+      New-Item -ItemType Directory -Path (Split-Path $recentCopy) | Out-Null
+      Set-Content $recentCopy 'recent-copy'
     }
     if ($case -in @('stopped-throws', 'stopped-transient') -or $case -like 'swap*') { $config.notifyThread = 'fixture-thread'; $config.commit = 'fixture-commit' }
     if ($case -eq 'stopped-transient') {
@@ -448,6 +452,7 @@ else {
         Assert ($LASTEXITCODE -eq 0) 'Rollback fixture backup worker failed'
         return $result
       }
+      if ($label -eq 'backup' -and $case -in @('health-transient', 'runtime-backup')) { return @{ backedUp = $true; path = 'fixture-wsl-backup'; databaseBackup = @{ ran = $false; reason = 'not-enough-space'; warning = 'No copy exists.' } } }
       if ($label -eq 'capture-links') { throw 'No links in fixture' }
       if ($label -eq 'verify-command') { return @{ matches = $true; retried = $false } }
       return @{ installed = $true; backedUp = $true; stopped = $true; path = 'fixture-wsl-backup' }
@@ -502,6 +507,7 @@ else {
       Assert ([Array]::IndexOf($calls.operations, 'snapshot-command') -lt [Array]::IndexOf($calls.operations, 'restore-command') -and [Array]::IndexOf($calls.operations, 'snapshot-command') -ge 0) 'Rollback to the previous app did not restore the WSL command it saved'
       Assert ($receipt.wslBackup.databaseBackup.ran -eq $false -and $receipt.wslBackup.databaseBackup.reason -eq 'migration-set-unchanged') 'No-DB rollback receipt lost backup decision'
       Assert (-not (Test-Path (Join-Path $receipt.wslBackup.path 'statev2.sqlite'))) 'No-DB rollback had a database copy'
+      Assert ((Test-Path $recentCopy) -and $receipt.wslBackup.databaseBackup.summary.Contains($recentCopy)) 'No-DB rollback lost the last database copy or did not name it'
       Assert ((Get-FileHash (Join-Path $fixtureHome 'userdata/statev2.sqlite') -Algorithm SHA256).Hash -eq $databaseHash) 'No-DB rollback changed the database'
     } elseif ($case -eq 'prestop-retry') {
       Assert ($receipt.status -eq 'verified' -and $calls.starts -eq 1) 'Retry after pre-stop failure did not activate successfully'
@@ -556,11 +562,13 @@ else {
       Assert ($receipt.status -eq 'verified' -and @($receipt.desktopLaunches)[0].handedOff -and $calls.starts -eq 1) 'Single-instance hand-off rolled back a healthy update'
     } elseif ($case -eq 'health-transient') {
       Assert ($receipt.status -eq 'verified') 'One transient health probe rolled back a healthy update'
+      Assert ($receipt.warning -match 'No copy exists\.' -and $receipt.warning -match 'linked-environment check') 'Receipt lost one of two warnings'
     } elseif ($case -eq 'runtime-no-desktop') {
       Assert ($calls.operations -notcontains 'stop-runtime') 'Runtime stopped without a desktop supervisor'
       Assert ($calls.operations -contains 'install-runtime' -and $calls.operations -notcontains 'restore-command') 'An update aborted before stopping touched the WSL command'
     } else {
       Assert ($calls.operations -contains 'backup') 'Runtime update skipped the WSL backup'
+      if ($case -eq 'runtime-backup') { Assert ($receipt.warning -match 'No copy exists\.') 'Runtime update receipt lost the backup warning' }
       Assert ([Array]::IndexOf($calls.operations, 'backup') -lt [Array]::IndexOf($calls.operations, 'stop-runtime')) 'Runtime backup ran after stop'
       Assert ($calls.operations -notcontains 'backup-windows') 'Runtime update backed up unused Windows state'
       if ($case -in @('runtime-recovery', 'runtime-recovery-late-exit')) {
@@ -662,6 +670,9 @@ lock.close();
   Set-Content $installedArchive 'installed-runtime'
   $installedReceipt = Join-Path $root 'installed-receipt.json'
   $installedDigest = (Get-FileHash $installedArchive -Algorithm SHA256).Hash.ToLowerInvariant()
+  $recentCopy = Join-Path $root (('a' * 40) + '/backup-wsl/statev2.sqlite')
+  New-Item -ItemType Directory -Path (Split-Path $recentCopy) | Out-Null
+  Set-Content $recentCopy 'recent-copy'
   foreach ($ledgerCase in @('older-db', 'newer-db', 'renamed-db', 'unreadable-db', 'missing-ledger', 'digest-mismatch', 'missing-receipt', 'receipt-commit-mismatch', 'missing-reader', 'matching-db')) {
     $ledgerRoot = Join-Path $root $ledgerCase
     $ledgerHome = Join-Path $ledgerRoot 'home'
@@ -721,6 +732,7 @@ lock.close();
   foreach ($file in @('settings.json', 'secrets/fixture', 'thread-workspaces/fixture')) {
     Assert (Test-Path (Join-Path $skipRoot ('backup-wsl/' + $file))) "Small state missing without DB backup: $file"
   }
+  Assert ((Get-Content $recentCopy) -eq 'recent-copy') 'Skipped database backup removed the last copy'
   Write-Host 'PASS case: no-migration-small-state-backup'
   $failureRoot = Join-Path $root 'failure'
   New-Item -ItemType Directory -Path $failureRoot | Out-Null

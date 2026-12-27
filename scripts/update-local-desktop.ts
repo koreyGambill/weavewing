@@ -302,32 +302,146 @@ export async function writeLocalUpdateWorker(repo: string, output: string) {
   );
 }
 
+const MAX_BACKUP_AGE_MS = 24 * 60 * 60 * 1000;
+const KEPT_DATABASE_BACKUPS = 2;
+// The running apps need room to keep writing while and after the copy is made.
+const FREE_SPACE_RESERVE_BYTES = 2 * 1024 ** 3;
+
+type DatabaseBackup = { directory: string; path: string; createdAt: number };
+
+/** This updater's own backup folders; anything else beside them belongs to somebody else. */
+function ownBackupDirectories(root: string) {
+  return NodeFS.readdirSync(root)
+    .filter((entry) => /^[0-9a-f]{40}(?:-[0-9a-f-]{36})?$/.test(entry))
+    .map((entry) => NodePath.join(root, entry));
+}
+
+/** Complete database copies, newest first. */
+function databaseBackups(root: string): DatabaseBackup[] {
+  return ownBackupDirectories(root)
+    .flatMap((directory) => {
+      const path = NodePath.join(directory, "backup-wsl/statev2.sqlite");
+      const stat = NodeFS.statSync(path, { throwIfNoEntry: false });
+      return stat ? [{ directory, path, createdAt: stat.mtimeMs }] : [];
+    })
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+function pruneBackups(root: string, current: string) {
+  const kept = databaseBackups(root).slice(0, KEPT_DATABASE_BACKUPS);
+  const keep = new Set([current, ...kept.map(({ directory }) => directory)]);
+  for (const directory of ownBackupDirectories(root))
+    if (!keep.has(directory)) NodeFS.rmSync(directory, { recursive: true, force: true });
+  return kept;
+}
+
+type Disk = { name: string; path: string };
+
+function missingSpace(database: string, disks: readonly Disk[]) {
+  const size = (file: string) => NodeFS.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+  const needed = size(database) + size(`${database}-wal`) + FREE_SPACE_RESERVE_BYTES;
+  const gigabytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  for (const { name, path } of disks) {
+    const { bavail, bsize } = NodeFS.statfsSync(path);
+    if (bavail * bsize < needed)
+      return `the ${name} disk has ${gigabytes(bavail * bsize)} free and a copy needs ${gigabytes(needed)}`;
+  }
+  return undefined;
+}
+
+type DatabaseCopy = {
+  copy: boolean;
+  reason: string;
+  /** The update goes on without this copy, because its migrations do not depend on it. */
+  optional?: boolean;
+  problem?: string;
+};
+
+function planDatabaseCopy(
+  decision: { required: boolean; reason: string } | undefined,
+  newest: DatabaseBackup | undefined,
+  database: string,
+  disks: readonly Disk[],
+): DatabaseCopy {
+  if (!NodeFS.existsSync(database)) return { copy: false, reason: "database-missing" };
+  if (
+    decision?.required !== false ||
+    !["migration-set-unchanged", "additive-migrations-only"].includes(decision.reason)
+  )
+    return { copy: true, reason: decision?.reason ?? "migration-status-unknown" };
+  const age = newest ? Date.now() - newest.createdAt : undefined;
+  if (age !== undefined && age >= 0 && age < MAX_BACKUP_AGE_MS)
+    return { copy: false, reason: decision.reason };
+  const problem = missingSpace(database, disks);
+  if (problem) return { copy: false, reason: "not-enough-space", problem };
+  return {
+    copy: true,
+    optional: true,
+    reason: newest ? "newest-backup-over-24-hours-old" : "no-earlier-backup",
+  };
+}
+
+function describeDatabaseBackup(
+  result: { ran: boolean; reason: string; problem?: string },
+  kept: readonly DatabaseBackup[],
+) {
+  const made = result.ran
+    ? "A new copy of the Linux database was made."
+    : result.problem
+      ? `No new copy of the Linux database was made: ${result.problem}.`
+      : result.reason === "database-missing"
+        ? "There is no Linux database to copy."
+        : "No new copy of the Linux database was made, because the newest one is less than 24 hours old.";
+  const copies = kept.map(
+    ({ path, createdAt }, index) =>
+      `${index === 0 ? "Newest" : "Older"} copy: ${new Date(createdAt).toISOString().slice(0, 16).replace("T", " ")} UTC, ${path}.`,
+  );
+  const summary = [made, ...(copies.length ? copies : ["No copy exists."])].join(" ");
+  return { ...result, summary, ...(result.problem ? { warning: summary } : {}) };
+}
+
 async function backupState(
   source: string,
   destination: string,
   timeout = 240_000,
-  databaseBackup?: { required: boolean; reason: string },
+  plan: DatabaseCopy = planDatabaseCopy(
+    undefined,
+    undefined,
+    NodePath.join(source, "statev2.sqlite"),
+    [],
+  ),
 ) {
   NodeFS.mkdirSync(destination, { mode: 0o700 });
   try {
-    const database = NodePath.join(source, "statev2.sqlite");
-    const required =
-      databaseBackup?.required !== false ||
-      !["migration-set-unchanged", "additive-migrations-only"].includes(databaseBackup.reason);
-    const ran = required && NodeFS.existsSync(database);
-    if (ran) {
-      await run(
-        process.execPath,
-        [
-          NodeURL.fileURLToPath(import.meta.url),
-          "--snapshot",
-          database,
-          NodePath.join(destination, "statev2.sqlite"),
-          helperReceiptDirectory!,
-        ],
-        { stdio: "pipe", timeout },
-      );
-      NodeFS.chmodSync(NodePath.join(destination, "statev2.sqlite"), 0o600);
+    let ran = false;
+    let { reason, problem } = plan;
+    if (plan.copy) {
+      const copy = NodePath.join(destination, "statev2.sqlite");
+      // Only a finished copy gets the name that counts as a backup.
+      const partial = `${copy}.partial`;
+      try {
+        await run(
+          process.execPath,
+          [
+            NodeURL.fileURLToPath(import.meta.url),
+            "--snapshot",
+            NodePath.join(source, "statev2.sqlite"),
+            partial,
+            helperReceiptDirectory!,
+          ],
+          { stdio: "pipe", timeout },
+        );
+        NodeFS.chmodSync(partial, 0o600);
+        NodeFS.renameSync(partial, copy);
+        ran = true;
+      } catch (error) {
+        if (!plan.optional) throw error;
+        for (const file of [partial, `${partial}-journal`]) NodeFS.rmSync(file, { force: true });
+        reason = "copy-failed";
+        // The notice about the update refuses quotes and line breaks.
+        const detail = String(error).replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 200);
+        problem = `the copy failed (${detail})`;
+      }
     }
     for (const name of stateFiles) {
       const file = NodePath.join(source, name);
@@ -340,14 +454,7 @@ async function backupState(
     return {
       backedUp: true,
       path: destination,
-      databaseBackup: {
-        ran,
-        reason: !required
-          ? databaseBackup!.reason
-          : !ran
-            ? "database-missing"
-            : (databaseBackup?.reason ?? "migration-status-unknown"),
-      },
+      databaseBackup: { ran, reason, ...(problem ? { problem } : {}) },
     };
   } catch (error) {
     NodeFS.rmSync(destination, { recursive: true, force: true });
@@ -946,24 +1053,27 @@ async function worker(mode: string, configFile: string, extra: string[]) {
     // WSL state stays on the Linux disk: writing it through /mnt/c timed out at 240 s for 3 GB.
     const destination = NodePath.join(config.wslBackupRoot, "backup-wsl");
     NodeFS.mkdirSync(config.wslBackupRoot, { mode: 0o700, recursive: true });
+    const parent = NodePath.dirname(config.wslBackupRoot);
+    const database = NodePath.join(config.wslHome, "userdata/statev2.sqlite");
     const result = await backupState(
       NodePath.join(config.wslHome, "userdata"),
       destination,
       config.backupTimeoutMs,
-      await liveDatabaseBackupDecision(
-        config,
-        NodePath.join(config.wslHome, "userdata/statev2.sqlite"),
+      planDatabaseCopy(
+        await liveDatabaseBackupDecision(config, database),
+        databaseBackups(parent)[0],
+        database,
+        // WSL's disk is a growing file on a Windows disk, which can fill up long before Linux sees it.
+        [
+          { name: "Linux", path: parent },
+          ...(config.installedRuntimeArchive
+            ? [{ name: "Windows", path: config.installedRuntimeArchive }]
+            : []),
+        ],
       ),
     );
-    // Keep only this update's backup, matching the single Windows rollback.
-    const parent = NodePath.dirname(config.wslBackupRoot);
-    for (const entry of NodeFS.readdirSync(parent))
-      if (
-        /^[0-9a-f]{40}(?:-[0-9a-f-]{36})?$/.test(entry) &&
-        entry !== NodePath.basename(config.wslBackupRoot)
-      )
-        NodeFS.rmSync(NodePath.join(parent, entry), { recursive: true, force: true });
-    return result;
+    const kept = pruneBackups(parent, config.wslBackupRoot);
+    return { ...result, databaseBackup: describeDatabaseBackup(result.databaseBackup, kept) };
   }
   if (mode === "backup-windows")
     return backupState(

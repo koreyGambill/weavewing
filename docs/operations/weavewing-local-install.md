@@ -51,9 +51,9 @@ live in the maintainer's private notes. See
    additive classification. It copies the large WSL database when a migration absent from the live
    ledger is destructive, or history, classification or provenance cannot be verified. Changed
    historical migrations, startup helpers and the migration engine also require a copy. Additive
-   migrations preserve the schema and data the previous build needs. Skipping the copy records
-   `additive-migrations-only` (or `migration-set-unchanged`) and leaves no manual-recovery snapshot.
-   Older builds warn about unknown newer migration IDs and reuse the database during rollback.
+   migrations preserve the schema and data the previous build needs, so they make a fresh copy only
+   when the newest one is over 24 hours old or none exists. See
+   [Database backups](#database-backups). Older builds warn about unknown newer migration IDs and reuse the database during rollback.
    Small state files such as settings, secrets, environment identity and thread workspaces are always
    backed up. Full updates also back up Windows state.
    Activation uses the staged files without rebuilding. `prepare-timing.json` records preparation time
@@ -91,10 +91,28 @@ has `"status": "verified"` with the healthy runtime; `activation.log` sits
 beside it.
 
 **Rollback:** automatic when the new runtime is not healthy before the
-deadline; the receipt then says `installed: previous`. Backups land beside the
-install dir (`.<name>-local-update-rollback`) and under
-`~/.local/share/weavewing-update-backups/`. When the database copy was skipped, the old build restarts
-on the same database. Automatic rollback restores the app, not a database snapshot.
+deadline; the receipt then says `installed: previous`. The previous app and the Windows state land
+beside the install dir (`.<name>-local-update-rollback`). The old build restarts on the same
+database. Automatic rollback restores the app, not a database snapshot.
+
+### Database backups
+
+Each update has a folder `<commit>-<id>/backup-wsl` under
+`~/.local/share/weavewing-update-backups/`. A finished copy of the Linux database is
+`statev2.sqlite` in there.
+
+- The newest two copies stay, together with the current update's folder. Anything in that directory
+  whose name is not a commit is not the updater's, and it never removes or counts it. The same goes for
+  copies kept elsewhere, such as `~/.local/share/weavewing-builds/database-backups/`.
+- The copy is made while Weavewing still runs, before the desktop closes. It delays the restart, but
+  the desktop is not closed for longer.
+- An update that does not depend on its copy first checks the free space, on the Linux disk and on the
+  Windows disk that holds the install, because WSL's disk is a file that grows on Windows. It needs the
+  size of the database plus 2 GB. While the new copy is made, a third one exists.
+- With too little space, or when that copy fails, the update goes on without it. The receipt and the
+  thread message then carry a warning. An update that needs its copy stops before anything closes.
+- `wslBackup.databaseBackup.summary` in `receipt.json` says whether a new copy was made, and names
+  the time and path of the copies that exist.
 
 ### Gotchas
 

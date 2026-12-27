@@ -529,8 +529,8 @@ is destructive, or when migration history, classification or runtime provenance 
 Additive migrations preserve data and schema the previous build needs. Drops, renames, incompatible
 types and rewrites of existing data require a destructive classification. Older unreviewed migrations
 are classified conservatively. Changed historical migrations, startup helpers or the migration engine
-also require a copy. Skipping it records `additive-migrations-only` (or `migration-set-unchanged`)
-and leaves no manual-recovery database snapshot. Older builds tolerate unknown newer migration IDs
+also require a copy. Other updates copy it only when the newest copy is over 24 hours old or missing;
+see [Database backups](./weavewing-local-install.md#database-backups). Older builds tolerate unknown newer migration IDs
 and warn about them. Rollback then reuses the migrated database.
 Small state files, including settings, keybindings, secrets, environment identity and thread workspaces,
 are always backed up. Windows state still gets a complete backup on full updates. Activation does no
@@ -556,7 +556,7 @@ Pruning removes their owned Windows slots and saves logs, manifests and timings 
 `desktopCloseMilliseconds` for graceful closure itself, and `desktopDowntimeMilliseconds` from the
 close request until a healthy runtime answers. Runtime-only updates record zero desktop downtime
 unless recovery has to close the desktop. `wslBackup.databaseBackup` records whether the database copy
-ran and why.
+ran and why, and which copies exist.
 An automatic app rollback without that copy restarts the previous build on the same database.
 Activation writes fresh backup paths and peer-link baselines outside the sealed configuration. A
 failure before shutdown leaves the prepared output available for another activation attempt.
@@ -578,14 +578,14 @@ App-owned delegated tasks retain their child threads and deliver results after r
 Scheduled tasks retain their schedules and recover dispatched run history. An interrupted scheduled
 run can continue as a thread turn, while the schedule records the interrupted invocation as failed.
 
-Both paths back up small WSL state files; full updates also snapshot Windows state. When the
-database copy is required, they snapshot `statev2.sqlite` with SQLite's backup API in one step on a
+Both paths back up small WSL state files; full updates also snapshot Windows state. When a
+database copy is due, they snapshot `statev2.sqlite` with SQLite's backup API in one step on a
 read-only connection, then copy settings, secrets and thread workspaces. WAL writers can continue
 during the snapshot. Each snapshot helper has a four-minute deadline and removes partial output on
 failure. It excludes `server-owner.sqlite`, the live ownership lock. Activation keeps the WSL snapshot
 on the Linux disk under `~/.local/share/weavewing-update-backups/<commit>-<attempt>` (writing it through
-`/mnt/c` is too slow) and retains the Windows snapshot in the rollback directory. Each keeps only the
-latest update's copy.
+`/mnt/c` is too slow) and keeps the newest two database copies there. The rollback directory keeps
+only the latest Windows snapshot.
 Keep logs and receipts separate from private state.
 It carries over the install's launchers, closes the main window gracefully, waits for the WSL server
 to exit, swaps the app and relaunches `Weavewing.exe` with the `set "NAME=VALUE"` variables from

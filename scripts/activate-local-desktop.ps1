@@ -534,6 +534,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         $details.commandSnapshot = Probe-Update 'snapshot-command'
         Save-UpdateStatus 'backing-up'
         $details.wslBackup = Probe-Update 'backup' @() 300
+        if ($details.wslBackup.databaseBackup.warning) { $details.warning = "Warning: $($details.wslBackup.databaseBackup.warning)" }
         if (@(Get-UpdateProcesses | Where-Object { $_.MainWindowHandle -ne 0 }).Count -ne 1) { throw 'Runtime-only updates require a running desktop supervisor; start the desktop first.' }
         $runtimeRollback = Join-Path $root 'runtime-rollback'
         Save-UpdateStatus 'activating-runtime'
@@ -582,6 +583,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       $details.commandSnapshot = Probe-Update 'snapshot-command'
       Save-UpdateStatus 'backing-up'
       $details.wslBackup = Probe-Update 'backup' @() 300
+      if ($details.wslBackup.databaseBackup.warning) { $details.warning = "Warning: $($details.wslBackup.databaseBackup.warning)" }
       $env:ELECTRON_RUN_AS_NODE = '1'
       try { $details.windowsBackup = Invoke-UpdateProcess (Join-Path $install 'Weavewing.exe') @($worker, '--worker', 'backup-windows', $ConfigPath) 'backup-windows' 300 } finally { Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
       Assert-UpdatePayload
@@ -625,7 +627,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           @{ wslToWindows = $wsl; windowsToWsl = $windows }
         }
       }
-      if ($details.links.status -ne 'passed') { $details.warning = 'Warning: linked-environment check did not pass. Inspect links in the receipt. The healthy app was kept running.' }
+      if ($details.links.status -ne 'passed') { $details.warning = "$($details.warning) Warning: linked-environment check did not pass. Inspect links in the receipt. The healthy app was kept running.".Trim() }
       @{ shellCommit = $config.shellCommit; clientCommit = $config.clientCommit; clientAssetsDirectory = $config.clientAssetsDirectory; commit = $config.commit; digest = $config.digest; previousDigest = $oldDigest; databaseBackup = $details.wslBackup.databaseBackup; exeHash = $config.exeHash; shellHash = $config.shellHash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $install '.weavewing-local-update.json')
       Save-UpdateStatus $(if (Confirm-UpdateCommand) { 'verified' } else { 'incomplete' })
     } catch {
