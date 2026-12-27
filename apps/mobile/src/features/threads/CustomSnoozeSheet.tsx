@@ -52,6 +52,7 @@ export function CustomSnoozeSheet(props: {
   readonly title?: string;
   /** Defaults to "Snooze". */
   readonly confirmLabel?: string;
+  readonly dateOnly?: boolean;
 }) {
   const title = props.title ?? "Custom snooze";
   const { width, height } = useWindowDimensions();
@@ -119,21 +120,23 @@ export function CustomSnoozeSheet(props: {
                 spacing={16}
                 modifiers={[padding({ all: 16 }), foregroundStyle(colors["--color-foreground"])]}
               >
-                <Picker
-                  label="Snooze mode"
-                  selection={mode}
-                  onSelectionChange={(value: CustomSnoozeInput["mode"]) => {
-                    setMode(value);
-                    setError(null);
-                  }}
-                  modifiers={[pickerStyle("segmented")]}
-                >
-                  {modes.map((option) => (
-                    <Text key={option.value} modifiers={[tag(option.value)]}>
-                      {option.label}
-                    </Text>
-                  ))}
-                </Picker>
+                {props.dateOnly ? null : (
+                  <Picker
+                    label="Snooze mode"
+                    selection={mode}
+                    onSelectionChange={(value: CustomSnoozeInput["mode"]) => {
+                      setMode(value);
+                      setError(null);
+                    }}
+                    modifiers={[pickerStyle("segmented")]}
+                  >
+                    {modes.map((option) => (
+                      <Text key={option.value} modifiers={[tag(option.value)]}>
+                        {option.label}
+                      </Text>
+                    ))}
+                  </Picker>
+                )}
                 {mode === "date" ? (
                   <DatePicker
                     title={title}
