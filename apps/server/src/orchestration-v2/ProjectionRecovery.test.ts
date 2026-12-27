@@ -6,6 +6,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
@@ -18,8 +19,10 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
+  UsageDay,
 } from "@weave/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -28,7 +31,12 @@ import * as Statement from "effect/sql/Statement";
 
 import delegatedRecoveryIndexes from "../persistence/Migrations/079_DelegatedRecoveryIndexes.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as AutomationLimits from "../scheduledTasks/AutomationLimits.ts";
+import * as RunHistory from "../scheduledTasks/RunHistory.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { readAppSpend } from "../usage/appSpend.ts";
+import { readThreadCost } from "../usage/threadCost.ts";
+import * as UsageService from "../usage/UsageService.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -37,6 +45,7 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { restartContinuationRun } from "./RestartContinuation.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const layerTest = Layer.mergeAll(ProjectionStore.layer, EffectOutbox.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
@@ -1698,5 +1707,380 @@ it.effect("startup ends the provider turn of a native child root it cancels", ()
       { root: "cancelled", providerTurn: "cancelled" },
       "a root startup recovery cancelled left its provider turn running",
     );
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+/** A thread whose turn is at work and reports requests through the real event sink. */
+const startReportingTurn = Effect.fn(function* (provider: "codex" | "claudeAgent") {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const instance = ProviderInstanceId.make(provider);
+  const kind = ProviderDriverKind.make(provider);
+  const threadId = yield* createThread(`cut-off:${provider}`);
+  const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+  yield* projections.apply({
+    id: EventId.make(`event:${providerThreadId}`),
+    type: "provider-thread.updated",
+    threadId,
+    driver: kind,
+    providerInstanceId: instance,
+    occurredAt: now,
+    payload: {
+      id: providerThreadId,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      driver: kind,
+      providerInstanceId: instance,
+      providerSessionId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "active",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  /** Starts run `ordinal` and returns how its turn reports. */
+  const startRun = Effect.fn(function* (
+    ordinal: number,
+    overrides: Partial<OrchestrationV2Run> = {},
+  ) {
+    const attemptId = RunAttemptId.make(`attempt:${threadId}:${ordinal}`);
+    const nodeId = NodeId.make(`node:${threadId}:${ordinal}`);
+    const providerTurnId = ProviderTurnId.make(`provider-turn:${threadId}:${ordinal}`);
+    const runId = yield* createRun(threadId, "running", {
+      ordinal,
+      providerInstanceId: instance,
+      modelSelection: { instanceId: instance, model: "model-selected" },
+      providerThreadId,
+      rootNodeId: nodeId,
+      activeAttemptId: attemptId,
+      ...overrides,
+    });
+    yield* projections.apply({
+      id: EventId.make(`event:${attemptId}`),
+      type: "run-attempt.created",
+      threadId,
+      runId,
+      nodeId,
+      driver: kind,
+      occurredAt: now,
+      payload: {
+        id: attemptId,
+        runId,
+        attemptOrdinal: 1,
+        rootNodeId: nodeId,
+        providerInstanceId: instance,
+        providerThreadId,
+        providerTurnId,
+        reason: "initial",
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    let version = 0;
+    const update = (changes: Partial<OrchestrationV2ProviderTurn>) =>
+      sink.write({
+        events: [
+          {
+            id: EventId.make(`event:${providerTurnId}:${++version}`),
+            type: "provider-turn.updated",
+            threadId,
+            runId,
+            nodeId,
+            driver: kind,
+            occurredAt: now,
+            payload: {
+              id: providerTurnId,
+              providerThreadId,
+              nodeId,
+              runAttemptId: attemptId,
+              nativeTurnRef: { driver: kind, nativeId: providerTurnId, strength: "strong" },
+              ordinal,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+              ...changes,
+            },
+          },
+        ],
+      });
+    const report = (input: number, cached: number, output: number, request: string) =>
+      update({
+        tokenUsage: {
+          usedTokens: input + output,
+          inputTokens: input,
+          cachedInputTokens: cached,
+          outputTokens: output,
+          updatedAt: DateTime.formatIso(now),
+          ...(provider === "codex" ? {} : { promptCacheExpiresAt: request }),
+        },
+      });
+    return { runId, providerTurnId, update, report };
+  });
+  const sql = yield* SqlClient.SqlClient;
+  /** The turn's row and everything a client is sent about it. */
+  const stored = (id: ProviderTurnId) =>
+    sql<{
+      payload_json: string;
+    }>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
+      WHERE provider_turn_id = ${id}`.pipe(Effect.map(([row]) => row!.payload_json));
+  const log = sql<{ payload_json: string }>`SELECT payload_json FROM orchestration_events
+    WHERE event_type = 'provider-turn.updated' ORDER BY sequence`.pipe(
+    Effect.map((rows) => rows.map((row) => row.payload_json)),
+  );
+  const sent = Effect.gen(function* () {
+    const events = yield* sink
+      .stream({ threadId, bounded: true })
+      .pipe(Stream.take((yield* log).length), Stream.runCollect);
+    return [...events, yield* projections.getThreadProjection(threadId)];
+  });
+  return { threadId, startRun, stored, log, sent };
+});
+
+it.effect.each(["codex", "claudeAgent"] as const)(
+  "%s: a turn a restart cuts off gets partial totals once, and every figure uses them",
+  (provider) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const sql = yield* SqlClient.SqlClient;
+      const { threadId, startRun, stored, log, sent } = yield* startReportingTurn(provider);
+      const now = yield* DateTime.now;
+      const messageId = MessageId.make(`message:${threadId}`);
+      const turn = yield* startRun(1, { userMessageId: messageId });
+      yield* turn.update({});
+      // Codex repeats a report; Claude reports a request again as its output grows.
+      yield* turn.report(300_000, 200_000, provider === "codex" ? 1_000 : 1, "first");
+      yield* turn.report(300_000, 200_000, 1_000, "first");
+      yield* turn.report(100_000, 90_000, 2_000, "second");
+      // A compaction states only the context's size; the request before it still counts once.
+      yield* turn.update({
+        tokenUsage: { usedTokens: 20_000, updatedAt: DateTime.formatIso(now) },
+      });
+      yield* turn.report(100_000, 90_000, 2_000, "second");
+      // Claude corrects the input of the request it is on; for Codex this is another request.
+      if (provider === "claudeAgent") yield* turn.report(90_000, 90_000, 1_999, "third");
+      yield* turn.report(100_000, 90_000, 1_999, "third");
+
+      assert.include(yield* stored(turn.providerTurnId), "earlierRequests");
+      assert.notInclude(JSON.stringify(yield* sent), "earlierRequests");
+      assert.notInclude((yield* log).join(), "earlierRequests");
+
+      yield* recovery.reconcile("startup");
+      const cancelled = (yield* projections.getThreadProjection(threadId)).providerTurns[0]!;
+      assert.equal(cancelled.status, "cancelled");
+      assert.deepEqual(cancelled.turnTokenUsage, {
+        usageStatus: "partial",
+        usageScope: "main_agent",
+        hasSubagents: false,
+        inputTokens: 500_000,
+        cachedInputTokens: 380_000,
+        outputTokens: 4_999,
+        models: ["model-selected"],
+        ...(provider === "codex"
+          ? {
+              longPrompts: {
+                thresholdTokens: 272_000,
+                inputTokens: 300_000,
+                cachedInputTokens: 200_000,
+                cacheCreationTokens: 0,
+                outputTokens: 1_000,
+              },
+            }
+          : {}),
+      });
+      const row = yield* stored(turn.providerTurnId);
+      assert.notInclude(row, "earlierRequests");
+      const updates = (yield* log).length;
+      yield* recovery.reconcile("startup");
+      assert.equal((yield* log).length, updates);
+      assert.equal(yield* stored(turn.providerTurnId), row);
+
+      // $1 per million tokens of any kind.
+      const usage = Layer.mock(UsageService.UsageService)({
+        priceRecords: (records) =>
+          Effect.succeed(
+            records.reduce(
+              (sum, { totals }) =>
+                sum +
+                (totals.uncachedInputTokens + totals.cachedInputTokens + totals.outputTokens) / 1e6,
+              0,
+            ),
+          ),
+      });
+      const [cost] = (yield* readThreadCost(threadId).pipe(Effect.provide(usage))).instances;
+      assert.deepEqual([cost?.tokens, cost?.costUsd], [504_999, 0.504999]);
+      const day = UsageDay.make(DateTime.formatIso(now).slice(0, 10));
+      const { days } = yield* readAppSpend({ sinceDay: day, untilDay: day, timeZone: "UTC" }).pipe(
+        Effect.provide(usage),
+      );
+      assert.deepEqual(
+        days.map(({ tokens, costUsd }) => [tokens, costUsd]),
+        [[504_999, 0.504999]],
+      );
+      const { tokens } = yield* RunHistory.runUsage(threadId, turn.runId);
+      assert.equal(tokens, 504_999);
+
+      // An automation's limit counts the same, and the run that goes on only its own request.
+      yield* sql`INSERT INTO orchestration_v2_projection_messages ${sql.insert({
+        message_id: messageId,
+        thread_id: threadId,
+        role: "user",
+        streaming: 0,
+        created_at: DateTime.formatIso(now),
+        updated_at: DateTime.formatIso(now),
+        payload_json: JSON.stringify({ createdBy: "user", scheduledTaskId: "task:limited" }),
+      })}`;
+      yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+        task_id: "task:limited",
+        title: "Limited",
+        prompt: "Check",
+        enabled: 1,
+        schedule_json: '{"type":"interval","everyMs":3600000}',
+        project_id: "project:recovery",
+        thread_id: threadId,
+        workspace_strategy_json: '{"type":"root"}',
+        model_selection_json: JSON.stringify(modelSelection),
+        runtime_mode: "full-access",
+        interaction_mode: "default",
+        created_by: "user",
+        creation_source: "web",
+        created_at: DateTime.formatIso(now),
+        updated_at: DateTime.formatIso(now),
+        last_run_status: "running",
+        run_count: 0,
+        grant_json: '{"budget":{"maxTokens":504999}}',
+      })}`;
+      const next = yield* startRun(2, { restartContinuationOfRunId: turn.runId });
+      yield* next.report(10_000, 0, 1, "after the restart");
+      const sink = yield* EventSink.EventSinkV2;
+      const reason = yield* Deferred.make<string | undefined>();
+      const stopped = yield* Effect.gen(function* () {
+        yield* AutomationLimits.AutomationLimits;
+        return yield* Deferred.await(reason);
+      }).pipe(
+        Effect.provide(
+          AutomationLimits.layer.pipe(
+            Layer.provide(
+              Layer.mock(ThreadManagementService.ThreadManagementService)({
+                latestDomainEventSequence: Effect.succeed(0),
+                streamDomainEventsFrom: () => sink.stream({ threadId }).pipe(Stream.orDie),
+                interruptThread: (input) =>
+                  Deferred.succeed(reason, input.reason).pipe(
+                    Effect.as({ type: "no_active_run" } as const),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      );
+      assert.include(stopped, "515,000 counted");
+    }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect("a turn that ends by itself keeps exactly its own totals and no sum", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { threadId, startRun, stored } = yield* startReportingTurn("codex");
+    const turn = yield* startRun(1);
+    yield* turn.report(100_000, 0, 10, "first");
+    yield* turn.report(110_000, 0, 10, "second");
+    assert.include(yield* stored(turn.providerTurnId), "earlierRequests");
+    const turnTokenUsage = {
+      usageStatus: "complete",
+      usageScope: "main_agent",
+      hasSubagents: false,
+      inputTokens: 123,
+      outputTokens: 4,
+    } as const;
+    yield* turn.update({
+      status: "completed",
+      completedAt: yield* DateTime.now,
+      turnTokenUsage,
+    });
+    assert.notInclude(yield* stored(turn.providerTurnId), "earlierRequests");
+    const [ended] = (yield* projections.getThreadProjection(threadId)).providerTurns;
+    assert.deepEqual(ended?.turnTokenUsage, turnTokenUsage);
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect("a turn whose first requests an older server stored gets no totals", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const sql = yield* SqlClient.SqlClient;
+    const { threadId, startRun, stored } = yield* startReportingTurn("codex");
+    const turn = yield* startRun(1);
+    yield* turn.report(100_000, 0, 10, "first");
+    yield* sql`UPDATE orchestration_v2_projection_provider_turns
+      SET payload_json = json_remove(payload_json, '$.earlierRequests')`;
+    yield* turn.report(110_000, 0, 10, "second");
+    assert.notInclude(yield* stored(turn.providerTurnId), "earlierRequests");
+    yield* recovery.reconcile("startup");
+    const [cancelled] = (yield* projections.getThreadProjection(threadId)).providerTurns;
+    assert.equal(cancelled?.status, "cancelled");
+    assert.isUndefined(cancelled?.turnTokenUsage);
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect("a native subagent's turn without a run gets its totals, at the model it ran on", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const { threadId, startRun } = yield* startReportingTurn("codex");
+    const now = yield* DateTime.now;
+    const nodeId = NodeId.make("node:cut-off:child");
+    const runless = yield* startRun(1, { status: "completed", completedAt: now });
+    yield* projections.apply({
+      id: EventId.make("event:cut-off:child-root"),
+      type: "node.updated",
+      threadId,
+      nodeId,
+      occurredAt: now,
+      payload: {
+        id: nodeId,
+        threadId,
+        runId: null,
+        parentNodeId: null,
+        rootNodeId: nodeId,
+        kind: "root_turn",
+        status: "running",
+        countsForRun: false,
+        providerThreadId: null,
+        providerTurnId: runless.providerTurnId,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    const child = { nodeId, runAttemptId: null, model: "model-rerouted" } as const;
+    yield* runless.update(child);
+    for (const inputTokens of [10_000, 20_000])
+      yield* runless.update({
+        ...child,
+        tokenUsage: {
+          usedTokens: inputTokens,
+          inputTokens,
+          outputTokens: 5,
+          updatedAt: DateTime.formatIso(now),
+        },
+      });
+    yield* recovery.reconcile("startup");
+    const [cancelled] = (yield* projections.getThreadProjection(threadId)).providerTurns;
+    assert.equal(cancelled?.status, "cancelled");
+    assert.deepInclude(cancelled?.turnTokenUsage, {
+      usageStatus: "partial",
+      inputTokens: 30_000,
+      outputTokens: 10,
+      models: ["model-rerouted"],
+    });
   }).pipe(Effect.provide(layerRecoveryTest)),
 );

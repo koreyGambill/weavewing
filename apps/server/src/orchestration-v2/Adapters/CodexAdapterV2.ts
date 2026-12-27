@@ -2622,14 +2622,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // A reroute names one turn; until new settings arrive, the thread's model is unknown.
         const reroutedTurnModels = new Map<string, string>();
         const reroutedThreads = new Set<string>();
-        const reportedTurnModel = (nativeThreadId: string, nativeTurnId: string) => {
-          const rerouted = reroutedTurnModels.get(nativeTurnId);
-          reroutedTurnModels.delete(nativeTurnId);
-          if (rerouted !== undefined) return rerouted;
-          return reroutedThreads.has(nativeThreadId)
+        const reportedTurnModel = (nativeThreadId: string, nativeTurnId: string) =>
+          reroutedTurnModels.get(nativeTurnId) ??
+          (reroutedThreads.has(nativeThreadId)
             ? undefined
-            : subagentSelections.get(nativeThreadId)?.model;
-        };
+            : subagentSelections.get(nativeThreadId)?.model);
         const pendingSubagentTurns = yield* Ref.make(
           new Map<string, ReadonlyArray<PendingCodexSubagentTurnStarted>>(),
         );
@@ -5523,6 +5520,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const compactionConfig = compactionConfigByThread.get(payload.threadId);
+            const executedModel = reportedTurnModel(payload.threadId, payload.turnId);
             const now = yield* DateTime.now;
             yield* emitProviderEvent({
               type: "provider_turn.updated",
@@ -5549,6 +5547,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ? {}
                     : { codexCompactionConfig: compactionConfig }),
                 },
+                ...(executedModel === undefined ? {} : { model: executedModel }),
               },
             });
           }).pipe(Effect.orDie),
@@ -7492,6 +7491,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 (goalsByNativeThread.get(nativeThreadId)?.status === "active" ||
                   (activation !== undefined && !activation.stopped));
               const executedModel = reportedTurnModel(nativeThreadId ?? "", input.nativeTurnId);
+              reroutedTurnModels.delete(input.nativeTurnId);
               const completedTurn: OrchestrationV2ProviderTurn = {
                 id: input.context.providerTurnId,
                 providerThreadId: input.context.providerThread.id,

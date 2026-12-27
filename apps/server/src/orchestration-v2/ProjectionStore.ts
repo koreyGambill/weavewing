@@ -127,6 +127,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
   currentCorrectionPrompt,
@@ -146,6 +147,7 @@ import { MCP_APP_OUTPUT_KEY } from "@weave/shared/mcpApp";
 import { filedTasksFromToolItem } from "@weave/shared/toolOutput";
 import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/shared/attachmentIds";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import { EarlierRequests, earlierRequestsAfter } from "../usage/turnRequests.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import {
   threadHasHeldQueuedRun,
@@ -405,7 +407,10 @@ export type ProjectionRuntimeRecoveryState = Pick<
   | "runtimeRequests"
   | "messages"
   | "turnItems"
->;
+> & {
+  /** By running provider turn: what its row keeps of the requests before the last one. */
+  readonly earlierRequests?: ReadonlyMap<string, EarlierRequests>;
+};
 
 export type ProjectionPendingUserInputs = Pick<
   OrchestrationV2ThreadProjection,
@@ -1613,9 +1618,6 @@ const encodeProviderSessionPayload = Schema.encodeEffect(
 export const encodeProviderThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
 );
-const encodeProviderTurnPayload = Schema.encodeEffect(
-  Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
-);
 const encodeRuntimeRequestPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RuntimeRequestJsonSchema),
 );
@@ -1712,6 +1714,14 @@ const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
 const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
 );
+/** A provider turn's row, with what only the server keeps in it. */
+const StoredProviderTurn = Schema.fromJsonString(
+  OrchestrationV2ProviderTurnJsonSchema.mapFields(
+    Struct.assign({ earlierRequests: Schema.optional(EarlierRequests) }),
+  ),
+);
+const decodeStoredProviderTurn = Schema.decodeUnknownEffect(StoredProviderTurn);
+const encodeStoredProviderTurn = Schema.encodeEffect(StoredProviderTurn);
 const decodeRuntimeRequestPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RuntimeRequestJsonSchema),
 );
@@ -3482,14 +3492,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE provider_turn_id = ${event.payload.id}
                 LIMIT 1
               `;
-              const existing = existingRows[0];
+              const existing =
+                existingRows[0] === undefined
+                  ? undefined
+                  : yield* decodeStoredProviderTurn(existingRows[0].payload_json);
               const providerTurn = upsertProviderTurn(
-                existing === undefined
-                  ? []
-                  : [yield* decodeProviderTurnPayload(existing.payload_json)],
+                existing === undefined ? [] : [existing],
                 event.payload,
               )[0]!;
-              const payloadJson = yield* encodeProviderTurnPayload(providerTurn);
+              const earlierRequests = earlierRequestsAfter(existing, event.payload);
+              const payloadJson = yield* encodeStoredProviderTurn({
+                ...providerTurn,
+                ...(earlierRequests === undefined ? {} : { earlierRequests }),
+              });
               const payload = parseEncodedPayload(payloadJson);
               yield* sql`
               INSERT INTO orchestration_v2_projection_provider_turns (
@@ -6591,12 +6606,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             decodeRows(decodeSubagentPayload, threadId)(readRows("subagents")),
             decodeRows(decodeProviderSessionPayload, threadId)(readRows("providerSessions")),
             decodeRows(decodeProviderThreadPayload, threadId)(readRows("providerThreads")),
-            decodeRows(decodeProviderTurnPayload, threadId)(readRows("providerTurns")),
+            decodeRows(decodeStoredProviderTurn, threadId)(readRows("providerTurns")),
             decodeRows(decodeRuntimeRequestPayload, threadId)(readRows("runtimeRequests")),
             decodeRows(decodeMessagePayload, threadId)(readRows("messages")),
             decodeRows(decodeTurnItemPayload, threadId)(readRows("turnItems")),
           ]);
           return {
+            earlierRequests: new Map(
+              providerTurns.flatMap(({ id, earlierRequests }) =>
+                earlierRequests === undefined ? [] : [[id, earlierRequests] as const],
+              ),
+            ),
             thread,
             runs,
             attempts,
@@ -6604,7 +6624,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             subagents,
             providerSessions,
             providerThreads,
-            providerTurns,
+            providerTurns: providerTurns.map(({ earlierRequests: _kept, ...turn }) => turn),
             runtimeRequests,
             messages,
             turnItems,

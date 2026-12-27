@@ -10,7 +10,7 @@ type CodexCumulativeTokenUsage = {
 };
 
 /** OpenAI bills a request with a longer prompt than this at a higher rate. */
-const LONG_PROMPT_TOKENS = 272_000;
+export const LONG_PROMPT_TOKENS = 272_000;
 
 interface CodexTurnTokenUsageAccumulator {
   inputTokens: number;

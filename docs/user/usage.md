@@ -75,9 +75,9 @@ built-in subagents used. If a turn is cut off before it reports its
 cost, that cost counts with the thread's next turn. Models without a known price show as **Unpriced**; Antigravity
 turns record no model, so they always do. Mobile does not show this figure yet.
 
-An automation's run limit can stop a run a little below or above the sum shown here. The limit
-also counts turns that a restart cut off, which this figure leaves out, and it acts only once a
-request has passed it.
+An automation's run limit can stop a run a little above or below the sum shown here, because it
+acts only once a request has passed it. Codex and Claude Code turns that a server restart cut off
+count here with the requests they had made. Other providers' turns that were cut off are left out.
 
 ## Set custom model prices
 
