@@ -288,6 +288,10 @@ prompt. If the provider
 does not support it, send a message to continue instead. If the original request never reached
 the provider, Resume sends that request again.
 
+Messages that were about to reach the agent together wait as one. You see all of them with their files
+and the names of other senders, and they are sent or removed together. They can't be edited, and you
+can take them back only if they are all yours and have no files.
+
 **Resume** also sends the messages that a restart held before they were sent. One that the agent may
 have received waits for its own **Send now**, and Resume isn't offered for it.
 

@@ -49,6 +49,10 @@ export function isAutomaticCompletionRun(
   );
 }
 
+/** Several messages wait as one because they went to the agent as one, so they are never split. */
+export const joinsMessages = (run: Pick<OrchestrationV2Run, "inputMessageIds">): boolean =>
+  (run.inputMessageIds?.length ?? 0) > 1;
+
 /**
  * Whether Resume lets a held message out. One that the agent may have received would arrive twice, so
  * it waits for its own Send now.

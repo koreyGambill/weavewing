@@ -243,6 +243,7 @@ import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import {
   followsCurrentConversation,
   isAutomaticCompletionRun,
+  joinsMessages,
   queuedRunsInDeliveryOrder,
   resumeReleases,
 } from "./QueuedRunOrder.ts";
@@ -3424,11 +3425,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : [storedQueuedRun];
       const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
       const batchMessages = batch
-        .flatMap((run) => {
-          const message = messagesById.get(run.userMessageId);
-          return message === undefined ? [] : [message];
-        })
-        .toSorted(
+        .flatMap((run) => run.inputMessageIds ?? [run.userMessageId])
+        .flatMap((id) => messagesById.get(id) ?? []);
+      // Messages that a restart held together keep the order the agent may have read them in.
+      if (batch.length > 1)
+        batchMessages.sort(
           (left, right) => Number(right.createdBy === "user") - Number(left.createdBy === "user"),
         );
       const queuedMessage = batchMessages[0];
@@ -3537,14 +3538,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const rootNode = projection.nodes.find((candidate) => candidate.id === rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === attemptId);
-      const legacyQueuedTurnItem = projection.turnItems.find(
-        (
-          candidate,
-        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
-          candidate.type === "user_message" &&
-          candidate.runId === queuedRun.id &&
-          candidate.messageId === queuedRun.userMessageId,
-      );
       const storedProviderThread = projection.providerThreads.find(
         (candidate) => candidate.id === providerThreadId,
       );
@@ -4102,7 +4095,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       };
       const userTurnItems = batchMessages.map((queuedMessage, index): OrchestrationV2TurnItem => ({
-        ...((batch.length === 1 ? legacyQueuedTurnItem : undefined) ?? {
+        ...(projection.turnItems.find(
+          (
+            candidate,
+          ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> =>
+            candidate.type === "user_message" &&
+            candidate.runId === queuedRun.id &&
+            candidate.messageId === queuedMessage.id,
+        ) ?? {
           id: idAllocator.derive.userTurnItem({ messageId: queuedMessage.id }),
           threadId,
           runId: queuedRun.id,
@@ -14538,6 +14538,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
     yield* refuseEditedSince(command, queuedMessage);
+    if (joinsMessages(queuedRun)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "These messages belong together, so they start a turn of their own.",
+      });
+    }
     if (!command.byUser && queuedRun.queueHeld === true && !resumeReleases(queuedRun)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -14965,6 +14972,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Run ${command.runId} is not queued.`,
+      });
+    }
+    if (joinsMessages(queuedRun)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Messages that belong together can be sent or removed, but not edited.",
       });
     }
     // The approval covers the message as approved, so a changed message needs a fresh preview.

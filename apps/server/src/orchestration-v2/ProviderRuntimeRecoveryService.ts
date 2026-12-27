@@ -834,7 +834,13 @@ export const make = Effect.gen(function* () {
                 ),
               )).turnItems;
       for (const item of retryableItems) {
-        if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
+        const run = retryableRuns.find((candidate) => candidate.id === item.runId);
+        if (
+          item.type !== "user_message" ||
+          run === undefined ||
+          !(run.inputMessageIds ?? [run.userMessageId]).includes(item.messageId)
+        )
+          continue;
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -843,7 +849,7 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...item,
-            nodeId: retryableRuns.find((run) => run.id === item.runId)?.rootNodeId ?? item.nodeId,
+            nodeId: run.rootNodeId ?? item.nodeId,
             inputIntent: "queued_turn",
             status: "pending",
             startedAt: null,
