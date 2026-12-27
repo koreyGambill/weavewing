@@ -8361,6 +8361,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       includePersistentOutput: boolean,
       where: Statement.Fragment,
       limit: Statement.Fragment = sql``,
+      /** `where` names the rows by rowid: `+` keeps SQLite from walking the thread to find them. */
+      byRowid = false,
     ) {
       const rows = yield* sql<{
         turn_item_id: string;
@@ -8394,7 +8396,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         )`
             : sql``
         }
-        WHERE item.thread_id = ${threadId} ${where}
+        WHERE ${sql.literal(byRowid ? "+item.thread_id" : "item.thread_id")} = ${threadId} ${where}
         ORDER BY item.ordinal ASC, item.turn_item_id ASC ${limit}`;
       const runStatuses = new Map(runs.map((run) => [String(run.id), run.status]));
       return rows.map((row): TimelineIndexItem => ({
@@ -9428,6 +9430,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND ${inMessagesView("replay")}
                 ORDER BY item.ordinal DESC, item.turn_item_id DESC
                 LIMIT ${limit + 1 + hiddenMessages.length})`,
+              undefined,
+              true,
             )).filter(isVisible);
             // Rows of the fork's source could fill the page, and which ones it shows takes the index.
             if (newest.length <= limit && inheritedRunFork(thread) !== null) return null;

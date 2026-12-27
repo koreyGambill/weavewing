@@ -7049,6 +7049,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       let windowReads = 0;
       let foldedGroups = 0;
       let inheritedRows = 0;
+      let declinedRows = 0;
       let forkSource:
         | { readonly type: "run"; readonly threadId: ThreadId; readonly runId: RunId }
         | undefined;
@@ -7238,6 +7239,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                     : kind === "one row"
                       ? 0
                       : Math.floor(random() * 30);
+          // The replay shows a request the user declined, with their note, and no other request.
+          if (kind === "short")
+            for (const declinedByUser of [true, false])
+              add("approval_request", {
+                requestId: `request:window-equivalence:${round}:${items.length}`,
+                requestKind: "command",
+                prompt: "rm notes.txt",
+                declinedByUser,
+                ...(declinedByUser ? { declineNote: "Keep my notes" } : {}),
+              });
           for (let row = 0; row < work; row += 1) {
             // The first rows of a long fold and the work of a late wake belong to the run before.
             const owner =
@@ -7421,6 +7432,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           const all = (yield* replay(10_000)).items;
           const own = all.filter((row) => row.visibility === "local").length;
           assert.isAbove(own, 20);
+          declinedRows += all.filter(
+            ({ item }) => item.type === "approval_request" && item.declineNote === "Keep my notes",
+          ).length;
+          assert.isFalse(
+            all.some(({ item }) => item.type === "approval_request" && !item.declinedByUser),
+          );
           if (forkedFrom !== null) inheritedRows += all.length - own;
           for (const limit of [1, 20, own - 1, own, own + 1, 10_000]) {
             yield* projectionStore.apply(forked);
@@ -7428,6 +7445,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             const rows = yield* projectionStore
               .getNewestReplayRows(threadId, limit)
               .pipe(Effect.withTracer(tracer));
+            if (round === 0 && forkedFrom === null && limit === 1) {
+              const traced = traceSqlStatements();
+              yield* projectionStore
+                .getNewestReplayRows(threadId, limit)
+                .pipe(Effect.withTracer(traced.tracer));
+              const query = traced.statements.find((statement) =>
+                statement.includes("item.rowid IN"),
+              );
+              assert.isDefined(query);
+              const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+                `EXPLAIN QUERY PLAN ${query}`,
+              )).map((step) => step.detail);
+              // The thread is walked backwards once, for the newest messages, and no further.
+              assert.include(plan, "SEARCH item USING INTEGER PRIMARY KEY (rowid=?)");
+              assert.notInclude(plan.join(), "thread_ordinal_idx");
+            }
             assert.equal(
               spans.includes("ProjectionStore.readTimelineIndex"),
               forkedFrom !== null && limit >= own,
@@ -7447,6 +7480,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         };
       }
       assert.isAbove(inheritedRows, 20);
+      assert.isAtLeast(declinedRows, 10);
       assert.isAtLeast(foldedGroups, 2);
       assert.isAbove(windowReads, 60);
     }),
