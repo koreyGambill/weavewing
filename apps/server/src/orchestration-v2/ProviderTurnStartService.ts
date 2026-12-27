@@ -5245,9 +5245,8 @@ export const layer: Layer.Layer<
                     ),
                 ),
               );
-              // Every turn looks for new environment links when it ends, so only a thread's first
-              // looks here too. It uses the saved links, so that must not delay its prompt.
-              if (Option.isSome(discovery) && startingRun?.ordinal === 1)
+              // The turn uses the saved links, so finding new ones must not delay its prompt.
+              if (Option.isSome(discovery))
                 yield* discovery.value
                   .refresh(input.threadId)
                   .pipe(Effect.forkIn(scope, { startImmediately: true }));
