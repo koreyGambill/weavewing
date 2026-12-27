@@ -30,6 +30,7 @@ import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../serverActivation.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
+import { makeFirstEnds } from "./firstEnds.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -86,9 +87,9 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
   repositoryIdentities: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"],
   options?: { readonly refresh?: boolean },
 ) {
-  // Post-turn discovery refreshes 15-minute identity caches because agents may add remotes.
+  // Post-turn discovery looks past the 15-minute identity caches because agents may add remotes.
   const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-    refresh: options?.refresh ?? false,
+    refresh: options?.refresh ? "if-config-changed" : false,
   });
   return {
     project: { ...project, repositoryIdentity },
@@ -375,6 +376,13 @@ export const make = Effect.gen(function* () {
                   ...(replacement === undefined ? {} : { linkedPullRequest: replacement }),
                 });
                 pendingBackfill.delete(thread.id);
+                // A helper can share its parent's folder and branch, and the parent's run may be over.
+                if (
+                  thread.lineage.relationshipToParent === "subagent" &&
+                  thread.lineage.parentThreadId !== null
+                ) {
+                  yield* enqueueThread(thread.lineage.parentThreadId, false);
+                }
               }).pipe(
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
@@ -423,7 +431,8 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const enqueueThread = (threadId: ThreadId, refresh: boolean) =>
+  // Annotated because `synchronize`, which the worker runs, calls it too.
+  const enqueueThread = (threadId: ThreadId, refresh: boolean): Effect.Effect<void> =>
     Effect.suspend(() => {
       const queued = queuedThreadRequests.get(threadId);
       if (queued !== undefined) {
@@ -454,6 +463,9 @@ export const make = Effect.gen(function* () {
   const processEvent = (event: OrchestrationV2DomainEvent) =>
     Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
 
+  // Only a run's end can bring a new pull request.
+  const isFirstEnd = makeFirstEnds();
+
   const refreshForEvent = (event: OrchestrationV2DomainEvent) => {
     switch (event.type) {
       case "thread.created":
@@ -463,17 +475,16 @@ export const make = Effect.gen(function* () {
       case "thread.unsettled":
       case "checkpoint.captured":
         return enqueueThread(event.threadId, true);
-      case "run.updated":
-        if (event.payload.checkpointPending === true) break;
-        if (
-          event.payload.status === "completed" ||
-          event.payload.status === "failed" ||
-          event.payload.status === "cancelled" ||
-          event.payload.status === "interrupted"
-        ) {
-          return enqueueThread(event.threadId, true);
-        }
-        break;
+      case "run.updated": {
+        const { id, status, checkpointPending } = event.payload;
+        const ended =
+          checkpointPending !== true &&
+          (status === "completed" ||
+            status === "failed" ||
+            status === "cancelled" ||
+            status === "interrupted");
+        return isFirstEnd(id, ended) ? enqueueThread(event.threadId, true) : Effect.void;
+      }
     }
     return Effect.void;
   };
