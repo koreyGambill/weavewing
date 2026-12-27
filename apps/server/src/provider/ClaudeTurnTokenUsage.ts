@@ -202,17 +202,6 @@ export function normalizeClaudeTurnTokenUsage(
   earlierSegmentUsage: ReadonlyArray<unknown> = [],
   observed: ClaudeTurnObservations = {},
 ): TurnTokenUsage {
-  const observedFields = {
-    ...(observed.rootModels !== undefined && observed.rootModels.size > 0
-      ? { models: [...observed.rootModels] }
-      : {}),
-    ...(typeof result?.local_command === "string" && result.local_command.length > 0
-      ? { localCommand: true }
-      : {}),
-    ...(observed.ledger?.costUsd !== undefined && observed.ledger.costUsd > 0
-      ? { reportedCostUsd: observed.ledger.costUsd }
-      : {}),
-  };
   const finalUsage = result?.usage as Record<string, unknown> | undefined;
   const usage = withEarlierSegmentUsage(finalUsage ?? {}, earlierSegmentUsage);
   const uncachedInputTokens = finiteNonNegativeInteger(usage.input_tokens);
@@ -230,6 +219,22 @@ export function normalizeClaudeTurnTokenUsage(
     cacheCreationContribution !== undefined
       ? uncachedInputTokens + cachedInputContribution + cacheCreationContribution
       : undefined;
+  // A ledger that grew by less than the turn itself used was measured from a wrong baseline.
+  const ledgerCoversTurn =
+    observed.ledger !== undefined &&
+    observed.ledger.inputTokens >= (inputTokens ?? 0) &&
+    observed.ledger.outputTokens >= (rawOutputTokens ?? 0);
+  const observedFields = {
+    ...(observed.rootModels !== undefined && observed.rootModels.size > 0
+      ? { models: [...observed.rootModels] }
+      : {}),
+    ...(typeof result?.local_command === "string" && result.local_command.length > 0
+      ? { localCommand: true }
+      : {}),
+    ...(ledgerCoversTurn && observed.ledger?.costUsd !== undefined && observed.ledger.costUsd > 0
+      ? { reportedCostUsd: observed.ledger.costUsd }
+      : {}),
+  };
   const hasKnownUsage =
     uncachedInputTokens !== undefined ||
     cachedInputTokens !== undefined ||

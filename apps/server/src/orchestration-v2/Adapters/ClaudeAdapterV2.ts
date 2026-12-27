@@ -5762,7 +5762,8 @@ interface ClaudeLiveQueryContext {
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
   // Subagents this process still ran when a replacement took over; only its exit can end them.
   handedOffSubagents: ReadonlySet<ActiveClaudeSubagent>;
-  // The SDK's per-process model ledger at the last result; a new process starts at zero.
+  // The SDK's model ledger at the last result. It starts at zero with a new session, not with a
+  // process that resumes one.
   modelLedger: ClaudeModelLedger | undefined;
   // Per process, not per session: a relative temp dir follows the cwd this CLI
   // was launched in, and a later turn's cwd can differ.
@@ -6206,6 +6207,8 @@ export interface ClaudeAdapterV2Options {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
 
+const CLAUDE_SESSION_LEDGERS_KEPT = 1_000;
+
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
@@ -6228,6 +6231,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   let modelCatalog = yield* loadModelCatalog;
   // Results report the window Claude Code compacts against; outside the catalog it is the only source.
   const reportedContextWindows = new Map<string, number>();
+  // What each native session had used at its last result, newest last. A process that resumes the
+  // session counts on from there, and idle release forgets everything kept per open session.
+  const sessionLedgers = new Map<string, ClaudeModelLedger>();
   const claudeContextWindow = (modelSelection: ModelSelection): number | null =>
     resolveClaudeCatalogContextWindowTokens(modelCatalog, modelSelection) ??
     reportedContextWindows.get(
@@ -13968,7 +13974,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 (subagent) => subagent.task.status === "running",
               ),
             ),
-            modelLedger: new Map(),
+            // Unknown after a server restart: the first result then only sets the baseline.
+            modelLedger: shouldResume ? sessionLedgers.get(nativeThreadId) : new Map(),
             taskOutputRoot: claudeTaskOutputRoot(
               adapterOptions.environment,
               path,
@@ -14045,6 +14052,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       ledger,
                       growth,
                     );
+                    const ledgerSession = message.session_id || context.nativeThreadId;
+                    sessionLedgers.delete(ledgerSession);
+                    if (context.modelLedger !== undefined) {
+                      sessionLedgers.set(ledgerSession, context.modelLedger);
+                      const [oldest] = sessionLedgers.keys();
+                      if (sessionLedgers.size > CLAUDE_SESSION_LEDGERS_KEPT && oldest !== undefined)
+                        sessionLedgers.delete(oldest);
+                    }
                     for (const [model, window] of claudeReportedContextWindows(
                       message.modelUsage,
                     )) {

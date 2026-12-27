@@ -295,6 +295,16 @@ describe("billable native turn usage", () => {
         { ledger: { ...ledger, inputTokens: 5, outputTokens: 3 } },
       ),
     ).toMatchObject({ usageStatus: "complete", reportedCostUsd: 0.25 });
+    // Growth below the turn's own tokens comes from a wrong baseline, so its cost is wrong too.
+    expect(
+      normalizeClaudeTurnTokenUsage(
+        { subtype: "success", usage: { input_tokens: 5, output_tokens: 3 } },
+        false,
+        "completed",
+        [],
+        { ledger: { ...ledger, inputTokens: 4, outputTokens: 3 } },
+      ),
+    ).not.toHaveProperty("reportedCostUsd");
     expect(normalizeClaudeTurnTokenUsage(undefined, false, "failed", [], { ledger })).toMatchObject(
       { usageStatus: "unavailable", reportedCostUsd: 0.25 },
     );

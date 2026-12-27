@@ -36,13 +36,13 @@ Seven runs on 25 December 2026, at list price. Codex reports tokens but no price
 
 | Lead                              | Minutes | Claude, list price | Codex input tokens (cached) |
 | --------------------------------- | ------- | ------------------ | --------------------------- |
-| Haiku 5.5                         | 60      | $18                | 9.4M (9.2M)                 |
-| Opus 5.6                          | 71      | $43                | 2.3M (2.1M)                 |
-| Opus 5.6, again                   | 68      | $43                | 1.7M (1.5M)                 |
-| Opus 5.6, an earlier, easier form | 53      | $34                | 4.6M (4.4M)                 |
+| Haiku 5.5                         | 60      | $15                | 9.4M (9.2M)                 |
+| Opus 5.6                          | 71      | $31                | 2.3M (2.1M)                 |
+| Opus 5.6, again                   | 68      | $33                | 1.7M (1.5M)                 |
+| Opus 5.6, an earlier, easier form | 53      | $24                | 4.6M (4.4M)                 |
 | Codex Sol 6.2                     | 43      | $4                 | 10.5M (10.0M)               |
 | Codex Sol 6.2, again              | 48      | $2                 | 15.5M (14.8M)               |
-| GPT-6 Luna                        | 33      | $7                 | 3.6M (3.5M)                 |
+| GPT-6 Luna                        | 33      | $6                 | 3.6M (3.5M)                 |
 
 ## What one run proves
 
