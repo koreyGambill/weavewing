@@ -5,6 +5,7 @@ import {
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
   type EnvironmentId,
+  type ServerProvider,
 } from "@weave/contracts";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -207,4 +208,14 @@ export function fileAttachmentTooLargeMessage(name: string, maxUploadBytes: numb
         ? `${maxUploadBytes / 1024} KB`
         : `${maxUploadBytes} ${maxUploadBytes === 1 ? "byte" : "bytes"}`;
   return `'${name}' exceeds the ${maxUploadSize} attachment limit.`;
+}
+
+/** Said beside attached pictures when a chosen agent is known to take none; null otherwise. */
+export function picturesNotAcceptedMessage(
+  providers: ReadonlyArray<Pick<ServerProvider, "displayName" | "supportsImages"> | null>,
+): string | null {
+  const refusing = providers.find((provider) => provider?.supportsImages === false);
+  return refusing
+    ? `${refusing.displayName ?? "This agent"} does not accept pictures. Remove them, or switch to another agent.`
+    : null;
 }

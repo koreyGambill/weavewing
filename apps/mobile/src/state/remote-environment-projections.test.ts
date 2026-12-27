@@ -57,10 +57,12 @@ function makeHarness() {
   const serverConfigAtoms = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ServerConfig | null>(null),
   );
+  const labels = Atom.make<ReadonlyMap<EnvironmentId, string>>(new Map());
   const projections = createRemoteEnvironmentProjectionAtoms({
     presentationAtom: presentationAtoms,
     preparedConnectionAtom: preparedConnectionAtoms,
     serverConfigAtom: serverConfigAtoms,
+    labelsAtom: labels,
   });
 
   return {

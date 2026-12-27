@@ -36,6 +36,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   (label: string, theme: Theme) => ReactElement
 > = {
   image: () => <ImageIcon />,
+  "sent-image": () => <ImageIcon />,
   file: (label, theme) => <PierreEntryIcon pathValue={label} kind="file" theme={theme} />,
   terminal: () => <TerminalIcon />,
   "preview-annotation": () => <MousePointerClickIcon />,
@@ -55,7 +56,8 @@ function resolvedContextRecord(
   contextId: string,
 ): ComposerDraftContextRecord | null {
   const entry = records.get(contextId);
-  if (entry === undefined || entry.kind !== kind) return null;
+  if (entry === undefined || (entry.kind === "sent-image" ? "image" : entry.kind) !== kind)
+    return null;
   if (entry.kind === "file" && composerFileNeedsReattach(entry.record)) return null;
   return entry;
 }
@@ -109,7 +111,9 @@ export function CollapsedComposerPromptPreview(props: {
               entry.kind === "page-answer" ||
               entry.kind === "goal"
                 ? "neutral"
-                : entry.kind
+                : entry.kind === "sent-image"
+                  ? "image"
+                  : entry.kind
             }
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
             label={segment.label}

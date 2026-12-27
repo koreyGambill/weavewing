@@ -68,6 +68,7 @@ const addMention = Effect.fnUntraced(function* (
   minute: number,
 ) {
   const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE link_index_state SET version = ${LinkIndex.EXTRACTOR_VERSION}, backfill_after = NULL`;
   yield* sql`INSERT INTO link_mentions ${sql.insert({
     message_id: `${threadId}:${minute}`,
     thread_id: threadId,
@@ -169,6 +170,57 @@ const seed = Effect.gen(function* () {
 });
 
 describe("LibrarySearch", () => {
+  it.effect("keeps old addresses out while the index is being replaced", () =>
+    Effect.gen(function* () {
+      yield* addThread("alpha");
+      yield* addPage(`alpha-${uuid(1)}-html`, "<h1>Plan</h1>", 1);
+      yield* addMention("alpha", "web", "https://example.com/picture.png?token=fake", 2);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE link_index_state SET version = 2`;
+      const { entries, looking } = yield* search();
+      assert.isTrue(looking);
+      assert.deepEqual(
+        entries.map(({ title }) => title),
+        ["Plan"],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("returns an uploaded picture by attachment id, without a signed address", () =>
+    Effect.gen(function* () {
+      yield* addThread("alpha");
+      const id = `alpha-${uuid(1)}-png`;
+      yield* addMention("alpha", LinkIndex.ATTACHED_PICTURE_KIND, id, 1);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE link_mentions SET label = 'Uploaded reference.png' WHERE target = ${id}`;
+      const { entries } = yield* search({ kinds: ["picture"], query: "reference" });
+      assert.deepEqual(
+        entries.map(({ title, target, attachmentId }) => ({ title, target, attachmentId })),
+        [{ title: "Uploaded reference.png", target: undefined, attachmentId: id }],
+      );
+      assert.deepEqual(yield* titles({ kinds: ["file", "link"] }), []);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("finds pictures and links by the names in their messages", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE link_mentions SET label = 'Payment overview' WHERE target = 'shots/billing.PNG'`;
+      const pictures = yield* search({ kinds: ["picture"], query: "payment overview" });
+      assert.deepEqual(
+        pictures.entries.map(({ title, target }) => [title, target]),
+        [["Payment overview", "shots/billing.PNG"]],
+      );
+      yield* sql`UPDATE link_mentions SET label = 'Payment handbook' WHERE target = 'https://example.com/billing'`;
+      const links = yield* search({ kinds: ["link"], query: "payment handbook" });
+      assert.deepEqual(
+        links.entries.map(({ title, target }) => [title, target]),
+        [["Payment handbook", "https://example.com/billing"]],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("lists every kind from every readable thread, newest first", () =>
     Effect.gen(function* () {
       yield* seed;
@@ -248,6 +300,7 @@ describe("LibrarySearch", () => {
   it.effect("finds what a plain full search finds, however few mentions a request looks at", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE link_index_state SET version = ${LinkIndex.EXTRACTOR_VERSION}, backfill_after = NULL`;
       yield* addThread("alpha");
       yield* addThread("beta");
       yield* addThread("helper", { subagent: true });

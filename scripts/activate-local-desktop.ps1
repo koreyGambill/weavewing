@@ -104,6 +104,21 @@ function Invoke-LocalUpdateSwap($install, $payload, $rollback, [scriptblock]$Sta
 }
 
 # Only timeouts are worth retrying; any other failure repeats identically, so callers stop at once.
+# WSL keeps a distribution's disk in one growing file, often on another drive than the app.
+function Get-LocalUpdateWindowsDisk($distro, $install, [scriptblock]$Distributions = { Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' | Get-ItemProperty }, [scriptblock]$FreeBytes = { param($drive) [IO.DriveInfo]::new($drive).AvailableFreeSpace }) {
+  try {
+    $found = @(& $Distributions | Where-Object { $_.DistributionName -eq $distro })
+    if ($found.Count -eq 1 -and $found[0].BasePath -match '^(?:\\\\\?\\)?([A-Za-z]:)\\') {
+      $drive = $Matches[1].ToUpperInvariant()
+      return @{ drive = $drive; freeBytes = [long](& $FreeBytes $drive); holdsLinux = $true }
+    }
+  } catch { }
+  try {
+    $drive = (Split-Path $install -Qualifier).ToUpperInvariant()
+    return @{ drive = $drive; freeBytes = [long](& $FreeBytes $drive); holdsLinux = $false }
+  } catch { return $null }
+}
+
 function New-LocalUpdateError([string]$Message, [switch]$Transient, $ExitCode = $null) {
   $exception = [Exception]::new($Message)
   $exception.Data['Transient'] = [bool]$Transient
@@ -521,7 +536,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       if ($installedManifest -cne (Get-Content -LiteralPath (Join-Path $root 'installed-digests.json') -Raw).Trim()) { throw 'Installed content changed; prepare again.' }
       $baseline = $installedManifest | ConvertFrom-Json
       $stateFile = Join-Path $root 'activation-state.json'
-      $activationState = @{ windowsBackupRoot = $config.backupRootWindows; wslBackupRoot = $config.wslBackupRoot + '-' + [guid]::NewGuid().ToString() }
+      $activationState = @{ windowsBackupRoot = $config.backupRootWindows; wslBackupRoot = $config.wslBackupRoot + '-' + [guid]::NewGuid().ToString(); windowsDisk = (Get-LocalUpdateWindowsDisk $config.distro $install) }
       $activationState | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $stateFile
       if (Test-Path -LiteralPath (Join-Path $root 'notify-thread')) { $config | Add-Member -NotePropertyName notifyThread -NotePropertyValue (Get-Content -LiteralPath (Join-Path $root 'notify-thread') -Raw).Trim() -Force }
       if ($config.updatePath -eq 'wsl-only') {
@@ -534,6 +549,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
         $details.commandSnapshot = Probe-Update 'snapshot-command'
         Save-UpdateStatus 'backing-up'
         $details.wslBackup = Probe-Update 'backup' @() 300
+        if ($details.wslBackup.databaseBackup.warning) { $details.warning = "Warning: $($details.wslBackup.databaseBackup.warning)" }
         if (@(Get-UpdateProcesses | Where-Object { $_.MainWindowHandle -ne 0 }).Count -ne 1) { throw 'Runtime-only updates require a running desktop supervisor; start the desktop first.' }
         $runtimeRollback = Join-Path $root 'runtime-rollback'
         Save-UpdateStatus 'activating-runtime'
@@ -582,6 +598,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
       $details.commandSnapshot = Probe-Update 'snapshot-command'
       Save-UpdateStatus 'backing-up'
       $details.wslBackup = Probe-Update 'backup' @() 300
+      if ($details.wslBackup.databaseBackup.warning) { $details.warning = "Warning: $($details.wslBackup.databaseBackup.warning)" }
       $env:ELECTRON_RUN_AS_NODE = '1'
       try { $details.windowsBackup = Invoke-UpdateProcess (Join-Path $install 'Weavewing.exe') @($worker, '--worker', 'backup-windows', $ConfigPath) 'backup-windows' 300 } finally { Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
       Assert-UpdatePayload
@@ -625,7 +642,7 @@ function Invoke-LocalDesktopUpdate($ConfigPath, $Mode) {
           @{ wslToWindows = $wsl; windowsToWsl = $windows }
         }
       }
-      if ($details.links.status -ne 'passed') { $details.warning = 'Warning: linked-environment check did not pass. Inspect links in the receipt. The healthy app was kept running.' }
+      if ($details.links.status -ne 'passed') { $details.warning = "$($details.warning) Warning: linked-environment check did not pass. Inspect links in the receipt. The healthy app was kept running.".Trim() }
       @{ shellCommit = $config.shellCommit; clientCommit = $config.clientCommit; clientAssetsDirectory = $config.clientAssetsDirectory; commit = $config.commit; digest = $config.digest; previousDigest = $oldDigest; databaseBackup = $details.wslBackup.databaseBackup; exeHash = $config.exeHash; shellHash = $config.shellHash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $install '.weavewing-local-update.json')
       Save-UpdateStatus $(if (Confirm-UpdateCommand) { 'verified' } else { 'incomplete' })
     } catch {

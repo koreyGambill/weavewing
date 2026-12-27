@@ -47,8 +47,12 @@ export function ThreadQuestionsSheet(props: {
   /** Sends the message draft as the composer would; resolves why it did not, or null once sent. */
   readonly onSend: () => Promise<string | null>;
   readonly onClose: () => void;
+  /** Closes the sheet to show something in the chat behind it. */
+  readonly onShowChat: () => void;
 }) {
   const [showAll, setShowAll] = useState(false);
+  // Sent answers dismiss the sheet first, since `onClose` may leave the thread or open another sheet.
+  const [sent, setSent] = useState(false);
   const insets = useSafeAreaInsets();
   const enabled = useWaitingCardsEnabled(props.threadRef.environmentId);
   const readDenied = useEnvironmentScopeDenied(
@@ -69,7 +73,7 @@ export function ThreadQuestionsSheet(props: {
             : null;
   if (!showAll && note === null && error === null && workspace != null)
     return (
-      <Sheet title="Questions" fullHeight onClose={props.onClose}>
+      <Sheet title="Questions" fullHeight open={!sent} onClose={props.onClose}>
         <ThreadQuestionQueue
           threadRef={props.threadRef}
           workspaceRoot={props.workspaceRoot}
@@ -78,8 +82,8 @@ export function ThreadQuestionsSheet(props: {
             ? {}
             : { startQuestionId: props.startQuestionId })}
           onSend={props.onSend}
-          onSent={props.onClose}
-          onRevealCorrectionSource={props.onClose}
+          onSent={() => setSent(true)}
+          onRevealCorrectionSource={props.onShowChat}
           onShowOthers={() => setShowAll(true)}
         />
       </Sheet>
@@ -103,6 +107,7 @@ export function ThreadQuestionsSheet(props: {
     <Sheet
       title={showAll ? "All questions" : "Questions"}
       fullHeight
+      open={!sent}
       onClose={props.onClose}
       {...(showAll ? { onBack: backToQueue, backLabel: "Back to open questions" } : {})}
     >
@@ -148,7 +153,7 @@ export function ThreadQuestionsSheet(props: {
                 threadRef={props.threadRef}
                 questionId={item.questionId}
                 workspaceRoot={props.workspaceRoot}
-                onRevealCorrectionSource={props.onClose}
+                onRevealCorrectionSource={props.onShowChat}
                 composerActionsDisabled={props.composerActionsDisabled}
               />
             </View>

@@ -239,6 +239,8 @@ export const ServerProvider = Schema.Struct({
   supportsTextGeneration: Schema.optional(Schema.Boolean),
   supportsTrackedAnswers: Schema.optionalKey(Schema.Boolean),
   supportsActiveSteering: Schema.optionalKey(Schema.Boolean),
+  /** False when the agent said it takes no pictures; absent when nobody asked it. */
+  supportsImages: Schema.optionalKey(Schema.Boolean),
   setup: Schema.optional(
     Schema.Struct({
       canAuthenticate: Schema.Boolean,

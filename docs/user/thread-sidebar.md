@@ -22,9 +22,13 @@ On mobile, open **View** in Chats to group active chats by folder, project, comp
 model, or label. Choose **Ungrouped** to see one list. **Recency** orders them by the latest
 message you sent. **Fixed** keeps their saved order and lets you move chats from the row menu. In
 **Folders**, choose **New folder** to create one. Touch and hold a chat to move it to a folder, or
-touch and hold a folder heading to manage it. Tap a heading to collapse the folder. Folders are the
-same ones that web and desktop show, which [arrange the list](#arrange-the-thread-list)
-differently.
+touch and hold a folder heading to manage it. Tap a heading to collapse the group.
+A collapsed heading shows how many of its chats need you. Folders are the same ones that web and
+desktop show, which [arrange the list](#arrange-the-thread-list) differently.
+
+When two servers have the same name, mobile puts what tells them apart in front, such as
+**test copy · Workstation**. If you filter the list to one server and it can't be reached, a line above
+the chats says so.
 
 To label a thread, open its row menu and choose **Edit labels** on web or desktop,
 or **Labels** on mobile. The labels appear at the bottom of its row, each with
@@ -388,7 +392,8 @@ else the thread writes reaches the feed.
 
 After 10 messages without you, the thread pauses and the feed says so. A thread that listens to
 several feeds also pauses in all of them after 20 messages without you in any. New messages wait:
-choose **Let it go on**, or write in the feed, and the thread gets them, up to 20 in one run.
+choose **Let it go on**, or write in the feed, and the thread gets them, up to 20 in one run. The
+phone app shows the pause too, with the same choice if the phone may make changes.
 
 Not every message may wake the thread:
 
@@ -401,8 +406,9 @@ Not every message may wake the thread:
 
 These messages stay in the feed like any other.
 
-While the thread is working, messages wait in the feed and reach it when its turn ends. Switching
-messages from outside off, or deleting the feed, also drops the ones that wait.
+While the thread is working, messages wait in the feed and reach it when its turn ends. When its
+folder could not be set up, they wait until it has one, and the feed says so with a link to the
+thread. Switching messages from outside off, or deleting the feed, also drops the ones that wait.
 
 A post or answer shows **Outside** when it came through a sign-in or from work that a sign-in or a
 linked machine started, whatever name it goes by. Posts from before Weavewing kept this show no mark.
@@ -424,6 +430,10 @@ unacknowledged. The headline returns if the number awaiting acknowledgment rises
 On narrow screens, open **Waiting on you** in the thread list to see threads
 that need a reply, the ones that have stopped for you first. Snoozed threads stay out of the count until they wake.
 Choose **Show snoozed threads** to see them sooner.
+
+On mobile, a thread with open questions opens at the first one. When you send your answers or
+close the questions, you're back at the list. If an answer is in your message but not sent, you stay in
+the thread so you can send it. With only one thread waiting, **Waiting on you** opens its questions directly.
 
 ### Throughput
 

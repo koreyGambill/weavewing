@@ -163,7 +163,7 @@ Keybindings, or choose **Go to next thread that needs you** in the command palet
 
 ## Find in a diff
 
-Click into a diff in the Diff panel or a pull request's Code tab, then press
+In the Diff panel, or after clicking into a diff in a pull request's Code tab, press
 `mod+f` to search every file in it, including folded files and unchanged lines
 hidden between changes. Enter and `Shift+Enter` move between matches, and a
 match in a folded file opens it. Escape closes the search. This shortcut is not
@@ -258,6 +258,10 @@ query searches the entire thread, including older messages. Thread search requir
 update an older server to enable it. Select **Retry** if a search fails. It defaults to
 `mod+f` outside terminals and previews. Press **Enter** or **Shift+Enter** to move between matches,
 and **Escape** to close find.
+
+On mobile, choose **Find in this thread** in the thread's menu. A bar shows which match you're at, and
+its arrows go to the previous and next one. The message that holds the match is marked at its left
+edge. A thread you open from a message result in the search over all chats starts with that search.
 
 ## Find on a browser page
 

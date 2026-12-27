@@ -10,7 +10,7 @@ import {
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@weave/contracts";
 import type { EnvironmentThread } from "@weave/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -161,28 +161,26 @@ function WorkflowScript(props: { readonly script: string }) {
   const lineCount = script.split("\n").length;
   const canFold = lineCount > FOLDED_SCRIPT_LINES;
   const shownLines = canFold && !expanded ? FOLDED_SCRIPT_LINES : lineCount;
+  const highlighted: ReactNode[] = [];
   let offset = 0;
-  const highlighted = lines?.slice(0, shownLines).flatMap((line, lineIndex) => {
+  for (const [lineIndex, line] of (lines?.slice(0, shownLines) ?? []).entries()) {
     const separator = lineIndex > 0 ? "\n" : "";
     offset += separator.length;
-    return [
-      separator,
-      ...line.map((token) => {
-        const start = offset;
-        offset += token.content.length;
-        return (
-          <Text key={start} style={token.color ? { color: token.color } : undefined}>
-            {token.content}
-          </Text>
-        );
-      }),
-    ];
-  });
+    highlighted.push(separator);
+    for (const token of line) {
+      highlighted.push(
+        <Text key={offset} style={token.color ? { color: token.color } : undefined}>
+          {token.content}
+        </Text>,
+      );
+      offset += token.content.length;
+    }
+  }
   return (
     <View className="gap-1">
       <View className="rounded-lg bg-subtle px-3 py-2.5">
         <Text selectable className="font-mono text-2xs leading-normal text-foreground">
-          {highlighted ?? script.split("\n").slice(0, shownLines).join("\n")}
+          {lines === null ? script.split("\n").slice(0, shownLines).join("\n") : highlighted}
         </Text>
       </View>
       {canFold ? (

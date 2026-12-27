@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   opened: [] as Array<unknown>,
+  onTop: true,
   navigation: { addListener: () => () => {}, isFocused: () => true },
 }));
 
@@ -16,11 +17,14 @@ vi.mock("../../lib/appState", () => ({
   subscribeAppState: () => () => {},
 }));
 vi.mock("./useOpenLinkedThread", () => ({
-  useOpenLinkedThread: () => (target: unknown) => harness.opened.push(target),
+  useOpenLinkedThread: () => (target: unknown) => {
+    harness.opened.push(target);
+    return harness.onTop;
+  },
 }));
 
 import { appAtomRegistry } from "../../state/atom-registry";
-import { useDismissThenOpenThread } from "./useDismissThenOpenThread";
+import { useDismissThenOpenThread, useOpenThreadAt } from "./useDismissThenOpenThread";
 import {
   clearRequestedThreadAsk,
   requestedApproval,
@@ -62,6 +66,33 @@ it("carries the chosen ask past the sheet's dismissal to that thread's screen on
     act(() => clearRequestedThreadAsk());
     expect(seen.asker).toBeNull();
   } finally {
+    act(() => root.unmount());
+  }
+});
+
+it.each([true, false])("returns from questions only to the screen below (%s)", (onTop) => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.onTop = onTop;
+  let openThreadAt: ReturnType<typeof useOpenThreadAt> | undefined;
+  let seen: ThreadAskTarget | null = null;
+  function Screen() {
+    openThreadAt = useOpenThreadAt();
+    seen = useRequestedThreadAsk("env-1:asker");
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  act(() =>
+    root.render(
+      <RegistryContext value={appAtomRegistry}>
+        <Screen />
+      </RegistryContext>,
+    ),
+  );
+  try {
+    act(() => openThreadAt!(target, { kind: "questions", returnTo: "screen" }));
+    expect(seen).toEqual({ kind: "questions", returnTo: onTop ? "screen" : null });
+  } finally {
+    act(() => clearRequestedThreadAsk());
     act(() => root.unmount());
   }
 });

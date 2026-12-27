@@ -135,6 +135,9 @@ export function revealWorkspaceThread(host: ScopedThreadRef, target: ScopedThrea
   return true;
 }
 
+/** Puts a thread's chat in front in the tiles that hold it, for a link to something in it. */
+export const bringChatForward = (ref: ScopedThreadRef) => void revealWorkspaceThread(ref, ref);
+
 /**
  * Opens a thread where the link setting places it in the tiles of `host`, or of the thread whose
  * tiles show `host`, keeping that chat. A thread already there is revealed, and a tab-based side

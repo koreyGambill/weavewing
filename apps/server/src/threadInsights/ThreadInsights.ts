@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { InstructionFootprints } from "./InstructionFootprints.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { ownTurnUsage } from "../usage/sessionUsage.ts";
 import { projectLoadEvent } from "./insightProjection.ts";
 
 export class ThreadInsights extends Context.Service<
@@ -46,9 +47,20 @@ const make = Effect.gen(function* () {
     }
     const attempts = new Map(records.attempts.map((attempt) => [attempt.id, attempt]));
     const providers = new Map(records.providerThreads.map((provider) => [provider.id, provider]));
+    const own = new Map(
+      [...Map.groupBy(records.providerTurns, (turn) => turn.providerThreadId).values()].flatMap(
+        (session) => {
+          const measured = session
+            .toSorted((a, b) => a.ordinal - b.ordinal)
+            .flatMap(({ id, turnTokenUsage: usage }) => (usage ? [{ id, usage }] : []));
+          const counts = ownTurnUsage(measured.map(({ usage }) => usage));
+          return measured.map(({ id }, index) => [id, counts[index]] as const);
+        },
+      ),
+    );
     const usage: ThreadUsagePoint[] = records.providerTurns
       .map((turn) => {
-        const count = turn.turnTokenUsage;
+        const count = own.get(turn.id);
         const attempt = turn.runAttemptId === null ? undefined : attempts.get(turn.runAttemptId);
         return {
           runId: attempt?.runId ?? null,

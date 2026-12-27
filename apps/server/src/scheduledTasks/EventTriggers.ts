@@ -425,17 +425,24 @@ const loadContextUsage = Effect.fn("ScheduledTaskEventTriggers.loadContextUsage"
   const sql = yield* SqlClient.SqlClient;
   const latestReport = (earlierRuns: boolean, providerThreadId: string | null) =>
     sql<ContextUsageRow>`
-      SELECT pt.provider_thread_id,
-        json_extract(pt.payload_json, '$.tokenUsage.usedTokens') AS used,
-        json_extract(pt.payload_json, '$.tokenUsage.maxTokens') AS max
-      FROM orchestration_v2_projection_runs r
-      JOIN orchestration_v2_projection_run_attempts a ON a.run_id = r.run_id
-      JOIN orchestration_v2_projection_provider_turns pt ON pt.run_attempt_id = a.attempt_id
-      WHERE r.thread_id = ${threadId}
-        AND ${earlierRuns ? sql`r.ordinal < ${runOrdinal}` : sql`r.ordinal = ${runOrdinal}`}
-        AND (${providerThreadId} IS NULL OR pt.provider_thread_id = ${providerThreadId})
-        AND json_extract(pt.payload_json, '$.tokenUsage.usedTokens') IS NOT NULL
-      ORDER BY r.ordinal DESC, json_extract(pt.payload_json, '$.tokenUsage.updatedAt') DESC
+      WITH reports AS (
+        SELECT pt.provider_thread_id, r.ordinal, COALESCE(
+          json_extract(pt.payload_json, '$.contextUsageAtEnd'),
+          json_extract(pt.payload_json, '$.tokenUsage')
+        ) AS usage
+        FROM orchestration_v2_projection_runs r
+        JOIN orchestration_v2_projection_run_attempts a ON a.run_id = r.run_id
+        JOIN orchestration_v2_projection_provider_turns pt ON pt.run_attempt_id = a.attempt_id
+        WHERE r.thread_id = ${threadId}
+          AND ${earlierRuns ? sql`r.ordinal < ${runOrdinal}` : sql`r.ordinal = ${runOrdinal}`}
+          AND (${providerThreadId} IS NULL OR pt.provider_thread_id = ${providerThreadId})
+      )
+      SELECT provider_thread_id,
+        json_extract(usage, '$.usedTokens') AS used,
+        json_extract(usage, '$.maxTokens') AS max
+      FROM reports
+      WHERE json_extract(usage, '$.usedTokens') IS NOT NULL
+      ORDER BY ordinal DESC, json_extract(usage, '$.updatedAt') DESC
       LIMIT 1`;
   const [current] = yield* latestReport(false, null);
   if (current === undefined) return { current: null, previous: null };

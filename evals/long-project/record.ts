@@ -105,14 +105,14 @@ export interface Snapshot {
 export interface LanesRow {
   readonly at: string;
   readonly goals: ReadonlyArray<{ readonly goalId: string; readonly stoppedAt?: string }>;
+  /** The arcs the app shows as stopped. Older runs did not record them. */
+  readonly arcs?: ReadonlyArray<{ readonly goalId: string; readonly stoppedAt: string }>;
 }
 
 /** The groups the server showed as stopped by the user, by ID. */
-const stopsIn = ({ goals }: LanesRow): ReadonlyMap<string, string> =>
-  // An arc will say so itself once the server has a field for it. Add its ID and time here, and the
-  // scores read it for every goal under the arc.
+const stopsIn = ({ goals, arcs = [] }: LanesRow): ReadonlyMap<string, string> =>
   new Map(
-    goals.flatMap(({ goalId, stoppedAt }) =>
+    [...goals, ...arcs].flatMap(({ goalId, stoppedAt }) =>
       stoppedAt === undefined ? [] : [[goalId, stoppedAt] as const],
     ),
   );

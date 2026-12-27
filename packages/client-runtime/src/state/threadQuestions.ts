@@ -7,9 +7,11 @@ import {
   threadQuestionAnswerable,
   threadQuestionTitle,
   type ArtifactAnswerContextRecord,
+  type QuestionCorrectionChain,
   type ThreadQuestion,
 } from "@weave/contracts";
 import {
+  questionRecordDisplayRef,
   sanitizeComposerContextLabel,
   toComposerContextId,
 } from "@weave/shared/composerContextReferences";
@@ -186,6 +188,13 @@ const isQuestionRecordForThread = (threadId: string, record: ArtifactAnswerConte
   record.contextId ===
     (isQuestionAnswer(record) ? answerContextId : commentContextId)(threadId, record.questionId);
 
+export function threadQuestionAnswerLabel(prompt: string, displayRef: string): string {
+  return sanitizeComposerContextLabel(
+    `${displayRef}: ${threadQuestionTitle(prompt)}`,
+    "artifact-answer",
+  );
+}
+
 /**
  * The composer record that carries a question's draft, or null without a draft. Its context id
  * is fixed per question, so a changed draft replaces the chip instead of adding another.
@@ -196,6 +205,7 @@ export function threadQuestionAnswerRecord(
     ThreadQuestion,
     "id" | "prompt" | "options" | "state" | "answer" | "sentInMessageId"
   >,
+  displayRef = question.id,
 ): ArtifactAnswerContextRecord | null {
   const answer = question.answer;
   if (answer === null || !threadQuestionHasDraft(question)) return null;
@@ -204,7 +214,7 @@ export function threadQuestionAnswerRecord(
     version: 1,
     kind: "artifact-answer",
     contextId: answerContextId(threadId, question.id),
-    label: sanitizeComposerContextLabel(title, "artifact-answer"),
+    label: threadQuestionAnswerLabel(question.prompt, displayRef),
     artifactId: THREAD_QUESTIONS_ARTIFACT_ID,
     questionId: question.id,
     answerRevision: answer.draftRevision ?? 0,
@@ -253,6 +263,7 @@ export function sentAnswerChosenOptionIds(
 export function threadQuestionDiscussRecord(
   threadId: string,
   question: Pick<ThreadQuestion, "id" | "prompt" | "state" | "answer" | "sentInMessageId">,
+  displayRef = question.id,
 ): ArtifactAnswerContextRecord | null {
   const note = question.answer?.notes.trim() ?? "";
   if (
@@ -266,7 +277,10 @@ export function threadQuestionDiscussRecord(
     version: 1,
     kind: "artifact-answer",
     contextId: commentContextId(threadId, question.id),
-    label: sanitizeComposerContextLabel(title, "artifact-answer"),
+    label: sanitizeComposerContextLabel(
+      `${displayRef} · discuss: ${threadQuestionTitle(question.prompt)}`,
+      "artifact-answer",
+    ),
     artifactId: THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
     questionId: question.id,
     answerRevision: question.answer?.draftRevision ?? 0,
@@ -296,15 +310,25 @@ export function syncComposerQuestionAnswers(
     // Another tile can hold an older snapshot: one older than the chip's draft changes nothing.
     if (question === undefined || workspace.revision < record.answerRevision) return [record];
     // Null once the question is closed or sent, or its draft no longer carries anything.
+    const displayRef = questionComposerDisplayRef(
+      question.id,
+      workspace.questions,
+      questionRecordDisplayRef(record),
+    );
     const fresh = isQuestionAnswer(record)
-      ? threadQuestionAnswerRecord(threadId, question)
-      : threadQuestionDiscussRecord(threadId, question);
+      ? threadQuestionAnswerRecord(threadId, question, displayRef)
+      : threadQuestionDiscussRecord(threadId, question, displayRef);
     if (fresh === null) {
       if (options.keepAnswers === true && isQuestionAnswer(record)) return [record];
       changed = true;
       return [];
     }
-    if (fresh.answerRevision <= record.answerRevision) return [record];
+    if (fresh.answerRevision < record.answerRevision) return [record];
+    if (fresh.answerRevision === record.answerRevision) {
+      if (questionRecordDisplayRef(record) === displayRef) return [record];
+      changed = true;
+      return [{ ...record, label: fresh.label }];
+    }
     changed = true;
     return [fresh];
   });
@@ -388,6 +412,24 @@ export function questionComposerDisplayRef(
   return questionCorrectionChains(questions).get(questionId)?.prior[0]?.id ?? fallback;
 }
 
+export function submittedCorrectionRef(
+  record: ArtifactAnswerContextRecord,
+  messageId: string,
+  corrections: ReadonlyMap<string, QuestionCorrectionChain>,
+): string | undefined {
+  const chain = corrections.get(record.questionId);
+  if (
+    chain &&
+    [chain.latest, ...chain.prior].some(
+      (question) =>
+        question.id === record.questionId &&
+        question.prompt === record.question &&
+        question.sentInMessageId === messageId,
+    )
+  )
+    return chain.prior[0]?.id;
+}
+
 const CHIP_TITLE_MAX = 28;
 
 /** A question's title or chosen options cut to fit a chip, at a word where one is near. */
@@ -409,7 +451,7 @@ function chipText(text: string): string {
 export function threadQuestionChipLabel(
   record: ArtifactAnswerContextRecord,
   answer: ComposerQuestionAnswer | null,
-  ref = record.questionId,
+  ref = questionRecordDisplayRef(record),
 ): { readonly text: string; readonly note: boolean } | null {
   if (!isQuestionRecord(record)) return null;
   const head = `${ref} · ${chipText(record.question)}`;
@@ -467,8 +509,15 @@ export function composerQuestionAnswersForSend(
     const answer = composerQuestionAnswer(threadId, record, workspace?.questions ?? null);
     if (answer === null || answer.status === "unknown") return [record];
     if (workspace !== null && workspace.revision < record.answerRevision) return [record];
+    const displayRef = questionComposerDisplayRef(
+      record.questionId,
+      workspace?.questions ?? [],
+      questionRecordDisplayRef(record),
+    );
     const fresh =
-      answer.status === "draft" ? threadQuestionAnswerRecord(threadId, answer.question) : null;
+      answer.status === "draft"
+        ? threadQuestionAnswerRecord(threadId, answer.question, displayRef)
+        : null;
     if (fresh === null) {
       closed.push(record.questionId);
       return [];

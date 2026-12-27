@@ -12,8 +12,8 @@ import {
   ReviewDraftDocument,
   pullRequestReviewKey,
   type ReviewDraft,
+  type ReviewDraftTarget,
 } from "./pullRequestReviewDrafts";
-import type { PullRequestParams } from "./usePullRequestDiff";
 
 const state = Atom.make<{
   drafts: Record<string, ReviewDraft>;
@@ -99,7 +99,7 @@ export async function clearPullRequestReviewDrafts(environmentId: EnvironmentId)
   if (error !== null) throw new Error(error);
 }
 
-export function usePullRequestReviewDraft(params: PullRequestParams) {
+export function usePullRequestReviewDraft(params: ReviewDraftTarget) {
   const snapshot = useAtomValue(state);
   const key = pullRequestReviewKey(params);
   // oxlint-disable-next-line weave/no-unreasoned-state-sync -- loads review drafts from disk and persists them when AppState leaves active and on unmount

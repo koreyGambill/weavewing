@@ -1,5 +1,11 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  MessageId,
+  NonNegativeInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { GroupId, TrackerLinkUrl } from "./groups.ts";
 
 export const ChannelId = Schema.String.check(Schema.isMaxLength(36), Schema.isUUID()).pipe(
@@ -135,6 +141,8 @@ export const Channel = Schema.Struct({
   unacknowledgedAttentionCount: Schema.optionalKey(NonNegativeInt),
   /** The listening thread waits for a person: this many messages reached it without one. */
   listenerPausedAfter: Schema.optionalKey(NonNegativeInt),
+  /** The listening thread, while messages wait because its folder could not be set up. */
+  listenerWithoutFolder: Schema.optionalKey(ChannelThreadId),
   /** The thread that messages from outside this machine may wake here, if the owner allows it. */
   listenerOutsideThreadId: Schema.optionalKey(ChannelThreadId),
   readThroughPostId: Schema.optionalKey(Schema.NullOr(ChannelPostId)),
@@ -262,6 +270,13 @@ export const ChannelPost = Schema.Struct({
   event: Schema.optionalKey(ChannelPostEvent),
   goalCheck: Schema.optionalKey(ChannelPostGoalCheck),
   page: Schema.optionalKey(ChannelPostPage),
+  /**
+   * Set on the alert of a due reminder: the saved message, in the alert's thread. The title and body
+   * never repeat its text, because system notifications show those.
+   */
+  reminder: Schema.optionalKey(
+    Schema.Struct({ messageId: MessageId, excerpt: Schema.optionalKey(Schema.String) }),
+  ),
   /**
    * Set on a post from an outside agent or linked environment that holds only a Post-to-feeds
    * grant. The name is the one the grant was issued under here, never one the poster chose.

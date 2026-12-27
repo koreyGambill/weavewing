@@ -581,6 +581,19 @@ function usePlaces() {
   };
 }
 
+/** A narrow panel has room for few words, so a row's text takes two lines there. */
+const ROW_TITLE =
+  "min-w-0 flex-1 line-clamp-2 wrap-anywhere @min-[400px]/side-tool:line-clamp-1 @min-[400px]/side-tool:break-all";
+
+/** In a narrow panel it stands in the row's second line, to leave the first to the text. */
+function BlocksThread({ className }: { readonly className: string }) {
+  return (
+    <Badge variant="warning" size="sm" className={cn("shrink-0", className)}>
+      Blocks thread
+    </Badge>
+  );
+}
+
 /** Threads that have stopped until you approve or answer in them, above the questions. */
 function StoppedThreads({
   rows,
@@ -609,16 +622,15 @@ function StoppedThreads({
                   aria-hidden
                   className="size-3.5 shrink-0 self-center text-warning-foreground"
                 />
-                <span className="min-w-0 flex-1 truncate">{row.request.text}</span>
-                <Badge variant="warning" size="sm" className="shrink-0">
-                  Blocks thread
-                </Badge>
+                <span className={ROW_TITLE}>{row.request.text}</span>
+                <BlocksThread className="hidden @min-[400px]/side-tool:inline-flex" />
               </span>
               <span className="flex w-full min-w-0 items-baseline gap-1.5 ps-5 text-xs text-muted-foreground">
                 <ThreadTitle thread={row.thread} className="self-center">
                   {row.threadTitle}
                 </ThreadTitle>
                 {place ? <span className="min-w-0 truncate">· {place}</span> : null}
+                <BlocksThread className="ml-auto @min-[400px]/side-tool:hidden" />
               </span>
             </button>
           </li>
@@ -751,12 +763,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
             {row.groupChoices}
           </span>
         ) : null}
-        <span
-          className={cn(
-            "min-w-0 flex-1",
-            open && row.tab === "flags" ? "wrap-anywhere" : "truncate",
-          )}
-        >
+        <span className={open && row.tab === "flags" ? "min-w-0 flex-1 wrap-anywhere" : ROW_TITLE}>
           {open && row.tab === "questions" ? null : row.title}
         </span>
         {row.since ? (
@@ -773,9 +780,7 @@ const WaitingRowLine = memo(function WaitingRowLine({
           className="hidden @min-[400px]/side-tool:inline"
         />
         {row.blocksThread ? (
-          <Badge variant="warning" size="sm" className="shrink-0">
-            Blocks thread
-          </Badge>
+          <BlocksThread className="hidden @min-[400px]/side-tool:inline-flex" />
         ) : null}
         {row.flagState === "received" || row.flagState === "dismissed" ? (
           <Badge variant="outline" size="sm" className="shrink-0">
@@ -787,7 +792,16 @@ const WaitingRowLine = memo(function WaitingRowLine({
         <ThreadTitle thread={row.thread} className="self-center">
           {row.threadTitle}
         </ThreadTitle>
-        {place ? <span className="min-w-0 truncate">· {place}</span> : null}
+        {place ? (
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              row.blocksThread && "hidden @min-[400px]/side-tool:inline",
+            )}
+          >
+            · {place}
+          </span>
+        ) : null}
         {setAside ? (
           <span className="shrink-0 truncate">
             · <QuestionSnoozeLabel wake={row.snooze} />
@@ -795,8 +809,13 @@ const WaitingRowLine = memo(function WaitingRowLine({
         ) : null}
         <TurnAgeLabel
           turns={turns}
-          className="ml-auto text-2xs leading-4 @min-[400px]/side-tool:hidden"
+          className="ml-auto shrink-0 text-2xs leading-4 @min-[400px]/side-tool:hidden"
         />
+        {row.blocksThread ? (
+          <BlocksThread
+            className={cn(turns === null && "ml-auto", "@min-[400px]/side-tool:hidden")}
+          />
+        ) : null}
       </span>
     </button>
   );

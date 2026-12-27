@@ -21,6 +21,11 @@ import {
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 
+/** The editor cannot undo an attached paste, so the file goes after the selection, not over it. */
+export function pastedFileInsertion(paste: ComposerTextPaste): ComposerDraftInsertion {
+  return { text: paste.value, start: paste.selection.end, end: paste.selection.end };
+}
+
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
   readonly serverConfig: ServerConfig | null | undefined;
@@ -132,10 +137,7 @@ export function useComposerAttachmentActions(props: {
           name,
           maxBytes: clampFileAttachmentUploadBytes(maxBytes),
         });
-        const rejected = await append(key, signal, [attachment], {
-          text: paste.value,
-          ...paste.selection,
-        });
+        const rejected = await append(key, signal, [attachment], pastedFileInsertion(paste));
         if (rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);
         report("Could not attach pasted text", null, rejected);
       } catch (error) {

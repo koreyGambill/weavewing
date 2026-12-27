@@ -291,6 +291,11 @@ export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
 }
 
 export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
+/* Find's own minimum is wider than a file beside its tree, which put Close under the tree. */
+[data-search-panel] [data-editor-widget] {
+  min-width: 0;
+}
+
 [data-diffs-header],
 [data-diff],
 [data-file],

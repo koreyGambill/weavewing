@@ -6468,8 +6468,7 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
   "starts %s turns from persisted links without waiting for Xwing and isolates sandboxed scratch cwd",
   (runtimeMode) =>
     Effect.gen(function* () {
-      const refreshStarted = yield* Deferred.make<void>();
-      const releaseRefresh = yield* Deferred.make<void>();
+      const order: string[] = [];
       const roots = vi.fn(() => Effect.succeed(["/tmp/linked-worktree"]));
       const harness = makeLocalCommandHarness({
         text: "Continue",
@@ -6477,16 +6476,19 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
         scratch: true,
         discovery: {
           refresh: () =>
-            Deferred.succeed(refreshStarted, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseRefresh)),
-            ),
+            Effect.sync(() => order.push("refresh")).pipe(Effect.andThen(Effect.never)),
           writableRoots: roots,
         },
       });
       harness.resolveRuntimePolicy.mockReturnValue(
         Effect.succeed({ cwd: "/home/user/code", runtimeMode, interactionMode: "default" }),
       );
+      // Yields first, so a search that started before the prompt would come first here.
+      harness.startRootRun.mockImplementation(() =>
+        Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => void order.push("prompt")))),
+      );
       yield* harness.start;
+      expect(order).toEqual(["prompt", "refresh"]);
       expect(harness.startRootRun).toHaveBeenCalledTimes(1);
       expect(harness.startRootRun.mock.calls[0]?.[0].runtimePolicy).toMatchObject({
         cwd: runtimeMode === "full-access" ? "/home/user/code" : "/tmp/isolated-scratch/thread",
@@ -6497,7 +6499,6 @@ effectIt.effect.each(["auto-accept-edits", "approval-required", "full-access"] a
         expect(harness.startRootRun.mock.calls[0]?.[0].runtimePolicy.writableRoots).toEqual([
           "/tmp/linked-worktree",
         ]);
-      yield* Deferred.succeed(releaseRefresh, undefined);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

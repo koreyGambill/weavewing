@@ -449,7 +449,8 @@ function QuestionCard(props: {
     const latest = questionAfterSave(question, props.revision, await flush());
     setBusy(false);
     // The message box waits below the keyboard, and shows the chip once the keyboard closes.
-    if (latest !== null && addQuestionResponseToComposer(threadRef, latest)) Keyboard.dismiss();
+    if (latest !== null && addQuestionResponseToComposer(threadRef, latest, original.id))
+      Keyboard.dismiss();
   };
 
   const reopenable = question.state === "answered" || question.state === "withdrawn";

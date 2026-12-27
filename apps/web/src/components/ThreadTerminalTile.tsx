@@ -704,10 +704,12 @@ function TerminalSessionViewport({
     if (!mount) return;
 
     const localApi = readLocalApi();
-    let cancelled = false;
-    let teardown: (() => void) | null = null;
-    let setupTerminal: GhosttyTerminalSurface | null = null;
-    let setupCleanups: Array<() => void> = [];
+    const lifetime = {
+      cancelled: false,
+      teardown: null as (() => void) | null,
+      setupTerminal: null as GhosttyTerminalSurface | null,
+      setupCleanups: [] as Array<() => void>,
+    };
 
     const setup = async (): Promise<(() => void) | null> => {
       const setupFont = terminalFontRef.current;
@@ -730,14 +732,14 @@ function TerminalSessionViewport({
         },
       });
       const terminal = await GhosttyTerminalSurface.create(mount, terminalOptions);
-      if (cancelled) {
+      if (lifetime.cancelled) {
         terminal.dispose();
         return null;
       }
       terminal.setVisible(visibleRef.current);
       // Re-read theme changes during WASM loading, before the observer was installed.
       terminal.setTheme(terminalThemeFromApp(mount));
-      setupTerminal = terminal;
+      lifetime.setupTerminal = terminal;
       terminalRef.current = terminal;
       terminal.input.setAttribute("data-workspace-focus-default", "");
       terminal.input.readOnly = !hasTerminalWriteAccess();
@@ -765,19 +767,21 @@ function TerminalSessionViewport({
         latestSession.movedTo !== null,
       );
       // Read and subscribe in one synchronous step so no output lands between them.
-      let previousSession = latestSession;
-      let resizeGeneration = writableSessionGeneration(latestSession, hasTerminalWriteAccess());
-      setupCleanups.push(
+      const sessionState = {
+        previous: latestSession,
+        resizeGeneration: writableSessionGeneration(latestSession, hasTerminalWriteAccess()),
+      };
+      lifetime.setupCleanups.push(
         subscribeTerminalSession((session) => {
           const nextResizeGeneration = writableSessionGeneration(session, hasTerminalWriteAccess());
-          if (nextResizeGeneration !== resizeGeneration) {
-            resizeGeneration = nextResizeGeneration;
+          if (nextResizeGeneration !== sessionState.resizeGeneration) {
+            sessionState.resizeGeneration = nextResizeGeneration;
             // The first fit can precede authorization/attach; replay the grid for each writable session, including
             // reconnects.
             if (nextResizeGeneration !== null) terminal.resendSize();
           }
-          const previous = previousSession;
-          previousSession = session;
+          const previous = sessionState.previous;
+          sessionState.previous = session;
           terminal.setSharedGrid(session.grid);
           synchronizeTerminalStatus(
             terminal,
@@ -804,7 +808,7 @@ function TerminalSessionViewport({
       const clearSelectionAction = () => {
         selectionActionRequestIdRef.current += 1;
       };
-      setupCleanups.push(clearSelectionAction);
+      lifetime.setupCleanups.push(clearSelectionAction);
 
       const readSelectionAction = (): {
         clipboardText: string;
@@ -949,7 +953,7 @@ function TerminalSessionViewport({
         });
       const themeMatchKey = terminalThemeMatchKey(environmentId, threadId, terminalId);
       const readThemeInput = createTerminalThemeInput(themeMatchKey, readTerminalThemeRules);
-      let markedTerminalUse = false;
+      const terminalUse = { marked: false };
       const sendTerminalInput = (
         data: string,
         fallbackError: string,
@@ -961,18 +965,18 @@ function TerminalSessionViewport({
         const generation = writableSessionGeneration(session, hasTerminalWriteAccess());
         const lifecycleVersion = session.lifecycleVersion;
         if (generation === null) return;
-        if (kind !== "reply" && !markedTerminalUse) {
-          markedTerminalUse = true;
+        if (kind !== "reply" && !terminalUse.marked) {
+          terminalUse.marked = true;
           markDraftTerminalUsed({ environmentId, threadId });
         }
         const writeInput = terminalInputWriter(
           JSON.stringify([environmentId, threadId, terminalId]),
           () => appAtomRegistry.mount(terminalSessionAtom),
         );
-        let reported = false;
+        const failure = { reported: false };
         const report = (message: string) => {
-          if (reported || terminalRef.current !== terminal) return;
-          reported = true;
+          if (failure.reported || terminalRef.current !== terminal) return;
+          failure.reported = true;
           writeSystemMessage(terminal, message);
         };
         return writeInput(
@@ -1162,7 +1166,7 @@ function TerminalSessionViewport({
           attributeFilter: ["data-tile-terminal-palette"],
         });
       }
-      setupCleanups.push(() => themeObserver.disconnect());
+      lifetime.setupCleanups.push(() => themeObserver.disconnect());
 
       const fitTimer = window.setTimeout(() => {
         const activeTerminal = terminalRef.current;
@@ -1173,11 +1177,11 @@ function TerminalSessionViewport({
           activeTerminal.scrollToBottom();
         }
       }, 30);
-      setupCleanups.push(() => window.clearTimeout(fitTimer));
+      lifetime.setupCleanups.push(() => window.clearTimeout(fitTimer));
 
-      const cleanups = setupCleanups;
-      setupCleanups = [];
-      setupTerminal = null;
+      const cleanups = lifetime.setupCleanups;
+      lifetime.setupCleanups = [];
+      lifetime.setupTerminal = null;
       return () => {
         for (const cleanup of cleanups.toReversed()) cleanup();
         if (terminalRef.current === terminal) terminalRef.current = null;
@@ -1187,28 +1191,28 @@ function TerminalSessionViewport({
 
     void setup()
       .then((nextTeardown) => {
-        if (cancelled) {
+        if (lifetime.cancelled) {
           nextTeardown?.();
           return;
         }
-        teardown = nextTeardown;
+        lifetime.teardown = nextTeardown;
       })
       .catch((error: unknown) => {
-        for (const cleanup of setupCleanups.toReversed()) cleanup();
-        setupCleanups = [];
-        if (terminalRef.current === setupTerminal) terminalRef.current = null;
-        setupTerminal?.dispose();
-        setupTerminal = null;
-        if (cancelled) return;
+        for (const cleanup of lifetime.setupCleanups.toReversed()) cleanup();
+        lifetime.setupCleanups = [];
+        if (terminalRef.current === lifetime.setupTerminal) terminalRef.current = null;
+        lifetime.setupTerminal?.dispose();
+        lifetime.setupTerminal = null;
+        if (lifetime.cancelled) return;
         const message =
           error instanceof Error ? error.message : "Unable to initialize libghostty-vt";
         mount.textContent = `${message}. Close and reopen the terminal to retry.`;
       });
 
     return () => {
-      cancelled = true;
+      lifetime.cancelled = true;
       const hadFocus = mount.contains(document.activeElement);
-      teardown?.();
+      lifetime.teardown?.();
       if (hasTerminalWriteAccess() && hadFocus && mount.isConnected) {
         mount.focus({ preventScroll: true });
       }

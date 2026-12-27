@@ -61,7 +61,7 @@ import {
 } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
-import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
+import { distinctEnvironmentLabels } from "@weave/client-runtime/environment-labels";
 
 const ProjectIconPickerDialog = lazy(() =>
   import("./ProjectIconPickerDialog").then((module) => ({
@@ -464,7 +464,7 @@ function ProjectDetail({
         const hasMultiple = members.length > 1;
         const environment = environmentById.get(environmentId);
         const labels = environment
-          ? settingsScopeEnvironmentLabels(environment, environments)
+          ? distinctEnvironmentLabels(environment, environments)
           : { primary: firstMember.environmentLabel ?? "Environment", secondary: environmentId };
         return (
           <SettingsRow

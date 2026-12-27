@@ -7,6 +7,7 @@ import type {
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  replaceComposerContextReferences,
 } from "@weave/shared/composerContextReferences";
 
 interface DraftContent {
@@ -95,11 +96,11 @@ function withComposerRecords(
   next: ReadonlyArray<ArtifactAnswerContextRecord>,
 ): { readonly text: string; readonly context: OrchestrationMessageContext | undefined } | null {
   const nextById = new Map(next.map((record) => [record.contextId, record]));
-  const currentIds = new Set(current.map((record) => record.contextId));
+  const currentById = new Map(current.map((record) => [record.contextId, record]));
   const removed = new Set(
     current.flatMap((record) => (nextById.has(record.contextId) ? [] : [record.contextId])),
   );
-  const added = next.filter((record) => !currentIds.has(record.contextId));
+  const added = next.filter((record) => !currentById.has(record.contextId));
   const replaced = current.some((record) => {
     const fresh = nextById.get(record.contextId);
     return fresh !== undefined && fresh !== record;
@@ -107,6 +108,13 @@ function withComposerRecords(
   if (removed.size === 0 && added.length === 0 && !replaced) return null;
 
   let text = withoutContextReferences(draft.text, removed);
+  text = replaceComposerContextReferences(text, (reference) => {
+    const prior = currentById.get(reference.contextId);
+    const fresh = nextById.get(reference.contextId);
+    return prior && fresh && isThreadQuestionRecord(fresh) && prior.label !== fresh.label
+      ? formatComposerContextReference(fresh)
+      : reference.source;
+  });
   for (const record of added) {
     text += `${text.length > 0 && !/\s$/.test(text) ? " " : ""}${formatComposerContextReference(record)} `;
   }

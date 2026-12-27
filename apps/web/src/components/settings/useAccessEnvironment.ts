@@ -2,7 +2,7 @@ import type { EnvironmentId } from "@weave/contracts";
 
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { resolveAccessEnvironmentId } from "./ConnectionsSettings.logic";
-import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { distinctEnvironmentLabel } from "@weave/client-runtime/environment-labels";
 
 export function useAccessEnvironment(requested: EnvironmentId | null) {
   const { environments } = useEnvironments();
@@ -26,6 +26,6 @@ export function useAccessEnvironment(requested: EnvironmentId | null) {
   return {
     candidates,
     environment,
-    label: environment ? settingsScopeEnvironmentLabel(environment, candidates) : null,
+    label: environment ? distinctEnvironmentLabel(environment, candidates) : null,
   };
 }

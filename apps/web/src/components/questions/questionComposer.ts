@@ -132,7 +132,7 @@ export function addQuestionResponseToComposer(
     );
     return true;
   }
-  const record = questionAnswerForComposer(threadRef.threadId, shown, flushed);
+  const record = questionAnswerForComposer(threadRef.threadId, shown, flushed, ref);
   return record !== null && addQuestionAnswersToComposer(threadRef, [record]);
 }
 
@@ -168,7 +168,11 @@ export function syncQuestionAnswersInComposer(
       questionComposerDisplayRef(question.id, workspace.questions),
     );
   const answers = toAnswer.flatMap((question) => {
-    const record = threadQuestionAnswerRecord(threadRef.threadId, question);
+    const record = threadQuestionAnswerRecord(
+      threadRef.threadId,
+      question,
+      questionComposerDisplayRef(question.id, workspace.questions),
+    );
     return record === null ? [] : [record];
   });
   addQuestionAnswersToComposer(threadRef, answers);

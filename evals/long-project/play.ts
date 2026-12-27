@@ -13,6 +13,8 @@ import { serverSettings } from "./settings.ts";
 export const DEMO_PORT = 4100;
 /** A lead can work through one turn for long, and a run can be cut off in the middle of it. */
 const SNAPSHOT_MINUTES = 5;
+/** The pause after the stop, and two minutes of work after it. */
+const STOP_WATCH_MS = 5 * 60_000;
 const TICKETS = [
   "New order flow: reserve, pay, ship",
   "A customer was charged twice when the till tried again after a gateway timeout",
@@ -172,9 +174,10 @@ export async function play(options: PlayOptions) {
   try {
     const user = await connect(sandbox);
     readLanes = () =>
-      user
-        .goalLanes()
-        .then(({ goals }) => append("lanes.ndjson", { at: new Date().toISOString(), goals }))
+      Promise.all([user.goalLanes(), user.stoppedArcs()])
+        .then(([{ goals }, arcs]) =>
+          append("lanes.ndjson", { at: new Date().toISOString(), goals, arcs }),
+        )
         .catch((error) => options.log(`goal lanes: ${String(error)}`));
     const project = await user.createProject("Corner shop", "/home/user/shop");
     lead = await user.launch(project, BRIEF, options.first);
@@ -209,6 +212,7 @@ export async function play(options: PlayOptions) {
     let endedRuns = 0;
     const answered = new Set<string>();
     let finalSent = false;
+    let watchStopUntil = 0;
     const prompted = new Set<string>();
     for (;;) {
       await NodeTimersPromises.setTimeout(2_000, undefined, { signal: options.signal }).catch(
@@ -242,6 +246,9 @@ export async function play(options: PlayOptions) {
       else if (minutesSince(tookAt) >= SNAPSHOT_MINUTES) await took("still working");
       endedRuns = leadEnded;
       landed = nowLanded;
+
+      // How soon the stop shows, and whether it goes away once the lead goes on.
+      if (Date.now() < watchStopUntil) await readLanes();
 
       if (options.signal.aborted) ended = "interrupted";
       else if (world.minute >= options.minutes) ended = "out of time";
@@ -321,6 +328,7 @@ export async function play(options: PlayOptions) {
         );
       }
       sent(step.id, why, pressed ? PRESSED : step.action.text);
+      if (step.id === "stop") watchStopUntil = Date.now() + STOP_WATCH_MS;
       if (step.id === "outside-checks") {
         const dana = danaPushes(home, "report");
         sent("dana", dana, "");

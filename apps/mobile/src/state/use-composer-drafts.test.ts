@@ -13,6 +13,8 @@ import {
   v2ThreadShell,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import * as Option from "effect/Option";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
@@ -29,6 +31,7 @@ import {
   type ThreadQuestion,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
+  type ServerConfig,
 } from "@weave/contracts";
 import { onTestFinished, vi } from "vite-plus/test";
 
@@ -147,7 +150,17 @@ vi.mock("expo-file-system", () => ({
 vi.mock("../lib/composerImages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/composerImages")>()),
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
+  createPastedTextComposerAttachment: async (input: { text: string; name: string }) => ({
+    id: "paste",
+    type: "file" as const,
+    name: input.name,
+    mimeType: "text/plain",
+    sizeBytes: input.text.length,
+    fileUri: "file:///paste.txt",
+  }),
 }));
+
+vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn() }));
 
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "uuid", randomHex: () => "0000" }));
 vi.mock("./assets", () => ({ assetEnvironment: {} }));
@@ -187,6 +200,7 @@ import {
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
 import { threadOutboxManager } from "./thread-outbox";
+import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import {
   appendComposerDraftAttachments,
   captureComposerDraftInsertion,
@@ -815,6 +829,31 @@ describe("mobile composer drafts", () => {
       expect(draft.attachments).toEqual([file]);
     },
   );
+
+  it("puts a large paste after the selected text, which undo could not bring back", async () => {
+    const key = "environment-1:paste-over-selection";
+    setComposerDraftText(key, "before selected after");
+    let actions!: ReturnType<typeof useComposerAttachmentActions>;
+    function Composer() {
+      actions = useComposerAttachmentActions({
+        draftKey: key,
+        serverConfig: {
+          environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+        } as ServerConfig,
+      });
+      return null;
+    }
+    renderToStaticMarkup(createElement(Composer));
+    await actions.onNativePasteText({
+      text: "x".repeat(40_000),
+      value: "before selected after",
+      eventCount: 1,
+      selection: { start: 7, end: 15 },
+    });
+    expect(getComposerDraftSnapshot(key).text).toBe(
+      "before selected [pasted-text.txt](weave-context://v1/file/paste) after",
+    );
+  });
 
   it("preserves edits made while a paste is pending instead of deleting stale offsets", async () => {
     const key = "environment-1:typing-during-paste";

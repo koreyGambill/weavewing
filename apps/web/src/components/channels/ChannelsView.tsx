@@ -24,7 +24,7 @@ import type { ViewCountProps } from "../../views/ViewCount";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAtomValue } from "@effect/atom-react";
 import {
-  MAX_LISTENER_MESSAGES,
+  type EnvironmentId,
   ThreadId,
   type ChannelDispatchInput,
   type ChannelPost,
@@ -32,7 +32,8 @@ import {
   type ScopedThreadRef,
 } from "@weave/contracts";
 import { resolveSnoozePresets } from "@weave/client-runtime/state/thread-settled";
-import { scopeThreadRef } from "@weave/client-runtime/environment";
+import { useNavigate } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@weave/client-runtime/environment";
 import { openInitiative } from "../initiative/openInitiative";
 import { useOpenThread } from "../ThreadOpenLink";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -84,6 +85,7 @@ import {
   useSideToolPreferences,
 } from "../SideToolFrame";
 import { Badge } from "../ui/badge";
+import { messageRevealNavigation } from "~/lib/assistantCitationNavigation";
 import { Button, InlineButton } from "../ui/button";
 import { useSideAreaThreadRef } from "../threadToolsHost";
 import { useThreadShell, useThreadTitles } from "../../state/entities";
@@ -94,6 +96,7 @@ import { ChannelPostPage } from "./ChannelPostPage";
 import { ChannelPostReplies, OutsideBadge } from "./ChannelPostReplies";
 import { FeedLinkDialog } from "./FeedLinkDialog";
 import { feedNameAtom } from "./feedListener";
+import { listenerPausedText, listenerWithoutFolderText } from "@weave/shared/feedListenerNotice";
 import { addressesFeedName } from "@weave/shared/feedAddress";
 import { parseFeedDestination, type FeedDestination } from "@weave/shared/feedLinkDestination";
 import {
@@ -638,18 +641,19 @@ function ChannelFeed({
             {guidance}
           </p>
         ) : null}
+        {soleEntry?.channel.listenerWithoutFolder === undefined ? null : (
+          <ListenerWithoutFolder
+            environmentId={soleEntry.environmentId}
+            threadId={ThreadId.make(soleEntry.channel.listenerWithoutFolder)}
+          />
+        )}
         {soleEntry?.channel.listenerPausedAfter === undefined ? null : (
           <div
             role="status"
             className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs text-warning-foreground"
           >
             <span className="min-w-40 flex-1">
-              The listening thread paused after {soleEntry.channel.listenerPausedAfter} messages
-              without you
-              {soleEntry.channel.listenerPausedAfter > MAX_LISTENER_MESSAGES
-                ? " in all its feeds"
-                : ""}
-              . New ones wait for it.
+              {listenerPausedText(soleEntry.channel.listenerPausedAfter)}
             </span>
             {access.get(soleEntry.environmentId)?.write ? (
               <Button
@@ -867,8 +871,10 @@ function PostList({
     })
     .toReversed();
   const senderThreads = visible.flatMap(({ sourceKey, post }) => {
-    const thread = channelSenderThread(post.author, byKey.get(sourceKey)!.environmentId);
-    return thread ? [thread] : [];
+    const { environmentId } = byKey.get(sourceKey)!;
+    const thread = channelSenderThread(post.author, environmentId);
+    const saved = reminderThread(post, environmentId);
+    return [thread, saved].filter((ref) => ref !== null);
   });
   const threadTitles = useThreadTitles(senderThreads);
   const taskTitles = useAtomValue(scheduledTaskTitlesByEnvironmentAtom);
@@ -905,6 +911,7 @@ function PostList({
   return visible.map(({ key, sourceKey, post }, index) => {
     const { environmentId, channel, machineLabel } = byKey.get(sourceKey)!;
     const sender = channelSender(post.author, environmentId, threadTitles, taskTitles, post);
+    const savedIn = reminderThread(post, environmentId);
     return (
       <div key={key} data-channel-post={post.id} data-channel-post-key={key} className="min-w-0">
         {days[index]?.label && days[index]?.key !== days[index - 1]?.key ? (
@@ -925,11 +932,50 @@ function PostList({
           senderKind={sender.kind}
           senderOutside={sender.outside}
           senderId={sender.id}
+          reminderThreadTitle={
+            savedIn ? (threadTitles.get(scopedThreadKey(savedIn)) ?? "its thread") : null
+          }
           snoozed={isChannelPostSnoozed(post, now)}
         />
       </div>
     );
   });
+}
+
+function reminderThread(post: ChannelPost, environmentId: EnvironmentId) {
+  return post.reminder && post.alert?.threadId
+    ? scopeThreadRef(environmentId, ThreadId.make(post.alert.threadId))
+    : null;
+}
+
+/** The message a due reminder is about: its thread and how it starts. Opens the thread there. */
+function SavedMessageLink({
+  environmentId,
+  threadId,
+  threadTitle,
+  reminder: { messageId, excerpt },
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  threadTitle: string;
+  reminder: NonNullable<ChannelPost["reminder"]>;
+}) {
+  const navigate = useNavigate();
+  return (
+    <button
+      type="button"
+      aria-label={`Open message in ${threadTitle}${excerpt ? `: ${excerpt}` : ""}`}
+      className="group/saved my-1 block w-full min-w-0 cursor-pointer rounded-sm text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      onClick={() => void navigate(messageRevealNavigation(environmentId, threadId, messageId))}
+    >
+      <span className="block truncate text-xs text-muted-foreground group-hover/saved:underline">
+        {threadTitle}
+      </span>
+      {excerpt ? (
+        <span className="line-clamp-2 text-foreground group-hover/saved:underline">{excerpt}</span>
+      ) : null}
+    </button>
+  );
 }
 
 function NewLine() {
@@ -1008,6 +1054,30 @@ function ChannelPostTarget({
   );
 }
 
+/** Says why messages wait when only the owner can help: the listening thread has no folder. */
+function ListenerWithoutFolder({
+  environmentId,
+  threadId,
+}: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+}) {
+  const openThread = useOpenThread();
+  const thread = scopeThreadRef(environmentId, threadId);
+  const title = useThreadShell(thread)?.title;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs text-warning-foreground"
+    >
+      <span className="min-w-40 flex-1">{listenerWithoutFolderText(title)}</span>
+      <Button size="sm-pill" variant="contrast-outline" onClick={() => openThread(thread)}>
+        Open thread
+      </Button>
+    </div>
+  );
+}
+
 // Takes channel fields rather than the entry, which each channel list update replaces.
 const PostMessage = memo(function PostMessage({
   environmentId,
@@ -1019,6 +1089,7 @@ const PostMessage = memo(function PostMessage({
   senderKind,
   senderOutside,
   senderId,
+  reminderThreadTitle,
   snoozed,
   canWrite,
   mutate,
@@ -1033,6 +1104,7 @@ const PostMessage = memo(function PostMessage({
   senderKind: ReturnType<typeof channelSender>["kind"];
   senderOutside: boolean;
   senderId: string | null;
+  reminderThreadTitle: string | null;
   snoozed: boolean;
 }) {
   const preview = channelMarkdownPreview(post.body);
@@ -1188,7 +1260,8 @@ const PostMessage = memo(function PostMessage({
               </Tooltip>
             ) : null}
             {machineLabel ? (
-              <span className="inline-flex min-w-0 items-center gap-1">
+              // Takes only what the sender leaves: who wrote matters more than where.
+              <span className="inline-flex max-w-max min-w-3 flex-1 items-center gap-1">
                 <MonitorIcon aria-hidden className="size-3 shrink-0" />
                 <span className="truncate">{machineLabel}</span>
               </span>
@@ -1363,33 +1436,13 @@ const PostMessage = memo(function PostMessage({
             ) : null}
           </div>
         ) : null}
-        {inlineAlertActions ? (
-          <div className="my-1 flex flex-wrap gap-1">
-            {needsAck ? (
-              <Button
-                size="sm-pill"
-                variant="contrast-outline"
-                onClick={() => void action({ type: "acknowledge" })}
-              >
-                <CheckIcon aria-hidden />
-                Acknowledge
-              </Button>
-            ) : null}
-            {snoozed || overrideAlert ? null : (
-              <Menu
-                onOpenChange={(open) => {
-                  if (open) refreshPresets();
-                }}
-              >
-                <MenuTrigger render={<Button size="sm-pill" variant="outline" />}>
-                  <ClockIcon aria-hidden />
-                  Snooze
-                  <ChevronDownIcon aria-hidden />
-                </MenuTrigger>
-                <MenuPopup>{snoozeItems}</MenuPopup>
-              </Menu>
-            )}
-          </div>
+        {post.reminder && thread && reminderThreadTitle !== null ? (
+          <SavedMessageLink
+            environmentId={environmentId}
+            threadId={ThreadId.make(thread)}
+            threadTitle={reminderThreadTitle}
+            reminder={post.reminder}
+          />
         ) : null}
         {post.page && !pageFailed ? (
           <ChannelPostPage
@@ -1448,6 +1501,34 @@ const PostMessage = memo(function PostMessage({
           </div>
         ) : post.link ? (
           <div className="text-xs text-muted-foreground">{post.linkLabel ?? post.link}</div>
+        ) : null}
+        {inlineAlertActions ? (
+          <div className="mt-1.5 mb-1 flex flex-wrap gap-1">
+            {needsAck ? (
+              <Button
+                size="sm-pill"
+                variant="contrast-outline"
+                onClick={() => void action({ type: "acknowledge" })}
+              >
+                <CheckIcon aria-hidden />
+                Acknowledge
+              </Button>
+            ) : null}
+            {snoozed || overrideAlert ? null : (
+              <Menu
+                onOpenChange={(open) => {
+                  if (open) refreshPresets();
+                }}
+              >
+                <MenuTrigger render={<Button size="sm-pill" variant="outline" />}>
+                  <ClockIcon aria-hidden className="hidden @min-[340px]/side-tool:block" />
+                  Snooze
+                  <ChevronDownIcon aria-hidden />
+                </MenuTrigger>
+                <MenuPopup>{snoozeItems}</MenuPopup>
+              </Menu>
+            )}
+          </div>
         ) : null}
         {needsAck && canWrite && !post.alert ? (
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-warning-foreground">

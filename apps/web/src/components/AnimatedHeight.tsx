@@ -36,8 +36,7 @@ export function AnimatedHeight({
     if (holdHeight) return;
     const element = contentRef.current;
     if (!element) return;
-    let firstFrameId: number | null = null;
-    let secondFrameId: number | null = null;
+    const frames: { first: number | null; second: number | null } = { first: null, second: null };
 
     const updateHeight = () => {
       const nextHeight = Math.ceil(element.scrollHeight || element.getBoundingClientRect().height);
@@ -50,23 +49,23 @@ export function AnimatedHeight({
       });
     };
     const cancelPendingFrames = () => {
-      if (firstFrameId !== null) {
-        window.cancelAnimationFrame(firstFrameId);
-        firstFrameId = null;
+      if (frames.first !== null) {
+        window.cancelAnimationFrame(frames.first);
+        frames.first = null;
       }
-      if (secondFrameId !== null) {
-        window.cancelAnimationFrame(secondFrameId);
-        secondFrameId = null;
+      if (frames.second !== null) {
+        window.cancelAnimationFrame(frames.second);
+        frames.second = null;
       }
     };
     const updateHeightAfterPaint = () => {
       cancelPendingFrames();
       updateHeight();
-      firstFrameId = window.requestAnimationFrame(() => {
-        firstFrameId = null;
+      frames.first = window.requestAnimationFrame(() => {
+        frames.first = null;
         updateHeight();
-        secondFrameId = window.requestAnimationFrame(() => {
-          secondFrameId = null;
+        frames.second = window.requestAnimationFrame(() => {
+          frames.second = null;
           updateHeight();
         });
       });

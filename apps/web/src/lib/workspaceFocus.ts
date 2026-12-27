@@ -312,6 +312,10 @@ export function createWorkspaceFocusController(doc: Document) {
             element.matches("[data-tile-content], [data-tile-group]"),
         );
     const label = lost.getAttribute("aria-label");
+    const lostContent = path.find(
+      (element): element is HTMLElement =>
+        element instanceof HTMLElement && element.matches("[data-tile-content]"),
+    );
     requestAnimationFrame(() => {
       if (
         doc.activeElement !== doc.body ||
@@ -321,8 +325,12 @@ export function createWorkspaceFocusController(doc: Document) {
         return;
       const usable = (element: HTMLElement) =>
         isWorkspaceElementVisible(element) && !element.matches(":disabled");
-      // A tile's area chooser sits in its group, beside the content that replaces it.
-      const group = tile?.dataset.tileGroup;
+      // A tile's area chooser sits in its group, beside the content that replaces it. A tab that
+      // opens over another, such as a diff over its chat, takes the focus the covered one had.
+      const group =
+        lostContent && !isWorkspaceElementVisible(lostContent)
+          ? lostContent.dataset.tileHoverId
+          : tile?.dataset.tileGroup;
       const visibleTile =
         group === undefined
           ? tile && isWorkspaceElementVisible(tile)

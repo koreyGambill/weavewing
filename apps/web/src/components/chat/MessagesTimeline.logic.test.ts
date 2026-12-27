@@ -2149,43 +2149,51 @@ describe("deriveMessagesTimelineRows", () => {
     ).toMatchObject({ label: "Worked for 3s" });
   });
 
-  it("uses latest-turn timings and the stopped label for an interrupted latest turn", () => {
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        {
-          id: "work-entry-1",
-          kind: "work",
-          createdAt: "2026-01-01T00:00:05Z",
-          entry: {
-            id: "work-1",
+  it.each([
+    ["interrupted", "user", "You stopped after 47s"],
+    ["cancelled", "restart", "Cut off by a restart after 47s"],
+    ["interrupted", "other", "Stopped after 47s"],
+  ] as const)(
+    "times an %s latest turn as a whole and says that the %s ended it",
+    (status, cutShortBy, label) => {
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: [
+          {
+            id: "work-entry-1",
+            kind: "work",
             createdAt: "2026-01-01T00:00:05Z",
-            runId: "turn-1" as never,
-            label: "Ran command",
-            tone: "tool" as const,
+            entry: {
+              id: "work-1",
+              createdAt: "2026-01-01T00:00:05Z",
+              runId: "turn-1" as never,
+              label: "Ran command",
+              tone: "tool" as const,
+            },
           },
+        ],
+        latestRun: {
+          runId: "turn-1" as never,
+          status,
+          cutShortBy,
+          startedAt: "2026-01-01T00:00:00Z",
+          completedAt: "2026-01-01T00:00:47Z",
         },
-      ],
-      latestRun: {
-        runId: "turn-1" as never,
-        status: "interrupted",
-        startedAt: "2026-01-01T00:00:00Z",
-        completedAt: "2026-01-01T00:00:47Z",
-      },
-      isWorking: false,
-      activeTurnStartedAt: null,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
 
-    expect(rows).toEqual([
-      expect.objectContaining({
-        kind: "turn-fold",
-        runId: "turn-1",
-        label: "You stopped after 47s",
-        expanded: false,
-      }),
-    ]);
-  });
+      expect(rows).toEqual([
+        expect.objectContaining({
+          kind: "turn-fold",
+          runId: "turn-1",
+          label,
+          expanded: false,
+        }),
+      ]);
+    },
+  );
 
   it.each(["steer", "promoted_queued_to_steer"] as const)(
     "keeps the duration header at the initiating prompt when %s arrives before output",

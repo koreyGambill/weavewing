@@ -228,11 +228,22 @@ const harness = Effect.fn("test.workspaceHarness")(function* (options?: {
             attached: message.attachments.length > 0 || (message.context?.records.length ?? 0) > 0,
           };
         }),
-      getThreadRecords: (id) =>
+      getRunOutlines: (id) =>
+        Effect.sync(() =>
+          (id === threadId ? threadRuns : [run()]).map((entry) => ({
+            ...entry,
+            completedAt: entry.completedAt === null ? null : DateTime.formatIso(entry.completedAt),
+          })),
+        ),
+      getThreadRecords: (id, _fields, filter) =>
         hooks.beforeRead(id).pipe(
           Effect.map(() => ({
             ...projection,
-            messages,
+            messages: messages.filter(
+              ({ createdAt }) =>
+                filter?.messagesSince === undefined ||
+                DateTime.formatIso(createdAt) >= filter.messagesSince,
+            ),
             turnItems,
             thread: {
               ...projection.thread,
@@ -1866,7 +1877,7 @@ it.effect("moves questions through their states with ids that are never reused",
         kind: "question",
         ref: "Q1",
         key: "Q1",
-        title: "Which database should the cache use for local…",
+        title: "Which database should the cache use for local development?",
         state: "open",
       },
       { kind: "question", ref: "Q2", key: "Q2", title: "Ship behind a flag?", state: "open" },
@@ -2003,6 +2014,24 @@ const threadRun = (
   contextHandoffId: null,
   ...extra,
 });
+
+it.effect("finds an answer when the clock was set back after the question", () =>
+  Effect.gen(function* () {
+    const h = yield* harness();
+    yield* TestClock.setTime(DateTime.toEpochMillis(at) + 3_600_000);
+    yield* h.service.questionAsk({ threadId, questions: [{ prompt: "Name of the flag?" }] });
+    const drafted = yield* h.service.questionDraft({
+      threadId,
+      answers: { Q1: { chosenOptionIds: [], notes: "cache-v2" } },
+    });
+    const revision = drafted.questions[0]!.answer!.draftRevision!;
+    h.messages.push(userMessage("m1", [answerRecord("Q1", revision, "", "cache-v2")]));
+    h.threadRuns.push(threadRun("r1", "m1", "queued"));
+    expect((yield* h.service.get({ threadId })).questions[0]).toMatchObject({
+      sentInMessageId: "m1",
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect("counts an answer a queued message carries as sent until its turn starts", () =>
   Effect.gen(function* () {

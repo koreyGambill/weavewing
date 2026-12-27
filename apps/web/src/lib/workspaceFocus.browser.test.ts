@@ -343,6 +343,25 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(browser));
   });
 
+  it("moves into a tab that covers the chat its opening control was in", async () => {
+    using fixture = setup();
+    const chat = fixture.append(
+      '<section data-tile-content="conversation" data-tile-hover-id="g1" tabindex="-1"></section>',
+    );
+    const composer = fixture.area("composer", 2, chat);
+    const diff = fixture.append(
+      '<section data-tile-content="diff" data-tile-hover-id="g1" tabindex="-1" hidden>Diff</section>',
+    );
+    const beside = fixture.append(
+      '<section data-tile-content="side-chat:1" data-tile-hover-id="g2" tabindex="-1"></section>',
+    );
+    fixture.area("composer", 3, beside);
+    composer.button.focus();
+    chat.hidden = true;
+    diff.hidden = false;
+    await vi.waitFor(() => expect(document.activeElement).toBe(diff));
+  });
+
   it("keeps focus on a control that remounts inside a file tile", async () => {
     using fixture = setup();
     fixture.area("composer", 2);

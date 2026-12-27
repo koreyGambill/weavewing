@@ -116,6 +116,32 @@ describe("resolveQueuedEditPayload", () => {
 });
 
 describe("beginQueuedRunEdit", () => {
+  it("resends the images of a message queued on the web, with and without a mark", () => {
+    const threadKey = "env-exit:queued-on-web";
+    const mark = "![shot.png](weave-context://v1/image/ctx-0)";
+    const original = {
+      ...edit([image("shot"), image("loose")]),
+      originalText: `Check ${mark} please`,
+      context: context(["shot"]),
+    };
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: original.runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, original, runs);
+    const key = queuedEditDraftKey(threadKey, original.runId);
+    setComposerDraftText(key, `Check ${mark} today`);
+    const draft = getComposerDraftSnapshot(key);
+    const payload = resolveQueuedEditPayload({
+      edit: getQueuedRunEdit(threadKey)!,
+      draftContext: draft.context,
+      draftAttachments: draft.attachments,
+      uploaded: [],
+    });
+    expect(draft.text).toBe(`Check ${mark} today`);
+    expect(payload.attachments.map((attachment) => attachment.id)).toEqual(["shot", "loose"]);
+    expect(payload.context?.records).toEqual([expect.objectContaining({ attachmentId: "shot" })]);
+  });
+
   it.each(["", "Ultrathink:\n"])(
     "opens attachment-only edits without the placeholder and treats them as untouched (%j)",
     (prefix) => {

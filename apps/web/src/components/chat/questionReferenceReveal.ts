@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
+import { bringChatForward } from "../../lib/sideChatPane";
 import { toastManager } from "../ui/toast";
 import { questionReferenceElementId } from "./questionReferences";
 
@@ -139,10 +140,15 @@ export function scrollQuestionReferenceIntoRow(
   const view = scroller.getBoundingClientRect();
   const rect = block.getBoundingClientRect();
   if (rect.top >= view.top && rect.bottom <= view.bottom) return;
-  void list.scrollToOffset({
-    offset: scroll + rect.top - view.top - topOffset,
-    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-  });
+  void list
+    .scrollToOffset({
+      offset: scroll + rect.top - view.top - topOffset,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    })
+    .then(() => {
+      const key = block.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
+      if (key) list.anchorVisibleContent({ key });
+    });
 }
 
 /**
@@ -192,6 +198,7 @@ export function revealItemReference(
       description: "Select Load earlier at the top of the chat, then try again.",
     });
   };
+  bringChatForward(threadRef);
   const current = listeners.get(threadKey);
   if (current === undefined || current.size === 0) {
     pending.set(threadKey, { target, notFound });

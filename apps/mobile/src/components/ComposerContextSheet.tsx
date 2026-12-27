@@ -7,7 +7,7 @@ import {
   sentReferenceQuestionId,
   type SentContextBlock,
 } from "@weave/shared/sentContext";
-import type { ReactNode } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import type {
   ArtifactAnswerContextRecord,
   ComposerContextRecord,
@@ -56,6 +56,15 @@ function ContextSource(props: { source: ElementContextSource | null }) {
       code
     />
   );
+}
+
+/**
+ * Keeps the source it opened with. The viewer takes a new source object for the same file as another
+ * tap, so one made on every render would open the file again while it closes.
+ */
+function OpenedFilePreview(props: ComponentProps<typeof FilePreviewModal>) {
+  const [source] = useState(props.source);
+  return <FilePreviewModal {...props} source={source} />;
 }
 
 export function ComposerContextSheet(props: {
@@ -184,7 +193,8 @@ export function ComposerContextSheet(props: {
           : remoteSource;
       if (source) {
         return (
-          <FilePreviewModal
+          <OpenedFilePreview
+            key={record.contextId}
             source={{
               kind: record.kind === "image" || previewKind === "image" ? "image" : "pdf",
               name: record.name,

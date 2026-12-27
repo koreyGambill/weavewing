@@ -142,7 +142,7 @@ import { attachmentOwnerSegments, threadSegmentOfAttachmentId } from "@weave/sha
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
 import { threadHasHeldQueuedRun, threadWorkInFlight } from "./threadWork.ts";
-import { userStopTime } from "./userStopTime.ts";
+import { userHelperStopTime, userStopTime } from "./userStopTime.ts";
 import {
   isFoldableWorkItem,
   isThreadHistoryUserTurn,
@@ -416,6 +416,12 @@ export interface ProjectionRuntimeResponseContext {
 /** What the item says that Weavewing writes while it prepares a run's checkout. */
 export const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
+/** What tells where a message went and which run ended last, without decoding whole runs. */
+export type ProjectionRunOutline = Pick<
+  OrchestrationV2Run,
+  "id" | "ordinal" | "status" | "userMessageId" | "inputMessageIds" | "mergedIntoRunId"
+> & { readonly completedAt: string | null };
+
 export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
@@ -426,6 +432,8 @@ export interface ProjectionRecordFilter {
   readonly monitorNotificationsOnly?: boolean;
   /** Leaves out messages without composer context, which most have none of. */
   readonly messagesWithContextOnly?: true;
+  /** Leaves out messages created before this ISO time, without reading them. */
+  readonly messagesSince?: string;
   readonly turnItemRunId?: RunId;
   readonly messageIds?: ReadonlyArray<MessageId>;
   readonly messageRunIds?: ReadonlyArray<RunId>;
@@ -713,6 +721,10 @@ export interface ProjectionStoreV2Shape {
       | { readonly kind: "explicit" }
     ),
   ) => Effect.Effect<string | undefined, ProjectionStoreV2Error>;
+  /** Every run of a thread in order; empty for a thread that does not exist. */
+  readonly getRunOutlines: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ProjectionRunOutline>, ProjectionStoreV2Error>;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
@@ -1116,10 +1128,12 @@ function upsertProviderTurn(
   const { tokenUsage: _reported, ...rest } = next;
   const current = turns.find((turn) => turn.id === next.id);
   const tokenUsage = mergeProviderTurnTokenUsage(current?.tokenUsage, next.tokenUsage);
+  const contextUsageAtEnd = next.contextUsageAtEnd ?? current?.contextUsageAtEnd;
   const contextBreakdown = next.contextBreakdown ?? current?.contextBreakdown;
   return upsertById(turns, {
     ...rest,
     ...(tokenUsage === undefined ? {} : { tokenUsage }),
+    ...(contextUsageAtEnd === undefined ? {} : { contextUsageAtEnd }),
     ...(contextBreakdown === undefined ? {} : { contextBreakdown }),
   });
 }
@@ -1460,6 +1474,7 @@ type ShellThreadRow = {
   readonly cache_compacted: number;
   readonly latest_run_reply_text: string | null;
   readonly latest_run_stop_requested: string | null;
+  readonly latest_run_helpers_stopped: string | null;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -1656,6 +1671,7 @@ const decodeWaitingItems = Schema.decodeUnknownEffect(
 const decodeRunPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema),
 );
+const decodeMessageIds = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(MessageId)));
 const decodeRunAttemptPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunAttemptJsonSchema),
 );
@@ -2160,14 +2176,25 @@ export function threadShellFromProjection(
       ? latestRun
       : latestExecutedRun(runs.filter((run) => run.startedAt !== null)));
   const cacheOutcome = cacheOutcomeFromProjection(projection, cacheRun);
-  const userStop = projection.turnItems.find(
+  const stopItem = projection.turnItems.find(
     (item) =>
       item.runId === latestRun?.id &&
       item.type === "run_interrupt_request" &&
-      item.byUserAt !== undefined &&
-      (latestRun.completedAt === null ||
-        DateTime.toEpochMillis(item.byUserAt) <= DateTime.toEpochMillis(latestRun.completedAt)),
+      item.byUserAt !== undefined,
   );
+  const userStoppedAt = stopItem?.type === "run_interrupt_request" ? stopItem.byUserAt : undefined;
+  const stopCameLater =
+    userStoppedAt !== undefined &&
+    latestRun?.completedAt != null &&
+    DateTime.isGreaterThan(userStoppedAt, latestRun.completedAt);
+  const stopCutHelpers =
+    stopCameLater &&
+    projection.subagents.some(
+      ({ status, completedAt }) =>
+        (status === "interrupted" || status === "cancelled") &&
+        completedAt !== null &&
+        DateTime.isGreaterThanOrEqualTo(completedAt, userStoppedAt),
+    );
   const activityRun =
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
@@ -2315,9 +2342,10 @@ export function threadShellFromProjection(
       projection.turnItems.some(
         (item) => item.runId === latestRun.id && item.type === "run_interrupt_request",
       ),
-    ...(userStop?.type === "run_interrupt_request" && userStop.byUserAt
-      ? { latestRunStoppedByUserAt: userStop.byUserAt }
+    ...(userStoppedAt !== undefined && !stopCameLater
+      ? { latestRunStoppedByUserAt: userStoppedAt }
       : {}),
+    ...(stopCutHelpers ? { latestRunHelpersStoppedByUserAt: userStoppedAt } : {}),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
@@ -2484,6 +2512,7 @@ type ShellThreadState = {
   readonly latestRunReactionOnly: boolean;
   readonly latestRunStopRequested: boolean;
   readonly latestRunStoppedByUserAt: DateTime.Utc | undefined;
+  readonly latestRunHelpersStoppedByUserAt: DateTime.Utc | undefined;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -2693,6 +2722,9 @@ function shellFromState(input: {
     ...(input.state.latestRunStoppedByUserAt === undefined
       ? {}
       : { latestRunStoppedByUserAt: input.state.latestRunStoppedByUserAt }),
+    ...(input.state.latestRunHelpersStoppedByUserAt === undefined
+      ? {}
+      : { latestRunHelpersStoppedByUserAt: input.state.latestRunHelpersStoppedByUserAt }),
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -4970,6 +5002,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.messagesWithContextOnly === true ? sql`AND json_type(payload_json, '$.context') = 'object'` : sql``}
+                  ${filter?.messagesSince === undefined ? sql`` : sql`AND created_at >= ${filter.messagesSince}`}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
                 ORDER BY created_at ASC, message_id ASC
               `
@@ -8099,6 +8132,43 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getRunOutlines: ProjectionStoreV2Shape["getRunOutlines"] = Effect.fn(
+      "ProjectionStore.getRunOutlines",
+    )(
+      function* (threadId) {
+        // Read as columns: decoding each run's whole record took most of the time.
+        const rows = yield* sql<{
+          readonly id: RunId;
+          readonly ordinal: number;
+          readonly status: OrchestrationV2Run["status"];
+          readonly completedAt: string | null;
+          readonly userMessageId: MessageId;
+          readonly inputMessageIds: string | null;
+          readonly mergedIntoRunId: RunId | null;
+        }>`
+          SELECT run_id AS id, ordinal, status, completed_at AS completedAt,
+            json_extract(payload_json, '$.userMessageId') AS userMessageId,
+            json_extract(payload_json, '$.inputMessageIds') AS inputMessageIds,
+            json_extract(payload_json, '$.mergedIntoRunId') AS mergedIntoRunId
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId}
+          ORDER BY ordinal ASC
+        `;
+        const outlines: Array<ProjectionRunOutline> = [];
+        for (const { inputMessageIds, mergedIntoRunId, ...run } of rows) {
+          outlines.push({
+            ...run,
+            ...(inputMessageIds === null
+              ? {}
+              : { inputMessageIds: yield* decodeMessageIds(inputMessageIds) }),
+            ...(mergedIntoRunId === null ? {} : { mergedIntoRunId }),
+          });
+        }
+        return outlines;
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getRunProviderRecords: ProjectionStoreV2Shape["getRunProviderRecords"] = Effect.fn(
       "ProjectionStore.getRunProviderRecords",
     )(
@@ -9572,6 +9642,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 LIMIT 1
               ) END AS latest_run_reply_text,
               ${userStopTime(sql, "presented")} AS latest_run_stop_requested,
+              ${userHelperStopTime(sql, "presented")} AS latest_run_helpers_stopped,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
@@ -10528,6 +10599,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             row.latest_run_stop_requested && latestRunId === row.latest_run_id
               ? DateTime.makeUnsafe(row.latest_run_stop_requested)
               : undefined,
+          latestRunHelpersStoppedByUserAt:
+            row.latest_run_helpers_stopped !== null && latestRunId === row.latest_run_id
+              ? DateTime.makeUnsafe(row.latest_run_helpers_stopped)
+              : undefined,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           ...threadWaitState({
@@ -11406,6 +11481,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRewindOrdinal: readOnReader(getForkSourceRewindOrdinal),
       getSideChatRefresh: readOnReader(getSideChatRefresh),
+      getRunOutlines: readOnReader(getRunOutlines),
       getThreadRecords: (threadId, fields, filter) =>
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       getThreadComments: readOnReader(getThreadComments),
