@@ -201,6 +201,7 @@ import {
 } from "../../state/threads";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { ThreadFindBar } from "./ThreadFindBar";
+import { useThreadFindOpen } from "./threadFind";
 import { threadStreamHaptics } from "./threadStreamHaptics";
 import { composerPlaceholder } from "./composerSendPresentation";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -622,6 +623,7 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const findOpen = useThreadFindOpen(selectedThreadKey);
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -2151,7 +2153,7 @@ function ThreadDetailBody(
                           ? { count: browserTabs.tabs.length, onPress: () => openBrowserPreview() }
                           : null
                       }
-                      showScrollToEnd={showScrollToEndButton}
+                      showScrollToEnd={showScrollToEndButton && !findOpen}
                       onScrollToEnd={handleScrollToEnd}
                       onNextPrompt={previousPrompt.hasNext ? previousPrompt.goToNext : null}
                       previousPrompt={
