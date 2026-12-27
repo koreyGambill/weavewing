@@ -3185,6 +3185,7 @@ const queueCompletionWakeBesideRunningSibling = (key: string) =>
     const origin = seeded.runs.find((run) => run.id === originRunId)!;
     const sibling = seeded.subagents.find((task) => task.id !== incomingTaskId)!;
     // The coordinator finished its spawning turn but is busy with another run, so the wake queues.
+    const beforeWake = yield* sink.latestSequence();
     yield* sink.write({
       events: [
         {
@@ -3201,24 +3202,15 @@ const queueCompletionWakeBesideRunningSibling = (key: string) =>
       ],
     });
     const delivery = origin.delegatedCompletion!.delivery!;
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      createdBy: "agent",
-      creationSource: "server",
-      origin: { kind: "system", event: "delegated completion" },
-      commandId: CommandId.make(`${key}-wake`),
-      threadId,
-      messageId: delivery.messageId,
-      text: "Delegated task completed",
-      attachments: [],
-      modelSelection,
-      dispatchMode: { type: "queue_after_active" },
-      delegatedCompletion: {
-        parentRunId: originRunId,
-        generation: delivery.generation,
-        taskIds: delivery.taskIds,
-      },
-    });
+    // The server sends the wake itself once that turn has ended.
+    yield* sink.stream({ afterSequence: beforeWake, eventType: "run.created" }).pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "run.created" && event.payload.userMessageId === delivery.messageId,
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+    );
     const wake = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
       (run) => run.userMessageId === delivery.messageId,
     )!;
