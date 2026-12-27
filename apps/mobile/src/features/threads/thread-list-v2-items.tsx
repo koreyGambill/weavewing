@@ -1261,17 +1261,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         presets: props.snoozePresets,
       });
       if (snoozeSelection._tag === "selected") {
-        const until = snoozeSelection.preset.snoozedUntil;
-        const when = new Date(until).toLocaleString(undefined, {
-          dateStyle: "medium",
-          timeStyle: "short",
-        });
-        Dialog.confirm({
-          title: "Snooze this chat?",
-          message: `This chat moves to Snoozed and comes back on ${when}.`,
-          confirmText: "Snooze",
-          onConfirm: () => handleSnooze(until),
-        });
+        handleSnooze(snoozeSelection.preset.snoozedUntil);
       } else if (snoozeSelection._tag === "expired") {
         Dialog.alert(
           "Could not snooze thread",
