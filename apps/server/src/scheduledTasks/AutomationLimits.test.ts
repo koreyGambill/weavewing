@@ -1003,3 +1003,78 @@ it.effect("counts equal requests apart while a turn runs, and repeated reports o
     }).pipe(Effect.provide(AutomationLimits.layer.pipe(Layer.provide(threads))));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("keeps a run under its automation when a person's message restarts its turn", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    /** What a restart by a message sent into the running turn leaves of the run. */
+    const restartTurn = Effect.fnUntraced(function* (runId: string, threadId: string) {
+      const message = `message:${runId}:into`;
+      yield* insertMessage(sql, message, threadId, { createdBy: "user" });
+      yield* sql`UPDATE orchestration_v2_projection_messages
+        SET run_id = ${runId}, created_at = '2026-11-14T00:05:00.000Z' WHERE message_id = ${message}`;
+      yield* sql`UPDATE orchestration_v2_projection_messages SET run_id = ${runId}
+        WHERE message_id = ${`message:${runId}`}`;
+      yield* sql`UPDATE orchestration_v2_projection_runs
+        SET payload_json = json_set(payload_json, '$.userMessageId', ${message})
+        WHERE run_id = ${runId}`;
+      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+        attempt_id: `attempt:${runId}:2`,
+        thread_id: threadId,
+        run_id: runId,
+        attempt_ordinal: 2,
+        root_node_id: "node:restarted",
+        provider: "claudeAgent",
+        provider_thread_id: "session:restarted",
+        status: "running",
+        payload_json: '{"reason":"steering_restart"}',
+      })}`;
+    });
+    const under = (id: string) =>
+      AutomationLimits.automationForThread(ThreadId.make(id)).pipe(
+        Effect.map((scope) =>
+          scope === null ? null : [String(scope.taskId), String(scope.runId)],
+        ),
+      );
+    const followUp = { createdBy: "agent", senderThreadId: "thread:bound" };
+
+    // In a person's thread the run keeps its limit, and so does its delegated thread.
+    yield* restartTurn("orun:bound", "thread:bound");
+    assert.deepEqual(yield* under("thread:bound"), ["task:bound", "orun:bound"]);
+    assert.deepEqual(yield* under("thread:child"), ["task:bound", "orun:bound"]);
+    // So does a turn the agent sent itself.
+    yield* insertRun(sql, {
+      id: "orun:follow-up",
+      threadId: "thread:bound",
+      ordinal: 2,
+      message: followUp,
+    });
+    yield* restartTurn("orun:follow-up", "thread:bound");
+    assert.deepEqual(yield* under("thread:bound"), ["task:bound", "orun:bound"]);
+
+    // In an automation's own thread it gets no fresh budget.
+    yield* insertRun(sql, {
+      id: "orun:owned-task",
+      threadId: launched,
+      message: { createdBy: "agent", scheduledTaskId: "task:launching" },
+    });
+    yield* insertRun(sql, {
+      id: "orun:owned-follow-up",
+      threadId: launched,
+      ordinal: 2,
+      message: followUp,
+    });
+    yield* restartTurn("orun:owned-follow-up", launched);
+    assert.deepEqual(yield* under(launched), ["task:launching", "orun:owned-task"]);
+
+    // A new run a person starts is their own.
+    yield* insertRun(sql, {
+      id: "orun:person",
+      threadId: "thread:bound",
+      ordinal: 3,
+      message: { createdBy: "user" },
+    });
+    assert.isNull(yield* under("thread:bound"));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
