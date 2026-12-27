@@ -487,6 +487,12 @@ const storedSpend = Effect.fn("AutomationLimits.storedSpend")(function* (
   return spends as ReadonlyMap<string, TurnSpend>;
 });
 
+const count = (tokens: number) => tokens.toLocaleString("en-US");
+
+/** Names what the limit counted, because the run's own figures leave some of it out. */
+const limitReached = (limit: string, counted: string) =>
+  `Stopped at its limit of ${limit}: ${counted} counted, including helpers and work before a restart.`;
+
 const SCHEDULING_REFUSED =
   "An agent in a limited automation can't create tasks, change limits or run tasks now. Ask the user to do it in Settings → Automations.";
 
@@ -830,13 +836,17 @@ export const layer = Layer.effect(
         return yield* stopRun(
           scope,
           key,
-          `Stopped at the ${budget.maxTokens.toLocaleString("en-US")} token run budget.`,
+          limitReached(`${count(budget.maxTokens)} tokens`, count(tokens)),
         );
       }
       if (budget.maxCostUsd === undefined) return;
       const cost = yield* price(parts.flatMap((part) => part.records));
       if (cost !== null && cost > budget.maxCostUsd) {
-        yield* stopRun(scope, key, `Stopped at the $${budget.maxCostUsd.toFixed(2)} run budget.`);
+        yield* stopRun(
+          scope,
+          key,
+          limitReached(`$${budget.maxCostUsd.toFixed(2)}`, `about $${cost.toFixed(3)}`),
+        );
       }
     });
 
