@@ -63,6 +63,7 @@ vi.mock("./VisualQuestionOptions", () => ({
   VisualQuestionOptions: () => null,
   VisualGridOptions: () => null,
 }));
+vi.mock("../CustomSnoozeSheet", () => ({ CustomSnoozeSheet: () => null }));
 vi.mock("../PendingUserInputCard", () => ({ QuestionText: () => null }));
 vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 vi.mock("../../../state/thread-questions", () => ({
