@@ -73,6 +73,7 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
+import { pastedFileInsertion } from "../../state/use-composer-attachment-actions";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
@@ -1292,10 +1293,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
                     const canAttach =
                       maxBytes !== null &&
-                      countComposerDraftAttachmentsAfterSelection(composerDraftKey, {
-                        text: paste.value,
-                        ...paste.selection,
-                      }) < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+                      countComposerDraftAttachmentsAfterSelection(
+                        composerDraftKey,
+                        pastedFileInsertion(paste),
+                      ) < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
                       new TextEncoder().encode(paste.text).byteLength <= maxBytes;
                     if (
                       pastedTextDisposition({
