@@ -10,6 +10,30 @@ import { openThreadQuestions } from "./openThreadQuestions";
 import { onAnswersSent } from "./sentAnswers";
 
 /**
+ * Says that a message was refused because another one, often from the user's other window, already
+ * carries these answers. `restLeft` when the message held more, which is still to be sent.
+ */
+export function noticeAnswersAlreadySent(
+  thread: ScopedThreadRef,
+  questionIds: ReadonlyArray<string>,
+  restLeft: boolean,
+) {
+  const shell = readThreadShell(thread);
+  const refs = questionIds.map(
+    (id) =>
+      shell?.waiting?.find((entry) => entry.kind === "question" && entry.key === id)?.ref ?? id,
+  );
+  toastManager.add(
+    stackedThreadToast({
+      type: restLeft ? "warning" : "info",
+      title: `${refs.join(", ")} already ${refs.length === 1 ? "has its answer" : "have their answers"}`,
+      description: `${shell?.title ?? "Its thread"}: ${refs.length === 1 ? "it" : "they"} went out with another message, maybe from another window.${restLeft ? " The rest of your message was not sent. It is still here for you to send." : ""}`,
+      ...(restLeft ? { timeout: 0 } : {}),
+    }),
+  );
+}
+
+/**
  * Says that a message with answers did not go out, wherever the user is by now: the panel has
  * opened the next question by then, often in another thread. It stays until the user closes it or
  * sends one of the answers, and leads back to the first.

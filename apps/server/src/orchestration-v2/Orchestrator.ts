@@ -280,6 +280,12 @@ import { isOverrideSteer } from "./overrideSteer.ts";
 import { threadHasUnfinishedWork, threadUnchangedSince } from "./threadWork.ts";
 import type * as ProviderAdapter from "@weave/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  answersAlreadySent,
+  answersQuestions,
+  runsOfMessages,
+  runsWithProviderTurn,
+} from "../threadWorkspace/questionDelivery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -379,6 +385,17 @@ export class OrchestratorGoalLookClosedError extends Schema.TaggedError<Orchestr
 ) {
   override get message(): string {
     return "This thread takes one look at a finished goal and takes no messages. Write on the goal instead.";
+  }
+}
+
+/** Another message already carries these answers, often from the same user's other window. */
+export class OrchestratorAnswersAlreadySentError extends Schema.TaggedError<OrchestratorAnswersAlreadySentError>()(
+  "OrchestratorAnswersAlreadySentError",
+  { commandId: CommandId, threadId: ThreadId, questionIds: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    const ids = this.questionIds.join(", ");
+    return `${ids} already ${this.questionIds.length === 1 ? "has its answer" : "have their answers"} from another message, so this one was not sent.`;
   }
 }
 
@@ -580,6 +597,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
   OrchestratorGoalLookClosedError,
+  OrchestratorAnswersAlreadySentError,
   OrchestratorIdleCheckinSkippedError,
   OrchestratorAdvisorySkippedError,
   OrchestratorThreadBusyError,
@@ -9066,6 +9084,46 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     return thread;
+  });
+
+  /**
+   * Two windows can hold the same answer in their message boxes, and each checks only its own copy
+   * of the thread. Here, where messages are accepted one by one, the second is refused.
+   */
+  const refuseSentAnswers = Effect.fn("Orchestrator.refuseSentAnswers")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+  ) {
+    if (command.createdBy !== "user" || command.origin.kind !== "user") return;
+    if (!answersQuestions(command)) return;
+    const { threadId } = command;
+    const message = { id: command.messageId, context: command.context };
+    const questionIds = yield* Effect.gen(function* () {
+      const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["user"],
+        messagesWithContextOnly: true,
+      });
+      const runs = yield* projectionStore.getRunOutlines(threadId);
+      const { attempts } = yield* projectionStore.getThreadRecords(threadId, ["attempts"], {
+        attemptRunIds: runsOfMessages(messages.filter(answersQuestions), runs),
+      });
+      const { providerTurns } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["providerTurns"],
+        { providerTurnAttemptIds: attempts.map((attempt) => attempt.id) },
+      );
+      return answersAlreadySent(
+        message,
+        messages,
+        runs,
+        runsWithProviderTurn(attempts, providerTurns),
+      );
+    }).pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    if (questionIds.length > 0)
+      return yield* new OrchestratorAnswersAlreadySentError({
+        commandId: command.commandId,
+        threadId,
+        questionIds,
+      });
   });
 
   /** The run a runtime mode change restarts: any run already committed to running, even before its first provider-turn event. */
@@ -19553,6 +19611,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (command.onlyWhenIdle) yield* assertThreadIdle(command);
         if (command.onlyIfOpen) yield* assertOpen(command);
         yield* refuseNativeSubagentMessage(command);
+        yield* refuseSentAnswers(command);
         const dispatched = yield* applyRuntimeModeToMessage(command, events, effects);
         cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
@@ -20018,10 +20077,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes the user can change; a recorded rejection would block the retry.
+          // Refusals depend on what the user can change, such as a mode or a queued message; a
+          // recorded rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorApprovalWaitingError" ||
+            cause._tag === "OrchestratorAnswersAlreadySentError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorIdleCheckinSkippedError" ||
             cause._tag === "OrchestratorAdvisorySkippedError" ||

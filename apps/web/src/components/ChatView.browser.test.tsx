@@ -1897,6 +1897,39 @@ it("says once that an answer sent alone was refused, while a new draft stands in
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("My next thought");
 });
 
+it("drops an answer that another window has sent, and keeps the text written beside it", async () => {
+  using answering = await answerChipScene("thread-answer-other-window");
+  const { scene, router, chip } = answering;
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(chip).toBeVisible();
+  scene.holdMessage = true;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(true),
+  );
+  await act(() => rejectPendingCommand("Q1 has its answer.", { answersAlreadySent: ["Q1"] }));
+
+  const notice = page.getByRole("dialog").filter({ hasText: "Q1 already has its answer" });
+  await expect.element(notice.getByText(/The rest of your message was not sent/)).toBeVisible();
+  expect(page.getByText("Your answer to Q1 was not sent").query()).toBeNull();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Here is my answer");
+  await expect.element(chip).not.toBeInTheDocument();
+
+  // What is left goes out as a message of its own, without the answer.
+  scene.holdMessage = false;
+  await userEvent.click(page.getByRole("button", { name: "Submit message" }));
+  const sent = () =>
+    dispatchedCommands().flatMap((command) =>
+      command.type === "message.dispatch" ? [command] : [],
+    );
+  await vi.waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()[1]!.text.trim()).toBe("Here is my answer");
+  expect(sent()[1]!.context?.records ?? []).toEqual([]);
+});
+
 it("says that an answer stayed when its thread was left before it could go out", async () => {
   using answering = await answerChipScene("thread-answer-left", "open", "answer", [
     threadWithHistory("thread-gone-to", 1),

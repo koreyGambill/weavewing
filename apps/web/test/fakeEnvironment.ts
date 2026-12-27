@@ -876,7 +876,10 @@ export async function acknowledgePendingCommand(): Promise<void> {
   await Effect.runPromise(Deferred.succeed(pending.reply, { sequence: sequence + 1 }));
 }
 
-export async function rejectPendingCommand(message: string): Promise<void> {
+export async function rejectPendingCommand(
+  message: string,
+  details: { readonly answersAlreadySent?: ReadonlyArray<string> } = {},
+): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");
   await Effect.runPromise(
@@ -886,6 +889,7 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         commandId: pending.command.commandId,
         commandType: pending.command.type,
         message,
+        ...details,
       }),
     ),
   );

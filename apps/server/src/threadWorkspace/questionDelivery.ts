@@ -2,6 +2,7 @@ import {
   THREAD_QUESTION_COMMENTS_ARTIFACT_ID,
   THREAD_QUESTIONS_ARTIFACT_ID,
   threadQuestionAnswerable,
+  type ArtifactAnswerContextRecord,
   type ComposerContextRecord,
   type MessageId,
   type OrchestrationMessageContext,
@@ -171,6 +172,50 @@ export function questionDeliveries(
     }
   }
   return deliveries;
+}
+
+const questionAnswers = (message: Pick<Message, "context">) =>
+  (message.context?.records ?? []).filter(
+    (record): record is ArtifactAnswerContextRecord =>
+      record.kind === "artifact-answer" &&
+      "artifactId" in record &&
+      record.artifactId === THREAD_QUESTIONS_ARTIFACT_ID,
+  );
+
+/** Whether a message answers any question with a saved draft. */
+export const answersQuestions = (message: Pick<Message, "context">) =>
+  questionAnswers(message).length > 0;
+
+/**
+ * The questions whose very answer in `message`, by draft revision and content, another of the
+ * thread's user messages already carries to the agent. A change or a reopened question has a new
+ * revision. A message that was cancelled, taken back or never started holds back no answer.
+ */
+export function answersAlreadySent(
+  message: Pick<Message, "id" | "context">,
+  messages: ReadonlyArray<Message>,
+  runs: ReadonlyArray<Run>,
+  accepted: ReadonlySet<RunId>,
+): ReadonlyArray<string> {
+  const kept = runs.filter((run) => run.status !== "rolled_back");
+  return questionAnswers(message)
+    .filter((answer) =>
+      messages.some(
+        (sent) =>
+          sent.id !== message.id &&
+          sent.role === "user" &&
+          sent.createdBy === "user" &&
+          questionAnswers(sent).some(
+            (other) =>
+              other.questionId === answer.questionId &&
+              other.answerRevision === answer.answerRevision &&
+              other.choice === answer.choice &&
+              other.note === answer.note,
+          ) &&
+          messageReach(sent, kept, accepted) !== "none",
+      ),
+    )
+    .map((answer) => answer.questionId);
 }
 
 /** A comment the user sent on a waiting question; `clearNote` once its turn took the note. */
