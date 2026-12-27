@@ -16,6 +16,7 @@ import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@wea
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage } from "@weave/client-runtime/errors";
 import type { EnvironmentThread, ThreadStructure } from "@weave/client-runtime/state/shell";
+import { ACTIVE_RUN_STATUSES } from "@weave/client-runtime/state/thread-workflows";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -1016,6 +1017,26 @@ export function deriveCommittedServerUserMessageIds(
       row.item.type === "user_message" ? [row.item.messageId] : [],
     ),
   );
+}
+
+/**
+ * The messages whose optimistic row can go. The server announces a message one event before its row,
+ * so a message of an active run waits for that row. A queued message has none until it starts and
+ * shows in the queue, and a cancelled one never gets one.
+ */
+export function deriveAcknowledgedServerUserMessageIds(
+  committedIds: ReadonlySet<ChatMessage["id"]>,
+  projection: Pick<ThreadStructure, "messages" | "runs"> | null,
+): ReadonlySet<ChatMessage["id"]> {
+  if (projection === null) return committedIds;
+  const rowPendingRunIds = new Set<RunId | null>(
+    projection.runs.flatMap(({ id, status }) => (ACTIVE_RUN_STATUSES.has(status) ? [id] : [])),
+  );
+  const ids = new Set(committedIds);
+  for (const message of projection.messages) {
+    if (message.role === "user" && !rowPendingRunIds.has(message.runId)) ids.add(message.id);
+  }
+  return ids;
 }
 
 /**

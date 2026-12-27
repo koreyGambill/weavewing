@@ -2231,6 +2231,77 @@ it("follows an answer that outgrows the view right after the message was sent", 
   await grow(80);
 });
 
+it("keeps a sent message in every frame until its answer starts", async () => {
+  const thread = threadWithHistory("stays", 6);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  await using _app = await openTimelineAtEnd([thread]);
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Next question");
+  // Every frame from the first that shows the message in the chat.
+  const tops: Array<number | null> = [];
+  let recording = true;
+  using _recorder = { [Symbol.dispose]: () => void (recording = false) };
+  const record = () => {
+    if (!recording) return;
+    const shown = [...document.querySelectorAll("[data-timeline-row-id]")].findLast((row) =>
+      row.textContent?.includes("Next question"),
+    );
+    if (shown) tops.push(Math.round(shown.getBoundingClientRect().top));
+    else if (tops.length > 0) tops.push(null);
+    // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records where each frame shows the message; the test waits on the record
+    requestAnimationFrame(record);
+  };
+  // oxlint-disable-next-line weave/no-frame-waits-in-browser-tests -- records where each frame shows the message; the test waits on the record
+  requestAnimationFrame(record);
+  const recordMore = async () => {
+    const enough = tops.length + 8;
+    await vi.waitFor(() => expect(tops.length).toBeGreaterThan(enough));
+  };
+  await userEvent.keyboard("{Enter}");
+  const sent = await vi.waitFor(() => {
+    const command = dispatchedCommands().find(({ type }) => type === "message.dispatch");
+    if (command?.type !== "message.dispatch") throw new Error("No message was sent");
+    return command.messageId;
+  });
+  await expect.element(page.getByText("Next question", { exact: true })).toBeInViewport();
+  await recordMore();
+  // The server writes the run, the message and its row one after another, each its own event.
+  const run = runningRun(thread.id, `${thread.id}-new`, 7, sent);
+  await act(() =>
+    emitThreadEvent(thread.id, { type: "run.created", payload: { ...run, status: "starting" } }),
+  );
+  await recordMore();
+  const row = userItem(thread.id, run.id, sent, 99, "Next question");
+  await act(() =>
+    emitThreadEvent(thread.id, {
+      type: "message.updated",
+      payload: {
+        id: sent,
+        threadId: thread.id,
+        runId: run.id,
+        nodeId: null,
+        role: "user",
+        text: "Next question",
+        attachments: [],
+        streaming: false,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: run.requestedAt,
+        updatedAt: run.requestedAt,
+      },
+    }),
+  );
+  await recordMore();
+  await act(() => emitThreadEvent(thread.id, { type: "turn-item.updated", payload: row }));
+  await recordMore();
+  expect(tops).not.toContain(null);
+  // Following the end only ever moves it up.
+  expect(tops).toEqual(tops.toSorted((a, b) => b! - a!));
+  await expect
+    .poll(() => page.getByText("Next question", { exact: true }).elements().length)
+    .toBe(1);
+});
+
 it("opening a comment at the end still follows the next answer", async () => {
   const thread = threadWithHistory("marker", 6);
   using _environment = installFakeEnvironment([thread], { comments: true });
