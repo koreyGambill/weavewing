@@ -2,6 +2,7 @@ import { getResolvedOrResolveTheme, registerCustomTheme, type DiffsTheme } from 
 
 /** pierre-light with every syntax color darkened until it reads on every light code surface. */
 export const READABLE_LIGHT_THEME_NAME = "weave-light";
+export const READABLE_DARK_THEME_NAME = "weave-dark";
 
 const MIN_CONTRAST = 4.5;
 // The darkest light code surface is a changed word on a deleted line (#f8d3d4, luminance
@@ -71,6 +72,30 @@ registerCustomTheme(
     const base = await getResolvedOrResolveTheme("pierre-light", "highlights");
     if (!base.zed) throw new Error("pierre-light has no Highlights palette");
     return withReadableSyntax(base.zed);
+  },
+  "zed",
+);
+
+const DARK_SYNTAX_OVERRIDES: Readonly<Record<string, string>> = {
+  comment: "#b7b7b7",
+  "comment.doc": "#b7b7b7",
+  punctuation: "#989898",
+  "punctuation.bracket": "#989898",
+  "punctuation.delimiter": "#989898",
+  "punctuation.list_marker": "#989898",
+};
+
+registerCustomTheme(
+  READABLE_DARK_THEME_NAME,
+  async () => {
+    const base = await getResolvedOrResolveTheme("pierre-dark", "highlights");
+    if (!base.zed) throw new Error("pierre-dark has no Highlights palette");
+    const syntax = { ...base.zed.style.syntax };
+    for (const [scope, color] of Object.entries(DARK_SYNTAX_OVERRIDES)) {
+      const style = syntax[scope];
+      syntax[scope] = typeof style === "object" ? { ...style, color } : { color };
+    }
+    return { ...base.zed, name: READABLE_DARK_THEME_NAME, style: { ...base.zed.style, syntax } };
   },
   "zed",
 );

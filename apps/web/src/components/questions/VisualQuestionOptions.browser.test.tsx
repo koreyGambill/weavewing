@@ -5,7 +5,12 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
+import { TileAppearanceContext } from "../../hooks/tileAppearance";
 import { getThemeSnapshot, setAppearanceMode } from "../../hooks/useTheme";
+import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import { getStandardThemeColors, type ThemeAppearance } from "../../themePalette";
+import ChatMarkdown from "../ChatMarkdown";
+import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { act, render } from "../../../test/render";
 import { ThreadQuestionCard } from "./ThreadQuestionCard";
 
@@ -547,3 +552,74 @@ it("keeps transparent dark drawings readable in dark mode and leaves colorful dr
   expect(background("Black ring")).toBe("rgb(243, 244, 246)");
   expect(background("Two colors")).toBe("rgba(0, 0, 0, 0)");
 });
+
+it.each([
+  ["light", "dark", "rgb(243, 244, 246)", "rgba(0, 0, 0, 0)"],
+  ["dark", "light", "rgba(0, 0, 0, 0)", "rgb(243, 244, 246)"],
+] as const)(
+  "uses the %s window and the %s tile for their own content",
+  async (windowScheme, tileScheme, tileBacking, windowBacking) => {
+    using appearance = new DisposableStack();
+    const previous = getThemeSnapshot().appearanceMode;
+    appearance.defer(() => setAppearanceMode(previous));
+    await act(() => setAppearanceMode(windowScheme));
+    await getSyntaxHighlighterPromise("ts");
+
+    const question: ThreadQuestion = {
+      ...icons,
+      options: [{ id: "ink", label: "Black ring", description: "" }],
+      visual: {
+        grid: true,
+        options: [
+          {
+            optionId: "ink",
+            drawing: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="black"/></svg>',
+          },
+        ],
+      },
+    };
+    const code = '~~~ts\nconst tile = "syntax";\n~~~';
+    const content = (scheme: ThemeAppearance | null, open = false) => (
+      <TileAppearanceContext
+        value={scheme ? { scheme, colors: getStandardThemeColors(scheme) } : null}
+      >
+        <div style={{ colorScheme: scheme ?? undefined }}>
+          <ChatMarkdown text={code} cwd={undefined} />
+          <ThreadQuestionCard question={question} threadRef={threadRef} />
+          <Dialog open={open}>
+            <DialogPopup>
+              <DialogTitle>Code preview</DialogTitle>
+              <ChatMarkdown text={code} cwd={undefined} />
+            </DialogPopup>
+          </Dialog>
+        </div>
+      </TileAppearanceContext>
+    );
+    await using screen = await render(content(null));
+    const syntaxColor = (root: ParentNode) => {
+      const token = root.querySelector(".chat-markdown-shiki .line span");
+      return token ? getComputedStyle(token).color : undefined;
+    };
+    const background = () =>
+      getComputedStyle(
+        screen.getByRole("checkbox", { name: "Black ring" }).element().querySelector("img")!,
+      ).backgroundColor;
+    await vi.waitFor(() => expect(syntaxColor(screen.container)).toBeDefined());
+    const windowColor = syntaxColor(screen.container);
+    expect(background()).toBe(windowBacking);
+
+    await screen.rerender(content(tileScheme));
+    await vi.waitFor(() => expect(syntaxColor(screen.container)).not.toBe(windowColor));
+    expect(syntaxColor(screen.container)).toBeDefined();
+    expect(background()).toBe(tileBacking);
+
+    await screen.rerender(content(tileScheme, true));
+    const dialog = page.getByRole("dialog", { name: "Code preview" });
+    await expect.element(dialog).toBeVisible();
+    await vi.waitFor(() => expect(syntaxColor(dialog.element())).toBe(windowColor));
+
+    await screen.rerender(content(null));
+    await vi.waitFor(() => expect(syntaxColor(screen.container)).toBe(windowColor));
+    expect(background()).toBe(windowBacking);
+  },
+);

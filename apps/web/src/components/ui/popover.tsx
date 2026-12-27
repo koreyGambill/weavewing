@@ -1,3 +1,4 @@
+import { TileAppearanceContext } from "~/hooks/tileAppearance";
 import { useClosesWithConversation } from "~/components/ui/useClosesWithConversation";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 
@@ -126,7 +127,7 @@ function PopoverPopup({
             )}
             data-slot="popover-viewport"
           >
-            {children}
+            <TileAppearanceContext value={null}>{children}</TileAppearanceContext>
           </Viewport>
         </PopoverPrimitive.Popup>
       </PopoverPrimitive.Positioner>

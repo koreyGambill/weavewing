@@ -38,13 +38,13 @@ const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
 };
 
 const PROVIDER_TEXT_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
-  [ProviderDriverKind.make("codex")]: "text-black dark:text-white",
+  [ProviderDriverKind.make("codex")]: "text-[color:light-dark(black,white)]",
   [ProviderDriverKind.make("claudeAgent")]: "text-[#d97757]",
   [ProviderDriverKind.make("antigravity")]: "text-[#5b87bf]",
-  [ProviderDriverKind.make("openai")]: "text-black dark:text-white",
-  [ProviderDriverKind.make("anthropic")]: "text-black dark:text-white",
-  [ProviderDriverKind.make("openrouter")]: "text-black dark:text-white",
-  [ProviderDriverKind.make("ollama")]: "text-black dark:text-white",
+  [ProviderDriverKind.make("openai")]: "text-[color:light-dark(black,white)]",
+  [ProviderDriverKind.make("anthropic")]: "text-[color:light-dark(black,white)]",
+  [ProviderDriverKind.make("openrouter")]: "text-[color:light-dark(black,white)]",
+  [ProviderDriverKind.make("ollama")]: "text-[color:light-dark(black,white)]",
 };
 
 const BUNDLED_LOGO_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
@@ -66,7 +66,7 @@ export function providerTextColor(driverKind: ProviderDriverKind): {
   const icon = providerClients.get(driverKind)?.icon;
   if (icon) {
     return {
-      className: "text-(--icon-light) dark:text-(--icon-dark)",
+      className: "text-[color:light-dark(var(--icon-light),var(--icon-dark))]",
       style: { "--icon-light": icon.fill.light, "--icon-dark": icon.fill.dark } as CSSProperties,
     };
   }

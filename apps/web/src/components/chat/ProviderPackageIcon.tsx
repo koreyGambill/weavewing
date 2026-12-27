@@ -1,8 +1,6 @@
-import { useId, type CSSProperties, type SVGProps } from "react";
+import { useId, type SVGProps } from "react";
 
 import type { ProviderIcon } from "@weave/provider-core/client";
-
-import { cn } from "~/lib/utils";
 
 export function ProviderPackageIcon({
   icon,
@@ -16,13 +14,8 @@ export function ProviderPackageIcon({
       viewBox={icon.viewBox}
       fill="none"
       data-provider-package-icon
-      className={cn("fill-(--icon-light) dark:fill-(--icon-dark)", className)}
-      style={
-        {
-          "--icon-light": icon.fill.light,
-          "--icon-dark": icon.fill.dark,
-        } as CSSProperties
-      }
+      className={className}
+      style={{ fill: `light-dark(${icon.fill.light}, ${icon.fill.dark})` }}
     >
       {icon.paths.some((path) => path.gradient) ? (
         <defs>
@@ -52,14 +45,8 @@ export function ProviderPackageIcon({
           fillRule={path.fillRule}
           fill={path.gradient ? `url(#${gradientId}-${index})` : undefined}
           data-icon-detail={path.fill ? true : undefined}
-          className={path.fill ? "fill-(--path-light) dark:fill-(--path-dark)" : undefined}
           style={
-            path.fill
-              ? ({
-                  "--path-light": path.fill.light,
-                  "--path-dark": path.fill.dark,
-                } as CSSProperties)
-              : undefined
+            path.fill ? { fill: `light-dark(${path.fill.light}, ${path.fill.dark})` } : undefined
           }
         />
       ))}
