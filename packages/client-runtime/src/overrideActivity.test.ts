@@ -60,10 +60,8 @@ describe("overrideReceipt", () => {
       },
     });
     expect(receipt?.changes.map(({ field, before, after }) => [field, before, after])).toEqual([
-      ["label", undefined, "Skip the e2e suite"],
       ["text", undefined, "Skip the e2e suite while staging is down."],
       ["appliesTo", undefined, "Landing checks"],
-      ["until", undefined, "2026-12-17T12:00:00.000Z"],
     ]);
   });
 
@@ -110,7 +108,11 @@ describe("overrideReceipt", () => {
     });
     const receipt = overrideReceipt(activity(ended), threadId, now);
     expect(receipt?.title).toBe("Agent deleted override");
-    expect(receipt?.changes.every(({ after }) => after === undefined)).toBe(true);
+    // The receipt's own title and end already say the rest.
+    expect(receipt?.changes.map(({ field, after }) => [field, after])).toEqual([
+      ["text", undefined],
+      ["appliesTo", undefined],
+    ]);
     expect(receipt?.undo).toEqual({
       kind: "restore",
       input: { threadId, id: ended.id, expectedRevision: 2 },
