@@ -25,10 +25,10 @@ import {
 export const CHAT_REPLAY_READ_LIMIT = 300;
 
 /**
- * The user's own newest messages a replay reads, however far back they lie. Messages between agents
+ * The user's own newest messages a replay finds, however far back they lie. Messages between agents
  * can fill the newest rows, and a replay without a word from the user is never sent.
  */
-export const CHAT_REPLAY_USER_READ_LIMIT = 20;
+export const CHAT_REPLAY_USER_MESSAGES = 20;
 
 const OPEN = "<weave_chat_replay>";
 const CLOSE = "</weave_chat_replay>";
@@ -63,7 +63,7 @@ const localItems = (rows: ReadonlyArray<ReplayRow>) =>
 const liveRuns = (runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "status">>) =>
   runs.filter((run) => run.status !== "rolled_back");
 
-const finishedAt = (item: OrchestrationV2TurnItem) =>
+export const finishedAt = (item: OrchestrationV2TurnItem) =>
   DateTime.toEpochMillis(item.completedAt ?? item.startedAt ?? item.updatedAt);
 
 /** Whether an attempt that still counts already gave the provider this compaction's replay. */
@@ -173,36 +173,6 @@ export function chatReplayForTurn(input: {
   });
   const context = renderChatReplay(selection, input.priority);
   return context === "" ? null : { context, selection };
-}
-
-/**
- * Whether the conversation holds no message of the user's from before its compaction, so that no
- * later turn could replay any. Older rows that were not read leave it open, unless the rows already
- * reach back past the conversation's boundary.
- */
-export function nothingToReplay(
-  input: Pick<
-    Parameters<typeof chatReplayForTurn>[0],
-    "rows" | "runs" | "run" | "fromRunOrdinal" | "compactedAt"
-  > & { readonly hasEarlierFromUser: boolean },
-): boolean {
-  const items = localItems(input.rows);
-  const ordinals = new Map(input.runs.map((run) => [run.id, run.ordinal]));
-  const pastBoundary = items.some(
-    (item) =>
-      (item.runId === null ? 0 : (ordinals.get(item.runId) ?? Infinity)) < input.fromRunOrdinal,
-  );
-  if (input.hasEarlierFromUser && !pastBoundary) return false;
-  const { userMessages } = selectChatReplay({
-    items: items.filter((item) => finishedAt(item) <= input.compactedAt),
-    runs: liveRuns(input.runs),
-    fromRunOrdinal: input.fromRunOrdinal,
-    beforeRunOrdinal: input.run.ordinal,
-    context: "",
-    budgetTokens: 0,
-    priority: "chronological",
-  });
-  return userMessages.available === 0;
 }
 
 /** What each budget and priority would keep of the thread's chat as it stands. */

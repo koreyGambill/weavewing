@@ -7140,10 +7140,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       let foldedGroups = 0;
       let inheritedRows = 0;
       let declinedRows = 0;
-      let rowsAhead = 0;
-      const userLimit = 4;
-      const isUsers = (item: { readonly type: string }) =>
-        item.type === "user_message" || item.type === "approval_request";
       let forkSource:
         | { readonly type: "run"; readonly threadId: ThreadId; readonly runId: RunId }
         | undefined;
@@ -7537,12 +7533,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             yield* projectionStore.apply(forked);
             spans.length = 0;
             const rows = yield* projectionStore
-              .getNewestReplayRows(threadId, limit, userLimit)
+              .getNewestReplayRows(threadId, limit)
               .pipe(Effect.withTracer(tracer));
             if (round === 0 && forkedFrom === null && limit === 1) {
               const traced = traceSqlStatements();
               yield* projectionStore
-                .getNewestReplayRows(threadId, limit, userLimit)
+                .getNewestReplayRows(threadId, limit)
                 .pipe(Effect.withTracer(traced.tracer));
               const query = traced.statements.find((statement) =>
                 statement.includes("item.rowid IN"),
@@ -7560,28 +7556,45 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               forkedFrom !== null && limit >= own,
               `limit ${limit} of ${own}`,
             );
-            // Ahead of the page come the user's newest rows it lacks, each with the reply before it.
             const page = yield* replay(limit);
-            const local = all.filter((row) => row.visibility === "local");
-            const inPage = new Set(page.items.map((row) => row.sourceItemId));
-            const fromUser = local.length > limit ? local.filter(({ item }) => isUsers(item)) : [];
-            const wanted = new Set(inPage);
-            for (const row of fromUser.slice(-userLimit)) {
-              if (inPage.has(row.sourceItemId) && row !== local.at(-limit)) continue;
-              wanted.add(row.sourceItemId);
-              const reply = local
-                .slice(0, local.indexOf(row))
-                .findLast(({ item }) => item.type === "assistant_message");
-              if (reply !== undefined) wanted.add(reply.sourceItemId);
-            }
-            rowsAhead += wanted.size - inPage.size;
             assert.deepEqual(rows, {
-              items: all
-                .filter((row) => wanted.has(row.sourceItemId))
-                .map(({ position: _position, ...row }) => row),
+              items: page.items.map(({ position: _position, ...row }) => row),
               hasEarlier: page.hasEarlier,
-              hasEarlierFromUser: fromUser.length > userLimit,
             });
+          }
+          // Read in small pages, the user's rows and the replies before them are the whole view's.
+          const exclude = { runIds: [], withoutRun: false };
+          const local = all
+            .filter((row) => row.visibility === "local")
+            .map(({ position: _position, ...row }) => row);
+          const usersRows = local.filter(
+            ({ item }) => item.type === "user_message" || item.type === "approval_request",
+          );
+          const found: Array<(typeof local)[number]> = [];
+          for (let before: TurnItemId | null = null; ;) {
+            const page: Effect.Success<ReturnType<typeof projectionStore.getUserReplayRows>> =
+              yield* projectionStore.getUserReplayRows(threadId, { exclude, limit: 3, before });
+            found.push(...page.items);
+            before = page.next;
+            if (before === null) break;
+          }
+          assert.deepEqual(found, usersRows.toReversed());
+          for (const row of usersRows) {
+            const reply = local
+              .slice(0, local.indexOf(row))
+              .findLast(({ item }) => item.type === "assistant_message");
+            const rolledBack = kinds.flatMap((kind, index) =>
+              kind === "rolled back"
+                ? [RunId.make(`run:window-equivalence:${round}:${index + 1}`)]
+                : [],
+            );
+            assert.deepEqual(
+              yield* projectionStore.getRepliesBefore(threadId, [row.item.id], {
+                runIds: rolledBack,
+                withoutRun: false,
+              }),
+              reply === undefined ? [] : [reply],
+            );
           }
         }
         forkSource = {
@@ -7592,7 +7605,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       assert.isAbove(inheritedRows, 20);
       assert.isAtLeast(declinedRows, 10);
-      assert.isAbove(rowsAhead, 20);
       assert.isAtLeast(foldedGroups, 2);
       assert.isAbove(windowReads, 60);
     }),

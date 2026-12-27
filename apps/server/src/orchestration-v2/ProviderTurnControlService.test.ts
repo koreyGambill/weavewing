@@ -257,6 +257,8 @@ it.effect(
           getThreadHistoryPage: () => Effect.die("unused"),
           getTimelinePage: () => Effect.die("Unused timeline read"),
           getNewestReplayRows: () => Effect.die("Unused replay read"),
+          getUserReplayRows: () => Effect.die("Unused replay read"),
+          getRepliesBefore: () => Effect.die("Unused replay read"),
           getMessageCount: () => Effect.die("unused message count"),
           countUserPromptsAfter: () => Effect.die("unused countUserPromptsAfter"),
           getCurrentUserMessageId: () => Effect.die("unused current user message"),

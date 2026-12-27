@@ -1,38 +1,49 @@
 import {
   isDelegatedAppThread,
+  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
   ThreadInsightsError,
   type ThreadChatReplayGetInput,
   type ThreadChatReplayPreview,
+  type TurnItemId,
 } from "@weave/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import {
   CHAT_REPLAY_READ_LIMIT,
-  CHAT_REPLAY_USER_READ_LIMIT,
+  CHAT_REPLAY_USER_MESSAGES,
   chatReplayPreview,
+  finishedAt,
 } from "./chatReplayDelivery.ts";
+import { replayedRole } from "./chatReplaySelection.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import { ProjectionStoreV2, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
+/** Rows read at once while looking for the user's messages. */
+const USER_ROWS_PAGE = 50;
+
+type Row = Pick<OrchestrationV2ProjectedTurnItem, "visibility" | "item">;
+
 /**
- * The thread's newest messages and the user's own, oldest first, and the boundary before which none
- * belongs to the current conversation. Preview and delivery read both here so they agree on what is eligible.
+ * The thread's newest messages and the user's own newest, oldest first, and the boundary before
+ * which none belongs to the current conversation. Preview and delivery read both here so they agree
+ * on what is eligible.
  */
 export const readChatReplaySource = Effect.fn("readChatReplaySource")(function* (
-  store: Pick<ProjectionStoreV2Shape, "getNewestReplayRows" | "getMessagesById">,
+  store: Pick<
+    ProjectionStoreV2Shape,
+    "getNewestReplayRows" | "getUserReplayRows" | "getRepliesBefore" | "getMessagesById"
+  >,
   thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "contextRewind">,
   runs: ReadonlyArray<
     Parameters<typeof contextBoundaryOrdinal>[0]["runs"][number] &
       Pick<OrchestrationV2ThreadProjection["runs"][number], "id">
   >,
+  /** Only chat of earlier runs that finished by then can be replayed. */
+  until = { runOrdinal: Infinity, compactedAt: Infinity },
 ) {
-  const page = yield* store.getNewestReplayRows(
-    thread.id,
-    CHAT_REPLAY_READ_LIMIT,
-    CHAT_REPLAY_USER_READ_LIMIT,
-  );
+  const page = yield* store.getNewestReplayRows(thread.id, CHAT_REPLAY_READ_LIMIT);
   const freshRuns = runs.filter((run) => run.freshContext === true);
   const prompts = yield* store.getMessagesById(
     thread.id,
@@ -58,11 +69,66 @@ export const readChatReplaySource = Effect.fn("readChatReplaySource")(function* 
   const rows = page.items.filter(
     ({ item }) => item.runId === null || !scheduledRunIds.has(item.runId),
   );
+  const replayable = new Set(
+    runs
+      .filter(
+        (run) =>
+          run.status !== "rolled_back" &&
+          run.ordinal >= fromRunOrdinal &&
+          run.ordinal < until.runOrdinal &&
+          !scheduledRunIds.has(run.id),
+      )
+      .map((run) => run.id),
+  );
+  const exclude = {
+    runIds: runs.flatMap((run) => (replayable.has(run.id) ? [] : [run.id])),
+    withoutRun: fromRunOrdinal > 0,
+  };
+  const saidBy =
+    (role: "user" | "assistant") =>
+    ({ visibility, item }: Row) =>
+      visibility === "local" &&
+      (item.runId === null ? !exclude.withoutRun : replayable.has(item.runId)) &&
+      finishedAt(item) <= until.compactedAt &&
+      replayedRole(item) === role;
+  const isUsers = saidBy("user");
+
+  // Rows that turn out not to count, such as `/compact`, must not use up the user's places.
+  let fromUser = rows.filter(isUsers);
+  if (page.hasEarlier && fromUser.length < CHAT_REPLAY_USER_MESSAGES) {
+    fromUser = [];
+    for (let before: TurnItemId | null = null; fromUser.length < CHAT_REPLAY_USER_MESSAGES;) {
+      const found: Effect.Success<ReturnType<typeof store.getUserReplayRows>> =
+        yield* store.getUserReplayRows(thread.id, { exclude, limit: USER_ROWS_PAGE, before });
+      fromUser.push(...found.items.filter(isUsers));
+      before = found.next;
+      if (before === null) break;
+    }
+  }
+  const inPage = new Set(rows.map(({ item }) => item.id));
+  const older = fromUser
+    .slice(0, CHAT_REPLAY_USER_MESSAGES)
+    .filter(({ item }) => !inPage.has(item.id));
+  // The page can cut off the question that its first message from the user answers.
+  const firstReply = rows.findIndex(saidBy("assistant"));
+  const firstFromUser = rows.findIndex(isUsers);
+  const cutOff =
+    page.hasEarlier && firstFromUser >= 0 && (firstReply < 0 || firstFromUser < firstReply)
+      ? [rows[firstFromUser]!]
+      : [];
+  const answers = [...older, ...cutOff].map(({ item }) => item.id);
+  const replies =
+    answers.length === 0 ? [] : yield* store.getRepliesBefore(thread.id, answers, exclude);
+  const ahead = [...older, ...replies.filter(({ item }) => !inPage.has(item.id))].toSorted(
+    (left, right) =>
+      left.item.ordinal - right.item.ordinal || (left.item.id < right.item.id ? -1 : 1),
+  );
   return {
-    rows,
+    rows: [...ahead, ...rows],
     hasEarlier: page.hasEarlier,
-    hasEarlierFromUser: page.hasEarlierFromUser,
     fromRunOrdinal,
+    /** Whether the whole conversation was searched and holds nothing of the user's to replay. */
+    nothingFromUser: fromUser.length === 0,
   };
 });
 

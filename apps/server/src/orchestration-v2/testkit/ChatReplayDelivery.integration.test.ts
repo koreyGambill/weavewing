@@ -9,6 +9,7 @@ import {
   NodeId,
   ProjectId,
   ProviderDriverKind,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@weave/contracts";
@@ -45,10 +46,16 @@ type Step =
       readonly from?: "agent" | "schedule" | "wake";
       /** Sends the turn to the thread's second provider. */
       readonly toCodex?: true;
+      /** Starts the turn in a fresh session. */
+      readonly fresh?: true;
     }
   | { readonly kind: "compact"; readonly afterTokenCount?: number }
   /** Messages other agents sent and the replies to them, one row each. */
   | { readonly kind: "agents"; readonly rows: number }
+  /** Messages the user typed, one row each. */
+  | { readonly kind: "typed"; readonly text: string; readonly rows: number }
+  /** A reply of the thread's first run that arrives only now. */
+  | { readonly kind: "late reply"; readonly text: string }
   | { readonly kind: "rewound" }
   /** Whether the query for the replay can run. */
   | { readonly kind: "readable"; readonly readable: boolean }
@@ -174,12 +181,14 @@ const runSequence = (
         WHERE name = 'orchestration_v2_projection_turn_items_conversation_idx'`) as [
         { readonly sql: string },
       ];
+      // The projection leaves out rows from before a fresh session, so the last number is kept here.
+      let lastOrdinal = 999;
       const latest = Effect.gen(function* () {
         const { runs, turnItems } = yield* orchestrator.getThreadProjection(threadId);
         return {
           run: runs.findLast((run) => run.status !== "rolled_back")!,
           turnItems,
-          nextOrdinal: Math.max(999, ...turnItems.map((item) => item.ordinal)) + 1,
+          nextOrdinal: Math.max(lastOrdinal, ...turnItems.map((item) => item.ordinal)) + 1,
         };
       });
       yield* orchestrator.dispatch({
@@ -242,37 +251,54 @@ const runSequence = (
           });
           continue;
         }
-        if (step.kind === "agents") {
-          const { run, turnItems, nextOrdinal } = yield* latest;
+        if (step.kind === "agents" || step.kind === "typed" || step.kind === "late reply") {
+          const { run: latestRun, turnItems, nextOrdinal } = yield* latest;
+          const run =
+            step.kind === "late reply"
+              ? (yield* orchestrator.getThreadProjection(threadId)).runs[0]!
+              : latestRun;
           const occurredAt = yield* DateTime.now;
           const prompt = turnItems.find((item) => item.type === "user_message")!;
           const reply = turnItems.find((item) => item.type === "assistant_message")!;
           yield* eventSink.write({
-            events: Array.from({ length: step.rows }, (_, index) => {
-              const ordinal = nextOrdinal + index;
-              const row = {
-                id: TurnItemId.make(`item:chat-replay:agents:${ordinal}`),
-                messageId: MessageId.make(`message:chat-replay:agents:${ordinal}`),
-                runId: run.id,
-                nodeId: run.rootNodeId,
-                ordinal,
-                startedAt: occurredAt,
-                completedAt: occurredAt,
-                updatedAt: occurredAt,
-              };
-              return {
-                id: EventId.make(`event:chat-replay:agents:${ordinal}`),
-                type: "turn-item.updated" as const,
-                threadId,
-                runId: run.id,
-                nodeId: run.rootNodeId!,
-                occurredAt,
-                payload:
-                  index % 2 === 0
-                    ? { ...prompt, ...row, ...startedBy("agent"), text: `Helper report ${ordinal}` }
-                    : { ...reply, ...row, text: `Noted ${ordinal}` },
-              };
-            }),
+            events: Array.from(
+              { length: step.kind === "late reply" ? 1 : step.rows },
+              (_, index) => {
+                const ordinal = nextOrdinal + index;
+                lastOrdinal = ordinal;
+                const row = {
+                  id: TurnItemId.make(`item:chat-replay:agents:${ordinal}`),
+                  messageId: MessageId.make(`message:chat-replay:agents:${ordinal}`),
+                  runId: run.id,
+                  nodeId: run.rootNodeId,
+                  ordinal,
+                  startedAt: occurredAt,
+                  completedAt: occurredAt,
+                  updatedAt: occurredAt,
+                };
+                return {
+                  id: EventId.make(`event:chat-replay:agents:${ordinal}`),
+                  type: "turn-item.updated" as const,
+                  threadId,
+                  runId: run.id,
+                  nodeId: run.rootNodeId!,
+                  occurredAt,
+                  payload:
+                    step.kind === "typed"
+                      ? { ...prompt, ...row, ...startedBy(undefined), text: step.text }
+                      : step.kind === "late reply"
+                        ? { ...reply, ...row, text: step.text }
+                        : index % 2 === 0
+                          ? {
+                              ...prompt,
+                              ...row,
+                              ...startedBy("agent"),
+                              text: `Helper report ${ordinal}`,
+                            }
+                          : { ...reply, ...row, text: `Noted ${ordinal}` },
+                };
+              },
+            ),
           });
           continue;
         }
@@ -329,6 +355,10 @@ const runSequence = (
           attachments: [],
           modelSelection: step.toCodex ? CODEX_MODEL_SELECTION : CLAUDE_MODEL_SELECTION,
           dispatchMode: { type: "queue_after_active" },
+          ...(step.fresh ? { freshContext: true } : {}),
+          ...(step.fresh && step.from === "schedule"
+            ? { scheduledTaskId: ScheduledTaskId.make("scheduled-chat-replay") }
+            : {}),
         });
         yield* worker.drain();
         yield* waitForIdle(threadId);
@@ -789,5 +819,80 @@ it.effect("keeps the replay for the next prompt when the chat could not be read"
     );
     assert.deepEqual(turns.map(isReplay), [false, false, false, true]);
     assert.include(turns[3]!, "turn-1 Move Tickets");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not let commands and later messages take the places of the user's words", () =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [
+        FIRST,
+        YES,
+        { kind: "agents", rows: 320 },
+        { kind: "typed", text: "/compact", rows: 60 },
+        { kind: "compact" },
+        { kind: "typed", text: "Later words.", rows: 60 },
+        send("Continue."),
+      ],
+      "commands",
+      { userFirst: true },
+    );
+    assert.include(turns[2]!, "turn-1 Move Tickets");
+    assert.include(turns[2]!, "turn-2 yes");
+    assert.notInclude(turns[2]!, "Later words.");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("finds the user's words since a fresh session, past a late reply of an older one", () =>
+  Effect.gen(function* () {
+    const spans: Array<string> = [];
+    const turns = yield* runSequence(
+      5_000,
+      [
+        FIRST,
+        send("turn-2 Start over.", { fresh: true }),
+        { kind: "typed", text: "/compact", rows: 60 },
+        { kind: "late reply", text: "Late news." },
+        { kind: "agents", rows: 320 },
+        { kind: "late reply", text: "Later news." },
+        { kind: "compact" },
+        send("Continue."),
+        send("Continue."),
+      ],
+      "fresh-session",
+      { userFirst: true, spans },
+    );
+    assert.deepEqual(turns.map(isReplay), [false, false, true, false]);
+    assert.include(turns[2]!, "turn-2 Start over.");
+    for (const text of ["turn-1 Move Tickets", "Late news.", "Later news."])
+      assert.notInclude(turns[2]!, text);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps the question of a short answer when a scheduled run came between them", () =>
+  Effect.gen(function* () {
+    const turns = yield* runSequence(
+      5_000,
+      [
+        FIRST,
+        send("Scheduled check.", { from: "schedule", fresh: true }),
+        YES,
+        { kind: "agents", rows: 320 },
+        { kind: "compact" },
+        send("Continue."),
+      ],
+      "scheduled-between",
+      { userFirst: true, replies: { 1: REPLIES[1], 2: "Private scheduled reply" } },
+    );
+    const order = ["turn-1 Move Tickets", REPLIES[1], "turn-2 yes"].map((text) =>
+      turns.at(-1)!.indexOf(text),
+    );
+    assert.notInclude(order, -1);
+    assert.deepEqual(
+      order,
+      order.toSorted((a, b) => a - b),
+    );
+    assert.notInclude(turns.at(-1)!, "Private scheduled reply");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

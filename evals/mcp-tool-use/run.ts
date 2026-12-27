@@ -2088,18 +2088,20 @@ export const makeChatReplayContext = (
   const items = [...replay.items, ...agentRows].map((item, index) =>
     historyTurnItem(threadId, providerThreadId, { ...item, itemId: `item:replay:${index}` }, index),
   );
+  const runs = [...new Set(replay.items.map((item) => item.runId))].map((id, index) => ({
+    id: RunId.make(id),
+    ordinal: index + 1,
+    status: "completed" as const,
+    startedAt: HANDOFF_TIMESTAMP,
+    userMessageId: MessageId.make(`msg:${id}`),
+  }));
   const source =
     replay.agentRows === undefined
       ? {
           rows: items.map((item) => ({ visibility: "local" as const, item })),
           fromRunOrdinal: 1,
         }
-      : Effect.runSync(chatReplaySource({ threadId, items, at: HANDOFF_TIMESTAMP }));
-  const runs = [...new Set(replay.items.map((item) => item.runId))].map((id, index) => ({
-    id: RunId.make(id),
-    ordinal: index + 1,
-    status: "completed" as const,
-  }));
+      : Effect.runSync(chatReplaySource({ threadId, runs, items, at: HANDOFF_TIMESTAMP }));
   return (
     chatReplayForTurn({
       ...source,

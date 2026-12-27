@@ -255,6 +255,10 @@ function chatCandidate(item: OrchestrationV2TurnItem): Candidate | null {
   };
 }
 
+/** Whose words of an item a replay may carry, or null when it leaves the item out. */
+export const replayedRole = (item: OrchestrationV2TurnItem) =>
+  chatCandidate(item)?.message.role ?? null;
+
 /**
  * Groups adjacent chat into units kept or dropped whole. A reply with a named
  * target can start a unit, and dependent follow-ups stay with the latest unit.

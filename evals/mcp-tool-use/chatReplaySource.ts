@@ -20,6 +20,7 @@ const layer = ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.la
 export const chatReplaySource = Effect.fn("chatReplaySource")(
   function* (input: {
     readonly threadId: ThreadId;
+    readonly runs: Parameters<typeof readChatReplaySource>[2];
     readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly at: DateTime.Utc;
   }) {
@@ -73,7 +74,7 @@ export const chatReplaySource = Effect.fn("chatReplaySource")(
       ),
     );
     const { thread } = yield* store.getThreadRecords(threadId, ["runs"]);
-    return yield* readChatReplaySource(store, thread, []);
+    return yield* readChatReplaySource(store, thread, input.runs);
   },
   Effect.provide(layer),
   Effect.scoped,

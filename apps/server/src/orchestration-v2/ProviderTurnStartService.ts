@@ -151,7 +151,6 @@ import {
   chatReplayDelivered,
   chatReplayForTurn,
   chatReplayFreshUsage,
-  nothingToReplay,
 } from "./chatReplayDelivery.ts";
 import { unsentManualContinuationSource } from "./manualContinuation.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -4157,7 +4156,10 @@ export const layer: Layer.Layer<
       const replaySource =
         replayCompaction === undefined || chatReplayDelivered(projection, replayCompaction.id)
           ? undefined
-          : yield* readChatReplaySource(projectionStore, projection.thread, projection.runs).pipe(
+          : yield* readChatReplaySource(projectionStore, projection.thread, projection.runs, {
+              runOrdinal: run.ordinal,
+              compactedAt: replayCompaction.at,
+            }).pipe(
               Effect.map((source) => ({ ...source, compaction: replayCompaction })),
               Effect.catch((cause) =>
                 Effect.logWarning("Failed to read chat for a replay", { cause }).pipe(
@@ -4495,17 +4497,6 @@ export const layer: Layer.Layer<
                     }),
                 priority: replaySettings.priority,
               });
-        // A compaction with nothing to replay is settled like a delivered one, so that later turns
-        // do not read the chat again.
-        const replaySettled =
-          replay !== null ||
-          (canReplay &&
-            nothingToReplay({
-              ...replaySource,
-              runs: projection.runs,
-              run,
-              compactedAt: replaySource.compaction.at,
-            }));
         const context = replay === null ? baseContext : assemble(replay.context, upkeepNote);
         return {
           context,
@@ -4520,7 +4511,12 @@ export const layer: Layer.Layer<
             return { context, text: renderInput(withInlineContext(context, userText, heading)) };
           },
           replayCost: replay?.selection.costTokens ?? 0,
-          replayedCompactionId: replaySettled ? replaySource?.compaction.id : undefined,
+          // A compaction with nothing to replay is settled like a delivered one, so that later turns
+          // do not read the chat again.
+          replayedCompactionId:
+            replay !== null || (canReplay && replaySource.nothingFromUser)
+              ? replaySource?.compaction.id
+              : undefined,
           canReplay,
           sideChatContext,
           rewindSummary,
