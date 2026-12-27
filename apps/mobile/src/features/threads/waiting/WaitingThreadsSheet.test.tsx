@@ -169,7 +169,7 @@ describe("a thread with open questions", () => {
     try {
       const row = rowButton(container, "Asks held");
       expect(row?.getAttribute("aria-label")).toBe(
-        "Asks held: Not sent. 3 waiting on you: 1 message held by a restart, 2 questions",
+        "Asks held: Not sent. 3 waiting on you: 1 message not sent, 2 questions",
       );
       await act(async () => row?.click());
       expect(harness.openThread).toHaveBeenLastCalledWith(there, {

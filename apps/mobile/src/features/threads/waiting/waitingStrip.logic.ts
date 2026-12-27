@@ -238,7 +238,7 @@ const ATTENTION_PARTS: ReadonlyArray<{
 const REQUEST_PHRASE = {
   approval: "1 approval",
   input: "1 answer needed to go on",
-  held: "1 message held by a restart",
+  held: "1 message not sent",
 } as const;
 
 /** What needs the user in words, such as "1 approval, 2 tasks". */
