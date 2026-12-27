@@ -9,7 +9,7 @@ import {
 } from "@weave/contracts";
 import { useState, type ReactNode } from "react";
 import { Keyboard, Pressable, ScrollView, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { KeyboardAvoidingView, KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -130,13 +130,15 @@ export function ThreadQuestionQueue(props: {
       : position === -1
         ? null
         : `${position + 1} of ${stepIds.length}`;
+  const chatName =
+    props.threadTitle === undefined ? null : (
+      <Text className="font-sans text-sm text-foreground-secondary" numberOfLines={2}>
+        {props.threadTitle}
+      </Text>
+    );
   const header = (
     <View className="border-b border-border bg-sheet" style={{ paddingTop: barOverlap }}>
-      {props.threadTitle === undefined ? null : (
-        <Text className="px-4 pt-1 font-sans text-sm text-foreground-secondary" numberOfLines={2}>
-          {props.threadTitle}
-        </Text>
-      )}
+      {largeText || chatName === null ? null : <View className="px-4 pt-1">{chatName}</View>}
       <View className="flex-row items-center px-2">
         {props.onShowOthers !== undefined && others > 0 ? (
           <Pressable
@@ -182,15 +184,23 @@ export function ThreadQuestionQueue(props: {
   );
 
   if (current !== undefined) {
-    // Large text would leave a pinned footer most of the screen, so there it scrolls with the body.
+    // Large text would leave the chat name and a pinned footer most of the screen, so there both
+    // scroll with the body.
+    // There the note can also sit where the keyboard opens, so the scroll view brings it up.
+    const QuestionScrollView = largeText ? KeyboardAwareScrollView : ScrollView;
     const frame = (body: ReactNode, footer: ReactNode | null) => (
       <View className="flex-1">
         {header}
         {/* The footer rides above the keyboard with the body. The scroll view adds no keyboard
             inset of its own, or the two offsets would stack. */}
-        <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
+        <KeyboardAvoidingView
+          enabled={!largeText}
+          automaticOffset
+          behavior="padding"
+          className="flex-1"
+        >
           <QuestionQueueSwipe enabled onSwipe={swipe}>
-            <ScrollView
+            <QuestionScrollView
               className="flex-1"
               contentInsetAdjustmentBehavior="never"
               keyboardShouldPersistTaps="always"
@@ -202,9 +212,10 @@ export function ThreadQuestionQueue(props: {
                 paddingBottom: footer === null || largeText ? Math.max(12, insets.bottom) : 12,
               }}
             >
+              {largeText ? chatName : null}
               {body}
               {largeText ? footer : null}
-            </ScrollView>
+            </QuestionScrollView>
           </QuestionQueueSwipe>
           {footer === null || largeText ? null : (
             <View
