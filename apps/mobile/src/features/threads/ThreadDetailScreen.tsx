@@ -1455,6 +1455,7 @@ function ThreadDetailBody(
     }),
     flexGrow: 0,
   }));
+  const { activePendingApproval } = props;
   const approvalScrollRef = useRef<ApprovalCardScrollHandle>(null);
   // By request, since a card that goes away sends no blur and the next one starts at its command.
   const approvalQuestionFocused = useRef<RuntimeRequestId | null>(null);
@@ -2376,26 +2377,29 @@ function ThreadDetailBody(
                         entering={FadeInDown.duration(220)}
                         exiting={FadeOut.duration(140)}
                       >
-                        {props.activePendingApproval ? (
+                        {activePendingApproval ? (
                           <ApprovalCardScroll
-                            key={props.activePendingApproval.requestId}
+                            key={activePendingApproval.requestId}
                             ref={approvalScrollRef}
                             style={approvalHeightStyle}
                             onSizeChange={showApprovalQuestion}
                           >
-                            <PendingApprovalCard
-                              canOperateThread={props.canOperateThread}
-                              approval={props.activePendingApproval}
-                              status="waiting"
-                              respondingApprovalId={props.respondingApprovalId}
-                              onRespond={props.onRespondToApproval}
-                              onInputFocusChange={(focused) => {
-                                approvalQuestionFocused.current = focused
-                                  ? (props.activePendingApproval?.requestId ?? null)
-                                  : null;
-                                handleOwnedInputFocusChange(focused);
-                              }}
-                            />
+                            {(onAnswersLayout) => (
+                              <PendingApprovalCard
+                                onAnswersLayout={onAnswersLayout}
+                                canOperateThread={props.canOperateThread}
+                                approval={activePendingApproval}
+                                status="waiting"
+                                respondingApprovalId={props.respondingApprovalId}
+                                onRespond={props.onRespondToApproval}
+                                onInputFocusChange={(focused) => {
+                                  approvalQuestionFocused.current = focused
+                                    ? (activePendingApproval?.requestId ?? null)
+                                    : null;
+                                  handleOwnedInputFocusChange(focused);
+                                }}
+                              />
+                            )}
                           </ApprovalCardScroll>
                         ) : null}
                         {props.activePendingUserInput ? (

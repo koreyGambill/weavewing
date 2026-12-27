@@ -7,7 +7,7 @@ interface ScrollProps {
   readonly ref?: Ref<{ scrollToEnd: () => void }>;
   readonly onLayout: (event: unknown) => void;
   readonly onContentSizeChange: (width: number, height: number) => void;
-  readonly onScroll: (event: unknown) => void;
+  readonly onScroll?: (event: unknown) => void;
 }
 
 const native = vi.hoisted(() => ({
@@ -39,28 +39,32 @@ vi.mock("../../components/ui/Button", () => ({
 
 import { ApprovalCardScroll } from "./ApprovalCardScroll";
 
-async function renderCard(fontScale: number) {
+async function renderCard(fontScale: number, answersEnd = 1184) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   native.fontScale = fontScale;
   native.scrollToEnd.mockClear();
+  let reportAnswers = (_end: number) => {};
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () =>
     root.render(
       <ApprovalCardScroll ref={null} onSizeChange={() => {}}>
-        card
+        {(onAnswersLayout) => {
+          reportAnswers = onAnswersLayout;
+          return "card";
+        }}
       </ApprovalCardScroll>,
     ),
   );
   const scroll = native.scroll as ScrollProps;
   await act(async () => {
     scroll.onLayout({ nativeEvent: { layout: { height: 500 } } });
-    scroll.onContentSizeChange(360, 1200);
+    reportAnswers(answersEnd);
   });
   return {
     button: () => container.querySelector("button"),
     scrollTo: (y: number) =>
-      act(async () => scroll.onScroll({ nativeEvent: { contentOffset: { y } } })),
+      act(async () => scroll.onScroll?.({ nativeEvent: { contentOffset: { y } } })),
     [Symbol.asyncDispose]: () => act(async () => root.unmount()),
   };
 }
@@ -74,6 +78,14 @@ it("leads to an approval's answers at large text until they are in view", async 
   expect(card.button()).toBeNull();
   await card.scrollTo(0);
   expect(card.button()).not.toBeNull();
+});
+
+it("measures the answers themselves, however little of the card is out of view", async () => {
+  // The card runs 16 points past its answers, so these overflow by 159 and by 16.
+  await using hidden = await renderCard(1.8, 643);
+  expect(hidden.button()?.textContent).toBe("Show answers");
+  await using visible = await renderCard(1.8, 500);
+  expect(visible.button()).toBeNull();
 });
 
 it("adds no button at ordinary text sizes", async () => {

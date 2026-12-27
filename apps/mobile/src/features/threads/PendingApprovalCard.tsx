@@ -17,7 +17,7 @@ import {
   type ThreadApprovalStatus,
 } from "@weave/client-runtime/state/thread-requests";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, View, type LayoutChangeEvent } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -39,6 +39,8 @@ export interface PendingApprovalCardProps {
   readonly respondingApprovalId: RuntimeRequestId | null;
   /** A `Failure` result means the answer was refused, so a Discuss note is kept for another try. */
   readonly onRespond: ApprovalResponder;
+  /** Where the answers end, measured from the top of the card. */
+  readonly onAnswersLayout?: (end: number) => void;
   /** Tells the screen the Discuss box holds the keyboard, as other cards' inputs do. */
   readonly onInputFocusChange?: (focused: boolean) => void;
 }
@@ -108,6 +110,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [discussNote, setDiscussNote] = useState<string | null>(null);
   const form = useChatFormField(answerable && discussNote !== null);
+  const measureAnswers = ({ nativeEvent: { layout } }: LayoutChangeEvent) =>
+    props.onAnswersLayout?.(layout.y + layout.height);
   const respond = (decision: ProviderApprovalDecision, feedback?: string) => {
     if (!blocked) void props.onRespond(approval.requestId, decision, feedback);
   };
@@ -205,7 +209,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </Text>
       ) : null}
       {answerable && discussNote !== null ? (
-        <View className="gap-2">
+        <View className="gap-2" onLayout={measureAnswers}>
           <TextInput
             accessibilityLabel={`What to ask about this ${kind.detailLabel.toLowerCase()}`}
             placeholder="What do you want to know? (optional)"
@@ -251,7 +255,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           </View>
         </View>
       ) : answerable ? (
-        <View className="flex-row flex-wrap items-center gap-2">
+        <View className="flex-row flex-wrap items-center gap-2" onLayout={measureAnswers}>
           {approve ? optionButton(approve, true) : null}
           {approval.supportsDiscuss ? (
             <Button

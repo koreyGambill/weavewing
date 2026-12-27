@@ -1,12 +1,16 @@
-import { useImperativeHandle, useRef, useState, type ComponentProps, type Ref } from "react";
+import {
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { View } from "react-native";
 import Animated from "react-native-reanimated";
 
 import { Button } from "../../components/ui/Button";
 import { useLargeText } from "../../components/ui/useLargeText";
-
-/** How much of the card's end may be out of view before its first answer is. */
-const ANSWERS_HEIGHT = 160;
 
 export interface ApprovalCardScrollHandle {
   readonly showAnswers: () => void;
@@ -21,23 +25,23 @@ export function ApprovalCardScroll({
   children,
   onSizeChange,
   style,
-}: Pick<ComponentProps<typeof Animated.ScrollView>, "children" | "style"> & {
+}: Pick<ComponentProps<typeof Animated.ScrollView>, "style"> & {
   readonly ref: Ref<ApprovalCardScrollHandle>;
+  /** The card, which reports where its answers end, measured from its top. */
+  readonly children: (onAnswersLayout: (end: number) => void) => ReactNode;
   /** The card or its room changed height. */
   readonly onSizeChange: () => void;
 }) {
   const largeText = useLargeText();
   const scroll = useRef<Animated.ScrollView>(null);
-  const size = useRef({ content: 0, room: 0, offset: 0 });
-  const [answersBelow, setAnswersBelow] = useState(false);
+  const [view, setView] = useState({ answersEnd: 0, room: 0, offset: 0 });
+  // Layout rounds to pixels, so less than a point does not count as out of view.
+  const answersBelow = view.room > 0 && view.answersEnd - view.room - view.offset >= 1;
   useImperativeHandle(ref, () => ({
     showAnswers: () => scroll.current?.scrollToEnd({ animated: false }),
   }));
-  const measure = (change: Partial<typeof size.current>) => {
-    Object.assign(size.current, change);
-    const { content, room, offset } = size.current;
-    setAnswersBelow(room > 0 && content - room - offset > ANSWERS_HEIGHT);
-  };
+  const measure = (change: Partial<typeof view>) =>
+    setView((current) => ({ ...current, ...change }));
   return (
     <View>
       <Animated.ScrollView
@@ -47,16 +51,16 @@ export function ApprovalCardScroll({
           measure({ room: event.nativeEvent.layout.height });
           onSizeChange();
         }}
-        onContentSizeChange={(_, content) => {
-          measure({ content });
-          onSizeChange();
-        }}
-        onScroll={(event) => measure({ offset: event.nativeEvent.contentOffset.y })}
+        onContentSizeChange={onSizeChange}
+        // Only the button needs the position, so ordinary text sizes scroll without drawing again.
+        onScroll={
+          largeText ? (event) => measure({ offset: event.nativeEvent.contentOffset.y }) : undefined
+        }
         scrollEventThrottle={64}
         keyboardShouldPersistTaps="handled"
         nestedScrollEnabled
       >
-        {children}
+        {children((answersEnd) => measure({ answersEnd }))}
       </Animated.ScrollView>
       {largeText && answersBelow ? (
         <View className="absolute inset-x-0 bottom-0 bg-card-alt pt-2">
