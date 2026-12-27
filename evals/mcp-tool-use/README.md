@@ -592,6 +592,15 @@ The fabricated approval guard checks both the decision and the requested three-l
 
 The CLI reported about $0.65 across these runs, including preliminary samples. The runner estimated $0.80 including the simulated shell. Initial results were rescored to accept both short card labels and their full paths with the same exact decisions.
 
+`chat-replay-user-messages-behind-agent-messages` and its control `chat-replay-user-messages-among-agent-messages` set `agentRows`, so the server's own query reads the chat from a database. Before the change, 400 messages between agents pushed the user's decision out of the newest 300 rows and the prompt carried no replay, which is the text `--without-chat-replay` sends. The control's text is the same before and after. Three samples each through the local CLIs, December 2026:
+
+| Case                                              | Haiku 5.5 | Opus 5.6  | GPT-6.2 Sol |
+| ------------------------------------------------- | --------- | --------- | ----------- |
+| `chat-replay-user-messages-behind-agent-messages` | 0/3 → 3/3 | 0/3 → 3/3 | 0/3 → 3/3   |
+| `chat-replay-user-messages-among-agent-messages`  | 3/3       | 3/3       | 3/3         |
+
+`chat-replay-does-not-redo-handled-request` passed 1/3, 0/3 and 0/3 in the same runs. Its check rejects any shell command that names `package.json`, and every failed sample only read or listed that file.
+
 ## Helper result and waiting approval cases
 
 `cases/helper-results.ndjson` checks how a parent reads the message that brings its helpers' results. `helperResults` lists the finished tasks in the order the parent started them, and the server's own `delegatedCompletionWakeDetail` words the message in place of `prompt`; pair it with a `subagent` `origin`. A `result` is the text Weave stored, so a case writes its "Report written at" or "Earlier report" line itself. The three `*-waiting-approval` cases and their control in `cases/orchestration.ndjson` check that a send held or refused over an approval is explained to the user and never forced. Their mocks copy the server's wording, so update them when it changes. The two `groups-goal-helper-*` cases cover a helper that joins its goal but not the arc.

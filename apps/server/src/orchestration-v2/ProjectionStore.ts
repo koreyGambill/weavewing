@@ -1,4 +1,8 @@
 import * as IdAllocator from "@weave/provider-core/server/IdAllocator";
+import {
+  REVIEW_ANSWER_EVENT,
+  UNKNOWN_SENDER_EVENT,
+} from "@weave/provider-core/server/turnOriginText";
 import { isReactionOnlyAssistantText } from "@weave/shared/messageReactions";
 import { requestLine } from "@weave/shared/waitingApprovals";
 import type { ProjectThreadAwarenessV2Input } from "@weave/shared/agentAwareness";
@@ -606,6 +610,13 @@ export interface OlderSettledThreadsListing {
   readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
+/** Rows of a thread's own that a replay leaves out. */
+export interface ReplayExclusions {
+  readonly runIds: ReadonlyArray<RunId>;
+  /** Imported chat, which has no run. */
+  readonly withoutRun: boolean;
+}
+
 export interface ProjectionStoreV2Shape {
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -647,6 +658,33 @@ export interface ProjectionStoreV2Shape {
       readonly items: ReadonlyArray<Omit<OrchestrationV2ProjectedTurnItem, "position">>;
       readonly hasEarlier: boolean;
     },
+    ProjectionStoreV2Error
+  >;
+  /**
+   * The thread's own visible rows that can hold the user's words, newest first. The caller decides
+   * which do, and passes `next` on for older ones; it is null once there are none.
+   */
+  readonly getUserReplayRows: (
+    threadId: ThreadId,
+    options: {
+      readonly exclude: ReplayExclusions;
+      readonly limit: number;
+      readonly before: TurnItemId | null;
+    },
+  ) => Effect.Effect<
+    {
+      readonly items: ReadonlyArray<Omit<OrchestrationV2ProjectedTurnItem, "position">>;
+      readonly next: TurnItemId | null;
+    },
+    ProjectionStoreV2Error
+  >;
+  /** The last finished reply ahead of each of the items, oldest first. The caller judges its text. */
+  readonly getRepliesBefore: (
+    threadId: ThreadId,
+    itemIds: ReadonlyArray<TurnItemId>,
+    exclude: ReplayExclusions,
+  ) => Effect.Effect<
+    ReadonlyArray<Omit<OrchestrationV2ProjectedTurnItem, "position">>,
     ProjectionStoreV2Error
   >;
   readonly getMessageCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
@@ -9581,6 +9619,104 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ),
     );
 
+    /** Rows that can hold the user's words. The replay itself decides which of them do. */
+    const mayBeFromUser = sql`((json_extract(item.payload_json, '$.createdBy') = 'user'
+        AND COALESCE(json_extract(item.payload_json, '$.origin.kind'), 'user') = 'user'
+        AND json_extract(item.payload_json, '$.senderThreadId') IS NULL
+        AND json_extract(item.payload_json, '$.linkedSender') IS NULL
+        AND json_extract(item.payload_json, '$.scheduledTaskId') IS NULL
+        AND json_extract(item.payload_json, '$.delegatedCompletion') IS NULL
+        AND json_extract(item.payload_json, '$.workflowScript') IS NOT 1)
+      OR (json_extract(item.payload_json, '$.origin.kind') = 'system'
+        AND json_extract(item.payload_json, '$.origin.event')
+          IN (${REVIEW_ANSWER_EVENT}, ${UNKNOWN_SENDER_EVENT})))`;
+    const notExcluded = ({ runIds, withoutRun }: ReplayExclusions) =>
+      sql`(CASE WHEN item.run_id IS NULL THEN ${withoutRun ? 0 : 1}
+        ELSE item.run_id NOT IN (SELECT value FROM json_each(${encodeIdList(runIds)})) END)`;
+    const replayReadError =
+      (threadId: ThreadId) =>
+      (cause: unknown): ProjectionStoreV2Error =>
+        isProjectionStoreThreadNotFoundError(cause) || isProjectionStoreReadError(cause)
+          ? cause
+          : new ProjectionStoreReadError({ threadId, cause });
+
+    const getUserReplayRows: ProjectionStoreV2Shape["getUserReplayRows"] = Effect.fn(
+      "ProjectionStore.getUserReplayRows",
+    )(
+      function* (threadId, { exclude, limit, before }) {
+        return yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const { runs, attempts } = yield* getThreadRecords(threadId, ["runs", "attempts"]);
+            const { isVisible } = yield* readHiddenTimelineRows(threadId, runs, attempts);
+            const older =
+              before === null
+                ? sql``
+                : sql`AND (item.ordinal, item.turn_item_id) < (
+                    SELECT ordinal, turn_item_id FROM orchestration_v2_projection_turn_items
+                    WHERE turn_item_id = ${before})`;
+            // Each type has an index of its own, so neither walks the thread's other rows.
+            const newest = (type: string, matches: Statement.Fragment) => sql`
+              SELECT * FROM (
+                SELECT item.rowid AS id, item.ordinal, item.turn_item_id
+                FROM orchestration_v2_projection_turn_items AS item
+                WHERE item.thread_id = ${threadId} AND item.type = ${sql.literal(`'${type}'`)}
+                  AND ${matches} AND ${notExcluded(exclude)} ${older}
+                ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT ${limit})`;
+            const rows = (yield* readTimelineWindow(
+              threadId,
+              runs,
+              false,
+              sql`AND item.rowid IN (
+                SELECT id FROM (${newest("user_message", mayBeFromUser)}
+                  UNION ALL ${newest("approval_request", declinedRequest)})
+                ORDER BY ordinal DESC, turn_item_id DESC LIMIT ${limit})`,
+              undefined,
+              true,
+            )).toReversed();
+            return {
+              items: yield* readTimelinePayloads(
+                threadId,
+                rows.filter(isVisible).map(localTimelineRow),
+              ),
+              next: rows.length < limit ? null : (rows.at(-1)?.id ?? null),
+            };
+          }),
+        );
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(replayReadError(threadId))),
+    );
+
+    const getRepliesBefore: ProjectionStoreV2Shape["getRepliesBefore"] = Effect.fn(
+      "ProjectionStore.getRepliesBefore",
+    )(
+      function* (threadId, itemIds, exclude) {
+        const rows = yield* readTimelineWindow(
+          threadId,
+          [],
+          false,
+          sql`AND item.rowid IN (
+            SELECT (
+              SELECT item.rowid FROM orchestration_v2_projection_turn_items AS item
+                INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+              WHERE item.thread_id = ${threadId}
+                AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                AND item.type = 'assistant_message' AND item.status = 'completed'
+                AND item.ordinal <= later.ordinal
+                AND (item.ordinal < later.ordinal OR item.turn_item_id < later.turn_item_id)
+                AND ${notExcluded(exclude)}
+                AND COALESCE(json_extract(item.payload_json, '$.phase'), '')
+                  NOT IN ('commentary', 'partial_answer')
+              ORDER BY item.ordinal DESC, item.turn_item_id DESC LIMIT 1)
+            FROM orchestration_v2_projection_turn_items AS later
+            WHERE later.turn_item_id IN (SELECT value FROM json_each(${encodeIdList(itemIds)})))`,
+          undefined,
+          true,
+        );
+        return yield* readTimelinePayloads(threadId, rows.map(localTimelineRow));
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(replayReadError(threadId))),
+    );
+
     const getThreadSnapshotWindow: ProjectionStoreV2Shape["getThreadSnapshotWindow"] = (
       threadId,
       options,
@@ -11663,6 +11799,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),
       getTimelinePage: readOnReader(getTimelinePage),
       getNewestReplayRows: readOnReader(getNewestReplayRows),
+      getUserReplayRows: readOnReader(getUserReplayRows),
+      getRepliesBefore: readOnReader(getRepliesBefore),
       getThreadHistoryPage: readOnReader(getThreadHistoryPage),
       searchThread: readOnReader(searchThread),
       searchThreadStream,

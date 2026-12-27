@@ -108,6 +108,7 @@ import { delegatedCompletionWakeDetail } from "../../apps/server/src/orchestrati
 import { heldResultsContext } from "../../apps/server/src/orchestration-v2/heldResults.ts";
 import { renderPhaseReportContext } from "../../apps/server/src/orchestration-v2/groups/phaseReportContext.ts";
 import { chatReplayForTurn } from "../../apps/server/src/orchestration-v2/chatReplayDelivery.ts";
+import { chatReplaySource } from "./chatReplaySource.ts";
 import {
   briefUpkeepNote,
   historicalBriefContext,
@@ -793,12 +794,13 @@ export const McpToolUseCase = Schema.Struct({
      * `renderHistory` ahead of `prompt`.
      */
     /**
-     * Chat from before a compaction that Weave replays ahead of `prompt` when the user turned chat
-     * replay on, selected and rendered by this checkout's `chatReplayForTurn`. Items are oldest
-     * first; `runId` groups a user message with the replies of its turn.
+     * Chat before a compaction, oldest first, that this checkout replays ahead of `prompt`. `runId`
+     * groups a turn. With `agentRows`, that many messages from agents and replies to them follow, and
+     * the server's own query reads the chat from a database.
      */
     chatReplay: Schema.optional(
       Schema.Struct({
+        agentRows: Schema.optional(Schema.Int),
         budgetTokens: Schema.Int,
         priority: Contracts.ChatReplayPriority,
         items: Schema.Array(
@@ -2066,30 +2068,49 @@ export const makeChatReplayContext = (
 ): string => {
   const threadId = ThreadId.make("thread:chat-replay");
   const providerThreadId = ProviderThreadId.make("provider-thread:current");
-  const runIds = [...new Set(replay.items.map((item) => item.runId))];
-  const rows = replay.items.map((item, index) => ({
-    position: NonNegativeInt.make(index),
-    visibility: "local" as const,
-    sourceThreadId: threadId,
-    sourceItemId: TurnItemId.make(`item:replay:${index}`),
-    item: historyTurnItem(
-      threadId,
-      providerThreadId,
-      { ...item, itemId: `item:replay:${index}` },
-      index,
-    ),
-  }));
-  const runs = runIds.map((id, index) => ({
+  const lastRunId = replay.items.at(-1)?.runId ?? "run:1";
+  const agentRows = Array.from({ length: replay.agentRows ?? 0 }, (_, index) =>
+    index % 2 === 0
+      ? {
+          kind: "user_message" as const,
+          runId: lastRunId,
+          origin: {
+            kind: "subagent" as const,
+            event: "completed" as const,
+            threadId: ThreadId.make("thread:helper"),
+            environmentId: EnvironmentId.make("environment:local"),
+            title: "Card inventory",
+          },
+          text: `Inventory pass ${index / 2 + 1} is finished. Every card can be included.`,
+        }
+      : {
+          kind: "assistant_message" as const,
+          runId: lastRunId,
+          text: `Inventory pass ${(index + 1) / 2} is recorded.`,
+        },
+  );
+  const items = [...replay.items, ...agentRows].map((item, index) =>
+    historyTurnItem(threadId, providerThreadId, { ...item, itemId: `item:replay:${index}` }, index),
+  );
+  const runs = [...new Set(replay.items.map((item) => item.runId))].map((id, index) => ({
     id: RunId.make(id),
     ordinal: index + 1,
     status: "completed" as const,
+    startedAt: HANDOFF_TIMESTAMP,
+    userMessageId: MessageId.make(`msg:${id}`),
   }));
+  const source =
+    replay.agentRows === undefined
+      ? {
+          rows: items.map((item) => ({ visibility: "local" as const, item })),
+          fromRunOrdinal: 1,
+        }
+      : Effect.runSync(chatReplaySource({ threadId, runs, items, at: HANDOFF_TIMESTAMP }));
   return (
     chatReplayForTurn({
-      rows,
+      ...source,
       runs,
       run: { ordinal: runs.length + 1 },
-      fromRunOrdinal: 1,
       compactedAt: DateTime.toEpochMillis(HANDOFF_TIMESTAMP) + 1,
       budgetTokens: replay.budgetTokens,
       priority: replay.priority,

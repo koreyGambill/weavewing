@@ -7562,6 +7562,40 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               hasEarlier: page.hasEarlier,
             });
           }
+          // Read in small pages, the user's rows and the replies before them are the whole view's.
+          const exclude = { runIds: [], withoutRun: false };
+          const local = all
+            .filter((row) => row.visibility === "local")
+            .map(({ position: _position, ...row }) => row);
+          const usersRows = local.filter(
+            ({ item }) => item.type === "user_message" || item.type === "approval_request",
+          );
+          const found: Array<(typeof local)[number]> = [];
+          for (let before: TurnItemId | null = null; ;) {
+            const page: Effect.Success<ReturnType<typeof projectionStore.getUserReplayRows>> =
+              yield* projectionStore.getUserReplayRows(threadId, { exclude, limit: 3, before });
+            found.push(...page.items);
+            before = page.next;
+            if (before === null) break;
+          }
+          assert.deepEqual(found, usersRows.toReversed());
+          for (const row of usersRows) {
+            const reply = local
+              .slice(0, local.indexOf(row))
+              .findLast(({ item }) => item.type === "assistant_message");
+            const rolledBack = kinds.flatMap((kind, index) =>
+              kind === "rolled back"
+                ? [RunId.make(`run:window-equivalence:${round}:${index + 1}`)]
+                : [],
+            );
+            assert.deepEqual(
+              yield* projectionStore.getRepliesBefore(threadId, [row.item.id], {
+                runIds: rolledBack,
+                withoutRun: false,
+              }),
+              reply === undefined ? [] : [reply],
+            );
+          }
         }
         forkSource = {
           type: "run",
