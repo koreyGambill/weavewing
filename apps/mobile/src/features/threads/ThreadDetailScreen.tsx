@@ -92,6 +92,7 @@ import { useDeadlinePassed } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
+  finishedRunTimes,
   isBackgroundWorkStopPending,
   limitRecoveryOwnsSnooze,
   type PendingDelegatedTaskGroup,
@@ -325,7 +326,9 @@ export interface ThreadDetailScreenProps {
   readonly onDismissFeedback: (id: MessageId) => void;
   readonly selectedThreadFeed: ReadonlyArray<ThreadFeedEntry>;
   readonly threadRuns?:
-    | ReadonlyArray<Pick<OrchestrationV2Run, "id" | "ordinal" | "threadId">>
+    | ReadonlyArray<
+        Pick<OrchestrationV2Run, "id" | "ordinal" | "threadId" | "startedAt" | "completedAt">
+      >
     | undefined;
   readonly archiveImportedHistory?: boolean;
   readonly pendingHandoff?: HandoffEndpoints | null;
@@ -1929,6 +1932,7 @@ function ThreadDetailBody(
                     detailRef={props.selectedThreadDetailRef}
                     workspaceRoot={props.threadCwd}
                     feed={displayedThreadFeed}
+                    runTimes={props.threadRuns && finishedRunTimes(props.threadRuns)}
                     inlineSideChats={sideChatPlacement.byMessageId}
                     pendingHandoff={props.pendingHandoff}
                     worktreeSetup={props.worktreeSetup}

@@ -1420,6 +1420,21 @@ describe("buildThreadFeed", () => {
       createdAt: "2026-06-20T00:00:01.500Z",
       label: "Worked for 2s",
     });
+    const older = deriveThreadFeedPresentation(
+      feed,
+      { ...latestRun, runId: RunId.make("run-next") },
+      new Set(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        toolCallVisibility: "showAll",
+        revealedMessageId: null,
+        runTimes: new Map([[runId, { ...latestRun, completedAt: "2026-06-20T00:00:08.000Z" }]]),
+      },
+    );
+    expect(older[1]).toMatchObject({ type: "run-fold", label: "Worked for 7s" });
     for (const [status, cutShortBy, label] of [
       ["interrupted", "user", "You stopped after 2s"],
       ["cancelled", "restart", "Cut off by a restart after 2s"],
