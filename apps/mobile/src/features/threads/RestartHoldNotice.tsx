@@ -2,9 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   restartHoldText,
   takeBackBlockedReason,
+  type ThreadQueueWorkflowState,
 } from "@weave/client-runtime/state/thread-workflows";
 import type { ScopedThreadRef } from "@weave/contracts";
 import { stripAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
+import { Atom } from "effect/reactivity";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -22,6 +24,30 @@ import {
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
 
+const NO_QUEUE = Atom.make<ThreadQueueWorkflowState | null>(null).pipe(
+  Atom.withLabel("mobile-restart-hold:no-queue"),
+);
+
+const heldMessage = (workflow: ThreadQueueWorkflowState | null) =>
+  workflow?.queuedRuns.find(
+    ({ run, message }) => message?.createdBy === "user" && restartHoldText(run) !== null,
+  );
+
+const holdsMessageWithoutFiles = (workflow: ThreadQueueWorkflowState | null) =>
+  heldMessage(workflow)?.attachments.length === 0;
+
+/**
+ * Whether the notice shows the only waiting message, so that a queue button would repeat it. A
+ * message with files needs that button, because only the queue can edit or remove it.
+ */
+export function useNoticeShowsWholeQueue(threadRef: ScopedThreadRef | null, queuedCount: number) {
+  const showsMessage = useAtomValue(
+    threadRef === null ? NO_QUEUE : environmentThreadDetails.queueWorkflowAtom(threadRef),
+    holdsMessageWithoutFiles,
+  );
+  return queuedCount === 1 && showsMessage;
+}
+
 const hasContent = (draft: ReturnType<typeof getComposerDraftSnapshot>) =>
   draft.text.trim().length > 0 || draft.attachments.length > 0;
 
@@ -38,9 +64,7 @@ export function RestartHoldNotice(props: {
   const send = useAtomCommand(threadEnvironment.resumeThreadQueue, "send held message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "take back held message");
   const [busy, setBusy] = useState(false);
-  const held = workflow?.queuedRuns.find(
-    ({ run, message }) => message?.createdBy === "user" && restartHoldText(run) !== null,
-  );
+  const held = heldMessage(workflow);
   if (workflow == null || held === undefined) return null;
   const { run, text, attachments, context } = held;
   const blocked = takeBackBlockedReason({

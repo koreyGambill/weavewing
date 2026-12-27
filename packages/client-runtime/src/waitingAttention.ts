@@ -25,7 +25,7 @@ export type ThreadRequestSource = Partial<
 
 /** How a thread's row names a message that a restart holds. */
 export const HELD_BY_RESTART_TEXT = {
-  "not-sent": "Not sent: Weavewing restarted",
+  "not-sent": "Not sent",
   "maybe-received": "Maybe not received",
 } as const satisfies Record<OrchestrationV2HeldByRestart, string>;
 

@@ -46,7 +46,7 @@ describe("threadWaitingAttention", () => {
 
   it("counts a message held by a restart once, in its own words, with waiting cards off too", () => {
     const held = (heldByRestart: ThreadRequestSource["heldByRestart"]) => ({ heldByRestart });
-    expect(threadRequest(held("not-sent"))?.text).toBe("Not sent: Weavewing restarted");
+    expect(threadRequest(held("not-sent"))?.text).toBe("Not sent");
     expect(threadRequest(held("maybe-received"))?.text).toBe("Maybe not received");
     expect(threadWaitingAttention(held("not-sent"), false)).toMatchObject({
       request: "held",

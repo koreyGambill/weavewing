@@ -218,7 +218,7 @@ import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ProviderSwitchConsentNotice } from "./ProviderSwitchConsentNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
-import { RestartHoldNotice } from "./RestartHoldNotice";
+import { RestartHoldNotice, useNoticeShowsWholeQueue } from "./RestartHoldNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
@@ -610,7 +610,12 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
-  const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const waitingCount = useThreadQueuedCount(props.selectedThreadDetailRef);
+  const restartHoldThreadRef =
+    props.draftMode || !props.canOperateThread ? null : props.selectedThreadDetailRef;
+  const queuedCount = useNoticeShowsWholeQueue(restartHoldThreadRef, waitingCount)
+    ? 0
+    : waitingCount;
   const { segment: agentsSegment, liveCount: activeAgentCount } = useThreadAgents(
     props.selectedThreadDetailRef,
   );
@@ -2232,11 +2237,9 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
-                    {props.draftMode ||
-                    props.selectedThreadDetailRef === null ||
-                    !props.canOperateThread ? null : (
+                    {restartHoldThreadRef === null ? null : (
                       <RestartHoldNotice
-                        threadRef={props.selectedThreadDetailRef}
+                        threadRef={restartHoldThreadRef}
                         threadKey={selectedThreadKey}
                         composerBlockedReason={
                           activeUserInputRequestId !== null

@@ -710,7 +710,7 @@ describe("what a row says it needs", () => {
     for (const status of ["ready", "working"] as const) {
       expect(need({ heldByRestart: "not-sent" }, status)).toEqual({
         tone: "ask",
-        text: "Not sent: Weavewing restarted",
+        text: "Not sent",
         more: 0,
       });
     }
