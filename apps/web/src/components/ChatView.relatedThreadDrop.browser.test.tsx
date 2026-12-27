@@ -351,9 +351,18 @@ it("opens a beside chat's file and restores both conversations on Back", async (
     const row = rows[0]!;
     return { id: row.id, offset: row.rect.top - top };
   };
-  const saved = [visiblePosition(main()), visiblePosition(beside())];
+  let saved: ReadonlyArray<ReturnType<typeof visiblePosition>> = [];
   const layout = selectThreadTileLayout(useRightPanelStore.getState().byThreadKey, hostRef);
-  await userEvent.click(page.elementLocator(visibleLink()!));
+  const link = visibleLink()!;
+  // PageUp glides, so only the click itself tells where the reader left both chats.
+  link.addEventListener(
+    "click",
+    () => {
+      saved = [visiblePosition(main()), visiblePosition(beside())];
+    },
+    { capture: true, once: true },
+  );
+  await userEvent.click(page.elementLocator(link));
   await expect
     .element(page.getByRole("tab", { name: "beside-note.txt", exact: true }))
     .toBeVisible();
