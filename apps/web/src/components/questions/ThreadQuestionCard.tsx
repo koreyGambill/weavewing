@@ -125,8 +125,8 @@ interface ThreadQuestionCardProps {
   readonly onReveal?: (questionId: string) => void;
   /** Runs once the answer is in the thread's composer. */
   readonly onQueued?: () => void;
-  /** After the user dismissed the question here and the server took it. */
-  readonly onDismissed?: (questionId: string) => void;
+  /** As the user dismisses the question here; what it returns runs once the server took that. */
+  readonly onDismiss?: (questionId: string) => () => void;
   /** Shows the options in place of the radio or checkbox list, as a design choice does. */
   readonly renderOptions?: (input: QuestionOptionsSlot) => ReactNode;
 }
@@ -153,7 +153,7 @@ function sameCardProps(previous: ThreadQuestionCardProps, next: ThreadQuestionCa
     previous.inTimeline === next.inTimeline &&
     previous.onReveal === next.onReveal &&
     previous.onQueued === next.onQueued &&
-    previous.onDismissed === next.onDismissed &&
+    previous.onDismiss === next.onDismiss &&
     previous.renderOptions === next.renderOptions &&
     sameQuestion(previous.question, next.question) &&
     sameQuestion(previous.replaces ?? null, next.replaces ?? null) &&
@@ -177,7 +177,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
   sentNotes = [],
   onReveal,
   onQueued,
-  onDismissed,
+  onDismiss,
   renderOptions,
 }: ThreadQuestionCardProps) {
   const canAct = useAtomValue(threadQuestionDraft.permissionAtom(threadRef.environmentId));
@@ -297,6 +297,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     snooze?: ThreadQuestionUpdateInput["snooze"],
   ) => {
     setBusy(true);
+    const onTaken = state === "withdrawn" ? onDismiss?.(question.id) : undefined;
     await writer().flush(question.id, saveDraft);
     const result = await update({
       environmentId: threadRef.environmentId,
@@ -312,7 +313,7 @@ export const ThreadQuestionCard = memo(function ThreadQuestionCard({
     // dismissed question's response is never sent with the next message.
     if (state === "withdrawn" && result._tag === "Success") {
       removeFromComposer();
-      onDismissed?.(question.id);
+      onTaken?.();
     }
   };
   // Only the tag changes, so the snooze and composer stay as they are and nothing waits on it. Typed

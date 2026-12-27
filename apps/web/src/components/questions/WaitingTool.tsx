@@ -317,7 +317,11 @@ export function WaitingTool({
   const [dismissed, setDismissed] = useState<Dismissal | null>(null);
   const noteDismissal = (row: DetailRow, questionId: string) => {
     const at = rows.findIndex((entry) => entry.key === row.key);
-    setDismissed({ row, questionId, beforeKey: at < 0 ? null : (rows[at + 1]?.key ?? null) });
+    const beforeKey = at < 0 ? null : (rows[at + 1]?.key ?? null);
+    // The button goes with its card. Without this the message box would take the keyboard, and a
+    // second Enter would send what stands there.
+    rootRef.current?.focus({ preventScroll: true });
+    return () => setDismissed({ row, questionId, beforeKey });
   };
   const undoDismissal =
     dismissed !== null &&
@@ -572,7 +576,7 @@ export function WaitingTool({
               places={places}
               turnAges={turnAges}
               detailKeys={detailKeys}
-              onDismissed={noteDismissal}
+              onDismiss={noteDismissal}
               undoDismissal={undoDismissal}
             />
           )}
@@ -585,7 +589,7 @@ export function WaitingTool({
               places={places}
               turnAges={turnAges}
               detailKeys={detailKeys}
-              onDismissed={noteDismissal}
+              onDismiss={noteDismissal}
             />
           ) : null}
           {tab === "flags" && shown.settledFlags.length > 0 ? (
@@ -773,7 +777,7 @@ function WaitingRows({
   detailKeys,
   setAside = false,
   onFlagChanged,
-  onDismissed,
+  onDismiss,
   undoDismissal = null,
 }: {
   readonly rows: ReadonlyArray<WaitingToolRow>;
@@ -786,7 +790,7 @@ function WaitingRows({
   readonly setAside?: boolean;
   /** Rereads the flags the rows were read from, once one of them changes. */
   readonly onFlagChanged?: () => void;
-  readonly onDismissed?: (row: DetailRow, questionId: string) => void;
+  readonly onDismiss?: (row: DetailRow, questionId: string) => () => void;
   /** Stands above the row `beforeKey` names, or last once that row has gone. */
   readonly undoDismissal?: { readonly beforeKey: string | null; readonly line: ReactNode } | null;
 }) {
@@ -810,7 +814,7 @@ function WaitingRows({
               row={row}
               detailKeys={detailKeys}
               {...(onFlagChanged === undefined ? {} : { onFlagChanged })}
-              {...(onDismissed === undefined ? {} : { onDismissed })}
+              {...(onDismiss === undefined ? {} : { onDismiss })}
             />
           ) : null}
         </li>
@@ -979,12 +983,12 @@ function WaitingRowDetail({
   row,
   detailKeys,
   onFlagChanged,
-  onDismissed,
+  onDismiss,
 }: {
   readonly row: WaitingToolRow;
   readonly detailKeys: (keys: DetailKeys | null) => void;
   readonly onFlagChanged?: () => void;
-  readonly onDismissed?: (row: DetailRow, questionId: string) => void;
+  readonly onDismiss?: (row: DetailRow, questionId: string) => () => void;
 }) {
   if (row.tab === "flags")
     return (
@@ -1001,7 +1005,7 @@ function WaitingRowDetail({
     <WorkspaceRowDetail
       row={row}
       detailKeys={detailKeys}
-      {...(onDismissed === undefined ? {} : { onDismissed })}
+      {...(onDismiss === undefined ? {} : { onDismiss })}
     />
   );
 }
@@ -1082,11 +1086,11 @@ function PastQuestion({
 function WorkspaceRowDetail({
   row,
   detailKeys,
-  onDismissed,
+  onDismiss,
 }: {
   readonly row: DetailRow;
   readonly detailKeys: (keys: DetailKeys | null) => void;
-  readonly onDismissed?: (row: DetailRow, questionId: string) => void;
+  readonly onDismiss?: (row: DetailRow, questionId: string) => () => void;
 }) {
   const { workspace, sentNotes, error } = useThreadQuestionsWorkspace(row.thread, true);
   const openChoice = useWaitingToolStore((state) =>
@@ -1175,7 +1179,7 @@ function WorkspaceRowDetail({
           sentNotes={sentNotes}
           detailKeys={detailKeys}
           onQueued={() => queued(`${row.ref}'s answer is`, [question.id])}
-          onDismissed={(questionId) => onDismissed?.(row, questionId)}
+          onDismiss={(questionId) => onDismiss?.(row, questionId) ?? (() => {})}
           actions={showQuestion}
         />,
       );
@@ -1241,7 +1245,7 @@ function QuestionDetail({
   sentNotes,
   detailKeys,
   onQueued,
-  onDismissed,
+  onDismiss,
   actions,
 }: {
   readonly row: DetailRow;
@@ -1251,7 +1255,7 @@ function QuestionDetail({
   readonly sentNotes: ReadonlyArray<ThreadQuestionSentNote>;
   readonly detailKeys: (keys: DetailKeys | null) => void;
   readonly onQueued: () => void;
-  readonly onDismissed: (questionId: string) => void;
+  readonly onDismiss: (questionId: string) => () => void;
   readonly actions: ReactNode;
 }) {
   const saveDraft = useSaveQuestionDraft(row.thread);
@@ -1297,7 +1301,7 @@ function QuestionDetail({
       replaces={threadQuestionReplaced(allQuestions, correction?.prior[0]?.id ?? question.id)}
       sentNotes={sentNotes}
       onQueued={onQueued}
-      onDismissed={onDismissed}
+      onDismiss={onDismiss}
       actions={actions}
     />
   );

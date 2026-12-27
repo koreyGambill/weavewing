@@ -581,6 +581,8 @@ it("offers Undo where the dismissed question stood, and Undo opens it again to b
   await act(() => closedRows.set(["Q1"]));
   const notice = screen.getByRole("status").filter({ hasText: "You dismissed Q1" });
   await expect.element(notice).toBeVisible();
+  // Never the message box, where a second Enter would send what stands there.
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Collaboration");
   expect(notice.element().closest("li")?.querySelector("[data-waiting-row]")?.ariaLabel).toMatch(
     /^Q2 /,
   );
