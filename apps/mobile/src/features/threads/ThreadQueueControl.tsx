@@ -16,6 +16,7 @@ import {
 import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
 import { resolveUserMessagePresentation } from "@weave/client-runtime/user-message";
 import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@weave/contracts";
+import { joinsMessages } from "@weave/shared/queuedRunOrder";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -212,7 +213,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (
       action === "steer" &&
       !workflow?.canSendNow &&
-      (entry.context?.sideChatRefresh !== undefined || entry.switchesProvider)
+      (entry.context?.sideChatRefresh !== undefined ||
+        entry.switchesProvider ||
+        joinsMessages(entry.run))
     )
       return;
     busyRef.current = true;
@@ -327,6 +330,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           switchesProvider,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
+          joined: joinsMessages(run),
           text,
         });
         const title =
@@ -398,7 +402,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             ? "text-sm text-foreground-muted"
                             : "text-sm text-foreground"
                         }
-                        numberOfLines={1}
+                        // Messages that wait together show whole, so none goes out unseen.
+                        numberOfLines={joinsMessages(run) ? undefined : 1}
                       >
                         {title}
                       </Text>

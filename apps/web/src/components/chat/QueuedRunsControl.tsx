@@ -15,6 +15,7 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@weave/shared/composerContextReferences";
+import { joinsMessages } from "@weave/shared/queuedRunOrder";
 import type {
   ChatAttachment as ContractChatAttachment,
   EnvironmentId,
@@ -152,9 +153,16 @@ export function QueuedRunsControl({
   const activeRun = workflow?.activeRun ?? null;
   // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
   // A Bring back delivers its context only when its own turn starts.
-  const canSendRun = (freshContext: boolean, bringsBack: boolean, switchesProvider = false) =>
+  // Messages that wait together go out together, which a running turn cannot take.
+  const canSendRun = (
+    freshContext: boolean,
+    bringsBack: boolean,
+    joined: boolean,
+    switchesProvider = false,
+  ) =>
     workflow?.canSendNow === true ||
     (workflow?.canPromoteToSteer === true &&
+      !joined &&
       !bringsBack &&
       !switchesProvider &&
       (!freshContext || workflow.promoteSkipsCompaction === true));
@@ -178,11 +186,13 @@ export function QueuedRunsControl({
       restartHold: restartHoldText(run),
       takeBackBlocked:
         entry.message?.createdBy === "user"
-          ? takeBackBlockedReason({
-              attachments,
-              composerBlockedReason: props.takeBack.blockedReason,
-            })
+          ? takeBackBlockedReason(
+              { messages: entry.messages, attachments },
+              props.takeBack.blockedReason,
+            )
           : undefined,
+      keptHere: takeBackBlockedReason({ messages: entry.messages, attachments }),
+      joined: joinsMessages(run),
       freshContext: run.freshContext === true,
       bringsBack: entry.bringsBack,
       switchesProvider: entry.switchesProvider,
@@ -207,6 +217,8 @@ export function QueuedRunsControl({
       held: false,
       restartHold: null,
       takeBackBlocked: undefined,
+      keptHere: null,
+      joined: false,
       freshContext: false,
       bringsBack: false,
       switchesProvider: false,
@@ -224,6 +236,7 @@ export function QueuedRunsControl({
       !canSendRun(
         entry?.run.freshContext === true,
         entry?.bringsBack === true,
+        entry !== undefined && joinsMessages(entry.run),
         entry?.switchesProvider === true,
       ) ||
       steerInFlightRef.current
@@ -273,7 +286,12 @@ export function QueuedRunsControl({
       const next = queued[0];
       if (
         !next ||
-        !canSendRun(next.run.freshContext === true, next.bringsBack, next.switchesProvider)
+        !canSendRun(
+          next.run.freshContext === true,
+          next.bringsBack,
+          joinsMessages(next.run),
+          next.switchesProvider,
+        )
       )
         return false;
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
@@ -284,6 +302,7 @@ export function QueuedRunsControl({
       const latest = queued.at(-1);
       if (
         !latest ||
+        joinsMessages(latest.run) ||
         props.editingRunId !== null ||
         props.editBlockedReason !== null ||
         busyRunId !== null
@@ -308,7 +327,6 @@ export function QueuedRunsControl({
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
     const entry = queued.find(({ run }) => run.id === runId);
-    const messageId = entry?.run.userMessageId;
     const result = await cancel({
       environmentId: props.environmentId,
       input: {
@@ -318,8 +336,10 @@ export function QueuedRunsControl({
       },
     });
     reportFailure("Message not removed", result);
-    if (messageId !== undefined && result._tag === "Success")
-      markAnswersUnsent(scopeThreadRef(props.environmentId, props.threadId), messageId);
+    if (result._tag === "Success")
+      for (const messageId of entry?.run.inputMessageIds ?? [entry?.run.userMessageId])
+        if (messageId !== undefined)
+          markAnswersUnsent(scopeThreadRef(props.environmentId, props.threadId), messageId);
     setBusyRunId(null);
     return result;
   };
@@ -389,7 +409,10 @@ export function QueuedRunsControl({
                     {item.restartHold ?? "Paused, not sent"}
                   </span>
                 ) : null}
-                {canSendRun(item.freshContext, item.bringsBack) && !isEditing ? (
+                {item.restartHold !== null && item.keptHere !== null && !isEditing ? (
+                  <span className="basis-full px-1 text-end">{item.keptHere}</span>
+                ) : null}
+                {canSendRun(item.freshContext, item.bringsBack, item.joined) && !isEditing ? (
                   <>
                     <Tooltip>
                       <TooltipTrigger render={<span className="flex shrink-0" />}>
@@ -475,6 +498,7 @@ export function QueuedRunsControl({
                           disabled={
                             item.runId === null ||
                             busyRunId !== null ||
+                            item.joined ||
                             props.editBlockedReason !== null
                           }
                           onClick={() => {
@@ -493,6 +517,7 @@ export function QueuedRunsControl({
                       </TooltipTrigger>
                       <TooltipPopup>
                         {props.editBlockedReason ??
+                          (item.joined ? "Messages that wait together can't be edited" : null) ??
                           `Edit in the composer${item.serverIndex === queued.length - 1 && props.editShortcutLabel ? ` (${props.editShortcutLabel})` : ""}`}
                       </TooltipPopup>
                     </Tooltip>

@@ -15,6 +15,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "./runtime.ts";
+import { nonUserMessageOrigin } from "../userMessage.ts";
 import { sendWaitsForProviderSwitch } from "./threadRequests.ts";
 
 const isDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
@@ -47,6 +48,8 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** Carries the attribution a sent message shows: automation or agent sender. */
   readonly message?: Message;
+  /** Every message that waits here, in order. A restart can hold several that went out as one. */
+  readonly messages: ReadonlyArray<Message>;
   /** Delivers a Bring back when it starts, so it cannot steer into the current turn. */
   readonly bringsBack: boolean;
   /** Picks another provider than the active run, so it starts only when that run ends. */
@@ -73,13 +76,38 @@ export function restartHoldText(run: Pick<Run, "queueHeld" | "heldByRestart">): 
 }
 
 /** Why a held message cannot go back to the composer, which holds one draft and no sent files. */
-export function takeBackBlockedReason(input: {
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly composerBlockedReason: string | null;
-}): string | null {
-  return input.attachments.length > 0
-    ? "A message with files can be sent, edited or removed, but not taken back."
-    : input.composerBlockedReason;
+export function takeBackBlockedReason(
+  queued: Pick<QueuedThreadRun, "messages" | "attachments">,
+  composerBlockedReason: string | null = null,
+): string | null {
+  const joined = queued.messages.length > 1;
+  if (queued.messages.some((message) => nonUserMessageOrigin(message) !== null))
+    return "One of these messages isn't yours. You can send or remove them, but not take them back.";
+  if (queued.attachments.length === 0) return composerBlockedReason;
+  return joined
+    ? "Messages with files can be sent or removed, but not taken back."
+    : "A message with files can be sent, edited or removed, but not taken back.";
+}
+
+/** Everything one waiting entry holds, as one text. Another sender's words carry the name. */
+function joinQueuedMessages(messages: ReadonlyArray<Message>) {
+  const records = new Map(
+    messages.flatMap((message) =>
+      (message.context?.records ?? []).map((record) => [record.contextId, record] as const),
+    ),
+  );
+  const context = messages.find((message) => message.context !== undefined)?.context;
+  return {
+    text: messages
+      .map((message) => {
+        const origin = nonUserMessageOrigin(message);
+        if (origin === null) return message.text;
+        return `${"title" in origin ? origin.title : "Weavewing"}: ${message.text}`;
+      })
+      .join("\n\n"),
+    attachments: messages.flatMap((message) => message.attachments),
+    ...(context === undefined ? {} : { context: { ...context, records: [...records.values()] } }),
+  };
 }
 
 /** What to tell the user when the server refused to send or remove a waiting message; else null. */
@@ -328,7 +356,10 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
   ).map((run) => {
-    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const messages = (run.inputMessageIds ?? [run.userMessageId]).flatMap(
+      (id) => projection.messages.find((candidate) => candidate.id === id) ?? [],
+    );
+    const message = messages.find((candidate) => candidate.id === run.userMessageId);
     return {
       run,
       text: message?.text ?? "Queued message",
@@ -336,6 +367,8 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
       messageId: run.userMessageId,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
+      messages,
+      ...(messages.length > 1 ? joinQueuedMessages(messages) : {}),
       bringsBack: projection.contextTransfers.some(
         (transfer) =>
           transfer.type === "merge_back" &&

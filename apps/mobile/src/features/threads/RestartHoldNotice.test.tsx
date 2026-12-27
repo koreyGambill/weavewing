@@ -23,7 +23,10 @@ const harness = vi.hoisted(() => ({
   settled: undefined as Promise<void> | undefined,
 }));
 
-vi.mock("react-native", () => ({ View: ({ children }: Children) => <div>{children}</div> }));
+vi.mock("react-native", () => ({
+  View: ({ children }: Children) => <div>{children}</div>,
+  ScrollView: ({ children }: Children) => <div>{children}</div>,
+}));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: (_atom: unknown, select = (value: unknown): unknown => value) =>
     select(harness.workflow),
@@ -93,6 +96,7 @@ const held = (heldByRestart: string | undefined, attachments: unknown[] = []) =>
       text: "Fix the export",
       attachments,
       message: { createdBy: "user", updatedAt },
+      messages: [{ createdBy: "user", updatedAt }],
     },
   ],
 });
@@ -207,4 +211,30 @@ it("stays away for a message that Stop holds", async () => {
   harness.workflow = held(undefined);
   await render();
   expect(container.textContent).toBe("");
+});
+
+it("shows everything that waits together, and says why it cannot be taken back", async () => {
+  const workflow = held("maybe-received", [{ name: "picture.png" }]);
+  const [own] = workflow.queuedRuns[0]!.messages;
+  const helper = {
+    ...own,
+    createdBy: "agent",
+    origin: { kind: "thread", event: "message", title: "Helper", threadId: "thread:helper" },
+  };
+  harness.workflow = {
+    ...workflow,
+    queuedRuns: [
+      {
+        ...workflow.queuedRuns[0]!,
+        text: "Fix the export\n\nHelper: The import too",
+        messages: [own, helper],
+      },
+    ],
+  };
+  await render();
+  expect(container.textContent).toContain("Fix the export\n\nHelper: The import too");
+  expect(container.textContent).toContain("picture.png");
+  expect(container.textContent).toContain("One of these messages isn't yours.");
+  expect(button("Take back").disabled).toBe(true);
+  expect(button("Send now").disabled).toBe(false);
 });

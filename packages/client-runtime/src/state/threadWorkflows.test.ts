@@ -5,6 +5,7 @@ import {
   canForkProjectedAssistantItem,
   deriveBringBacks,
   deriveThreadQueueWorkflowState,
+  takeBackBlockedReason,
   resolveLatestMergeBackRun,
   resolveLatestForkableAssistantItem,
   threadSupportsProviderHandoff,
@@ -253,6 +254,42 @@ describe("thread workflows", () => {
     } as never);
     expect(state.isHeld).toBe(offered);
     expect(state.queuedRuns).toHaveLength(holds.length);
+  });
+
+  it("joins the messages that wait together, in order, with every file and each sender", () => {
+    const [queued] = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      contextTransfers: [],
+      runs: [
+        {
+          id: "held",
+          status: "queued",
+          userMessageId: "first",
+          inputMessageIds: ["first", "helper", "second"],
+          ordinal: 1,
+          queueHeld: true,
+          heldByRestart: "maybe-received",
+        },
+      ],
+      messages: [
+        { id: "second", text: "Look at this", createdBy: "user", attachments: [{ id: "picture" }] },
+        { id: "first", text: "Fix the export", createdBy: "user", attachments: [{ id: "log" }] },
+        {
+          id: "helper",
+          text: "The import too",
+          createdBy: "agent",
+          origin: { kind: "thread", event: "message", title: "Import helper" },
+          attachments: [],
+        },
+      ],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never).queuedRuns;
+    expect(queued?.text).toBe("Fix the export\n\nImport helper: The import too\n\nLook at this");
+    expect(queued?.attachments.map(({ id }) => id)).toEqual(["log", "picture"]);
+    expect(queued?.message?.id).toBe("first");
+    expect(takeBackBlockedReason(queued!)).toContain("isn't yours");
   });
 
   it("hides automatic completion delivery from the visible queue", () => {

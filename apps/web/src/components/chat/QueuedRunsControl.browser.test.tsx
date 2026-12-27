@@ -31,7 +31,18 @@ const state = vi.hoisted(() => ({
 
 vi.mock(import("@weave/client-runtime/state/thread-workflows"), async (importOriginal) => ({
   ...(await importOriginal()),
-  deriveThreadQueueWorkflowState: (() => state.workflow) as never,
+  deriveThreadQueueWorkflowState: (() => {
+    const workflow = state.workflow as { queuedRuns: Array<{ message?: unknown }> } | null;
+    return (
+      workflow && {
+        ...workflow,
+        queuedRuns: workflow.queuedRuns.map((queued) => ({
+          messages: queued.message === undefined ? [] : [queued.message],
+          ...queued,
+        })),
+      }
+    );
+  }) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
@@ -636,4 +647,39 @@ it("does not take back a message with files, which the composer cannot hold", as
   await page.getByRole("button", { name: "Take back" }).click({ force: true });
   expect(state.commands).toHaveLength(0);
   await expect.element(page.getByRole("button", { name: "Send now" })).toBeEnabled();
+});
+
+it("shows messages that wait together as one, which only goes out or away as a whole", async () => {
+  setup();
+  const held = heldByRestart("maybe-received");
+  const own = held.queuedRuns[0]!.message;
+  const helper = {
+    ...own,
+    id: "message:helper",
+    createdBy: "agent",
+    origin: { kind: "thread", event: "message", title: "Helper", threadId: "thread:helper" },
+  };
+  state.workflow = {
+    ...held,
+    queuedRuns: [
+      {
+        ...held.queuedRuns[0]!,
+        run: {
+          ...held.queuedRuns[0]!.run,
+          inputMessageIds: ["message:held", "message:helper"],
+        },
+        text: "Fix the export\n\nHelper: The import too",
+        messages: [own, helper],
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+  await expect.element(page.getByText("Helper: The import too")).toBeVisible();
+  await expect.element(page.getByText("One of these messages isn't yours.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Edit queued message" })).toBeDisabled();
+  await page.getByRole("button", { name: "Take back" }).click({ force: true });
+  expect(state.commands).toHaveLength(0);
+  await page.getByRole("button", { name: "Send now" }).click();
+  expect(state.commands).toMatchObject([{ input: { runId: "run:held" } }]);
+  await expect.element(page.getByRole("button", { name: "Remove queued message" })).toBeEnabled();
 });

@@ -10,7 +10,7 @@ import type { ScopedThreadRef } from "@weave/contracts";
 import { stripAttachmentOnlyBootstrapPrompt } from "@weave/shared/composerContextReferences";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
@@ -78,12 +78,11 @@ export function RestartHoldNotice(props: {
   const held = heldMessage(workflow);
   if (workflow == null || held === undefined) return null;
   const { run, text, attachments, context, message } = held;
-  const blocked = takeBackBlockedReason({
-    attachments,
-    composerBlockedReason:
-      props.composerBlockedReason ??
+  const blocked = takeBackBlockedReason(
+    held,
+    props.composerBlockedReason ??
       (hasContent(draft) ? "Send or clear your draft first to take this message back." : null),
-  });
+  );
   const { displayText } = resolveThreadQueueRowControls({
     busy,
     canPromoteToSteer: false,
@@ -121,9 +120,14 @@ export function RestartHoldNotice(props: {
         <AppText textRole="footnote" className="text-warning-foreground">
           {restartHoldText(run)}
         </AppText>
-        <AppText numberOfLines={2} className="text-foreground">
-          {displayText || "Attachments"}
-        </AppText>
+        <ScrollView nestedScrollEnabled className="max-h-24 grow-0">
+          {displayText ? <AppText className="text-foreground">{displayText}</AppText> : null}
+          {attachments.length > 0 ? (
+            <AppText textRole="footnote" className="text-foreground-muted">
+              {attachments.map((attachment) => attachment.name).join(", ")}
+            </AppText>
+          ) : null}
+        </ScrollView>
         <View className="flex-row flex-wrap gap-2 pt-1">
           {workflow.canSendNow ? (
             <Button
