@@ -971,6 +971,10 @@ export interface LocalDispatchSnapshot {
   preparingWorktree: boolean;
   submissionIntent: ComposerSubmissionIntent;
   latestUserMessageId: ChatMessage["id"] | null;
+  /** The message this dispatch sends, when it sends one. */
+  sentMessageId: ChatMessage["id"] | null;
+  /** Kept, because a later load of a long thread leaves out older messages. */
+  sentMessageArrived: boolean;
   latestRunId: RunId | null;
   latestRunRequestedAt: string | null;
   latestRunStartedAt: string | null;
@@ -984,12 +988,15 @@ export function createLocalDispatchSnapshot(
   options?: {
     environmentId?: EnvironmentId;
     preparingWorktree?: boolean;
+    latestRun?: Thread["latestRun"];
     latestUserMessageId?: ChatMessage["id"] | null;
+    sentMessageId?: ChatMessage["id"] | null | undefined;
     submissionIntent?: ComposerSubmissionIntent;
   },
 ): LocalDispatchSnapshot {
   const environmentId = options?.environmentId ?? activeThread?.environmentId;
-  const latestRun = activeThread?.latestRun ?? null;
+  // The thread's shell can lag behind or lack times its loaded runs have.
+  const latestRun = options?.latestRun ?? activeThread?.latestRun ?? null;
   const runtime = activeThread?.runtime ?? null;
   return {
     startedAt: new Date(
@@ -998,6 +1005,8 @@ export function createLocalDispatchSnapshot(
     preparingWorktree: Boolean(options?.preparingWorktree),
     submissionIntent: options?.submissionIntent ?? "foreground",
     latestUserMessageId: options?.latestUserMessageId ?? null,
+    sentMessageId: options?.sentMessageId ?? null,
+    sentMessageArrived: false,
     latestRunId: latestRun?.runId ?? null,
     latestRunRequestedAt: latestRun?.requestedAt ?? null,
     latestRunStartedAt: latestRun?.startedAt ?? null,
@@ -1058,11 +1067,27 @@ export function hasCompactableConversation(input: {
   );
 }
 
+/** True once the server holds the sent message, even when the loaded thread leaves it out. */
+export function hasSentMessageArrived(
+  { sentMessageArrived, sentMessageId, startedAt }: LocalDispatchSnapshot,
+  messages: ThreadStructure["messages"],
+  latestRun: Thread["latestRun"] | null,
+): boolean {
+  if (sentMessageArrived) return true;
+  if (sentMessageId === null) return false;
+  return (
+    messages.some((message) => message.id === sentMessageId) ||
+    (latestRun?.completedAt ?? "") > startedAt
+  );
+}
+
 export function hasServerAcknowledgedLocalDispatch(input: {
   localDispatch: LocalDispatchSnapshot | null;
   phase: SessionPhase;
   latestRun: Thread["latestRun"] | null;
   latestUserMessageId?: ChatMessage["id"] | null;
+  /** The loaded thread's messages; null while only its shell is known. */
+  messages?: ThreadStructure["messages"] | null;
   runtime: Thread["runtime"] | null;
   hasPendingApproval: boolean;
   hasPendingUserInput: boolean;
@@ -1108,6 +1133,10 @@ export function hasServerAcknowledgedLocalDispatch(input: {
     }
     return true;
   }
+
+  // Late news of an earlier run, such as a removed queued message, says nothing about this one.
+  if (input.localDispatch.sentMessageId !== null && input.messages)
+    return hasSentMessageArrived(input.localDispatch, input.messages, latestRun);
 
   return (
     latestRunChanged ||

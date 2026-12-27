@@ -1,3 +1,4 @@
+import type { ThreadStructure } from "@weave/client-runtime/state/shell";
 import { rewindToMessage } from "./chat/chatViewSend";
 import * as session from "../state/session";
 import {
@@ -316,6 +317,34 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
         threadError: null,
       }),
     ).toBe(acknowledged);
+  });
+
+  it("waits for the sent message, whatever happens to the previous run", () => {
+    const sentMessageId = MessageId.make("message-sent");
+    const localDispatch = createLocalDispatchSnapshot(
+      makeThread({ latestRun: completedTurn, runtime: readySession }),
+      { sentMessageId },
+    );
+    const acknowledged = (
+      ids: ReadonlyArray<MessageId>,
+      completedAt = "2026-03-29T00:09:00.000Z",
+    ) =>
+      hasServerAcknowledgedLocalDispatch({
+        localDispatch,
+        phase: "ready",
+        latestRun: { ...completedTurn, completedAt },
+        messages: ids.map((id) => ({ id })) as unknown as ThreadStructure["messages"],
+        runtime: { ...readySession, updatedAt: "2026-03-29T00:09:00.000Z" },
+        hasPendingApproval: false,
+        hasPendingUserInput: false,
+        threadError: null,
+      });
+
+    const before = MessageId.make("message-before");
+    expect(acknowledged([before])).toBe(false);
+    expect(acknowledged([before, sentMessageId])).toBe(true);
+    // An answer that finished while the connection was down can be too long to load its message.
+    expect(acknowledged([before], "9999-01-01T00:00:00.000Z")).toBe(true);
   });
 
   it("waits for the matching running turn before acknowledging", () => {
