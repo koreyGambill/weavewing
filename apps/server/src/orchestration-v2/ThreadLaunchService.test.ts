@@ -3728,13 +3728,14 @@ it.effect("commands that arrive again do not prepare a run beside its newest ret
     );
     const { threadId, projection } = yield* launch;
     const runId = projection.runs[0]!.id;
-    const reached = (status: "failed" | "starting", times: number) =>
+    const reached = (status: "failed" | "starting", nth: number) =>
       threads.streamStoredEventsFrom({ threadId }).pipe(
         Stream.filter(
           ({ event }) => event.type === "run.updated" && event.payload.status === status,
         ),
-        Stream.take(times),
-        Stream.runDrain,
+        Stream.drop(nth - 1),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
       );
     const retry = (id: string) =>
       launches.retryPreparation({
@@ -3747,7 +3748,8 @@ it.effect("commands that arrive again do not prepare a run beside its newest ret
     yield* reached("failed", 2);
     onAccepted = Effect.all([retry("older"), launch], { discard: true }).pipe(Effect.orDie);
     yield* retry("newest");
-    yield* reached("starting", 1);
+    const started = yield* reached("starting", 1);
+    assert.equal(started.commandId, "command:launch:arrives-again:newest:release");
     assert.isNull(onAccepted);
     assert.equal(fetches, 3);
     assert.equal(harness.createWorktree.mock.calls.length, 1);
