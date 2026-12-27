@@ -7,6 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 // Load ChatView before the test timeout starts.
 import "~/components/ChatView";
+import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isMacPlatform } from "~/lib/utils";
 import {
@@ -22,7 +23,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { dropThreadContext } from "./threadContextDrag";
 
 vi.mock(
@@ -147,6 +148,24 @@ it.each([
     }
   },
 );
+
+it("opens Send later from the command palette in the active chat", async () => {
+  await using chats = await openTwoChats("send-later-palette");
+  const menu = page.getByRole("menu", { name: "Send later" });
+  for (const editor of [chats.main, chats.second]) {
+    await userEvent.click(editor);
+    await userEvent.keyboard("Ask again");
+    act(() => dispatchCommandPalette({ _tag: "SetOpen", open: true }));
+    await expect.poll(() => document.activeElement?.tagName).toBe("INPUT");
+    await userEvent.keyboard(">Send later");
+    await expect.element(page.getByRole("option", { name: "Send later" }).first()).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(menu).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(editor);
+  }
+});
 
 it.each(["main", "second"] as const)(
   "stashes, picks a model and pastes in the %s chat with the keyboard, else in the active tile",
