@@ -10,6 +10,34 @@ export const gridColumns = (width: number): number =>
 
 const SVG_ROOT = /^(\s*<svg\b)([^>]*?)(\/?)>/i;
 const THEME_VARIABLE = /var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)/g;
+const SVG_PAINT = /\s(?:fill|stroke)\s*=\s*(["'])([\s\S]*?)\1/gi;
+const SVG_STYLED_PAINT =
+  /\s(?:style|class|color)\s*=|<(?:style|image|foreignObject|linearGradient|radialGradient|pattern|filter|animate|set)\b/i;
+
+function isDarkNeutralPaint(paint: string) {
+  const value = paint.trim().toLowerCase();
+  if (value === "none" || value === "transparent" || value === "black") return true;
+  if (/^rgb\(\s*0(?:\s*,\s*|\s+)0(?:\s*,\s*|\s+)0\s*\)$/.test(value)) return true;
+  const channels = /^#([0-9a-f])\1\1$/.exec(value) ?? /^#([0-9a-f]{2})\1\1$/.exec(value);
+  if (!channels?.[1]) return false;
+  const hex = channels[1];
+  return Number.parseInt(hex.length === 1 ? hex.repeat(2) : hex, 16) <= 0x44;
+}
+
+/** A light surface for fixed dark ink. Leave authored styles, colored paint and theme-aware ink alone. */
+export function gridDrawingBackground(
+  template: string | undefined,
+  drawing: string,
+  appearance: "light" | "dark",
+): string | undefined {
+  if (appearance !== "dark") return undefined;
+  const svg = designGridSvg(template, drawing);
+  if (!SVG_ROOT.test(svg) || SVG_STYLED_PAINT.test(svg)) return undefined;
+  for (const [, , paint] of svg.matchAll(SVG_PAINT)) {
+    if (paint === undefined || !isDarkNeutralPaint(paint)) return undefined;
+  }
+  return "#f3f4f6";
+}
 
 const escapeXml = (value: string): string =>
   value
