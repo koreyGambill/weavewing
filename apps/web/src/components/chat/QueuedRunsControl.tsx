@@ -47,6 +47,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
+import type { ComposerThreadTarget } from "../../composerDraftStore";
 import { cn } from "~/lib/utils";
 import { Button, InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -66,9 +67,13 @@ export interface EditQueuedRunRequest {
 export interface TakeBackQueuedRun {
   /** Why the composer cannot take a message now, such as a draft of its own. */
   readonly blockedReason: string | null;
+  /** The composer the message goes back to: the one shown when the user asks for it. */
+  readonly target: ComposerThreadTarget;
   readonly restore: (message: {
+    readonly target: ComposerThreadTarget;
     readonly text: string;
     readonly context: OrchestrationMessageContext | undefined;
+    readonly trackedAsks: NonNullable<ThreadQueueProjection["thread"]["trackedAsks"]>;
   }) => void;
 }
 
@@ -299,8 +304,12 @@ export function QueuedRunsControl({
   // Removed first, so the message can never be sent and wait in the composer at once.
   const takeBack = async (runId: RunId) => {
     const entry = queued.find(({ run }) => run.id === runId);
-    if (entry !== undefined && (await remove(runId)))
-      props.takeBack.restore({ text: entry.text, context: entry.context });
+    if (entry === undefined) return;
+    // Read before the wait: the user may open another thread meanwhile.
+    const { target, restore } = props.takeBack;
+    const trackedAsks = projection?.thread.trackedAsks ?? [];
+    if (await remove(runId))
+      restore({ target, text: entry.text, context: entry.context, trackedAsks });
   };
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;

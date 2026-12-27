@@ -68,6 +68,7 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 
 const MAX_RESENDS = 3;
+const MAX_OPTIMISTIC_READS = 5;
 
 export interface ProviderRuntimeRecoverySummary {
   readonly terminalizedRuns: number;
@@ -299,12 +300,6 @@ export const make = Effect.gen(function* () {
         (candidate) => candidate.status === "running" && !continuesRun(candidate),
       );
       if (run === undefined) return undefined;
-      if (
-        projection.providerTurns.some(
-          (turn) => turn.runAttemptId === run.activeAttemptId && turn.promptAcknowledged === true,
-        )
-      )
-        return undefined;
       const readError = (cause: unknown) =>
         new ProviderRuntimeRecoveryError({
           operation: "read-projections",
@@ -315,6 +310,20 @@ export const make = Effect.gen(function* () {
         .getMessagesById(projection.thread.id, [run.userMessageId])
         .pipe(Effect.mapError(readError))).get(run.userMessageId);
       if (message === undefined || !isUserPrompt(message) || isNativeMaintenanceCommand(message))
+        return undefined;
+      // Read apart, because the recovery projection omits ended turns.
+      const { providerTurns } = yield* projections
+        .getThreadRecords(projection.thread.id, ["providerTurns"], {
+          providerTurnAttemptIds: projection.attempts.flatMap((attempt) =>
+            attempt.runId === run.id ? [attempt.id] : [],
+          ),
+        })
+        .pipe(Effect.mapError(readError));
+      if (
+        providerTurns.some(
+          (turn) => turn.promptAcknowledged === true || turn.status === "completed",
+        )
+      )
         return undefined;
       const received = yield* projections
         .hasAgentOutput(projection.thread.id, run.id)
@@ -440,7 +449,8 @@ export const make = Effect.gen(function* () {
       stored: ProjectionStore.ProjectionRuntimeRecoveryState,
       trigger: "startup" | "shutdown",
       enabled: Settings | null,
-      stoppedThisPass: ReadonlyMap<string, RecoverySession> = new Map(),
+      stoppedThisPass: ReadonlyMap<string, RecoverySession>,
+      expectedThreadSequence: number,
     ) {
       const now = yield* DateTime.now;
       const continueAfterRestart =
@@ -1305,12 +1315,14 @@ export const make = Effect.gen(function* () {
             acceptedAt: now,
             events,
             effects,
+            expectedThreadSequence,
             cancelUnsettledEffects: {
               effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
               reason: detail,
             },
           })
           .pipe(
+            Effect.catchTags({ EventSinkThreadChangedError: () => Effect.succeed(null) }),
             Effect.mapError(
               (cause) =>
                 new ProviderRuntimeRecoveryError({
@@ -1320,6 +1332,7 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
+        if (result === null) return null;
         retiredEffects = result.cancelledEffectCount;
       }
       return {
@@ -1357,27 +1370,45 @@ export const make = Effect.gen(function* () {
       // Read and decide on the writer so shared sessions see earlier updates in this group.
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
-          const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
-            Effect.catchTags({
-              ProjectionStoreReadError: (error) =>
-                Schema.isSchemaError(error.cause)
-                  ? Effect.logWarning("Skipping malformed provider runtime recovery projection", {
-                      threadId,
-                      trigger,
-                    }).pipe(Effect.as(null))
-                  : Effect.fail(error),
-            }),
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "read-projections",
-                  threadId,
-                  cause,
-                }),
-            ),
-          );
-          if (projection === null) continue;
-          const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
+          // A server that is still stopping may finish a turn after this read. Its write counts, so
+          // decide anew from it; under constant writes, read and decide on the writer.
+          const attempt = Effect.gen(function* () {
+            const sequence = yield* eventSink.latestSequence({ threadId });
+            const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
+              Effect.catchTags({
+                ProjectionStoreReadError: (error) =>
+                  Schema.isSchemaError(error.cause)
+                    ? Effect.logWarning("Skipping malformed provider runtime recovery projection", {
+                        threadId,
+                        trigger,
+                      }).pipe(Effect.as(null))
+                    : Effect.fail(error),
+              }),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "read-projections",
+                    threadId,
+                    cause,
+                  }),
+              ),
+            );
+            if (projection === null) return { projection, result: undefined };
+            const result = yield* reconcileProjection(
+              projection,
+              trigger,
+              enabled,
+              stoppedThisPass,
+              sequence,
+            );
+            return result === null ? null : { projection, result };
+          });
+          let reconciled = yield* attempt;
+          for (let read = 1; reconciled === null && read < MAX_OPTIMISTIC_READS; read += 1)
+            reconciled = yield* attempt;
+          reconciled ??= yield* eventSink.withProviderBatch(attempt);
+          if (reconciled === null || reconciled.result === undefined) continue;
+          const { projection, result } = reconciled;
           for (const session of projection.providerSessions) {
             if (session.status !== "stopped" && session.status !== "error") {
               stoppedThisPass.set(session.id, session);

@@ -9,6 +9,7 @@ const harness = vi.hoisted(() => ({
   workflow: null as unknown,
   draft: { text: "", attachments: [] as unknown[] },
   calls: [] as unknown[],
+  settled: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("react-native", () => ({ View: ({ children }: Children) => <div>{children}</div> }));
@@ -30,6 +31,7 @@ vi.mock("../../state/threads", () => ({
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: string) => async (input: { input: unknown }) => {
     harness.calls.push([command, input.input]);
+    await harness.settled;
     return { _tag: "Success" };
   },
 }));
@@ -58,12 +60,12 @@ const held = (heldByRestart: string | undefined, attachments: unknown[] = []) =>
     },
   ],
 });
-const render = () =>
+const render = (threadKey = "held") =>
   act(async () =>
     root.render(
       <RestartHoldNotice
         threadRef={{ environmentId: EnvironmentId.make("environment:held"), threadId }}
-        threadKey="held"
+        threadKey={threadKey}
         composerBlockedReason={null}
       />,
     ),
@@ -75,6 +77,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   harness.draft = { text: "", attachments: [] };
   harness.calls = [];
+  harness.settled = undefined;
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -95,6 +98,21 @@ it("says why the message is held, and sends or takes it back", async () => {
     ["send", { threadId, runId: "run:held" }],
     ["cancel", { threadId, runId: "run:held" }],
     ["merge", "held", { text: "Fix the export", attachments: [] }],
+  ]);
+});
+
+it("takes a message back to the thread it was pressed in, even when another one opens first", async () => {
+  harness.workflow = held("not-sent");
+  let finishCancel = () => {};
+  harness.settled = new Promise((resolve) => (finishCancel = resolve));
+  await render();
+  await act(async () => button("Take back").click());
+  await render("other");
+  await act(async () => finishCancel());
+  expect(harness.calls.at(-1)).toEqual([
+    "merge",
+    "held",
+    { text: "Fix the export", attachments: [] },
   ]);
 });
 

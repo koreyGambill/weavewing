@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
   commands: [] as Array<unknown>,
+  settled: undefined as Promise<void> | undefined,
 }));
 
 vi.mock(import("@weave/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -77,6 +78,7 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAtomCommand: (() => async (input: unknown) => {
     state.commands.push(input);
+    await state.settled;
     return { _tag: "Success" };
   }) as never,
 }));
@@ -99,7 +101,10 @@ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 function setup() {
   state.workflow = null;
   state.commands = [];
+  state.settled = undefined;
 }
+
+const target = { environmentId: "environment:test", threadId: "thread:test" } as never;
 
 const baseProps = {
   environmentId: "environment:test" as never,
@@ -109,7 +114,7 @@ const baseProps = {
   editBlockedReason: null,
   onEditQueuedRun: () => undefined,
   onCancelEdit: () => undefined,
-  takeBack: { blockedReason: null, restore: () => undefined },
+  takeBack: { blockedReason: null, target, restore: () => undefined },
   timestampFormat: "locale",
   onOpenThread: () => undefined,
   onImageExpand: () => undefined,
@@ -517,7 +522,7 @@ it("takes a held message back only into a free composer", async () => {
   state.workflow = heldByRestart("maybe-received");
   const restore = vi.fn();
   const screen = await renderQueue({
-    takeBack: { blockedReason: "Send or clear the composer's draft first.", restore },
+    takeBack: { blockedReason: "Send or clear the composer's draft first.", target, restore },
   });
   const takeBack = page.getByRole("button", { name: "Take back" });
   await takeBack.hover({ force: true });
@@ -526,13 +531,39 @@ it("takes a held message back only into a free composer", async () => {
   expect(state.commands).toHaveLength(0);
   expect(restore).not.toHaveBeenCalled();
   await screen.rerender(
-    <QueuedRunsControl {...baseProps} takeBack={{ blockedReason: null, restore }} />,
+    <QueuedRunsControl {...baseProps} takeBack={{ blockedReason: null, target, restore }} />,
   );
   await takeBack.click();
   await vi.waitFor(() =>
-    expect(restore).toHaveBeenCalledWith({ text: "Fix the export", context: undefined }),
+    expect(restore).toHaveBeenCalledWith({
+      target,
+      text: "Fix the export",
+      context: undefined,
+      trackedAsks: [],
+    }),
   );
   expect(state.commands).toHaveLength(1);
+});
+
+it("takes a message back to the thread it was pressed in, even when another one opens first", async () => {
+  setup();
+  state.workflow = heldByRestart("not-sent");
+  let finishCancel = () => {};
+  state.settled = new Promise((resolve) => (finishCancel = resolve));
+  const restore = vi.fn();
+  const screen = await renderQueue({ takeBack: { blockedReason: null, target, restore } });
+  await page.getByRole("button", { name: "Take back" }).click();
+  const other = { environmentId: "environment:test", threadId: "thread:other" } as never;
+  await screen.rerender(
+    <QueuedRunsControl
+      {...baseProps}
+      threadId={"thread:other" as never}
+      takeBack={{ blockedReason: null, target: other, restore }}
+    />,
+  );
+  finishCancel();
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledTimes(1));
+  expect(restore.mock.calls[0]?.[0]).toMatchObject({ target, text: "Fix the export" });
 });
 
 it("does not take back a message with files, which the composer cannot hold", async () => {

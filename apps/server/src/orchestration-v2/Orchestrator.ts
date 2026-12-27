@@ -19636,7 +19636,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        for (const run of queued) {
+        // Send now vouches for one message. Others that a restart holds each wait for their own.
+        const released = queued.filter(
+          (run) =>
+            selectedRun === undefined || run === selectedRun || run.heldByRestart === undefined,
+        );
+        for (const run of released) {
           yield* emit(
             events,
             command,

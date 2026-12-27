@@ -29,8 +29,10 @@ import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
+import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecovery from "../ProviderRuntimeRecoveryService.ts";
+import * as ProviderTurnStartService from "../ProviderTurnStartService.ts";
 import { CLAUDE_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { type CapturedTurn, makeTestAdapter, waitForIdle } from "./ScriptedSwitchAdapter.ts";
@@ -253,6 +255,137 @@ const scoped = <A, E>(
 
 describe("a user's message that a restart kept from the agent", () => {
   live(
+    "does not put back a stale hold over a turn delivered by the previous server",
+    scoped(
+      Effect.gen(function* () {
+        const { server, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          const run = (yield* read).runs[0]!;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const oldServerStarts = ProviderTurnStartService.ProviderTurnStartServiceV2.use((turns) =>
+            turns.start({ threadId, runId: run.id }),
+          ).pipe(Effect.provide(server()));
+          const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+            Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+              ...projectionStore,
+              getRuntimeRecoveryProjection: (id) =>
+                projectionStore.getRuntimeRecoveryProjection(id).pipe(Effect.tap(oldServerStarts)),
+            }),
+          );
+          yield* recovery.reconcile("startup");
+          assert.deepEqual(yield* sent, ["First"]);
+          assert.equal((yield* read).runs[0]?.status, "completed");
+        }).pipe(Effect.provide(server({ settings: { continueThreadsAfterServerUpdate: false } })));
+      }),
+    ),
+  );
+
+  live(
+    "is still held when the previous server keeps writing to the thread",
+    scoped(
+      Effect.gen(function* () {
+        const { server } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* storeRunning();
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          let reads = 0;
+          const oldServerWrites = Effect.suspend(() => {
+            reads += 1;
+            if (reads > 5) return Effect.void;
+            return dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make(`restart-resend:rename:${reads}`),
+              threadId,
+              title: `Renamed ${reads}`,
+            }).pipe(Effect.orDie);
+          });
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+            Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+              ...projectionStore,
+              getRuntimeRecoveryProjection: (id) =>
+                projectionStore
+                  .getRuntimeRecoveryProjection(id)
+                  .pipe(
+                    Effect.tap(
+                      oldServerWrites.pipe(
+                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrator),
+                      ),
+                    ),
+                  ),
+            }),
+          );
+          yield* recovery.reconcile("startup");
+          assert.equal(reads, 6);
+          const { thread, runs } = yield* read;
+          assert.equal(thread.title, "Renamed 5");
+          assert.deepInclude(runs[0], { status: "queued", heldByRestart: "maybe-received" });
+        }).pipe(Effect.provide(server()));
+      }),
+    ),
+  );
+
+  live(
+    "keeps an acknowledged turn completed before its run finalizes out of the held queue",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          const now = yield* DateTime.now;
+          yield* storeRunning({ status: "completed", completedAt: now, promptAcknowledged: true });
+        }).pipe(Effect.provide(server()));
+        assert.isFalse((yield* start()).runs.some((run) => run.queueHeld === true));
+        assert.deepEqual(yield* sent, []);
+      }),
+    ),
+  );
+
+  live(
+    "leaves other restart-held messages held when sending one",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        yield* Effect.gen(function* () {
+          yield* create;
+          yield* send("First");
+          yield* storeRunning({});
+          yield* send("Second", { dispatchMode: { type: "queue_after_active" } });
+        }).pipe(Effect.provide(server()));
+        const held = yield* start();
+        assert.deepEqual(
+          held.runs.map((run) => run.heldByRestart),
+          ["maybe-received", "not-sent"],
+        );
+        yield* Effect.gen(function* () {
+          const press = (index: number) =>
+            dispatch({
+              type: "queued-run.start",
+              commandId: CommandId.make(`restart-resend:send-first:${index}`),
+              threadId,
+              runId: held.runs[0]!.id,
+            });
+          yield* press(1);
+          assert.equal((yield* press(2).pipe(Effect.exit))._tag, "Failure");
+          yield* waitForIdle(threadId);
+          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        }).pipe(Effect.provide(server({ worker: true })));
+        assert.deepEqual(yield* sent, ["First"]);
+        assert.deepInclude((yield* start()).runs[1], {
+          status: "queued",
+          queueHeld: true,
+          heldByRestart: "not-sent",
+        });
+      }),
+    ),
+  );
+
+  live(
     "goes out once after an orderly shutdown, with its attachment and model",
     scoped(
       Effect.gen(function* () {
@@ -467,6 +600,82 @@ describe("a user's message that a restart kept from the agent", () => {
       ),
     );
   }
+
+  live(
+    "keeps turn and checkpoint numbers right through Send now and a rewind to before it",
+    scoped(
+      Effect.gen(function* () {
+        const { server, start, sent } = yield* setUp;
+        const settle = Effect.gen(function* () {
+          yield* waitForIdle(threadId);
+          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        });
+        yield* create.pipe(
+          Effect.andThen(send("First")),
+          Effect.andThen(settle),
+          Effect.provide(server({ worker: true })),
+        );
+        yield* Effect.gen(function* () {
+          yield* send("Second");
+          yield* storeRunning({ ordinal: 2 });
+        }).pipe(Effect.provide(server()));
+        const held = yield* start();
+        yield* Effect.gen(function* () {
+          yield* dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("restart-resend:send-second"),
+            threadId,
+            runId: held.runs[1]!.id,
+          });
+          yield* settle;
+          const done = yield* read;
+          assert.deepEqual(
+            done.runs.map((run) => [run.ordinal, run.status, run.checkpointId !== null]),
+            [
+              [1, "completed", true],
+              [2, "completed", true],
+            ],
+          );
+          assert.deepEqual(done.providerTurns.map((turn) => [turn.ordinal, turn.status]).sort(), [
+            [1, "completed"],
+            [2, "cancelled"],
+            [3, "completed"],
+          ]);
+          assert.deepEqual(
+            done.checkpoints.map((checkpoint) => checkpoint.appRunOrdinal).sort(),
+            [...new Set(done.checkpoints.map((checkpoint) => checkpoint.appRunOrdinal))].sort(),
+          );
+          const before = done.checkpoints.find((checkpoint) => checkpoint.appRunOrdinal === 1)!;
+          yield* dispatch({
+            type: "checkpoint.rollback",
+            commandId: CommandId.make("restart-resend:rewind"),
+            threadId,
+            checkpointId: before.id,
+            scopeId: before.scopeId,
+            restoreFiles: false,
+          });
+          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+          const rewound = yield* read;
+          assert.isNull(rewound.thread.rollbackFailure ?? null);
+          assert.deepEqual(
+            rewound.runs.map((run) => run.status),
+            ["completed", "rolled_back"],
+          );
+          yield* send("Third");
+          yield* settle;
+          assert.deepEqual(
+            (yield* read).runs.map((run) => [run.ordinal, run.status]),
+            [
+              [1, "completed"],
+              [2, "rolled_back"],
+              [3, "completed"],
+            ],
+          );
+        }).pipe(Effect.provide(server({ worker: true })));
+        assert.deepEqual(yield* sent, ["First", "Second", "Third"]);
+      }),
+    ),
+  );
 
   live(
     "never goes out once the user took it back",

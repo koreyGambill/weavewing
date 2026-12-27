@@ -99,7 +99,6 @@ import {
   type RunId,
   type ModelSelection,
   type ScheduledTaskMessage,
-  type OrchestrationMessageContext,
   type OrchestrationV2ContextCarry,
   type PreviewAnnotationPayload,
   type ServerProvider,
@@ -401,7 +400,11 @@ import {
   isThreadErrorBannerDismissedForSession,
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
-import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
+import {
+  QueuedRunsControl,
+  type QueuedRunsControlHandle,
+  type TakeBackQueuedRun,
+} from "./chat/QueuedRunsControl";
 import { messageDraftText, restoreMessageDraft } from "./chat/queuedMessageEdit";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
@@ -2846,26 +2849,17 @@ export default function ChatView(props: ChatViewProps) {
     if (scopedThreadKey(target) === routeThreadKey) scheduleComposerFocusStable();
   };
   const restoreScheduledMessageStable = useStableCallback(restoreScheduledMessage);
-  const takeBackQueuedMessage = (message: {
-    readonly text: string;
-    readonly context: OrchestrationMessageContext | undefined;
-  }) => {
+  const takeBackQueuedMessage = (message: Parameters<TakeBackQueuedRun["restore"]>[0]) => {
     const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(composerDraftTarget);
+    const draft = store.getComposerDraft(message.target);
     if (composerDraftHasUserContent(draft)) {
       // Typed while the message was being removed: keep both.
-      store.setPrompt(
-        composerDraftTarget,
-        `${draft?.prompt ?? ""}\n\n${messageDraftText(message)}`,
-      );
+      store.setPrompt(message.target, `${draft?.prompt ?? ""}\n\n${messageDraftText(message)}`);
     } else {
-      restoreMessageDraft({
-        target: composerDraftTarget,
-        ...message,
-        trackedAsks: serverProjection?.thread.trackedAsks ?? [],
-      });
+      restoreMessageDraft(message);
     }
-    scheduleComposerFocusStable();
+    if (typeof message.target !== "string" && scopedThreadKey(message.target) === routeThreadKey)
+      scheduleComposerFocusStable();
   };
   const takeBackQueuedMessageStable = useStableCallback(takeBackQueuedMessage);
   const scheduledEditBlockedReason =
@@ -3452,6 +3446,7 @@ export default function ChatView(props: ChatViewProps) {
         onCancelEdit={queuedRunEdit.cancelEdit}
         takeBack={{
           blockedReason: scheduledEditBlockedReason,
+          target: composerDraftTarget,
           restore: takeBackQueuedMessageStable,
         }}
         timestampFormat={timestampFormat}

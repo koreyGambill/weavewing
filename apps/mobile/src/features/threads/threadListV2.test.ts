@@ -192,7 +192,10 @@ describe("resolveThreadListV2Status", () => {
   });
 
   it("marks a row whose message a restart holds, also while the thread works", () => {
-    const held = { ...makeThread({}), heldByRestart: "maybe-received" as const };
+    const held = {
+      ...makeThread({ id: ThreadId.make("held"), title: "Held" }),
+      heldByRestart: "maybe-received" as const,
+    };
     const working = { ...held, runtime: { status: "running" } as typeof held.runtime };
     for (const thread of [held, working]) {
       expect(resolveThreadListV2RowStatus(thread)).toBe("maybe-received");
