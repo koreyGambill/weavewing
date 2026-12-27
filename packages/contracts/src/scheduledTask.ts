@@ -485,6 +485,16 @@ export const ScheduledTaskGrant = Schema.Struct({
 });
 export type ScheduledTaskGrant = typeof ScheduledTaskGrant.Type;
 
+/** Why the automation's cost limit can't be checked for certain, or null when it can. */
+export function costLimitNotice(
+  task: Pick<ScheduledTask, "costLimitUnpricedModels">,
+): string | null {
+  const models = task.costLimitUnpricedModels ?? [];
+  return models.length === 0
+    ? null
+    : `The cost limit can't be checked for certain: there is no saved price for ${models.join(", ")}, so a run may stop late or not at all. A token limit always counts. Refresh on the usage page updates the prices.`;
+}
+
 export function scheduledTaskMaxRunsPerHour(
   task: Pick<ScheduledTask, "grant" | "schedule">,
 ): number | null {
@@ -548,6 +558,11 @@ export const ScheduledTask = Schema.Struct({
     Schema.Array(ThreadId).check(Schema.isMaxLength(MAX_DISABLED_THREADS)),
   ),
   grant: Schema.optional(ScheduledTaskGrant),
+  /**
+   * Models this automation may use that the server has no price for, sent only with a cost limit:
+   * that limit can miss their work. Computed on read, never stored.
+   */
+  costLimitUnpricedModels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   /**
    * An agent's one-off wake on its own thread, not an automation: it is deleted once it fires and
    * stays out of automation lists. Absent: an automation.

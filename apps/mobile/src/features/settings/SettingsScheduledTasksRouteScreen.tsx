@@ -4,6 +4,7 @@ import {
   MAX_EVENT_FILTER_THREADS,
   MAX_EVENT_TOOL_NAME_LENGTH,
   MAX_GRANT_SUBAGENTS,
+  costLimitNotice,
   MAX_REVIEW_RULES,
   scheduledTaskEventLabel,
   ScheduledTaskEventKind,
@@ -688,6 +689,7 @@ function EventTriggerFields(props: {
 
 function LimitFields(props: {
   readonly limits: LimitsDraft;
+  readonly costNotice: string | null;
   readonly eventTrigger: boolean;
   readonly subagentModels: ReadonlyArray<ScheduledTaskModelRef>;
   readonly disabled: boolean;
@@ -734,6 +736,9 @@ function LimitFields(props: {
           ? `, except runs per hour, which stays at ${DEFAULT_EVENT_MAX_RUNS_PER_HOUR} for event triggers.`
           : "."}
       </Text>
+      {props.costNotice !== null && limits.maxCostUsd.trim() ? (
+        <Text className="px-4 pb-3 text-sm text-foreground-muted">{props.costNotice}</Text>
+      ) : null}
       {limits.maxSubagents.trim() ? (
         <Text className="px-4 pb-3 text-sm text-foreground-muted">
           Subagents may use{" "}
@@ -2415,6 +2420,11 @@ function TaskForm({
         (offersLimits || editedLimitFields(draft).length > 0) ? (
           <LimitFields
             limits={draft.limits}
+            costNotice={
+              grantTask != null && draft.modelSelection?.model === grantTask.modelSelection.model
+                ? costLimitNotice(grantTask)
+                : null
+            }
             eventTrigger={draft.schedule.mode === "event"}
             subagentModels={subagentModels}
             disabled={!canOperate || saving || environmentUnavailable}

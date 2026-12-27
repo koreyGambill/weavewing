@@ -4613,6 +4613,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           cachedInputTokens: 2,
           outputTokens: 5,
           reasoningTokens: 1,
+          longPrompts: {
+            thresholdTokens: 272_000,
+            inputTokens: 0,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+            outputTokens: 0,
+          },
         });
       }
       assert.isEmpty(assistantMessages(harness.events));

@@ -5,6 +5,7 @@ import {
 } from "@weave/client-runtime/automations";
 import { scopeProjectRef, scopeThreadRef } from "@weave/client-runtime/environment";
 import {
+  costLimitNotice,
   type EnvironmentId,
   ProjectId,
   type ScheduledTask,
@@ -115,6 +116,7 @@ function AutomationDetailBody({
     refresh();
   }, [refreshKey, refresh]);
   const runList = runs.data?.runs ?? [];
+  const limitNotice = costLimitNotice(task);
   const home = automationHomeThread(task, runList);
   const perThread = thread !== null && automationAppliesTo(task, thread) === "event";
   const offHere = perThread && automationOffForThread(task, thread.threadId);
@@ -254,6 +256,9 @@ function AutomationDetailBody({
           {task.prompt}
         </p>
       </section>
+      {limitNotice === null ? null : (
+        <p className="break-words text-muted-foreground">{limitNotice}</p>
+      )}
       {task.lastRunError ? (
         <p className="break-words text-destructive">{task.lastRunError}</p>
       ) : null}

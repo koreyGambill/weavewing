@@ -221,6 +221,14 @@ it.effect("prices subagent usage apart, at the subagent model with the main cach
       87_409,
     );
 
+    // After a restart the run goes on as another one, whose usage includes what came before.
+    const continuedId = RunId.make("run:continued");
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES (${continuedId}, ${threadId}, 2, 'claude', 'completed', '2026-01-01T00:00:00Z',
+        ${JSON.stringify({ restartContinuationOfRunId: runId })})`;
+    assert.equal((yield* RunHistory.runUsage(threadId, continuedId)).tokens, 74_167 + 236);
+
     const rates = parseRateTable({
       "claude-sonnet-4-6": {
         input_cost_per_token: 3e-6,
