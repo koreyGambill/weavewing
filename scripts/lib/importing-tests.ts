@@ -238,11 +238,14 @@ export const importingTests = (input: {
   select(importersOf([...entries], true), (entry) => exported.get(entry)![0]);
   // Filled in last, so that these places go to tests nothing else has chosen.
   const chosen = (test: string) => tests.has(test) || input.alreadyChosen?.has(test) === true;
-  // By name, and one after another, so that modules with the same importers get files of their own.
-  for (const { module, files } of overLimit.toSorted((a, b) => (a.module < b.module ? -1 : 1))) {
-    const open = files.filter((test) => !chosen(test));
-    for (const test of nearestFirst(module, open).slice(0, input.overLimit)) tests.add(test);
-  }
+  // A test that several modules share counts for each of them: it covers them all.
+  const picks = overLimit.map(({ module, files }) =>
+    nearestFirst(
+      module,
+      files.filter((test) => !chosen(test)),
+    ).slice(0, input.overLimit),
+  );
+  for (const test of picks.flat()) tests.add(test);
   const skipped = overLimit.flatMap(({ files, ...named }) => {
     const left = files.filter((test) => !chosen(test)).length;
     return left > 0 ? [{ ...named, tests: left }] : [];

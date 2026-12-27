@@ -113,7 +113,7 @@ describe("importingTests", () => {
       expect(skipped).toEqual([{ module: "packages/lib/src/leaf.ts", tests: 1 }]);
     }));
 
-  it("gives modules with the same importers tests of their own, in any order", () =>
+  it("counts a test for every module over the limit that shares it, in any order", () =>
     withWorkspace((root) => {
       const dir = NodePath.join(root, "packages/lib/src/shared");
       NodeFS.mkdirSync(dir);
@@ -125,8 +125,8 @@ describe("importingTests", () => {
         );
       const modules = ["packages/lib/src/shared/one.ts", "packages/lib/src/shared/two.ts"];
       const result = select(root, modules, 4, 2);
-      expect(result.tests).toHaveLength(4);
-      expect(result.skipped.map(({ tests }) => tests)).toEqual([1, 1]);
+      expect(result.tests).toHaveLength(2);
+      expect(result.skipped.map(({ tests }) => tests)).toEqual([3, 3]);
       expect(select(root, modules.toReversed(), 4, 2).tests).toEqual(result.tests);
     }));
 
