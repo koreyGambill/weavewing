@@ -17,9 +17,10 @@ import {
 } from "@weave/contracts";
 import { webLinkService, type WebLinkService } from "@weave/shared/workspaceMarks";
 import { LinkIcon, RefreshCwIcon } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { useThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
@@ -248,20 +249,19 @@ function IndexedLinksList({
     pages: { base: laterPages.base, cursors: laterPages.cursors },
     scrollTop: list.current ? (scrollParent(list.current)?.scrollTop ?? 0) : 0,
   }));
-  const restoreScroll = useCallback((node: HTMLDivElement | null) => {
+  const restoreScroll = (node: HTMLDivElement | null) => {
     list.current = node;
     if (!node || returnScroll.current === 0) return;
     const scroller = scrollParent(node);
     if (!scroller) return;
-    const observer = new ResizeObserver(() => {
+    const stop = observeResize(node, () => {
       if (scroller.scrollHeight - scroller.clientHeight < returnScroll.current) return;
       scroller.scrollTop = returnScroll.current;
       returnScroll.current = 0;
-      observer.disconnect();
+      stop();
     });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
+    return stop;
+  };
   useLinksReveal(followsPanelReveal, (threads) => {
     setScope("thread");
     setSearch("");
