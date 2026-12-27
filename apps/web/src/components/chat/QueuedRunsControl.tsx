@@ -5,6 +5,7 @@ import { scopeThreadRef } from "@weave/client-runtime/environment";
 import { clearApprovalsForQueuedSteer } from "@weave/client-runtime/state/approval-guard";
 import {
   deriveThreadQueueWorkflowState,
+  editBlockedByQueue,
   queuedMessageFailure,
   refusedByServer,
   restartHoldText,
@@ -193,6 +194,7 @@ export function QueuedRunsControl({
           : undefined,
       keptHere: takeBackBlockedReason({ messages: entry.messages, attachments }),
       joined: joinsMessages(run),
+      editBlocked: props.editBlockedReason ?? editBlockedByQueue({ run, message: entry.message }),
       freshContext: run.freshContext === true,
       bringsBack: entry.bringsBack,
       switchesProvider: entry.switchesProvider,
@@ -219,6 +221,7 @@ export function QueuedRunsControl({
       takeBackBlocked: undefined,
       keptHere: null,
       joined: false,
+      editBlocked: props.editBlockedReason,
       freshContext: false,
       bringsBack: false,
       switchesProvider: false,
@@ -302,7 +305,7 @@ export function QueuedRunsControl({
       const latest = queued.at(-1);
       if (
         !latest ||
-        joinsMessages(latest.run) ||
+        editBlockedByQueue(latest) !== null ||
         props.editingRunId !== null ||
         props.editBlockedReason !== null ||
         busyRunId !== null
@@ -511,10 +514,7 @@ export function QueuedRunsControl({
                           variant="ghost-muted"
                           aria-label="Edit queued message"
                           disabled={
-                            item.runId === null ||
-                            busyRunId !== null ||
-                            item.joined ||
-                            props.editBlockedReason !== null
+                            item.runId === null || busyRunId !== null || item.editBlocked !== null
                           }
                           onClick={() => {
                             if (item.runId !== null && item.messageId !== null) {
@@ -531,8 +531,7 @@ export function QueuedRunsControl({
                         </Button>
                       </TooltipTrigger>
                       <TooltipPopup>
-                        {props.editBlockedReason ??
-                          (item.joined ? "Messages that wait together can't be edited" : null) ??
+                        {item.editBlocked ??
                           `Edit in the composer${item.serverIndex === queued.length - 1 && props.editShortcutLabel ? ` (${props.editShortcutLabel})` : ""}`}
                       </TooltipPopup>
                     </Tooltip>

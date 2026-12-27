@@ -15075,6 +15075,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           "Only the user can edit a message the user wrote. Send a message of your own instead.",
       });
     }
+    if (
+      command.byUser &&
+      queuedMessage.createdBy === "agent" &&
+      queuedMessage.scheduledTaskId === undefined
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "This message is another agent's, so it can be sent or removed, but not edited.",
+      });
+    }
     const sideChatRefresh = queuedMessage.context?.sideChatRefresh;
     const sideChatRefreshBefore = queuedMessage.context?.sideChatRefreshBefore;
     const sideChatRefreshAfterArchive = queuedMessage.context?.sideChatRefreshAfterArchive;

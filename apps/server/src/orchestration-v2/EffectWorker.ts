@@ -466,6 +466,13 @@ export const layerExecutor: Layer.Layer<
                     }
                     if (message === undefined || run === undefined || message.origin === undefined)
                       return yield* error;
+                    // The next server's recovery took it from this one, and only its Send now sends it.
+                    if (run.queueHeld === true && run.heldByRestart !== undefined) {
+                      return yield* Effect.logInfo(
+                        "orchestration-v2.effect-worker.steer-held-by-restart",
+                        { threadId: effect.threadId, messageId },
+                      );
+                    }
                     // Notifications must be queued messages.
                     const queued =
                       message.delegatedCompletion !== undefined ||

@@ -7,6 +7,7 @@ import {
 import {
   queuedMessageFailure,
   restartHoldText,
+  editBlockedByQueue,
 } from "@weave/client-runtime/state/thread-workflows";
 import { scopeThreadRef } from "@weave/client-runtime/environment";
 import {
@@ -186,7 +187,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (index < 0) return;
     const entry = queuedRuns[index]!;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (editBlockedReason !== null || editBlockedByQueue(entry) !== null) return;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
@@ -319,6 +320,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message, switchesProvider }, index) => {
+        const editBlocked = editBlockedReason ?? editBlockedByQueue({ run, message });
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
@@ -328,7 +330,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           canSendNow: workflow?.canSendNow ?? false,
           hasSideChatRefresh: context?.sideChatRefresh !== undefined,
           switchesProvider,
-          editBlocked: editBlockedReason !== null,
+          editBlocked: editBlocked !== null,
           isEditing: editing?.runId === run.id,
           joined: joinsMessages(run),
           text,
@@ -381,7 +383,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     accessibilityHint={
                       controls.canEdit
                         ? "Opens this message in the composer for editing"
-                        : (editBlockedReason ?? undefined)
+                        : (editBlocked ?? undefined)
                     }
                     disabled={!controls.canEdit}
                     onPress={() => void act(run.id, "edit")}

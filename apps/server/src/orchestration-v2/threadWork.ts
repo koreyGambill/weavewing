@@ -13,6 +13,7 @@ import {
 
 import { latestExecutedRun } from "@weave/shared/orchestrationV2ThreadError";
 
+import { isActiveRun } from "./CommandPolicy.ts";
 import { stopHoldsQueuedMessage } from "./NotificationMailbox.ts";
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
@@ -123,21 +124,33 @@ export function runMessageNeverSent(input: {
   );
 }
 
-/** Why a restart holds the first of the user's own queued messages that one holds. */
+/**
+ * Why a restart holds the first queued message that waits for the user to send it. One from an agent
+ * that was certainly not sent goes out by itself after the next turn, so it waits only while no turn
+ * runs. An automation's prompt is left out.
+ */
 export function threadMessageHeldByRestart(records: {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly messages: ReadonlyArray<
     Pick<OrchestrationV2ConversationMessage, "id" | "createdBy" | "scheduledTaskId">
   >;
 }): OrchestrationV2HeldByRestart | undefined {
-  const own = new Set(records.messages.filter(isOwnMessage).map((message) => message.id));
+  const working = records.runs.some(isActiveRun);
+  const waitsForUser = (run: OrchestrationV2Run) => {
+    const message = records.messages.find((candidate) => candidate.id === run.userMessageId);
+    return (
+      message !== undefined &&
+      message.scheduledTaskId === undefined &&
+      (message.createdBy === "user" || run.heldByRestart === "maybe-received" || !working)
+    );
+  };
   return records.runs
     .filter(
       (run) =>
         run.status === "queued" &&
         run.queueHeld === true &&
         run.heldByRestart !== undefined &&
-        own.has(run.userMessageId),
+        waitsForUser(run),
     )
     .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal))[0]
     ?.heldByRestart;

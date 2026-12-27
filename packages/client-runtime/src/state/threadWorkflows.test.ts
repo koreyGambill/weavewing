@@ -5,6 +5,7 @@ import {
   canForkProjectedAssistantItem,
   deriveBringBacks,
   deriveThreadQueueWorkflowState,
+  editBlockedByQueue,
   takeBackBlockedReason,
   resolveLatestMergeBackRun,
   resolveLatestForkableAssistantItem,
@@ -289,7 +290,15 @@ describe("thread workflows", () => {
     expect(queued?.text).toBe("Fix the export\n\nImport helper: The import too\n\nLook at this");
     expect(queued?.attachments.map(({ id }) => id)).toEqual(["log", "picture"]);
     expect(queued?.message?.id).toBe("first");
-    expect(takeBackBlockedReason(queued!)).toContain("isn't yours");
+    expect(takeBackBlockedReason(queued!)).toContain("One of these messages isn't yours");
+    const helper = queued!.messages.filter((message) => message.createdBy === "agent");
+    expect(takeBackBlockedReason({ messages: helper, attachments: [] })).toContain(
+      "This message isn't yours",
+    );
+    const run = { ...queued!.run, inputMessageIds: undefined };
+    expect(editBlockedByQueue(queued!)).toContain("wait together");
+    expect(editBlockedByQueue({ run, message: helper[0] })).toContain("isn't yours");
+    expect(editBlockedByQueue({ run, message: queued!.message })).toBeNull();
   });
 
   it("hides automatic completion delivery from the visible queue", () => {
