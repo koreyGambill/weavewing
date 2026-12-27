@@ -37,7 +37,7 @@ const annotation = {
 } satisfies PreviewAnnotationPayload;
 
 function retention(): RetainedAttachmentContextPayloads {
-  return { files: new Map(), previewAnnotations: new Map() };
+  return { files: new Map(), images: new Map(), previewAnnotations: new Map() };
 }
 
 describe("reconcileAttachmentContextReferences", () => {
@@ -45,6 +45,7 @@ describe("reconcileAttachmentContextReferences", () => {
     const retained = retention();
     const removed = reconcileAttachmentContextReferences({
       referencedContextIds: new Set(),
+      removedContextIds: new Set(),
       files: [],
       images: [image],
       previewAnnotations: [annotation],
@@ -54,6 +55,7 @@ describe("reconcileAttachmentContextReferences", () => {
 
     const restored = reconcileAttachmentContextReferences({
       referencedContextIds: new Set([previewAnnotationContextId(annotation.id)]),
+      removedContextIds: new Set(),
       files: [],
       images: [],
       previewAnnotations: [],

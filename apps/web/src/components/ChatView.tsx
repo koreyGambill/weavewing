@@ -4580,6 +4580,7 @@ export default function ChatView(props: ChatViewProps) {
                               onExpandImage={onExpandDraftImage}
                               onFileOpen={openFileAttachmentStable}
                               editingQueuedAttachments={queuedRunEdit.editingAttachments}
+                              onQueuedImageMarksChange={queuedRunEdit.noteImageMarks}
                               onRemoveEditingQueuedAttachment={
                                 queuedRunEdit.removeEditingAttachment
                               }

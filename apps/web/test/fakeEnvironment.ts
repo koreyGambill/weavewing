@@ -270,6 +270,8 @@ export interface FakeThread {
   readonly providerThreads?: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  /** The messages runs name, which a queued run needs to show its text. */
+  readonly messages?: OrchestrationV2ThreadProjection["messages"];
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
   /** Agents the thread delegated. */
   readonly subagents?: OrchestrationV2ThreadProjection["subagents"];
@@ -433,7 +435,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
-    messages: [],
+    messages: [...(thread.messages ?? [])],
     plans: [],
     turnItems: [...thread.items],
     checkpointScopes: [],

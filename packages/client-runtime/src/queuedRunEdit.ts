@@ -72,6 +72,24 @@ export function queuedRunEditBlockedReason(input: {
   return input.openQuestionCount > 0 ? "Answer the question to edit queued messages" : null;
 }
 
+/**
+ * What an edit does with the attachments its message was queued with. A picture belongs to its
+ * mark in the text: it is sent without showing beside the text while it has one, and goes once the
+ * user deleted the last. A picture without a mark for any other reason stays beside the text.
+ */
+export function queuedEditAttachments<A extends { readonly id: string }>(input: {
+  readonly attachments: ReadonlyArray<A>;
+  /** The pictures the text has a mark for now. */
+  readonly markedIds: ReadonlySet<string>;
+  /** The pictures whose last mark the user deleted. */
+  readonly removedIds: ReadonlySet<string>;
+}): { readonly sent: ReadonlyArray<A>; readonly unmarked: ReadonlyArray<A> } {
+  const sent = input.attachments.filter(
+    ({ id }) => input.markedIds.has(id) || !input.removedIds.has(id),
+  );
+  return { sent, unmarked: sent.filter(({ id }) => !input.markedIds.has(id)) };
+}
+
 interface ExitWatch<E> {
   readonly runs: QueuedRunsAtom;
   readonly runId: RunId;

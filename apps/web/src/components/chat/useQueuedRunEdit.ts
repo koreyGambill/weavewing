@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { makeQueuedRunEditStore, makeQueuedRunsAtom } from "@weave/client-runtime/queued-run-edit";
+import {
+  makeQueuedRunEditStore,
+  makeQueuedRunsAtom,
+  queuedEditAttachments,
+} from "@weave/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@weave/client-runtime/state/composer-dispatch";
 import type { ThreadStructure } from "@weave/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@weave/client-runtime/state/thread-workflows";
@@ -48,7 +52,10 @@ import {
   terminalContextReference,
   unattachedContextMessage,
 } from "../../lib/composerContextRecords";
-import { removeInlineContextReference } from "../../lib/composerContextReferences";
+import {
+  collectInlineContextIds,
+  removeInlineContextReference,
+} from "../../lib/composerContextReferences";
 import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
@@ -83,6 +90,8 @@ interface EditingQueuedRun {
   readonly originalText: string;
   readonly existingAttachments: ReadonlyArray<ChatAttachment>;
   readonly context?: OrchestrationMessageContext | undefined;
+  /** The queued images whose last mark the user deleted; undo takes one out again. */
+  readonly deletedImageIds?: ReadonlySet<string>;
   /** Removing a server attachment changes the message even when the draft looks untouched. */
   readonly removedExistingAttachment?: true;
 }
@@ -117,6 +126,35 @@ interface QueuedRunEditContent {
   readonly artifactAnswers: ReadonlyArray<ArtifactAnswerContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
+
+const NO_IMAGES: ReadonlySet<string> = new Set();
+
+type ImageContextRecord = Extract<ComposerContextRecord, { kind: "image"; attachmentId: string }>;
+
+/** The images a queued message was sent with that had a mark in its text. */
+const markedImageRecords = (editing: EditingQueuedRun) =>
+  (editing.context?.records ?? []).filter(
+    (record): record is ImageContextRecord => record.kind === "image" && "attachmentId" in record,
+  );
+
+function imageIdsOfContexts(
+  editing: EditingQueuedRun,
+  contextIds: ReadonlyArray<string>,
+): ReadonlySet<string> {
+  return new Set(
+    markedImageRecords(editing)
+      .filter((record) => contextIds.includes(record.contextId))
+      .map((record) => record.attachmentId),
+  );
+}
+
+/** What of the message's own attachments the edit still sends with this text. */
+const attachmentsToSend = (editing: EditingQueuedRun, text: string) =>
+  queuedEditAttachments({
+    attachments: editing.existingAttachments,
+    markedIds: imageIdsOfContexts(editing, collectInlineContextIds(text)),
+    removedIds: editing.deletedImageIds ?? NO_IMAGES,
+  }).sent;
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
   record.kind === "thread" ||
@@ -278,6 +316,10 @@ export function useQueuedRunEdit(input: {
       : editing.existingAttachments.map((attachment) => ({
           attachment,
           url: urlByAttachmentId.get(attachment.id) ?? null,
+          mark:
+            markedImageRecords(editing).find((record) => record.attachmentId === attachment.id) ??
+            null,
+          deleted: editing.deletedImageIds?.has(attachment.id) === true,
         }));
 
   const focusComposerSoon = () => {
@@ -417,6 +459,22 @@ export function useQueuedRunEdit(input: {
     }));
   });
 
+  const noteImageMarks = useStableCallback(
+    (removedContextIds: ReadonlyArray<string>, contextIds: ReadonlyArray<string>) => {
+      const current = appAtomRegistry.get(queuedRunEdits.atom)[editKey];
+      if (!current) return;
+      const marked = imageIdsOfContexts(current, contextIds);
+      const before = current.deletedImageIds ?? NO_IMAGES;
+      const deleted = new Set(
+        [...before, ...imageIdsOfContexts(current, removedContextIds)].filter(
+          (id) => !marked.has(id),
+        ),
+      );
+      if (deleted.size === before.size && [...deleted].every((id) => before.has(id))) return;
+      queuedRunEdits.update(editKey, (edit) => ({ ...edit, deletedImageIds: deleted }));
+    },
+  );
+
   // The same move as the queued row's "Send now" while a turn runs.
   const steerSavedRun = async (edited: EditingQueuedRun) => {
     const projection = appAtomRegistry.get(
@@ -465,10 +523,8 @@ export function useQueuedRunEdit(input: {
   ) => {
     if (editing === null || isSaving) return;
     const newAttachments = [...content.images, ...content.files];
-    if (
-      editing.existingAttachments.length + newAttachments.length >
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
+    const keptAttachments = attachmentsToSend(editing, content.prompt);
+    if (keptAttachments.length + newAttachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       setThreadError(
         editing.threadId,
         `A message can have at most ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS} attachments.`,
@@ -477,7 +533,7 @@ export function useQueuedRunEdit(input: {
     }
     if (
       content.prompt.trim().length === 0 &&
-      editing.existingAttachments.length === 0 &&
+      keptAttachments.length === 0 &&
       newAttachments.length === 0
     ) {
       return;
@@ -495,7 +551,7 @@ export function useQueuedRunEdit(input: {
     const error = await submitQueuedRunEdit({
       environmentId,
       draftTarget,
-      editing,
+      editing: { ...editing, existingAttachments: keptAttachments },
       content,
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
@@ -552,6 +608,7 @@ export function useQueuedRunEdit(input: {
     beginEdit,
     cancelEdit,
     removeEditingAttachment,
+    noteImageMarks,
     saveEdit,
   };
 }

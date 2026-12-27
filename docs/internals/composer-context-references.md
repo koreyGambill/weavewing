@@ -159,10 +159,13 @@ records to real resources. Optimistic rows bind to local ids and are replaced by
 
 In the composer, attaching a file or image inserts a chip at the caret (appended when the editor
 cannot take input). Files exist only as chips: a file whose last chip is deleted is removed and
-its upload released, and drafts that predate references get a chip appended on hydration. Images
-keep the thumbnail shelf as their inventory; deleting a chip leaves the image, and removing a
-thumbnail that is still referenced asks for confirmation before removing both. Old drafts do not
-gain image chips.
+its upload released, and drafts that predate references get a chip appended on hydration. An image
+shows either as its chip or, without one, on the thumbnail shelf. An edit that deletes an image's
+last chip removes the image, and undo restores both. Only an edit by the user does that, and only when
+the text referred to the image just before: an image whose chip is missing for any other reason, as in
+old drafts or replaced text, goes to the shelf and is never dropped. The images a queued message was
+sent with follow the same rule while it is edited (`queuedEditAttachments`), with their own row as the
+shelf.
 
 In the transcript an image chip opens the gallery preview, a video chip opens the media preview,
 and another file chip opens or downloads the file. The gallery still shows every image; file rows
