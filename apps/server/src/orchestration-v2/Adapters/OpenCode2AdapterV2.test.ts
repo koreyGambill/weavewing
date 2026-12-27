@@ -3061,6 +3061,70 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("names on a declined approval the call it held back", () =>
+    Effect.gen(function* () {
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call_1" };
+      const { runtime, thread } = yield* resumed(
+        [
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.started", { sessionID: SESSION }),
+          event("session.tool.input.started", { ...tool, name: "shell" }),
+          event("session.tool.called", {
+            ...tool,
+            name: "shell",
+            input: { command: "echo FIRST" },
+            executed: false,
+          }),
+          shellAskEvent,
+          // OpenCode's agent is told why before the refusal reaches it.
+          out("session.synthetic", "<any>"),
+          reply("session.synthetic", {
+            data: { id: "msg_decline", sessionID: SESSION, timeCreated: 1 },
+          }),
+          out("permission.reply", {
+            sessionID: SESSION,
+            requestID: shellAsk.data.id,
+            decision: "reject",
+          }),
+          reply("permission.reply", null),
+          event("permission.replied", {
+            sessionID: SESSION,
+            requestID: shellAsk.data.id,
+            reply: "reject",
+          }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        { supervised: true },
+      );
+      const items = yield* runtime.events.pipe(
+        Stream.takeUntil((event) => event.type === "turn.terminal"),
+        Stream.tap((event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? runtime
+                .respondToRuntimeRequest({
+                  requestId: event.runtimeRequest.id,
+                  decision: "decline",
+                })
+                .pipe(Effect.forkScoped)
+            : Effect.void,
+        ),
+        Stream.filter((event) => event.type === "turn_item.updated"),
+        Stream.map((event) => event.turnItem),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread, bigPickle, "approval-required"));
+      const written = yield* Fiber.join(items);
+      const call = written.find((item) => item.type === "command_execution");
+      const approvals = written.filter((item) => item.type === "approval_request");
+      assert.equal(call?.nativeItemRef?.nativeId, "call_1");
+      assert.isAtLeast(approvals.length, 2);
+      for (const approval of approvals)
+        assert.deepEqual(approval.nativeItemRef, call?.nativeItemRef);
+    }),
+  );
+
   it.effect("asks a subagent's permission request on the parent thread's turn", () =>
     Effect.gen(function* () {
       const child = "ses_f0e5aa64cffelFnoQRL0DAA9BH";

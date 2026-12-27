@@ -1472,6 +1472,11 @@ describe("OpenCodeAdapterV2", () => {
         const items = events.flatMap((event) =>
           event.type === "turn_item.updated" ? [event.turnItem] : [],
         );
+        // The approval names the call by the id the call's own item carries.
+        assert.equal(
+          items.find((item) => item.type === "approval_request")?.nativeItemRef?.nativeId,
+          "part-read",
+        );
         const commands = items.filter((item) => item.type === "command_execution");
         assert.deepEqual(
           commands.map((item) => item.status),
