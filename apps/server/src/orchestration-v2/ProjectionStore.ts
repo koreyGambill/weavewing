@@ -10195,6 +10195,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return { providerThreadsByThreadId, pendingTurnItemsByThreadId };
     });
 
+    /** The condition of migration 158's index; without the exact match the sweep reads every thread. */
+    const UNSETTLED_THREAD =
+      sql.literal(`t.deleted_at IS NULL AND CASE WHEN json_valid(t.payload_json)
+      THEN json_extract(t.payload_json, '$.archivedAt') IS NULL
+        AND json_extract(t.payload_json, '$.settledOverride') IS NULL
+      ELSE 0 END`);
+
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
@@ -10231,9 +10238,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ORDER BY latest.ordinal DESC, latest.run_id DESC
               LIMIT 1
             )
-            WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
-              AND json_extract(t.payload_json, '$.archivedAt') IS NULL
-              AND json_extract(t.payload_json, '$.settledOverride') IS NULL
+            WHERE ${UNSETTLED_THREAD}${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND json_extract(t.payload_json, '$.pinnedAt') IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
